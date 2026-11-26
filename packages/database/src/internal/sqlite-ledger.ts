@@ -13,7 +13,7 @@ export function quoteSqliteIdentifier(name: string): string {
   return `"${name.replaceAll("\"", "\"\"")}"`
 }
 
-export function matchSqliteRecordedHistory(entries: readonly LedgerMigration[], applied: ReadonlySet<string>, recordedLedgers: ReadonlyArray<{ names: string[], table: string }>, readFiles: () => readonly NamedMigration[], database: string): Map<string, string> | { problem: string } {
+export function matchSqliteRecordedHistory(entries: readonly LedgerMigration[], applied: ReadonlySet<string>, recordedLedgers: ReadonlyArray<{ names: string[], table: string }>, readFiles: () => readonly NamedMigration[], database: string, wranglerTable: boolean): Map<string, string> | { problem: string } {
   const adopted = new Map<string, string>()
   if (!recordedLedgers.some(ledger => ledger.names.length)) return adopted
   const tags = new Set(entries.map(entry => entry.tag))
@@ -21,15 +21,18 @@ export function matchSqliteRecordedHistory(entries: readonly LedgerMigration[], 
   const unmatched = new Map<string, string>()
   let hubNames: string[] = []
   for (const { names, table } of recordedLedgers) {
-    if (table === hubMigrationsTable) hubNames = names.filter(name => !name.endsWith(".sql"))
-    const recorded = matchRecordedNames(table === hubMigrationsTable ? names.filter(name => name.endsWith(".sql")) : names, files)
+    if (table === hubMigrationsTable) {
+      hubNames = names
+      continue
+    }
+    const recorded = matchRecordedNames(names, files)
     for (const tag of recorded.applied.keys()) {
       if (!applied.has(tag) && !adopted.has(tag)) adopted.set(tag, table)
     }
     for (const name of recorded.unmatched) unmatched.set(name, table)
   }
   if (hubNames.length) {
-    const history = matchHubMigrations(new Map(hubNames.map(name => [name, [hubMigrationsTable]])), files.map(file => ({ ...file, database })), new Set([...applied, ...adopted.keys()]), "sqlite")
+    const history = matchHubMigrations(new Map(hubNames.map(name => [name, [hubMigrationsTable]])), files.map(file => ({ ...file, database })), new Set([...applied, ...adopted.keys()]), "sqlite", wranglerTable)
     if ("problem" in history) return history
     for (const tag of history.adopted) adopted.set(tag, hubMigrationsTable)
   }

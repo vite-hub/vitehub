@@ -200,7 +200,7 @@ function matchSqliteLedgers(ledgers: SqliteLedgers, entries: readonly MigrationE
   if (problem) return { problem }
   const { applied } = match
   const renamed = matchRenamedRows(rows, entries, applied)
-  const adopted = matchSqliteRecordedHistory(entries, new Set([...applied, ...renamed.keys()]), ledgers.recorded, () => listD1Migrations(migrationsDir), database.name)
+  const adopted = matchSqliteRecordedHistory(entries, new Set([...applied, ...renamed.keys()]), ledgers.recorded, () => listD1Migrations(migrationsDir), database.name, database.cloudflare?.migrationsTable === hubMigrationsTable)
   if ("problem" in adopted) return adopted
   for (const tag of renamed.keys()) adopted.set(tag, sqliteMigrationsTable)
   return { adopted, applied, match, renamed }
