@@ -14,7 +14,7 @@ import { commentsAgentPrompt, commentsPagePrompt, commentsT3CodeLink } from "../
 import { createCommentSend } from "../client-send.ts"
 import { commentNoticeRoom, commentRoom, commentsApiRoute, commentsNoticeDefinition, commentsRealtimeDefinition, commentsRoute, normalizeCommentPage } from "../page.ts"
 import { readCommentsGuest, saveCommentsGuest } from "../guest.ts"
-import { api, createOverlaySendTransport, createOverlayTransport, overlayOutboxNamespace } from "./api.ts"
+import { api, createOverlaySendTransport, createOverlayTransport, onOverlayBackendChange, overlayOutboxNamespace } from "./api.ts"
 import { captureContext } from "./context.ts"
 import { createInlineEdit } from "./edit.ts"
 import { usePillClearance } from "./island-top.ts"
@@ -411,6 +411,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     clearTimeout(roomRefresh)
     roomRefresh = setTimeout(refresh, 100)
   }
+  const stopBackendChanges = onOverlayBackendChange(refreshFromRoom)
   const send = computed(() => {
     const path = page.value
     return session?.send ? createCommentSend(createOverlaySendTransport(() => path)) : undefined
@@ -1314,6 +1315,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       clearTimeout(toastTimer)
       void edit.finish(false)
       leaveRoom()
+      stopBackendChanges()
       app.unmount()
       pageWindow?.destroy()
       for (const stop of stopMotion) stop()
