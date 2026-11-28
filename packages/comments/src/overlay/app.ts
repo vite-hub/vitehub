@@ -673,7 +673,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       const theme = () => {
         panelHost.classList.toggle("dark", dark())
         target.classList.toggle("dark", dark())
-        opened.syncColorScheme()
+        opened.syncColorScheme?.()
       }
       theme()
       const themes = new MutationObserver(theme)
@@ -876,13 +876,14 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       watch(() => state.draft.value, trackSelection)
       watch(() => state.draft.value, (draft) => {
         if (ink && draft !== ink.draft) dropInk()
+        if (draft?.anchor.kind === "page" && panelOpen.value) pageWindow?.hide()
       })
       const islandTop = usePillClearance(options.toolbar)
 
       return () => {
         const nodes: Array<VNode | null> = []
         if (pageCan.value?.read && !resolving.value) {
-          nodes.push(h(CommentLayer, { comments: state, readOnly: !me.value, queueFiles: canAttach.value, attachmentUrl: transport.attachmentUrl, style: islandTop.value ? { "--vh-comment-island-top": islandTop.value } : undefined }, { default: () => [], status: delivery, actions: threadActions }))
+          nodes.push(h(CommentLayer, { comments: state, readOnly: !me.value, canComment: canComment.value, queueFiles: canAttach.value, attachmentUrl: transport.attachmentUrl, style: islandTop.value ? { "--vh-comment-island-top": islandTop.value } : undefined }, { default: () => [], status: delivery, actions: threadActions }))
           nodes.push(h("div", { class: "cursors", ref: cursorLayer }, cursors()))
           nodes.push(h("div", { class: "outlines" }, outlines()))
           nodes.push(options.areas ? h(Teleport, { to: options.areas }, areas()) : h("div", { class: "areas" }, areas()))
@@ -1286,7 +1287,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       if (isTyping(event) || event.metaKey || event.ctrlKey || event.altKey) return
       if (event.shiftKey && event.key.toLowerCase() === "c" && canComment.value) {
         event.preventDefault()
-        toggleVisibility()
+        if (!event.repeat) toggleVisibility()
         return
       }
       if (event.key === "c" && !event.shiftKey && canComment.value) {

@@ -63,6 +63,7 @@ export const CommentLayer = defineComponent({
     people: { default: () => [], type: Array as PropType<AvatarStackPerson[]> },
     hotkey: { default: "c", type: [String, Boolean] as PropType<string | false> },
     readOnly: { default: false, type: Boolean },
+    canComment: { default: true, type: Boolean },
     subjectUrl: { type: Function as PropType<(subject: CommentSubject) => string | undefined> },
     navigate: { type: Function as PropType<(href: string) => void> },
     can: { type: Function as PropType<CommentCan> },
@@ -638,7 +639,7 @@ export const CommentLayer = defineComponent({
           ...items,
           composing,
           openThread,
-          h(CommentPageIsland, { comments: state, readOnly: props.readOnly }, {
+          h(CommentPageIsland, { comments: state, canComment: props.canComment && !props.readOnly }, {
             composer: (scope: CommentPageIslandComposerScope) => [composerView(scope.draft, scope)],
             thread: ({ thread }: { thread: CommentThreadModel }) => [threadView(thread, true)],
           }),

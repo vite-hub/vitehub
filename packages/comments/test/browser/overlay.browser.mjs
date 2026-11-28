@@ -387,27 +387,52 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island']").dataset.state === "count", undefined, { timeout: 5000 })
   })
 
-  await t.test("the island moves without keyframes, and at once under reduced motion", async () => {
-    const card = page.locator("vitehub-comments [data-slot='comment-page-island-card']")
-    const timing = () => page.evaluate(() => {
-      const root = document.querySelector("vitehub-comments").shadowRoot
-      return ["comment-page-island", "comment-page-island-card", "comment-page-island-label", "comment-page-island-body"].map((slot) => {
-        const style = getComputedStyle(root.querySelector(`[data-slot='${slot}']`))
-        return { slot, animation: style.animationName, durations: style.transitionDuration.split(", ") }
-      })
-    })
-    for (const { slot, animation, durations } of await timing()) {
-      assert.equal(animation, "none", `${slot} has no keyframes`)
-      assert.ok(durations.some(value => value !== "0s"), `${slot} moves: ${durations}`)
-    }
+  await t.test("the island reading surface opens at once, including under reduced motion", async () => {
+    const trigger = page.locator("vitehub-comments [data-slot='comment-page-island-trigger']")
     try {
-      await page.emulateMedia({ reducedMotion: "reduce" })
-      for (const { slot, durations } of await timing()) assert.ok(durations.every(value => value === "0s"), `${slot} is still under reduced motion: ${durations}`)
-      assert.ok(await card.isVisible())
+      for (const reducedMotion of ["no-preference", "reduce"]) {
+        await page.emulateMedia({ reducedMotion })
+        const opened = await trigger.evaluate(async (button) => {
+          button.click()
+          await Promise.resolve()
+          const card = button.parentElement
+          const content = card.querySelector("[data-slot='comment-page-island-content']")
+          return {
+            expanded: button.getAttribute("aria-expanded"),
+            rowVisible: content?.querySelector("button")?.getBoundingClientRect().height > 0,
+            animations: card.getAnimations().length + (content?.getAnimations().length ?? 0),
+          }
+        })
+        assert.deepEqual(opened, { expanded: "true", rowVisible: true, animations: 0 })
+        await page.keyboard.press("Escape")
+        await trigger.locator("xpath=..").locator("[data-slot='comment-page-island-content']").waitFor({ state: "detached" })
+      }
     }
     finally {
       await page.emulateMedia({ reducedMotion: "no-preference" })
     }
+  })
+
+  await t.test("the top island keeps attachment removal in reach at 375px", async (t) => {
+    t.after(async () => {
+      await page.evaluate(() => document.documentElement.style.removeProperty("font-size"))
+      await page.setViewportSize({ width: 1024, height: 720 })
+    })
+    await page.setViewportSize({ width: 375, height: 720 })
+    await page.evaluate(() => { document.documentElement.style.fontSize = "20px" })
+    await page.keyboard.press("c")
+    const island = page.locator("vitehub-comments [data-slot='comment-page-island']")
+    await island.locator("[data-slot='comment-page-island-trigger']").click()
+    await island.locator("input[type='file']").setInputFiles({
+      name: "preview.png", mimeType: "image/png",
+      buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64"),
+    })
+    await island.getByRole("button", { name: /^Show .*picture/ }).hover({ timeout: 5000 })
+    const remove = island.getByRole("button", { name: "Remove preview.png" })
+    await remove.click({ timeout: 5000 })
+    await remove.waitFor({ state: "detached" })
+    await page.keyboard.press("Escape")
+    await page.keyboard.press("c")
   })
 
   await t.test("two quotes of one paragraph get two pins that each take a click", async () => {

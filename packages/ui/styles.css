@@ -2195,28 +2195,10 @@
     position: fixed;
     right: 0;
     top: var(--vh-comment-island-top, max(12px, env(safe-area-inset-top)));
-    transform-origin: top center;
-    transition:
-      opacity 200ms cubic-bezier(0.32, 0.72, 0, 1),
-      translate 200ms cubic-bezier(0.32, 0.72, 0, 1),
-      scale 200ms cubic-bezier(0.32, 0.72, 0, 1),
-      display 200ms allow-discrete;
   }
 
   [data-slot="comment-layer"] > [data-slot="comment-page-island"][data-state="none"] {
     display: none;
-    opacity: 0;
-    scale: 0.97;
-    transition-duration: 150ms;
-    translate: 0 -4px;
-  }
-
-  @starting-style {
-    [data-slot="comment-layer"] > [data-slot="comment-page-island"]:not([data-state="none"]) {
-      opacity: 0;
-      scale: 0.97;
-      translate: 0 -8px;
-    }
   }
 
   [data-slot="comment-page-island-card"] {
@@ -2230,9 +2212,6 @@
     line-height: 1.25rem;
     max-width: calc(100vw - 1.5rem);
     pointer-events: auto;
-    transition:
-      background-color 150ms ease,
-      scale 150ms ease-out;
   }
 
   [data-slot="comment-page-island-card"][data-open] {
@@ -2245,11 +2224,6 @@
     }
   }
 
-  [data-slot="comment-page-island-card"]:not([data-open]):has(> [data-slot="comment-page-island-trigger"]:active) {
-    scale: 0.97;
-  }
-
-  /* The 18px avatars sit 7px inside the 16px corner, so they are concentric with it. */
   [data-slot="comment-page-island-trigger"] {
     align-items: center;
     background: none;
@@ -2268,22 +2242,16 @@
   }
 
   [data-slot="comment-page-island-label"] {
-    display: grid;
-    grid-template-columns: 0fr;
-    transition: grid-template-columns 250ms cubic-bezier(0.23, 1, 0.32, 1);
+    align-items: center;
+    display: flex;
+    gap: 0.375rem;
+    min-width: 0;
+    overflow: hidden;
+    padding-inline-start: 0.0625rem;
 
     & > span {
-      min-width: 0;
       overflow: hidden;
-    }
-
-    & > span > span {
-      align-items: center;
-      display: flex;
-      gap: 0.375rem;
-      opacity: 0;
-      padding-inline-start: 0.0625rem;
-      transition: opacity 150ms ease;
+      text-overflow: ellipsis;
     }
 
     & svg,
@@ -2294,17 +2262,9 @@
     }
   }
 
-  [data-label] [data-slot="comment-page-island-label"] {
-    grid-template-columns: 1fr;
-
-    & > span > span {
-      opacity: 1;
-      transition-delay: 75ms;
-    }
-  }
-
-  [data-label] [data-slot="comment-page-island-label"]:has(+ [data-slot="comment-page-island-count"]) > span > span {
-    padding-inline-end: 0.5rem;
+  [data-slot="comment-page-island-label"] + [data-slot="comment-page-island-count"] {
+    flex: none;
+    margin-inline-start: 0.5rem;
   }
 
   [data-slot="comment-page-island-count"] {
@@ -2318,30 +2278,11 @@
     }
   }
 
-  /* The body does not count toward the width of the closed capsule. */
-  [data-slot="comment-page-island-body"] {
-    contain: inline-size;
-    display: grid;
-    grid-template-rows: 0fr;
-    transition: grid-template-rows 180ms cubic-bezier(0.23, 1, 0.32, 1);
-  }
-
-  [data-open] > [data-slot="comment-page-island-body"] {
-    grid-template-rows: 1fr;
-    transition-duration: 250ms;
-  }
-
-  /* Once the body has its height, a mention menu may open past the card's edge. */
   [data-slot="comment-page-island-content"] {
     display: flex;
     flex-direction: column;
     max-height: min(26rem, 60dvh - 2rem);
     min-height: 0;
-    overflow: hidden;
-
-    [data-settled] > & {
-      overflow: visible;
-    }
 
     & > * {
       border-block-start: 1px solid var(--vh-border);
@@ -2374,22 +2315,6 @@
 
   [data-slot="comment-page-island-composer"] {
     flex: none;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    [data-slot="comment-layer"] > [data-slot="comment-page-island"][data-state],
-    [data-slot="comment-page-island-card"],
-    [data-slot="comment-page-island-label"],
-    [data-slot="comment-page-island-label"] > span > span,
-    [data-slot="comment-page-island-body"],
-    [data-open] > [data-slot="comment-page-island-body"] {
-      transition: none;
-    }
-  }
-
-  [data-slot="comment-layer"] > [data-slot="comment-page-island"][data-instant],
-  [data-instant] :is([data-slot="comment-page-island-card"], [data-slot="comment-page-island-label"], [data-slot="comment-page-island-label"] > span > span, [data-slot="comment-page-island-body"]) {
-    transition: none;
   }
 
   [data-slot="comment-composer"] {
@@ -2874,11 +2799,6 @@
     position: absolute;
   }
 
-  /*
-   * The pictures of a comment box as one stack of cards beside the text. The top card sits in front, and up to two
-   * more peek out behind it. The count sits on its corner. Hover, focus, or a tap fans the cards out above the box,
-   * each 3.5rem square with its Remove badge, and the motion layer travels them between the two places.
-   */
   [data-slot="comment-image-stack"] {
     align-self: flex-end;
     flex: none;
@@ -2936,6 +2856,11 @@
 
     &[data-scrollable="true"] {
       overflow-x: auto;
+    }
+
+    &[data-below] {
+      bottom: auto;
+      top: 100%;
     }
   }
 
