@@ -673,7 +673,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       const theme = () => {
         panelHost.classList.toggle("dark", dark())
         target.classList.toggle("dark", dark())
-        opened.syncColorScheme()
+        opened.syncColorScheme?.()
       }
       theme()
       const themes = new MutationObserver(theme)
@@ -866,6 +866,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         if (resolved) panelStatus.value = "resolved"
       })
       watch(() => state.draft.value, (draft) => {
+        if (draft?.anchor.kind === "page" && panelOpen.value) pageWindow?.hide()
         if (!draft || draft.anchor.kind === "page") return
         const target = document.elementsFromPoint(draft.point.x, draft.point.y).find(element => !ignored(element) && element !== document.documentElement)
         if (!target) return
@@ -1286,7 +1287,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       if (isTyping(event) || event.metaKey || event.ctrlKey || event.altKey) return
       if (event.shiftKey && event.key.toLowerCase() === "c" && canComment.value) {
         event.preventDefault()
-        toggleVisibility()
+        if (!event.repeat) toggleVisibility()
         return
       }
       if (event.key === "c" && !event.shiftKey && canComment.value) {
