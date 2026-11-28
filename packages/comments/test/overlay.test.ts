@@ -120,18 +120,31 @@ describe("the Comments overlay on the comment parts", () => {
     expect(requests.some(request => request.path === "/_vitehub/comments/session?page=%2Fpricing")).toBe(true)
   })
 
-  it.each(["layer", "panel"])("uses thread permissions in the %s even when page permissions differ", async (surface) => {
+  it.each(["layer", "panel", "island"])("uses thread permissions in the %s even when page permissions differ", async (surface) => {
     let threadId: string | undefined
     const { shadow, bar, panel } = await site(ada, {
       authorize: ({ action, thread }) => action === "read" || Boolean(thread),
     }, async (comments) => {
-      threadId = (await comments.create({ page: "/pricing", anchor, body: "Thread grant", author: grace }))[1]!.id
+      threadId = (await comments.create({ page: "/pricing", anchor: surface === "island" ? { kind: "page" } : anchor, body: "Thread grant", author: grace }))[1]!.id
     })
     expect(tool(bar, "Comment on the page (C)")).toBeNull()
     let root: ShadowRoot
     if (surface === "layer") {
       await vi.waitFor(() => expect(shadow.querySelector(`[data-thread-id="${threadId}"]`)).not.toBeNull())
       shadow.querySelector<HTMLButtonElement>('[data-slot="comment-pin"]')!.click()
+      root = shadow
+    }
+    else if (surface === "island") {
+      const island = '[data-slot="comment-page-island"]'
+      await vi.waitFor(() => expect(shadow.querySelector(island)?.getAttribute("data-state")).toBe("count"))
+      shadow.querySelector<HTMLButtonElement>('[data-slot="comment-page-island-trigger"]')!.click()
+      const row = await vi.waitFor(() => {
+        const button = shadow.querySelector<HTMLButtonElement>(`${island} [data-thread-id="${threadId}"]`)
+        expect(button).not.toBeNull()
+        return button!
+      })
+      expect(composer(shadow, "Comment")).toBeNull()
+      row.click()
       root = shadow
     }
     else {

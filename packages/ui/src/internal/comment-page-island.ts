@@ -4,7 +4,6 @@ import type { AvatarStackPerson } from "../components/avatar-stack.ts";
 import { AvatarStack } from "../components/avatar-stack.ts";
 import { useViteHubUIIcons } from "../config.ts";
 import type { CommentDraft, CommentsState } from "../headless/comments.ts";
-import { prefersReducedMotion } from "../motion/reduced-motion.ts";
 import { commentThreadPortals, consumedPointerEvents, hasDirtyComposer, pathOf, shakeDirtyComposers, swallowNextClick, useDocumentPointerDown } from "./comment-outside.ts";
 import { writerPerson } from "./comment-person.ts";
 import { threadRow } from "./comment-row.ts";
@@ -29,8 +28,6 @@ export function isPageIslandThread(state: CommentsState, thread: CommentThread):
   return thread.anchor.kind === "page" && thread.subject.kind === subject.kind && thread.subject.id === subject.id;
 }
 
-const openMs = 250;
-const closeMs = 180;
 const avatarCount = 3;
 
 /**
@@ -42,7 +39,7 @@ export const CommentPageIsland = defineComponent({
   name: "CommentPageIsland",
   props: {
     comments: { required: true, type: Object as PropType<CommentsState> },
-    readOnly: { default: false, type: Boolean },
+    canComment: { required: true, type: Boolean },
   },
   // SAFETY: Vue uses Object as its runtime slots marker.
   slots: Object as SlotsType<{ thread: { thread: CommentThread }; composer: CommentPageIslandComposerScope }>,
@@ -59,7 +56,7 @@ export const CommentPageIsland = defineComponent({
     const openThreads = computed(() => threads.value.filter((thread) => thread.status === "open"));
     const draft = computed(() => (state.draft.value?.anchor.kind === "page" ? state.draft.value : null));
     const opened = computed(() => (state.opened.value && isPageIslandThread(state, state.opened.value) ? state.opened.value : null));
-    const mayComment = computed(() => !props.readOnly && Boolean(state.user.value));
+    const mayComment = computed(() => props.canComment && Boolean(state.user.value));
     const expanded = ref(false);
     const hidden = computed(() => state.visibility.value === "hidden");
     const uiRoot = (): Document | ShadowRoot => {
@@ -75,43 +72,6 @@ export const CommentPageIsland = defineComponent({
       return openThreads.value.length > 0 ? "count" : "none";
     });
 
-    const instant = ref(true);
-    let readyFrame = 0;
-    const stopReady = watch(() => state.status.value, (value) => {
-      if (value === "idle" || value === "loading" || readyFrame) return;
-      readyFrame = requestAnimationFrame(() => {
-        readyFrame = requestAnimationFrame(() => {
-          instant.value = false;
-          stopReady();
-        });
-      });
-    }, { immediate: true });
-
-    const closing = ref(false);
-    const settled = ref(false);
-    let shownThread: CommentThread | undefined;
-    let closeTimer: ReturnType<typeof setTimeout> | undefined;
-    let settleTimer: ReturnType<typeof setTimeout> | undefined;
-    const still = () => instant.value || prefersReducedMotion();
-    watch(status, (next, previous) => {
-      clearTimeout(closeTimer);
-      clearTimeout(settleTimer);
-      if (next === "open") {
-        closing.value = false;
-        if (previous === "open") return;
-        settled.value = false;
-        if (still()) settled.value = true;
-        else settleTimer = setTimeout(() => (settled.value = true), openMs);
-        return;
-      }
-      settled.value = false;
-      if (previous !== "open" || still()) {
-        closing.value = false;
-        return;
-      }
-      closing.value = true;
-      closeTimer = setTimeout(() => (closing.value = false), closeMs);
-    });
     watch(hidden, (value) => {
       if (value) expanded.value = false;
     });
@@ -165,10 +125,6 @@ export const CommentPageIsland = defineComponent({
     onMounted(() => document.addEventListener("keydown", onKeydown, true));
     onBeforeUnmount(() => {
       document.removeEventListener("keydown", onKeydown, true);
-      stopReady();
-      cancelAnimationFrame(readyFrame);
-      clearTimeout(closeTimer);
-      clearTimeout(settleTimer);
     });
 
     const press = () => {
@@ -209,8 +165,7 @@ export const CommentPageIsland = defineComponent({
         }, threadRow(thread)))));
 
     const content = (): Array<VNode | null> => {
-      const showing = opened.value ?? (closing.value ? shownThread : undefined);
-      if (status.value === "open") shownThread = opened.value ?? undefined;
+      const showing = opened.value;
       if (showing && slots.thread) return slots.thread({ thread: showing });
       return [
         threads.value.length > 0 ? rows() : null,
@@ -231,30 +186,26 @@ export const CommentPageIsland = defineComponent({
       const labelled = current === "hint" || (isOpen && mayComment.value);
       const label = labelled ? "Comment on the whole page" : `${count} ${count === 1 ? "comment" : "comments"} on the whole page`;
       return h("div", {
-        "data-instant": instant.value ? "" : undefined,
-        "data-label": labelled ? "" : undefined,
         "data-slot": "comment-page-island",
         "data-state": current,
         ref: root,
       }, h("div", {
-        "data-motion": instant.value ? "none" : undefined,
-        "data-motion-panel": "",
         "data-open": isOpen ? "" : undefined,
         "data-slot": "comment-page-island-card",
       }, [
         h("button", {
           "aria-expanded": String(isOpen),
           "aria-label": labelled && count > 0 ? `${label}, ${count} open` : label,
-          "data-motion": "none",
+          "data-motion-press": "",
           "data-slot": "comment-page-island-trigger",
           onClick: press,
           ref: trigger,
           type: "button",
         }, [
-          h("span", { "data-slot": "comment-page-island-label" }, h("span", h("span", [
+          labelled ? h("span", { "data-slot": "comment-page-island-label" }, [
             h(UIcon, { "aria-hidden": "true", name: icons.value.commentPage }),
             h("span", "Comment on the whole page"),
-          ]))),
+          ]) : null,
           count > 0
             ? h("span", { "data-slot": "comment-page-island-count" }, [
                 h(AvatarStack, { "aria-hidden": "true", max: null, people: people(), size: "sm" }),
@@ -262,8 +213,7 @@ export const CommentPageIsland = defineComponent({
               ])
             : null,
         ]),
-        h("div", { "data-settled": settled.value ? "" : undefined, "data-slot": "comment-page-island-body", inert: !isOpen || undefined },
-          h("div", { "data-slot": "comment-page-island-content" }, isOpen || closing.value ? content() : [])),
+        isOpen ? h("div", { "data-slot": "comment-page-island-content" }, content()) : null,
       ]));
     };
   },
