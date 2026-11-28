@@ -474,7 +474,7 @@ export default defineEventHandler(async (event) => {
   if (activeChats.size >= 2 || ++requests > 20) throw new HTTPError({ status: 429, message: "Wait before sending another message." });
   const mode = process.env.CHAT_MODE || "offline";
   if (!["offline", "model"].includes(mode)) throw new HTTPError({ status: 503, message: "Invalid CHAT_MODE." });
-  if (mode === "model" && !process.env.AI_GATEWAY_API_KEY) {
+  if (mode === "model" && !process.env.AI_GATEWAY_API_KEY && process.env.VITEHUB_MODELS !== "emulate") {
     throw new HTTPError({ status: 503, message: "Set AI_GATEWAY_API_KEY on the server." });
   }
 
@@ -775,6 +775,34 @@ node --test test/journey.test.mjs
 The journey test runs the built server twice on `127.0.0.1:4319` in offline mode, with temporary credentials and database. It checks rejected unauthenticated and cross-origin requests, blocked generated routes, streaming, history after a real restart, a second turn, cancel, and delete. Then it stops the server and removes its data.
 
 Checkpoint: all checks pass, port 4319 is free, and your browser chat still exists, because the test uses its own database. HTTP tests cover the server; your browser checks cover layout and interaction.
+::
+
+::tutorial-step{title="Try model mode with no key"}
+## Try model mode with no key
+
+Stop the server. The [AI emulator](/docs/agents/no-ai-key) answers model requests from rules that you write. It runs only in `nuxt dev` and sends no request to a provider. Install its packages, and `@ai-sdk/openai` for the `openai/*` model ID:
+
+```sh [commands/install-emulator]
+pnpm add -D @emulators/core@0.14.0 @emulators/ai@0.14.0
+pnpm add @ai-sdk/openai
+```
+
+In `nuxt.config.ts`, replace `agent: true` with one emulator rule:
+
+```diff
+-    agent: true,
++    agent: {
++      models: {
++        emulate: {
++          rules: [{ id: "hello", match: { textContains: "Hello" }, reply: [{ type: "text", text: "Hello from the emulator." }] }],
++        },
++      },
++    },
+```
+
+In `.env`, set `CHAT_MODE` to `model` and keep `AI_GATEWAY_API_KEY` empty. Run `pnpm dev`. The log shows the emulator URL. The chat route accepts the request with no key, because the emulator sets `VITEHUB_MODELS=emulate`.
+
+Checkpoint: in a new chat, `Hello` gets the reply `Hello from the emulator.` While `emulate` is set, the emulator answers every model request in dev, also when a key is set. Remove it before you connect a real model.
 ::
 
 ::tutorial-step{title="Connect a real model"}
