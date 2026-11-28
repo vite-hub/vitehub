@@ -11,7 +11,6 @@ const CustomIcon = defineComponent({
 });
 
 describe("ui-sdk adapter icons", () => {
-  // CopyButton is a registry item: its icon is a slot, not a configured icon name.
   it("uses the icon slot inside CopyButton", async () => {
     const app = createSSRApp({ render: () => h(CopyButton, { value: "Copy this" }, { icon: () => h(CustomIcon, { name: "custom:copy" }) }) });
     app.use(createViteHubUI({ components: uiSdkComponents }));

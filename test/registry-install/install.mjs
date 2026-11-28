@@ -1,9 +1,3 @@
-// Installs every @vitehub registry item into four new apps with shadcn-vue, builds each app, and renders every
-// example item in Chromium. Run `pnpm --filter @vite-hub/ui build:registry` first, then
-// `node --test test/registry-install/install.mjs`. It needs network access to the npm registry.
-//
-// REGISTRY_APPS=vite-vue,nuxt runs only those apps. REGISTRY_INSTALL_DIR=<dir> keeps the apps in that directory.
-// REGISTRY_SCREENSHOTS=<dir> saves a screenshot of each app.
 import { execFile } from "node:child_process";
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -36,7 +30,6 @@ const index = JSON.parse(readFileSync(join(published, "registry.json"), "utf8"))
 const items = index.items.map((item) => item.name);
 const examples = items.filter((name) => name.startsWith("example-"));
 
-/** The Vue files that render every example item, in import order. */
 function exampleImports() {
   return examples.map((name, position) => {
     const file = readdirSync(join(root, "packages/ui/registry", name)).find((entry) => entry.endsWith(".vue"));
@@ -44,7 +37,6 @@ function exampleImports() {
   });
 }
 
-/** The app's one page: every example, and the app's own `script` import and `template` markup. */
 function page({ script = "", template = "" } = {}) {
   const imports = exampleImports();
   return `<script setup lang="ts">
@@ -132,7 +124,6 @@ export default defineNuxtConfig({
   compatibilityDate: "2026-11-01",
 });
 `,
-  // shadcn-vue reads the `@` alias from tsconfig.json. A plain path keeps that read independent of `nuxt prepare`.
   "tsconfig.json": JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@/*": ["./app/*"], "~/*": ["./app/*"] } } }, null, 2),
   "app/assets/css/main.css": modules.includes("@nuxt/ui") ? `@import "tailwindcss";\n@import "@nuxt/ui";\n` : `@import "tailwindcss";\n`,
 });
@@ -149,14 +140,9 @@ function componentsJson(css, registry) {
   }, null, 2);
 }
 
-/**
- * Each app: its files, how it starts on shadcn-vue, what it renders next to the examples, and how it is served.
- * `reka` says whether Reka UI may be in the app: only the apps that also use stock shadcn-vue or Nuxt UI have it.
- */
 const apps = {
   "vite-vue": {
     files: () => ({ ...viteFiles(), "src/App.vue": page() }),
-    // The base item is the preset that starts an app on ViteHub UI.
     init: (registry) => [["init", "--preset", registry.replace("{name}", "base"), "--yes", "--force", "--silent"]],
     serve: "static",
     reka: false,
@@ -172,7 +158,6 @@ const apps = {
       ...viteFiles(),
       "src/App.vue": page({ script: 'import { Button } from "@/components/ui/button";', template: '    <Button data-test="stock">Stock shadcn-vue</Button>' }),
     }),
-    // Stock shadcn-vue with Reka UI, and its own Button, before the @vitehub items.
     init: () => [["init", "--defaults", "--template", "vite", "--base", "reka", "--yes", "--force", "--silent"], ["add", "button", "--yes", "--silent"]],
     serve: "static",
     reka: true,
@@ -201,7 +186,6 @@ async function exec(command, args, cwd, env = {}) {
   }
 }
 
-/** Serves `docs/public/r` with every vitehub.dev registry URL rewritten to this server, so no item reaches the live site. */
 function serveRegistry() {
   return new Promise((done) => {
     const server = createServer((request, response) => {
@@ -304,7 +288,6 @@ describe("@vitehub registry install", { concurrency: false }, () => {
       await exec("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error"], cwd);
       for (const args of app.init(url)) await exec("npx", ["--yes", shadcn, ...args], cwd);
       {
-        // shadcn-vue init writes its own registries. Point @vitehub at this server.
         const config = JSON.parse(await readFile(join(cwd, "components.json"), "utf8"));
         config.registries = { ...config.registries, "@vitehub": url };
         await writeFile(join(cwd, "components.json"), JSON.stringify(config, null, 2));
@@ -343,12 +326,8 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         }
         assert.equal(await page.locator("[data-slot=status]").count(), 6);
         assert.equal(await page.locator("[data-slot=copy-button]").count(), 3);
-        // The item stylesheets loaded: the dot has a size, and the button is a flex box (`inline-flex`, which a flex
-        // parent turns into `flex`) and not the `inline-block` of Tailwind's preflight.
         assert.ok((await page.locator("[data-slot=status-indicator]").first().boundingBox())?.width > 0, "the status dot has a size");
         assert.match(await page.locator("[data-slot=copy-button]").first().evaluate((element) => getComputedStyle(element).display), /^(?:inline-)?flex$/);
-        // The item stylesheets also win over Tailwind's base layer, which sets the padding of a button to 0 and its
-        // background to transparent.
         const solid = await page.locator("[data-slot=copy-button][data-variant=solid]").evaluate((element) => {
           const style = getComputedStyle(element);
           return { padding: style.paddingLeft, background: style.backgroundColor };
