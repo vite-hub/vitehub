@@ -147,6 +147,23 @@ pnpm vitehub choices run server/utils/forecast-choices.ts "nord parts" --inspect
 
 `run` prints the selection as JSON. Read [Run Choices](/docs/cli/primitives#run-choices) for `--export` and `--context`.
 
+## Run with no API key
+
+In dev and in tests, a gateway preset with `ask()`, such as `typesafe()`, `vercel()`, or `cloudflare()`, can run without its API key. When the key is not set, `resolve()` answers by word match and prints the warning [`DECISIONS_KEYLESS_WORD_MATCH`](/docs/choices/limits-and-errors#decisions_keyless_word_match) one time for each `defineChoices()`. Your code does not change:
+
+```ts [server/utils/forecast-choices.ts] fragment
+export const forecast = defineChoices({
+  gateway: typesafe(), // no TYPESAFE_API_KEY in dev: word match, with a warning
+  groups,
+})
+```
+
+- Word match is not a model. It finds only option labels and aliases that the text names as whole words. See `wordGateway()` below.
+- In production, a missing key is an error. `resolve()` returns [`DECISIONS_R0005`](/docs/choices/limits-and-errors#decisions_r0005) with the name of the key to set. A Nitro production build counts as production, and so does `NODE_ENV=production`.
+- Set the key, and `resolve()` asks the model. A key that the provider rejects is an error in every environment.
+- A `model` from an AI SDK provider does not fall back. Its missing key returns `DECISIONS_R0005`.
+- `VITEHUB_MODELS=emulate` does not change Choices. The AI emulator does not answer TypeSafe Jev questions.
+
 ## Test without a model
 
 `vite-hub/choices/testing` has two gateways that need no key. Pass one as the `gateway` of `defineChoices()`.
@@ -175,6 +192,6 @@ await defineChoices({ gateway: selectionGateway(unsupported), groups }).resolve(
 
 A group that you leave out selects nothing. Pass a function, `(text, context) => selection`, to answer from the text and the request `context`. Return `unsupported` for [`DECISIONS_R0004`](/docs/choices/limits-and-errors#decisions_r0004), and throw for [`DECISIONS_R0005`](/docs/choices/limits-and-errors#decisions_r0005). A group key or option value that the groups do not have, or a value in both `include` and `exclude`, also returns `DECISIONS_R0005`, with `DECISIONS_TESTING_SELECTION_INVALID` as its `cause`.
 
-`wordGateway()` answers by word match: it includes an option when the text names its label or an alias as whole words, and excludes one after "except", "not", or "without". A single-select group without `infer` skips excluded options. [Get started](/docs/choices/get-started) uses it. It is not a model, so use it to try the flow, not to ship.
+`wordGateway()` answers by word match: it includes an option when the text names its label or an alias as whole words, and excludes one after "except", "not", or "without". A single-select group without `infer` skips excluded options. [Get started](/docs/choices/get-started) uses it, and a gateway preset without its key uses it in dev. It is not a model, so use it to try the flow, not to ship.
 
 For a failing gateway, pass `scriptedAsk()` from `vite-hub/gateways/testing` with `{ error: 'GATEWAYS_R0008' }`. `resolve()` returns `DECISIONS_R0005` with the gateway's public reason. See [Test without a key](/docs/gateways/server-api#test-without-a-key).

@@ -1,10 +1,12 @@
 import { ask, askWithModel } from "@vite-hub/gateways"
 import { getPublicAiGatewayDiagnostic } from "@vite-hub/gateways/internal"
+import { formatDiagnostic } from "nostics"
 
 import { choicesDiagnostics } from "./diagnostics.ts"
 import { resolveSelection } from "./selection-gateway.ts"
+import { wordGateway } from "./word-gateway.ts"
 
-import type { AiGatewayAsk, AskAnswers, AskQuestion, AskQuestions } from "@vite-hub/gateways"
+import type { AiGatewayAsk, AiGatewayAskOptions, AiGatewayAskResult, AskAnswers, AskQuestion, AskQuestions } from "@vite-hub/gateways"
 import type { SelectionGateway } from "./selection-gateway.ts"
 import type {
   ChoiceGroup,
@@ -60,6 +62,29 @@ function unsupportedText(): ChoicesError {
 function gatewayFailed(cause: unknown): ChoicesError {
   const diagnostic = getPublicAiGatewayDiagnostic(cause)
   return choicesDiagnostics.DECISIONS_R0005({ cause, fix: diagnostic?.fix, reason: diagnostic?.message.replace(/^\[vitehub\]\s*/, "") })
+}
+
+declare global {
+  interface ImportMeta {
+    /** Nitro replaces it with the build mode in every module that it bundles. */
+    dev?: boolean
+  }
+}
+
+/**
+ * Whether this code runs in production host output. Nitro replaces `import.meta.dev` in every module that it bundles,
+ * so a production build, such as a Cloudflare Worker, is `false` even without a `NODE_ENV` binding. Outside a Nitro
+ * bundle, `import.meta.dev` is undefined and `NODE_ENV` decides.
+ */
+function isProduction(): boolean {
+  if (import.meta.dev === false) return true
+  return globalThis.process?.env?.NODE_ENV === "production"
+}
+
+/** The public reason of a missing gateway API key, or undefined for every other failure. */
+function missingKey(cause: unknown): string | undefined {
+  if (!(cause instanceof Error) || Reflect.get(cause, "code") !== "GATEWAYS_R0002") return
+  return getPublicAiGatewayDiagnostic(cause)?.message.replace(/^\[vitehub\]\s*/, "") ?? cause.message
 }
 
 function probability(value: unknown): number {
@@ -274,6 +299,31 @@ export function defineChoices<const TGroups extends ChoiceGroups>(definition: Ch
   const base: ChoicesDefinition<ChoiceGroups> = definition
   const asker = checkDefinition(base, limits, thresholds)
   const hints = definition.hints?.trim() ?? ""
+  let words: { ask: AiGatewayAsk } | undefined
+
+  /**
+   * Asks the gateway. Outside production, a gateway without its API key answers by word match, with a warning, so an app
+   * runs with no key in dev and tests. In production, the missing key stays a `DECISIONS_R0005` error.
+   */
+  async function askGateway(plan: ChoicesPlan, options: AiGatewayAskOptions): Promise<AiGatewayAskResult<AskQuestions>> {
+    // SAFETY: The plan questions come from the `ask` builders.
+    const questions = plan.questions as AskQuestions
+    let reason: string | undefined
+    try {
+      const result = await asker.ask(plan.state, questions, options)
+      reason = missingKey(result[0])
+      if (reason === undefined || isProduction()) return result
+    }
+    catch (cause) {
+      reason = missingKey(cause)
+      if (reason === undefined || isProduction()) throw cause
+    }
+    if (!words) {
+      console.warn(formatDiagnostic(choicesDiagnostics.DECISIONS_KEYLESS_WORD_MATCH({ reason })))
+      words = wordGateway()
+    }
+    return await words.ask(plan.state, questions, options)
+  }
 
   async function prepare(text: string, request: { context?: unknown, signal?: AbortSignal } | undefined): Promise<ChoicesResult<{ groups: LoadedGroup[], plan: ChoicesPlan, text: string }>> {
     const trimmed = typeof text === "string" ? text.trim() : ""
@@ -311,8 +361,7 @@ export function defineChoices<const TGroups extends ChoiceGroups>(definition: Ch
       let answers: AskAnswers<AskQuestions> = {}
       if (Object.keys(prepared.plan.questions).length) {
         try {
-          // SAFETY: The plan questions come from the `ask` builders.
-          const [askError, asked] = await asker.ask(prepared.plan.state, prepared.plan.questions as AskQuestions, { signal: request?.signal, ...(request?.onUsage && { onUsage: request.onUsage }) })
+          const [askError, asked] = await askGateway(prepared.plan, { signal: request?.signal, ...(request?.onUsage && { onUsage: request.onUsage }) })
           if (askError) return [gatewayFailed(askError)]
           answers = asked
         }

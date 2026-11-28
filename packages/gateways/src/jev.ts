@@ -410,8 +410,9 @@ export async function askJev<const Q extends AskQuestions>(context: JevRequestCo
   }
   const entry = toEntry(state)
   const batches = jevQuestionBatches(entry, wire)
-  const advocaat = await loadAdvocaat()
+  // The route reads the API key. A missing key is reported before a missing advocaat package, so the fix order is key, then package.
   const options = await context.route()
+  const advocaat = await loadAdvocaat()
   const output: Record<string, unknown> = Object.create(null)
   for (const [batchIndex, batch] of batches.entries()) {
     context.abortSignal?.throwIfAborted()
