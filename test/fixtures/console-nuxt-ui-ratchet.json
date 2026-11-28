@@ -73,7 +73,7 @@
   "packages/vite-hub/src/console/runtime/components/console-page-header.vue": 2,
   "packages/vite-hub/src/console/runtime/components/console-presence-avatars.vue": 4,
   "packages/vite-hub/src/console/runtime/components/console-project-gate.vue": 5,
-  "packages/vite-hub/src/console/runtime/components/console-project-switcher.vue": 4,
+  "packages/vite-hub/src/console/runtime/components/console-project-switcher.vue": 3,
   "packages/vite-hub/src/console/runtime/components/console-property-list.vue": 1,
   "packages/vite-hub/src/console/runtime/components/console-rail.vue": 1,
   "packages/vite-hub/src/console/runtime/components/console-rate-limit.vue": 3,
