@@ -121,6 +121,37 @@ describe("mountViteHubPagePill", () => {
   })
 })
 
+describe("pill while the page asks for the mark", () => {
+  const markOnly = { active: () => true, watch: () => {} }
+  const shown = (element: HTMLElement) => [element.getAttribute("edge"), element.style.getPropertyValue("--at"), element.hasAttribute("collapsed")]
+
+  it.each([
+    [{ edge: "bottom", at: 50 }, "right", "100"],
+    [{ edge: "bottom", at: 30 }, "left", "0"],
+  ] as const)("opens up the side edge at the corner of its folded mark, clear of a bar centered on the bottom (dock %j)", async (dock, side, corner) => {
+    const { element, mark, places } = mount({ initial: { dock }, markOnly })
+    expect(shown(element)).toEqual(["bottom", corner, true])
+
+    mark.click()
+    expect(shown(element)).toEqual([side, "100", false])
+    expect(element.shadowRoot!.querySelector("[role=toolbar]")!.getAttribute("aria-orientation")).toBe("vertical")
+    expect(places.at(-1)).toMatchObject({ edge: side, at: 100, collapsed: false })
+
+    mark.click()
+    expect(shown(element)).toEqual([side, "100", true])
+    await vi.waitFor(() => expect(shown(element)).toEqual(["bottom", corner, true]))
+    expect(places.at(-1)).toMatchObject({ edge: "bottom", at: Number(corner), collapsed: true })
+    expect([localStorage.getItem(storage.dock), localStorage.getItem(storage.collapsed)]).toEqual([null, null])
+  })
+
+  it("keeps a dock on another edge where the person put it", () => {
+    localStorage.setItem(storage.dock, JSON.stringify({ edge: "top", at: 30 }))
+    const { element, mark } = mount({ markOnly })
+    mark.click()
+    expect(shown(element)).toEqual(["top", "30", false])
+  })
+})
+
 describe("pill folds", () => {
   it("folds to the hexagon by default, or to the bare mark when asked", () => {
     expect(mount().element.hasAttribute("fold")).toBe(false)

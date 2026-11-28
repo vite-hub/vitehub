@@ -381,11 +381,18 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   mark.addEventListener("click", () => {
     if (dragged()) return
     const collapsed = !pill.hasAttribute("collapsed")
+    const from = shown
+    foldingFromSide = undefined
+    if (collapsed && aside(dock, true).edge !== from.edge) foldingFromSide = from
     // Folding waits 40ms, so the ends of the bar fade before the shape cuts through them.
     void fold.move(() => {
       collapse(collapsed)
       place(dock)
-    }, collapsed ? 40 : 0)
+    }, collapsed ? 40 : 0).then(() => {
+      if (!foldingFromSide) return
+      foldingFromSide = undefined
+      if (pill.hasAttribute("collapsed")) place(dock)
+    })
     if (markOnly()) {
       opened = !collapsed
       return
@@ -426,11 +433,18 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   }
   let dock = storedViteHubPageDock(options.storage.dock) ?? options.initial?.dock ?? { edge: "bottom", at: 50 }
   let shown = dock
-  const vertical = () => dock.edge === "left" || dock.edge === "right"
+  let foldingFromSide: ViteHubPageToolsDock | undefined
+  // While the page asks for the mark, a bottom pill steps aside: folded to the nearer corner, open up the side edge there.
+  const aside = (next: ViteHubPageToolsDock, collapsed = pill.hasAttribute("collapsed")): ViteHubPageToolsDock => {
+    if (!markOnly() || pill.hasAttribute("dragging") || next.edge !== "bottom") return next
+    const end = next.at < 50 ? 0 : 100
+    if (collapsed) return foldingFromSide ?? { edge: "bottom", at: end }
+    return { edge: end === 0 ? "left" : "right", at: 100 }
+  }
+  const vertical = () => shown.edge === "left" || shown.edge === "right"
   const place = (next: ViteHubPageToolsDock) => {
     dock = next
-    // Keep the person's dock while a temporary mark steps aside. A drag still follows the pointer.
-    shown = markOnly() && !pill.hasAttribute("dragging") && next.edge === "bottom" ? { edge: "bottom", at: next.at < 50 ? 0 : 100 } : next
+    shown = aside(next)
     pill.setAttribute("edge", shown.edge)
     toolbar.setAttribute("aria-orientation", shown.edge === "left" || shown.edge === "right" ? "vertical" : "horizontal")
     pill.style.setProperty("--at", String(shown.at))

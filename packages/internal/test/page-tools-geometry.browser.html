@@ -200,7 +200,54 @@
       cases++
       await stop()
     }
-    result.textContent = `PASS: ${cases} dock states keep tabs reachable and windows aligned at default and oversized sizes, with zero, low and asymmetric safe areas; expanded windows stay within safe bounds; the hexagon fold keeps the bar size on every edge`
+    // A page with its own bar centered on the bottom edge, such as Drop's review toolbar, asks for the mark. The folded
+    // mark sits in the bottom corner, and the open pill goes up the side edge there, clear of the bar.
+    {
+      localStorage.removeItem(collapsedKey)
+      localStorage.removeItem(dockKey)
+      document.documentElement.setAttribute("data-vitehub-pill", "mark")
+      const pageBar = Object.assign(document.createElement("div"), { id: "page-bar" })
+      Object.assign(pageBar.style, { position: "fixed", left: "50%", bottom: "16px", width: "338px", height: "40px", translate: "-50% 0", background: "#333" })
+      document.body.append(pageBar)
+      try {
+        document.cookie = "vitehub-tools=1; Path=/"
+        await loadViteHubPageTools({ load: async () => ({ default(context) {
+          exit = context.exit
+          context.bar.append(...["Content", "Comments", "Console"].map(textContent => Object.assign(document.createElement("button"), { textContent })))
+        } }) })
+        const pill = document.querySelector("vitehub-pill")
+        const toolbar = pill.shadowRoot.querySelector("div")
+        const mark = pill.shadowRoot.querySelector("button.mark")
+        const rest = async () => {
+          await new Promise(requestAnimationFrame)
+          while (toolbar.style.clipPath || pill.style.translate) await new Promise(requestAnimationFrame)
+          await new Promise(requestAnimationFrame)
+        }
+        const state = () => [pill.getAttribute("edge"), pill.style.getPropertyValue("--at"), pill.hasAttribute("collapsed")].join(" ")
+        await rest()
+        assert(state() === "bottom 100 true", `mark page: folded in the bottom corner, got ${state()}`)
+        mark.click()
+        await rest()
+        assert(state() === "right 100 false", `mark page: opens up the right edge, got ${state()}`)
+        const open = pill.getBoundingClientRect()
+        const bar = pageBar.getBoundingClientRect()
+        const overlaps = open.left < bar.right && open.right > bar.left && open.top < bar.bottom && open.bottom > bar.top
+        // Below about 670px wide the side pill still meets a bar this wide.
+        if (innerWidth >= 700) assert(!overlaps, `mark page: the open pill (${open.left}-${open.right}, ${open.top}-${open.bottom}) covers the page's bar (${bar.left}-${bar.right}, ${bar.top}-${bar.bottom})`)
+        mark.click()
+        await rest()
+        await new Promise(resolve => setTimeout(resolve, 50))
+        assert(state() === "bottom 100 true", `mark page: folds back to the bottom corner, got ${state()}`)
+        assert([localStorage.getItem(dockKey), localStorage.getItem(collapsedKey)].every(value => value === null), "mark page: stores nothing")
+        cases++
+        await stop()
+      }
+      finally {
+        pageBar.remove()
+        document.documentElement.removeAttribute("data-vitehub-pill")
+      }
+    }
+    result.textContent = `PASS: ${cases} dock states keep tabs reachable and windows aligned at default and oversized sizes, with zero, low and asymmetric safe areas; expanded windows stay within safe bounds; the hexagon fold keeps the bar size on every edge; on a page that asks for the mark the open pill goes up the side edge, clear of its bar`
   } catch (error) {
     result.textContent = `FAIL: ${error.stack}`
     throw error
