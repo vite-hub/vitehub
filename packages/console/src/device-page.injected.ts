@@ -6,6 +6,7 @@ const $ = selector => document.querySelector(selector);
 const heading = $("h1");
 const text = $("#text");
 const alertBox = $("[role=alert]");
+const statusBox = $("[role=status]");
 const form = $("#code-form");
 const codeInput = $("#code");
 const request = $("#request");
@@ -22,14 +23,17 @@ async function run(action, pending) {
   const controls = document.querySelectorAll("button, input, select");
   for (const control of controls) control.disabled = true;
   const label = pending && pending.element.textContent;
-  if (pending) pending.element.textContent = pending.label;
+  if (pending) pending.element.textContent = statusBox.textContent = pending.label;
   alertBox.hidden = true;
+  let failed = false;
   try { await action(); } catch (error) {
+    failed = true;
     if (!(error instanceof DOMException && error.name === "NotAllowedError")) show(error instanceof Error ? error.message : "Something went wrong. Try again.");
-    if (pending && pending.element.isConnected) pending.element.focus();
   }
   if (pending) pending.element.textContent = label;
+  statusBox.textContent = "";
   for (const control of controls) control.disabled = false;
+  if (failed && pending && pending.element.isConnected) pending.element.focus();
 }
 async function call(path, init) {
   const response = await fetch("/api/auth" + path, { credentials: "same-origin", ...init, headers: { "content-type": "application/json", ...(init && init.headers) } });

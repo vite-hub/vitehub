@@ -17,6 +17,7 @@ input:focus-visible, select:focus-visible { outline: none; border-color: var(--f
 .row select { flex: 0 1 12rem; height: 2rem; }
 @media (pointer: coarse) { .row select { height: 2.75rem; } }
 #request .note { padding: 0.625rem 0.75rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 `
 
 export function renderDevicePage(): Response {
@@ -43,6 +44,7 @@ export function renderDevicePage(): Response {
       <div id="buttons" class="actions"></div>
       <p id="after" class="note" hidden>To revoke the CLI's key, open <a href="/settings#vitehub-settings-api-keys">API keys</a> in Account settings.</p>
       <p id="sign-in" hidden>New to ViteHub? <a href="/" target="_blank" rel="noopener">Create an account</a>, then sign in here.</p>
+      <p role="status" class="sr-only"></p>
       <p role="alert" hidden></p>`,
   })
 }
