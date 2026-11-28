@@ -15,6 +15,7 @@ import { describeServerEnv } from "@vite-hub/env/server"
 import { hubEnv } from "@vite-hub/env/vite"
 import { hubBundle } from "@vite-hub/bundle/vite"
 import { hubSource } from "@vite-hub/source/vite"
+import { parsePublicOrigin } from "@vite-hub/runtime/internal/public-url"
 import { viteHubHintsPlugin } from "@vite-hub/internal/hints"
 import { composeNitroCloudflareProviderOutput, contributeCloudflareProviderOutput, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { collapseWranglerConfigFile, defaultCloudflareCompatibilityDate } from "@vite-hub/internal/build/cloudflare"
@@ -539,7 +540,8 @@ export interface ViteHubOptions {
   /**
    * Public origin of the deployed application, such as `https://agents.example.com`.
    * Console links, GitHub activity links, telemetry session links, the Auth base URL, and Connections OAuth callbacks use it.
-   * A function receives each discovered Agent name. Builds only; `vite dev` uses the request origin.
+   * A function receives each discovered Agent name. Builds only; `vite dev` uses the request origin. When the build
+   * sets none, the server reads `VITEHUB_PUBLIC_URL` when it runs, so one build, such as a Docker image, serves any URL.
    * Server code reads it with `resolvePublicUrl()` from `vite-hub/runtime`. A string is also the default `--url` of
    * `vitehub channels sync` and `channels history`, and on the `cloudflare` host it adds the custom-domain route
    * unless the app configures Worker routing.
@@ -1511,14 +1513,9 @@ function hostBlobOptions(
 }
 
 function normalizePublicUrl(value: string): string {
-  const url = URL.canParse(value) ? new URL(value) : undefined
-  // WHATWG URL parsing drops empty userinfo, so inspect the original authority
-  // to reject credential syntax such as `https://@host` as well.
-  const authority = value.trim().match(/^[a-z][a-z\d+.-]*:\/\/([^/?#]*)/i)?.[1]
-  if (!url || !["http:", "https:"].includes(url.protocol) || url.pathname !== "/" || url.search || url.hash || url.username || url.password || authority?.includes("@")) {
-    throw viteHubErrorDiagnostics.VITE_HUB_PUBLIC_URL_INVALID({ value: JSON.stringify(value) })
-  }
-  return url.origin
+  const origin = parsePublicOrigin(value)
+  if (!origin) throw viteHubErrorDiagnostics.VITE_HUB_PUBLIC_URL_INVALID({ value: JSON.stringify(value) })
+  return origin
 }
 
 const addRuntimeNoExternal = createNoExternalAddition("@vite-hub/runtime")

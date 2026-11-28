@@ -1,7 +1,12 @@
+import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env-lookup"
+
+import { runtimeErrorDiagnostics } from "./error-diagnostics.ts"
 import { configuredConsoleOrigin } from "./hosted-console-origin.ts"
 import { encodeRouteSegment } from "./route-segment.ts"
 
-/** Public origins resolved from `vitehub({ publicUrl })` at build time. */
+const publicUrlEnv = "VITEHUB_PUBLIC_URL"
+
+/** Public origins resolved from `vitehub({ publicUrl })` at build time, or from `VITEHUB_PUBLIC_URL` at runtime. */
 export interface PublicUrlConfig {
   /** One origin for the whole deployment. */
   url?: string
@@ -25,8 +30,32 @@ export function registerPublicUrlAgentName(name: string, discoveredName: string)
   publicUrlAgentNames.set(name, previous === undefined || previous === discoveredName ? discoveredName : null)
 }
 
+/**
+ * The origin of an `http(s)` URL without a path, query, hash, or user name, such as `https://shop.example.com/`, or
+ * `undefined` when the value is not one.
+ */
+export function parsePublicOrigin(value: string): string | undefined {
+  const url = URL.canParse(value) ? new URL(value) : undefined
+  const authority = value.trim().match(/^[a-z][a-z\d+.-]*:\/\/([^/?#]*)/i)?.[1]
+  if (!url || !["http:", "https:"].includes(url.protocol) || url.pathname !== "/" || url.search || url.hash || url.username || url.password || authority?.includes("@")) return undefined
+  return url.origin
+}
+
+function runtimePublicUrl(): string | undefined {
+  if (globalThis.process?.env?.NODE_ENV === "development") return undefined
+  const cloudflareValue = getActiveCloudflareEnv()?.[publicUrlEnv]
+  const value = typeof cloudflareValue === "string" ? cloudflareValue : globalThis.process?.env?.[publicUrlEnv]
+  if (!value) return undefined
+  const origin = parsePublicOrigin(value)
+  if (!origin) throw runtimeErrorDiagnostics.RUNTIME_PUBLIC_URL_INVALID({ value: JSON.stringify(value) })
+  return origin
+}
+
 function publicUrlConfig(): PublicUrlConfig {
-  return typeof __VITEHUB_PUBLIC_URL__ === "undefined" ? {} : __VITEHUB_PUBLIC_URL__
+  const built = typeof __VITEHUB_PUBLIC_URL__ === "undefined" ? undefined : __VITEHUB_PUBLIC_URL__
+  if (built && (built.url || Object.keys(built.agents ?? {}).length)) return built
+  const url = runtimePublicUrl()
+  return url ? { url } : {}
 }
 
 function applicationBasePath(): string {
@@ -36,8 +65,9 @@ function applicationBasePath(): string {
 }
 
 /**
- * The origins of `vitehub({ publicUrl })`: the one origin, or the origin of each Agent of the function form. Empty when
- * `publicUrl` is not set, such as in `vite dev` without a signed Console.
+ * The origins of `vitehub({ publicUrl })`: the one origin, or the origin of each Agent of the function form. Without a
+ * build-time `publicUrl`, the origin of `VITEHUB_PUBLIC_URL`. Empty when neither is set, such as in `vite dev` without a
+ * signed Console.
  */
 export function configuredPublicOrigins(): string[] {
   const config = publicUrlConfig()
@@ -54,8 +84,9 @@ function configuredAgentUrl(config: PublicUrlConfig, name: string): string | und
  * A configured origin always wins over the request: the single `vitehub({ publicUrl })` origin, then the origin of
  * the Agent, then, for a request, the configured origin with the same host as the request or the only configured origin. When
  * `publicUrl` configures several origins and none of them fits, the result is `undefined`: the request Host cannot
- * name a new origin. Only when nothing is configured, such as in `vite dev`, the request origin is the result.
- * Set `configuredOnly` when the request must not supply it in that case either.
+ * name a new origin. When the build sets no `publicUrl`, the `VITEHUB_PUBLIC_URL` variable of the server sets the
+ * single origin, except in `vite dev`. Only when nothing is configured, such as in `vite dev`, the request origin is
+ * the result. Set `configuredOnly` when the request must not supply it in that case either.
  */
 export function resolvePublicUrl(options: { agentName?: string, request?: Pick<Request, "url">, configuredOnly?: boolean } = {}): string | undefined {
   const config = publicUrlConfig()

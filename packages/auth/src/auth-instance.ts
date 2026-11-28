@@ -1,4 +1,5 @@
 import discoveredDefinition from "#vitehub/auth/definition"
+import { configuredPublicOrigins } from "@vite-hub/runtime/internal/public-url"
 import { betterAuth } from "better-auth"
 import { resolveAuthOptions, trustsProxyHeaders } from "./runtime-options.ts"
 import { throwAuthenticationProviderError } from "./errors.ts"
@@ -9,7 +10,7 @@ import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { authRequestEvent } from "./request.ts"
 
 import type { AuthRuntimeEnvResolver } from "./runtime-state.ts"
-import type { PublicUrlConfig, ViteHubContext } from "@vite-hub/runtime"
+import type { ViteHubContext } from "@vite-hub/runtime"
 import type {
   AuthBetterAuthRuntimeOptions,
   AuthDefinition,
@@ -18,15 +19,12 @@ import type {
   ViteHubAuth,
 } from "./types.ts"
 
-declare const __VITEHUB_PUBLIC_URL__: PublicUrlConfig | undefined
-
 function hasRequestRuntimeOptions(definition: AuthDefinition): boolean {
   return typeof definition.options === "function" || trustsProxyHeaders(definition.options)
 }
 
 function hasConfiguredPublicUrl(): boolean {
-  return typeof __VITEHUB_PUBLIC_URL__ !== "undefined"
-    && Boolean(__VITEHUB_PUBLIC_URL__?.url || Object.keys(__VITEHUB_PUBLIC_URL__?.agents ?? {}).length)
+  return configuredPublicOrigins().length > 0
 }
 
 export function envResolverFor(definition: AuthDefinition): AuthRuntimeEnvResolver | undefined {
