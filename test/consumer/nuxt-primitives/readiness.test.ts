@@ -34,6 +34,25 @@ it.each([400, 201])("returns the form's %i after a Nitro dev interruption", asyn
   expect(dispatch.mock.calls).toEqual([[path, init], [path, init]])
 })
 
+it("replays an idempotent run that a Nitro dev rebuild dropped", async () => {
+  const dropped = Response.json({ error: true, stack: ["socket hang up", "at Socket.socketOnEnd (node:_http_client:790:25)"], status: 500, message: "HTTPError" }, { status: 500 })
+  const dispatch = vi.fn()
+    .mockResolvedValueOnce(dropped)
+    .mockResolvedValueOnce(Response.json({ sum: 42 }))
+  const probe = withNitroReadiness("node-dev", dispatch, { replaySafe: true })
+  expect(await (await probe("/api/primitives/sandbox", { method: "POST" })).json()).toEqual({ sum: 42 })
+  expect(dispatch).toHaveBeenCalledTimes(2)
+})
+
+it("returns application 500s and dropped writes without a replay", async () => {
+  const dispatch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ message: "boom" }, { status: 500 }))
+    .mockResolvedValueOnce(Response.json({ stack: ["socket hang up"] }, { status: 500 }))
+  expect((await withNitroReadiness("node-dev", dispatch, { replaySafe: true })("/run", { method: "POST" })).status).toBe(500)
+  expect((await withNitroReadiness("node-dev", dispatch)("/run", { method: "POST" })).status).toBe(500)
+  expect(dispatch).toHaveBeenCalledTimes(2)
+})
+
 it("does not retry Nuxt writes, build probes, or application errors", async () => {
   const dispatch = vi.fn()
     .mockResolvedValueOnce(unavailable())
