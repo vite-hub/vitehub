@@ -414,6 +414,30 @@ describe("Site access in the Console", () => {
       expect((await visit.fetch(new Request(`${consoleOrigin}/visit?${query}`))).status, query).toBe(400)
     }
   })
+
+  it("opens a private http app linked with VITEHUB_CONSOLE_ALLOW_PRIVATE=true", async () => {
+    await setup()
+    const origin = "http://192.168.0.43:4749"
+    const project = (await createConsoleProjectStore(state.db as ConsoleDatabase, consoleSecret, "t-ada").create({ url: origin, createdBy: "u-ada" }))!
+    vi.stubGlobal("fetch", vi.fn(async (target: Request | string | URL, init?: RequestInit) => {
+      expect(String(target)).toBe(`${origin}/_vitehub/rpc`)
+      const body: unknown = JSON.parse(init?.body instanceof ArrayBuffer ? new TextDecoder().decode(init.body) : String(init?.body ?? "{}"))
+      const { operation } = operationRpcRequest(body)
+      return operationRpcResponse(body, operation === "project.get" ? { ok: true, value: { reference: [] } } : app.answer)
+    }))
+    state.user = { id: "u-ada" }
+    const appState = createSiteState()
+    const query = new URLSearchParams({ app: origin, state: await siteStateHash(appState), return: "/" })
+    expect((await visit.fetch(new Request(`${consoleOrigin}/visit?${query}`))).status).toBe(400)
+    vi.stubEnv("VITEHUB_CONSOLE_ALLOW_PRIVATE", "true")
+    const response = await visit.fetch(new Request(`${consoleOrigin}/visit?${query}`))
+    expect(response.status).toBe(303)
+    const location = new URL(response.headers.get("location")!)
+    expect(`${location.origin}${location.pathname}`).toBe(`${origin}/_vitehub/site`)
+    const keys = readConsolePublicKeys({ [project.keyVariable]: project.publicKey })
+    if (!(keys instanceof Map)) throw new Error(keys.message)
+    expect(await verifySiteToken({ token: location.searchParams.get("token")!, keys, origin, state: appState })).toMatchObject({ ok: true, claims: { sub: "u-ada" } })
+  })
 })
 
 describe("Impersonation and Content preview in the Console", () => {

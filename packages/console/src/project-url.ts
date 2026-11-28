@@ -40,7 +40,8 @@ export function isPrivateHost(hostname: string): boolean {
   return v6 === "::" || v6 === "::1" || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6) || v6.startsWith("::ffff:")
 }
 
-function privateHttpProjectUrl(value: string): string | undefined {
+/** Read a private `http://` project URL, such as `http://10.0.0.8:3000`, as it is stored when the Console links it. */
+export function privateHttpProjectUrl(value: string): string | undefined {
   if (!URL.canParse(value)) return undefined
   const url = new URL(value)
   if (url.protocol !== "http:" || url.username || url.password || !isPrivateHost(url.hostname)) return undefined

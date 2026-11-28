@@ -18,6 +18,7 @@ import {
   siteRoute,
 } from "@vite-hub/internal/site-token"
 
+import { privateHttpProjectUrl } from "../../src/project-url.ts"
 import { consoleProjects } from "../../src/projects.ts"
 import { hostedCommentGuestRoles } from "../../src/hosted-comments.ts"
 import {
@@ -37,7 +38,7 @@ import {
   sitePassSetCookie,
   siteTokenLocation,
 } from "../../src/site-access.ts"
-import { callProjectOperation, canManageProjects, consoleCallerUser, consoleJson, consoleProblem, consoleTeamCaller, projectNotFound, useConsoleProjects } from "./console.ts"
+import { allowPrivateProjects, callProjectOperation, canManageProjects, consoleCallerUser, consoleJson, consoleProblem, consoleTeamCaller, projectNotFound, useConsoleProjects } from "./console.ts"
 
 import type { SiteAccessPolicy, SiteCommentsAgent, SiteTokenTarget } from "@vite-hub/internal/site-token"
 import type { ConsoleSiteGrantRow, ConsoleSiteIntent, ConsoleSitePerson } from "../../src/site-access.ts"
@@ -201,7 +202,7 @@ async function intentVisit(request: Request, user: { id: string, name?: unknown,
 export const siteVisitRoute = withAnonymousAuthorization(() => true, async (request: Request, authorization) => {
   if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { headers: { allow: "GET, HEAD" }, status: 405 })
   const query = new URL(request.url).searchParams
-  const app = normalizeConsoleProjectUrl(query.get("app") ?? "")
+  const app = normalizeConsoleProjectUrl(query.get("app") ?? "") ?? (allowPrivateProjects() ? privateHttpProjectUrl(query.get("app") ?? "") : undefined)
   const state = query.get("state") ?? ""
   const path = query.get("return") || "/"
   const only = query.get("project")
