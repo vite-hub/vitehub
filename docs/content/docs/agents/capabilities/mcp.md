@@ -179,7 +179,7 @@ The caller of the tools is the Agent's Invoker:
 
 The route rules of the MCP route do not apply in process. The guard of the Agent route, its `invoker`, decides who reaches the tools. A network request to `/mcp` still needs a token, because only a direct call from `appMcp()` skips the token check, and no header can mark a request as in process.
 
-`appMcp()` needs `mcp` in `vitehub()`. Without it, the run fails with [`MCP_R0002`](/docs/mcp/limits-and-errors#mcp_r0002). It works on every host, Node, Cloudflare, and Vercel, because the build links the generated MCP handler into the server bundle.
+`appMcp()` needs `mcp` in `vitehub()`. Without it, the run fails with [`MCP_APP_SERVER_MISSING`](/docs/mcp/diagnostics/mcp_app_server_missing). It works on every host, Node, Cloudflare, and Vercel, because the build links the generated MCP handler into the server bundle.
 
 ## Limit a server to some Channels
 

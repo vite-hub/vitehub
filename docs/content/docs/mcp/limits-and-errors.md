@@ -37,10 +37,6 @@ A file in `server/mcp/tools/` has a name that MCP does not allow as a tool name.
 
 A tool sets `access`, but the MCP server has no `mcp.publicRoute` and its `auth` is not `'optional'`. The error names the tools. Set `mcp: { auth: 'optional' }` to serve them without sign-in on the same route, set `mcp: { route: '/mcp/account', publicRoute: '/mcp' }` to serve them on a second route, or remove `access` from the tools.
 
-### MCP_R0002
-
-An Agent uses `appMcp()` of `vite-hub/mcp/agent`, but the build has no app MCP server. Set `mcp: true` in `vitehub()` and add a tool to `server/mcp/tools/`. The Agent must run inside the app server, because a script outside the build has no app MCP server.
-
 ### SOURCE_B0010
 
 [Content](/docs/content/seo#page-mcp-server) also serves an MCP server at `/mcp` when `server/content.ts` sets `seo: { mcp: true }`. One route serves one MCP server, so the build stops. Give the app MCP server another `route` or `publicRoute`, such as `vitehub({ mcp: { route: '/mcp/app' } })`, or set `seo: { mcp: false }`.

@@ -3283,6 +3283,9 @@ importers:
       ai:
         specifier: 7.0.179
         version: 7.0.179(zod@4.6.7)
+      nitro:
+        specifier: catalog:unjs
+        version: 3.0.261103-rc
       publint:
         specifier: catalog:tooling
         version: 0.3.25

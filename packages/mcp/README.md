@@ -46,7 +46,7 @@ Turn it on with `vitehub({ auth: true, mcp: true })` and `mcpOAuth()` from `vite
 | `@vite-hub/mcp` | `defineMcpTool()`, `defineMcpPrompt()`, `defineMcpResource()`, `defineMcpHooks()`, and their types. Apps import it as `vite-hub/mcp`. |
 | `@vite-hub/mcp/vite` | `hubMcp()`, the Vite plugin that `vitehub({ mcp })` adds, and `discoverMcpTools()`. |
 | `@vite-hub/mcp/runtime` | `createMcpHandler()` and `createMcpOAuthDiscoveryHandler()`, which the generated server entry imports. |
-| `@vite-hub/mcp/agent` | `appMcp()`, a server of `mcp({ servers })` that calls the app MCP server in process as the Agent's Invoker. Apps import it as `vite-hub/mcp/agent`. It imports the generated handler through `#vitehub/mcp/handler`, which `hubMcp()` resolves. Without `hubMcp()`, it fails with `MCP_R0002`. |
+| `@vite-hub/mcp/agent` | `appMcp()`, a server of `mcp({ servers })` that calls the app MCP server in process as the Agent's Invoker. Apps import it as `vite-hub/mcp/agent`. It imports the generated handler through `#vitehub/mcp/handler`, which `hubMcp()` resolves. Without `hubMcp()`, it fails with `MCP_APP_SERVER_MISSING`. |
 | `@vite-hub/mcp/eval` | `runMcpEval()`, which scores the tool use of a model against the live tools of any MCP server. Apps import it as `vite-hub/mcp/eval`. It needs the optional peers `ai` and `@ai-sdk/mcp`. The other imports do not load them. |
 
 ## Agents

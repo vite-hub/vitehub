@@ -1,4 +1,4 @@
-import { H3Event } from "h3"
+import { H3Event } from "nitro/h3"
 
 import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -60,7 +60,7 @@ function inProcessRequest(input: string | URL | Request, init: RequestInit | und
 export function appMcp(options: AppMcpOptions = {}): (context: AppMcpContext) => Promise<AppMcpServerConfig> {
   return async (context) => {
     const { default: handler } = await import("#vitehub/mcp/handler")
-    if (!handler) throw mcpErrorDiagnostics.MCP_R0002()
+    if (!handler) throw mcpErrorDiagnostics.MCP_APP_SERVER_MISSING()
     const caller = appMcpCaller(context)
     const origin = context.request ? new URL(context.request.url).origin : "http://localhost"
     return {

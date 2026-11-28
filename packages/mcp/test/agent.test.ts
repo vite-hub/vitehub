@@ -87,9 +87,9 @@ describe("appMcp()", () => {
     expect(seen).toEqual([])
   })
 
-  it("fails with MCP_R0002 when the build has no app MCP server", async () => {
+  it("fails with MCP_APP_SERVER_MISSING when the build has no app MCP server", async () => {
     app.handler = undefined
     const resolve = appMcp()
-    await expect(resolve({ invoker: { id: "u1" } })).rejects.toMatchObject({ code: "MCP_R0002" })
+    await expect(resolve({ invoker: { id: "u1" } })).rejects.toMatchObject({ code: "MCP_APP_SERVER_MISSING" })
   })
 })
