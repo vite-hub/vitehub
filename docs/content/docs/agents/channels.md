@@ -1135,6 +1135,8 @@ const { messages, status, sendMessage, stop } = useChat(agent)
 </script>
 ```
 
+`useAgent()` takes the name of a discovered Agent. ViteHub writes the names from `server/agents` and `*.agent.ts` files to `.vitehub/types/agents.d.ts` during `nuxt prepare`, `vitehub types prepare`, dev, and build, so `useAgent('suport')` fails the type check. Before the first of these runs, any name type checks.
+
 `useChat()` sends each message to the chat route of the Agent's `webChat()` Channel. When the Agent has no such Channel, the route answers 404 with a message that tells you to add `channels: { web: webChat() }`.
 
 `useChat()` also gives a reactive `invocationId`, set when the route accepts a request. Link to the run in the Console with it: pass the path `/agents/~support/invocations/<invocationId>` to `hostedConsoleUrl()` from `vite-hub/runtime`. See [Links to the Console](/docs/console/site-access#link-to-the-console).

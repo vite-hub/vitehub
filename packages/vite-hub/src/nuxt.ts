@@ -1616,6 +1616,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   })
   if (options.agent) {
     addNuxtVueImports(nuxt, "vite-hub/agent/vue", agentVueComposables)
+    await requireOptionalOwner(ownerModules.agentVite, "agent").writeAgentNameTypes(projectRoot, resolveNuxtServerDirs(nuxt.options))
     // Nuxt disables dependency discovery; prebundle the AI SDK's CommonJS browser dependencies.
     const optimizeDeps = (nuxt.options.vite.optimizeDeps ??= {})
     const include = (optimizeDeps.include ??= [])

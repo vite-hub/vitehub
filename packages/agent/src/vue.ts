@@ -8,6 +8,7 @@ import { createAgentChatData } from "./messages.ts"
 
 import type { UseChatHelpers } from "@ai-sdk/vue"
 import type { ChatInit, UIMessage } from "ai"
+import type { ViteHubAgentName } from "./agent-names.ts"
 import type { AgentChatData } from "./messages.ts"
 import type { AgentChatStreamedPart } from "./internal/chat-data.ts"
 import type { ConnectedPage } from "./page.ts"
@@ -16,7 +17,7 @@ import type { ComputedRef, MaybeRefOrGetter } from "vue"
 declare const __VITEHUB_APP_BASE_URL__: string
 
 export interface AgentClient {
-  readonly name: string
+  readonly name: ViteHubAgentName
 }
 
 export type AgentChatInit<UI_MESSAGE extends UIMessage = UIMessage> = ChatInit<UI_MESSAGE> & {
@@ -45,7 +46,8 @@ export interface AgentChatHelpers<UI_MESSAGE extends UIMessage> extends UseChatH
   readonly invocationId: ComputedRef<string | undefined>
 }
 
-export function useAgent(name: string): AgentClient {
+/** The Agent named by its file in `server/agents`. A name that no Agent Definition has fails the type check. */
+export function useAgent(name: ViteHubAgentName): AgentClient {
   return { name }
 }
 
@@ -219,6 +221,7 @@ export function useChat<UI_MESSAGE extends UIMessage = UIMessage>(
 }
 
 export type { UseChatHelpers } from "@ai-sdk/vue"
+export type { ViteHubAgentName } from "./agent-names.ts"
 export { useAgentInvocation, useAgentInvocations } from "./invocations-vue.ts"
 export type {
   AgentInvocationDetailResult,

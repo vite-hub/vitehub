@@ -46,6 +46,7 @@ it.each([false, true].flatMap(dev => [undefined, false, true].map(noExternals =>
   }
 
   await viteHubNuxtModule({ agent: true, host: "node" }, nuxt)
+  await expect(readFile(join(rootDir, ".vitehub/types/agents.d.ts"), "utf8")).resolves.toContain('interface ViteHubAgentRegistry {\n    "support": true\n  }')
   expect(nuxt.options.vite.define).toMatchObject({
     __VITEHUB_APP_BASE_URL__: JSON.stringify("/portal/"),
   })
