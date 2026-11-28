@@ -702,6 +702,7 @@ function createServerEnvModule(
     "export async function unseal(purpose, sealed, options) { return await useSealing().unseal(purpose, sealed, options); }",
     "export async function loadServerEnv(event, options) { return await envRuntime.loadServerEnv(registry, event, { ...options, providers }); }",
     "export async function inspectServerEnv(event, options) { return await envRuntime.inspectServerEnv(registry, event, { ...options, providers }); }",
+    "export function warnMissingServerEnv(event) { return envRuntime.warnMissingServerEnv(registry, event); }",
     "export async function runWithServerEnv(event, callback, options) { return await callback(await loadServerEnv(event, options)); }",
     "",
   ].join("\n")

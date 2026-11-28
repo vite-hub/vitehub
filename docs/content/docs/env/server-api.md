@@ -129,7 +129,7 @@ export async function listIssues() {
 }
 ```
 
-`useServerEnv()` checks every declared value, not only the ones you read. If a required value is missing, every call throws `ENV_REQUIRED_MISSING`. Its message names the path and the variables to set. If the app can run without a value, mark it `optional: true`, or give it a default. Defaults go into the generated server code, so never give a secret one. Run `vitehub env check` before a release to list missing values.
+`useServerEnv()` checks every declared value, not only the ones you read. If a required value is missing, every call throws `ENV_REQUIRED_MISSING`. Its message names the path and the variables to set. If the app can run without a value, mark it `optional: true`, or give it a default. Defaults go into the generated server code, so never give a secret one. Run `vitehub env check` before a release to list missing values. A built server also checks when it starts: it logs one `ENV_SERVER_VALUES_MISSING` warning that names each missing required value and its variables, then serves. On Cloudflare the first request of each Worker isolate checks, because bindings come with requests. The check skips provider values and `vite dev`.
 
 On Cloudflare, Server Env also reads Worker bindings. Pass the request event, as in `useServerEnv(event)`, to read the bindings in its [Standard Context](/docs/runtime/context#standard-context). Without it, Server Env uses the active request. `loadServerEnv()`, `inspectServerEnv()`, and `runWithServerEnv()` take the same event. Pass it as `{ event }` to `deriveSecret()`. To give secrets to `wrangler dev` on a production build, see [Secrets in a local preview](/docs/frameworks-hosts/cloudflare#secrets-in-a-local-preview).
 

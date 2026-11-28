@@ -5,6 +5,7 @@ import { deriveViteHubSecret, readViteHubSecret, viteHubSecretMinimumLength } fr
 import { isViteHubError } from "@vite-hub/runtime"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { standardResultIssues } from "@vite-hub/internal/standard-schema"
+import { createConsoleReporter } from "nostics"
 
 import {
   asyncServerEnvRequired,
@@ -590,6 +591,34 @@ export function describeServerEnv(registry: EnvRuntimeRegistry): ServerEnvDescri
     }
   }
   return { entries }
+}
+
+/** A required Server Env value that the host does not set. */
+export interface MissingServerEnvValue {
+  /** The host variables that can supply the value. */
+  names: readonly string[]
+  path: string
+}
+
+const reportDiagnostic = createConsoleReporter()
+
+/**
+ * Logs one `ENV_SERVER_VALUES_MISSING` warning that names each required env-backed Server Env value without a value or
+ * a default, so a server says so when it starts and not on the first request that reads Server Env. Provider values are
+ * not read: `loadServerEnv()` reports them. Returns the values that the warning names.
+ */
+export function warnMissingServerEnv(registry: EnvRuntimeRegistry, event?: ViteHubContext): MissingServerEnvValue[] {
+  const env = runtimeEnv(event)
+  const missing: MissingServerEnvValue[] = []
+  for (const { entry, path } of runtimeRegistryEntries(registry)) {
+    if (!isRuntimeEnvEntry(entry) || !entry.required || entry.default !== undefined) continue
+    if (readRuntimeSource(entry, env).found) continue
+    missing.push({ names: (entry.source.names || [entry.source.name]).filter(name => hostVariableName.test(name)), path })
+  }
+  if (missing.length === 0) return missing
+  const values = missing.map(value => value.names.length ? `${value.path} (set ${value.names.join(" or ")})` : value.path).join(", ")
+  reportDiagnostic(envErrorDiagnostics.ENV_SERVER_VALUES_MISSING({ values }), {})
+  return missing
 }
 
 /** Returns whether an inspection entry makes `loadServerEnv()` fail: invalid, provider error, or required and missing. */

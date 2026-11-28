@@ -50,5 +50,9 @@ export const envErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ accessor }: { accessor: string }) => `\`${accessor}()\` ran outside a Vite build, so ViteHub did not generate the Env registry that it reads.`,
       fix: "Run the code through `vite dev`, `vite build`, or a framework that uses them, with `vitehub()` and Env on. A test that calls it needs the Vite plugin too.",
     },
+    ENV_SERVER_VALUES_MISSING: {
+      why: ({ values }: { values: string }) => `The server started without these required Server Env values: ${values}. Every \`useServerEnv()\` and \`loadServerEnv()\` call fails with ENV_REQUIRED_MISSING until they are set, also when the code reads another value.`,
+      fix: "Set each variable that the message names where the server runs: in the host environment for `node .output/server/index.mjs` (or with `node --env-file=.env`), with `wrangler secret put <NAME>` on Cloudflare (or in `.output/server/.dev.vars` for `wrangler dev`), or with `vitehub env push`. Or declare the value with `optional: true`. `vitehub env check` lists the missing values.",
+    },
   },
 })
