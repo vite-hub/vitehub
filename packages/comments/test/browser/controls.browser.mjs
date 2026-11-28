@@ -206,7 +206,6 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     await panel.getByRole("radio", { name: /Resolved/ }).click({ trial: true, timeout: 5000 })
     await panel.getByRole("button", { name: /Copy prompt|Copied/ }).click({ trial: true, timeout: 5000 })
     await panel.getByRole("link", { name: "Open in T3 Code" }).click({ trial: true, timeout: 5000 })
-    // At phone width the panel is a full-screen sheet over the island, so the person minimizes it first.
     await windowHost.getByRole("button", { name: "Minimize window" }).click({ timeout: 5000 })
     await page.locator("vitehub-comments [data-slot='comment-page-island-trigger']").click({ timeout: 5000 })
     await page.locator("vitehub-comments textarea[aria-label='Comment']").click({ timeout: 5000 })

@@ -99,7 +99,6 @@ export async function openList(bar: HTMLElement) {
   tool(bar, "All comments on this page")!.click()
 }
 
-/** Opens the whole-page composer from the island at the top, turning comment mode on first. */
 export async function wholePage(bar: HTMLElement, root: ParentNode = document.querySelector("vitehub-comments")!.shadowRoot!) {
   const trigger = () => root.querySelector<HTMLButtonElement>('[data-slot="comment-page-island-trigger"]')
   if (!tool(bar, "Stop commenting (C)")) tool(bar, "Comment on the page (C)")!.click()
