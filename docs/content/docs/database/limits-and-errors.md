@@ -295,10 +295,6 @@ A Database Definition still uses `config.ts`. The Database `<name>` is now `serv
 
 D1 output needs the database id and name at build time, so create the database before the first production build. Set `cloudflare.databaseId` and `cloudflare.databaseName`, or run `vitehub provision run --host cloudflare`. In the Nuxt module options, the names are `database.databaseId` and `database.databaseName`. To create the database, read [Create the D1 database](/docs/guides/cloudflare-d1#create-the-d1-database). For values known only at runtime, use D1 HTTP or a remote libSQL connection.
 
-### DATABASE_MISSING_HOSTED_CONNECTION
-
-A Vercel build found a Database that would use a local SQLite file. A Vercel Function keeps no file between requests, so set a remote libSQL `connection.url` and `connection.authToken`, for example from `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`. In Nuxt, set them in `vitehub.database.connection`. See [Select a hosted database for Vercel](/docs/database/hosts#select-a-hosted-database-for-vercel). D1 over HTTP and Postgres also work.
-
 ### DATABASE_MIXED_DEFINITIONS
 
 `src/database.ts` defines the default Database beside named Databases. Move the Databases to `server/databases/<name>.ts`, with `server/databases/default.ts` for the default one.
