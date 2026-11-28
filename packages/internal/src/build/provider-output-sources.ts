@@ -918,6 +918,12 @@ function resolveTsconfigReference(config: string, reference: string): string | u
   }
 }
 
+function resolveTsconfigProjectReference(config: string, reference: string): string | undefined {
+  const path = resolve(dirname(config), reference)
+  const file = existsSync(path) && statSync(path).isDirectory() ? resolve(path, "tsconfig.json") : path
+  return existsSync(file) && statSync(file).isFile() ? file : undefined
+}
+
 async function tsconfigSourcesForPaths(root: string, paths: string[]): Promise<string[]> {
   const pending: string[] = []
   for (const path of paths) {
@@ -939,11 +945,13 @@ async function tsconfigSourcesForPaths(root: string, paths: string[]): Promise<s
     if (sources.has(config)) continue
     sources.add(config)
     try {
-      // SAFETY: TypeScript config inheritance only reads the optional string or string-array `extends` field.
-      const parsed = parseJsonWithComments(await readFile(config, "utf8")) as { extends?: string | string[] }
-      const references = Array.isArray(parsed.extends) ? parsed.extends : parsed.extends ? [parsed.extends] : []
-      for (const reference of references) {
-        const resolved = resolveTsconfigReference(config, reference)
+      // SAFETY: TypeScript config inheritance reads the optional `extends` field and the project `references` paths.
+      const parsed = parseJsonWithComments(await readFile(config, "utf8")) as { extends?: string | string[], references?: Array<{ path?: unknown }> }
+      const extended = (Array.isArray(parsed.extends) ? parsed.extends : parsed.extends ? [parsed.extends] : [])
+        .map(reference => resolveTsconfigReference(config, reference))
+      const projects = (Array.isArray(parsed.references) ? parsed.references : [])
+        .map(reference => typeof reference?.path === "string" ? resolveTsconfigProjectReference(config, reference.path) : undefined)
+      for (const resolved of [...extended, ...projects]) {
         if (resolved && !sources.has(resolved)) pending.push(resolved)
       }
     }

@@ -2,7 +2,7 @@ import { invariant } from "@vite-hub/internal/invariant"
 import { isAsyncIterable } from "./internal/stream-result.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { usageRecordFromStreamChunk } from "./agent-output.ts"
-import { chatgptGatewayDiagnostic, diagnosticErrorText } from "./agent-error.ts"
+import { aiGatewayAuthenticationDiagnostic, chatgptGatewayDiagnostic, diagnosticErrorText } from "./agent-error.ts"
 import { hostReadableStream, isResponse } from "./internal/response.ts"
 
 import type { AgentUIMessageStreamProjection, AgentUsageRecord, MaybePromise } from "./types.ts"
@@ -588,9 +588,7 @@ export async function finalizeUiMessageStreamOutput(
   }
   let streamedUsageRecord: AgentUsageRecord | undefined
   const stream = projectUiMessageStream(normalizeUiMessageStream(hasUiMessageStream
-    // The AI SDK hides every error behind its default text. A ChatGPT plan diagnostic names the reader's fix, such as
-    // sign-in or the usage limit, so it reaches the chat like it does before the stream starts.
-    ? rendered.toUIMessageStream({ onError: (error: unknown) => chatgptGatewayDiagnostic(error) ?? "An error occurred." })
+    ? rendered.toUIMessageStream({ onError: (error: unknown) => chatgptGatewayDiagnostic(error) ?? aiGatewayAuthenticationDiagnostic(error) ?? "An error occurred." })
     : hasAsyncIterable
       ? createAgentUIMessageStream({
           execute: async ({ writer }) => await writeEventsToUiMessageStream(writer, rendered, {
