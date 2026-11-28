@@ -1,6 +1,6 @@
 ---
 description: "Fix DATABASE_MISSING_VERCEL_CONNECTION in ViteHub. A Vercel build has a SQLite Database without a remote connection. Set a libSQL URL."
-seo.title: "DATABASE_MISSING_VERCEL_CONNECTION: no remote Database on Vercel"
+seo.title: "DATABASE_MISSING_VERCEL_CONNECTION"
 ---
 
 A Vercel build stops with `DATABASE_MISSING_VERCEL_CONNECTION`. The message names each SQLite Database that has no remote connection.

@@ -22,7 +22,7 @@ describe("Nuxt hosted Database module preparation", () => {
     try {
       await mkdir(dirname(definition), { recursive: true })
       // Cloudflare needs a D1 resource for each Definition. Without one, the Vite build removes the hosted runtime.
-      const cloudflare = provider === "cloudflare" ? `cloudflare: { databaseId: "db-id", databaseName: "db" },` : ""
+      const cloudflare = provider === "cloudflare" ? `cloudflare: { databaseId: "db-id", databaseName: "db" },` : `cloudflare: { databaseId: "db-id", databaseName: "db", http: true },`
       await writeFile(definition, `export default defineDatabase({ ${name === "default" ? "" : `name: ${JSON.stringify(name)},`} ${cloudflare} schema: {} })\n`)
       await hubDatabase({ projectRoot: "service" })(undefined, {
         hook: (event: string, callback: (config: Record<string, unknown>) => void | Promise<void>) => {
