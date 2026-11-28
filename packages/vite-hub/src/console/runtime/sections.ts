@@ -76,7 +76,7 @@ export const consoleSectionDetails: Readonly<Record<ConsoleBuiltinSectionId, Con
   },
   site: {
     description: "Sign your browsers and invited guests in to the site, for the page tools.",
-    icon: "i-lucide-globe-lock",
+    icon: "i-vitehub-site",
     label: "Site access",
     routeName: "vitehub-console-site",
   },

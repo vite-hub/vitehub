@@ -121,6 +121,7 @@ describe("Console that the app refuses", () => {
       await vi.waitFor(() => expect(root.querySelector("[aria-label=Primitives]")?.textContent).toContain("KV"))
       expect(root.textContent).not.toContain("The app refused this Console")
       expect(root.querySelector('[aria-label=Primitives] a[data-route="vitehub-console-kv"]')).not.toBeNull()
+      expect(root.querySelector("[aria-label=Primitives]")?.textContent?.trim()).toBe("KV")
     }
     finally { app.unmount() }
   })

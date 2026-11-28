@@ -47,6 +47,7 @@ Server Primitives use their `vite-hub/<name>` import name.
 | `sandbox` | Sandbox and Sandbox Tasks |
 | `schedule` | Schedule |
 | `shell` | Shell |
+| `site` | Site access |
 | `source` | Source |
 | `sync` | Sync |
 | `ui` | UI |
