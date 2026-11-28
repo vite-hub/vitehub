@@ -57,24 +57,45 @@ Behind a proxy that ends TLS, the server can see `http://` while the browser sen
 
 ## Calls
 
-`useConnection(name, options)` returns a client:
+`useConnection(name, options)` returns a client for the Connection `name`:
 
-| Method | Behavior |
+| Member | Returns |
 | --- | --- |
-| `call(operation, input)` | Runs a typed Operation: an `id`, an `effect` (`read` or `write`), and a `request(input)` builder. |
-| `fetch(url, init)` | Sends a request with the access token. `GET` and `HEAD` are reads with the id `fetch.get` or `fetch.head`. Other methods are writes. |
-| `status()` | Resolves the status, such as `'connected'`. An unknown name, or a store without `VITEHUB_CONNECTIONS_KEY` or the ViteHub Database, returns `'disconnected'`. Other failures, such as a database that cannot open, reject. |
+| `<api>.<method>(input, { signal })` | `[error, data]`. Each method that `api` lists in the definition, such as `gmail.users.labels.list({ userId: 'me' })`. `data` is the provider response body. A provider error status is an `error` with `CONNECTIONS_PROVIDER_FAILED`. |
+| `fetch(url, init)` | `[error, response]`. Sends a request with the access token. `response` is a Web `Response`, and a provider error status is in `response.status`, not in `error`. `GET` and `HEAD` are reads with the id `fetch.get` or `fetch.head`. Other methods are writes. |
+| `status()` | The status, such as `'connected'`. An unknown name, or a store without `VITEHUB_CONNECTIONS_KEY` or the ViteHub Database, returns `'disconnected'`. Other failures, such as a database that cannot open, reject. |
+| `name` | The Connection name. |
 
-Each call checks access, gets a valid token, and sends the request. ViteHub refreshes the token 60 seconds before it expires. On a `401`, it refreshes and retries once. If the provider rejects the refresh token, the status becomes `needs-reconnect`.
+The methods and `fetch()` do not throw when the call fails at run time. They return the error as the first item of the tuple. The error has one of these codes: `CONNECTIONS_APPROVAL_REQUIRED`, `CONNECTIONS_DENIED`, `CONNECTIONS_INVALID_INPUT`, `CONNECTIONS_NEEDS_RECONNECT`, `CONNECTIONS_NOT_CONNECTED`, `CONNECTIONS_ORIGIN_NOT_ALLOWED`, `CONNECTIONS_PROVIDER_FAILED`, or `CONNECTIONS_UNAVAILABLE`. A configuration error, such as an unknown name or a missing `VITEHUB_CONNECTIONS_KEY`, throws. `isConnectionError(error, codes)` from `vite-hub/connections/server` checks the code.
+
+```ts [server/api/messages/[id].get.ts] fragment
+import { defineEventHandler, getRouterParam } from 'h3'
+import { isConnectionError, useConnection } from 'vite-hub/connections/server'
+
+export default defineEventHandler(async (event) => {
+  const id = getRouterParam(event, 'id')
+  const [error, response] = await useConnection('google').fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}`)
+  if (isConnectionError(error, ['CONNECTIONS_NOT_CONNECTED', 'CONNECTIONS_NEEDS_RECONNECT'])) return { connected: false }
+  if (error) throw error
+  if (response.status === 404) return { found: false }
+  if (!response.ok) throw new Error(`Gmail returned ${response.status}`)
+  return await response.json()
+})
+```
+
+- The Connection failure, such as an account that is not connected, comes back in `error`.
+- The Gmail failure, such as `404` for a deleted message, comes back in `response`. Read `response.status` before the body.
+- A typed method, such as `gmail.users.messages.get()`, returns the same Gmail `404` in `error`, with `CONNECTIONS_PROVIDER_FAILED`.
+
+Each call checks access, gets a valid token, and sends the request. ViteHub refreshes the token 60 seconds before it expires. On a `401`, it refreshes and retries once. If the provider rejects the refresh token, the status becomes `reauth_required` and calls return `CONNECTIONS_NEEDS_RECONNECT`.
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `event` | None | The request event. Its route is the actor, such as `GET /api/labels`. |
-| `actor` | Route from `event`, else `{ id: 'server', kind: 'service' }` | Actor for access rules and activity. An `agent:` actor fails with `CONNECTIONS_INVALID_ACTOR`, because only the Agent runtime gives Agent actors, through Connection capabilities. |
-| `dryRun` | `false` | Writes return `{ skipped: 'dry-run', operation }` without calling the provider. `fetch` returns `204` with the `x-vitehub-connection-skipped` header. |
-| `audit` | `'changes'` | `'changes'` records writes, denials, skipped calls, and failures. `'all'` also records reads. |
-| `signal` | None | Cancels token refresh, lease waits, and the request with its response body. |
-| `trace` | None | `traceId`, `invocationId`, `runId`, and `tool`, to link activity to a trace. |
+| `actor` | `'server'` | Actor for access rules and activity, such as `schedule:gmail`. An `agent:` actor fails with `CONNECTIONS_INVALID_ACTOR`, because only the Agent runtime gives Agent actors, through Connection capabilities. |
+| `dryRun` | `false` | Writes do not call the provider. A typed write returns `[undefined, undefined]`. `fetch()` returns a `204` response. |
+| `onEffect` | None | Gets each write that `dryRun` skips. |
+| `rejectApprovals` | `false` | A write that needs approval returns `CONNECTIONS_DENIED` at once, and stores no request to approve later. |
+| `traceId`, `invocationId` | None | Link activity to a trace and an Invocation. |
 
 ## Activity
 
