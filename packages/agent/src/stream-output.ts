@@ -2,7 +2,7 @@ import { invariant } from "@vite-hub/internal/invariant"
 import { isAsyncIterable } from "./internal/stream-result.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { usageRecordFromStreamChunk } from "./agent-output.ts"
-import { aiGatewayAuthenticationDiagnostic, chatgptGatewayDiagnostic, diagnosticErrorText } from "./agent-error.ts"
+import { aiGatewayAuthenticationDiagnostic, chatgptGatewayDiagnostic, diagnosticErrorText, readAgentErrorProperty } from "./agent-error.ts"
 import { hostReadableStream, isResponse } from "./internal/response.ts"
 
 import type { AgentUIMessageStreamProjection, AgentUsageRecord, MaybePromise } from "./types.ts"
@@ -86,6 +86,23 @@ function uiMessageStreamErrorText(error: unknown): string {
   const code: unknown = Reflect.get(error, "code")
   const fix: unknown = Reflect.get(error, "fix")
   return typeof code === "string" && typeof fix === "string" && !relayedErrorCodes.has(code) ? diagnosticErrorText(code, error.message) : error.message
+}
+
+/**
+ * The `onError` text of an AI SDK UI message stream, which also becomes the `errorText` of a failed tool call. The AI SDK
+ * default hides every error, because a provider or tool error can quote a secret. A ViteHub diagnostic with a fix is
+ * written for the developer, so the tool card shows its code, message, and fix. Every other error keeps the default.
+ * A tool that throws a diagnostic arrives wrapped in AGENT_R0009, so the tool's own diagnostic is read from its cause.
+ */
+function uiMessageStreamOnErrorText(thrown: unknown): string {
+  const gateway = chatgptGatewayDiagnostic(thrown) ?? aiGatewayAuthenticationDiagnostic(thrown)
+  if (gateway) return gateway
+  const error = readAgentErrorProperty(thrown, "code") === "AGENT_R0009" ? readAgentErrorProperty(thrown, "cause") : thrown
+  const code = readAgentErrorProperty(error, "code")
+  const fix = readAgentErrorProperty(error, "fix")
+  const message = readAgentErrorProperty(error, "message")
+  if (typeof code !== "string" || typeof fix !== "string" || !fix || typeof message !== "string" || relayedErrorCodes.has(code)) return "An error occurred."
+  return `${diagnosticErrorText(code, message)}\nFix: ${fix}`
 }
 
 function createAgentUIMessageStream(options: {
@@ -588,7 +605,7 @@ export async function finalizeUiMessageStreamOutput(
   }
   let streamedUsageRecord: AgentUsageRecord | undefined
   const stream = projectUiMessageStream(normalizeUiMessageStream(hasUiMessageStream
-    ? rendered.toUIMessageStream({ onError: (error: unknown) => chatgptGatewayDiagnostic(error) ?? aiGatewayAuthenticationDiagnostic(error) ?? "An error occurred." })
+    ? rendered.toUIMessageStream({ onError: uiMessageStreamOnErrorText })
     : hasAsyncIterable
       ? createAgentUIMessageStream({
           execute: async ({ writer }) => await writeEventsToUiMessageStream(writer, rendered, {
