@@ -8,8 +8,9 @@ import type { AgentPresetConfig, AgentPresetOptions, ConfiguredAgentDefinition }
 export type { AgentPresetConfig, AgentPresetOptions, ConfiguredAgentDefinition } from "./agent-presets.ts"
 import { invocationUsageWithAuxiliaryCalls } from "./internal/auxiliary-usage.ts"
 import { hasChatMessageHeaders, stripEchoedChatMessageMetadata } from "./internal/chat-message-header.ts"
-import { agentLayerMetadata, agentLayerParents, createConfiguredAgentDefinition, rememberAgentLayerOptions, resolveAgentLayerOptions } from "./agent-layers.ts"
+import { agentLayerMetadata, createConfiguredAgentDefinition, rememberAgentLayerOptions, resolveAgentLayerOptions } from "./agent-layers.ts"
 import { readDiscoveredAgentIdentity, readDiscoveredAgentName } from "./internal/discovered-agent-name.ts"
+import { agentParentNames } from "./internal/agent-definition-identity.ts"
 import { agentHostCapabilities } from "./internal/host-capabilities.ts"
 import { agentDefinitionSourceSymbol } from "./internal/agent-definition-source.ts"
 import { asUnknownBoundary, isRuntimeObject, isRuntimeRecord } from "./internal/runtime-type.ts"
@@ -948,21 +949,6 @@ type IdentityRuntimeContext<TRuntimeConfig extends AgentRuntimeConfig = AgentRun
 
 interface DefaultAgentWorkflowRuntimeBinding extends AgentWorkflowRuntimeBinding {
   discoveryDefault: true
-}
-
-/**
- * Names of the Agents that a registered Agent Definition extends, nearest first. Connection access rules
- * fall back to theirs. An inline Definition that is not discovered under `server/agents/` gets none.
- */
-function agentParentNames(agent: object, name: string): string[] {
-  if (!readDiscoveredAgentName(agent)) return []
-  const names: string[] = []
-  for (const parent of agentLayerParents(agent)) {
-    const explicitName: unknown = Reflect.get(parent, "name")
-    const parentName = typeof explicitName === "string" && explicitName ? explicitName : readDiscoveredAgentName(parent)
-    if (parentName && parentName !== name && !names.includes(parentName)) names.push(parentName)
-  }
-  return names
 }
 
 function withAgentIdentityOwner<TRuntimeConfig extends AgentRuntimeConfig>(
