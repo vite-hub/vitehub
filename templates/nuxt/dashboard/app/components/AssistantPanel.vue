@@ -2,7 +2,8 @@
 import { SparklesIcon } from "@lucide/vue"
 import type { AssistantAnswer } from "~~/server/api/dashboard/assistant/last.get"
 import { Button } from "@/components/ui/button"
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { Sheet, SheetContent, SheetDescription, SheetHeader } from "@/components/ui/sheet"
+import SheetTitle from "@/components/ui/sheet/SheetTitle.vue"
 import { Textarea } from "@/components/ui/textarea"
 
 const open = defineModel<boolean>("open", { default: false })

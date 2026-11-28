@@ -12,16 +12,35 @@ const mode = ref<"sign-in" | "sign-up">("sign-in")
 const form = reactive({ name: "", email: "", password: "" })
 const pending = ref(false)
 const failure = ref("")
+const oauthQuery = computed(() => {
+  const query = route.fullPath.split("#", 1)[0]?.split(/\?(.*)/s)[1]
+  return query && new URLSearchParams(query).has("sig") ? query : undefined
+})
 
 async function submit() {
   pending.value = true
   failure.value = ""
-  const { error } = mode.value === "sign-in"
-    ? await signIn.email({ email: form.email, password: form.password })
-    : await signUp.email({ name: form.name, email: form.email, password: form.password })
-  pending.value = false
-  if (error) failure.value = error.message ?? error.statusText
-  else await navigateTo(typeof route.query.redirect === "string" ? route.query.redirect : "/dashboard")
+  try {
+    if (oauthQuery.value) {
+      const result = await $fetch<{ url: string }>("/api/auth/sign-in/email", {
+        method: "POST",
+        body: { email: form.email, password: form.password, oauth_query: oauthQuery.value },
+      })
+      window.location.assign(result.url)
+      return
+    }
+    const { error } = mode.value === "sign-in"
+      ? await signIn.email({ email: form.email, password: form.password })
+      : await signUp.email({ name: form.name, email: form.email, password: form.password })
+    if (error) failure.value = error.message ?? error.statusText
+    else await navigateTo(typeof route.query.redirect === "string" ? route.query.redirect : "/dashboard")
+  }
+  catch {
+    failure.value = "Sign-in failed. Check your details and try again."
+  }
+  finally {
+    pending.value = false
+  }
 }
 
 useSeoMeta({ title: "Sign in" })
@@ -59,7 +78,7 @@ useSeoMeta({ title: "Sign in" })
         </form>
       </CardContent>
     </Card>
-    <p class="text-sm text-muted-foreground">
+    <p v-if="!oauthQuery" class="text-sm text-muted-foreground">
       <template v-if="mode === 'sign-in'">
         {{ t`New to the team?` }}
         <button type="button" class="cursor-pointer font-medium text-foreground underline underline-offset-4" @click="mode = 'sign-up'">{{ t`Create an account` }}</button>

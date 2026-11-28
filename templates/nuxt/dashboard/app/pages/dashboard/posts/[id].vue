@@ -12,6 +12,8 @@ definePageMeta({ layout: "dashboard" })
 const route = useRoute()
 const isNew = route.params.id === "new"
 const { data: post } = await useFetch(`/api/dashboard/posts/${route.params.id}`, { immediate: !isNew })
+if (!isNew && !post.value) throw createError({ statusCode: 404, statusMessage: "Post not found" })
+const digest = ref(post.value?.digest ?? null)
 const form = reactive({
   id: isNew ? "" : String(route.params.id),
   title: post.value?.title ?? "",
@@ -26,8 +28,9 @@ const slug = computed(() => form.id || form.title.toLowerCase().normalize("NFKD"
 async function save(publish: boolean) {
   pending.value = true
   try {
-    const { id, ...data } = form
-    await $fetch(`/api/dashboard/posts/${slug.value}`, { method: "PUT", body: { ...data, publish } })
+    const { title, description, date, body } = form
+    const saved = await $fetch(`/api/dashboard/posts/${slug.value}`, { method: "PUT", body: { title, description, date, body, publish, ifDigest: digest.value } })
+    digest.value = saved.digest
     toast.success(publish ? t`Published. Readers see it on the blog.` : t`Draft saved.`)
     if (isNew) await navigateTo(`/dashboard/posts/${slug.value}`, { replace: true })
   }
