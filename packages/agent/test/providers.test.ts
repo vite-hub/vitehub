@@ -2898,6 +2898,31 @@ export default defineAgent({
     }
   })
 
+  it("writes local SQLite state in the project root when Nuxt sets the Vite root to app/", async () => {
+    vi.stubEnv("VITEHUB_HOST", undefined)
+    const { hubAgent } = await import("../src/vite.ts")
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-nuxt-state-root-"))
+    try {
+      await mkdir(join(root, "app"), { recursive: true })
+      await mkdir(join(root, "server", "agents"), { recursive: true })
+      await writeFile(join(root, "nuxt.config.ts"), "export default {}", "utf8")
+      await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
+      const plugin = hubAgent()
+      const config = { root: join(root, "app"), __vitehubProjectRoot: root, __vitehubServerDirs: [join(root, "server")] }
+      await resolveAgentViteConfig(plugin, config, { command: "serve", mode: "development" })
+      if (typeof plugin.configResolved === "function") {
+        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
+        await plugin.configResolved.call({} as never, { command: "serve", ...config } as never)
+      }
+
+      const webhookRoute = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
+      expect(webhookRoute).toContain(JSON.stringify(pathToFileURL(join(root, ".vitehub/data/agent-state.sqlite")).href))
+      expect(webhookRoute).not.toContain(JSON.stringify(pathToFileURL(join(root, "app/.vitehub/data/agent-state.sqlite")).href))
+    } finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
   it("writes local SQLite state in Vite development with a Cloudflare production preset", async () => {
     vi.stubEnv("VITEHUB_HOST", undefined)
     const { hubAgent } = await import("../src/vite.ts")
