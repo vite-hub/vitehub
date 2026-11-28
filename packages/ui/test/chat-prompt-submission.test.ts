@@ -4,9 +4,12 @@ import type { ChatStatus, FileUIPart } from "ai";
 import UButton from "@nuxt/ui/components/Button.vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { h } from "vue";
+import { type DefineComponent, h } from "vue";
 import * as attachments from "../registry/prompt-input/files.ts";
-import { PromptInput, PromptInputTextarea } from "../src/components/prompt-input.ts";
+import { PromptInput as PromptInputSFC, PromptInputTextarea } from "../src/components/prompt-input.ts";
+import type { PromptInputProps } from "../registry/prompt-input/types.ts";
+
+const PromptInput = PromptInputSFC as DefineComponent<PromptInputProps>;
 
 const filePart: FileUIPart = {
   filename: "notes.txt",

@@ -973,7 +973,7 @@ describe("sizes", () => {
 describe("icons", () => {
   const UIcon = defineComponent({ setup: (_props, { attrs }) => () => h("span", { "data-icon": attrs.name }) });
   const icons = (wrapper: VueWrapper) => [
-    ...wrapper.findAll("button[aria-label]").map(button => `${button.attributes("aria-label")}: ${button.attributes("icon")}`),
+    ...wrapper.findAll("button[aria-label]").map(button => `${button.attributes("aria-label")}: ${button.attributes("icon") ?? button.element.querySelector("[data-icon]")?.getAttribute("data-icon")}`),
     ...wrapper.findAll("[data-icon]").map(icon => `icon: ${icon.attributes("data-icon")}`),
   ];
 
@@ -1396,7 +1396,7 @@ describe("composer layout", () => {
   it("draws attach as a ghost icon in a row box and as an outlined button in a bordered one", () => {
     const attach = (layout?: "row") =>
       keep(mount(withState(() => h(CommentComposer, { autofocus: false, guard: false, layout })), { attachTo: document.body, global }))
-        .get('button[aria-label="Add attachment"]').attributes("variant");
+        .get('button[aria-label="Add attachment"]').attributes("data-variant");
     expect(attach()).toBe("outline");
     expect(attach("row")).toBe("ghost");
   });

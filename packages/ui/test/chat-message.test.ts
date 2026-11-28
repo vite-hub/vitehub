@@ -43,7 +43,7 @@ describe("ChatMessage", () => {
       "data-role": "user",
       id: "u",
     });
-    expect(userMessage.get("[data-slot=bubble]").attributes()).toMatchObject({ "data-align": "end", "data-variant": "secondary" });
+    expect(userMessage.get("[data-slot=bubble]").attributes()).toMatchObject({ "data-align": "end", "data-variant": "soft" });
     expect(userMessage.get("[data-slot=bubble-content] [data-slot=message-parts]").text()).toBe("Hi");
 
     expect(assistantMessage.get("[data-slot=message]").attributes()).toMatchObject({ "aria-label": "Assistant message", "data-align": "start" });

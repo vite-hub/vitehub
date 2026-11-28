@@ -56,7 +56,7 @@
     {
       "path": "components/vitehub/prompt-input/index.ts",
       "type": "registry:component",
-      "content": "export { default as PromptInput } from \"./PromptInput.vue\";\nexport { default as PromptInputAttach } from \"./PromptInputAttach.vue\";\nexport { default as PromptInputAttachments } from \"./PromptInputAttachments.vue\";\nexport { default as PromptInputSubmit } from \"./PromptInputSubmit.vue\";\nexport { default as PromptInputTextarea } from \"./PromptInputTextarea.vue\";\nexport { default as PromptInputToolbar } from \"./PromptInputToolbar.vue\";\nexport { fileToUIPart, matchesAccept, nextPromptFiles } from \"./files.ts\";\nexport type * from \"./types.ts\";\n"
+      "content": "export { default as PromptInput } from \"./PromptInput.vue\";\nexport { default as PromptInputAttach } from \"./PromptInputAttach.vue\";\nexport { default as PromptInputAttachments } from \"./PromptInputAttachments.vue\";\nexport { default as PromptInputSubmit } from \"./PromptInputSubmit.vue\";\nexport { default as PromptInputTextarea } from \"./PromptInputTextarea.vue\";\nexport { default as PromptInputToolbar } from \"./PromptInputToolbar.vue\";\nexport type * from \"./types.ts\";\n"
     },
     {
       "path": "components/vitehub/prompt-input/prompt-input.css",

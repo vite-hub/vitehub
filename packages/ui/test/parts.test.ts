@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { mount } from "@vue/test-utils";
 import { renderToString } from "@vue/server-renderer";
-import { createSSRApp, h, nextTick, ref } from "vue";
+import { createSSRApp, h, nextTick, ref, type VNode } from "vue";
 import { describe, expect, it } from "vitest";
 import {
   Attachment,
@@ -63,7 +63,7 @@ describe("shadcn/ui parts", () => {
           h(Bubble, { variant: "soft" }, () => [
             h(BubbleContent, null, {
               default: () => "Read the docs",
-              render: ({ props, children }: { props: Record<string, unknown>; children: () => unknown }) => h("a", { ...props, href: "/docs" }, children()),
+              render: ({ props, children }: { props: Record<string, unknown>; children: () => VNode[] }) => h("a", { ...props, href: "/docs" }, children()),
             }),
             h(BubbleReactions, { side: "top" }, () => "👍"),
           ]),

@@ -2,12 +2,15 @@
 
 import type { ChatStatus } from "ai";
 import { flushPromises, mount } from "@vue/test-utils";
-import { defineComponent, effectScope, h } from "vue";
+import { type DefineComponent, defineComponent, effectScope, h } from "vue";
 import { describe, expect, it, vi } from "vitest";
-import { PromptInput, PromptInputSubmit, PromptInputTextarea, PromptInputToolbar } from "../src/components/prompt-input.ts";
+import { PromptInput as PromptInputSFC, PromptInputSubmit, PromptInputTextarea, PromptInputToolbar } from "../src/components/prompt-input.ts";
+import type { PromptInputProps } from "../registry/prompt-input/types.ts";
 import { ChatSession } from "../src/components/chat-session.ts";
 import { nextPromptFiles } from "../src/internal/prompt-files.ts";
 import { useAgentAttachments } from "../src/composables/attachments.ts";
+
+const PromptInput = PromptInputSFC as DefineComponent<PromptInputProps>;
 
 describe("ChatSession", () => {
   it("keeps session header and footer slots out of message rendering", () => {
