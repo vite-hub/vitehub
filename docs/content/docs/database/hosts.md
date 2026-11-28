@@ -258,7 +258,7 @@ Use the binding name of your Database, `DB` by default. Wrangler keeps the local
 A project `wrangler.json`, `wrangler.jsonc`, or `wrangler.toml` can still declare a D1 binding that ViteHub also writes, for example one kept from NuxtHub. Nitro merges that file into the generated config. ViteHub then keeps one entry per binding name, at the top level and in each `env`:
 
 - ViteHub's entry wins. The project entry only fills missing fields, such as `preview_database_id` or `migrations_table`.
-- An all-zero `database_id` or `preview_database_id`, such as `00000000-0000-4000-8000-000000000000` in a Deploy to Cloudflare template, names no database. A real id from either side replaces it. A primary `database_id` that stays all-zero is left out, so Wrangler provisions the database on deploy.
+- An all-zero `database_id` or `preview_database_id`, such as `00000000-0000-4000-8000-000000000000` in a Deploy to Cloudflare template, names no database. A real ID from either side replaces it. A primary `database_id` that stays all-zero is left out. On a production deploy, Wrangler can resolve a name-only binding that the project owns; ViteHub-managed bindings need a provisioned ID before deploy.
 - An unresolved `preview_database_id` is kept, so remote development does not fall back to production. Replace it with a real preview database ID before you use remote development.
 - ViteHub keeps its own `migrations_dir` and ignores the project's `migrations_dir` and `migrations_pattern`, because the staged migrations live there.
 - A different `database_id`, `database_name`, or `preview_database_id` fails the build with [`DATABASE_WRANGLER_BINDING_CONFLICT`](/docs/database/limits-and-errors#database_wrangler_binding_conflict).
@@ -322,7 +322,7 @@ export default defineConfig({
 :::
 ::
 
-Run `vitehub provision run --host cloudflare` to write the D1 id to `.vitehub/provision.json`. A Cloudflare production build without an id in provision state or `database.databaseId` writes the D1 binding with `database_name` and no `database_id`. `vitehub deploy` provisions the database before the build, so its output has the id. A deploy of output without the id, such as `vitehub deploy --no-build --no-provision`, stops with [`SETUP_DEPLOY_D1_DATABASE_ID_MISSING`](/docs/cli/diagnostics/setup_deploy_d1_database_id_missing). The build fails only when it finds no `database.databaseName` and no matching Nitro Wrangler binding with a `database_name`.
+Run `vitehub provision run --host cloudflare` to write the D1 ID to `.vitehub/provision.json`. A Cloudflare production build without an ID in provision state or `database.databaseId` writes the D1 binding with `database_name` and no `database_id`. `vitehub deploy` provisions the database before the build, so its output has the ID. Deploying output with an ID-less ViteHub-managed binding, such as with `vitehub deploy --no-build --no-provision`, stops with [`SETUP_DEPLOY_D1_DATABASE_ID_MISSING`](/docs/cli/diagnostics/setup_deploy_d1_database_id_missing). The build fails only when it finds no `database.databaseName` and no matching Nitro Wrangler binding with a `database_name`.
 
 `driver` takes only `'cloudflare'`. Any other value, such as the former `'d1'`, fails with [`DATABASE_UNKNOWN_DRIVER`](/docs/database/diagnostics/database_unknown_driver). Run `npx @vite-hub/codemods driver-key` to rename `'d1'`.
 

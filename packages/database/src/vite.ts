@@ -19,7 +19,7 @@ import { databaseDeploymentEnv } from "./deployment-env.ts"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 import { collectDatabaseContributions } from "./contributions.ts"
 import { cloudflareOptions, mergeCloudflareD1Bindings, mergeCloudflareHyperdriveBindings, resolveCloudflareD1Bindings, resolveCloudflareHyperdriveBindings } from "./internal/cloudflare.ts"
-import { collapseGeneratedWranglerD1Bindings } from "./internal/wrangler-output.ts"
+import { assertD1MigrationTargets, collapseGeneratedWranglerD1Bindings, writeManagedD1Bindings } from "./internal/wrangler-output.ts"
 import { copyD1MigrationFiles } from "./internal/d1-migrations.ts"
 import { libsqlStartupRule } from "./internal/bundle-startup.ts"
 import { resolveDBViteConfig, serializeGeneratedRegistry } from "./config.ts"
@@ -327,6 +327,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   let updateMigrateOnDeploy: (() => void) | undefined
   let nitroOptions: DatabaseNitroHost["options"] | undefined
   let nitroMigrations: Array<{ binding: string, source: string, target: string }> = []
+  let managedD1Bindings: ReturnType<typeof resolveCloudflareD1Bindings>["d1Databases"] = []
   let providerOutput: ProviderOutputCatalog | undefined
   const siblingRuntimeGenerations = createProviderDeploymentOutputGenerationState()
   let resolved: ResolvedConfig | undefined
@@ -455,21 +456,28 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   // Wrangler resolves `migrations_dir` from that file, so migration SQL is copied beside it.
   function mergeNitroCloudflareD1Bindings() {
     if (!nitroOptions || !runtimeConfig || getHostingProvider(nitroOptions.preset) !== "cloudflare") return
+    const database = resolvedOptions()
+    if (database && "nuxtHostResource" in database) return
     const hyperdrive = resolveCloudflareHyperdriveBindings(runtimeConfig)
     if (hyperdrive.length) {
       const wrangler = (nitroOptions.cloudflare ??= {}).wrangler ??= {}
       wrangler.hyperdrive = mergeCloudflareHyperdriveBindings(wrangler.hyperdrive, hyperdrive)
     }
     const { d1Databases } = resolveCloudflareD1Bindings(runtimeConfig, { provisionState: readProvisionStateSync(resolved?.root ?? process.cwd()) })
+    managedD1Bindings = d1Databases
     if (!d1Databases.length) return
     const bindings = d1Databases.map(binding => binding.migrations_dir
       ? { ...binding, migrations_dir: `${NITRO_MIGRATIONS_DIR}/${binding.binding}` }
       : binding)
-    nitroMigrations = d1Databases.flatMap(binding => binding.migrations_dir
-      ? [{ binding: binding.binding, source: resolve(databaseRoot(), binding.migrations_dir), target: `${NITRO_MIGRATIONS_DIR}/${binding.binding}` }]
-      : [])
     const wrangler = (nitroOptions.cloudflare ??= {}).wrangler ??= {}
-    wrangler.d1_databases = mergeCloudflareD1Bindings(wrangler.d1_databases, bindings)
+    const merged = mergeCloudflareD1Bindings(wrangler.d1_databases, bindings)
+    const sources = new Map(d1Databases.map(binding => [binding.binding, binding.migrations_dir]))
+    nitroMigrations = merged.flatMap(({ binding, migrations_dir: target }) => {
+      const source = sources.get(binding)
+      return source && target ? [{ binding, source: resolve(databaseRoot(), source), target }] : []
+    })
+    assertD1MigrationTargets(merged, nitroMigrations.map(item => item.target))
+    wrangler.d1_databases = merged
   }
 
   // Workers reuse the env object across requests. This middleware gives each request its own scope,
@@ -584,8 +592,14 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
           if (rule) rules.push(rule)
         })
         hooks.hook("compiled", async () => {
-          await copyNitroMigrations(nitro.options.output.serverDir)
-          if (nitroOptions && getHostingProvider(nitroOptions.preset) === "cloudflare") await collapseGeneratedWranglerD1Bindings(nitro.options.output.serverDir)
+          const database = resolvedOptions()
+          if (database && "nuxtHostResource" in database) return
+          const { serverDir } = nitro.options.output
+          await copyNitroMigrations(serverDir)
+          if (nitroOptions && getHostingProvider(nitroOptions.preset) === "cloudflare") {
+            await collapseGeneratedWranglerD1Bindings(serverDir)
+            await writeManagedD1Bindings(serverDir, managedD1Bindings)
+          }
         })
       },
     },

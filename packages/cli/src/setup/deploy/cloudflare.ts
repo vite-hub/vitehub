@@ -2,6 +2,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 
 import { createCloudflareProvisionClient } from "@vite-hub/internal/provision"
+import { isPlaceholderCloudflareId, vitehubD1BindingsFile } from "@vite-hub/internal/build/cloudflare"
 import { dirname, join } from "pathe"
 
 import { cliErrorDiagnostics } from "../../error-diagnostics.ts"
@@ -105,11 +106,20 @@ async function unmigratedD1Bindings(outputDir: string, config: string, wrangler:
   return found
 }
 
-function d1BindingsWithoutId(wrangler: Record<string, unknown>): string[] {
+async function readManagedD1Bindings(outputDir: string, config: string): Promise<unknown[]> {
+  const file = join(outputDir, dirname(config), vitehubD1BindingsFile)
+  const value: unknown = await readFile(file, "utf8").then(text => JSON.parse(text)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return []
+    throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_OUTPUT_MISSING({ file }), setupExitCodes.error)
+  })
+  return Array.isArray(value) ? value : []
+}
+
+function d1BindingsWithoutId(wrangler: Record<string, unknown>): Record<string, unknown>[] {
   return (Array.isArray(wrangler.d1_databases) ? wrangler.d1_databases : []).flatMap((entry) => {
-    if (!isRecord(entry) || optionalString(entry.database_id)) return []
-    const binding = optionalString(entry.binding)
-    return binding ? [binding] : []
+    if (!isRecord(entry) || !optionalString(entry.binding)) return []
+    const id = optionalString(entry.database_id)?.trim()
+    return !id || isPlaceholderCloudflareId(id) ? [entry] : []
   })
 }
 
@@ -216,9 +226,16 @@ export async function cloudflareAdapter(context: DeployContext): Promise<DeployA
         const environment = env.CLOUDFLARE_ENV
         const named = environment && isRecord(wranglerConfig.env) && Object.hasOwn(wranglerConfig.env, environment) ? wranglerConfig.env[environment] : undefined
         const config = isRecord(named) ? named : wranglerConfig
-        const unprovisioned = d1BindingsWithoutId(config)
-        if (unprovisioned.length) {
-          throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_DATABASE_ID_MISSING({ bindings: unprovisioned.join(", ") }), setupExitCodes.error)
+        const missingIds = d1BindingsWithoutId(config)
+        if (missingIds.length) {
+          const managed = await readManagedD1Bindings(context.outputDir, command.config)
+          const unprovisioned = missingIds.filter(entry => managed.some(item => isRecord(item) && item.binding === entry.binding && item.database_name === entry.database_name))
+          if (unprovisioned.length) {
+            throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_DATABASE_ID_MISSING({ bindings: unprovisioned.map(entry => entry.binding).join(", ") }), setupExitCodes.error)
+          }
+          if (context.preview) {
+            throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_DATABASE_ID_MISSING({ bindings: missingIds.map(entry => entry.binding).join(", "), wranglerOwned: true }), setupExitCodes.error)
+          }
         }
         // Without `database.migrateOnDeploy`, nothing applies the migrations of the build. New code on old tables
         // answers every query that needs a new table or column with an error, so the deploy stops before it ships.

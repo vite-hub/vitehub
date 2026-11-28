@@ -212,10 +212,10 @@ describe("hubDatabase", () => {
     expect(supportsHostedDatabaseRuntime("cloudflare", runtime, readProvisionStateSync(rootDir))).toBe(true)
   })
 
-  it("merges discovered D1 bindings and migrations into Cloudflare Nitro output", async () => {
+  it.each([true, false])("stages D1 migrations where the merged Wrangler binding reads them (Definition has ID: %s)", async (hasId) => {
     const rootDir = await createTempProject()
     const serverDir = join(rootDir, ".output", "server")
-    await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare: "binding: 'DB', databaseName: 'app', databaseId: 'database-id'," })
+    await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare: `binding: 'DB', databaseName: 'app', ${hasId ? "databaseId: 'database-id'," : ""}` })
     await mkdir(join(rootDir, "server/databases/default/migrations"), { recursive: true })
     await writeFile(join(rootDir, "server/databases/default/migrations/0001_init.sql"), "create table notes (title text);\n")
     const compiledHooks: Array<(...args: never[]) => unknown> = []
@@ -227,7 +227,7 @@ describe("hubDatabase", () => {
     cloudflareNitro.options.cloudflare = {
       wrangler: {
         d1_databases: [
-          { binding: "DB", database_id: "stale-id", database_name: "app" },
+          { binding: "DB", database_id: "nitro-id", database_name: "app", migrations_dir: "custom-migrations", migrations_pattern: "nested/*.sql" },
           { binding: "LEGACY", database_id: "legacy-id", database_name: "legacy" },
         ],
       },
@@ -242,11 +242,15 @@ describe("hubDatabase", () => {
     await resolveConfigResolved(vercelPlugin)({ root: rootDir })
     await Promise.all(compiledHooks.map(hook => hook()))
 
+    const migrationsDir = hasId ? ".vitehub/database/migrations/DB" : "custom-migrations"
     expect(cloudflareNitro.options.cloudflare.wrangler?.d1_databases).toEqual([
-      { binding: "DB", database_id: "database-id", database_name: "app", migrations_dir: ".vitehub/database/migrations/DB" },
+      { binding: "DB", database_id: hasId ? "database-id" : "nitro-id", database_name: "app", migrations_dir: migrationsDir },
       { binding: "LEGACY", database_id: "legacy-id", database_name: "legacy" },
     ])
-    await expect(readFile(join(serverDir, ".vitehub/database/migrations/DB/0001_init.sql"), "utf8")).resolves.toBe("create table notes (title text);\n")
+    await expect(readFile(join(serverDir, migrationsDir, "0001_init.sql"), "utf8")).resolves.toBe("create table notes (title text);\n")
+    const managed = readFile(join(serverDir, ".vitehub/d1-bindings.json"), "utf8")
+    if (hasId) await expect(managed).rejects.toMatchObject({ code: "ENOENT" })
+    else await expect(managed.then(text => JSON.parse(text))).resolves.toEqual([{ binding: "DB", database_name: "app" }])
     expect(vercelNitro.options.cloudflare).toBeUndefined()
   })
 
