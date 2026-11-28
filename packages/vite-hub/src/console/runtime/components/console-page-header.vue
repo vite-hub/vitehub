@@ -112,11 +112,6 @@ withDefaults(defineProps<{
   background: var(--ui-bg-elevated);
 }
 
-.vitehub-page-header__section-toggle:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
 .vitehub-page-header__tabs {
   align-self: stretch;
   display: flex;
