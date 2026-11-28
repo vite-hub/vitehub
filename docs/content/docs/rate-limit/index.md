@@ -19,8 +19,10 @@ export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
   vitehub: {
     host: 'node',
-    // On Node, counts stay in memory. Turn on shared KV to share them.
+    // On Node, counts go to the KV store
     rateLimit: true,
+    // Redis (REDIS_URL) shares them between processes
+    kv: { driver: 'redis' },
   },
 })
 ```
@@ -35,8 +37,10 @@ export default defineConfig({
   plugins: [
     vitehub({
       host: 'node',
-      // On Node, counts stay in memory. Turn on shared KV to share them.
+      // On Node, counts go to the KV store
       rateLimit: true,
+      // Redis (REDIS_URL) shares them between processes
+      kv: { driver: 'redis' },
     }),
     nitro(),
   ],
@@ -52,8 +56,10 @@ export default defineConfig({
   plugins: [
     vitehub({
       host: 'node',
-      // On Node, counts stay in memory. Turn on shared KV to share them.
+      // On Node, counts go to the KV store
       rateLimit: true,
+      // Redis (REDIS_URL) shares them between processes
+      kv: { driver: 'redis' },
     }),
   ],
 })

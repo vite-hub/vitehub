@@ -75,8 +75,19 @@ export const hostConfigs: Partial<Record<FeatureId, HostConfigs>> = {
     vercel: { options: { queue: { comment: "On Vercel, jobs go to Vercel Queues", value: "true" } } },
   },
   rateLimit: {
-    cloudflare: { options: { rateLimit: { comment: "On Cloudflare, a binding keeps counts", value: "true" } } },
-    node: { options: { rateLimit: { comment: "On Node, counts stay in memory. Turn on shared KV to share them.", value: "true" } } },
+    cloudflare: { options: { rateLimit: { comment: "On Cloudflare, a binding keeps counts", value: "true" } }, remove: ["kv"] },
+    node: {
+      options: {
+        kv: { comment: "Redis (REDIS_URL) shares them between processes", value: "{ driver: 'redis' }" },
+        rateLimit: { comment: "On Node, counts go to the KV store", value: "true" },
+      },
+    },
+    vercel: {
+      options: {
+        kv: { comment: "On Vercel, KV uses Upstash Redis", value: "true" },
+        rateLimit: { comment: "On Vercel, counts go to the KV store", value: "true" },
+      },
+    },
   },
   // realtime/configure.md, "Choose a room driver": `auto` selects Durable Objects, or Redis or Postgres on Node.
   realtime: {
