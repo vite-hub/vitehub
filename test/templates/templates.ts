@@ -68,16 +68,19 @@ const hasDatabase = (template: Template) => existsSync(join(template.dir, "serve
 
 const placeholderD1Id = "00000000-0000-0000-0000-000000000000"
 
+const placeholderKVId = "00000000000000000000000000000000"
+
 const productionSecret = "vitehub-template-smoke-test-secret-0123456789"
 
 async function writePlaceholderProvisionState(template: Template) {
-  const file = join(template.dir, ".vitehub/provision.json")
+  const viteRoot = existsSync(join(template.dir, "app")) ? join(template.dir, "app") : template.dir
+  const file = join(viteRoot, ".vitehub/provision.json")
   if (existsSync(file)) return
   const d1 = Object.fromEntries(readdirSync(join(template.dir, "server/databases"))
     .map(entry => entry.replace(/\.ts$/, ""))
     .map(name => [name, placeholderD1Id]))
-  await mkdir(join(template.dir, ".vitehub"), { recursive: true })
-  await writeFile(file, `${JSON.stringify({ cloudflare: { d1 } }, null, 2)}\n`)
+  await mkdir(join(viteRoot, ".vitehub"), { recursive: true })
+  await writeFile(file, `${JSON.stringify({ cloudflare: { d1, kv: { default: placeholderKVId } } }, null, 2)}\n`)
 }
 
 async function applyLocalD1Migrations(template: Template) {

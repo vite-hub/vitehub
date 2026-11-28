@@ -9,7 +9,7 @@ export default defineNuxtConfig({
   vite: { plugins: [tailwindcss()] },
   vitehub: {
     blob: true,
-    cache: true,
+    cache: { driver: "kv" },
     device: { version: "1" },
     i18n: { locales: ["en", "es"] },
     kv: true,

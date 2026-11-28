@@ -13,7 +13,6 @@
   },
   "dependencies": {
     "@ai-sdk/openai": "4.0.122",
-    "@ai-sdk/vue": "4.0.179",
     "@better-auth/oauth-provider": "^1.7.27",
     "@lucide/vue": "^1.80.0",
     "@tailwindcss/vite": "^4.3.5",

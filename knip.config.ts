@@ -70,6 +70,8 @@ const viteHubAppEntries = [
   "server/databases/**/index.{ts,mts,js,mjs}",
   "server/sandbox-tasks/**/index.{ts,mts,js,mjs}",
   "server/{auth,comments,content}.{ts,mts,js,mjs}",
+  "server/{forms,mcp,sync,webhooks}/**/*.{ts,mts,js,mjs}",
+  "server/databases/**/seed.{ts,mts,js,mjs}",
   "server.auth.{ts,mts,js,mjs}",
   "src/database.ts",
   "src/**/*.{agent,browser,channel,connection,database,queue,sandbox-task,schedule,workflow,workspace}.{ts,mts,js,mjs}",
@@ -276,6 +278,7 @@ const config: KnipConfiguration = {
     },
     "playground/logs": { entry: appEntries("playground/logs"), vite: false },
     "templates/nuxt/*": { ignoreDependencies: ["vue-tsc"] },
+    "templates/nuxt/dashboard": { entry: matching("templates/nuxt/dashboard", viteHubAppEntries), ignoreDependencies: ["vue-tsc"], paths: { "@/*": ["app/*"], "~~/*": ["./*"] } },
   },
   ignoreWorkspaces: [
     "fixtures/tutorials/chat-app",
