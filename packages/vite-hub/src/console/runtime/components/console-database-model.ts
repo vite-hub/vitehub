@@ -141,7 +141,7 @@ function parseCell(value: unknown): ConsoleDatabaseCell | undefined {
 }
 
 /** The sizes of the schema diagram, in px. A card is a 40px header and one 28px row per column, inside a 1px border. */
-export const consoleSchemaLayout = { cardWidth: 280, columnStep: 320, gap: 24, header: 41, origin: 32, row: 28 } as const;
+export const consoleSchemaLayout = { cardWidth: 280, columnStep: 320, gap: 24, header: 41, origin: 48, row: 28 } as const;
 
 /** The height of a table card in the schema diagram. */
 export function consoleSchemaTableHeight(table: Pick<ConsoleDatabaseTable, "columns">): number {
@@ -235,7 +235,7 @@ export function consoleSchemaLines(
         points = [[startX, fromY], [nearFrom, fromY], [nearFrom, toY], [endX, toY]];
       } else {
         const nearTo = gapX(right ? toColumn : toColumn + 1);
-        const top = Math.max(4, origin / 2 - lane("top") * 6);
+        const top = Math.max(16, origin - 16 - lane("top") * 6);
         points = [[startX, fromY], [nearFrom, fromY], [nearFrom, top], [nearTo, top], [nearTo, toY], [endX, toY]];
       }
     }

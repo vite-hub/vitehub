@@ -231,7 +231,7 @@ describe("Console database inspection", () => {
       total: 1,
     });
 
-    expect(value.tables[0]).toMatchObject({ name: "users", position: { x: 32, y: 32 } });
+    expect(value.tables[0]).toMatchObject({ name: "users", position: { x: consoleSchemaLayout.origin, y: consoleSchemaLayout.origin } });
     expect(value.rows[0]?.id).toEqual({ kind: "number", value: "1" });
   });
 
@@ -262,7 +262,7 @@ describe("Console database inspection", () => {
     });
 
     const comments = database.tables.find((entry) => entry.name === "comments");
-    expect(comments?.position).toEqual({ x: 32, y: 32 + consoleSchemaTableHeight(table("users", "name")) + consoleSchemaLayout.gap });
+    expect(comments?.position).toEqual({ x: consoleSchemaLayout.origin, y: consoleSchemaLayout.origin + consoleSchemaTableHeight(table("users", "name")) + consoleSchemaLayout.gap });
 
     const lines = consoleSchemaLines(database.tables, database.relationships);
     expect(lines.map((line) => [line.from.table, line.to.table])).toEqual([
@@ -274,6 +274,7 @@ describe("Console database inspection", () => {
     for (const line of lines) {
       const points = [...line.d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((match) => [Number(match[1]), Number(match[2])] as const);
       for (const [x, y] of points) {
+        expect(y, `${line.id} runs under the header`).toBeGreaterThanOrEqual(16);
         for (const card of database.tables) {
           const inside = x > card.position.x && x < card.position.x + consoleSchemaLayout.cardWidth
             && y > card.position.y && y < card.position.y + consoleSchemaTableHeight(card);
