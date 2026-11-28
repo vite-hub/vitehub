@@ -2,6 +2,7 @@
 import type { RouteLocationRaw } from "vue-router";
 import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleAppCrumb from "./console-app-crumb.vue";
+import Icon from "./console-icon.vue";
 
 /**
  * The header of every Console page: the sidebar button, the app, the pages above this one, the title, a quiet mono
@@ -45,7 +46,7 @@ withDefaults(defineProps<{
       <button
         v-if="toggle"
         type="button"
-        class="vitehub-page-header__section-toggle sm:hidden"
+        class="vitehub-page-header__section-toggle inline-flex sm:hidden"
         :aria-label="`${title}, open section navigation`"
         :aria-expanded="sidebarOpen?.value ?? false"
         @click="toggleSidebar?.()"
@@ -98,7 +99,6 @@ withDefaults(defineProps<{
   align-items: center;
   border-radius: var(--radius);
   color: var(--foreground);
-  display: inline-flex;
   font-size: 0.875rem;
   font-weight: 600;
   gap: 0.375rem;
