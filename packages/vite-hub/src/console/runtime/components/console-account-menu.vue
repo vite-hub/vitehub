@@ -12,11 +12,6 @@ import Icon from "./console-icon.vue";
 
 defineProps<{ current?: boolean }>();
 
-/**
- * The user menu of an `account` Console, the last row of the sidebar: the account, the teams, the pages of the team,
- * the theme, the docs, and Sign out.
- */
-
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
 const account = computed(() => projects.account.value);
@@ -28,9 +23,7 @@ const problem = ref<string>();
 const label = computed(() => account.value?.user.name || "Account");
 const initials = computed(() => label.value.split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]).join("").toUpperCase());
 const email = computed(() => account.value?.hasEmail ? account.value.user.email : undefined);
-// The standalone Console provides its appearance. A Nuxt host owns color mode, so the menu leaves it out there.
 const appearance = inject(consoleAppearanceKey, undefined);
-// One "Theme" row opens the three choices, so the menu stays short.
 const appearanceItems = computed<DropdownMenuItem[]>(() => appearance
   ? [{
       icon: consoleAppearanceOptions[appearance.preference.value].icon,

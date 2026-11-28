@@ -11,7 +11,6 @@ import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
 
-/** The account settings of an `account` Console: the name, GitHub sign-in, passkeys, and API keys. */
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
 const account = computed(() => projects.account.value);
@@ -25,15 +24,12 @@ const loadProblem = ref(false);
 const removing = ref<ConsolePasskey>();
 const removeBusy = ref(false);
 const removeProblem = ref<string>();
-// The supported check is synchronous, so the passkey button never flashes.
 const passkeySupport = typeof window.PublicKeyCredential === "function";
 
 const github = computed(() => providers.value?.includes("github") ?? false);
-// The Console keeps one way to sign in. The last passkey of an account without GitHub has no Remove button.
 const methodCount = computed(() => (passkeys.value?.length ?? 0) + (github.value ? 1 : 0));
 const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
-/** Loads the sign-in methods. A failed load keeps the rows that the page shows, and says so. */
 async function load(answer = loadConsoleSignInState()): Promise<void> {
   try {
     const state = await answer;
@@ -47,7 +43,6 @@ async function load(answer = loadConsoleSignInState()): Promise<void> {
   }
 }
 
-// The link to this page starts the load when the pointer or the focus reaches it.
 onMounted(() => load(earlyConsoleSignInState.take()));
 
 async function run(id: string, action: () => Promise<void>, done?: string): Promise<void> {
@@ -59,7 +54,6 @@ async function run(id: string, action: () => Promise<void>, done?: string): Prom
     await load();
   }
   catch (error) {
-    // A person who closed the browser's passkey sheet changed nothing.
     if (!(error instanceof DOMException && error.name === "NotAllowedError")) toast.show({ title: error instanceof Error ? error.message : "Try again." });
   }
   busy.value = undefined;
@@ -76,7 +70,6 @@ async function removePasskey(): Promise<void> {
     removeBusy.value = false;
     removing.value = undefined;
     await load();
-    // The removed row took its button along, so focus goes to the list heading once the dialog has closed.
     void nextTick(() => setTimeout(() => document.getElementById("vitehub-settings-sign-in")?.focus(), 300));
   }
   catch (error) {
@@ -95,7 +88,6 @@ async function save(): Promise<void> {
   saving.value = true;
   try {
     await renameConsoleAccount(name.value);
-    // The page loads again where it is, so the new name in the field and the sidebar confirms the change.
     window.location.reload();
   }
   catch (error) {

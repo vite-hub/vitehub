@@ -6,14 +6,9 @@ import { acceptConsoleInvitation, linkConsoleGitHub, loadConsoleSignInMethods, s
 import { consoleSignInReturnPath, consoleSiteLink, finishConsoleSignIn, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
 import { consoleProjectHost } from "../client/projects";
 
-/**
- * The sign-in page of an `account` Console: GitHub, a passkey, or a new account with a passkey. On an `/invite/<id>`
- * page, a signed-in person accepts the invitation instead.
- */
 const props = defineProps<{ invitation?: string }>();
 
 const projects = useConsoleProjects();
-// The app of a `/_vitehub` link, which the sign-in goes back to.
 const siteHost = computed(() => {
   const site = consoleSiteLink(new URL(consoleSignInReturnPath(), "https://console.invalid").search);
   return site ? consoleProjectHost(site) : undefined;
@@ -24,37 +19,28 @@ const busy = ref<"github" | "passkey" | "create" | "accept">();
 const problem = ref<string>();
 const creating = ref(false);
 const name = ref("");
-// The supported check is synchronous, so the passkey buttons never flash.
 const passkeys = typeof window.PublicKeyCredential === "function";
 
 onMounted(async () => {
   methods.value = await loadConsoleSignInMethods();
 });
 
-/**
- * Run a sign-in step. After it, the Console loads again: the invitation page shows Accept, an `/open` link opens its
- * page, and other pages show the projects.
- */
 async function run(kind: NonNullable<typeof busy.value>, action: () => Promise<void>): Promise<void> {
   if (busy.value) return;
   busy.value = kind;
   problem.value = undefined;
   try {
     await action();
-    // The browser is on its way to GitHub.
     if (kind === "github") return;
     if (props.invitation && kind !== "accept") window.location.reload();
-    // A sign-in from an `/open` link opens that link again.
     else finishConsoleSignIn();
   }
   catch (error) {
-    // A person who closed the browser's passkey sheet chose not to sign in. That is not an error to show.
     if (!(error instanceof DOMException && error.name === "NotAllowedError")) problem.value = error instanceof Error ? error.message : "Try again.";
     busy.value = undefined;
   }
 }
 
-// "Back" removes the form, so focus returns to the link that opened it.
 const createLink = ref<HTMLButtonElement>();
 
 function back(): void {

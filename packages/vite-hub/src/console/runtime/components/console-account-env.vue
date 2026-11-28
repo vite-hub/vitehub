@@ -9,18 +9,12 @@ import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSettings from "./console-settings.vue";
 
-/**
- * The env values of the team's apps, by stage. Only a Console whose operator turned values on stores them. Otherwise
- * the page says so. Owners and admins set, replace, delete, and reveal values.
- * Members see the names. A value field is write-only: the page shows a value only after a reveal, which the Console logs.
- */
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
 const account = computed(() => projects.account.value);
 const apps = computed(() => (account.value?.projects ?? []).map(project => ({ label: consoleProjectDisplayName(project), value: project.id })));
 
 const appId = ref(apps.value[0]?.value);
-// The first app, once the account lists one.
 watch(apps, (list) => {
   if (!list.some(app => app.value === appId.value)) appId.value = list[0]?.value;
 });
@@ -53,7 +47,6 @@ async function load(): Promise<void> {
   const target = { app: appId.value, stage: stage.value };
   try {
     const answer = await loadConsoleEnvStage(target.app, target.stage);
-    // A later switch wins over an earlier answer.
     if (target.app !== appId.value || target.stage !== stage.value) return;
     state.value = answer;
     loadProblem.value = undefined;
@@ -95,7 +88,6 @@ async function save(): Promise<void> {
   editProblem.value = undefined;
   try {
     await setConsoleEnvValue(appId.value, stage.value, name, editValue.value);
-    // The value leaves the page with the dialog.
     editValue.value = "";
     editing.value = undefined;
     toast.show({ title: `${name} saved in ${stage.value}` });

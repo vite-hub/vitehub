@@ -8,13 +8,11 @@ import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import ConsoleSettingsValue from "./console-settings-value.vue";
 
-/** The Team settings page of an `account` Console: the team name and ID, and leaving the team. */
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
 const account = computed(() => projects.account.value);
 const team = computed(() => account.value?.teams.find(item => item.id === account.value?.teamId));
 const manage = computed(() => account.value ? canManageConsoleProjects(account.value) : false);
-// The last owner of a team cannot leave it, so owners do not get the button.
 const canLeave = computed(() => Boolean(team.value) && !account.value?.roles.includes("owner"));
 
 const sections = computed(() => [
@@ -24,7 +22,6 @@ const sections = computed(() => [
 const requested = ref(window.location.hash.slice(1));
 const section = computed(() => sections.value.some(item => item.id === requested.value) ? requested.value : "general");
 
-/** The section is in the address, so a reload or a shared link opens it. */
 function select(id: string): void {
   requested.value = id;
   window.history.replaceState(window.history.state, "", sections.value.find(item => item.id === id)?.href);
@@ -38,7 +35,6 @@ async function rename(): Promise<void> {
   renaming.value = true;
   try {
     await renameConsoleTeam(name.value);
-    // The page loads again where it is, so the new name in the field and the sidebar confirms the change.
     window.location.reload();
   }
   catch (error) {
@@ -57,7 +53,6 @@ async function leave(): Promise<void> {
   leaveBusy.value = true;
   leaveProblem.value = undefined;
   try {
-    // The session opens another team of the person, so the Console does not load without one.
     await leaveConsoleTeam(current.id, account.value?.teams.find(item => item.id !== current.id)?.id);
     reloadConsoleAccount();
   }

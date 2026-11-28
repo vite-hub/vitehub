@@ -9,10 +9,6 @@ import { useConsoleToast } from "../client/toast";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
 
-/**
- * The API keys of the signed-in person, in Account settings. A key acts as the person in one team, on every project of
- * the team or on the projects it names. `vitehub login` makes one with the device flow. The page shows a new key once.
- */
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
 const account = computed(() => projects.account.value);
@@ -53,7 +49,6 @@ watch(creating, (value) => {
   days.value = 90;
   createProblem.value = undefined;
   createBusy.value = false;
-  // The key leaves the page with the dialog.
   created.value = undefined;
 });
 

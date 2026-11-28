@@ -8,7 +8,6 @@ import { useConsoleToast } from "../client/toast";
 import ConsoleSettings from "./console-settings.vue";
 import Icon from "./console-icon.vue";
 
-/** The Members page of an `account` Console: the people and the pending invitations. Team settings has the team name. */
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
 const account = computed(() => projects.account.value);
@@ -29,7 +28,6 @@ const removing = ref<ConsoleTeamMember>();
 const removeBusy = ref(false);
 const removeProblem = ref<string>();
 
-/** Focus a list heading once a dialog has closed, after the row that held the focused button is gone. */
 function focusHeading(id: string): void {
   void nextTick(() => setTimeout(() => document.getElementById(id)?.focus(), 300));
 }
@@ -46,7 +44,6 @@ async function load(answer = loadConsoleTeam()): Promise<void> {
   }
 }
 
-// The link to this page starts the load when the pointer or the focus reaches it.
 onMounted(() => load(earlyConsoleTeam.take()));
 
 function initials(text: string): string {
