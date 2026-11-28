@@ -1400,6 +1400,13 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     })
   }
   if (nuxt.options.dev && !nuxt.options.vitehubCliDiscovery) publishNuxtDevServer(nuxt)
+  if (options.agent) {
+    await requireOptionalOwner(ownerModules.agentVite, "agent").writeAgentNameTypes({
+      projectRoot,
+      rootDir: viteRoot,
+      serverDirs: discoveryProject.serverDirs,
+    })
+  }
   typesPlugin?.api?.setPrepareSources?.(sourcePlugin?.api?.prepareSources)
   await typesPlugin?.api?.prepareTypes?.({ projectRoot })
 
@@ -1616,7 +1623,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   })
   if (options.agent) {
     addNuxtVueImports(nuxt, "vite-hub/agent/vue", agentVueComposables)
-    await requireOptionalOwner(ownerModules.agentVite, "agent").writeAgentNameTypes(projectRoot, resolveNuxtServerDirs(nuxt.options))
     // Nuxt disables dependency discovery; prebundle the AI SDK's CommonJS browser dependencies.
     const optimizeDeps = (nuxt.options.vite.optimizeDeps ??= {})
     const include = (optimizeDeps.include ??= [])

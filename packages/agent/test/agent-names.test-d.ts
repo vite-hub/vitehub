@@ -1,6 +1,6 @@
 import { describe, expectTypeOf, it } from "vitest"
 
-import { useAgent, type ViteHubAgentName } from "../src/vue.ts"
+import { useAgent, type AgentClient, type ViteHubAgentName } from "../src/vue.ts"
 
 import type { AgentNameIn } from "../src/agent-names.ts"
 
@@ -14,5 +14,9 @@ describe("Agent names", () => {
     interface Registry { assistant: true, support: true }
     expectTypeOf<AgentNameIn<Registry>>().toEqualTypeOf<"assistant" | "support">()
     expectTypeOf<"asistant">().not.toExtend<AgentNameIn<Registry>>()
+  })
+
+  it("accepts a configuration-driven name in an Agent client", () => {
+    expectTypeOf<{ name: string }>().toExtend<AgentClient>()
   })
 })

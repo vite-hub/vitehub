@@ -17,7 +17,7 @@ import type { ComputedRef, MaybeRefOrGetter } from "vue"
 declare const __VITEHUB_APP_BASE_URL__: string
 
 export interface AgentClient {
-  readonly name: ViteHubAgentName
+  readonly name: string
 }
 
 export type AgentChatInit<UI_MESSAGE extends UIMessage = UIMessage> = ChatInit<UI_MESSAGE> & {
@@ -47,7 +47,7 @@ export interface AgentChatHelpers<UI_MESSAGE extends UIMessage> extends UseChatH
 }
 
 /** The Agent named by its file in `server/agents`. A name that no Agent Definition has fails the type check. */
-export function useAgent(name: ViteHubAgentName): AgentClient {
+export function useAgent(name: ViteHubAgentName): { readonly name: ViteHubAgentName } {
   return { name }
 }
 

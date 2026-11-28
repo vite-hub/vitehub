@@ -3895,8 +3895,8 @@ export function discoverAgentDefinitionEntries(
 }
 
 /** Writes the discovered Agent names to `.vitehub/types/agents.d.ts`, so `useAgent()` rejects an unknown name. */
-export async function writeAgentNameTypes(projectRoot: string, serverDirs?: string[]): Promise<void> {
-  await writeFileIfChanged(resolve(projectRoot, generatedAgentNameTypes), renderAgentNameTypes(discoverAgentDefinitionEntries(projectRoot, serverDirs)))
+export async function writeAgentNameTypes({ projectRoot, rootDir, serverDirs }: AgentInspectionOptions): Promise<void> {
+  await writeFileIfChanged(resolve(projectRoot, generatedAgentNameTypes), renderAgentNameTypes(discoverAgentDefinitionEntries(rootDir, serverDirs)))
 }
 
 export interface AgentInspectionOptions {
