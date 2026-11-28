@@ -256,7 +256,7 @@ onBeforeUnmount(() => request?.abort());
               <template v-for="step in fix.steps" :key="step.text">
                 <p class="text-pretty"><ConsoleCodeText :text="step.text" /></p>
                 <div v-if="step.command" class="flex min-w-0 items-center gap-2 rounded-md border border-default bg-default py-1 ps-3 pe-1">
-                  <code class="min-w-0 flex-1 overflow-x-auto whitespace-nowrap pe-4 font-mono text-xs text-highlighted mask-r-from-[calc(100%-1rem)]">{{ step.command }}</code>
+                  <code class="min-w-0 flex-1 font-mono text-xs text-highlighted max-sm:wrap-anywhere sm:overflow-x-auto sm:whitespace-nowrap sm:pe-4 sm:mask-r-from-[calc(100%-1rem)]">{{ step.command }}</code>
                   <CopyButton :value="step.command" size="xs" color="neutral" aria-label="Copy command" />
                 </div>
               </template>
@@ -295,10 +295,11 @@ onBeforeUnmount(() => request?.abort());
                     </span>
                   </span>
                   <span class="flex items-center gap-4 text-xs">
-                    <Status v-if="status(row.entry)" class="sm:w-28 max-sm:[&_[data-slot=status-label]]:sr-only" v-bind="status(row.entry)" />
+                    <Status v-if="status(row.entry)" class="w-28 max-sm:hidden" v-bind="status(row.entry)" />
                     <span class="hidden w-36 truncate text-muted sm:block">{{ sourceLabel(row.entry) }}</span>
                     <Icon name="i-lucide-chevron-right" class="size-3.5 text-dimmed group-hover:text-muted" aria-hidden="true" />
                   </span>
+                  <Status v-if="status(row.entry)" class="col-span-2 text-xs sm:hidden" v-bind="status(row.entry)" />
                   <!-- The host variable names in read order. The name that supplied the value is highlighted. -->
                   <span v-if="row.entry.names?.length" class="col-span-2 flex min-w-0 flex-wrap gap-x-3 font-mono text-xs text-dimmed">
                     <span
