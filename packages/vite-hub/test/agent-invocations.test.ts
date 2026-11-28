@@ -1,13 +1,14 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { defineAgent as defineUpstreamAgent } from "@vite-hub/agent"
 import { runAgentWithContext } from "@vite-hub/agent/server/internal"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "@vite-hub/agent/server"
+import { resolveDefaultAgentInvocationsLocation } from "@vite-hub/agent/internal/default-invocations"
 
 import { defineAgent } from "../src/agent.ts"
 import { agentInvocationsDisabledKey, installAgentInvocations, resolveDefaultAgentInvocations } from "@vite-hub/agent/invocations/app"
@@ -284,7 +285,28 @@ describe("vitehub({ agent: { invocations } })", () => {
       // SAFETY: The plugin reads only the root and the Nitro config, which this fixture supplies.
       const hook = plugin.config as (config: object, environment: object) => Promise<void>
       await hook({ root }, { command: "build", mode: "production" })
-      await expect(readFile(join(root, ".vitehub/nitro/agent/invocations.mjs"), "utf8")).resolves.toBe(renderAgentInvocationsNitroPlugin({ database: false, projectRoot: root }))
+      await expect(readFile(join(root, ".vitehub/nitro/agent/invocations.mjs"), "utf8")).resolves.toBe(renderAgentInvocationsNitroPlugin({ build: true, database: false, projectRoot: root }))
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it("keeps the default journal of a production build in the working directory of the server", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-build-root-"))
+    try {
+      const plugin = agentInvocationsPlugin({ agent: true, host: "node" })
+      if (!plugin) throw new Error("Missing Agent Invocations plugin.")
+      // SAFETY: The plugin reads only the root and the Nitro config, which this fixture supplies.
+      const hook = plugin.config as (config: object, environment: object) => Promise<void>
+      const generated = join(root, ".vitehub/nitro/agent/invocations.mjs")
+      await hook({ root }, { command: "serve", mode: "development" })
+      await expect(readFile(generated, "utf8")).resolves.toContain(`projectRoot: ${JSON.stringify(root)}`)
+      await hook({ root }, { command: "build", mode: "production" })
+      const built = await readFile(generated, "utf8")
+      expect(built).not.toContain(root)
+      expect(built).toContain(`projectRoot: "."`)
+      await expect(resolveDefaultAgentInvocationsLocation({ env: {}, projectRoot: "." })).resolves.toEqual({ url: pathToFileURL(join(process.cwd(), ".vitehub/data/agent-invocations.sqlite")).href })
     }
     finally {
       await rm(root, { force: true, recursive: true })
