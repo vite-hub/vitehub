@@ -75,7 +75,6 @@ function follow(event: MouseEvent, id: string): void {
   min-width: 0;
 }
 
-/* On a narrow screen the menu is one row above the cards, and it scrolls sideways. */
 @media (max-width: 56rem) {
   .vitehub-settings {
     gap: 1.25rem;
@@ -83,13 +82,8 @@ function follow(event: MouseEvent, id: string): void {
   }
 
   .vitehub-settings__menu {
-    flex-direction: row;
-    overflow-x: auto;
+    flex-flow: row wrap;
     position: static;
-  }
-
-  .vitehub-settings__menu-item {
-    flex-shrink: 0;
   }
 
   .vitehub-settings__cards {
