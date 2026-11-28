@@ -266,7 +266,6 @@ export function hubEnv(options: EnvOptions = {}): EnvVitePlugin {
     },
     vitehub: {
       cli: () => createEnvCliContributor({ resolveProjectRoot }),
-      // The Console, `vitehub env list --url <app>`, and agents run these on the signed RPC endpoint of the app.
       operations: [{ export: "envOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).envOperations, module: operationsModule }],
     },
     configEnvironment(name, config) {
@@ -677,7 +676,7 @@ export function serverEnvStartCheckRegistry(registry: EnvRuntimeRegistry): EnvRu
   for (const [key, entry] of Object.entries(registry)) {
     if (isEnvEntry(entry)) {
       if (entry.required && entry.default === undefined) {
-        entries.push([key, { required: true, secret: entry.secret, source: entry.source }])
+        entries.push([key, { required: true, secret: entry.secret, source: { ...entry.source, serializable: true } }])
       }
     } else if (!isProviderEntry(entry) && !isLiteralEntry(entry)) {
       const nested = serverEnvStartCheckRegistry(entry as EnvRuntimeRegistry)
