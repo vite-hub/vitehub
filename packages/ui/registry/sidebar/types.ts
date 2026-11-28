@@ -1,10 +1,12 @@
 export interface SidebarProviderProps {
   collapsed?: boolean;
   defaultCollapsed?: boolean;
+  openMobile?: boolean;
 }
 
 export interface SidebarProviderEmits {
   "update:collapsed": [collapsed: boolean];
+  "update:openMobile": [open: boolean];
 }
 
 export interface SidebarProviderSlots {

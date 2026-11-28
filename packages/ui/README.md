@@ -368,6 +368,8 @@ The builder reads `registry/registry.json`. An item without `files` publishes ev
 | `example-<item>` | `registry:block` | One page that uses the item |
 | `vitehub-ui-skill` | `registry:item` | `.agents/skills/vitehub-ui/SKILL.md` |
 
+`AppShell` closes its mobile sidebar when `current` changes. When you pass a custom `link` component, set `current` from the committed route, not from the click. `SidebarProvider` handles Ctrl+B or Command+B when focus is inside the provider and outside an editable field.
+
 An item component follows one contract: compound parts, `data-slot` on the root, `variant`, `size`, and `tone` as `data-<prop>`, boolean props as presence attributes, label props with English defaults, and icon slots with `@lucide/vue` defaults. Its CSS is in `@layer components`. The npm build replaces the CSS imports of the item files with an empty module and puts the item CSS in `styles.css`, because `core` imports ui-sdk's `web.css`, which styles `a`, `kbd`, and `button` and sets the same `--ui-*` names as Nuxt UI.
 
 `core` also writes `:where([data-slot]) { box-sizing: border-box }` in `@layer components` into the app's CSS. That rule changes nothing, but it keeps the `components` layer after `base`. Without it, Tailwind 4 emits an empty `components` layer as the statement `@layer components;`, and when the app's CSS keeps an external `@import`, such as the Google Fonts line from `shadcn-vue init`, Vite's postcss-import (16.2.0 in Vite 8.4) moves that statement to the top. Then `components` is the first layer, and Tailwind's Preflight in `base` removes the padding and background of a button.

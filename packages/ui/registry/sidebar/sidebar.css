@@ -14,6 +14,11 @@
     display: none;
   }
 
+  [data-slot="sidebar"][data-side="right"]:dir(ltr),
+  [data-slot="sidebar"][data-side="left"]:dir(rtl) {
+    order: 1;
+  }
+
   [data-slot="sidebar"][data-collapsible="none"] {
     background: var(--vh-sidebar);
     display: flex;
@@ -59,11 +64,11 @@
   }
 
   [data-slot="sidebar"][data-side="left"] > [data-slot="sidebar-container"] {
-    border-inline-end: 1px solid var(--vh-sidebar-border);
+    border-right: 1px solid var(--vh-sidebar-border);
   }
 
   [data-slot="sidebar"][data-side="right"] > [data-slot="sidebar-container"] {
-    border-inline-start: 1px solid var(--vh-sidebar-border);
+    border-left: 1px solid var(--vh-sidebar-border);
     left: auto;
     right: 0;
   }

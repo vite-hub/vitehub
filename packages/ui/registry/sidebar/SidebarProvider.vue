@@ -7,6 +7,7 @@ import type { SidebarProviderEmits, SidebarProviderProps, SidebarProviderSlots }
 
 const { defaultCollapsed = false } = defineProps<SidebarProviderProps>();
 const collapsed = defineModel<boolean | undefined>("collapsed", { default: undefined });
+const openMobile = defineModel<boolean>("openMobile", { default: false });
 defineEmits<SidebarProviderEmits>();
 defineSlots<SidebarProviderSlots>();
 
@@ -16,7 +17,6 @@ const isCollapsed = computed({
     collapsed.value = next;
   },
 });
-const openMobile = ref(false);
 const isMobile = ref(false);
 
 function toggle() {
@@ -29,10 +29,11 @@ function closeMobile() {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (event.key.toLowerCase() === "b" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
-    event.preventDefault();
-    toggle();
-  }
+  if (event.defaultPrevented || event.repeat || event.isComposing || event.key.toLowerCase() !== "b" || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+  const target = event.composedPath()[0];
+  if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [role="textbox"]'))) return;
+  event.preventDefault();
+  toggle();
 }
 
 let query: MediaQueryList | undefined;
@@ -44,19 +45,17 @@ onMounted(() => {
   query = window.matchMedia("(max-width: 767px)");
   onQuery();
   query.addEventListener("change", onQuery);
-  window.addEventListener("keydown", onKeydown);
 });
 
 onBeforeUnmount(() => {
   query?.removeEventListener("change", onQuery);
-  window.removeEventListener("keydown", onKeydown);
 });
 
 provide(sidebarKey, { collapsed: isCollapsed, openMobile, isMobile, toggle });
 </script>
 
 <template>
-  <div data-slot="sidebar-wrapper" :data-collapsed="isCollapsed ? '' : undefined">
+  <div data-slot="sidebar-wrapper" :data-collapsed="isCollapsed ? '' : undefined" @keydown="onKeydown">
     <slot :is-mobile="isMobile" :close-mobile="closeMobile" />
   </div>
 </template>

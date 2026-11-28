@@ -38,7 +38,7 @@ const isCollapsed = computed(() => collapsible !== "none" && collapsed.value);
     :data-collapsed="isCollapsed ? '' : undefined"
   >
     <div data-slot="sidebar-gap" />
-    <nav data-slot="sidebar-container" :aria-label="label">
+    <nav data-slot="sidebar-container" :aria-label="label" :inert="isCollapsed && collapsible === 'offcanvas'">
       <div data-slot="sidebar-inner"><slot /></div>
     </nav>
   </div>

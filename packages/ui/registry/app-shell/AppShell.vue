@@ -2,7 +2,7 @@
 import "./app-shell.css";
 import { ChevronRight } from "@lucide/vue";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/vue/collapsible";
-import { reactive } from "vue";
+import { reactive, ref, watch } from "vue";
 import {
   Sidebar,
   SidebarContent,
@@ -29,6 +29,9 @@ defineEmits<AppShellEmits>();
 defineSlots<AppShellSlots>();
 
 const openGroups = reactive(new WeakMap<AppShellItem, boolean>());
+const openMobile = ref(false);
+
+watch(() => current, () => { openMobile.value = false; });
 
 function isCurrent(href?: string) {
   return href !== undefined && href === current;
@@ -48,7 +51,7 @@ function setGroupOpen(item: AppShellItem, open: boolean, isMobile: boolean) {
 }
 
 function closeOnNavigation(event: MouseEvent, href: string | undefined, closeMobile: () => void) {
-  if (href === undefined || event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (link || href === undefined || event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const target = event.currentTarget;
   if (target instanceof HTMLAnchorElement && (target.hasAttribute("download") || (target.target && target.target.toLowerCase() !== "_self"))) return;
   closeMobile();
@@ -57,7 +60,7 @@ function closeOnNavigation(event: MouseEvent, href: string | undefined, closeMob
 
 <template>
   <div data-slot="app-shell">
-    <SidebarProvider v-slot="{ isMobile, closeMobile }" v-model:collapsed="collapsed" :default-collapsed="defaultCollapsed || undefined">
+    <SidebarProvider v-slot="{ isMobile, closeMobile }" v-model:collapsed="collapsed" v-model:open-mobile="openMobile" :default-collapsed="defaultCollapsed || undefined">
       <Sidebar>
         <SidebarHeader>
           <div data-slot="app-shell-brand">
@@ -92,7 +95,7 @@ function closeOnNavigation(event: MouseEvent, href: string | undefined, closeMob
                     </template>
                     <SidebarMenuSub>
                       <SidebarMenuSubItem v-for="child in item.children" :key="child.href">
-                        <SidebarMenuSubButton :href="child.href" :is-active="isCurrent(child.href)" @click.capture="isMobile && closeOnNavigation($event, child.href, closeMobile)">
+                        <SidebarMenuSubButton :href="child.href" :is-active="isCurrent(child.href)" @click="isMobile && closeOnNavigation($event, child.href, closeMobile)">
                           <template v-if="link" #render="{ props: row }">
                             <component :is="link" v-bind="row" :to="child.href">
                               <span>{{ child.title }}</span>
@@ -105,7 +108,7 @@ function closeOnNavigation(event: MouseEvent, href: string | undefined, closeMob
                   </CollapsiblePanel>
                 </Collapsible>
                 <template v-else>
-                  <SidebarMenuButton :href="item.href" :is-active="isCurrent(item.href)" :title="item.title" @click.capture="isMobile && closeOnNavigation($event, item.href, closeMobile)">
+                  <SidebarMenuButton :href="item.href" :is-active="isCurrent(item.href)" :title="item.title" @click="isMobile && closeOnNavigation($event, item.href, closeMobile)">
                     <template v-if="link" #render="{ props: row }">
                       <component :is="link" v-bind="row" :to="item.href">
                         <component :is="item.icon" v-if="item.icon" aria-hidden="true" />
