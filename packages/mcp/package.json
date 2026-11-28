@@ -77,8 +77,8 @@
     "zod": "catalog:runtime"
   },
   "peerDependencies": {
-    "@ai-sdk/mcp": "catalog:ai",
-    "ai": "catalog:ai",
+    "@ai-sdk/mcp": "^2.0.103",
+    "ai": "catalog:ai-compat",
     "vite": "catalog:vite-compat"
   },
   "peerDependenciesMeta": {
