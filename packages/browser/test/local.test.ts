@@ -10,6 +10,8 @@ import { cdp } from "../src/controllers/cdp.ts"
 import { attachCDPPage } from "../src/internal/cdp-page.ts"
 import { findChromiumExecutable, localBrowser } from "../src/providers/local.ts"
 
+const busyRunnerStartupTimeout = 45_000
+
 const tempDirectories: string[] = []
 
 afterEach(async () => {
@@ -115,8 +117,7 @@ describe("findChromiumExecutable", () => {
 
 describe.skipIf(!findChromiumExecutable())("localBrowser with the Chromium of this machine", () => {
   it("finds Chromium, opens a page, and reads its title and HTML", async () => {
-    // A busy CI runner can take longer than the 15 second default to start Chromium.
-    const session = await createBrowser({ driver: localBrowser({ sandbox: false, startupTimeout: 45_000 }) }).open()
+    const session = await createBrowser({ driver: localBrowser({ sandbox: false, startupTimeout: busyRunnerStartupTimeout }) }).open()
     try {
       const control = await session.attach(cdp())
       try {
