@@ -29,6 +29,10 @@ The app name comes from `vitehub({ name })`, then `WRANGLER_CI_OVERRIDE_NAME`
 in Workers Builds, then the `package.json` name. It is also the Worker name
 unless `nitro.cloudflare.wrangler.name` is set.
 
+When `.vitehub/link.json` links the app to a Cloudflare project, the app name
+is the name of that project. A new `name` then does not move the live Worker to
+a new, empty R2 bucket or new Queues.
+
 ## Workers Logs
 
 Cloudflare keeps no Worker logs unless `wrangler.json` turns on

@@ -38,6 +38,7 @@ import { assertViteHubOptionKeys } from "./removed-options.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { disabledRedisDriver, disabledUpstashDriver, hasRedisStore, hasUpstashStore, redisDriverSpecifier, upstashDriverSpecifier } from "./internal/kv-runtime.ts"
 import { generatedModules } from "./internal/generated-modules.ts"
+import { readLinkedProjectName } from "./internal/linked-project.ts"
 import { agentChannelEnvPlugin } from "./agent-channel-env.ts"
 import { agentInvocationsVitePlugin } from "./agent-invocations-vite.ts"
 import { devDefinesVitePlugin } from "./dev-defines-vite.ts"
@@ -814,6 +815,11 @@ function resolveDeploymentIdentity(
   }
 }
 
+function resolveResourceScope(identity: DeploymentIdentity, projectRoot: string, host: ViteHubHost): string {
+  if (identity.source === "WRANGLER_CI_OVERRIDE_NAME") return identity.name
+  return normalizeDeploymentName(readLinkedProjectName(projectRoot, host)) ?? identity.name
+}
+
 function requiredCloudflareSecretNames(registry: EnvRuntimeRegistry): string[] {
   const names = new Set<string>()
   const visit = (value: unknown): void => {
@@ -1200,7 +1206,9 @@ function deploymentPlugins(
             options.name,
             plan.host === "cloudflare" ? process.env.WRANGLER_CI_OVERRIDE_NAME : undefined,
           )
-          const name = identity.name
+          // SAFETY: ViteHub hosts add this private project-root key before plugins read the config.
+          const projectRoot = (config as typeof config & { [VITEHUB_PROJECT_ROOT]?: string })[VITEHUB_PROJECT_ROOT]
+          const name = resolveResourceScope(identity, projectRoot ? resolve(projectRoot) : resolveViteHubProjectRoot(config.root ?? process.cwd()), plan.host)
           const configuredQueue = queueConfigObject(options.queue)
           if (requestedServices.includes("queue") && plan.services.queue.supported && (options.queue === true || configuredQueue)) {
             const driver = configuredQueue?.driver ?? (plan.host === "node" ? undefined : plan.services.queue.driver)

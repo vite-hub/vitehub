@@ -2322,6 +2322,34 @@ describe("vitehub", () => {
     }
   })
 
+  it("names the Cloudflare resources after the linked project when the app sets another name", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-linked-"))
+    await writeFile(join(root, "package.json"), JSON.stringify({ name: "shop" }))
+    await mkdir(join(root, ".vitehub"))
+    await writeFile(join(root, ".vitehub/link.json"), JSON.stringify({
+      default: "cloudflare",
+      schemaVersion: 2,
+      targets: { cloudflare: { account: { id: "acc-1" }, linkedAt: "2026-11-28T00:00:00.000Z", project: { name: "shop-live" }, verified: true } },
+    }))
+
+    try {
+      const config = await applyDeploymentConfig(
+        { name: "shop-renamed", host: "cloudflare", blob: true, queue: true, rateLimit: true, sandboxTask: true },
+        { root },
+      )
+      expect(config).toMatchObject({
+        [VITEHUB_FEATURES]: { blob: { bucketName: "shop-live" }, queue: { namePrefix: "shop-live-" }, rateLimit: { namespace: "shop-live" }, sandboxTask: { name: "shop-live-sandbox" } },
+        nitro: { cloudflare: { wrangler: { name: "shop-live" } } },
+      })
+
+      const node = await applyDeploymentConfig({ name: "shop-renamed", host: "node", rateLimit: true }, { root })
+      expect(getResolvedFeatureOptions(node, "rateLimit")).toMatchObject({ namespace: "shop-renamed" })
+    }
+    finally {
+      await rm(root, { recursive: true })
+    }
+  })
+
   describe("Cloudflare Workers Builds deployment identity", () => {
     const previousProviderName = process.env.WRANGLER_CI_OVERRIDE_NAME
 
