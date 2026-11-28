@@ -53,8 +53,9 @@ it.each([
     const contents = await readFile(join(root, ".vitehub/queue.d.ts"), "utf8")
     expect(contents).toContain(`declare module "vite-hub/queue"`)
     expect(contents).not.toContain("_internal")
-    // Static Schedules need no generated type map.
-    await expect(readFile(join(root, ".vitehub/schedule.d.ts"), "utf8")).rejects.toThrow()
+    const scheduleTypes = await readFile(join(root, ".vitehub/schedule.d.ts"), "utf8")
+    expect(scheduleTypes).toContain(`declare module "vite-hub/schedule"`)
+    expect(scheduleTypes).toContain(`"report": true`)
     await writeFile(join(root, "consumer.mts"), [
       'import { sendQueue, useQueue } from "vite-hub/queue"',
       'const [error] = await sendQueue("welcome", { email: "ada@example.test" })',
@@ -62,6 +63,10 @@ it.each([
       'await (await useQueue("welcome")).send({ email: "ada@example.test" })',
       '// @ts-expect-error Queue payload comes from the generated public map.',
       'await sendQueue("welcome", { count: 1 })',
+      'import { runSchedule } from "vite-hub/schedule"',
+      'await runSchedule("report")',
+      '// @ts-expect-error Schedule names come from the generated registry.',
+      'await runSchedule("reprot")',
     ].join("\n"))
     await writeFile(join(root, "tsconfig.json"), JSON.stringify({
       compilerOptions: {
