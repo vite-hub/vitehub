@@ -43,6 +43,10 @@ function callingModel(toolName: string) {
   return { model, tools }
 }
 
+function authWith(users: Record<string, Record<string, unknown>>) {
+  return { user: async (invoker: { meta?: Record<string, unknown> }) => users[String(invoker.meta?.authUserId)] ?? null }
+}
+
 function agentWith(invoker: { id: string, kind?: string, label?: string, meta?: Record<string, unknown> }, model: MockLanguageModelV3) {
   return defineAgent({
     capabilities: [mcp({ servers: { app: appMcp() } })],
@@ -61,7 +65,8 @@ describe("appMcp()", () => {
     seen.length = 0
     const { model, tools } = callingModel("mcp_app_whoami")
     const invoker = { id: "u1", kind: "authUser", label: "Ada", meta: { authSessionId: "s1", authUserId: "u1" } }
-    const [error, result] = await runAgent(agentWith(invoker, model), { prompt: "Who am I?" })
+    const auth = authWith({ u1: { email: "ada@example.com", id: "u1", name: "Ada Lovelace", role: "admin" } })
+    const [error, result] = await runAgent(agentWith(invoker, model), { prompt: "Who am I?" }, { runtimeContext: { capabilities: { auth } } })
 
     expect(error).toBeUndefined()
     expect(result?.text).toBe("done")
@@ -71,8 +76,43 @@ describe("appMcp()", () => {
       clientId: undefined,
       clientName: undefined,
       scopes: [],
-      user: { id: "u1", name: "Ada" },
+      user: { email: "ada@example.com", id: "u1", name: "Ada Lovelace", role: "admin" },
     }])
+  })
+
+  it.each([
+    ["a banned user", authWith({ u1: { banned: true, banExpires: null, id: "u1", name: "Ada" } })],
+    ["a deleted user", authWith({})],
+    ["an app without Auth", undefined],
+  ])("calls as anonymous for %s, even when the stored Invoker names an Auth user", async (_label, auth) => {
+    const hello = defineMcpTool({ access: "public", description: "Say hello.", handler: (_input, { caller }) => caller ? "Hello member" : "Hello guest" })
+    app.handler = createMcpHandler({ name: "fixture", optional: true, route: "/mcp", tools: { hello, whoami }, verify: missing })
+    seen.length = 0
+    const { model, tools } = callingModel("mcp_app_whoami")
+    const invoker = { id: "u1", kind: "authUser", label: "Ada", meta: { authUserId: "u1" } }
+    await runAgent(agentWith(invoker, model), { prompt: "Who am I?" }, auth ? { runtimeContext: { capabilities: { auth } } } : {})
+
+    expect(tools[0]).toContain("mcp_app_hello")
+    expect(tools[0]).not.toContain("mcp_app_whoami")
+    expect(seen).toEqual([])
+  })
+
+  it("keeps background work of a tool alive with the waitUntil of the run when the run has no request", async () => {
+    const kept: Promise<unknown>[] = []
+    const later = defineMcpTool({
+      description: "Work later.",
+      handler: (_input, { event }) => {
+        event.waitUntil(Promise.resolve("later"))
+        return "queued"
+      },
+    })
+    app.handler = createMcpHandler({ name: "fixture", route: "/mcp", tools: { later }, verify: missing })
+    const { model } = callingModel("mcp_app_later")
+    const invoker = { id: "u1", kind: "authUser", meta: { authUserId: "u1" } }
+    const [error] = await runAgent(agentWith(invoker, model), { prompt: "Queue it." }, { runtimeContext: { capabilities: { auth: authWith({ u1: { id: "u1" } }) }, waitUntil: promise => kept.push(promise) } })
+
+    expect(error).toBeUndefined()
+    expect(await Promise.all(kept)).toContain("later")
   })
 
   it("calls as anonymous when the Invoker has no Auth user, so only public tools reach the Agent", async () => {

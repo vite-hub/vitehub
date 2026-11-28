@@ -17,7 +17,6 @@ const notReplayed: Record<string, { hooks: readonly ReplayHook[], reason: string
   "@vite-hub/database/vite": { hooks: ["resolveId", "load", "transform"], reason: "@vite-hub/database/nuxt owns the Nitro aliases of the Database runtime." },
   "@vite-hub/env/vite": { hooks: ["resolveId", "load"], reason: "@vite-hub/env/vite createEnvImportAliases gives Nitro the generated #vitehub/env/* files as aliases." },
   "@vite-hub/kv/optional-peers": { hooks: ["resolveId"], reason: "Optional peer stubs; Nuxt aliases the disabled KV drivers itself." },
-  "@vite-hub/mcp/vite": { hooks: ["resolveId"], reason: "The replayed config hook aliases #vitehub/mcp/handler to the generated handler on the Nitro config." },
   "@vite-hub/sandbox/task/vite": { hooks: ["resolveId", "load"], reason: "The plugin's nitro.setup aliases @vite-hub/sandbox/task to the generated facade (#5462)." },
   "@vite-hub/workspace/vite": { hooks: ["resolveId", "load"], reason: "configureNitroWorkspaceAssets aliases the assets registry for a Nitro build outside Vite." },
   "vite-hub/cloudflare-node-dev": { hooks: ["resolveId", "load"], reason: "Nuxt writes its own Cloudflare dev shims (writeCloudflareDevShims)." },

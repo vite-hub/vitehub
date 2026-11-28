@@ -18,6 +18,10 @@ export interface AppMcpContext {
   agentIdentity?: { readonly name: string }
   /** The request that started the run, when there is one. */
   request?: Request & Partial<Pick<H3Event["req"], "runtime" | "waitUntil">>
+  /** The host capabilities of the run. {@link appMcp} reads the current Auth user through `auth.user(invoker)`. */
+  capabilities?: Readonly<Record<string, unknown>>
+  /** Keeps background work of the run alive when the run has no request. */
+  waitUntil?: (promise: Promise<unknown>) => void
 }
 
 /** The MCP server config that {@link appMcp} gives to `mcp({ servers })`. */
@@ -30,12 +34,29 @@ export interface AppMcpServerConfig {
   tools?: readonly string[]
 }
 
-function appMcpCaller(context: AppMcpContext): McpToolCaller | undefined {
+interface AuthUserReader {
+  user: (invoker: McpAgentCaller["invoker"]) => Promise<Record<string, unknown> | null | undefined>
+}
+
+function isAuthUserReader(value: unknown): value is AuthUserReader {
+  return typeof value === "object" && value !== null && typeof (value as { user?: unknown }).user === "function"
+}
+
+function banned(user: Record<string, unknown>): boolean {
+  if (user.banned !== true) return false
+  const expires = user.banExpires
+  const until = expires instanceof Date ? expires.getTime() : typeof expires === "string" || typeof expires === "number" ? new Date(expires).getTime() : Number.NaN
+  return Number.isNaN(until) || until > Date.now()
+}
+
+async function appMcpCaller(context: AppMcpContext): Promise<McpToolCaller | undefined> {
   const { invoker } = context
-  const userId = invoker.meta?.authUserId
-  if (typeof userId !== "string" || !userId) return undefined
+  const auth = context.capabilities?.auth
+  if (!isAuthUserReader(auth)) return undefined
+  const user = await auth.user(invoker)
+  if (!user || typeof user.id !== "string" || !user.id || banned(user)) return undefined
   return {
-    user: { id: userId, ...(invoker.email ? { email: invoker.email.address } : {}), ...(invoker.label ? { name: invoker.label } : {}) },
+    user: { ...user, id: user.id },
     scopes: [],
     clientId: undefined,
     clientName: context.agentIdentity?.name,
@@ -43,31 +64,32 @@ function appMcpCaller(context: AppMcpContext): McpToolCaller | undefined {
   }
 }
 
-function inProcessRequest(input: string | URL | Request, init: RequestInit | undefined, outer: AppMcpContext["request"]): ConstructorParameters<typeof H3Event>[0] {
+function inProcessRequest(input: string | URL | Request, init: RequestInit | undefined, context: AppMcpContext): ConstructorParameters<typeof H3Event>[0] {
+  const outer = context.request
+  const waitUntil = outer?.waitUntil ? outer.waitUntil.bind(outer) : context.waitUntil
   return Object.assign(new Request(input, init), {
     ...(outer?.runtime ? { runtime: outer.runtime } : {}),
-    ...(outer?.waitUntil ? { waitUntil: outer.waitUntil.bind(outer) } : {}),
+    ...(waitUntil ? { waitUntil } : {}),
   })
 }
 
 /**
  * The app MCP server, the tools of `server/mcp/tools/`, as a server of `mcp({ servers })` from `vite-hub/agent`. The
- * Agent calls the tools in the same process, with no HTTP request and no access token. The caller of the tools is the
- * Auth user of the Invoker, which `authenticated()` of `vite-hub/auth/agent` records, and `resolveCaller` of
- * `server/mcp.ts` still maps it. An Invoker without an Auth user calls as anonymous: when the server checks tokens, it
- * gets only the tools with `access: "public"`.
+ * Agent calls the tools in the same process, with no HTTP request and no access token. For each request, it reads the
+ * current Auth user of the Invoker again through `auth.user(invoker)` of `vite-hub/auth/agent`, and `resolveCaller` of
+ * `server/mcp.ts` still maps it. An Invoker without an Auth user, a deleted or banned user, or an app without Auth calls
+ * as anonymous: when the server checks tokens, it gets only the tools with `access: "public"`.
  */
 export function appMcp(options: AppMcpOptions = {}): (context: AppMcpContext) => Promise<AppMcpServerConfig> {
   return async (context) => {
     const { default: handler } = await import("#vitehub/mcp/handler")
     if (!handler) throw mcpErrorDiagnostics.MCP_APP_SERVER_MISSING()
-    const caller = appMcpCaller(context)
     const origin = context.request ? new URL(context.request.url).origin : "http://localhost"
     return {
       transport: {
         type: "http",
         url: new URL(handler.route, origin).href,
-        fetch: async (input, init) => await handler.serveInProcess(new H3Event(inProcessRequest(input, init, context.request)), caller),
+        fetch: async (input, init) => await handler.serveInProcess(new H3Event(inProcessRequest(input, init, context)), await appMcpCaller(context)),
       },
       ...(options.tools ? { tools: options.tools } : {}),
     }
