@@ -20,6 +20,12 @@ database before the first build. Without the ID, the build stops with
 [`DATABASE_MISSING_D1_RESOURCE`](/docs/database/limits-and-errors#database_missing_d1_resource).
 Development does not need the database.
 
+A CI build that never deploys can set the all-zero ID,
+`00000000-0000-0000-0000-000000000000`. The build check accepts it, and
+ViteHub leaves it out of the generated `wrangler.json`, as
+[Try the Cloudflare build](/docs/database/hosts#try-the-cloudflare-build-with-wrangler-dev)
+explains. If you deploy that build, Wrangler provisions a new database.
+
 Create a new database with Wrangler, and note the name and the `database_id`
 in the output:
 
