@@ -9,13 +9,11 @@ const props = defineProps<RollNumberProps>();
 defineSlots<RollNumberSlots>();
 
 const format = (value: number) => props.text ?? (props.format ?? String)(value);
-// Vue renders the first text once. After that the helper owns the digits, so a render never puts the old number back.
 const seed = format(props.value);
 const element = shallowRef<HTMLElement>();
 function setElement(value: Element | ComponentPublicInstance | null) {
   const next = elementOf(value);
   if (!next) return;
-  // A new element from the `#render` slot starts at the current number, with no roll.
   if (element.value && next !== element.value) next.textContent = format(props.value);
   element.value = next;
 }

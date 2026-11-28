@@ -26,7 +26,6 @@ onBeforeUnmount(() => {
   root = undefined;
 });
 
-// The items as one node, so the `#render` slot patches them in this render and the list measures them before and after.
 const items = () => h(Fragment, slots.default?.());
 </script>
 

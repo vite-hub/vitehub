@@ -128,7 +128,6 @@ provide(promptInputKey, {
 
 <template>
   <form ref="form" v-bind="attrs" data-slot="prompt-input" @submit="onSubmit">
-    <!-- The group is the frame of the field, so the theme marks it when the field has focus. -->
     <div data-focus-frame="" data-slot="prompt-input-group">
       <slot :can-submit="canSubmit" :preparing="preparing" :status="status">
         <PromptInputAttachments />

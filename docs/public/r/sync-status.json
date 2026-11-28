@@ -42,7 +42,7 @@
     {
       "path": "components/vitehub/sync-status/types.ts",
       "type": "registry:component",
-      "content": "// The values follow Liveblocks' Yjs sync status (`loading`, `synchronizing`, `synchronized`), plus `error` for a save\n// the server rejected. The parts split as Kibo UI's Status. Pair it with ConnectionStatus: a disconnected editor can\n// still have changes waiting to go out.\n\n/** Where local changes stand: not loaded yet, on their way, stored, or rejected. */\nexport type SyncStatusValue = \"loading\" | \"synchronizing\" | \"synchronized\" | \"error\";\n\nexport interface SyncStatusProps {\n  status: SyncStatusValue;\n}\n\nexport interface SyncStatusSlots {\n  /** Replaces the default composition: put `SyncStatusIndicator` and `SyncStatusLabel` in it. */\n  default?: (props: { status: SyncStatusValue }) => unknown;\n}\n\nexport interface SyncStatusLabelSlots {\n  /** The text in place of the built-in label of the status. */\n  default?: (props: { status: SyncStatusValue }) => unknown;\n}\n"
+      "content": "export type SyncStatusValue = \"loading\" | \"synchronizing\" | \"synchronized\" | \"error\";\n\nexport interface SyncStatusProps {\n  status: SyncStatusValue;\n}\n\nexport interface SyncStatusSlots {\n  default?: (props: { status: SyncStatusValue }) => unknown;\n}\n\nexport interface SyncStatusLabelSlots {\n  default?: (props: { status: SyncStatusValue }) => unknown;\n}\n"
     }
   ]
 }

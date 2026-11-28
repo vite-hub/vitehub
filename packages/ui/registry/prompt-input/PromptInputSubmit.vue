@@ -20,7 +20,6 @@ const scope = computed(() => ({ canSubmit: context?.canSubmit.value ?? false, pr
 
 <template>
   <template v-if="context">
-    <!-- The spacer puts the submit button at the end of the toolbar. -->
     <span data-slot="prompt-input-spacer" />
     <button
       v-bind="attrs"

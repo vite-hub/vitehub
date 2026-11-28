@@ -542,7 +542,6 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await textarea.press("Enter");
         await page.getByText("Sent: Hello").waitFor();
 
-        // The small parts render, and their stylesheets loaded.
         assert.equal(await page.locator("[data-slot=sync-status]").count(), 5);
         assert.equal(await page.locator("[data-slot=connection-status]").count(), 3);
         assert.equal(await page.locator("[data-slot=progress]").count(), 3);
@@ -558,7 +557,6 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         assert.ok((await page.locator("[data-slot=avatar-stack-item]").first().boundingBox())?.width > 0, "the avatar has a size");
         assert.notEqual(await page.locator("[data-slot=hold-to-delete]").first().evaluate((element) => getComputedStyle(element).paddingLeft), "0px");
 
-        // The motion parts run the engine from `@vite-hub/ui/motion`.
         await page.locator("[data-slot=example-motion-toggle]").click();
         await page.locator("[data-slot=motion-list] li", { hasText: "saved.md" }).waitFor();
 

@@ -70,7 +70,6 @@ describe("@vitehub registry", () => {
     expect(item("example-status")?.registryDependencies).toEqual(["@vitehub/status"]);
     expect(item("example-copy-button")?.registryDependencies).toEqual(["@vitehub/copy-button"]);
     expect(item("base")?.registryDependencies).toEqual(["@vitehub/theme", "@vitehub/core"]);
-    // The items take the engines from the npm package, at its current release.
     expect(item("motion")?.dependencies).toEqual([`@vite-hub/ui@^${JSON.parse(read("package.json")).version}`]);
     expect(item("avatar-stack")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/motion"]);
   });

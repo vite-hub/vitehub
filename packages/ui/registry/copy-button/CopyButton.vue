@@ -29,7 +29,6 @@ const root = useTemplateRef<{ $el?: Element }>("root");
 const element = () => (root.value?.$el instanceof Element ? root.value.$el : undefined);
 onMounted(() => prepareAnnouncer(element()));
 
-// The text that a hover or a focus started to load, for the next click. A failed load is dropped, so the click tries again.
 let preloaded: { text: string | Promise<string> } | undefined;
 watch(() => value, () => (preloaded = undefined));
 function startPreload() {
@@ -51,8 +50,6 @@ const loading = ref(false);
 async function onClick() {
   let text: CopyValue = value;
   if (typeof text === "function") {
-    // Call it during the click, and show the loading icon only when the text has to load first. A promise goes to
-    // the clipboard inside the click, so the browser accepts the write after the text loads.
     const pending = preloaded?.text ?? callValue(text);
     preloaded = undefined;
     text = typeof pending === "string" ? pending : () => pending;
@@ -67,7 +64,6 @@ async function onClick() {
 
 const name = computed(() => (label || slots.default ? undefined : copyLabel));
 
-/** Calls a function `value`. A function that throws gives a rejected promise, so the copy reports the failure. */
 function callValue(read: () => string | Promise<string>): string | Promise<string> {
   try {
     return read();

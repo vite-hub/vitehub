@@ -16,7 +16,6 @@ export default defineConfig({
   appType: "spa",
   base: "/_vitehub/",
   plugins: [
-    // `@vite-hub/ui` comes from source here, and its styles from `styles.css`.
     registrySourceStyles(),
     consoleMockAPI(),
     consoleMockRPC(),

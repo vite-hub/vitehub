@@ -5,8 +5,6 @@ import { createProgress, type Progress as ProgressController } from "@vite-hub/u
 import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from "vue";
 import type { ProgressProps } from "./types.ts";
 
-// The progress of work that runs, such as an upload, a deploy, or a sync, with the progress helper of
-// `@vite-hub/ui/motion` (docs/design/motion.md, "Work runs"). The helper draws the bar into the root.
 const { value, done = false, label } = defineProps<ProgressProps>();
 const root = useTemplateRef<HTMLElement>("root");
 let progress: ProgressController | undefined;

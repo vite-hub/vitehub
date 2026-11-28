@@ -13,7 +13,6 @@ defineSlots<ConnectionStatusSlots>();
 const joined = ref(status === "connected");
 const lost = ref(false);
 let timer: ReturnType<typeof setTimeout> | undefined;
-// A provider that retries alternates between "disconnected" and "connecting": time the drop from leaving "connected".
 watch(() => status, (next, previous) => {
   if (next === "connected") {
     clearTimeout(timer);
