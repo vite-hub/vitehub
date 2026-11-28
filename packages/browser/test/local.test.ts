@@ -115,7 +115,8 @@ describe("findChromiumExecutable", () => {
 
 describe.skipIf(!findChromiumExecutable())("localBrowser with the Chromium of this machine", () => {
   it("finds Chromium, opens a page, and reads its title and HTML", async () => {
-    const session = await createBrowser({ driver: localBrowser({ sandbox: false }) }).open()
+    // A busy CI runner can take longer than the 15 second default to start Chromium.
+    const session = await createBrowser({ driver: localBrowser({ sandbox: false, startupTimeout: 45_000 }) }).open()
     try {
       const control = await session.attach(cdp())
       try {
@@ -131,5 +132,5 @@ describe.skipIf(!findChromiumExecutable())("localBrowser with the Chromium of th
     finally {
       await session.close()
     }
-  }, 30_000)
+  }, 60_000)
 })
