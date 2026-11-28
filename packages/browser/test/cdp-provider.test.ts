@@ -1,66 +1,105 @@
 import { createServer } from "node:http"
+import { once } from "node:events"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { createBrowser } from "../src/client.ts"
+import { cdp } from "../src/controllers/cdp.ts"
+import { attachCDPPage } from "../src/internal/cdp-page.ts"
 import { hostBrowserDriver } from "../src/internal/host-driver.ts"
 import { cdpBrowser } from "../src/providers/cdp.ts"
+import { findChromiumExecutable, localBrowser } from "../src/providers/local.ts"
 
-import type { Server } from "node:http"
-
-const servers: Server[] = []
-
-afterEach(async () => {
-  await Promise.all(servers.splice(0).map(server => new Promise(resolve => server.close(resolve))))
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
-async function devtoolsEndpoint() {
-  const requests: string[] = []
-  const server = createServer((request, response) => {
-    requests.push(`${request.method} ${request.url}`)
-    response.setHeader("content-type", "application/json")
-    if (request.url === "/json/version") {
-      response.end(JSON.stringify({ webSocketDebuggerUrl: "ws://0.0.0.0:9222/devtools/browser/abc" }))
+function stubSocket() {
+  const sockets: Socket[] = []
+  const commands: { method: string, params: object }[] = []
+  const dispose = vi.fn<() => "fail" | "stall" | undefined>()
+  class Socket extends EventTarget {
+    readyState = 0
+    constructor(readonly endpoint: string) {
+      super()
+      sockets.push(this)
+      queueMicrotask(() => {
+        this.readyState = 1
+        this.dispatchEvent(new Event("open"))
+      })
     }
-    else if (request.url === "/json/new?about:blank" && request.method === "PUT") {
-      response.end(JSON.stringify({ id: "target-1", type: "page" }))
+
+    close() {
+      this.readyState = 3
+      this.dispatchEvent(new Event("close"))
     }
-    else if (request.url === "/json/close/target-1") {
-      response.end("Target is closing")
+
+    send(text: string) {
+      const { id, method, params }: { id: number, method: string, params: object } = JSON.parse(text)
+      commands.push({ method, params })
+      const result = method === "Target.createBrowserContext" ? { browserContextId: "context-1" }
+        : method === "Target.createTarget" ? { targetId: "target-1" }
+          : method === "Target.getBrowserContexts" ? { browserContextIds: ["context-1"] }
+            : {}
+      const outcome = method === "Target.disposeBrowserContext" ? dispose() : undefined
+      if (outcome === "stall") return
+      const response = outcome === "fail" ? { id, error: { message: "Temporary failure" } } : { id, result }
+      this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(response) }))
     }
-    else {
-      response.statusCode = 404
-      response.end("{}")
-    }
-  })
-  servers.push(server)
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
-  const address = server.address()
-  if (!address || typeof address === "string") throw new TypeError("Expected a TCP address")
-  return { requests, url: `http://127.0.0.1:${address.port}` }
+  }
+  vi.stubGlobal("WebSocket", Socket)
+  return { commands, dispose, sockets }
 }
 
 describe("cdpBrowser", () => {
-  it("opens a page target on an HTTP endpoint and closes only that target", async () => {
-    const endpoint = await devtoolsEndpoint()
-    const session = await cdpBrowser({ url: endpoint.url }).open()
-
-    expect(session.connection).toEqual({
-      endpoint: `ws://${new URL(endpoint.url).host}/devtools/browser/abc`,
-      kind: "cdp",
-      preferredTargetId: "target-1",
-    })
+  it("uses the HTTPS proxy authority and query for the browser socket", async () => {
+    const { commands, sockets } = stubSocket()
+    const fetch = vi.fn(async () => Response.json({ webSocketDebuggerUrl: "ws://localhost:9222/devtools/browser/abc" }))
+    vi.stubGlobal("fetch", fetch)
+    const session = await cdpBrowser({ url: "https://chromium.example?token=fixture" }).open()
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ href: "https://chromium.example/json/version?token=fixture" }), { signal: expect.any(AbortSignal) })
+    expect(session.connection.endpoint).toBe("wss://chromium.example/devtools/browser/abc?token=fixture")
+    expect(session.connection.preferredTargetId).toBe("target-1")
     await session.close()
     await session.close()
-    expect(endpoint.requests).toEqual(["GET /json/version", "PUT /json/new?about:blank", "GET /json/close/target-1"])
+    expect(sockets[0]?.readyState).toBe(3)
+    expect(commands).toEqual([
+      { method: "Target.createBrowserContext", params: { disposeOnDetach: true } },
+      { method: "Target.createTarget", params: { browserContextId: "context-1", url: "about:blank" } },
+      { method: "Target.getBrowserContexts", params: {} },
+      { method: "Target.disposeBrowserContext", params: { browserContextId: "context-1" } },
+    ])
   })
 
-  it("uses a WebSocket endpoint as the browser connection", async () => {
-    const session = await cdpBrowser({ url: "wss://browserless.example/chromium?token=secret" }).open()
-
-    expect(session.connection).toEqual({ endpoint: "wss://browserless.example/chromium?token=secret", kind: "cdp" })
+  it("bounds discovery through response parsing", async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream())))
+    const rejection = expect(cdpBrowser({ url: "https://chromium.example" }).open()).rejects.toThrow("read the CDP version endpoint")
+    await vi.advanceTimersByTimeAsync(30_000)
+    await rejection
   })
 
-  it("names the fix for a URL that is not a CDP endpoint, without the URL", () => {
+  it("keeps the same WebSocket for control and retries rejected or stalled cleanup", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const { sockets, dispose } = stubSocket()
+    dispose.mockReturnValueOnce("fail").mockReturnValueOnce("stall")
+    const session = await createBrowser({ driver: cdpBrowser({ url: "wss://chromium.example?token=fixture" }) }).open()
+    const control = await session.attach(cdp())
+    expect(control.client.preferredTargetId).toBe("target-1")
+    await control.release()
+    expect(sockets).toHaveLength(1)
+    expect(sockets[0]?.readyState).toBe(1)
+    await expect(session.close()).rejects.toThrow("Temporary failure")
+    const closing = expect(session.close()).rejects.toThrow("Target.disposeBrowserContext")
+    await vi.advanceTimersByTimeAsync(30_000)
+    await closing
+    await session.close()
+    expect(sockets[0]?.readyState).toBe(3)
+    expect(dispose).toHaveBeenCalledTimes(3)
+  })
+
+  it("names the fix for an invalid URL without exposing the URL", () => {
     expect(() => cdpBrowser({ url: "ftp://token@host" })).toThrow(expect.objectContaining({
       code: "BROWSER_CDP_URL_INVALID",
       message: expect.not.stringContaining("token"),
@@ -70,6 +109,62 @@ describe("cdpBrowser", () => {
   it("reports an endpoint that does not answer as a provider error", async () => {
     await expect(cdpBrowser({ url: "http://127.0.0.1:1" }).open()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
   })
+})
+
+describe.skipIf(!findChromiumExecutable())("shared Chromium", () => {
+  it.each(["HTTP", "WebSocket"])("isolates storage and targets over %s", async (endpointType) => {
+    const server = createServer((_request, response) => {
+      response.setHeader("content-type", "text/html")
+      response.end("<!doctype html><title>Remote session</title>")
+    })
+    server.listen(0, "127.0.0.1")
+    await once(server, "listening")
+    try {
+      const address = server.address()
+      if (!address || typeof address === "string") throw new TypeError("Expected a TCP address")
+      const url = `http://127.0.0.1:${address.port}`
+      const chromium = await localBrowser({ sandbox: false, startupTimeout: 45_000 }).open()
+      try {
+        const socket = new URL(chromium.connection.endpoint)
+        const driver = cdpBrowser({ url: endpointType === "HTTP" ? `http://${socket.host}` : socket.href })
+        const browser = createBrowser({ driver })
+        const first = await browser.open()
+        const firstControl = await first.attach(cdp())
+        try {
+          const firstPage = await attachCDPPage(firstControl.client)
+          await firstPage.page.goto(url)
+          await firstPage.send("Runtime.evaluate", { expression: "document.cookie = 'session=first'" })
+          {
+            const second = await browser.open()
+            const secondControl = await second.attach(cdp())
+            try {
+              expect(secondControl.client.preferredTargetId).not.toBe(firstControl.client.preferredTargetId)
+              const secondPage = await attachCDPPage(secondControl.client)
+              await secondPage.page.goto(url)
+              await expect(secondPage.send("Runtime.evaluate", { expression: "document.cookie", returnByValue: true }))
+                .resolves.toMatchObject({ result: { value: "" } })
+              await secondPage.page.goto("data:text/html,<title>Second session</title>")
+            }
+            finally {
+              await secondControl.release()
+              await second.close()
+            }
+          }
+          await expect(firstPage.page.title()).resolves.toBe("Remote session")
+        }
+        finally {
+          await firstControl.release()
+          await first.close()
+        }
+      }
+      finally {
+        await chromium.close()
+      }
+    }
+    finally {
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+    }
+  }, 60_000)
 })
 
 describe("hostBrowserDriver", () => {

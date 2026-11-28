@@ -7,7 +7,8 @@ import { promisify } from "node:util"
 
 import { collectViteHubProviderOutputEntries } from "@vite-hub/internal/inspect"
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
-import { build } from "vite"
+import { nitro } from "nitro/vite"
+import { build, createServer, resolveConfig } from "vite"
 
 import { hubBrowser, selectBrowserDriver } from "../src/vite.ts"
 
@@ -111,6 +112,24 @@ describe("hubBrowser", () => {
     expect(selectBrowserDriver("vercel", false, false)).toBe("local")
     expect(selectBrowserDriver("node", true, false)).toBe("local")
     expect(selectBrowserDriver(undefined, true, false)).toBe("local")
+  })
+
+  it.each(["config file", "plugin options"])("uses the Nitro preset from %s", async (source) => {
+    const root = await mkdtemp(join(import.meta.dirname, ".browser-host-"))
+    roots.push(root)
+    await writeFile(join(root, "server.ts"), "export default () => new Response('ok')\n")
+    if (source === "config file") await writeFile(join(root, "nitro.config.ts"), "export default { preset: 'vercel' }\n")
+    const plugin = hubBrowser()
+    await resolveConfig({ configFile: false, root, plugins: [nitro({ preset: source === "plugin options" ? "vercel" : undefined }), plugin] }, "build")
+    expect(plugin.api.getDriver()).toBe("cdp")
+  })
+
+  it("rejects local Chromium in Nitro Miniflare dev before serving requests", async () => {
+    const root = await mkdtemp(join(import.meta.dirname, ".browser-host-"))
+    roots.push(root)
+    await writeFile(join(root, "server.ts"), "export default () => new Response('ok')\n")
+    await expect(createServer({ configFile: false, root, plugins: [nitro({ preset: "cloudflare-module" }), hubBrowser()] }))
+      .rejects.toMatchObject({ code: "BROWSER_MINIFLARE_REQUIRES_REMOTE", fix: expect.stringContaining("node-worker") })
   })
 
   it.each([

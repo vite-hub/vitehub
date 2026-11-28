@@ -85,6 +85,30 @@ describe("localBrowser", () => {
 })
 
 describe("findChromiumExecutable", () => {
+  it.each([
+    ["linux", "arm64", "chromium-1300", "chrome-linux-arm64/chrome"],
+    ["linux", "arm64", "chromium_headless_shell-1300", "chrome-headless-shell-linux-arm64/chrome-headless-shell"],
+    ["darwin", "arm64", "chromium-1300", "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"],
+    ["darwin", "x64", "chromium-1300", "chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"],
+  ])("finds the Playwright executable on %s %s in %s", async (platform, arch, install, binary) => {
+    const cache = await mkdtemp(join(tmpdir(), "vitehub-browser-cache-"))
+    tempDirectories.push(cache)
+    const executable = join(cache, install, binary)
+    await mkdir(dirname(executable), { recursive: true })
+    await writeFile(executable, "")
+    await writeFile(join(cache, install, "INSTALLATION_COMPLETE"), "")
+    const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform")!
+    const archDescriptor = Object.getOwnPropertyDescriptor(process, "arch")!
+    Object.defineProperty(process, "platform", { ...platformDescriptor, value: platform })
+    Object.defineProperty(process, "arch", { ...archDescriptor, value: arch })
+    try {
+      expect(findChromiumExecutable({ PLAYWRIGHT_BROWSERS_PATH: cache })).toBe(executable)
+    }
+    finally {
+      Object.defineProperty(process, "arch", archDescriptor)
+      Object.defineProperty(process, "platform", platformDescriptor)
+    }
+  })
   it("prefers BROWSER_EXECUTABLE_PATH", () => {
     expect(findChromiumExecutable({ BROWSER_EXECUTABLE_PATH: " /opt/chromium/chrome " })).toBe("/opt/chromium/chrome")
   })

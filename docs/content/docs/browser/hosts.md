@@ -15,7 +15,8 @@ icon: i-lucide-cloud-cog
 | Cloudflare | Browser Run | Nothing. ViteHub writes the Browser binding to `wrangler.json`. |
 | Node and Docker | Local Chromium | Install Chromium on the server. ViteHub finds it, or reads `BROWSER_EXECUTABLE_PATH`. |
 | Vercel | Remote Chromium over CDP | `BROWSER_CDP_URL`, such as a Browserless or Browserbase WebSocket URL. |
-| Dev (`vite dev`, `nuxt dev`) | Local Chromium | The same as Node. Set `remote: true` to call Browser Run from Cloudflare dev. |
+| Dev on Node | Local Chromium | The same as Node. Set `remote: true` to call Browser Run from Cloudflare dev. |
+| Dev in Miniflare | Browser Run | Set `remote: true`, or switch Nitro to `node-worker` for local Chromium. |
 | Netlify and Deno | None | `browser: true` fails the build. |
 
 On every Node host, `BROWSER_CDP_URL` wins over the local Chromium. Use it to share one Chromium between servers.
@@ -34,15 +35,15 @@ RUN apt-get update && apt-get install -y chromium
 
 Chromium runs in its own sandbox. A root process, the default in Docker, runs without it, because Chromium refuses it. Ubuntu 23.10 and newer can block the sandbox for a downloaded Chromium, and the call fails with `BROWSER_CHROMIUM_SANDBOX_UNAVAILABLE`. On a trusted host, set `BROWSER_SANDBOX=false`.
 
-`BROWSER_CDP_URL` takes two forms. A `ws://` or `wss://` URL is the browser WebSocket, with its token if the service needs one. An `http://` or `https://` URL is a Chromium that runs with `--remote-debugging-port`. ViteHub opens one page per session there and closes it at the end. The URL can hold a token, so keep it in a secret.
+`BROWSER_CDP_URL` takes two forms. A `ws://` or `wss://` URL is the browser WebSocket, with its token if the service needs one. An `http://` or `https://` URL is a Chromium that runs with `--remote-debugging-port`. Both forms need support for creating a fresh Browser Context per session. ViteHub opens a page in that context and removes the context when the session closes. The URL can hold a token, so keep it in a secret.
 
-Off Cloudflare, `runBrowserContent()` opens the URL in a page and returns its HTML. The other Browser Run quick actions, such as `runBrowserAction("screenshot")`, fail with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN`. Open a session with `browser.open()` for that work.
+Off Cloudflare, `runBrowserContent()` accepts a URL or `{ url, timeout }` and returns the page HTML. The optional `timeout` is a navigation timeout in milliseconds. Browser Run options such as `waitForSelector`, and other quick actions such as `screenshot`, fail with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN`. Open a session with `browser.open()` for those steps.
 
 ## Cloudflare
 
 The Cloudflare host writes the Browser Run binding, a default `compatibility_date`, and the `nodejs_compat` flag to the generated `wrangler.json`. `vitehub()` and `hubBrowser()` keep your other Wrangler fields.
 
-In `vite dev` with the Cloudflare host, Browser Definitions use local Chromium. Set `remote: true` so local Wrangler calls Browser Run instead. This needs a Cloudflare account and network access.
+If `vite dev` runs Nitro on Node, Browser Definitions can use local Chromium. If Nitro runs in Miniflare, set `browser: { remote: true }` to use Browser Run, or set Nitro's `devServer.runner` to `node-worker` to use local Chromium. Browser Run needs a Cloudflare account and network access in development.
 
 With `engine: 'chromium'`, install `@cloudflare/playwright` and `playwright-core`. Stateless actions and the default Kitesurf engine do not need them.
 

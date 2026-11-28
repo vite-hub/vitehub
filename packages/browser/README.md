@@ -31,15 +31,16 @@ Install `@vite-hub/browser` directly when you compose Vite integrations yourself
 | Cloudflare | Browser Run | Nothing. ViteHub writes the Browser binding to `wrangler.json`. |
 | Node and Docker | Local Chromium | Install Chromium. ViteHub finds it, or reads `BROWSER_EXECUTABLE_PATH`. |
 | Vercel | Remote Chromium | `BROWSER_CDP_URL`, a Browserless or Browserbase WebSocket URL. |
-| Dev | Local Chromium | The same as Node. `remote: true` uses Browser Run in Cloudflare dev. |
+| Dev on Node | Local Chromium | The same as Node. |
+| Dev in Miniflare | Browser Run | Set `remote: true`, or use Nitro's `node-worker` runner for local Chromium. |
 
 Netlify and Deno have no driver, and `browser: true` fails the build there.
 
-On Node, `BROWSER_CDP_URL` wins over the local Chromium. A `ws://` or `wss://` URL is the browser WebSocket. An `http://` or `https://` URL is a Chromium with `--remote-debugging-port`, and each session opens and closes its own page there. The URL can hold a token, so keep it in a secret.
+On Node, `BROWSER_CDP_URL` wins over the local Chromium. A `ws://` or `wss://` URL is the browser WebSocket. An `http://` or `https://` URL is a Chromium with `--remote-debugging-port`. Both forms need support for fresh Browser Contexts: each session opens its own context and page and removes them when it closes. Use the CDP controller to attach to a remote session. The URL can hold a token, so keep it in a secret.
 
 Local Chromium checks `BROWSER_EXECUTABLE_PATH`, then the newest Chromium that `npx playwright install chromium` downloaded, then a system Chromium such as `/usr/bin/chromium`. When it finds none, the call fails with `BROWSER_CHROMIUM_NOT_FOUND` and the fix. In a Docker image, run `apt-get install -y chromium`. A root process runs Chromium without its sandbox, because Chromium refuses it as root. When the host blocks the sandbox, the call fails with `BROWSER_CHROMIUM_SANDBOX_UNAVAILABLE`; on a trusted host, set `BROWSER_SANDBOX=false`.
 
-Off Cloudflare, `runBrowserContent()` opens the URL in a page and returns its HTML. The other quick actions need Browser Run and fail with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN`.
+Off Cloudflare, `runBrowserContent()` accepts a URL or `{ url, timeout }`, with an optional navigation timeout in milliseconds. It rejects other options instead of ignoring them. Other quick actions need Browser Run and fail with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN`.
 
 ## Get rendered HTML
 
@@ -81,7 +82,7 @@ Calling `checkExampleDomain()` through a server route, Queue, or Workflow return
 
 This example uses a fixed public URL. If a request supplies the destination, do not rely on validating only the initial URL. Enforce protocol, host, and resolved-address policy for every browser network request, including redirects and subresources, or restrict browser egress at the provider or network boundary. A browser can send requests to every destination its provider can reach, and the returned page is untrusted input.
 
-ViteHub writes the Cloudflare Browser binding and required compatibility fields to generated Provider Output. The action runs only where that binding is available. In Cloudflare dev, Browser Definitions use local Chromium. For local Wrangler development that must call the hosted Browser Run service, configure `browser: { remote: true }`. This uses a Cloudflare account and network access.
+ViteHub writes the Cloudflare Browser binding and required compatibility fields to generated Provider Output. In Cloudflare dev on Node, Browser Definitions can use local Chromium. To call the hosted Browser Run service in Miniflare or local Wrangler, configure `browser: { remote: true }`. This uses a Cloudflare account and network access.
 
 ## Reuse a named operation
 

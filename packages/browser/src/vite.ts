@@ -48,6 +48,15 @@ export type BrowserVitePlugin = Plugin & {
     getDriver(): BrowserHostDriver
   }
   vitehub: ViteHubInspectionPluginMetadata
+  nitro: { name: string, setup(nitro: { options: BrowserNitroOptions }): void }
+}
+
+interface BrowserNitroOptions {
+  preset?: string
+  dev?: boolean
+  devServer?: { runner?: string }
+  cloudflare?: unknown
+  rollupConfig?: unknown
 }
 
 export interface BrowserInspectionOptions {
@@ -170,6 +179,7 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
   let serverDirs: string[] | undefined
   let host: string | undefined
   let driver: BrowserHostDriver = "local"
+  let hasResolvedNitro = false
 
   function discoverDefinitions(root: string) {
     return discoverBrowserDefinitions({
@@ -231,17 +241,35 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
   const applyConfig = (config: { nitro?: unknown, root?: string }, command: string | undefined) => {
     enabled = options !== false
     resolvedOptions = resolveOptions(options)
-    host = resolveHost({ hosting: getDeploymentHost(config), nitro: config.nitro })
-    driver = selectBrowserDriver(host, isProductionBuild(config, command ? { command } : undefined), resolvedOptions.remote)
+    if (!hasResolvedNitro) {
+      host = resolveHost({ hosting: getDeploymentHost(config), nitro: config.nitro })
+      driver = selectBrowserDriver(host, isProductionBuild(config, command ? { command } : undefined), resolvedOptions.remote)
+      config.nitro = configureNitroBrowser(config.nitro, resolvedOptions, enabled && host === "cloudflare")
+    }
     projectRoot = resolveViteHubProjectRoot(config.root || process.cwd())
     // SAFETY: ViteHub decorates resolved config with this symbol and only stores server-directory strings.
     serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
-    config.nitro = configureNitroBrowser(config.nitro, resolvedOptions, enabled && host === "cloudflare")
   }
 
   return {
     name: "@vite-hub/browser/vite",
     enforce: "pre",
+    nitro: {
+      name: "@vite-hub/browser/vite",
+      setup({ options: nitro }) {
+        if (nitro.preset === "nitro-prerender") return
+        hasResolvedNitro = true
+        const workerd = nitro.dev && (nitro.devServer?.runner || process.env.NITRO_DEV_RUNNER) === "miniflare"
+        host = workerd ? "cloudflare" : nitro.preset === "nitro-dev" ? host : resolveHost({ nitro, env: {} })
+        if (enabled && workerd && !resolvedOptions.remote) {
+          throw browserErrorDiagnostics.BROWSER_MINIFLARE_REQUIRES_REMOTE()
+        }
+        driver = selectBrowserDriver(host, !nitro.dev, resolvedOptions.remote)
+        if (enabled && driver === "cloudflare") {
+          Object.assign(nitro, configureNitroBrowser(nitro, resolvedOptions, true))
+        }
+      },
+    },
     api: { getConfig: () => resolvedOptions, getDriver: () => driver },
     vitehub: {
       inspect: () => {
@@ -350,4 +378,3 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
     },
   }
 }
-

@@ -1,4 +1,5 @@
 import { getViteHubErrorShape, ViteHubError } from "@vite-hub/runtime"
+import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 
 export function browserSessionStateError(action: string, state: string): ViteHubError {
   return new ViteHubError("BROWSER_SESSION_STATE", `[vitehub:browser] Cannot ${action} a Browser Session while it is ${state}.`, {
@@ -49,6 +50,17 @@ function errorMessage(error: unknown): string | undefined {
 }
 
 export function toBrowserError(error: unknown): ViteHubError<`BROWSER_${string}`> {
+  const providerCause = error instanceof Error && getViteHubErrorShape(error)?.code === "BROWSER_PROVIDER_ERROR" ? error.cause : undefined
+  const diagnostics = browserErrorDiagnostics
+  const setupError = diagnostics.BROWSER_CHROMIUM_SANDBOX_UNAVAILABLE.is(providerCause) ? providerCause : error
+  if (diagnostics.BROWSER_CDP_URL_INVALID.is(setupError)
+    || diagnostics.BROWSER_CDP_URL_REQUIRED.is(setupError)
+    || diagnostics.BROWSER_CHROMIUM_NOT_FOUND.is(setupError)
+    || diagnostics.BROWSER_CHROMIUM_SANDBOX_UNAVAILABLE.is(setupError)
+    || diagnostics.BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN.is(setupError)) {
+    const message = setupError.code === "BROWSER_CHROMIUM_NOT_FOUND" ? "The local Browser driver could not find Chromium." : setupError.message
+    return new ViteHubError(setupError.code, message, { cause: error, details: { fix: setupError.fix } })
+  }
   if (isBrowserError(error)) return error
   const message = errorMessage(error) ?? readQuietly(() => String(error)) ?? ""
   return new ViteHubError(

@@ -133,10 +133,12 @@ async function runQuickAction(
 
 async function readPageContent(input: Record<string, unknown>): Promise<string> {
   const url = input.url
-  if (typeof url !== "string" || !url) {
-    throw browserErrorDiagnostics.BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN({ message: "[vitehub:browser] The content action on this host opens `url` in Chromium and reads the page, so it needs a URL. Pass a URL." })
+  const timeout = input.timeout
+  if (typeof url !== "string" || !url || Object.keys(input).some(key => key !== "url" && key !== "timeout")
+    || (timeout !== undefined && (typeof timeout !== "number" || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > MAX_PROVIDER_TIMEOUT_MS))) {
+    throw browserErrorDiagnostics.BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN({ message: "[vitehub:browser] The content action off Cloudflare needs a URL and accepts only an optional navigation timeout from 1 to 300000 milliseconds." })
   }
-  const timeoutMs = actionTimeoutMs(input)
+  const timeoutMs = typeof timeout === "number" ? timeout : DEFAULT_ACTION_TIMEOUT_MS
   const session = await (await resolveHostClient()).open()
   try {
     const control = await withBrowserTimeout(session.attach(cdp()), () => browserProviderError("cdp", "attach the browser controller"))

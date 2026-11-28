@@ -18,7 +18,7 @@ Start with Browser Definitions, one file per browser task. Use Browser actions f
 | `createBrowser` from `vite-hub/browser` | Create a low-level Browser Client. |
 | `cloudflareBrowser` from `vite-hub/browser/providers/cloudflare` | Low-level Cloudflare Browser Run driver. |
 | `localBrowser` from `vite-hub/browser/providers/local` | Low-level local Chromium driver for trusted Node hosts. |
-| `cdpBrowser` from `vite-hub/browser/providers/cdp` | Low-level driver for a remote Chromium over CDP, such as Browserless. |
+| `cdpBrowser` from `vite-hub/browser/providers/cdp` | Low-level driver for a remote Chromium over CDP. Attach with the `cdp()` controller. |
 | `playwright`, `cdp` from `vite-hub/browser/controllers/playwright` and `vite-hub/browser/controllers/cdp` | Attach Playwright or CDP to a low-level session. |
 | `hubBrowser` from `@vite-hub/browser/vite` | Add the Vite plugin without the `vite-hub` package. |
 

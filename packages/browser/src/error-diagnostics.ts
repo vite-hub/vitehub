@@ -20,7 +20,6 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     BROWSER_R0011: { ...dynamicError, fix: "In Workers, connect through a Cloudflare Browser binding. Run CDP providers, such as `localBrowser()`, on a Node.js host." },
     BROWSER_B0001: { ...dynamicError, fix: "Set `browser: { binding }` in `vitehub()` to letters, digits, and `_` that do not start with a digit, such as `\"BROWSER\"`, or remove `binding`." },
     BROWSER_B0002: { ...dynamicError, fix: "Set `browser: { engine }` in `vitehub()` to `\"kitesurf\"` or `\"chromium\"`, or remove `engine` to use Kitesurf." },
-    // Named errors.
     BROWSER_CDP_URL_INVALID: {
       why: "The CDP URL of the remote Chromium must use the `ws`, `wss`, `http`, or `https` protocol.",
       fix: "Set `BROWSER_CDP_URL` or the `url` option of `cdpBrowser()` to a browser WebSocket or a DevTools HTTP endpoint.",
@@ -36,6 +35,10 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     BROWSER_CHROMIUM_SANDBOX_UNAVAILABLE: {
       why: "Chromium found no usable sandbox on this host, so it cannot start with its process isolation on.",
       fix: "Allow unprivileged user namespaces for Chromium. On a trusted host, you can instead set `BROWSER_SANDBOX=false` or `localBrowser({ sandbox: false })`.",
+    },
+    BROWSER_MINIFLARE_REQUIRES_REMOTE: {
+      why: "Nitro runs Browser in Miniflare, which cannot start a local Chromium process.",
+      fix: "Set `browser: { remote: true }` in vitehub() or `hubBrowser({ remote: true })` to use Browser Run, or set Nitro `devServer.runner` to `node-worker` for local Chromium.",
     },
     BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN: {
       ...dynamicError,

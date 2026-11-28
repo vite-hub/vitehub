@@ -71,7 +71,7 @@ export default defineConfig({
 | --- | --- | --- | --- |
 | `binding` | `string` | `'BROWSER'` | Browser Run binding name. Must be a valid binding identifier. |
 | `engine` | `'kitesurf' \| 'chromium'` | `'kitesurf'` | Session engine for `browser.open()`. `'chromium'` uses a persistent Chromium session. |
-| `remote` | `boolean` | `false` | Use the hosted Browser Run service in local Wrangler development. Without it, Cloudflare dev uses local Chromium. |
+| `remote` | `boolean` | `false` | Use hosted Browser Run in local development. The Miniflare runner requires this option; use the Node runner for local Chromium. |
 
 ## Environment variables
 

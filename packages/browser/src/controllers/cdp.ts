@@ -2,6 +2,7 @@ import { getViteHubErrorShape } from "@vite-hub/runtime"
 
 import { browserProviderError } from "../errors.ts"
 import { isRecord } from "@vite-hub/internal/object"
+import { attachManagedCDP } from "../internal/connections.ts"
 
 import type { BrowserController } from "../types.ts"
 import type { PlaywrightBrowserConnection } from "../internal/connections.ts"
@@ -176,6 +177,7 @@ export function cdp(options: CDPControllerOptions = {}): BrowserController<CDPCl
     features: { attachExistingSession: true },
     name: "cdp",
     async attach(connection) {
+      if (connection.kind === "cdp" && connection[attachManagedCDP]) return connection[attachManagedCDP]()
       const socket = await (options.connect || connect)(connection)
       let nextId = 0
       let releasing = false

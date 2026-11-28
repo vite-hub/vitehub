@@ -29,24 +29,37 @@ export interface LocalBrowserOptions {
 
 type Platform = "darwin" | "linux" | "win32"
 
-const playwrightBinaries: Record<Platform, string[]> = {
+const playwrightBinaries = {
   darwin: [
-    "chrome-headless-shell-mac-arm64/chrome-headless-shell",
-    "chrome-headless-shell-mac-x64/chrome-headless-shell",
-    "chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium",
     "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
   ],
   linux: [
-    "chrome-headless-shell-linux64/chrome-headless-shell",
     "chrome-linux/headless_shell",
-    "chrome-linux64/chrome",
     "chrome-linux/chrome",
   ],
   win32: [
-    "chrome-headless-shell-win64/chrome-headless-shell.exe",
-    "chrome-win64/chrome.exe",
     "chrome-win/chrome.exe",
   ],
+}
+
+function playwrightPaths(platform: Platform, arch: string): string[] {
+  if (platform === "darwin" && (arch === "arm64" || arch === "x64")) {
+    return [
+      `chrome-headless-shell-mac-${arch}/chrome-headless-shell`,
+      `chrome-mac-${arch}/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`,
+      ...(arch === "arm64" ? ["chrome-mac-arm64/Chromium.app/Contents/MacOS/Chromium"] : playwrightBinaries.darwin),
+    ]
+  }
+  if (platform === "linux" && (arch === "arm64" || arch === "x64")) {
+    const suffix = arch === "arm64" ? "-arm64" : "64"
+    return [
+      `chrome-headless-shell-linux${suffix}/chrome-headless-shell`,
+      `chrome-linux${suffix}/chrome`,
+      ...playwrightBinaries.linux,
+    ]
+  }
+  if (platform === "win32") return ["chrome-headless-shell-win64/chrome-headless-shell.exe", "chrome-win64/chrome.exe", ...playwrightBinaries.win32]
+  return playwrightBinaries[platform]
 }
 
 const systemBinaries: Record<Platform, string[]> = {
@@ -87,9 +100,10 @@ function playwrightExecutable(env: Record<string, string | undefined>, platform:
   const installs = entries
     .filter(name => /^chromium(?:_headless_shell)?-\d+$/.test(name))
     .sort((left, right) => revision(right) - revision(left) || (left.includes("headless") ? -1 : 1))
+  const binaries = playwrightPaths(platform, process.arch)
   for (const install of installs) {
     if (!existsSync(join(cache, install, "INSTALLATION_COMPLETE"))) continue
-    for (const binary of playwrightBinaries[platform]) {
+    for (const binary of binaries) {
       const path = join(cache, install, binary)
       if (existsSync(path)) return path
     }
