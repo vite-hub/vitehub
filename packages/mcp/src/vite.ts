@@ -281,6 +281,8 @@ export function hubMcp(options: McpVitePluginOptions = {}): McpVitePlugin {
         writeFileIfChangedSync(discoveryFile, renderDiscovery(imports))
         kit.addHandler({ handler: discoveryFile, middleware: true, route: "/**" }, "start")
       }
+      const alias = kit.config.alias && typeof kit.config.alias === "object" ? kit.config.alias : {}
+      kit.config.alias = { ...alias, [handlerModuleId]: handlerFile() }
       ;(config as { nitro?: unknown }).nitro = kit.config
     },
     configEnvironment(name, config) {

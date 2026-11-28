@@ -51,7 +51,7 @@ describe("MCP tool discovery", () => {
 describe("hubMcp", () => {
   function configure(root: string, options: Parameters<typeof hubMcp>[0] = {}, host: object = {}, command: "build" | "serve" = "serve") {
     const plugin = hubMcp(options)
-    const config: { root: string, nitro?: { handlers?: unknown[] } } = { root, ...host }
+    const config: { root: string, nitro?: { alias?: Record<string, string>, handlers?: unknown[] } } = { root, ...host }
     // SAFETY: The config hook is a plain function in this plugin.
     ;(plugin.config as (config: object, env: { command: string, mode: string }) => void)(config, { command, mode: command === "build" ? "production" : "development" })
     return { config, plugin }
@@ -85,7 +85,8 @@ describe("hubMcp", () => {
 
   it("links #vitehub/mcp/handler to the generated handler and bundles @vite-hub/mcp in server environments", () => {
     const root = app({ "server/mcp/tools/add.ts": tool })
-    const { plugin } = configure(root, { auth: false })
+    const { config, plugin } = configure(root, { auth: false })
+    expect(config.nitro?.alias?.["#vitehub/mcp/handler"]).toBe(join(root, ".vitehub/nitro/mcp/handler.ts"))
     // SAFETY: The resolveId hook of this plugin is an object with a plain handler function.
     const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined }).handler
     expect(resolveId("#vitehub/mcp/handler")).toBe(join(root, ".vitehub/nitro/mcp/handler.ts"))
