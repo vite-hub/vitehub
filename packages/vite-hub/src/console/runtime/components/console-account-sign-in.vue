@@ -42,6 +42,14 @@ async function run(kind: NonNullable<typeof busy.value>, action: () => Promise<v
 }
 
 const createLink = ref<HTMLButtonElement>();
+const createHeading = ref<HTMLHeadingElement>();
+const createForm = ref<HTMLFormElement>();
+
+function startCreate(event: MouseEvent): void {
+  creating.value = true;
+  const typing = event.detail === 0 || window.matchMedia("(pointer: fine)").matches;
+  void nextTick(() => (typing ? createForm.value?.querySelector("input") : createHeading.value)?.focus());
+}
 
 function back(): void {
   creating.value = false;
@@ -71,7 +79,7 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
 
   <template v-else>
     <div class="grid gap-1.5">
-      <h1 class="vitehub-project-gate__title">{{ creating ? "Create your account" : invitation ? "Sign in to join the team" : "Sign in to ViteHub Console" }}</h1>
+      <h1 ref="createHeading" :tabindex="creating ? -1 : undefined" class="vitehub-project-gate__title">{{ creating ? "Create your account" : invitation ? "Sign in to join the team" : "Sign in to ViteHub Console" }}</h1>
       <p v-if="invitation" class="vitehub-project-gate__text">This invitation is for a GitHub account. Continue with GitHub to accept it.</p>
       <p v-else-if="siteHost && !creating" class="vitehub-project-gate__text">Then you go back to {{ siteHost }}, signed in with your tools.</p>
     </div>
@@ -101,13 +109,13 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
         @click="run('passkey', signInWithPasskey)"
       />
       <!-- A new passkey account has no email, so it cannot accept an invitation. Invitation pages do not offer it. -->
-      <button v-if="passkeys && methods && !invitation" ref="createLink" type="button" class="vitehub-account-sign-in__link" @click="creating = true">Create account</button>
+      <button v-if="passkeys && methods && !invitation" ref="createLink" type="button" class="vitehub-account-sign-in__link" @click="startCreate">Create account</button>
       <p v-if="methods && !passkeys && !methods.github" class="vitehub-project-gate__text">This browser has no passkeys. Use a current browser to sign in.</p>
     </div>
 
-    <form v-else class="grid gap-2" @submit.prevent="create">
+    <form v-else ref="createForm" class="grid gap-2" @submit.prevent="create">
       <UFormField label="Name" name="name" class="mb-2">
-        <UInput v-model="name" autocomplete="name" autofocus required maxlength="100" size="lg" class="w-full" :ui="{ base: 'h-10' }" />
+        <UInput v-model="name" autocomplete="name" required maxlength="100" size="lg" class="w-full" :ui="{ base: 'h-10' }" />
       </UFormField>
       <UButton type="submit" icon="i-lucide-key-round" label="Create passkey" block size="lg" class="h-10" :loading="busy === 'create'" :disabled="!name.trim()" />
       <button type="button" class="vitehub-account-sign-in__link" @click="back">Back</button>
