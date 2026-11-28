@@ -1,0 +1,10 @@
+{
+  "hash": "bfb3cda0d109c6f1",
+  "source": "PostHog receives the app events. {0} sent, {1} failed.",
+  "text": "PostHog recibe los eventos de la app. {0} enviados, {1} fallidos.",
+  "origin": "human",
+  "review": "edited",
+  "derived": "fresh",
+  "by": "maxi",
+  "updatedAt": "2026-11-28T15:08:47.910Z"
+}
