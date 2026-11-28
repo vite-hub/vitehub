@@ -1214,7 +1214,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     )
     // Cloudflare SQLite Definitions default to D1 unless a driver is explicit.
     const defaultD1 = plan.host === "cloudflare" && !("driver" in databaseOptions) && !definitions.onlyPostgres
-    // Without Definitions, the D1 takes the deployment name like the Worker and the R2 bucket, so `vitehub provision run` creates it.
     const databaseName = defaultD1 && !definitions.found && databaseOptions.databaseName === undefined
       ? cloudflareResourceScope(resolveDeploymentIdentity(rootDir, options.name, process.env.WRANGLER_CI_OVERRIDE_NAME).name)
       : undefined
