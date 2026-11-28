@@ -12,7 +12,7 @@ icon: i-lucide-code-2
 | --- | --- |
 | `defineSchedule` from `vite-hub/schedule` | Declare a Static Schedule Definition, or a Definition without `cron` that code starts. |
 | `startSchedule`, `getSchedule`, `listSchedules`, `cancelSchedule` from `vite-hub/schedule` | Start a Definition without `cron` once or on a cron, and read or cancel what you started. |
-| `runSchedule` from `vite-hub/schedule` | Run a Definition that sets `manual: true` now. |
+| `runSchedule` from `vite-hub/schedule` | Run a Static Schedule Definition now. |
 | `executeSchedule`, `executeStaticSchedule`, `createScheduleRun` from `vite-hub/schedule/runtime` | Execute one occurrence from provider hooks or custom runtime wiring. |
 | `createMemoryScheduleRunStore`, `createKVScheduleRunStore` from `vite-hub/schedule/runtime` | Configure Schedule Run storage. |
 | `setScheduleRunStore` from `vite-hub/schedule/runtime` | Wire custom runtime state. |
@@ -78,7 +78,7 @@ When a Definition has no `cron`, the build adds one more Schedule, `vitehub/star
 - With the Process Runtime and persistent KV, the first wake after a restart runs the cron minutes that no process checked, within `catchUpMs` (one hour by default). A one-time Schedule whose `at` passed while the process was down runs at the first wake.
 - On Cloudflare, each wake checks its own minute only, because the run history is in memory there. A Cron Trigger that does not fire skips that minute for cron Schedules.
 - Each occurrence has the run id `srun_started_<id>_<time>`. The same Process Runtime does not run an occurrence twice. On Cloudflare, KV is eventually consistent, so a one-time Schedule can run twice when two wakes see it. Use `context.runId` as an idempotency key for side effects that must happen once.
-- The `vitehub/started-schedules` wake records no run of its own. It sets `manual: true`, so `vitehub schedule run vitehub/started-schedules` and the Console run action check for due Schedules now.
+- The `vitehub/started-schedules` wake records no run of its own. It has a `cron`, so `vitehub schedule run vitehub/started-schedules` and the Console run action check for due Schedules now.
 - On Cloudflare, each wake lists the KV keys of started Schedules once a minute. That is about 43,200 list operations a month, more than the 1,000 a day of the Workers Free plan.
 
 Only the Process Runtime on Node and Nitro builds on Cloudflare are tested. Vercel Hobby runs cron jobs at most once a day, so the minute wake fails its deploy.
@@ -107,7 +107,7 @@ KV failed. `error.cause` has the KV error.
 
 ## Run a Definition now
 
-`runSchedule(name)` runs one Static Schedule Definition immediately. It reads the Static Schedule Definitions that ViteHub discovered. The Definition must set `manual: true`. Each call creates a new Schedule Run with a `srun_manual_` id, so a manual run never collides with a cron occurrence.
+`runSchedule(name)` runs one Static Schedule Definition immediately. It reads the Static Schedule Definitions that ViteHub discovered. A Definition with `manual: false` cannot run this way. Each call creates a new Schedule Run with a `srun_manual_` id, so a manual run never collides with a cron occurrence.
 
 ```ts [server/api/reports/run.post.ts]
 import { defineEventHandler } from 'h3'
@@ -127,7 +127,7 @@ Pass `scheduledAt` to run the Definition as if its cron fired at that time: `run
 - `SCHEDULE_INVALID_SCHEDULED_AT` when `scheduledAt` is not a valid date-time.
 - `SCHEDULE_RUN_STORE_FAILED` when the store of Schedule Runs fails. `error.cause` has the store error. Before retrying, confirm that the handler did not already run or that it is safe to repeat.
 
-A setup error throws: `SCHEDULE_DEFINITION_NOT_FOUND` for an unknown name, and `SCHEDULE_MANUAL_RUN_DISABLED` when the Definition does not set `manual: true`.
+A setup error throws: `SCHEDULE_DEFINITION_NOT_FOUND` for an unknown name, and `SCHEDULE_MANUAL_RUN_DISABLED` when the Definition sets `manual: false`.
 
 ## Run Static Schedules in a custom Node process
 
