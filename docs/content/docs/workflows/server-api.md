@@ -125,7 +125,7 @@ Every provider uses the same statuses. A run that sleeps, waits, or waits betwee
 
 ## Inspect a run
 
-Call `getWorkflowRun()` to read the current run state.
+Call `getWorkflowRun()` to read the current run state. The name must be a discovered Workflow, and `run.payload` and `run.result` get their types from its handler, as with `startWorkflow()`. `cancelWorkflow()` and the `getRun()` and `cancel()` methods of a handle use the same types.
 
 ```ts [server/api/workflows/[id].get.ts]
 import { defineEventHandler, getRouterParam } from 'h3'
@@ -135,6 +135,18 @@ export default defineEventHandler(async (event) => {
   const [error, run] = await getWorkflowRun('onboard-user', getRouterParam(event, 'id')!)
   if (error) throw error
   return run
+})
+```
+
+`run.result` has the type that the handler returns, but the value comes back from JSON. When the handler returns a `Date`, the type says `Date` and the value is a string. Return strings or numbers for times.
+
+TypeScript infers the result type only when it infers all the types of `defineWorkflow()`. With `defineWorkflow<{ email: string }>()`, the result is `unknown`. To get both types, type the payload in the handler:
+
+```ts [server/workflows/onboard-user.ts]
+import { defineWorkflow } from 'vite-hub/workflow'
+
+export default defineWorkflow({
+  handler: async ({ payload }: { payload: { email: string } }) => ({ email: payload.email, welcomed: true }),
 })
 ```
 
@@ -149,4 +161,4 @@ const welcome = createWorkflow<{ email: string }>("welcome", async ({ payload })
 const [error, run] = await welcome.start({ email: "ada@example.com" })
 ```
 
-For a Workflow created outside discovery, use its handle. For a discovered Workflow, use its discovered name with `startWorkflow()` or `deferWorkflow()`, even if its file exports a `createWorkflow()` handle with a different name. These functions read the payload type from `.vitehub/workflow.d.ts` when the default export has a typed handler. A handle export does not supply that handler type. Stored run results stay `unknown`.
+For a Workflow created outside discovery, use its handle. For a discovered Workflow, use its discovered name with `startWorkflow()` or `deferWorkflow()`, even if its file exports a `createWorkflow()` handle with a different name. These functions read the payload type from `.vitehub/workflow.d.ts` when the default export has a typed handler. A handle export does not supply that handler type.

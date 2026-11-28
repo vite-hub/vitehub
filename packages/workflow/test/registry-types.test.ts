@@ -60,7 +60,7 @@ describe("generated Workflow types", () => {
     }
   })
 
-  it.each(["@vite-hub/workflow", "vite-hub/workflow"])("types the name and the payload of startWorkflow() through %s", async (importBase) => {
+  it.each(["@vite-hub/workflow", "vite-hub/workflow"])("types the name, the payload, and the result of Workflow runs through %s", async (importBase) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-registry-types-"))
     try {
       await mkdir(join(root, "node_modules/@vite-hub"), { recursive: true })
@@ -71,6 +71,7 @@ describe("generated Workflow types", () => {
       const cleanup = join(root, "server/workflows/cleanup.ts")
       const named = join(root, "server/workflows/named.ts")
       const phone = join(root, "server/workflows/phone.ts")
+      const stamped = join(root, "server/workflows/stamped.ts")
       const step = join(root, "server/workflows/digest/1.collect.ts")
       const onboardSteps = ["01.create-user.ts", "02.send-welcome.ts"].map(file => resolve(import.meta.dirname, "fixtures/onboard-user", file))
       await mkdir(join(root, "server/workflows/onboard-user"), { recursive: true })
@@ -98,6 +99,7 @@ describe("generated Workflow types", () => {
       await writeFile(cleanup, `import { defineWorkflow } from "${importBase}"\nexport default defineWorkflow({ handler: async () => "done" })\n`)
       await writeFile(named, `import { createWorkflow } from "${importBase}"\nexport const workflow = createWorkflow("named", async () => "done")\n`)
       await writeFile(phone, `import { defineWorkflow } from "${importBase}"\nexport default defineWorkflow<{ phone: string }>({ handler: ({ payload }) => payload.phone })\n`)
+      await writeFile(stamped, `import { defineWorkflow } from "${importBase}"\nexport default defineWorkflow({ handler: async ({ payload }: { payload: { email: string } }) => ({ at: new Date(), email: payload.email }) })\n`)
       await writeFile(step, "export default (input: unknown) => input\n")
       const declaration = join(root, ".vitehub/workflow.d.ts")
       await mkdir(join(root, ".vitehub"), { recursive: true })
@@ -107,10 +109,11 @@ describe("generated Workflow types", () => {
         { handler: onboard, name: "onboard-user", steps: [...onboardSteps, alphaSend] },
         { handler: named, name: "named" },
         { handler: phone, name: "phone" },
+        { handler: stamped, name: "stamped" },
       ], importBase))
       const entry = join(root, "server/start.ts")
       await writeFile(entry, [
-        `import { deferWorkflow, startWorkflow } from "${importBase}"`,
+        `import { cancelWorkflow, deferWorkflow, getWorkflowRun, startWorkflow } from "${importBase}"`,
         'await startWorkflow("onboard-user", { email: "ada@example.com" })',
         'deferWorkflow("onboard-user", { email: "ada@example.com" }, { delay: "1 hour" })',
         'await startWorkflow("cleanup")',
@@ -135,6 +138,29 @@ describe("generated Workflow types", () => {
         'await startWorkflow("onboard-user")',
         "// @ts-expect-error No Workflow file is named onboard.",
         'await startWorkflow("onboard", { email: "ada@example.com" })',
+        'const [, started] = await startWorkflow("stamped", { email: "ada@example.com" })',
+        "const startedEmail: string | undefined = started?.result?.email",
+        'const [, stamped] = await getWorkflowRun("stamped", "run-1")',
+        "const email: string | undefined = stamped?.result?.email",
+        "const at: Date | undefined = stamped?.result?.at",
+        "const payloadEmail: string | undefined = stamped?.payload?.email",
+        "// @ts-expect-error The stamped handler returns no `name`.",
+        "stamped?.result?.name",
+        "// @ts-expect-error The payload of stamped has no `phone`.",
+        "stamped?.payload?.phone",
+        'const [, phoneRun] = await getWorkflowRun("phone", "run-1")',
+        "const phone: string | undefined = phoneRun?.payload?.phone",
+        "const phoneResult: unknown = phoneRun?.result",
+        "// @ts-expect-error A handler typed with one type argument returns `unknown`.",
+        "const phoneText: string | undefined = phoneRun?.result",
+        'const [, cancelled] = await cancelWorkflow("cleanup", "run-1")',
+        "const cleanupResult: string | undefined = cancelled?.result",
+        "// @ts-expect-error The cleanup handler returns a string.",
+        "const cleanupCount: number | undefined = cancelled?.result",
+        "// @ts-expect-error No Workflow file is named onboard.",
+        'await getWorkflowRun("onboard", "run-1")',
+        "// @ts-expect-error No Workflow file is named onboard.",
+        'await cancelWorkflow("onboard", "run-1")',
         "export {}",
       ].join("\n"))
       const program = ts.createProgram([entry, declaration], {

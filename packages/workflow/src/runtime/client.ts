@@ -15,7 +15,7 @@ import { getWorkflowTestRun, recordWorkflowTestRun } from "./test-client.ts"
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { Diagnostic } from "nostics"
 import type { WorkflowProviderFailure } from "../errors.ts"
-import type { ResolvedWorkflowOptions, WorkflowCreateOptions, WorkflowDefinition, WorkflowHandle, WorkflowHandler, WorkflowName, WorkflowPayload, WorkflowResultErrorCode, WorkflowRun, WorkflowRunIdValue, WorkflowSignalResult, WorkflowStartArguments, WorkflowStartOptions } from "../types.ts"
+import type { ResolvedWorkflowOptions, WorkflowCreateOptions, WorkflowDefinition, WorkflowHandle, WorkflowHandler, WorkflowName, WorkflowPayload, WorkflowResult, WorkflowResultErrorCode, WorkflowRun, WorkflowRunIdValue, WorkflowSignalResult, WorkflowStartArguments, WorkflowStartOptions } from "../types.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 
 const resultErrorCodes: ReadonlySet<string> = new Set<WorkflowResultErrorCode>([
@@ -196,13 +196,15 @@ export function createWorkflow<TPayload = unknown, TResult = unknown>(
   }
 
   return {
-    cancel: (id: string) => cancelWorkflow(name, id),
+    // SAFETY: The provider returns a run of this Workflow, whose payload and result types the handle carries.
+    cancel: async (id: string) => await cancelWorkflowRun(name, id) as Result<WorkflowRun<TPayload, TResult>, WorkflowResultErrorCode>,
     name,
     defer: (payload?: TPayload, options: WorkflowStartOptions = {}) => deferWorkflowStart(
       name,
       async () => await startWorkflowRun<TPayload>(name, payload, await resolveWorkflowStartOptions(name, payload, createOptions, options), true),
     ),
-    getRun: (id: string) => getWorkflowRun(name, id),
+    // SAFETY: The provider returns a run of this Workflow, whose payload and result types the handle carries.
+    getRun: async (id: string) => await readWorkflowRun(name, id) as Result<WorkflowRun<TPayload, TResult>, WorkflowResultErrorCode>,
     async start(payload?: TPayload, options: WorkflowStartOptions = {}) {
       const startOptions = await resolveWorkflowStartOptions(name, payload, createOptions, options)
       const result = await toWorkflowResult(() => startWorkflowRun<TPayload>(name, payload, startOptions))
@@ -220,7 +222,7 @@ export function createWorkflow<TPayload = unknown, TResult = unknown>(
  */
 export function startWorkflow<TArgs extends WorkflowStartCall>(
   ...args: TArgs
-): Promise<Result<WorkflowRun<WorkflowPayload<TArgs[0]>, unknown>, WorkflowResultErrorCode>>
+): Promise<Result<WorkflowRun<WorkflowPayload<TArgs[0]>, WorkflowResult<TArgs[0]>>, WorkflowResultErrorCode>>
 export async function startWorkflow(name: string, payload?: unknown, options: WorkflowStartOptions = {}): Promise<Result<WorkflowRun, WorkflowResultErrorCode>> {
   return await toWorkflowResult(() => startWorkflowRun(name, payload, options))
 }
@@ -261,10 +263,16 @@ async function startWorkflowRun<TPayload>(
 }
 
 /**
- * Reads one run and returns `[error, run]`. A provider failure is `error`. A run that the provider does not know has
- * `status: "unknown"`. Config errors throw.
+ * Reads one run and returns `[error, run]`. The name, the payload type, and the result type come from
+ * `WorkflowRegistry`. The result is stored as JSON, so a `Date` in it comes back as a string. A provider failure is
+ * `error`. A run that the provider does not know has `status: "unknown"`. Config errors throw.
  */
-export async function getWorkflowRun(name: string, id: string): Promise<Result<WorkflowRun<unknown, unknown>, WorkflowResultErrorCode>> {
+export async function getWorkflowRun<TName extends WorkflowName>(name: TName, id: string): Promise<Result<WorkflowRun<WorkflowPayload<TName>, WorkflowResult<TName>>, WorkflowResultErrorCode>> {
+  // SAFETY: The provider returns the run of the named Workflow, whose payload and result types the registry names.
+  return await readWorkflowRun(name, id) as Result<WorkflowRun<WorkflowPayload<TName>, WorkflowResult<TName>>, WorkflowResultErrorCode>
+}
+
+async function readWorkflowRun(name: string, id: string): Promise<Result<WorkflowRun, WorkflowResultErrorCode>> {
   const config = getActiveWorkflowConfig()
   const test = getViteHubTestMode()
   if (test) return [undefined, getWorkflowTestRun(test, config.driver, name, id)]
@@ -277,10 +285,16 @@ export async function getWorkflowRun(name: string, id: string): Promise<Result<W
 }
 
 /**
- * Cancels one run and returns `[error, run]`. A provider failure, or a provider that cannot cancel the run, is
- * `error`. Config errors, for example an unknown Workflow name, throw.
+ * Cancels one run and returns `[error, run]`. The name, the payload type, and the result type come from
+ * `WorkflowRegistry`. A provider failure, or a provider that cannot cancel the run, is `error`. Config errors, for
+ * example an unknown Workflow name, throw.
  */
-export async function cancelWorkflow(name: string, id: string): Promise<Result<WorkflowRun<unknown, unknown>, WorkflowResultErrorCode>> {
+export async function cancelWorkflow<TName extends WorkflowName>(name: TName, id: string): Promise<Result<WorkflowRun<WorkflowPayload<TName>, WorkflowResult<TName>>, WorkflowResultErrorCode>> {
+  // SAFETY: The provider returns the run of the named Workflow, whose payload and result types the registry names.
+  return await cancelWorkflowRun(name, id) as Result<WorkflowRun<WorkflowPayload<TName>, WorkflowResult<TName>>, WorkflowResultErrorCode>
+}
+
+async function cancelWorkflowRun(name: string, id: string): Promise<Result<WorkflowRun, WorkflowResultErrorCode>> {
   const config = getActiveWorkflowConfig()
 
   const definition = await loadRequiredWorkflowDefinition(name)

@@ -229,6 +229,14 @@ export type WorkflowPayload<TName extends string> = TName extends keyof Workflow
     : unknown
   : unknown
 
+/**
+ * The `result` type of a run of the Workflow `TName`: the value that its handler returns. A provider stores the result
+ * as JSON, so a `Date` in it comes back as a string.
+ */
+export type WorkflowResult<TName extends string> = TName extends keyof WorkflowRegistry
+  ? WorkflowRegistry[TName] extends { handler: (context: never) => infer TResult } ? Awaited<TResult> : unknown
+  : unknown
+
 /** A step runs one input through its step file, inside a durable provider step. */
 export type WorkflowStep<TStep> = TStep extends (...args: infer TArguments) => infer TResult
   ? (...input: TArguments extends [] ? [] : TArguments extends [unknown, ...unknown[]] ? [input: TArguments[0]] : [input?: TArguments[0]]) => Promise<Awaited<TResult>>
@@ -338,10 +346,10 @@ export type WorkflowResultErrorCode =
 
 /** `cancel()`, `getRun()`, and `start()` return `[error, data]`, as `cancelWorkflow()`, `getWorkflowRun()`, and `startWorkflow()` do. */
 export interface WorkflowHandle<TPayload = unknown, TResult = unknown> {
-  cancel: (id: string) => Promise<Result<WorkflowRun<unknown, unknown>, WorkflowResultErrorCode>>
+  cancel: (id: string) => Promise<Result<WorkflowRun<TPayload, TResult>, WorkflowResultErrorCode>>
   /** Starts a run after the response, through `waitUntil`. A failure goes to the log. */
   defer: (...args: WorkflowStartArguments<TPayload>) => void
-  getRun: (id: string) => Promise<Result<WorkflowRun<unknown, unknown>, WorkflowResultErrorCode>>
+  getRun: (id: string) => Promise<Result<WorkflowRun<TPayload, TResult>, WorkflowResultErrorCode>>
   name: string
   start: (...args: WorkflowStartArguments<TPayload>) => Promise<Result<WorkflowRun<TPayload, TResult>, WorkflowResultErrorCode>>
 }

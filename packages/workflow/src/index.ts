@@ -43,6 +43,7 @@ export type {
   WorkflowRun,
   WorkflowRunError,
   WorkflowRunStep,
+  WorkflowResult,
   WorkflowResultErrorCode,
   WorkflowRunStatus,
   WorkflowSignal,

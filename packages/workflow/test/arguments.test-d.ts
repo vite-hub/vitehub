@@ -37,4 +37,6 @@ it("returns [error, data] from the Workflow calls", () => {
   expectTypeOf(cancelWorkflow).returns.resolves.toEqualTypeOf<Result<WorkflowRun<unknown, unknown>, WorkflowResultErrorCode>>()
   expectTypeOf(resumeWorkflow).returns.resolves.toEqualTypeOf<Result<WorkflowSignalResult, WorkflowResultErrorCode>>()
   expectTypeOf<ReturnType<WorkflowHandle<{ message: string }, string>["start"]>>().resolves.toEqualTypeOf<Result<WorkflowRun<{ message: string }, string>, WorkflowResultErrorCode>>()
+  expectTypeOf<ReturnType<WorkflowHandle<{ message: string }, string>["getRun"]>>().resolves.toEqualTypeOf<Result<WorkflowRun<{ message: string }, string>, WorkflowResultErrorCode>>()
+  expectTypeOf<ReturnType<WorkflowHandle<{ message: string }, string>["cancel"]>>().resolves.toEqualTypeOf<Result<WorkflowRun<{ message: string }, string>, WorkflowResultErrorCode>>()
 })
