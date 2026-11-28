@@ -4,7 +4,7 @@ import { formatDiagnostic } from "nostics"
 
 import { choicesDiagnostics } from "./diagnostics.ts"
 import { resolveSelection } from "./selection-gateway.ts"
-import { wordGateway } from "./word-gateway.ts"
+import { keylessWordGateway } from "./word-gateway.ts"
 
 import type { AiGatewayAsk, AiGatewayAskOptions, AiGatewayAskResult, AskAnswers, AskQuestion, AskQuestions } from "@vite-hub/gateways"
 import type { SelectionGateway } from "./selection-gateway.ts"
@@ -64,14 +64,8 @@ function gatewayFailed(cause: unknown): ChoicesError {
   return choicesDiagnostics.DECISIONS_R0005({ cause, fix: diagnostic?.fix, reason: diagnostic?.message.replace(/^\[vitehub\]\s*/, "") })
 }
 
-declare global {
-  interface ImportMeta {
-    dev?: boolean
-  }
-}
-
 function isProduction(): boolean {
-  if (import.meta.dev === false) return true
+  if ((import.meta as ImportMeta & { dev?: boolean }).dev === false) return true
   return globalThis.process?.env?.NODE_ENV === "production"
 }
 
@@ -293,6 +287,7 @@ export function defineChoices<const TGroups extends ChoiceGroups>(definition: Ch
   const asker = checkDefinition(base, limits, thresholds)
   const hints = definition.hints?.trim() ?? ""
   let words: { ask: AiGatewayAsk } | undefined
+  const keyless = definition.gateway !== undefined
 
   async function askGateway(plan: ChoicesPlan, options: AiGatewayAskOptions): Promise<AiGatewayAskResult<AskQuestions>> {
     // SAFETY: The plan questions come from the `ask` builders.
@@ -301,15 +296,15 @@ export function defineChoices<const TGroups extends ChoiceGroups>(definition: Ch
     try {
       const result = await asker.ask(plan.state, questions, options)
       reason = missingKey(result[0])
-      if (reason === undefined || isProduction()) return result
+      if (reason === undefined || !keyless || isProduction()) return result
     }
     catch (cause) {
       reason = missingKey(cause)
-      if (reason === undefined || isProduction()) throw cause
+      if (reason === undefined || !keyless || isProduction()) throw cause
     }
     if (!words) {
       console.warn(formatDiagnostic(choicesDiagnostics.DECISIONS_KEYLESS_WORD_MATCH({ reason })))
-      words = wordGateway()
+      words = keylessWordGateway()
     }
     return await words.ask(plan.state, questions, options)
   }

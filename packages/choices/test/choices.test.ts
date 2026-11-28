@@ -1,7 +1,8 @@
 import { MockLanguageModelV3 } from "ai/test"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { typesafe } from "@vite-hub/gateways"
+import { openai, typesafe } from "@vite-hub/gateways"
+import { languageModel } from "@vite-hub/gateways/ai-sdk"
 import { defineChoices, toOptions } from "../src/index.ts"
 import { wordGateway } from "../src/testing.ts"
 
@@ -378,6 +379,26 @@ describe("defineChoices() errors", () => {
       expect(fetch).not.toHaveBeenCalled()
       expect(warn).toHaveBeenCalledOnce()
       expect(String(warn.mock.calls[0]?.[0])).toMatch(/DECISIONS_KEYLESS_WORD_MATCH[\s\S]*Gateway "typesafe" needs an API key\. Set TYPESAFE_API_KEY[\s\S]*word match/)
+    })
+
+    it("treats the word unsupported as ordinary text without an API key", async () => {
+      vi.stubEnv("TYPESAFE_API_KEY", "")
+      vi.stubEnv("NODE_ENV", "development")
+      vi.spyOn(console, "warn").mockImplementation(() => {})
+      const options = toOptions([{ code: "U", name: "Unsupported" }, { code: "D", name: "Done" }], { label: item => item.name, value: item => item.code })
+      const choices = defineChoices({ gateway: typesafe(), groups: { status: { label: "Status", options } } })
+      expect(await choices.resolve("show unsupported issues")).toEqual([undefined, { status: { exclude: [], include: ["U"] } }])
+    })
+
+    it("keeps DECISIONS_R0005 for a model without an API key outside production", async () => {
+      vi.stubEnv("OPENAI_API_KEY", "")
+      vi.stubEnv("NODE_ENV", "development")
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+      const choices = defineChoices({ model: languageModel(openai(), "gpt-5"), groups: { s: { label: "S", options: suppliers } } })
+      const [error] = await choices.resolve("nord")
+      expect(error?.code).toBe("DECISIONS_R0005")
+      expect(error?.cause).toMatchObject({ code: "GATEWAYS_R0002" })
+      expect(warn).not.toHaveBeenCalled()
     })
 
     it("asks the gateway when the API key is set", async () => {

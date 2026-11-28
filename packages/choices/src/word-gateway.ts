@@ -33,13 +33,21 @@ function matchOption(text: string, option: { aliases?: readonly string[], label:
  * word "unsupported" fails the supported check, so you can see `DECISIONS_R0004`.
  */
 export function wordGateway(): { ask: AiGatewayAsk } {
+  return createWordGateway(true)
+}
+
+export function keylessWordGateway(): { ask: AiGatewayAsk } {
+  return createWordGateway(false)
+}
+
+function createWordGateway(unsupportedWord: boolean): { ask: AiGatewayAsk } {
   const ask: AiGatewayAsk = async (state, questions, options) => {
     options?.signal?.throwIfAborted()
     // SAFETY: defineChoices() sends the state that buildPlan() makes.
     const { groups, query } = state as ChoicesPlan["state"]
     const text = query.toLowerCase()
     const answer = (key: string, question: AskQuestion) => {
-      if (key === "supported") return answers.chance(wordPattern("unsupported").test(text) ? 0.1 : 0.95)
+      if (key === "supported") return answers.chance(unsupportedWord && wordPattern("unsupported").test(text) ? 0.1 : 0.95)
       const [, groupIndex, optionIndex] = /^g(\d+)(?:_o(\d+))?$/.exec(key) ?? []
       const group = groups[Number(groupIndex)]
       if (!group || question.type !== "choice") return answers.first(question)
