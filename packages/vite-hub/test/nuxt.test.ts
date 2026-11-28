@@ -2173,6 +2173,26 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await application.runCloseHook()
   })
 
+  it.each([
+    ["default", [{ file: "default.ts", body: 'cloudflare: { binding: "DB", databaseName: "own-db", databaseId: "own-id" }' }], [{ binding: "DB", database_id: "own-id", database_name: "own-db" }]],
+    ["named only", [
+      { file: "users.ts", body: 'name: "users", cloudflare: { binding: "DB_USERS", databaseName: "users-db", databaseId: "users-id" }' },
+      { file: "content.ts", body: 'name: "content", cloudflare: { binding: "DB_CONTENT", databaseName: "content-db", databaseId: "content-id" }' },
+    ], [{ binding: "DB_USERS", database_id: "users-id", database_name: "users-db" }, { binding: "DB_CONTENT", database_id: "content-id", database_name: "content-db" }]],
+  ])("keeps the D1 databases that Cloudflare Definitions name: %s", async (_case, definitions, expected) => {
+    await rm(agentJournalPlugin, { force: true })
+    await mkdir(`${tmp}/vitehub-nuxt/custom-server/databases`, { recursive: true })
+    for (const { file, body } of definitions) await writeFile(`${tmp}/vitehub-nuxt/custom-server/databases/${file}`, `export default defineDatabase({ schema: {}, ${body} })\n`)
+    const application = createNuxt(false)
+    await viteHubNuxtModule({ host: "cloudflare", agent: true, console: productionConsole, database: true }, application.nuxt)
+    await application.runNitroConfigHook(nitroOptions(application.nuxt))
+
+    const wrangler = (nitroOptions(application.nuxt).cloudflare as { wrangler: { d1_databases: Array<{ binding: string, database_id?: string, database_name?: string }> } }).wrangler
+    expect(wrangler.d1_databases).toEqual(expect.arrayContaining(expected.map(binding => expect.objectContaining(binding))))
+    expect(wrangler.d1_databases).toHaveLength(expected.length)
+    await application.runCloseHook()
+  })
+
   it.each(["definition", "contribution", "sqlite"] as const)("selects the Node Agent journal after Database replay: %s", async (source) => {
     mocks.vitehub.mockReturnValue([agentInvocationsVitePlugin({ database: true, host: "node" })])
     await rm(agentJournalPlugin, { force: true })

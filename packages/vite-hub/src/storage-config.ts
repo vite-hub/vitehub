@@ -80,6 +80,16 @@ export function usesOnlyPostgresDatabases(rootDir: string, serverDirs: string[] 
 }
 
 /**
+ * True when the app has SQLite Database Definitions and none of them takes its D1 database from the options: each one
+ * names its own, or sets it in code that the build cannot read. The Nuxt module then adds no default D1 name.
+ */
+export function databaseDefinitionsNameTheirD1(rootDir: string, serverDirs: string[] | undefined): boolean {
+  const { resolveDBViteConfig } = requireOptionalOwner(ownerModules.databaseConfig, "database")
+  const projections = Object.values(resolveDBViteConfig({ driver: "cloudflare" }, rootDir, { serverDirs })?.definitionDefaults.cloudflareProjections ?? {})
+  return projections.length > 0 && projections.every(projection => projection.resource !== "inherited")
+}
+
+/**
  * The Database options of a Cloudflare app. SQLite Databases use D1 unless the options select another driver or a
  * connection. When the options name no D1 database, the app gets `<deployment name>-db`, so provisioning, the build
  * and the generated wrangler config use the same database.

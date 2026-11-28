@@ -1,4 +1,4 @@
-import { agentJournalStateUrl, defaultDatabaseD1Binding, usesOnlyPostgresDatabases, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
+import { agentJournalStateUrl, databaseDefinitionsNameTheirD1, defaultDatabaseD1Binding, usesOnlyPostgresDatabases, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
 import { assertAgentInvocationsRetention, assertAgentInvocationsUrl, cloudflareAgentJournalHint, defaultJournalNeedsLibsql, VITEHUB_AGENT_JOURNAL_STORE, writeAgentInvocationsNitroPlugin } from "./agent-invocations-vite.ts"
 import { isDefaultAgentJournal } from "./agent-invocations-setting.ts"
 import { invariant } from "@vite-hub/internal/invariant"
@@ -986,14 +986,13 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const consoleOptions = resolveConsoleOptions(options.console)
   const plan = resolveDeploymentPlan(moduleOptions.host)
   const configuredDatabase = options.database === true ? {} : options.database
-  const database = plan.host === "cloudflare" && configuredDatabase
+  const databaseDefinitionRoot = configuredDatabase ? resolveViteHubProjectRoot(rootDir, { projectRoot: configuredDatabase.projectRoot }) : rootDir
+  const databaseDefinitionDirs = configuredDatabase && configuredDatabase.projectRoot === undefined ? discoveryProject.serverDirs : undefined
+  const database = plan.host === "cloudflare" && configuredDatabase && !databaseDefinitionsNameTheirD1(databaseDefinitionRoot, databaseDefinitionDirs)
     ? withCloudflareD1Default(
       configuredDatabase,
       resolveDeploymentIdentity(viteRoot, options.name, process.env.WRANGLER_CI_OVERRIDE_NAME).name,
-      () => usesOnlyPostgresDatabases(
-        resolveViteHubProjectRoot(rootDir, { projectRoot: configuredDatabase.projectRoot }),
-        configuredDatabase.projectRoot === undefined ? discoveryProject.serverDirs : undefined,
-      ),
+      () => usesOnlyPostgresDatabases(databaseDefinitionRoot, databaseDefinitionDirs),
     )
     : options.database
   // Explicit Database roots are relative to Nuxt's rootDir; automatic discovery uses the ViteHub project root.
