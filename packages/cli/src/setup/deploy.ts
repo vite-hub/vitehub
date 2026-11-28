@@ -373,7 +373,7 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
 }
 
 function writeLinkedNameNote(context: Pick<ViteHubCliContext, "stderr">, host: DeployHost, linked: string, built: string): void {
-  context.stderr.write(`[vitehub] Deploying to the ${host} project "${linked}" of .vitehub/link.json. The build names the app "${built}", but the link wins. To deploy to "${built}", run \`vitehub link --host ${host} --project ${built} --create\` and deploy again. To keep "${linked}", set \`vitehub({ name: "${linked}" })\`.\n`)
+  context.stderr.write(`[vitehub] Deploying to the ${host} project "${linked}" of .vitehub/link.json. The build names the app "${built}", but the link wins. To deploy to "${built}", run \`vitehub link --host ${host} --project ${built} --create\` and deploy again. To keep "${linked}", set \`name: "${linked}"\` in the ViteHub options.\n`)
 }
 
 async function deployConsole(step: DeployConsole, initial: DeployResult, options: { context: ViteHubCliContext, deployContext: DeployContext, host: DeployHost, onHost: ReadonlySet<string>, projectName: string }) {

@@ -63,7 +63,7 @@ describe("vitehub deploy on Cloudflare", () => {
     const renamed = await deploy(["--no-build", "--yes"], root, hosts.env)
     expect(renamed.exitCode, renamed.stdout + renamed.stderr).toBe(0)
     expect((await hosts.calls()).at(-1)!.argv).toContain("my-app")
-    expect(renamed.stderr).toContain("[vitehub] Deploying to the cloudflare project \"my-app\" of .vitehub/link.json. The build names the app \"my-shop\", but the link wins. To deploy to \"my-shop\", run `vitehub link --host cloudflare --project my-shop --create` and deploy again. To keep \"my-app\", set `vitehub({ name: \"my-app\" })`.")
+    expect(renamed.stderr).toContain("[vitehub] Deploying to the cloudflare project \"my-app\" of .vitehub/link.json. The build names the app \"my-shop\", but the link wins. To deploy to \"my-shop\", run `vitehub link --host cloudflare --project my-shop --create` and deploy again. To keep \"my-app\", set `name: \"my-app\"` in the ViteHub options.")
   })
 
   it("passes the flags of the build command through and rejects any other command", async () => {
