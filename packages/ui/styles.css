@@ -2182,23 +2182,24 @@
   }
 
   /* The whole-page island: a 32px capsule at the top center of the screen with the card's surface, so it follows the
-     page's theme. `data-state` is "none", "count", "hint", or "open". It comes in from 8px higher at 97%, and goes out
-     faster to 4px higher. In comment mode its label opens: the column grows from 0fr, and the text fades in after it.
-     Open, it is a card: the panel effect of the motion layer springs its width (`data-motion-panel`), and its body grows
-     from 0fr. `--vh-comment-island-top` puts it under a pill that docks to the top edge. `data-instant` keeps every
-     transition off until the threads loaded, so the island does not play on page load. */
+     page's theme. `data-state` is "none", "count", "hint", or "open"; with "none" it renders no card. The motion layer
+     moves it: the card comes down from the top edge (`data-motion-appear`, `data-side="bottom"`), the label morphs with
+     the width following, and the trigger squashes. Open, the card is wider at once. `--vh-comment-island-top` puts it
+     under a pill that docks to the top edge. A card that leaves goes up as a copy in the same grid cell, so a card
+     that shows again meanwhile stays centered. */
   [data-slot="comment-layer"] > [data-slot="comment-page-island"] {
-    display: flex;
-    justify-content: center;
+    align-items: start;
+    display: grid;
+    justify-items: center;
     left: 0;
     pointer-events: none;
     position: fixed;
     right: 0;
     top: var(--vh-comment-island-top, max(12px, env(safe-area-inset-top)));
-  }
 
-  [data-slot="comment-layer"] > [data-slot="comment-page-island"][data-state="none"] {
-    display: none;
+    & > * {
+      grid-area: 1 / 1;
+    }
   }
 
   [data-slot="comment-page-island-card"] {
@@ -2224,6 +2225,7 @@
     }
   }
 
+  /* The 18px faces sit 7px inside the 16px corner, so they are concentric with it. */
   [data-slot="comment-page-island-trigger"] {
     align-items: center;
     background: none;
@@ -2234,44 +2236,33 @@
     display: flex;
     flex: none;
     font: inherit;
+    font-variant-numeric: tabular-nums;
     font-weight: 500;
+    gap: 0.375rem;
     height: 2rem;
     padding: 0 0.75rem 0 0.4375rem;
     text-align: start;
     white-space: nowrap;
-  }
 
-  [data-slot="comment-page-island-label"] {
-    align-items: center;
-    display: flex;
-    gap: 0.375rem;
-    min-width: 0;
-    overflow: hidden;
-    padding-inline-start: 0.0625rem;
-
-    & > span {
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    & svg,
-    & [data-slot="icon"] {
+    & > svg,
+    & > [data-slot="icon"] {
       flex: none;
       height: 1rem;
+      margin-inline-start: 0.0625rem;
       width: 1rem;
     }
   }
 
-  [data-slot="comment-page-island-label"] + [data-slot="comment-page-island-count"] {
-    flex: none;
-    margin-inline-start: 0.5rem;
+  /* The label morph sets its width while the letters change, so it has no padding. */
+  [data-slot="comment-page-island-label"] {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
-  [data-slot="comment-page-island-count"] {
-    align-items: center;
+  [data-slot="comment-page-island-faces"] {
     display: flex;
-    font-variant-numeric: tabular-nums;
-    gap: 0.375rem;
+    flex: none;
 
     & [data-slot="avatar-stack"] {
       --vh-avatar-size: 1.125rem;

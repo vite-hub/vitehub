@@ -4,6 +4,7 @@ import type { AvatarStackPerson } from "../components/avatar-stack.ts";
 import { AvatarStack } from "../components/avatar-stack.ts";
 import { useViteHubUIIcons } from "../config.ts";
 import type { CommentDraft, CommentsState } from "../headless/comments.ts";
+import { morphText } from "../motion/helpers/text.ts";
 import { commentThreadPortals, consumedPointerEvents, hasDirtyComposer, pathOf, shakeDirtyComposers, swallowNextClick, useDocumentPointerDown } from "./comment-outside.ts";
 import { writerPerson } from "./comment-person.ts";
 import { threadRow } from "./comment-row.ts";
@@ -29,11 +30,17 @@ export function isPageIslandThread(state: CommentsState, thread: CommentThread):
 }
 
 const avatarCount = 3;
+const hintText = "Comment on the whole page";
 
 /**
  * The island at the top center of the screen for comments on the whole page. It shows the count of open whole-page
  * threads, and in comment mode a call to comment on the whole page. A click opens it as a card with those threads and a
  * box for a new one. `CommentLayer` renders it.
+ *
+ * Motion, from the shared layer (docs/design/motion.md): the card comes down from the top edge with the appear effect
+ * when it shows after the threads loaded, and a copy of it goes back up when it hides. When the island stays and its
+ * label changes, the label morphs and the card's width follows the letters. The card opens at once, because the person
+ * reads it, and the trigger squashes when pressed.
  */
 export const CommentPageIsland = defineComponent({
   name: "CommentPageIsland",
@@ -71,6 +78,21 @@ export const CommentPageIsland = defineComponent({
       if (state.active.value && mayComment.value) return "hint";
       return openThreads.value.length > 0 ? "count" : "none";
     });
+
+    const label = ref<HTMLElement>();
+    const count = computed(() => openThreads.value.length);
+    const labelled = computed(() => status.value === "hint" || (status.value === "open" && mayComment.value));
+    const labelText = computed(() => (labelled.value ? hintText : String(count.value)));
+    // A new card shows its label at once, and the appear effect reveals it. A label that changes in place morphs.
+    watch([label, labelText], ([element, text], previous) => {
+      if (!element) return;
+      if (element === previous?.[0]) morphText(element, text);
+      else element.textContent = text;
+    }, { flush: "post", immediate: true });
+    // The card appears only when it shows after the threads loaded, so it does not play on page load or when it shows
+    // as an open card, which a person reads.
+    let loaded = false;
+    let appears: boolean | undefined;
 
     watch(hidden, (value) => {
       if (value) expanded.value = false;
@@ -182,39 +204,37 @@ export const CommentPageIsland = defineComponent({
     return () => {
       const current = status.value;
       const isOpen = current === "open";
-      const count = openThreads.value.length;
-      const labelled = current === "hint" || (isOpen && mayComment.value);
-      const label = labelled ? "Comment on the whole page" : `${count} ${count === 1 ? "comment" : "comments"} on the whole page`;
+      const total = count.value;
+      const name = labelled.value ? hintText : `${total} ${total === 1 ? "comment" : "comments"} on the whole page`;
+      if (current === "none") appears = undefined;
+      else appears ??= loaded && !isOpen;
+      loaded = state.status.value === "ready" || state.status.value === "error";
       return h("div", {
         "data-slot": "comment-page-island",
         "data-state": current,
         ref: root,
-      }, h("div", {
+      }, current === "none" ? [] : [h("div", {
+        "data-motion-appear": appears ? "" : undefined,
         "data-open": isOpen ? "" : undefined,
+        "data-side": "bottom",
         "data-slot": "comment-page-island-card",
       }, [
         h("button", {
           "aria-expanded": String(isOpen),
-          "aria-label": labelled && count > 0 ? `${label}, ${count} open` : label,
+          "aria-label": labelled.value && total > 0 ? `${name}, ${total} open` : name,
           "data-motion-press": "",
           "data-slot": "comment-page-island-trigger",
           onClick: press,
           ref: trigger,
           type: "button",
         }, [
-          labelled ? h("span", { "data-slot": "comment-page-island-label" }, [
-            h(UIcon, { "aria-hidden": "true", name: icons.value.commentPage }),
-            h("span", "Comment on the whole page"),
-          ]) : null,
-          count > 0
-            ? h("span", { "data-slot": "comment-page-island-count" }, [
-                h(AvatarStack, { "aria-hidden": "true", max: null, people: people(), size: "sm" }),
-                h("span", String(count)),
-              ])
-            : null,
+          total > 0
+            ? h("span", { "data-slot": "comment-page-island-faces" }, h(AvatarStack, { "aria-hidden": "true", max: null, people: people(), size: "sm" }))
+            : h(UIcon, { "aria-hidden": "true", name: icons.value.commentPage }),
+          h("span", { "data-slot": "comment-page-island-label", ref: label }),
         ]),
         isOpen ? h("div", { "data-slot": "comment-page-island-content" }, content()) : null,
-      ]));
+      ])]);
     };
   },
 });

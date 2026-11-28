@@ -343,11 +343,16 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
     } else await page.keyboard.press("Escape")
     if (await commentMode()) await page.keyboard.press("c")
     await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island']").dataset.state === "none", undefined, { timeout: 2000 })
-    await page.waitForFunction(() => getComputedStyle(document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island']")).display === "none", undefined, { timeout: 2000 })
+    await page.waitForFunction(() => !document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island-card']"), undefined, { timeout: 2000 })
 
     await page.keyboard.press("c")
     await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island']").dataset.state === "hint")
-    await page.waitForTimeout(300)
+    // The card comes down from the top edge with the appear effect, then settles with no motion styles left.
+    await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island-card']").style.translate, undefined, { timeout: 2000 })
+    await page.waitForFunction(() => {
+      const card = document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island-card']")
+      return !card.style.translate && !card.style.clipPath && !card.style.opacity
+    }, undefined, { timeout: 3000 })
     assert.match(await trigger.innerText(), /Comment on the whole page/)
     const hint = await trigger.boundingBox()
     assert.ok(Math.abs(hint.x + hint.width / 2 - 512) < 1, `the island centers at ${hint.x + hint.width / 2}`)
@@ -373,8 +378,13 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
 
     await page.keyboard.press("c")
     await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island']").dataset.state === "count")
-    assert.match(await island.locator("[data-slot='comment-page-island-count']").innerText(), /(^|\n)1$/)
-    assert.equal(await island.locator("[data-slot='comment-page-island-count'] [data-slot='avatar-stack-item']").count(), 1)
+    // The label morphs back to the count: the letters leave, and the card's width follows them.
+    await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island-label']").style.width, undefined, { timeout: 2000 })
+    await page.waitForFunction(() => {
+      const label = document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island-label']")
+      return !label.style.width && label.textContent === "1"
+    }, undefined, { timeout: 5000 })
+    assert.equal(await island.locator("[data-slot='comment-page-island-faces'] [data-slot='avatar-stack-item']").count(), 1)
     assert.equal(await trigger.getAttribute("aria-label"), "1 comment on the whole page")
 
     await trigger.click()
@@ -397,13 +407,18 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
           await Promise.resolve()
           const card = button.parentElement
           const content = card.querySelector("[data-slot='comment-page-island-content']")
+          const animations = card.getAnimations().length + (content?.getAnimations().length ?? 0)
+          // A focus or a pointer that moves in the card must not make the appear effect widen it again.
+          card.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, composed: true }))
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
           return {
             expanded: button.getAttribute("aria-expanded"),
             rowVisible: content?.querySelector("button")?.getBoundingClientRect().height > 0,
-            animations: card.getAnimations().length + (content?.getAnimations().length ?? 0),
+            animations,
+            springs: [card.style.translate, card.style.scale, card.style.clipPath, card.style.width].join(""),
           }
         })
-        assert.deepEqual(opened, { expanded: "true", rowVisible: true, animations: 0 })
+        assert.deepEqual(opened, { expanded: "true", rowVisible: true, animations: 0, springs: "" })
         await page.keyboard.press("Escape")
         await trigger.locator("xpath=..").locator("[data-slot='comment-page-island-content']").waitFor({ state: "detached" })
       }

@@ -1417,12 +1417,22 @@ describe("page island", () => {
     await flushPromises();
     expect(empty.island().attributes("data-state")).toBe("hint");
     expect(empty.island().get("[data-slot=comment-page-island-trigger]").attributes("aria-label")).toBe("Comment on the whole page");
+    expect(empty.island().get("[data-slot=comment-page-island-label]").text()).toBe("Comment on the whole page");
+    expect(empty.island().get("[data-slot=comment-page-island-card]").attributes("data-motion-appear"), "it comes down when comment mode turns on").toBe("");
+    empty.state.exit();
+    await flushPromises();
+    expect(empty.island().find("[data-slot=comment-page-island-card]").exists()).toBe(false);
 
     const target = { anchor: { kind: "element", selector: "#hero", x: 0, y: 0 } } as const;
-    const { island } = await islandLayer([thread(1), thread(2, { author: ben }), thread(3, { status: "resolved" }), thread(4, target)]);
+    const { island, state } = await islandLayer([thread(1), thread(2, { author: ben }), thread(3, { status: "resolved" }), thread(4, target)]);
     expect(island().attributes("data-state")).toBe("count");
-    expect(island().get("[data-slot=comment-page-island-count]").text()).toContain("2");
+    expect(island().get("[data-slot=comment-page-island-label]").text()).toBe("2");
+    expect(island().findAll("[data-slot=comment-page-island-faces] [data-slot=avatar-stack-item]")).toHaveLength(2);
     expect(island().get("[data-slot=comment-page-island-trigger]").attributes("aria-label")).toBe("2 comments on the whole page");
+    expect(island().get("[data-slot=comment-page-island-card]").attributes("data-motion-appear"), "it does not play on page load").toBeUndefined();
+    state.enter();
+    await flushPromises();
+    expect(island().get("[data-slot=comment-page-island-label]").text()).toBe("Comment on the whole page");
   });
 
   it("shows no call to comment to a reader, and nothing while comments are hidden", async () => {
