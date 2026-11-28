@@ -2205,6 +2205,46 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await application.runCloseHook()
   })
 
+  it("keeps the deployment name when `databaseName` is set to undefined", async () => {
+    const application = createNuxt(false)
+    await viteHubNuxtModule({ host: "cloudflare", name: "My App", database: { databaseName: undefined } }, application.nuxt)
+
+    expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBe("my-app")
+    await application.runCloseHook()
+  })
+
+  it("keeps a complete Nitro Wrangler D1 binding instead of naming a new D1", async () => {
+    const application = createNuxt(false)
+    application.nuxt.options.nitro = { cloudflare: { wrangler: { d1_databases: [{ binding: "DB", database_id: "existing-id", database_name: "existing-db" }] } } }
+    await viteHubNuxtModule({ host: "cloudflare", name: "My App", database: true }, application.nuxt)
+
+    expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBeUndefined()
+    await application.runCloseHook()
+  })
+
+  it("does not name a D1 when a Nuxt layer owns the Database Definition", async () => {
+    const layer = await mkdtemp(resolve(tmp, "d1-layer-"))
+    await mkdir(resolve(layer, "server/databases"), { recursive: true })
+    await writeFile(resolve(layer, "server/databases/default.ts"), "export default defineDatabase({ schema: {} })\n")
+    const application = createNuxt(false)
+    Object.assign(application.nuxt.options, { _layers: [{ config: { rootDir: layer }, cwd: layer }] })
+    await viteHubNuxtModule({ host: "cloudflare", name: "My App", database: true }, application.nuxt)
+
+    expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBeUndefined()
+    await application.runCloseHook()
+  })
+
+  it("names the default D1 from the package of the Vite root like the Worker", async () => {
+    await mkdir(`${tmp}/vitehub-nuxt/frontend`, { recursive: true })
+    await writeFile(`${tmp}/vitehub-nuxt/frontend/package.json`, JSON.stringify({ name: "frontend-name" }))
+    const application = createNuxt(false)
+    application.nuxt.options.vite.root = "frontend"
+    await viteHubNuxtModule({ host: "cloudflare", database: true }, application.nuxt)
+
+    expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBe("frontend-name")
+    await application.runCloseHook()
+  })
+
   it.each(["", 'dialect: "postgresql",'])("does not invent a separate Nuxt Content resource for discovered Definitions: %s", async (dialect) => {
     await mkdir(`${tmp}/vitehub-nuxt/custom-server/databases`, { recursive: true })
     await writeFile(`${tmp}/vitehub-nuxt/custom-server/databases/default.ts`, `export default defineDatabase({ ${dialect} schema: {} })\n`)
