@@ -32,7 +32,7 @@ import { mergeGeneratedSourceNitroConfig, type GeneratedSourceHandler } from "@v
 import { createLogger, mergeConfig } from "vite"
 
 import { isIncludedNitroPlugin } from "@vite-hub/internal/build/included-nitro-registry"
-import { applyCloudflareNodeCompatOptOut, resolveSandboxTaskDriver, viteHubPlugins, type ViteHubOptions } from "./plugins.ts"
+import { applyCloudflareNodeCompatOptOut, cloudflareResourceScope, resolveDeploymentIdentity, resolveSandboxTaskDriver, viteHubPlugins, type ViteHubOptions } from "./plugins.ts"
 import { installBrowserErrorsNuxt } from "./browser-errors-vite.ts"
 import { installStaleChunkReloadNuxt, staleChunkReloadPluginName } from "./stale-chunk-reload.ts"
 import { markCmsPresetFeaturesResolved, resolveCmsPresetFeatures } from "./internal/cms-preset-features.ts"
@@ -1208,13 +1208,18 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   }
   if (options.database) {
     const databaseOptions = options.database === true ? {} : { ...options.database }
-    // Cloudflare SQLite Definitions default to D1 unless a driver is explicit.
-    const defaultD1 = plan.host === "cloudflare" && !("driver" in databaseOptions) && !usesOnlyPostgresDatabases(
+    const definitions = discoverNuxtDatabaseDefinitions(
       resolveViteHubProjectRoot(rootDir, { projectRoot: databaseOptions.projectRoot }),
       databaseOptions.projectRoot === undefined && nuxt.options.serverDir ? [nuxt.options.serverDir] : undefined,
     )
+    // Cloudflare SQLite Definitions default to D1 unless a driver is explicit.
+    const defaultD1 = plan.host === "cloudflare" && !("driver" in databaseOptions) && !definitions.onlyPostgres
+    // Without Definitions, the D1 takes the deployment name like the Worker and the R2 bucket, so `vitehub provision run` creates it.
+    const databaseName = defaultD1 && !definitions.found && databaseOptions.databaseName === undefined
+      ? cloudflareResourceScope(resolveDeploymentIdentity(rootDir, options.name, process.env.WRANGLER_CI_OVERRIDE_NAME).name)
+      : undefined
     const { hubDatabase: hubDatabaseNuxt } = requireOptionalOwner(await importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/nuxt")), options.connections ? "connections" : "database")
-    await hubDatabaseNuxt(defaultD1 ? { driver: "cloudflare", ...databaseOptions } : databaseOptions)(undefined, nuxt)
+    await hubDatabaseNuxt(defaultD1 ? { driver: "cloudflare", ...databaseName ? { databaseName } : {}, ...databaseOptions } : databaseOptions)(undefined, nuxt)
   }
 
   const installedPlugins = flattenPlugins(viteHubPlugins(markCmsPresetFeaturesResolved({
@@ -1747,8 +1752,11 @@ function resolveNuxtBuildHost(host: ViteHubNuxtOptions["host"], nitro: Record<st
 
 export default viteHubNuxtModule
 
-function usesOnlyPostgresDatabases(rootDir: string, serverDirs: string[] | undefined) {
+function discoverNuxtDatabaseDefinitions(rootDir: string, serverDirs: string[] | undefined) {
   const { discoverDatabaseDefinitions, readDatabaseDefinitionDialect } = requireOptionalOwner(ownerModules.databaseConfig, "database")
   const definitions = discoverDatabaseDefinitions(rootDir, { serverDirs })
-  return definitions.length > 0 && definitions.every(definition => readDatabaseDefinitionDialect(definition.handler) === "postgresql")
+  return {
+    found: definitions.length > 0,
+    onlyPostgres: definitions.length > 0 && definitions.every(definition => readDatabaseDefinitionDialect(definition.handler) === "postgresql"),
+  }
 }

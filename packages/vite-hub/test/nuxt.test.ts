@@ -2190,6 +2190,21 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await application.runCloseHook()
   })
 
+  it.each([
+    ["no Definition", false, "my-app"],
+    ["a Definition", true, undefined],
+  ] as const)("names the default Cloudflare D1 after the deployment with %s", async (_label, definition, databaseName) => {
+    if (definition) {
+      await mkdir(`${tmp}/vitehub-nuxt/custom-server/databases`, { recursive: true })
+      await writeFile(`${tmp}/vitehub-nuxt/custom-server/databases/default.ts`, "export default defineDatabase({ schema: {} })\n")
+    }
+    const application = createNuxt(false)
+    await viteHubNuxtModule({ host: "cloudflare", name: "My App", database: true }, application.nuxt)
+
+    expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBe(databaseName)
+    await application.runCloseHook()
+  })
+
   it.each(["", 'dialect: "postgresql",'])("does not invent a separate Nuxt Content resource for discovered Definitions: %s", async (dialect) => {
     await mkdir(`${tmp}/vitehub-nuxt/custom-server/databases`, { recursive: true })
     await writeFile(`${tmp}/vitehub-nuxt/custom-server/databases/default.ts`, `export default defineDatabase({ ${dialect} schema: {} })\n`)
