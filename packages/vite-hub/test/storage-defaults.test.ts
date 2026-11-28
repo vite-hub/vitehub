@@ -26,7 +26,7 @@ async function generatedJournalPlugin(options: ViteHubOptions, command: "build" 
     const configResolved = plugin?.configResolved
     if (!config || !configResolved) throw new TypeError("Expected Agent Invocations config hooks.")
     const info: string[] = []
-    if (options.host === "node" && options.database && command === "build") {
+    if (options.host === "node" && command === "build") {
       await resolveConfig({ root, configFile: false, customLogger: { ...createLogger("silent"), info: message => { info.push(message) } }, plugins: [...owners, ...extra] }, command)
     }
     else {
@@ -240,10 +240,11 @@ describe("Default Agent journal host defaults", () => {
 describe("Default Agent journal on a Node Postgres Database", () => {
   const postgres = { "server/databases/default.ts": 'export default defineDatabase({ dialect: "postgresql", driver: "node-postgres", schema: {} })\n' }
   const sqlite = { "server/databases/default.ts": "export default defineDatabase({ schema: {} })\n" }
-  const node = { host: "node", agent: true, database: true } satisfies ViteHubOptions
+  const nodeAgent = { host: "node", agent: true } satisfies ViteHubOptions
+  const node = { ...nodeAgent, database: true } satisfies ViteHubOptions
 
-  it("stores the default journal in the Postgres default Database of a Node build", async () => {
-    const { durability, info, plugin } = await generatedJournalPlugin(node, "build", postgres)
+  it.each([node, nodeAgent])("stores the default journal in the Postgres default Database with %j", async (options) => {
+    const { durability, info, plugin } = await generatedJournalPlugin(options, "build", postgres)
     expect(plugin).toContain('database: "default"')
     const input = { database: "default", defaultJournal: true, store: "database" }
     expect(durability).toMatchObject([
@@ -267,7 +268,8 @@ describe("Default Agent journal on a Node Postgres Database", () => {
   it.each([
     ["a SQLite default Database", node, "build", sqlite],
     ["development", node, "serve", postgres],
-    ["no Database", { host: "node", agent: true }, "build", postgres],
+    ["no Database Definition", nodeAgent, "build", {}],
+    ["Database explicitly disabled", { ...nodeAgent, database: false }, "build", postgres],
     ["an explicit databaseUrl", { ...node, agent: { invocations: { databaseUrl: "libsql://journal.example.com" } } }, "build", postgres],
     ["another host", { ...node, host: "vercel" }, "build", postgres],
   ] satisfies Array<[string, ViteHubOptions, "build" | "serve", Record<string, string>]>)("keeps the file journal with %s", async (_, options, command, files) => {
@@ -310,11 +312,12 @@ async function generatedStatePlugin(options: ViteHubOptions, command: "build" | 
 describe("Default Agent State on a Node Postgres Database", () => {
   const postgres = { "server/databases/default.ts": 'export default defineDatabase({ dialect: "postgresql", driver: "node-postgres", schema: {} })\n' }
   const sqlite = { "server/databases/default.ts": "export default defineDatabase({ schema: {} })\n" }
-  const node = { host: "node", agent: true, database: true } satisfies ViteHubOptions
+  const nodeAgent = { host: "node", agent: true } satisfies ViteHubOptions
+  const node = { ...nodeAgent, database: true } satisfies ViteHubOptions
   const stateRow = (durability: readonly DurabilityContribution[]) => durability.find(row => row.primitive === "agent-state")
 
-  it("keeps Agent State in the Postgres default Database of a Node build", async () => {
-    const { durability, info, route } = await generatedStatePlugin(node, "build", postgres)
+  it.each([node, nodeAgent])("keeps Agent State in the Postgres default Database with %j", async (options) => {
+    const { durability, info, route } = await generatedStatePlugin(options, "build", postgres)
     expect(stateRow(durability)).toMatchObject({ input: { database: "default", provider: "database" } })
     expect(route).toContain("createDatabaseAgentState")
     expect(route).not.toContain("durableUrlRequired")
@@ -324,7 +327,8 @@ describe("Default Agent State on a Node Postgres Database", () => {
   it.each([
     ["a SQLite default Database", node, "build", sqlite],
     ["development", node, "serve", postgres],
-    ["no Database", { host: "node", agent: true }, "build", postgres],
+    ["no Database Definition", nodeAgent, "build", {}],
+    ["Database explicitly disabled", { ...nodeAgent, database: false }, "build", postgres],
     ["an explicit state URL", { ...node, agent: { providers: { state: { driver: "libsql", url: "libsql://state.example.com" } } } }, "build", postgres],
     ["a data directory", { ...node, dataDir: "persistent" }, "build", postgres],
     ["an explicit libSQL driver without a URL", { ...node, agent: { providers: { state: { driver: "libsql" } } } }, "build", postgres],
