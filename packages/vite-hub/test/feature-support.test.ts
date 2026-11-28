@@ -15,7 +15,6 @@ import { vitehub } from "../src/index.ts"
 
 const hosts: ViteHubHost[] = ["cloudflare", "deno", "netlify", "node", "vercel"]
 
-/** The error code of each feature that `vitehub()` checks, and when it checks. */
 const checks: Partial<Record<FeatureId, { code: string, at: "vitehub" | "config" }>> = {
   browser: { at: "vitehub", code: "VITE_HUB_R0088" },
   email: { at: "config", code: "VITE_HUB_R0089" },
@@ -24,7 +23,6 @@ const checks: Partial<Record<FeatureId, { code: string, at: "vitehub" | "config"
   sandboxTask: { at: "config", code: "INTERNAL_R0002" },
 }
 
-/** Features whose owner package checks the host during the Nitro build, not `vitehub()`. */
 const ownerChecked: FeatureId[] = ["realtime"]
 
 function isCallable(value: unknown): value is CallableFunction {
@@ -146,10 +144,10 @@ describe("feature catalog host checks", () => {
     }
   })
 
-  it("tells sandboxTask: true on Node to choose Vercel Sandbox or a host that has a Sandbox", () => {
-    expect(() => build("node", { sandboxTask: true })).toThrow(expect.objectContaining({
+  it("tells sandboxTask: true on Netlify to choose Vercel Sandbox or a host with a default driver", () => {
+    expect(() => build("netlify", { sandboxTask: true })).toThrow(expect.objectContaining({
       code: "INTERNAL_R0002",
-      fix: expect.stringMatching(/Set `sandboxTask: \{ driver: "vercel" \}`.*Build for "cloudflare" or "vercel"/),
+      fix: expect.stringMatching(/Set `sandboxTask: \{ driver: "vercel" \}`.*Build for "cloudflare", "node", or "vercel"/),
     }))
   })
 

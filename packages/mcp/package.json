@@ -27,11 +27,22 @@
   "type": "module",
   "sideEffects": false,
   "types": "./dist/index.d.ts",
+  "imports": {
+    "#vitehub/mcp/handler": {
+      "types": "./dist/internal/no-handler.d.ts",
+      "default": "./dist/internal/no-handler.js"
+    }
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./agent": {
+      "types": "./dist/agent.d.ts",
+      "import": "./dist/agent.js",
+      "default": "./dist/agent.js"
     },
     "./eval": {
       "types": "./dist/eval.d.ts",
@@ -67,8 +78,10 @@
     "@ai-sdk/mcp": "catalog:ai",
     "@modelcontextprotocol/sdk": "catalog:ai",
     "@types/node": "catalog:tooling",
+    "@vite-hub/agent": "workspace:*",
     "@vite-hub/internal": "workspace:*",
     "ai": "catalog:ai",
+    "nitro": "catalog:unjs",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",
@@ -79,6 +92,7 @@
   "peerDependencies": {
     "@ai-sdk/mcp": "catalog:ai",
     "ai": "catalog:ai",
+    "nitro": "catalog:nitro-compat",
     "vite": "catalog:vite-compat"
   },
   "peerDependenciesMeta": {
@@ -86,6 +100,9 @@
       "optional": true
     },
     "ai": {
+      "optional": true
+    },
+    "nitro": {
       "optional": true
     },
     "vite": {

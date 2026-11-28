@@ -249,6 +249,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
     const providerSources = discoverWorkflowProviderSources(config.root, workflowServerDirs)
     const retainedSources = artifactDir
       ? await retainProviderOutputSources({
+          aliases,
           artifactDir: resolve(artifactDir, ".vitehub", "workflow", "sources"),
           paths: [
             ...providerOutputAliasSources(aliases, [config.root]),
@@ -699,6 +700,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         const nitro = Reflect.get(config, "nitro") as { rollupConfig?: { plugins?: Array<{ name?: string }> } } | undefined
         const cloudflareInNitro = nitro?.rollupConfig?.plugins?.some(plugin => plugin?.name === "vitehub-workflow-cloudflare-exports") ?? false
         const retainedSources = (!outputs.cloudflare && !outputs.vercel) || nitroServer ? { resolve: (path: string) => path } : await retainProviderOutputSources({
+          aliases: importAliases,
           artifactDir: resolve(artifactDir, "sources"),
           paths: [
             ...providerOutputAliasSources(importAliases, [config.root]),
