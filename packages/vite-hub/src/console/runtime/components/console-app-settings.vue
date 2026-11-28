@@ -187,7 +187,7 @@ onBeforeUnmount(() => unsubscribe?.());
                 <h3 class="vitehub-app-settings__group-label">{{ group.label }}</h3>
                 <ul>
                   <li v-for="primitive in group.items" :key="primitive.id">
-                    <RouterLink :to="primitive.to" class="vitehub-app-settings__row vitehub-app-settings__link">
+                    <RouterLink :to="primitive.to" class="vitehub-app-settings__row vitehub-app-settings__link" data-focus-inset>
                       <ConsoleSectionIcon :icon="primitive.icon" class="size-4 shrink-0 text-muted" />
                       <span class="min-w-0 flex-1 truncate text-highlighted">{{ primitive.label }}</span>
                       <UIcon name="i-lucide-chevron-right" class="vitehub-app-settings__chevron size-4 shrink-0 text-dimmed" />
@@ -301,11 +301,6 @@ li + li > .vitehub-app-settings__row {
 
 .vitehub-app-settings__link:hover {
   background: var(--muted);
-}
-
-.vitehub-app-settings__link:focus-visible {
-  outline: 2px solid var(--vh-focus);
-  outline-offset: -2px;
 }
 
 .vitehub-app-settings__chevron {
