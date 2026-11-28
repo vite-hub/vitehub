@@ -2,6 +2,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 
 import { createCloudflareProvisionClient } from "@vite-hub/internal/provision"
+import { isPlaceholderCloudflareId, vitehubD1BindingsFile } from "@vite-hub/internal/build/cloudflare"
 import { dirname, join } from "pathe"
 
 import { cliErrorDiagnostics } from "../../error-diagnostics.ts"
@@ -105,6 +106,23 @@ async function unmigratedD1Bindings(outputDir: string, config: string, wrangler:
   return found
 }
 
+async function readManagedD1Bindings(outputDir: string, config: string): Promise<unknown[]> {
+  const file = join(outputDir, dirname(config), vitehubD1BindingsFile)
+  const value: unknown = await readFile(file, "utf8").then(text => JSON.parse(text)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return []
+    throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_OUTPUT_MISSING({ file }), setupExitCodes.error)
+  })
+  return Array.isArray(value) ? value : []
+}
+
+function d1BindingsWithoutId(wrangler: Record<string, unknown>): Record<string, unknown>[] {
+  return (Array.isArray(wrangler.d1_databases) ? wrangler.d1_databases : []).flatMap((entry) => {
+    if (!isRecord(entry) || !optionalString(entry.binding)) return []
+    const id = optionalString(entry.database_id)?.trim()
+    return !id || isPlaceholderCloudflareId(id) ? [entry] : []
+  })
+}
+
 /** The `results` rows of `wrangler d1 execute --json`, which prints one `{ results, success, meta }` per statement. */
 function d1ResultNames(result: DeployRunResult): string[] | undefined {
   let value: unknown
@@ -203,14 +221,25 @@ export async function cloudflareAdapter(context: DeployContext): Promise<DeployA
 
   return {
     async deploy(): Promise<DeployResult> {
-      if (!context.preview && !context.temporary) {
-        // Without `database.migrateOnDeploy`, nothing applies the migrations of the build. New code on old tables
-        // answers every query that needs a new table or column with an error, so the deploy stops before it ships.
+      if (!context.temporary) {
         const wranglerConfig = await readWranglerConfig(context.outputDir, command.config)
         const environment = env.CLOUDFLARE_ENV
         const named = environment && isRecord(wranglerConfig.env) && Object.hasOwn(wranglerConfig.env, environment) ? wranglerConfig.env[environment] : undefined
         const config = isRecord(named) ? named : wranglerConfig
-        for (const target of await unmigratedD1Bindings(context.outputDir, command.config, config, command.migrations)) {
+        const missingIds = d1BindingsWithoutId(config)
+        if (missingIds.length) {
+          const managed = await readManagedD1Bindings(context.outputDir, command.config)
+          const unprovisioned = missingIds.filter(entry => managed.some(item => isRecord(item) && item.binding === entry.binding && item.database_name === entry.database_name))
+          if (unprovisioned.length) {
+            throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_DATABASE_ID_MISSING({ bindings: unprovisioned.map(entry => entry.binding).join(", ") }), setupExitCodes.error)
+          }
+          if (context.preview) {
+            throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_DATABASE_ID_MISSING({ bindings: missingIds.map(entry => entry.binding).join(", "), wranglerOwned: true }), setupExitCodes.error)
+          }
+        }
+        // Without `database.migrateOnDeploy`, nothing applies the migrations of the build. New code on old tables
+        // answers every query that needs a new table or column with an error, so the deploy stops before it ships.
+        for (const target of context.preview ? [] : await unmigratedD1Bindings(context.outputDir, command.config, config, command.migrations)) {
           const pending = await pendingD1Migrations(target)
           if (!pending.length) continue
           throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_MIGRATIONS_PENDING({
@@ -219,7 +248,7 @@ export async function cloudflareAdapter(context: DeployContext): Promise<DeployA
             migrations: pending.join(", "),
           }), setupExitCodes.error)
         }
-        for (const binding of command.migrations) {
+        for (const binding of context.preview ? [] : command.migrations) {
           const result = await run(["d1", "migrations", "apply", binding, "--remote", "--config", command.config], { show: true })
           if (result.exitCode !== 0) throw hostCliFailed(`wrangler d1 migrations apply ${binding}`, result, context.secrets)
         }
