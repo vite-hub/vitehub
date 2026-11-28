@@ -120,8 +120,6 @@ function assertRegistryDependencies(manifest, name, publicNames) {
       }
     }
   }
-  // An exact peer breaks installs of this release once the app installs a newer copy. Packages of this release are
-  // published together, so their exact peers are checked against the release version instead.
   for (const [dependency, specifier] of Object.entries(manifest.peerDependencies || {})) {
     if (!publicNames.has(dependency) && isString(specifier) && exactVersionPattern.test(specifier.trim())) {
       fail(`Packed peerDependencies specifier for ${name} -> ${dependency} is the exact version ${specifier}. Declare a range, such as ^${specifier.trim().replace(/^(?:=\s*)?v?/, "")}.`)

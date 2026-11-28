@@ -204,8 +204,6 @@ describe("package manifest contracts", () => {
     expect(contact).not.toContain("/security/advisories/new")
   })
 
-  // An exact peer breaks every install of a published release as soon as the app moves to a newer copy,
-  // for example a prerelease peer such as `@ui-sdk/vue@0.1.0-beta.14` after the app installs beta.19.
   it("declares every peer as a range that accepts the app's copy", () => {
     const exact: string[] = []
     for (const packageName of packageNames) {
