@@ -749,8 +749,9 @@ function resolveLibsqlAgentState(
   const authTokenEnvNames = authToken ? agentStateAuthTokenEnvNames(authToken) : undefined
   const target = isRecord(config) ? config : {}
   const localDevelopment = target.command === "serve" && options.runtime !== "cloudflare-agents" && options.runtime !== "deno"
+  const projectRoot = target[VITEHUB_PROJECT_ROOT]
   const localDefaultUrl = typeof target.root === "string"
-    ? pathToFileURL(resolve(target.root, defaultLocalAgentStateUrl.slice("file:".length))).href
+    ? pathToFileURL(resolve(target.root, typeof projectRoot === "string" ? projectRoot : "", defaultLocalAgentStateUrl.slice("file:".length))).href
     : defaultLocalAgentStateUrl
   const resolvedUrl = url || (auto && localDevelopment ? localDefaultUrl : undefined)
   const explicitEphemeralHosting = options.runtime === "cloudflare-agents" ? "cloudflare" : options.runtime === "vercel" ? "vercel" : undefined

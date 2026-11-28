@@ -28,7 +28,7 @@ KV inspection calls the store's paginated `list`, `get` and `has`, and Blob insp
 
 | Section | Shows | Changes |
 | --- | --- | --- |
-| **Schedules** | Schedule Definitions with their cron expression and time zone. | Runs a Definition that sets `manual: true`, when [`invoke`](/docs/console/agents#start-agent-invocations) is on. |
+| **Schedules** | Schedule Definitions with their cron expression and time zone. | Runs a Static Definition that does not set `manual: false`, when [`invoke`](/docs/console/agents#start-agent-invocations) is on. |
 | **Sandbox Tasks**, **Workspaces**, **Workflows**, **Queues** | Definitions and their source. | Nothing. They start no runtime resources. |
 | **Logs** | [Evlog logs](/docs/logs) in Explorer and Stream, with the selected event in the right inspector. | Nothing. `pnpm vitehub logs list --level error --json` reads the same data through `logs.list`. |
 

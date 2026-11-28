@@ -97,7 +97,6 @@ export type EnvSource =
 export interface EnvVariableDeclaration {
   default?: unknown
   kind: "env-variable"
-  mode: EnvMode
   required: boolean
   schema: unknown
   secret: boolean
@@ -106,7 +105,6 @@ export interface EnvVariableDeclaration {
 }
 
 interface EnvVariableBaseOptions {
-  mode?: EnvMode
   schema?: unknown
   secret?: boolean
   source?: EnvSource | EnvSourceResolver
@@ -166,7 +164,7 @@ export interface EnvBuildConfigOptions {
 export interface EnvDeclarations {
   /** Values that replace identifiers at build time. */
   define?: Record<string, EnvBuildConfigValue>
-  /** Public Env, resolved at build time and readable in browser code. Each declaration uses `mode: "build"`. */
+  /** Public Env, resolved at build time and readable in browser code. */
   public?: Record<string, EnvVariableDeclaration>
   /** Server Env, resolved at runtime and readable only in server code. */
   server?: EnvRuntimeConfigOptions
