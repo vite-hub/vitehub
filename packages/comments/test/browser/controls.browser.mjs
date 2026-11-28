@@ -116,6 +116,7 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     const toast = page.locator("vitehub-comments .toast")
     await toast.waitFor({ timeout: 5000 })
     assert.equal((await toast.textContent()).trim(), "Comments hidden. Press Shift+C to show them.")
+    await eye.evaluate(button => Promise.all(button.getAnimations().map(animation => animation.finished)))
     const fill = await eye.evaluate(button => getComputedStyle(button).backgroundColor)
     assert.ok(luminance(fill) > 200, `the hidden eye is filled: ${fill}`)
     await shot("pill-hidden")
@@ -199,12 +200,14 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     assert.ok(luminance((await layout()).color) < 100)
   })
 
-  await t.test("the bottom-docked panel and the replacement composer are clickable at 320px", async () => {
+  await t.test("the bottom-docked panel is clickable at 320px, and the island opens the composer once the sheet is minimized", async () => {
     await page.setViewportSize({ width: 320, height: 720 })
     await panel.getByRole("radio", { name: /Open/ }).click({ trial: true, timeout: 5000 })
     await panel.getByRole("radio", { name: /Resolved/ }).click({ trial: true, timeout: 5000 })
     await panel.getByRole("button", { name: /Copy prompt|Copied/ }).click({ trial: true, timeout: 5000 })
     await panel.getByRole("link", { name: "Open in T3 Code" }).click({ trial: true, timeout: 5000 })
+    // At phone width the panel is a full-screen sheet over the island, so the person minimizes it first.
+    await windowHost.getByRole("button", { name: "Minimize window" }).click({ timeout: 5000 })
     await page.locator("vitehub-comments [data-slot='comment-page-island-trigger']").click({ timeout: 5000 })
     await page.locator("vitehub-comments textarea[aria-label='Comment']").click({ timeout: 5000 })
     assert.equal(await windowHost.isHidden(), true)
