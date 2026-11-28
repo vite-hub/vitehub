@@ -140,16 +140,112 @@ function parseCell(value: unknown): ConsoleDatabaseCell | undefined {
   };
 }
 
+/** The sizes of the schema diagram, in px. A card is a 40px header and one 28px row per column, inside a 1px border. */
+export const consoleSchemaLayout = { cardWidth: 280, columnStep: 320, gap: 24, header: 41, origin: 32, row: 28 } as const;
+
+/** The height of a table card in the schema diagram. */
+export function consoleSchemaTableHeight(table: Pick<ConsoleDatabaseTable, "columns">): number {
+  return consoleSchemaLayout.header + 1 + table.columns.length * consoleSchemaLayout.row;
+}
+
 function positionTables(
   tables: Array<Omit<ConsoleDatabaseTable, "position">>,
 ): ConsoleDatabaseTable[] {
-  const columnHeights = [32, 32, 32];
+  const { columnStep, gap, origin } = consoleSchemaLayout;
+  const columnHeights: number[] = [origin, origin, origin];
   return tables.map((table) => {
     const column = columnHeights.indexOf(Math.min(...columnHeights));
     // SAFETY: columnHeights always contains three entries and indexOf finds one of those entries.
-    const position = { x: 32 + column * 320, y: columnHeights[column]! };
-    columnHeights[column] = position.y + 58 + table.columns.length * 25;
+    const position = { x: origin + column * columnStep, y: columnHeights[column]! };
+    columnHeights[column] = position.y + consoleSchemaTableHeight(table) + gap;
     return { ...table, position };
+  });
+}
+
+/** One relationship line of the schema diagram: an SVG path from the foreign key to the column it references. */
+export interface ConsoleSchemaLine {
+  d: string;
+  from: { table: string; x: number; y: number };
+  id: string;
+  to: { table: string };
+}
+
+function roundedPath(points: ReadonlyArray<readonly [number, number]>, radius = 6): string {
+  const [first, ...rest] = points;
+  if (!first) return "";
+  let d = `M ${first[0]} ${first[1]}`;
+  rest.forEach((point, index) => {
+    const previous = points[index]!;
+    const next = rest[index + 1];
+    if (!next) {
+      d += ` L ${point[0]} ${point[1]}`;
+      return;
+    }
+    const inLength = Math.hypot(point[0] - previous[0], point[1] - previous[1]);
+    const outLength = Math.hypot(next[0] - point[0], next[1] - point[1]);
+    const r = Math.min(radius, inLength / 2, outLength / 2);
+    if (!r) {
+      d += ` L ${point[0]} ${point[1]}`;
+      return;
+    }
+    const before = [point[0] - ((point[0] - previous[0]) / inLength) * r, point[1] - ((point[1] - previous[1]) / inLength) * r];
+    const after = [point[0] + ((next[0] - point[0]) / outLength) * r, point[1] + ((next[1] - point[1]) / outLength) * r];
+    d += ` L ${before[0]} ${before[1]} Q ${point[0]} ${point[1]} ${after[0]} ${after[1]}`;
+  });
+  return d;
+}
+
+/**
+ * Routes each relationship with right angles through the gaps between cards, so no line crosses a card. Tables in
+ * neighbor columns meet in the gap between them, tables in one column meet in the gap on their left, and tables two
+ * columns apart go over the cards. Lines that share a gap get their own lane.
+ */
+export function consoleSchemaLines(
+  tables: readonly ConsoleDatabaseTable[],
+  relationships: readonly ConsoleDatabaseRelationship[],
+): ConsoleSchemaLine[] {
+  const { cardWidth, columnStep, header, origin, row } = consoleSchemaLayout;
+  const lanes = new Map<string, number>();
+  const lane = (key: string) => {
+    const index = lanes.get(key) ?? 0;
+    lanes.set(key, index + 1);
+    return index;
+  };
+  const gapX = (gap: number) => origin + gap * columnStep - (gap ? columnStep - cardWidth : origin) + 8 + Math.min(lane(`gap-${gap}`), 4) * 6;
+  return relationships.flatMap((relationship) => {
+    const from = tables.find((table) => table.name === relationship.from.table);
+    const to = tables.find((table) => table.name === relationship.to.table);
+    const fromRow = from?.columns.findIndex((column) => column.name === relationship.from.column) ?? -1;
+    const toRow = to?.columns.findIndex((column) => column.name === relationship.to.column) ?? -1;
+    if (!from || !to || fromRow < 0 || toRow < 0) return [];
+    const fromColumn = Math.round((from.position.x - origin) / columnStep);
+    const toColumn = Math.round((to.position.x - origin) / columnStep);
+    const fromY = from.position.y + header + fromRow * row + row / 2;
+    const toY = to.position.y + header + toRow * row + row / 2;
+    let points: Array<readonly [number, number]>;
+    if (fromColumn === toColumn) {
+      const x = gapX(fromColumn);
+      points = [[from.position.x, fromY], [x, fromY], [x, toY], [to.position.x, toY]];
+    } else {
+      const right = fromColumn < toColumn;
+      const startX = right ? from.position.x + cardWidth : from.position.x;
+      const endX = right ? to.position.x : to.position.x + cardWidth;
+      const nearFrom = gapX(right ? fromColumn + 1 : fromColumn);
+      if (Math.abs(fromColumn - toColumn) === 1) {
+        points = [[startX, fromY], [nearFrom, fromY], [nearFrom, toY], [endX, toY]];
+      } else {
+        const nearTo = gapX(right ? toColumn : toColumn + 1);
+        const top = Math.max(4, origin / 2 - lane("top") * 6);
+        points = [[startX, fromY], [nearFrom, fromY], [nearFrom, top], [nearTo, top], [nearTo, toY], [endX, toY]];
+      }
+    }
+    const [startX, startY] = points[0]!;
+    return [{
+      d: roundedPath(points),
+      from: { table: from.name, x: startX, y: startY },
+      id: `${relationship.from.table}.${relationship.from.column}-${relationship.to.table}.${relationship.to.column}`,
+      to: { table: to.name },
+    }];
   });
 }
 

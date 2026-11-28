@@ -1,28 +1,21 @@
 <script setup lang="ts">
 import type { TableColumn, TableRow } from "@nuxt/ui";
 import { CopyButton } from "@vite-hub/ui";
-import { computed, h, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useEventListener, useResizeObserver } from "@vueuse/core";
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
-import type { ConsoleDatabaseCell, ConsoleDatabaseRelationship, ConsoleDatabaseTable } from "./console-database-model";
+import type { ConsoleDatabaseCell } from "./console-database-model";
 import { ConsoleRequestError, requestConsole } from "../client/request";
 import { queryChoice, queryInteger, queryText, useConsoleQuery } from "../client/route-query";
 import { resolveConsoleRouteName } from "../console-route";
 import { rememberConsoleSection } from "../sections";
-import { consoleDatabaseNumericColumns, consoleDatabaseRequestQuery, consoleDatabaseRowFields, parseConsoleDatabase } from "./console-database-model";
+import { consoleDatabaseNumericColumns, consoleDatabaseRequestQuery, consoleDatabaseRowFields, consoleSchemaLayout, consoleSchemaLines, consoleSchemaTableHeight, parseConsoleDatabase } from "./console-database-model";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
-
-interface SchemaLine {
-  id: string;
-  x1: number;
-  x2: number;
-  y1: number;
-  y2: number;
-}
 
 const props = defineProps<{
   agentsBase: string;
@@ -76,17 +69,35 @@ const selectedTable = computed(
 const numericColumns = computed(() => consoleDatabaseNumericColumns(database.value?.rows ?? []));
 // SQL NULL renders as a dimmed italic marker, so it does not look like the text "NULL".
 const columns = computed<TableColumn<Record<string, string | null>>[]>(() =>
-  (selectedTable.value?.columns ?? []).map((column) => ({
+  (selectedTable.value?.columns ?? []).map((column, index) => ({
     accessorKey: column.key,
     header: column.name,
     ...(numericColumns.value.has(column.key) ? { meta: { class: { td: "text-right tabular-nums", th: "text-right" } } } : {}),
-    cell: ({ getValue }) => {
+    cell: ({ getValue, row }) => {
       const value = getValue<string | null>();
-      // Cells cut long values at 18rem. The title shows the whole value on hover.
-      return value === null ? h("span", { class: "italic text-dimmed" }, "NULL") : h("span", { title: value }, value);
+      const text = value === null ? h("span", { class: "italic text-dimmed" }, "NULL") : h("span", { title: value }, value);
+      if (index > 0) return text;
+      return h("button", {
+        type: "button",
+        class: "max-w-full truncate rounded-sm text-start",
+        "aria-label": value === null ? "View row" : `View row ${value}`,
+        "data-focus-inset": "",
+        onClick: (event: Event) => {
+          event.stopPropagation();
+          openRow.value = database.value?.rows[row.index];
+        },
+      }, [text]);
     },
   })),
 );
+const table = useTemplateRef<{ $el?: HTMLElement }>("table");
+const moreColumns = ref(false);
+function measureColumns(): void {
+  const element = table.value?.$el;
+  moreColumns.value = Boolean(element && element.scrollLeft + element.clientWidth < element.scrollWidth - 1);
+}
+useEventListener(() => table.value?.$el, "scroll", measureColumns, { passive: true });
+useResizeObserver(() => table.value?.$el, measureColumns);
 const tableRows = computed(() =>
   (database.value?.rows ?? []).map((row) =>
     Object.fromEntries(
@@ -127,6 +138,7 @@ const pageEnd = computed(() =>
     ? Math.min(database.value.offset + database.value.rows.length, database.value.total)
     : 0,
 );
+const paged = computed(() => Boolean(database.value && database.value.total > database.value.limit));
 const canGoBack = computed(() => (database.value?.offset ?? 0) > 0);
 const canGoForward = computed(() =>
   database.value
@@ -136,49 +148,19 @@ const canGoForward = computed(() =>
 const schemaSize = computed(() => {
   const tables = database.value?.tables ?? [];
   return {
-    height: Math.max(640, ...tables.map((table) => table.position.y + tableHeight(table) + 32)),
-    width: Math.max(1000, ...tables.map((table) => table.position.x + 312)),
+    height: Math.max(640, ...tables.map((table) => table.position.y + consoleSchemaTableHeight(table) + consoleSchemaLayout.origin)),
+    width: Math.max(1000, ...tables.map((table) => table.position.x + consoleSchemaLayout.cardWidth + consoleSchemaLayout.origin)),
   };
 });
-const schemaLines = computed<SchemaLine[]>(() =>
-  (database.value?.relationships ?? []).flatMap((relationship) => {
-    const from = endpointPosition(relationship, "from");
-    const to = endpointPosition(relationship, "to");
-    return from && to
-      ? [
-          {
-            id: `${relationship.from.table}.${relationship.from.column}-${relationship.to.table}.${relationship.to.column}`,
-            x1: from.x,
-            x2: to.x,
-            y1: from.y,
-            y2: to.y,
-          },
-        ]
-      : [];
-  }),
-);
-
-function tableHeight(table: ConsoleDatabaseTable): number {
-  return 42 + table.columns.length * 25;
+const schemaLines = computed(() => consoleSchemaLines(database.value?.tables ?? [], database.value?.relationships ?? []));
+const activeTable = ref<string>();
+function lineState(line: (typeof schemaLines.value)[number]): "active" | "faded" | undefined {
+  if (!activeTable.value) return undefined;
+  return line.from.table === activeTable.value || line.to.table === activeTable.value ? "active" : "faded";
 }
-
-function endpointPosition(
-  relationship: ConsoleDatabaseRelationship,
-  side: "from" | "to",
-): { x: number; y: number } | undefined {
-  const endpoint = relationship[side];
-  const table = database.value?.tables.find((entry) => entry.name === endpoint.table);
-  if (!table) return;
-  const column = table.columns.findIndex((entry) => entry.name === endpoint.column);
-  if (column < 0) return;
-  const otherTable = database.value?.tables.find(
-    (entry) => entry.name === relationship[side === "from" ? "to" : "from"].table,
-  );
-  const pointsRight = table.position.x < (otherTable?.position.x ?? table.position.x);
-  return {
-    x: table.position.x + (pointsRight ? 280 : 0),
-    y: table.position.y + 54 + column * 25,
-  };
+function leaveTable(event: FocusEvent | PointerEvent, name: string): void {
+  if (event instanceof FocusEvent && event.relatedTarget instanceof Node && (event.currentTarget as HTMLElement).contains(event.relatedTarget)) return;
+  if (activeTable.value === name) activeTable.value = undefined;
 }
 
 function routeParams(databaseName: string, table?: string): Record<string, string | undefined> {
@@ -343,6 +325,7 @@ onMounted(() => {
   void loadDatabase();
 });
 watch(filter, applyFilter);
+watch([tableRows, columns], () => void nextTick(measureColumns));
 watch([routeDatabase, routeTable, () => props.view], resetTableState);
 // Back and Forward change the URL state without the controls, so the rows load again for any change.
 watch([routeDatabase, routeTable, () => props.view, appliedSearch, sort, direction, offset], () => void loadDatabase());
@@ -361,7 +344,7 @@ onBeforeUnmount(() => {
       :collapsed-size="4"
       :min-size="13"
       :max-size="26"
-      :menu="{ title: 'Database', description: 'Inspect tables and relationships.' }"
+      :menu="{ title: 'Database' }"
       :ui="{ body: 'gap-0 overflow-hidden p-0' }"
       resizable
     >
@@ -456,9 +439,10 @@ onBeforeUnmount(() => {
               aria-label="Sort column"
               @update:model-value="setSort"
             />
-            <UTooltip :text="direction === 'asc' ? 'Ascending' : 'Descending'">
+            <UTooltip :text="direction === 'asc' ? 'Sort descending' : 'Sort ascending'">
               <UButton
-                :aria-label="direction === 'asc' ? 'Sort ascending' : 'Sort descending'"
+                :aria-label="direction === 'asc' ? 'Sort descending' : 'Sort ascending'"
+                :aria-description="direction === 'asc' ? 'Now ascending' : 'Now descending'"
                 :icon="direction === 'asc' ? 'i-lucide-arrow-up-narrow-wide' : 'i-lucide-arrow-down-wide-narrow'"
                 variant="ghost"
                 @click="toggleDirection"
@@ -470,6 +454,8 @@ onBeforeUnmount(() => {
         <!-- UTable's root scrolls, so its sticky header stays in view. A scrolling wrapper would scroll the header away. -->
         <div class="flex min-h-0 flex-1 flex-col">
           <UTable
+            ref="table"
+            :class="{ 'mask-r-from-[calc(100%-2rem)]': moreColumns }"
             :columns="columns"
             :data="tableRows"
             :loading="loading"
@@ -493,8 +479,7 @@ onBeforeUnmount(() => {
         <footer class="flex h-10 shrink-0 items-center gap-3 border-t border-default px-4 text-xs text-muted tabular-nums">
           <span v-if="database.total">{{ pageStart }}–{{ pageEnd }} of {{ database.total }} {{ database.total === 1 ? "row" : "rows" }}</span>
           <span v-else>0 rows</span>
-          <span class="hidden text-dimmed sm:inline">{{ selectedTable.columns.length }} {{ selectedTable.columns.length === 1 ? "column" : "columns" }}</span>
-          <div class="ml-auto flex items-center gap-0.5">
+          <div v-if="paged" class="ml-auto flex items-center gap-0.5">
             <UTooltip text="Previous page">
               <UButton aria-label="Previous page" icon="i-lucide-chevron-left" size="xs" variant="ghost" :disabled="!canGoBack || loading" @click="movePage(-1)" />
             </UTooltip>
@@ -514,46 +499,60 @@ onBeforeUnmount(() => {
             class="schema-canvas relative"
             :style="{ height: `${schemaSize.height}px`, width: `${schemaSize.width}px` }"
           >
-            <svg class="pointer-events-none absolute inset-0 size-full" aria-hidden="true">
-              <line
+            <svg class="schema-lines pointer-events-none absolute inset-0 size-full" aria-hidden="true">
+              <g
                 v-for="line in schemaLines"
                 :key="line.id"
-                :x1="line.x1"
-                :x2="line.x2"
-                :y1="line.y1"
-                :y2="line.y2"
-                style="stroke: var(--ui-border-accented); opacity: 0.7"
-                stroke-linecap="round"
-                stroke-width="1.25"
-              />
+                class="schema-line"
+                :data-state="lineState(line)"
+              >
+                <path :d="line.d" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.25" />
+                <circle :cx="line.from.x" :cy="line.from.y" r="2" />
+              </g>
             </svg>
             <section
               v-for="table in database.tables"
               :key="table.name"
-              class="schema-table absolute w-[280px] rounded-lg border border-default bg-default"
+              class="schema-table absolute w-[280px] rounded-lg border bg-default"
+              :class="activeTable === table.name ? 'border-accented' : 'border-default'"
               :style="{ left: `${table.position.x}px`, top: `${table.position.y}px` }"
+              @pointerenter="activeTable = table.name"
+              @pointerleave="leaveTable($event, table.name)"
+              @focusin="activeTable = table.name"
+              @focusout="leaveTable($event, table.name)"
             >
-              <!-- The full-width header row of a diagram card, not a standalone action, so it stays a plain button. -->
               <button
                 class="flex h-10 w-full items-center gap-2 rounded-t-md border-b border-default px-3 text-left hover:bg-elevated"
                 type="button"
+                :aria-label="`Open ${table.name} rows`"
+                data-focus-inset
                 @click="openTable(table.name)"
               >
-                <Icon name="i-lucide-table" class="size-3.5 text-dimmed" />
+                <Icon name="i-lucide-table" class="size-3.5 shrink-0 text-dimmed" />
                 <span class="min-w-0 flex-1 truncate font-mono text-xs font-medium text-highlighted">{{ table.name }}</span>
-                <span class="text-xs tabular-nums text-dimmed">{{ table.columns.length }}</span>
+                <Icon name="i-lucide-arrow-right" class="size-3.5 shrink-0 text-dimmed" />
               </button>
               <ul>
                 <li
                   v-for="column in table.columns"
                   :key="column.key"
-                  class="flex h-[25px] items-center gap-1.5 border-b border-muted px-2.5 last:border-b-0"
+                  class="flex h-7 items-center gap-1.5 border-b border-muted px-2.5 last:border-b-0"
                 >
                   <Icon
-                    :name="column.primary ? 'i-lucide-key-round' : column.foreignKey ? 'i-lucide-link' : 'i-lucide-dot'"
+                    v-if="column.primary"
+                    name="i-lucide-key-round"
                     class="size-3 shrink-0 text-dimmed"
+                    aria-label="Primary key"
                   />
+                  <Icon
+                    v-else-if="column.foreignKey"
+                    name="i-lucide-link"
+                    class="size-3 shrink-0 text-dimmed"
+                    :aria-label="`References ${column.foreignKey.table}.${column.foreignKey.column}`"
+                  />
+                  <span v-else class="size-3 shrink-0" />
                   <span class="min-w-0 flex-1 truncate font-mono text-xs text-toned">{{ column.name }}</span>
+                  <span v-if="column.foreignKey" class="min-w-0 truncate font-mono text-xs text-dimmed sm:hidden">→ {{ column.foreignKey.table }}.{{ column.foreignKey.column }}</span>
                   <span class="font-mono text-xs text-dimmed">{{ column.type }}</span>
                 </li>
               </ul>
@@ -609,9 +608,31 @@ onBeforeUnmount(() => {
   background-size: 16px 16px;
 }
 
+.schema-line {
+  stroke: var(--ui-text-dimmed);
+  fill: var(--ui-text-dimmed);
+  transition: opacity 150ms ease-out, stroke 150ms ease-out, fill 150ms ease-out;
+}
+
+.schema-line[data-state="active"] {
+  stroke: var(--ui-text-highlighted);
+  fill: var(--ui-text-highlighted);
+}
+
+.schema-line[data-state="faded"] {
+  opacity: 0.25;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .schema-line {
+    transition: none;
+  }
+}
+
 @media (max-width: 639px) {
   .schema-canvas {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     height: auto !important;
     min-width: 100%;
     gap: 0.75rem;
@@ -619,7 +640,7 @@ onBeforeUnmount(() => {
     width: 100% !important;
   }
 
-  .schema-canvas svg {
+  .schema-lines {
     display: none;
   }
 
