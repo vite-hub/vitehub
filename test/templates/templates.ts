@@ -1,8 +1,11 @@
 import { spawn } from "node:child_process"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { createServer as createHttpServer } from "node:http"
+import type { IncomingMessage, ServerResponse } from "node:http"
 import { createServer } from "node:net"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 
 import { array, object, parse, picklist, string } from "valibot"
 
@@ -122,6 +125,44 @@ async function waitForOrigin(origin: string, server: { exited: () => boolean, lo
   throw new Error(`${origin} did not answer in 5 minutes.\n${server.logs()}`)
 }
 
+interface BlobEmulator { close: () => Promise<void>, url: string }
+
+async function startVercelBlobEmulator(): Promise<BlobEmulator> {
+  const dir = join(repoRoot, "packages/gateways/node_modules/emulate")
+  const { main } = parse(object({ main: string() }), JSON.parse(readFileSync(join(dir, "package.json"), "utf8")))
+  const { createEmulator } = await import(pathToFileURL(join(dir, main)).href) as { createEmulator: (options: { port: number, service: string }) => Promise<BlobEmulator> }
+  const emulator = await createEmulator({ port: 0, service: "vercel" })
+  let proxyUrl = ""
+  const forward = async (req: IncomingMessage, res: ServerResponse) => {
+    const headers = new Headers()
+    for (const [key, value] of Object.entries(req.headers)) if (typeof value === "string" && key !== "host") headers.set(key, key === "x-vercel-blob-access" ? "public" : value)
+    const body = req.method === "GET" || req.method === "HEAD" ? undefined : Buffer.concat(await Array.fromAsync(req))
+    const response = await fetch(new URL(req.url ?? "/", emulator.url), { body, headers, method: req.method })
+    const responseHeaders = Object.fromEntries([...response.headers].filter(([key]) => key !== "content-encoding" && key !== "content-length"))
+    res.writeHead(response.status, responseHeaders)
+    const payload = Buffer.from(await response.arrayBuffer())
+    res.end(response.headers.get("content-type")?.includes("json") ? payload.toString("utf8").replaceAll(emulator.url.replace(/\/$/, ""), proxyUrl) : payload)
+  }
+  const proxy = createHttpServer((req, res) => {
+    forward(req, res).catch((error: unknown) => {
+      if (!res.headersSent) res.writeHead(502)
+      res.end(String(error))
+    })
+  })
+  await new Promise<void>(resolve => proxy.listen(0, "127.0.0.1", resolve))
+  const address = proxy.address()
+  if (!address || typeof address === "string") throw new Error("The Vercel Blob proxy has no port.")
+  proxyUrl = `http://127.0.0.1:${address.port}`
+  return {
+    close: async () => {
+      proxy.closeAllConnections()
+      await new Promise(resolve => proxy.close(resolve))
+      await emulator.close()
+    },
+    url: proxyUrl,
+  }
+}
+
 export interface TemplateServer {
   logs: () => string
   origin: string
@@ -141,8 +182,17 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
 
   if (mode === "vercel") {
     await nuxt(template, ["build"], "vercel")
-    const bridge = await createVercelBridge({ env: { VITEHUB_SECRET: productionSecret }, outputDir: join(template.dir, ".vercel/output"), port })
-    return { logs: () => "", origin, stop: () => bridge.close() }
+    if (hasDatabase(template)) await vitehub(template, ["database", "migrate"])
+    const blob = await startVercelBlobEmulator()
+    const bridge = await createVercelBridge({
+      env: { BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_templates_local", VERCEL_BLOB_API_URL: `${blob.url}/api/blob`, VITEHUB_SECRET: productionSecret },
+      outputDir: join(template.dir, ".vercel/output"),
+      port,
+    })
+    return { logs: () => "", origin, stop: async () => {
+      await bridge.close()
+      await blob.close()
+    } }
   }
 
   let server: ReturnType<typeof spawnServer>

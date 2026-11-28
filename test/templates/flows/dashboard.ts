@@ -91,7 +91,7 @@ async function setup(app: TemplateApp) {
   return json<{
     keys: { name: string, secret: boolean, status: string }[]
     observability: { configured: boolean, accepted: number, failed: number }
-    deliveries: { id: string, event: string, state: string }[]
+    deliveries: { id: string, event: string, state: string, createdAt: number }[]
   }>(await member(app, "/api/dashboard/setup"))
 }
 
@@ -231,11 +231,12 @@ export const dashboard: Record<string, Flow> = {
   },
 
   async webhooks(app) {
+    const startedAt = Date.now()
     const { id } = await feedback(app)
     if (!dev) {
-      const { keys } = await setup(app)
+      const { deliveries, keys } = await setup(app)
       expect(keys.find(key => key.name === "FEEDBACK_WEBHOOK_URL")).toMatchObject({ status: "missing" })
-      expect((await setup(app)).deliveries).toEqual([])
+      expect(deliveries.filter(delivery => delivery.createdAt >= startedAt)).toEqual([])
       return
     }
     const delivery = await until(async () => received.find(item => item.body.includes(id)), "The feedback webhook delivery")

@@ -5,7 +5,7 @@ import { mcpOAuth } from "vite-hub/auth/mcp"
 export default defineAuth(({ requestOrigin }) => ({
   appName: "Dashboard",
   baseURL: requestOrigin,
-  database: authDatabase("auth"),
+  database: authDatabase(),
   emailAndPassword: { enabled: true },
   plugins: [...mcpOAuth({ resource: `${requestOrigin}/mcp`, loginPage: "/login" })],
   access: {

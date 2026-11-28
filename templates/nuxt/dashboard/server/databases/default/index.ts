@@ -1,5 +1,6 @@
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { defineDatabase } from "vite-hub/database"
+import { env } from "vite-hub/env"
 
 export const customers = sqliteTable("customers", {
   id: text("id").primaryKey(),
@@ -21,4 +22,11 @@ export const feedback = sqliteTable("feedback", {
   createdAt: integer("created_at").notNull(),
 }, table => [index("feedback_customer_idx").on(table.customerId), index("feedback_created_idx").on(table.createdAt)])
 
-export default defineDatabase({ cloudflare: { databaseName: "dashboard" }, schema: { customers, feedback } })
+export default defineDatabase({
+  cloudflare: { databaseName: "dashboard" },
+  connection: {
+    url: env({ default: "file:.vitehub/data/database/sqlite.db", source: env.source("TURSO_DATABASE_URL") }),
+    authToken: env({ optional: true, secret: true, source: env.source("TURSO_AUTH_TOKEN") }),
+  },
+  schema: { customers, feedback },
+})
