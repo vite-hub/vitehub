@@ -103,7 +103,7 @@ function added(value: string | undefined): string {
 
 <template>
   <ConsoleSettings label="Account settings">
-    <ConsoleSettingsCard title="Name" description="People in your teams see this name.">
+    <ConsoleSettingsCard title="Name">
       <form id="vitehub-settings-name" @submit.prevent="save">
         <UInput v-model="name" autocomplete="name" aria-label="Name" required size="md" class="w-full max-w-105" />
       </form>

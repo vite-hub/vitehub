@@ -85,7 +85,7 @@ function closeLeave(): void {
       </ConsoleSettingsCard>
 
       <ConsoleSettingsCard title="Team ID">
-        <ConsoleSettingsValue label="Team ID" :value="team?.id" mono copy />
+        <ConsoleSettingsValue label="Team ID" :value="team?.id" mono copy wrap />
       </ConsoleSettingsCard>
     </template>
 
