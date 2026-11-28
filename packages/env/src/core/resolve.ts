@@ -48,10 +48,6 @@ export function validateEnvConfigShape(config: EnvOptions | undefined, _target: 
 
   for (const [key, declaration] of Object.entries(viteConfig.public || {})) {
     assertEnvVariableDeclaration(`env.public.${key}`, declaration)
-    if (declaration.mode !== "build") {
-      const path = `env.public.${key}`
-      throw invalidEnvDeclaration(path, `${path} must use mode: "build" in Vite config.`)
-    }
     if (declaration.secret) {
       const path = `env.public.${key}`
       throw invalidEnvDeclaration(path, `${path} cannot be marked secret.`)
@@ -158,7 +154,7 @@ export async function resolveEnvEntries(
       exposed: declaration.secret ? `${input.exposure}, masked` : input.exposure,
       key: `${input.section}.${key}`,
       masked: declaration.secret,
-      mode: declaration.mode,
+      mode: input.section === "env.server" ? "runtime" : "build",
       source: result.status === "defaulted" ? "default" : result.source,
       status: result.status,
       timing: input.timing,
@@ -269,7 +265,7 @@ async function resolveBuildConfigValue(
         exposed: input.exposure,
         key: path,
         masked: false,
-        mode: declaration.mode,
+        mode: "build",
         source: result.status === "defaulted" ? "default" : result.source,
         status: result.status,
         timing: input.timing,
@@ -349,9 +345,6 @@ function buildRegistry(declarations: EnvRuntimeConfigOptions | undefined, path: 
         throw invalidEnvDeclaration(valuePath, `Invalid runtime declaration at ${valuePath}. Use env(), a serializable static value, or a nested object.`)
       }
       return [key, buildRegistry(value as EnvRuntimeConfigOptions, valuePath, canonicalKey.test(key) ? prefix : false, schemaModules)]
-    }
-    if (value.mode !== "runtime") {
-      throw invalidEnvDeclaration(valuePath, `Runtime declaration ${valuePath} must use mode: "runtime".`)
     }
     const source = resolveEnvSource(value, valuePath, canonicalKey.test(key) ? prefix : false)
     if (source.kind !== "env" && source.kind !== "provider") {
@@ -515,9 +508,6 @@ function validateBuildDeclarations(
     for (const [key, declaration] of Object.entries(declarations)) {
       const valuePath = `${path}.${key}`
       if (isEnvVariableDeclaration(declaration)) {
-        if (declaration.mode !== "build") {
-          throw invalidEnvDeclaration(valuePath, `${valuePath} must use mode: "build".`)
-        }
         if (declaration.secret) {
           throw invalidEnvDeclaration(valuePath, `${valuePath} cannot be marked secret because Vite define values are bundled.`)
         }
