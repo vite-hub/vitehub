@@ -1652,9 +1652,7 @@ function generatedHostedWorkspaceRuntimeSetup(
   definitions: DiscoveredAgentDefinition[],
   typescript = false,
 ): { imports: string[], setup: string[] } {
-  const modules = definitions
-    .map((definition, index) => definition.workspace ? `agent${index}` : undefined)
-    .filter((module): module is string => Boolean(module))
+  const modules = definitions.map((_, index) => `agent${index}`)
   if (!modules.length) return { imports: [], setup: [] }
   return {
     imports: [

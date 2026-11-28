@@ -2391,6 +2391,39 @@ describe("agent Vite plugin", () => {
     }
   })
 
+  it("installs hosted workspace runtime for a flat Agent file with an inline Workspace", async () => {
+    const { hubAgent } = await import("../src/vite.ts")
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-flat-inline-workspace-route-"))
+    try {
+      await mkdir(join(root, "server", "agents"), { recursive: true })
+      await writeFile(
+        join(root, "server", "agents", "support.ts"),
+        [
+          "import { defineAgent } from '@vite-hub/agent'",
+          "export default defineAgent({",
+          "  driver: { async run() { return 'ok' } },",
+          "  workspace: { mode: 'write' },",
+          "})",
+          "",
+        ].join("\n"),
+        "utf8",
+      )
+
+      const plugin = hubAgent()
+      if (typeof plugin.configResolved === "function") {
+        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
+        await plugin.configResolved.call({} as never, { root } as never)
+      }
+
+      const webhookRoute = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
+
+      expect(webhookRoute).toContain("if ([agent0].some(hasHostedWorkspaceStore)) installHostedWorkspaceRuntime()")
+      expect(webhookRoute).toContain("if ([agent0].some(hasHostedVercelBlobWorkspaceStore)) installHostedVercelBlobWorkspaceRuntime()")
+    } finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
   it.each(rolldownExternalCases)("installs automatic Cloudflare chat state with $name externals", async ({ external, expected }) => {
     const { hubAgent } = await import("../src/vite.ts")
     const plugin = hubAgent()
