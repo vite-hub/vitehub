@@ -3,7 +3,7 @@ description: "Fix AGENT_MODEL_GATEWAY_UNAUTHENTICATED in ViteHub. A model Driver
 seo.title: "AGENT_MODEL_GATEWAY_UNAUTHENTICATED: no AI Gateway key"
 ---
 
-`runAgent()` and `streamAgent()` return `AGENT_MODEL_GATEWAY_UNAUTHENTICATED` when a model Driver, such as `driver: { model: 'openai/gpt-5.1-mini' }`, calls the Vercel AI Gateway and the Gateway rejects the request. `error.cause` keeps the AI SDK `GatewayAuthenticationError`. A chat route answers with `PROVIDER_AUTHENTICATION_FAILED`.
+`runAgent()` and `streamAgent()` return `AGENT_MODEL_GATEWAY_UNAUTHENTICATED` when a model Driver, such as `driver: { model: 'openai/gpt-5.1-mini' }`, calls the Vercel AI Gateway and the Gateway rejects the request. `error.cause` keeps the AI SDK error. A chat route answers with `PROVIDER_AUTHENTICATION_FAILED`.
 
 ## Why it happens
 
