@@ -361,6 +361,26 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await page.locator("[data-slot=copy-button][data-copied]").first().waitFor();
         assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "pnpm add @vite-hub/ui");
 
+        // The small parts render, and their stylesheets loaded.
+        assert.equal(await page.locator("[data-slot=sync-status]").count(), 5);
+        assert.equal(await page.locator("[data-slot=connection-status]").count(), 3);
+        assert.equal(await page.locator("[data-slot=progress]").count(), 3);
+        assert.equal(await page.locator("[data-slot=hold-to-delete]").count(), 2);
+        assert.equal(await page.locator("[data-slot=drop-field]").count(), 1);
+        assert.equal(await page.locator("[data-slot=avatar-stack]").count(), 3);
+        assert.equal(await page.locator("[data-slot=marker]").count(), 4);
+        assert.equal(await page.locator("[data-slot=marker-separator]").count(), 1);
+        assert.equal(await page.locator("a[data-slot=marker]").count(), 1, "the render slot sets the element of a marker");
+        assert.equal(await page.locator("ul[data-slot=motion-list]").count(), 1, "the render slot sets the element of a motion list");
+        assert.equal(await page.locator("[data-slot=drop-field]").evaluate((element) => getComputedStyle(element).borderTopStyle), "solid");
+        assert.ok((await page.locator("[data-slot=sync-status-indicator]").first().boundingBox())?.width > 0, "the sync dot has a size");
+        assert.ok((await page.locator("[data-slot=avatar-stack-item]").first().boundingBox())?.width > 0, "the avatar has a size");
+        assert.notEqual(await page.locator("[data-slot=hold-to-delete]").first().evaluate((element) => getComputedStyle(element).paddingLeft), "0px");
+
+        // The motion parts run the engine from `@vite-hub/ui/motion`.
+        await page.locator("[data-slot=example-motion-toggle]").click();
+        await page.locator("[data-slot=motion-list] li", { hasText: "saved.md" }).waitFor();
+
         if (screenshots) {
           await mkdir(screenshots, { recursive: true });
           await page.mouse.move(0, 0);

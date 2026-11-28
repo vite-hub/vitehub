@@ -1,0 +1,47 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "marker",
+  "type": "registry:component",
+  "title": "Marker",
+  "description": "A short inline label with an icon, such as a branch or a step, and a separator.",
+  "registryDependencies": [
+    "@vitehub/core"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/marker/Marker.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./marker.css\";\nimport { Fragment, h, useSlots } from \"vue\";\nimport type { MarkerProps, MarkerSlots } from \"./types.ts\";\n\ndefineOptions({ inheritAttrs: false });\nconst { variant = \"ghost\" } = defineProps<MarkerProps>();\ndefineSlots<MarkerSlots>();\nconst slots = useSlots();\nconst children = () => h(Fragment, slots.default?.());\n</script>\n\n<template>\n  <slot name=\"render\" :props=\"{ ...$attrs, 'data-slot': 'marker', 'data-variant': variant }\" :children=\"children()\">\n    <div v-bind=\"$attrs\" data-slot=\"marker\" :data-variant=\"variant\">\n      <slot />\n    </div>\n  </slot>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/marker/MarkerContent.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport type { MarkerContentSlots } from \"./types.ts\";\n\ndefineSlots<MarkerContentSlots>();\n</script>\n\n<template>\n  <span data-slot=\"marker-content\"><slot /></span>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/marker/MarkerIcon.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport type { MarkerIconSlots } from \"./types.ts\";\n\ndefineSlots<MarkerIconSlots>();\n</script>\n\n<template>\n  <span data-slot=\"marker-icon\" aria-hidden=\"true\"><slot /></span>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/marker/MarkerSeparator.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./marker.css\";\nimport type { MarkerSeparatorSlots } from \"./types.ts\";\n\ndefineSlots<MarkerSeparatorSlots>();\n</script>\n\n<template>\n  <div data-slot=\"marker-separator\">\n    <slot />\n  </div>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/marker/index.ts",
+      "type": "registry:component",
+      "content": "export { default as Marker } from \"./Marker.vue\";\nexport { default as MarkerContent } from \"./MarkerContent.vue\";\nexport { default as MarkerIcon } from \"./MarkerIcon.vue\";\nexport { default as MarkerSeparator } from \"./MarkerSeparator.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/marker/marker.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  /* Marker: a quiet line in a conversation or a log, such as \"Explored 4 files\". MarkerSeparator puts it between two lines. */\n  :is([data-slot=\"marker\"], [data-slot=\"marker-separator\"]) {\n    align-items: center;\n    color: var(--vh-muted);\n    display: flex;\n    font-size: 0.875rem;\n    gap: 0.5rem;\n    line-height: 1.25rem;\n    min-height: 1rem;\n    position: relative;\n    text-align: left;\n    width: 100%;\n  }\n\n  :is([data-slot=\"marker\"], [data-slot=\"marker-separator\"]) :is(svg, .iconify):not([class*=\"size-\"]),\n  [data-slot=\"marker-icon\"] {\n    flex-shrink: 0;\n    height: 1rem;\n    width: 1rem;\n  }\n\n  :is(a[data-slot=\"marker\"], [data-slot=\"marker-content\"] > a) {\n    color: inherit;\n    text-decoration: underline;\n    text-underline-offset: 3px;\n  }\n\n  @media (hover: hover) {\n    :is(a[data-slot=\"marker\"], [data-slot=\"marker-content\"] > a):hover {\n      color: var(--vh-highlighted);\n    }\n  }\n\n  [data-slot=\"marker-separator\"]::before,\n  [data-slot=\"marker-separator\"]::after {\n    background: var(--vh-border);\n    content: \"\";\n    flex: 1;\n    height: 1px;\n    min-width: 0;\n  }\n\n  [data-slot=\"marker-separator\"]::before {\n    margin-right: 0.25rem;\n  }\n\n  [data-slot=\"marker-separator\"]::after {\n    margin-left: 0.25rem;\n  }\n\n  [data-slot=\"marker\"][data-variant=\"outline\"] {\n    border-bottom: 1px solid var(--vh-border);\n    padding-bottom: 0.5rem;\n  }\n\n  [data-slot=\"marker-content\"] {\n    min-width: 0;\n    overflow-wrap: break-word;\n  }\n\n  [data-slot=\"marker-separator\"] [data-slot=\"marker-content\"] {\n    flex: none;\n    text-align: center;\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/marker/types.ts",
+      "type": "registry:component",
+      "content": "import type { VNode } from \"vue\";\n\n/** `ghost` is a plain line of text. `outline` adds a border below, for a row boundary. */\nexport type MarkerVariant = \"ghost\" | \"outline\";\n\nexport interface MarkerProps {\n  variant?: MarkerVariant;\n}\n\nexport interface MarkerSlots {\n  /** The parts: `MarkerIcon` and `MarkerContent`. */\n  default?: () => unknown;\n  /**\n   * Renders your element, such as a link, in place of the `div`. Bind `props` to it and render `children` in it with\n   * `<component :is=\"children\" />`.\n   */\n  render?: (props: { props: Record<string, unknown>; children: VNode }) => unknown;\n}\n\nexport interface MarkerSeparatorSlots {\n  /** The parts between the two lines: `MarkerIcon` and `MarkerContent`. */\n  default?: () => unknown;\n}\n\nexport interface MarkerIconSlots {\n  /** The icon, such as a Lucide component. */\n  default?: () => unknown;\n}\n\nexport interface MarkerContentSlots {\n  /** The text. A link in it is underlined. */\n  default?: () => unknown;\n}\n"
+    }
+  ]
+}

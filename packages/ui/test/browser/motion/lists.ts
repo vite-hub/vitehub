@@ -8,10 +8,13 @@ import type { Component } from "vue";
 import { DropField } from "../../../src/components/drop-field.ts";
 import { HoldToDelete } from "../../../src/components/hold-to-delete.ts";
 import { MotionList } from "../../../src/components/motion-list.ts";
+import type { MotionRenderProps } from "../../../src/components/motion.ts";
 import { Progress } from "../../../src/components/progress.ts";
 import { createViteHubUI } from "../../../src/config.ts";
 import { forceReducedMotion, getMotionSlowFactor, prefersReducedMotion, setMotionSlowFactor } from "../../../src/motion.ts";
 import "./lists.css";
+
+const ul = ({ props, children }: MotionRenderProps) => h("ul", props, [children]);
 
 addCollection(lucide);
 
@@ -126,7 +129,7 @@ async function start(): Promise<void> {
             h(UButton, { "data-test": "add", variant: "outline", label: "Add", onClick: addRow }),
             h(UButton, { "data-test": "remove", variant: "outline", label: "Remove second", onClick: removeRow }),
             h(UButton, { "data-test": "shuffle", variant: "outline", label: "Shuffle", onClick: shuffleRows }),
-            h(MotionList, { tag: "ul", class: "files", "data-test": "list", origin: () => (duplicateOf === undefined ? undefined : rowElements.get(duplicateOf)) }, () => rows.value.map(item => h("li", {
+            h(MotionList, { class: "files", "data-test": "list", origin: () => (duplicateOf === undefined ? undefined : rowElements.get(duplicateOf)) }, { render: ul, default: () => rows.value.map(item => h("li", {
               key: item.id,
               class: "file",
               "data-id": item.id,
@@ -137,12 +140,12 @@ async function start(): Promise<void> {
             }, [
               h("span", item.name),
               h(UButton, { "data-test": `duplicate-${item.id}`, size: "xs", variant: "outline", icon: "i-lucide-copy", label: "Duplicate", onClick: () => duplicateRow(item.id) }),
-            ]))),
+            ])) }),
           ]),
           row("MotionList inside data-motion=none", "off-row", [
             h("div", { "data-motion": "none" }, [
               h(UButton, { "data-test": "off-add", variant: "outline", label: "Add", onClick: () => (offRows.value = [{ id: nextRow++, name: "New" }, ...offRows.value]) }),
-              h(MotionList, { tag: "ul", class: "files", "data-test": "off-list" }, () => offRows.value.map(item => h("li", { key: item.id, class: "file" }, item.name))),
+              h(MotionList, { class: "files", "data-test": "off-list" }, { render: ul, default: () => offRows.value.map(item => h("li", { key: item.id, class: "file" }, item.name)) }),
             ]),
           ]),
           row("Progress", "progress-row", [
@@ -153,7 +156,7 @@ async function start(): Promise<void> {
             h(UButton, { "data-test": "run", variant: "outline", label: "Upload", onClick: runUpload }),
           ]),
           row("DropField", "drop-row", [
-            h(DropField, { "data-test": "drop", class: "drop", multiple: true, description: "or click to browse, up to 10 MB", onFiles: (files: File[]) => (dropped.value = files.map(file => file.name)) }),
+            h(DropField, { "data-test": "drop", class: "drop", multiple: true, description: "or click to browse, up to 10 MB", onSelect: ({ files }: { files: File[] }) => (dropped.value = files.map(file => file.name)) }),
             h("p", { "data-test": "dropped" }, dropped.value.join(", ")),
           ]),
           row("HoldToDelete", "hold-row", [

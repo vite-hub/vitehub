@@ -1,5 +1,9 @@
 import { resolve } from "node:path"
 
+import vue from "@vitejs/plugin-vue"
+
+import { registrySourceStyles } from "../ui/registry/source-styles.ts"
+
 export { standaloneUI } from "../ui/src/standalone/vite.ts"
 export { standaloneStyles } from "../ui/src/standalone/stylesheet.ts"
 
@@ -11,6 +15,14 @@ export const motionCore = resolve(ui, "src/motion-core.ts")
  * The overlay builds the comment parts from the `@vite-hub/ui` sources. `@vite-hub/ui` depends on this package, so this
  * package cannot depend on it. The parts read the client of this build, so threads and anchors are one module.
  */
+/**
+ * The parts of `@vite-hub/ui` that are registry items are Vue single-file components. The overlay loads their styles
+ * from `styles.css`, so their own CSS imports are empty, as in the package build.
+ */
+export function registryParts() {
+  return [registrySourceStyles(), vue({ isProduction: true })]
+}
+
 export const overlayAliases = [
   { find: /^@vite-hub\/ui\/styles\.css\?inline$/, replacement: `${resolve(ui, "styles.css")}?inline` },
   { find: /^@vite-hub\/ui\/comment-marks\.css\?inline$/, replacement: `${resolve(ui, "comment-marks.css")}?inline` },

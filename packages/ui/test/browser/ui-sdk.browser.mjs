@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url"
 import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
+import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const root = fileURLToPath(new URL("./ui-sdk/", import.meta.url))
 const fakeWebContainer = join(root, "fake-web-container.ts")
@@ -22,7 +23,7 @@ const server = await createServer({
   configFile: false,
   logLevel: "warn",
   plugins: [
-    vue(),
+    registrySourceStyles(), vue(),
     {
       // The page runs without Nuxt UI. The parts import a Nuxt UI component only for a name that no component replaces,
       // so each of those imports becomes a component that fails the page when it renders.
