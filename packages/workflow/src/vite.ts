@@ -448,7 +448,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         const definitionFile = /\.(?:c|m)?[jt]s$/i.test(file) && /(?:\/workflows\/|\.workflow\.|\/agents\/|\.agent\.)/i.test(file)
         if (!definitionFile && !registryDependency) return
         const { changed } = await writeDevRegistry(rootDir, workflowConfig)
-        await writeWorkflowTypes(rootDir, discoverWorkflowDevDefinitions(rootDir, serverDirs), internalOptions.importBase)
+        await writeWorkflowTypes(rootDir, discoverWorkflowDevDefinitions(rootDir, serverDirs, registersAgentWorkflows(workflowConfig)), internalOptions.importBase)
         const filesToInvalidate = new Set([
           ...changed,
           resolve(rootDir, workflowDevGeneratedDir, "dev-registry.mjs"),
@@ -519,7 +519,8 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
           : devWorkflow ?? false, vercel)
       }
       const typesRoot = devRootDir ?? resolveViteHubProjectRoot(config.root)
-      await writeWorkflowTypes(typesRoot, workflow === false ? [] : discoverWorkflowDevDefinitions(typesRoot, buildServerDirs), internalOptions.importBase)
+      const typesWorkflow = devRootDir ? devWorkflow : resolveDevWorkflow()
+      await writeWorkflowTypes(typesRoot, workflow === false ? [] : discoverWorkflowDevDefinitions(typesRoot, buildServerDirs, registersAgentWorkflows(typesWorkflow)), internalOptions.importBase)
     },
     configEnvironment(name, config) {
       if (!isServerEnvironment(name, config)) {
@@ -572,8 +573,6 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
           if (outputs.vercel) return [{ description: "Generated Vercel Workflow function", owner: "workflow", path: resolve(createDefaultVercelOutputRoot(rootDir), "functions", "__server.func", "index.mjs") }]
           return []
           })(),
-          // The build binds each Workflow on Cloudflare. It makes the same output decision, and it scans the project root
-          // when Nitro writes the bindings or the Vite root when the standalone Cloudflare output does.
           resources: () => {
             const cloudflare = resolveOutputs(workflow).cloudflare
             if (!cloudflare) return []

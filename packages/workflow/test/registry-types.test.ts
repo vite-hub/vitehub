@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
 
+import { discoverWorkflowDevDefinitions } from "../src/internal/dev-registry.ts"
 import { createWorkflowTypes } from "../src/internal/registry-types.ts"
 
 describe("generated Workflow types", () => {
@@ -65,6 +66,8 @@ describe("generated Workflow types", () => {
     try {
       await mkdir(join(root, "node_modules/@vite-hub"), { recursive: true })
       await mkdir(join(root, "server/workflows/digest"), { recursive: true })
+      await mkdir(join(root, "server/agents/helpdesk"), { recursive: true })
+      await writeFile(join(root, "server/agents/helpdesk/agent.ts"), 'export default defineAgent({ runtime: agentWorkflow("support-agent") })\n')
       await symlink(resolve(import.meta.dirname, ".."), join(root, "node_modules/@vite-hub/workflow"), "dir")
       await writeFile(join(root, "package.json"), JSON.stringify({ type: "module" }))
       const onboard = join(root, "server/workflows/onboard-user/index.ts")
@@ -99,7 +102,7 @@ describe("generated Workflow types", () => {
       await writeFile(cleanup, `import { defineWorkflow } from "${importBase}"\nexport default defineWorkflow({ handler: async () => "done" })\n`)
       await writeFile(named, `import { createWorkflow } from "${importBase}"\nexport const workflow = createWorkflow("named", async () => "done")\n`)
       await writeFile(phone, `import { defineWorkflow } from "${importBase}"\nexport default defineWorkflow<{ phone: string }>({ handler: ({ payload }) => payload.phone })\n`)
-      await writeFile(stamped, `import { defineWorkflow } from "${importBase}"\nexport default defineWorkflow({ handler: async ({ payload }: { payload: { email: string } }) => ({ at: new Date(), email: payload.email }) })\n`)
+      await writeFile(stamped, `import { defineWorkflow } from "${importBase}"\nexport default defineWorkflow({ handler: async ({ payload }: { payload: { at: Date, email: string } }) => ({ at: new Date(), email: payload.email }) })\n`)
       await writeFile(step, "export default (input: unknown) => input\n")
       const declaration = join(root, ".vitehub/workflow.d.ts")
       await mkdir(join(root, ".vitehub"), { recursive: true })
@@ -110,6 +113,7 @@ describe("generated Workflow types", () => {
         { handler: named, name: "named" },
         { handler: phone, name: "phone" },
         { handler: stamped, name: "stamped" },
+        ...discoverWorkflowDevDefinitions(root, undefined, true).filter(definition => definition.source === "agent-workflow" || definition.source === "agent-workflow-recovery"),
       ], importBase))
       const entry = join(root, "server/start.ts")
       await writeFile(entry, [
@@ -138,11 +142,17 @@ describe("generated Workflow types", () => {
         'await startWorkflow("onboard-user")',
         "// @ts-expect-error No Workflow file is named onboard.",
         'await startWorkflow("onboard", { email: "ada@example.com" })',
-        'const [, started] = await startWorkflow("stamped", { email: "ada@example.com" })',
+        'const [, started] = await startWorkflow("stamped", { at: new Date(), email: "ada@example.com" })',
+        "// @ts-expect-error The start argument still takes a Date.",
+        'await startWorkflow("stamped", { at: "2026-01-01", email: "ada@example.com" })',
         "const startedEmail: string | undefined = started?.result?.email",
         'const [, stamped] = await getWorkflowRun("stamped", "run-1")',
         "const email: string | undefined = stamped?.result?.email",
-        "const at: Date | undefined = stamped?.result?.at",
+        "const at: Date | string | null | undefined = stamped?.result?.at",
+        "// @ts-expect-error A provider can return a serialized Date.",
+        "stamped?.result?.at?.toISOString()",
+        "// @ts-expect-error Payloads can also contain a serialized Date.",
+        "stamped?.payload?.at?.toISOString()",
         "const payloadEmail: string | undefined = stamped?.payload?.email",
         "// @ts-expect-error The stamped handler returns no `name`.",
         "stamped?.result?.name",
@@ -161,6 +171,14 @@ describe("generated Workflow types", () => {
         'await getWorkflowRun("onboard", "run-1")',
         "// @ts-expect-error No Workflow file is named onboard.",
         'await cancelWorkflow("onboard", "run-1")',
+        'const [, agent] = await getWorkflowRun("support-agent", "run-1")',
+        'const [, stoppedAgent] = await cancelWorkflow("support-agent", "run-1")',
+        "// @ts-expect-error Agent Workflow discovery does not change startWorkflow's contract.",
+        'await startWorkflow("support-agent")',
+        "// @ts-expect-error Agent payloads do not have standalone Workflow types.",
+        "agent?.payload?.email",
+        "// @ts-expect-error Agent results do not have standalone Workflow types.",
+        "stoppedAgent?.result?.email",
         "export {}",
       ].join("\n"))
       const program = ts.createProgram([entry, declaration], {

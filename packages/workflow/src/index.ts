@@ -12,6 +12,7 @@ export { cancelWorkflow, createWorkflow, deferWorkflow, getWorkflowRun, resumeWo
 export { readRequestPayload, readValidatedPayload, validatePayload } from "./runtime/payload.ts"
 
 export type {
+  AgentWorkflowRegistry,
   CloudflareWorkflowBinding,
   CloudflareWorkflowInstance,
   CloudflareWorkflowDriverOptions,

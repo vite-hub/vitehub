@@ -91,7 +91,7 @@ On Cloudflare, ViteHub cannot tell the delay from other sleeps, so the run repor
 
 Pass an `id` callback to `createWorkflow(name, { id })` or `createWorkflow(name, handler, { id })` to set a default run ID. When `.start()` or `.defer()` has no explicit ID, the handle hashes the callback's return value together with the Workflow name to generate the ID. Native Vercel assigns its own IDs and rejects both explicit and generated custom IDs with `WORKFLOW_RUN_ID_UNSUPPORTED`.
 
-The `result` of a completed run is the value that the handler returned, stored as JSON. All providers return the same plain value. A `Date` comes back as a string, and `undefined` fields are removed. Return a JSON-safe value. Return a `Response` for binary data, a status, or headers. Then `result` is a `Response`.
+Return a JSON-safe value to get the same `result` from every provider. JSON storage converts a `Date` to a string (or `null` for an invalid date) and removes `undefined` fields. Return a `Response` for binary data, a status, or headers. Then `result` is a `Response`.
 
 Inline runs buffer a returned `Response` body before they complete. Each inspection and duplicate start returns a new `Response`, so reading or cancelling one result does not use up later ones. A failed body read marks the run as failed.
 
@@ -125,7 +125,7 @@ Every provider uses the same statuses. A run that sleeps, waits, or waits betwee
 
 ## Inspect a run
 
-Call `getWorkflowRun()` to read the current run state. The name must be a discovered Workflow, and `run.payload` and `run.result` get their types from its handler, as with `startWorkflow()`. `cancelWorkflow()` and the `getRun()` and `cancel()` methods of a handle use the same types.
+Call `getWorkflowRun()` to read the current run state. For a discovered standalone Workflow, `run.payload` and `run.result` get their types from its handler, as with `startWorkflow()`. `cancelWorkflow()` uses the same names and types. With OpenWorkflow, both calls also accept discovered Agent Workflow names. Their payload and result are `unknown`.
 
 ```ts [server/api/workflows/[id].get.ts]
 import { defineEventHandler, getRouterParam } from 'h3'
@@ -138,7 +138,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-`run.result` has the type that the handler returns, but the value comes back from JSON. When the handler returns a `Date`, the type says `Date` and the value is a string. Return strings or numbers for times.
+Run types describe stored data, including on a handle. A `Date` in a payload or result can read back as a string, `null`, or a `Date`, depending on the provider. Use strings or numbers for times to get one type across providers. Start arguments still use the handler's input type.
 
 TypeScript infers the result type only when it infers all the types of `defineWorkflow()`. With `defineWorkflow<{ email: string }>()`, the result is `unknown`. To get both types, type the payload in the handler:
 
