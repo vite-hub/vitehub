@@ -22,7 +22,7 @@ function copyFailed(): void {
     <USkeleton v-if="loading" class="h-3 w-40" />
     <span v-else class="min-w-0 flex-1 truncate" :class="mono ? 'font-mono text-[0.8125rem]' : ''"><slot>{{ value }}</slot></span>
     <UTooltip v-if="copy && value && !loading" :text="`Copy ${label.toLowerCase()}`">
-      <CopyButton :value="value" size="xs" color="neutral" :aria-label="`Copy ${label.toLowerCase()}`" @error="copyFailed" />
+      <CopyButton :value="value" size="xs" color="neutral" class="vitehub-settings-value__copy" :aria-label="`Copy ${label.toLowerCase()}`" @error="copyFailed" />
     </UTooltip>
   </div>
 </template>
@@ -43,5 +43,18 @@ function copyFailed(): void {
   border: 1px solid var(--border);
   border-radius: 0.375rem;
   padding: 0 0.1875rem 0 0.625rem;
+}
+
+@media (pointer: coarse) {
+  .vitehub-settings-value[data-copy] {
+    min-height: 2.75rem;
+    padding-right: 0;
+  }
+
+  .vitehub-settings-value__copy {
+    justify-content: center;
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
 }
 </style>

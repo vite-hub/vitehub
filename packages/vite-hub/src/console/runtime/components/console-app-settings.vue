@@ -201,12 +201,12 @@ onBeforeUnmount(() => unsubscribe?.());
 
           <template v-else-if="section === 'connection' && link">
             <ConsoleSettingsCard v-if="link.publicKey" title="Console key" description="The app checks each Console call with this public key. The Console server keeps the private key.">
-              <div class="grid gap-3">
-                <div class="grid gap-1.5">
+              <div class="grid grid-cols-[minmax(0,1fr)] gap-3">
+                <div class="grid grid-cols-[minmax(0,1fr)] gap-1.5">
                   <span class="text-xs text-muted">Variable name</span>
                   <ConsoleSettingsValue label="Variable name" :value="link.keyVariable ?? undefined" mono copy />
                 </div>
-                <div class="grid gap-1.5">
+                <div class="grid grid-cols-[minmax(0,1fr)] gap-1.5">
                   <span class="text-xs text-muted">Public key</span>
                   <ConsoleSettingsValue label="Public key" :value="link.publicKey" mono copy />
                 </div>
