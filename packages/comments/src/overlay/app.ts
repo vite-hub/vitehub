@@ -866,7 +866,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         if (resolved) panelStatus.value = "resolved"
       })
       watch(() => state.draft.value, (draft) => {
-        if (draft?.anchor.kind === "page" && panelOpen.value) pageWindow?.hide()
         if (!draft || draft.anchor.kind === "page") return
         const target = document.elementsFromPoint(draft.point.x, draft.point.y).find(element => !ignored(element) && element !== document.documentElement)
         if (!target) return
