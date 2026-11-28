@@ -201,12 +201,12 @@ onBeforeUnmount(() => unsubscribe?.());
 
           <template v-else-if="section === 'connection' && link">
             <ConsoleSettingsCard v-if="link.publicKey" title="Console key" description="The app checks each Console call with this public key. The Console server keeps the private key.">
-              <div class="grid gap-3">
-                <div class="grid gap-1.5">
+              <div class="grid grid-cols-[minmax(0,1fr)] gap-3">
+                <div class="grid grid-cols-[minmax(0,1fr)] gap-1.5">
                   <span class="text-xs text-muted">Variable name</span>
                   <ConsoleSettingsValue label="Variable name" :value="link.keyVariable ?? undefined" mono copy />
                 </div>
-                <div class="grid gap-1.5">
+                <div class="grid grid-cols-[minmax(0,1fr)] gap-1.5">
                   <span class="text-xs text-muted">Public key</span>
                   <ConsoleSettingsValue label="Public key" :value="link.publicKey" mono copy />
                 </div>
@@ -214,7 +214,7 @@ onBeforeUnmount(() => unsubscribe?.());
               <template #footer>Set as an environment variable of the app. Linking the app again makes a new key.</template>
             </ConsoleSettingsCard>
 
-            <ConsoleSettingsCard title="Hosted Comments">
+            <ConsoleSettingsCard title="Hosted Comments" description="Add this script to the page at the app's URL and to each page you want to review. The page at the URL completes sign-in.">
               <ConsoleHostedCommentsEmbed :project-id="link.id" />
               <template #footer>The Console serves the script at <code>/hosted-comments.js</code>.</template>
             </ConsoleSettingsCard>
@@ -248,7 +248,7 @@ onBeforeUnmount(() => unsubscribe?.());
                 <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-unlink" label="Unlink app" @click="unlinking = true" />
               </template>
             </ConsoleSettingsCard>
-            <ConsoleAccountUnlink v-model:open="unlinking" :project-id="link.id" :name="app.name" />
+            <ConsoleAccountUnlink v-model:open="unlinking" :project-id="link.id" :name="app.name" :keyed="Boolean(link.publicKey)" />
           </template>
         </ConsoleSettings>
       </main>
@@ -283,7 +283,7 @@ onBeforeUnmount(() => unsubscribe?.());
   min-height: 2.25rem;
 }
 
-li + li > .vitehub-app-settings__row {
+.vitehub-app-settings__group li + li {
   border-top: 1px solid var(--border);
 }
 
