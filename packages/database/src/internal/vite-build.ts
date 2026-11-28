@@ -1,11 +1,12 @@
+import { existsSync } from "node:fs"
 import { mkdir, writeFile } from "node:fs/promises"
 
 import { computePackageDir, createImportPath, resolveRuntimeModule as resolveRuntimeFromPkg } from "@vite-hub/internal/build/paths"
 import { readProvisionedId } from "@vite-hub/internal/provision-state"
 import { resolve } from "pathe"
 
-import { resolveConfigValue } from "../config-value.ts"
-import { isImplicitDefaultDatabase, isStaticD1HttpDefinition, mayUseRemoteLibsql, serializeGeneratedRegistry } from "../config.ts"
+import { resolveConfigValue, withConfigValueFallback } from "../config-value.ts"
+import { isImplicitDefaultDatabase, isStaticD1HttpDefinition, mayUseRemoteLibsql, readDatabaseDefinitionConnectionIsStatic, serializeGeneratedRegistry } from "../config.ts"
 import { implicitDefaultDatabaseContributions } from "../contributions.ts"
 import { resolveCloudflareD1Bindings } from "./cloudflare.ts"
 import { renderDatabaseRuntimeModule } from "./runtime-module.ts"
@@ -176,15 +177,20 @@ function getCloudflareDatabasesMissingNames(runtimeConfig: ResolvedDBViteConfig,
 }
 
 function getVercelUnsupportedDatabases(runtimeConfig: ResolvedDBViteConfig) {
-  return runtimeConfig.databaseNames.filter((name) => {
+  return runtimeConfig.definitions.filter(({ name, handler }) => {
     const database = runtimeConfig.databases[name]
     // A Vercel Function runs on Node, so postgres.js reads the PG* variables when the Definition has no `connection.url`.
     if (database?.dialect === "postgresql") return false
-    const hasD1Http = Boolean(database?.cloudflare?.http)
-      && hasConfigValue(database.cloudflare?.databaseId)
-    return !hasD1Http
-      && !isRemoteLibsqlConnectionUrl(database?.connection?.url)
-  })
+    const projection = runtimeConfig.definitionDefaults.cloudflareProjections[name]
+    if (database?.cloudflare?.http) {
+      const provisionedId = projection?.resource === "opaque" ? undefined : projection?.provisionedId
+      return !hasConfigValue(withConfigValueFallback(database.cloudflare.databaseId, provisionedId))
+    }
+    const url = database?.connection?.url
+    return (url === undefined || typeof url === "string")
+      && !isRemoteLibsqlConnectionUrl(url)
+      && (!existsSync(handler) || readDatabaseDefinitionConnectionIsStatic(handler))
+  }).map(definition => definition.name)
 }
 
 /**
@@ -206,15 +212,13 @@ export function assertDefinitionD1Resources(runtimeConfig: ResolvedDBViteConfig,
 
 /**
  * Fails a Vercel build for a SQLite Definition without D1 HTTP or a remote libSQL URL. The implicit default Database is
- * checked only when a contributed table or use needs it, as for Cloudflare. With `runtimeEnv`, an Env URL passes, because
- * the Vite output reads it when a request arrives; Nuxt needs the URL when it builds.
+ * checked only when a contributed table or use needs it, as for Cloudflare.
  */
-export function assertDefinitionVercelConnections(runtimeConfig: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions, { runtimeEnv = false }: { runtimeEnv?: boolean } = {}) {
+export function assertDefinitionVercelConnections(runtimeConfig: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions) {
   const implicitDefaultUsed = implicitDefaultDatabaseContributions(contributions).length > 0
   const unsupported = new Set(getVercelUnsupportedDatabases(runtimeConfig))
   const databases = runtimeConfig.definitions
     .filter(definition => unsupported.has(definition.name) && (implicitDefaultUsed || !isImplicitDefaultDatabase(definition)))
-    .filter(definition => !runtimeEnv || typeof runtimeConfig.databases[definition.name]?.connection?.url === "string")
     .map(definition => definition.name)
   if (databases.length) throw databaseErrorDiagnostics.DATABASE_MISSING_VERCEL_CONNECTION({ databases })
 }

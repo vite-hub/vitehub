@@ -10,11 +10,11 @@ A Vercel build stops with `DATABASE_MISSING_VERCEL_CONNECTION`. The message name
 A Vercel Function has no disk that lasts between requests, so it cannot keep a local SQLite file. On Vercel, a SQLite Database connects only through one of these:
 
 - A remote libSQL URL in `connection.url`, such as Turso.
-- D1 over HTTP, with `cloudflare.http` and `cloudflare.databaseId`.
+- D1 over HTTP, with `cloudflare.http` and a Database ID from `cloudflare.databaseId` or provision state.
 
-A Postgres Database also works on Vercel. Without one of these, the build has no runtime for the Database, and Nitro cannot load `@vite-hub/database/runtime/registry`.
+A Postgres Database also works on Vercel. A native D1 binding does not work there.
 
-A Vite app reads `url: process.env.TURSO_DATABASE_URL` when a request arrives. A Nuxt app also needs the variable when it builds: when the variable is not set in the build, the Database falls back to the local file, and the build stops.
+A connection URL can come from the deployment environment. This build check catches missing URLs and local file URLs that are known at build time. If the URL resolves at runtime, the deployment must supply a remote URL.
 
 ## Fix it
 
@@ -28,7 +28,7 @@ A Vite app reads `url: process.env.TURSO_DATABASE_URL` when a request arrives. A
  })
 ```
 
-Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` for the build and for the deployment. Then run `vitehub database migrate` with the same variables.
+Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` for the deployment. Then run `vitehub database migrate` with the same variables.
 
 ## Related
 

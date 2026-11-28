@@ -310,9 +310,6 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
             // `@vite-hub/database/runtime/registry` alias. An alias that the app sets does not load that runtime.
             if (runtime && !(isRecord(config.alias) && databaseRegistryImport in config.alias)) assertDefinitionD1Resources(runtime, contributions)
           }
-          if (building && provider === "vercel" && runtime && !d1 && !(isRecord(config.alias) && databaseRegistryImport in config.alias)) {
-            assertDefinitionVercelConnections(runtime, contributions)
-          }
           const d1Only = runtime && usesD1HttpOnly(runtime)
           // A separate Nuxt Content D1 resource does not make Node's local Databases hosted.
           const runtimeProvider = provider === "vercel" ? "vercel" : provider === "cloudflare" || d1Only || (provider && d1) ? "cloudflare" : provider
@@ -409,7 +406,10 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           }
           if (building && resolvedOptions.migrateOnDeploy) installNitroMigrateOnDeploy(config, { bindings: migratedBindings, config: runtime })
           mergeNitroDatabaseRuntimeAlias(config, root, runtimeProvider)
-          if (runtime) installNitroBundleStartupRule(config, runtime)
+          if (runtime) {
+            if (!provider || provider === "vercel") installNitroVercelDatabase(config, root, runtime, contributions, building)
+            installNitroBundleStartupRule(config, runtime)
+          }
         }
         if (!nuxtOptions.dev && provider === "cloudflare") {
           await installNitroCloudflareEnvBridge(config, root)
@@ -809,6 +809,30 @@ function mergeNitroDatabaseRuntimeAlias(
 function resolveNitroHostingProvider(config: Record<string, unknown>, nuxtOptions: NuxtLike["options"]) {
   const host = resolveHost({ hosting: nuxtOptions.nitro?.preset, nitro: config })
   return host === "node" ? undefined : host
+}
+
+function installNitroVercelDatabase(config: Record<string, unknown>, root: string, runtime: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions, building: boolean) {
+  const modules = Array.isArray(config.modules) ? [...config.modules] : []
+  modules.push(async ({ options }: { options: Record<string, unknown> }) => {
+    if (resolveHost({ nitro: options }) !== "vercel") return
+    const directory = resolve(root, ".vitehub/database")
+    const alias = ensureRecord(options, "alias")
+    const registry = alias[databaseRegistryImport]
+    if (registry && registry !== resolve(root, ".vitehub", generatedNitroLocalDatabaseRuntime)
+      && registry !== resolve(directory, "cloudflare-runtime.mjs") && registry !== resolve(directory, "vercel-runtime.mjs")) return
+    if (building) assertDefinitionVercelConnections(runtime, contributions)
+    await writeHostedDatabaseRuntimeModules(directory, runtime, ["vercel"])
+    alias[databaseRegistryImport] = resolve(directory, "vercel-runtime.mjs")
+    mergeNitroDatabaseRuntimeAlias(options, root, "vercel")
+    mergeNitroHostedCondition(options)
+    if (!usesRemoteLibsql(runtime)) {
+      alias["#vitehub/database/definition-runtime"] ??= resolveRuntimeModule(resolve(databaseRuntimeDir, "../.."), "runtime/d1")
+    }
+    if (Array.isArray(options.plugins)) {
+      options.plugins = options.plugins.filter(plugin => plugin !== resolve(root, migrateOnStartPluginFile))
+    }
+  })
+  config.modules = modules
 }
 
 async function installNitroCloudflareEnvBridge(config: Record<string, unknown>, root: string) {
