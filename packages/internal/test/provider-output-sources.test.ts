@@ -704,6 +704,71 @@ it("does not copy earlier generations when a requested directory contains the ap
   expect(retainedFiles.filter(file => file.split(sep).some(segment => segment === ".vitehub" || segment === ".output"))).toEqual([])
 })
 
+it("retains the tsconfig project references of a Nuxt app outside its source root", async () => {
+  const appDir = await mkdtemp(join(tmpdir(), "vitehub-provider-tsconfig-references-"))
+  tempDirs.push(appDir)
+  const srcDir = join(appDir, "app")
+  const handler = join(appDir, "server", "workflow.ts")
+  const appTsconfig = join(appDir, ".nuxt", "tsconfig.app.json")
+  const serverTsconfig = join(appDir, ".nuxt", "tsconfig.server.json")
+  await Promise.all([mkdir(srcDir, { recursive: true }), mkdir(dirname(handler), { recursive: true }), mkdir(dirname(appTsconfig), { recursive: true })])
+  await Promise.all([
+    writeFile(join(appDir, "package.json"), "{\"type\":\"module\"}\n"),
+    writeFile(join(appDir, "tsconfig.json"), JSON.stringify({ files: [], references: [{ path: "./.nuxt/tsconfig.app.json" }, { path: "./.nuxt/tsconfig.server.json" }] })),
+    writeFile(appTsconfig, "{}\n"),
+    writeFile(serverTsconfig, "{}\n"),
+    writeFile(join(srcDir, "app.vue"), "<template><div /></template>\n"),
+    writeFile(handler, "export const value: string = \"retained\"\n"),
+  ])
+
+  const retained = await retainProviderOutputSources({
+    artifactDir: join(appDir, ".vitehub", "workflow-generations", "one", "sources"),
+    paths: [handler],
+    roots: [srcDir],
+  })
+
+  await expect(readFile(retained.resolve(appTsconfig), "utf8")).resolves.toBe("{}\n")
+  await expect(readFile(retained.resolve(serverTsconfig), "utf8")).resolves.toBe("{}\n")
+  const outfile = join(appDir, ".vitehub", "bundle.mjs")
+  await bundleEsmEntry(retained.resolve(handler), outfile, { platform: "node" })
+  await expect(import(pathToFileURL(outfile).href)).resolves.toMatchObject({ value: "retained" })
+})
+
+it("resolves tsconfig project references relative to the config and reads a directory as its tsconfig.json", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-tsconfig-project-paths-"))
+  tempDirs.push(workspace)
+  const appDir = join(workspace, "app")
+  const srcDir = join(appDir, "app")
+  const handler = join(appDir, "server", "workflow.ts")
+  const custom = join(appDir, "shared", "custom.json")
+  const sharedConfig = join(workspace, "shared", "tsconfig.json")
+  const sharedFile = join(workspace, "shared", "unrelated.txt")
+  const base = join(workspace, "config", "base.json")
+  await Promise.all([srcDir, dirname(handler), dirname(custom), dirname(sharedConfig), dirname(base)].map(directory => mkdir(directory, { recursive: true })))
+  await Promise.all([
+    writeFile(join(appDir, "package.json"), "{\"type\":\"module\"}\n"),
+    writeFile(join(appDir, "tsconfig.json"), JSON.stringify({ files: [], references: [{ path: "shared/custom.json" }, { path: "../shared" }] })),
+    writeFile(custom, "{}\n"),
+    writeFile(sharedConfig, JSON.stringify({ extends: "../config/base.json" })),
+    writeFile(sharedFile, "not a config\n"),
+    writeFile(base, "{}\n"),
+    writeFile(join(srcDir, "app.vue"), "<template><div /></template>\n"),
+    writeFile(handler, "export const value: string = \"retained\"\n"),
+  ])
+
+  const artifactDir = join(appDir, ".vitehub", "workflow-generations", "one", "sources")
+  const retained = await retainProviderOutputSources({ artifactDir, paths: [handler], roots: [srcDir] })
+
+  await expect(readFile(retained.resolve(custom), "utf8")).resolves.toBe("{}\n")
+  await expect(readFile(retained.resolve(sharedConfig), "utf8")).resolves.toContain("../config/base.json")
+  await expect(readFile(retained.resolve(base), "utf8")).resolves.toBe("{}\n")
+  const retainedFiles = await readdir(artifactDir, { recursive: true })
+  expect(retainedFiles.some(file => file.endsWith("unrelated.txt"))).toBe(false)
+  const outfile = join(appDir, ".vitehub", "bundle.mjs")
+  await bundleEsmEntry(retained.resolve(handler), outfile, { platform: "node" })
+  await expect(import(pathToFileURL(outfile).href)).resolves.toMatchObject({ value: "retained" })
+})
+
 it.each([{}, { files: ["dist"] }])("relinks nested workspace dependency trees (publish options: %j)", async (publishOptions) => {
   const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-nested-dependencies-"))
   tempDirs.push(workspace)

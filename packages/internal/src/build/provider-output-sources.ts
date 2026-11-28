@@ -8,11 +8,12 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import type { Rolldown } from "vite"
 
 import { createImportPath } from "./paths.ts"
-import { importRolldown } from "./rolldown.ts"
+import { createResolvedAliasPlugin, importRolldown } from "./rolldown.ts"
 import { copyRetainedSourceTree, isPublishedPackagePath, publishedPackagePaths, unlessGone } from "./runtime-package-files.ts"
 import { maskLiterals, scanModule, walk } from "./scan-module.ts"
 
 interface RetainProviderOutputSourcesOptions {
+  aliases?: Record<string, string>
   artifactDir: string
   paths?: string[]
   roots: string[]
@@ -629,7 +630,7 @@ function traceComputedModuleSources(
   return paths
 }
 
-async function traceImportedSources(paths: string[], root: string, configuredRoots: string[]): Promise<Set<string>> {
+async function traceImportedSources(paths: string[], root: string, configuredRoots: string[], aliases?: Record<string, string>): Promise<Set<string>> {
   const entries = paths.filter(path => traceableSourceExtensions.has(extname(path)))
   if (!entries.length) return new Set()
   // Load Rolldown when a trace runs, so code that only imports these helpers does not load it.
@@ -748,7 +749,7 @@ async function traceImportedSources(paths: string[], root: string, configuredRoo
               if (log.code === "UNRESOLVED_IMPORT") throw Object.assign(new Error(log.message), { code: log.code })
             },
             platform: variant.platform,
-            plugins: [tracePlugin],
+            plugins: [createResolvedAliasPlugin(aliases, configuredRoots[0] ?? root, root, false), tracePlugin],
             resolve: { conditionNames: variant.conditions },
           })
           try {
@@ -922,6 +923,12 @@ function resolveTsconfigReference(config: string, reference: string): string | u
   }
 }
 
+function resolveTsconfigProjectReference(config: string, reference: string): string | undefined {
+  const path = resolve(dirname(config), reference)
+  const file = existsSync(path) && statSync(path).isDirectory() ? resolve(path, "tsconfig.json") : path
+  return existsSync(file) && statSync(file).isFile() ? file : undefined
+}
+
 async function tsconfigSourcesForPaths(root: string, paths: string[]): Promise<string[]> {
   const pending: string[] = []
   for (const path of paths) {
@@ -943,11 +950,13 @@ async function tsconfigSourcesForPaths(root: string, paths: string[]): Promise<s
     if (sources.has(config)) continue
     sources.add(config)
     try {
-      // SAFETY: TypeScript config inheritance only reads the optional string or string-array `extends` field.
-      const parsed = parseJsonWithComments(await readFile(config, "utf8")) as { extends?: string | string[] }
-      const references = Array.isArray(parsed.extends) ? parsed.extends : parsed.extends ? [parsed.extends] : []
-      for (const reference of references) {
-        const resolved = resolveTsconfigReference(config, reference)
+      // SAFETY: TypeScript config inheritance reads the optional `extends` field and the project `references` paths.
+      const parsed = parseJsonWithComments(await readFile(config, "utf8")) as { extends?: string | string[], references?: Array<{ path?: unknown }> }
+      const extended = (Array.isArray(parsed.extends) ? parsed.extends : parsed.extends ? [parsed.extends] : [])
+        .map(reference => resolveTsconfigReference(config, reference))
+      const projects = (Array.isArray(parsed.references) ? parsed.references : [])
+        .map(reference => typeof reference?.path === "string" ? resolveTsconfigProjectReference(config, reference.path) : undefined)
+      for (const resolved of [...extended, ...projects]) {
         if (resolved && !sources.has(resolved)) pending.push(resolved)
       }
     }
@@ -997,7 +1006,7 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
     const [index, root] = next.value
     const requested = paths.filter(path => path !== root && pathContains(root, path))
     const nestedConfiguredRoots = configuredRoots.filter(path => pathContains(root, path))
-    const importedSources = await traceImportedSources(requested, root, nestedConfiguredRoots)
+    const importedSources = await traceImportedSources(requested, root, nestedConfiguredRoots, options.aliases)
     const materializedSourcePaths = [...requested, ...importedSources]
     const tsconfigSources = await tsconfigSourcesForPaths(root, materializedSourcePaths)
     materializedSourcePaths.push(...tsconfigSources)

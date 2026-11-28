@@ -25,6 +25,10 @@ export const choicesDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ problem }: { problem: string }) => problem,
       fix: "Run `vitehub choices list` to find the files and exports that call `defineChoices()`, and pass one of them to `vitehub choices run`.",
     },
+    DECISIONS_KEYLESS_WORD_MATCH: {
+      why: ({ reason }: { reason: string }) => `[vitehub] ${reason} This is not a production build, so Choices answers by word match until the key is set. Word match is not a model: it finds only exact option labels and aliases. In production, the missing key returns DECISIONS_R0005.`,
+      fix: "Set the API key that the message names, in the Server Env, to ask the model. To answer by word match on purpose, pass `wordGateway()` from `vite-hub/choices/testing` as the gateway.",
+    },
     DECISIONS_TESTING_SELECTION_INVALID: {
       why: ({ problem }: { problem: string }) => `[vitehub] ${problem}`,
       fix: "Pass `selectionGateway()` as the `gateway` of `defineChoices()`. Name only its groups: an option value or `null` for a group with `multiple: false`, and `{ include, exclude }` with option values for the other groups.",
