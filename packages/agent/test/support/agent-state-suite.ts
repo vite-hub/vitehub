@@ -176,6 +176,26 @@ export function describeAgentStateBehavior(store: AgentStateStore): void {
       await queue.disconnect()
     })
 
+    it("queues a resent delivery again only when its run failed", async () => {
+      const { state: queue } = await store.create()
+      await queue.connect()
+      const scope = "webhook:review:github:"
+
+      await expect(queue.enqueueWebhookDelivery(webhookDelivery("resent-failed"))).resolves.toBe(true)
+      const failed = await queue.claimWebhookDelivery(scope)
+      await expect(queue.markWebhookDeliveryFailure(scope, "resent-failed", failed!.leaseToken, { attempts: 1, error: "GitHub is unavailable." })).resolves.toBe(true)
+      await expect(queue.completeWebhookDelivery(scope, "resent-failed", failed!.leaseToken)).resolves.toBe(true)
+      await expect(queue.enqueueWebhookDelivery(webhookDelivery("resent-failed"))).resolves.toBe(true)
+      await expect(queue.enqueueWebhookDelivery(webhookDelivery("resent-failed"))).resolves.toBe(false)
+      const retried = await queue.claimWebhookDelivery(scope)
+      expect(retried).toMatchObject({ attempts: failed!.attempts, deliveryId: "resent-failed" })
+      expect(retried?.failure).toBeUndefined()
+
+      await expect(queue.completeWebhookDelivery(scope, "resent-failed", retried!.leaseToken)).resolves.toBe(true)
+      await expect(queue.enqueueWebhookDelivery(webhookDelivery("resent-failed"))).resolves.toBe(false)
+      await queue.disconnect()
+    })
+
     it("removes expired rows before applying the queue limit", async () => {
       fakeClock()
       vi.setSystemTime(new Date("2026-08-04T09:00:00.000Z"))

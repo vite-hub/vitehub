@@ -10363,6 +10363,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
               })
             } catch (error) {
               await releaseAgentChannelStateCommit(stateCommit)
+              if (deliveryClaimKey && webhookState) await webhookState.state.delete(deliveryClaimKey)
               await settleChannelDeliveryInvocation(channelDelivery, "failed", "failed", {
                 error: channelDeliveryError(error),
                 runId: invocation.run?.runId,
