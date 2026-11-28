@@ -5095,7 +5095,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
   it("lets an inline `true` replace a nested option that is an object", async () => {
     const { nuxt } = createNuxt()
-    const declaration = { mode: "build", default: false }
+    const declaration = { default: false }
     Object.assign(nuxt.options, { vitehub: { env: { define: { FEATURE_ENABLED: declaration }, server: { FLAG: declaration } } } })
     await viteHubNuxtModule({ host: "node", env: { define: { FEATURE_ENABLED: true }, server: { FLAG: true } } } as Parameters<typeof viteHubNuxtModule>[0], nuxt)
 
