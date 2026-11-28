@@ -1620,10 +1620,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   })
   if (options.agent) {
     addNuxtVueImports(nuxt, "vite-hub/agent/vue", agentVueComposables)
-    // Nuxt disables dependency discovery; prebundle the AI SDK's CommonJS browser dependencies.
-    const optimizeDeps = (nuxt.options.vite.optimizeDeps ??= {})
-    const include = (optimizeDeps.include ??= [])
-    if (!include.includes("vite-hub/agent/vue")) include.push("vite-hub/agent/vue")
+    prebundleNuxtClientModule(nuxt.options.vite, "vite-hub/agent/vue")
   }
   addNuxtVueImports(nuxt, "vite-hub/source/client", ["useCollection"])
   if (options.observability && options.observability !== true && options.observability.browserErrors) await installBrowserErrorsNuxt(nuxt, projectRoot)
@@ -1676,6 +1673,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   if (options.realtime) {
     addNuxtVueImports(nuxt, "vite-hub/realtime", ["defineRealtime"])
     addNuxtVueImports(nuxt, "vite-hub/realtime/vue", ["useRealtimeTiptap"])
+    prebundleNuxtClientModule(nuxt.options.vite, "vite-hub/realtime/vue")
   }
   if (consoleOptions) {
     generatedConsoleAppPath = await installConsole({
@@ -1767,4 +1765,9 @@ function discoverNuxtDatabaseDefinitions(rootDir: string, serverDirs: string[] |
     found: definitions.length > 0,
     onlyPostgres: definitions.length > 0 && definitions.every(definition => readDatabaseDefinitionDialect(definition.handler) === "postgresql"),
   }
+}
+
+function prebundleNuxtClientModule(vite: { optimizeDeps?: { include?: string[] } }, id: string): void {
+  const include = ((vite.optimizeDeps ??= {}).include ??= [])
+  if (!include.includes(id)) include.push(id)
 }
