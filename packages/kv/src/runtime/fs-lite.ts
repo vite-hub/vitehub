@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { link, lstat, mkdir, mkdtemp, opendir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
+import { link, lstat, mkdir, mkdtemp, opendir, readFile, readdir, rename, rm, stat, unlink, writeFile } from "node:fs/promises"
 import { basename, join, relative, resolve, sep } from "node:path"
 
 import createDriver from "unstorage/drivers/fs-lite"
@@ -264,8 +264,8 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     return typeof value === "string" ? value : null
   }
   async function deleteKey(key: string): Promise<void> {
+    await unlink(join(root, fileName(key)))
     await rm(expiryPath(key), { force: true })
-    await removeItem?.(fileName(key), {})
   }
   // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This implements the caller-typed driver read, like getItem().
   driver.getAndDeleteItem = async <T = unknown>(key: string): Promise<T | null> => {
@@ -278,15 +278,19 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
   driver.incrementItem = async (key, ttl) => {
     const expiresAt = Date.now() + ttlMilliseconds(ttl)
     const text = await readLiveText(key)
-    if (text === null) {
-      await writeExpiry(key, expiresAt)
-      await setItem?.(fileName(key), "1", {})
-      return 1
-    }
-    const counter = canonicalInteger.test(text) ? Number(text) : Number.NaN
+    const counter = text === null ? 0 : canonicalInteger.test(text) ? Number(text) : Number.NaN
     if (!(counter >= Number.MIN_SAFE_INTEGER - 1 && counter < Number.MAX_SAFE_INTEGER)) throw kvErrorDiagnostics.KV_INVALID_COUNTER()
-    await setItem?.(fileName(key), String(counter + 1), {})
-    return counter + 1
+    const next = counter + 1
+    const temporary = join(root, `.unstorage-tmp-${randomUUID()}`)
+    try {
+      await writeFile(temporary, String(next))
+      if (text === null) await writeExpiry(key, expiresAt)
+      await rename(temporary, join(root, fileName(key)))
+    }
+    finally {
+      await rm(temporary, { force: true })
+    }
+    return next
   }
   driver.deleteIfEqualsItem = async (key, expected) => {
     if (await readLiveText(key) !== expected) return false

@@ -409,6 +409,8 @@ describe("kv runtime", () => {
 
   it("runs atomic operations on the default local store, and rejects them on Deno KV", async () => {
     process.env.VITEHUB_HOST = "local"
+    const { default: createFsLiteDriver } = await vi.importActual<typeof import("unstorage/drivers/fs-lite")>("unstorage/drivers/fs-lite")
+    fsLiteDriver = createFsLiteDriver({ base: ".vitehub/data/kv" })
     const { kv } = await import("../src/runtime/storage.ts")
     const id = crypto.randomUUID()
 

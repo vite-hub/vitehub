@@ -108,7 +108,7 @@ export default defineEventHandler(async () => {
 The mode limits this API, not the host. The Cloudflare KV binding, the Upstash token, and `fs-lite` files keep full access, and code can still import the full `kv`. It is not a security boundary. Use it to show intent and keep writes out of read-only code.
 ::
 
-The `redis`, `database`, and `upstash` drivers provide atomic single-use reads and counters:
+The `redis`, `database`, `upstash`, and `fs-lite` drivers provide atomic single-use reads and counters. The `fs-lite` driver supports these operations on one host only:
 
 ```ts [server/verification.ts] fragment
 const [consumeError, token] = await kv.getAndDelete('verification:token')
