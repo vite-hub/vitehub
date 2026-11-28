@@ -6,7 +6,7 @@ import { executeManualSchedule, resolveManualSchedule } from "./runtime/execute.
 import type { Result } from "@vite-hub/runtime"
 import type { RunScheduleErrorCode } from "./run-errors.ts"
 import type { RunScheduleOptions } from "./runtime/execute.ts"
-import type { ScheduleDefinitionRegistry, ScheduleRunRecord } from "./types.ts"
+import type { DynamicScheduleName, ScheduleDefinitionRegistry, ScheduleName, ScheduleRunRecord } from "./types.ts"
 
 export type { RunScheduleErrorCode } from "./run-errors.ts"
 export type { RunScheduleOptions } from "./runtime/execute.ts"
@@ -27,6 +27,9 @@ export async function loadScheduleRegistry(): Promise<ScheduleDefinitionRegistry
  * It returns `[error, run]`. A failed handler is a run with `status: "failed"`, not an error. An invalid `scheduledAt`
  * or a failed run store is `error`. Definition loading errors, unknown names, and Definitions without `manual: true` throw.
  */
+export function runSchedule(name: ScheduleName, options?: RunScheduleOptions): Promise<Result<ScheduleRunRecord, RunScheduleErrorCode>>
+/** Runs the Static Schedule Definition with a name that the code reads at runtime. An unknown name throws. */
+export function runSchedule<TName extends string>(name: DynamicScheduleName<TName>, options?: RunScheduleOptions): Promise<Result<ScheduleRunRecord, RunScheduleErrorCode>>
 export async function runSchedule(name: string, options: RunScheduleOptions = {}): Promise<Result<ScheduleRunRecord, RunScheduleErrorCode>> {
   const registry = await loadScheduleRegistry()
   const definition = await resolveManualSchedule(registry, name)

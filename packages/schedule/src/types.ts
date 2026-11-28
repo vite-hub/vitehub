@@ -135,6 +135,30 @@ export interface DiscoveredScheduleDefinition {
 }
 import type { SerializedResponse } from "@vite-hub/runtime"
 
+/**
+ * The Static Schedule Definitions of the app, by name. ViteHub writes it to `.vitehub/schedule.d.ts` from the files
+ * with `cron` in `server/schedules/` and the Schedules that plugins contribute, so `runSchedule()` checks the name.
+ */
+export interface ScheduleRegistry {}
+
+/**
+ * The Schedule Definitions without `cron`, by name. ViteHub writes it to `.vitehub/schedule.d.ts`, so
+ * `startSchedule()` checks the name.
+ */
+export interface StartableScheduleRegistry {}
+
+/** A Static Schedule name from `ScheduleRegistry`. Any string before ViteHub writes the registry. */
+export type ScheduleName = [keyof ScheduleRegistry] extends [never] ? string : Extract<keyof ScheduleRegistry, string>
+
+/** A name of a Schedule Definition without `cron`, from `StartableScheduleRegistry`. Any string before ViteHub writes the registry. */
+export type StartableScheduleName = [keyof StartableScheduleRegistry] extends [never] ? string : Extract<keyof StartableScheduleRegistry, string>
+
+/**
+ * A name that the code reads at runtime, such as from a request. It accepts a `string` value but not a string
+ * literal, so a typo in a literal name still fails the type check.
+ */
+export type DynamicScheduleName<TName extends string> = TName & (string extends TName ? unknown : never)
+
 /** When a started Schedule runs: once at `at`, or on each occurrence of `cron` until you cancel it. */
 export type StartScheduleTiming =
   | {
