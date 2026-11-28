@@ -918,7 +918,6 @@ function resolveTsconfigReference(config: string, reference: string): string | u
   }
 }
 
-/** Resolves a project reference the way TypeScript does: relative to the declaring config, and a directory means its `tsconfig.json`. */
 function resolveTsconfigProjectReference(config: string, reference: string): string | undefined {
   const path = resolve(dirname(config), reference)
   const file = existsSync(path) && statSync(path).isDirectory() ? resolve(path, "tsconfig.json") : path
