@@ -57,6 +57,39 @@ export function invalidEnvDeclaration(path: string, diagnostic: string, cause?: 
   })
 }
 
+/** A declaration that claims a canonical variable name. `builtIn` marks Server Env that a ViteHub feature declares. */
+export interface EnvVariableClaim {
+  builtIn: boolean
+  path: string
+}
+
+/**
+ * Two declarations read the same canonical variable. The message names both declarations and the variable, because
+ * paths and variable names are not secret. When one declaration comes from a ViteHub feature, such as a gateway
+ * preset, the message tells the developer to remove the app key and read the built-in path.
+ */
+export function envVariableClash(root: string, name: string, first: EnvVariableClaim, second: EnvVariableClaim): ViteHubError<"ENV_DECLARATION_INVALID", EnvErrorDetails<"ENV_DECLARATION_INVALID">> {
+  const builtIn = first.builtIn === second.builtIn ? undefined : first.builtIn ? first : second
+  const app = builtIn === second ? first : second
+  const diagnostic = builtIn
+    ? builtInClash(relativeKey(root, app.path), name, relativeKey(root, builtIn.path))
+    : `${second.path} and ${first.path} both read ${name}. Rename one, or set hubEnv({ prefix: false }).`
+  const visible = isEnvVariableName(name) && safePath(first.path) !== undefined && safePath(second.path) !== undefined
+  return createEnvError({
+    cause: envErrorDiagnostics.ENV_R0008({ message: diagnostic }),
+    code: "ENV_DECLARATION_INVALID",
+    details: optionalPath(app.path),
+  }, visible ? `[vitehub] ${diagnostic}` : envErrorMessages.ENV_DECLARATION_INVALID)
+}
+
+function builtInClash(appKey: string, name: string, builtInKey: string): string {
+  return `Server Env key ${appKey} reads ${name}, and ViteHub already declares that variable as env.server.${builtInKey}. Remove ${appKey} from env.server, and read useServerEnv(event).${builtInKey}.`
+}
+
+function relativeKey(root: string, path: string): string {
+  return path.startsWith(`${root}.`) ? path.slice(root.length + 1) : path
+}
+
 export function asyncServerEnvRequired(path: string): ViteHubError<"ENV_ASYNC_REQUIRED", EnvErrorDetails<"ENV_ASYNC_REQUIRED">> {
   return createEnvError({
     cause: envErrorDiagnostics.ENV_R0009({ message: `Server Env at ${path} uses env.provider(). Use loadServerEnv() or runWithServerEnv().` }),

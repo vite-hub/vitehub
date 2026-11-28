@@ -510,7 +510,7 @@ describe("env declarations", () => {
     expect(() => createRuntimeRegistry({
       apiKey: env(),
       api_key: env(),
-    })).toThrow("[vitehub] Env declaration is invalid.")
+    })).toThrow("[vitehub] env.api_key and env.apiKey both read VITEHUB_API_KEY. Rename one, or set hubEnv({ prefix: false }).")
     const registry = createRuntimeRegistry({ "nested.token": env(), nested: { token: env() } })
     expect(registry).toMatchObject({ nested: { token: { source: { canonical: "VITEHUB_NESTED_TOKEN" } } } })
     expect((registry as Record<string, { source: Record<string, unknown> }>)["nested.token"]!.source).not.toHaveProperty("canonical")
