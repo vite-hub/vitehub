@@ -76,7 +76,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
 
       <ConsoleSidebarItem v-if="search" class="vitehub-sidebar__search" label="Search" icon="i-lucide-search" :shortcut="['meta', 'k']" @click="emit('search')">
         <template #trailing>
-          <UKbd value="meta" size="sm" class="vitehub-sidebar__fade" /><UKbd value="k" size="sm" class="vitehub-sidebar__fade" />
+          <UKbd value="meta" size="sm" class="vitehub-sidebar__fade pointer-coarse:hidden" /><UKbd value="k" size="sm" class="vitehub-sidebar__fade pointer-coarse:hidden" />
         </template>
       </ConsoleSidebarItem>
 
