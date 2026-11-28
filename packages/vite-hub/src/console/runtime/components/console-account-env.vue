@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { DropdownMenuItem } from "@nuxt/ui";
 import { computed, ref, shallowRef, watch } from "vue";
 
 import type { ConsoleEnvStage, ConsoleEnvVariable } from "../client/account";
@@ -128,6 +129,16 @@ async function reveal(): Promise<void> {
   revealBusy.value = false;
 }
 
+function variableActions(variable: ConsoleEnvVariable): DropdownMenuItem[][] {
+  return [
+    [
+      { icon: "i-lucide-eye", label: "Reveal", onSelect: () => { revealing.value = variable; } },
+      { icon: "i-lucide-pencil", label: "Replace", onSelect: () => openEditor(variable.name) },
+    ],
+    [{ icon: "i-lucide-trash-2", label: "Delete", color: "error", onSelect: () => { removing.value = variable; } }],
+  ];
+}
+
 function closeReveal(): void {
   revealing.value = undefined;
   revealed.value = undefined;
@@ -187,17 +198,9 @@ async function copyRevealed(): Promise<void> {
               <code class="font-mono text-sm break-all text-highlighted">{{ variable.name }}</code>
               <span class="truncate text-xs text-muted"><ConsoleRelativeTime prefix="Updated" :value="variable.updatedAt" /></span>
             </span>
-            <template v-if="canWrite">
-              <UTooltip text="Reveal">
-                <UButton icon="i-lucide-eye" size="xs" color="neutral" variant="ghost" class="vitehub-account-row-action text-muted hover:text-highlighted" :aria-label="`Reveal ${variable.name}`" @click="revealing = variable" />
-              </UTooltip>
-              <UTooltip text="Replace">
-                <UButton icon="i-lucide-pencil" size="xs" color="neutral" variant="ghost" class="vitehub-account-row-action text-muted hover:text-highlighted" :aria-label="`Replace ${variable.name}`" @click="openEditor(variable.name)" />
-              </UTooltip>
-              <UTooltip text="Delete">
-                <UButton icon="i-lucide-trash-2" size="xs" color="neutral" variant="ghost" class="vitehub-account-row-action text-muted hover:text-highlighted" :aria-label="`Delete ${variable.name}`" @click="removing = variable" />
-              </UTooltip>
-            </template>
+            <UDropdownMenu v-if="canWrite" :items="variableActions(variable)" :content="{ align: 'end' }">
+              <UButton icon="i-lucide-ellipsis" size="sm" color="neutral" variant="ghost" class="vitehub-account-row-action text-muted hover:text-highlighted" :aria-label="`Actions for ${variable.name}`" />
+            </UDropdownMenu>
           </li>
         </ul>
         <div v-if="loadProblem" role="alert" class="flex items-center gap-2 text-sm text-error">
