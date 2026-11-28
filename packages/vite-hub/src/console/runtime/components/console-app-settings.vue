@@ -283,7 +283,7 @@ onBeforeUnmount(() => unsubscribe?.());
   min-height: 2.25rem;
 }
 
-li + li > .vitehub-app-settings__row {
+.vitehub-app-settings__group li + li {
   border-top: 1px solid var(--border);
 }
 
