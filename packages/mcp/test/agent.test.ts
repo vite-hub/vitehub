@@ -1,0 +1,95 @@
+import { defineAgent, runAgent } from "@vite-hub/agent"
+import { mcp } from "@vite-hub/agent/capabilities"
+import { MockLanguageModelV3 } from "ai/test"
+import { H3Event } from "h3"
+import { describe, expect, it, vi } from "vitest"
+
+import { appMcp } from "../src/agent.ts"
+import { defineMcpTool } from "../src/index.ts"
+import { createMcpHandler } from "../src/runtime.ts"
+
+import type { McpHandler } from "../src/runtime.ts"
+
+const app = vi.hoisted(() => ({ handler: undefined as McpHandler | undefined }))
+vi.mock("#vitehub/mcp/handler", () => ({ get default() { return app.handler } }))
+
+const seen: unknown[] = []
+const whoami = defineMcpTool({
+  description: "Who calls.",
+  handler: (_input, { caller }) => {
+    seen.push(caller)
+    return caller ? `Hello ${caller.user.name}` : "Hello guest"
+  },
+})
+const missing = async () => [{ code: "AUTH_MCP_TOKEN_MISSING", message: "The request has no access token." }, undefined] as const
+
+function usage() {
+  return { inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 }, outputTokens: { reasoning: 0, text: 1, total: 1 } }
+}
+
+function callingModel(toolName: string) {
+  const tools: string[][] = []
+  let step = 0
+  const model = new MockLanguageModelV3({
+    doGenerate: async (options) => {
+      tools.push((options.tools ?? []).map(tool => tool.name))
+      step++
+      if (step === 1) {
+        return { content: [{ input: "{}", toolCallId: "call-1", toolName, type: "tool-call" }], finishReason: { raw: "tool_calls", unified: "tool-calls" }, usage: usage(), warnings: [] }
+      }
+      return { content: [{ text: "done", type: "text" }], finishReason: { raw: "stop", unified: "stop" }, usage: usage(), warnings: [] }
+    },
+  })
+  return { model, tools }
+}
+
+function agentWith(invoker: { id: string, kind?: string, label?: string, meta?: Record<string, unknown> }, model: MockLanguageModelV3) {
+  return defineAgent({
+    capabilities: [mcp({ servers: { app: appMcp() } })],
+    driver: { instructions: "Answer.", model },
+    invoker: { resolve: () => invoker },
+    runtime: false,
+  })
+}
+
+describe("appMcp()", () => {
+  it("calls an app MCP tool in process as the Invoker, while a network request without a token gets 401", async () => {
+    app.handler = createMcpHandler({ name: "fixture", route: "/mcp", tools: { whoami }, verify: missing })
+    const network = await app.handler(new H3Event(new Request("https://app.example.com/mcp", { body: JSON.stringify({ id: 1, jsonrpc: "2.0", method: "tools/list" }), headers: { "content-type": "application/json" }, method: "POST" })))
+    expect(network.status).toBe(401)
+
+    seen.length = 0
+    const { model, tools } = callingModel("mcp_app_whoami")
+    const invoker = { id: "u1", kind: "authUser", label: "Ada", meta: { authSessionId: "s1", authUserId: "u1" } }
+    const [error, result] = await runAgent(agentWith(invoker, model), { prompt: "Who am I?" })
+
+    expect(error).toBeUndefined()
+    expect(result?.text).toBe("done")
+    expect(tools[0]).toContain("mcp_app_whoami")
+    expect(seen).toEqual([{
+      agent: { invoker: expect.objectContaining(invoker), name: undefined },
+      clientId: undefined,
+      clientName: undefined,
+      scopes: [],
+      user: { id: "u1", name: "Ada" },
+    }])
+  })
+
+  it("calls as anonymous when the Invoker has no Auth user, so only public tools reach the Agent", async () => {
+    const hello = defineMcpTool({ access: "public", description: "Say hello.", handler: (_input, { caller }) => caller ? "Hello member" : "Hello guest" })
+    app.handler = createMcpHandler({ name: "fixture", optional: true, route: "/mcp", tools: { hello, whoami }, verify: missing })
+    seen.length = 0
+    const { model, tools } = callingModel("mcp_app_whoami")
+    await runAgent(agentWith({ id: "anonymous:https://app.example.com", kind: "anonymous" }, model), { prompt: "Who am I?" })
+
+    expect(tools[0]).toContain("mcp_app_hello")
+    expect(tools[0]).not.toContain("mcp_app_whoami")
+    expect(seen).toEqual([])
+  })
+
+  it("fails with MCP_R0002 when the build has no app MCP server", async () => {
+    app.handler = undefined
+    const resolve = appMcp()
+    await expect(resolve({ invoker: { id: "u1" } })).rejects.toMatchObject({ code: "MCP_R0002" })
+  })
+})

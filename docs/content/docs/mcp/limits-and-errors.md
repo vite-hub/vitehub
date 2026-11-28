@@ -19,7 +19,7 @@ The server is ViteHub's own MCP server. It uses no MCP SDK. The [ViteHub MCP](/d
 
 ## Errors
 
-A wrong route, a wrong tool file name, or a `publicRoute` without sign-in fails the build. A tool that sets `access` without a `publicRoute` or `auth: 'optional'` fails the server. A second hooks module also fails the build.
+A wrong route, a wrong tool file name, or a `publicRoute` without sign-in fails the build. A tool that sets `access` without a `publicRoute` or `auth: 'optional'` fails the server. `appMcp()` in a build without the app MCP server fails the Agent run. A second hooks module also fails the build.
 
 ### MCP_B0001
 
@@ -36,6 +36,10 @@ A file in `server/mcp/tools/` has a name that MCP does not allow as a tool name.
 ### MCP_R0001
 
 A tool sets `access`, but the MCP server has no `mcp.publicRoute` and its `auth` is not `'optional'`. The error names the tools. Set `mcp: { auth: 'optional' }` to serve them without sign-in on the same route, set `mcp: { route: '/mcp/account', publicRoute: '/mcp' }` to serve them on a second route, or remove `access` from the tools.
+
+### MCP_R0002
+
+An Agent uses `appMcp()` of `vite-hub/mcp/agent`, but the build has no app MCP server. Set `mcp: true` in `vitehub()` and add a tool to `server/mcp/tools/`. The Agent must run inside the app server, because a script outside the build has no app MCP server.
 
 ### SOURCE_B0010
 

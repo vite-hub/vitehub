@@ -17,6 +17,10 @@ export const mcpErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Set `mcp: { auth: \"optional\" }` in `vitehub()` to serve the tool without sign-in on the same route, set `mcp: { route: \"/mcp/account\", publicRoute: \"/mcp\" }` to serve it on a second route, or remove `access` from the tool.",
     },
+    MCP_R0002: {
+      why: "appMcp() connects an Agent to the app MCP server, but this build has no app MCP server.",
+      fix: "Set `mcp: true` in `vitehub()` and add a tool file to `server/mcp/tools/`. Run the Agent in the app server, not in a script outside the build.",
+    },
     MCP_B0004: { ...dynamicError, fix: "Keep one `mcp.ts` with the `defineMcpHooks()` default export, in one server directory." },
     MCP_ELICITATION_CLIENT_UNSUPPORTED: {
       why: ({ tool }: { tool: string }) => `The MCP tool ${tool} asks the person for input, but this MCP client cannot ask the person: it did not declare the elicitation capability.`,
