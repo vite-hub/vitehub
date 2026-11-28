@@ -27,15 +27,19 @@ export function withNitroReadiness(mode: Mode, fetch: ProbeContext["fetch"], { r
   return async (path, init) => {
     const method = init?.method?.toUpperCase() ?? "GET"
     if (!replaySafe && method !== "GET" && method !== "HEAD") return fetch(path, init)
-    let retryDeadline: number | undefined
-    for (;;) {
-      const response = await fetch(path, init)
-      retryDeadline ??= Date.now() + 30_000
-      if (Date.now() >= retryDeadline) return response
-      if (!nitroWorkerUnavailable(mode, response) && !await nitroRebuildDroppedRequest(mode, response)) return response
-      await response.body?.cancel()
-      await new Promise(resolve => setTimeout(resolve, 500))
-    }
+    return retryUnavailableNitroWorker(mode, () => fetch(path, init))
+  }
+}
+
+export async function retryUnavailableNitroWorker(mode: Mode, request: () => Promise<Response>): Promise<Response> {
+  let retryDeadline: number | undefined
+  for (;;) {
+    const response = await request()
+    retryDeadline ??= Date.now() + 30_000
+    if (Date.now() >= retryDeadline) return response
+    if (!nitroWorkerUnavailable(mode, response) && !await nitroRebuildDroppedRequest(mode, response)) return response
+    await response.body?.cancel()
+    await new Promise(resolve => setTimeout(resolve, 500))
   }
 }
 
