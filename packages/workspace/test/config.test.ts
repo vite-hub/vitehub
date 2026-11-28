@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { normalizeWorkspaceOptions, normalizeWorkspaceStoreOptions, resolveRuntimeVercelBlobWorkspaceStore } from "../src/config.ts"
 import { defineWorkspace } from "../src/core/define.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
-import { createWorkspaceStoreFromProvider } from "../src/storage/provider.ts"
+import { createWorkspaceStoreFromProvider, resolveWorkspaceDefinitionStore } from "../src/storage/provider.ts"
 
 describe("workspace config", () => {
   it("rejects unknown workspace definition options", () => {
@@ -98,6 +98,22 @@ describe("workspace config", () => {
     const store = createMemoryWorkspaceStore()
 
     expect(createWorkspaceStoreFromProvider({ name: "memory", store })).toBe(store)
+  })
+
+  it("uses the memory Store inside a Worker without VITEHUB_HOST", async () => {
+    const host = globalThis as { __env__?: Record<string, unknown> }
+    vi.stubEnv("VITEHUB_HOST", "")
+    host.__env__ = {}
+    try {
+      const store = createWorkspaceStoreFromProvider({ name: "worker", rootDir: "/nonexistent" })
+      await store.writeFile("notes.md", { path: "notes.md", content: "hello" })
+      expect((await store.readFile("notes.md"))?.content).toBe("hello")
+      expect(resolveWorkspaceDefinitionStore({ name: "worker" })).toEqual({ driver: "memory" })
+    }
+    finally {
+      delete host.__env__
+      vi.unstubAllEnvs()
+    }
   })
 
   it("defaults to memory on Cloudflare hosting", () => {
