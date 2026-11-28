@@ -149,7 +149,7 @@ pnpm vitehub choices run server/utils/forecast-choices.ts "nord parts" --inspect
 
 ## Run with no API key
 
-In dev and in tests, a gateway preset with `ask()`, such as `typesafe()`, `vercel()`, or `cloudflare()`, can run without its API key. When the key is not set, `resolve()` answers by word match and prints the warning [`DECISIONS_KEYLESS_WORD_MATCH`](/docs/choices/limits-and-errors#decisions_keyless_word_match) one time for each `defineChoices()`. Your code does not change:
+In dev and in tests, a gateway preset with `ask()`, such as `typesafe()`, `vercel()`, or `cloudflare()`, can run without its API key. When the key is not set, `resolve()` answers by word match and prints the warning [`DECISIONS_KEYLESS_WORD_MATCH`](/docs/choices/diagnostics/decisions_keyless_word_match) one time for each `defineChoices()`. Your code does not change:
 
 ```ts [server/utils/forecast-choices.ts] fragment
 export const forecast = defineChoices({

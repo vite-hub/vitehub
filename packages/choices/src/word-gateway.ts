@@ -47,12 +47,11 @@ export function wordGateway(): { ask: AiGatewayAsk } {
         return answers.choice(question, matchOption(text, group.options[Number(optionIndex)]!), 0.9)
       }
       if (group.infer) {
-        // Descriptions are in the question criteria, not in the state.
-        const words = (label: string) => {
+        const criteriaWords = (label: string) => {
           const criteria = question.criteria[label]
           return typeof criteria === "string" ? criteria.toLowerCase().match(/\w{5,}/g) ?? [] : []
         }
-        const fit = group.options.find(option => matchOption(text, option) !== "none" || words(option.label).some(word => text.includes(word)))
+        const fit = group.options.find(option => matchOption(text, option) !== "none" || criteriaWords(option.label).some(word => text.includes(word)))
         return answers.choice(question, (fit ?? group.options[0]!).label, fit ? 0.8 : Math.max(0.4, 1 / group.options.length))
       }
       const best = group.options.find(option => matchOption(text, option) === "include")
