@@ -17,6 +17,7 @@ import { isRuntimeRecord } from "./runtime-type.ts"
 export interface ForgeAccessScope {
   /** `owner/name` of the repository that the token must reach. */
   repository: string
+  baseUrl?: string
   signal?: AbortSignal
   /** Milliseconds the token must stay valid. A cached token that expires sooner is replaced. */
   minLifetime?: number
@@ -73,11 +74,11 @@ function isGitHubDotCom(baseUrl: string | undefined): boolean {
   return baseUrl === undefined || new URL(baseUrl).href === "https://api.github.com/"
 }
 
-function sameGitHubHost(left: string | undefined, right: string | undefined): boolean {
+export function sameGitHubHost(left: string | undefined, right: string | undefined): boolean {
   const root = (value: string | undefined) => {
     if (!value) return "https://github.com"
     const url = new URL(value)
-    const host = url.hostname === "api.github.com" ? "github.com" : url.host
+    const host = url.host === "api.github.com" ? "github.com" : url.host
     return `${url.protocol}//${host}${url.pathname.replace(/\/api\/v3\/?$/, "").replace(/\/+$/, "")}`
   }
   return root(left) === root(right)
@@ -94,26 +95,22 @@ export async function forgeConnection(
   const { forge: kind, repository, baseUrl, signal } = input
   const specs = forgeEnv[kind]
   // Keep the capability context object: Server Env is cached by its identity for one Invocation.
-  const readEnv = async () => await abortable(signal, "Reading the Forge Server Env was aborted.", () => readBuiltInEnv(kind, specs, Object.keys(specs), context))
-  let env: Awaited<ReturnType<typeof readEnv>> | undefined
+  const readEnv = () => abortable(signal, "Reading the Forge Server Env was aborted.", () => readBuiltInEnv(kind, specs, Object.keys(specs), context))
+  const env = baseUrl === undefined ? await readEnv() : undefined
+  const resolvedBaseUrl = baseUrl ?? envString(env?.baseUrl)
   const access = kind === "github" ? readForgeAccess(context.runtimeContext) : undefined
   if (access) {
-    const result = await access(context, { repository, signal })
-    if (result) {
-      if (!baseUrl) env = await readEnv()
-      const host = baseUrl ?? envString(env?.baseUrl)
-      if (sameGitHubHost(host, result.baseUrl)) return { forge: kind, baseUrl: result.baseUrl ?? host, token: result.token }
-    }
+    const result = await access(context, { repository, baseUrl: resolvedBaseUrl, signal })
+    if (result && sameGitHubHost(resolvedBaseUrl, result.baseUrl)) return { forge: kind, baseUrl: result.baseUrl ?? resolvedBaseUrl, token: result.token }
   }
-  env ??= await readEnv()
-  const resolvedBaseUrl = baseUrl ?? envString(env.baseUrl)
+  const credentials = env ?? await readEnv()
   const { useForge } = await loadForge()
   let forge
   try {
     // useForge() reads the App before the token, and routes the repository owner to its installation.
     forge = useForge({
       forge: kind,
-      env: Object.fromEntries(Object.entries(specs).map(([field, spec]) => [spec.names[0], envString(env[field])])),
+      env: Object.fromEntries(Object.entries(specs).map(([field, spec]) => [spec.names[0], envString(credentials[field])])),
       ...(resolvedBaseUrl ? { baseUrl: resolvedBaseUrl } : {}),
     })
   }
