@@ -11,6 +11,7 @@ export type { CollapseWranglerConfigOptions, WranglerEntryConflict, WranglerEntr
 
 export const defaultCloudflareCompatibilityDate = "2026-04-20"
 export const cloudflareRuntimeExternal = "cloudflare:*"
+export const vitehubD1BindingsFile = ".vitehub/d1-bindings.json"
 
 interface CloudflareWranglerConfigOptions {
   outputRoot?: string

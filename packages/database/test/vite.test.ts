@@ -175,7 +175,7 @@ describe("hubDatabase", () => {
     { name: "local SQLite", connection: "url: 'file:local.db',", cloudflare: undefined, providers: [] },
     { name: "remote libSQL", connection: "url: 'libsql://database.example',", cloudflare: undefined, providers: ["cloudflare", "vercel"] },
     { name: "remote libSQL with unresolved D1 fallback", connection: "url: 'libsql://database.example',", cloudflare: "databaseId: '   ', databaseName: '   ',", providers: ["cloudflare", "vercel"] },
-    { name: "D1 with a blank ID", connection: undefined, cloudflare: "databaseId: '   ', databaseName: 'database-name',", providers: [] },
+    { name: "D1 with a blank ID", connection: undefined, cloudflare: "databaseId: '   ', databaseName: 'database-name',", providers: ["cloudflare"] },
     { name: "D1 with a blank name", connection: undefined, cloudflare: "databaseId: 'database-id', databaseName: '   ',", providers: [] },
     { name: "D1 binding", connection: undefined, cloudflare: "databaseId: 'database-id', databaseName: 'database-name',", providers: ["cloudflare"] },
     { name: "D1 HTTP", connection: undefined, cloudflare: "databaseId: 'database-id', databaseName: 'database-name', http: true,", providers: ["cloudflare", "vercel"] },
@@ -200,22 +200,22 @@ describe("hubDatabase", () => {
     expect(supportsHostedDatabaseRuntime("vercel", runtime, {})).toBe(false)
   })
 
-  it("reads provisioned D1 IDs for the Cloudflare hosted runtime", async () => {
+  it("supports the Cloudflare hosted runtime for a named D1 database before and after provisioning", async () => {
     const rootDir = await createTempProject()
     await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare: "databaseName: 'database-name'," })
     const plugin = hubDatabase()
     await resolveConfigResolved(plugin)({ root: rootDir })
     const runtime = plugin.api.getConfig()!
-    expect(supportsHostedDatabaseRuntime("cloudflare", runtime, readProvisionStateSync(rootDir))).toBe(false)
+    expect(supportsHostedDatabaseRuntime("cloudflare", runtime, readProvisionStateSync(rootDir))).toBe(true)
 
     await writeFile(join(rootDir, ".vitehub/provision.json"), JSON.stringify({ cloudflare: { d1: { default: "provisioned-database-id" } } }))
     expect(supportsHostedDatabaseRuntime("cloudflare", runtime, readProvisionStateSync(rootDir))).toBe(true)
   })
 
-  it("merges discovered D1 bindings and migrations into Cloudflare Nitro output", async () => {
+  it.each([true, false])("stages D1 migrations where the merged Wrangler binding reads them (Definition has ID: %s)", async (hasId) => {
     const rootDir = await createTempProject()
     const serverDir = join(rootDir, ".output", "server")
-    await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare: "binding: 'DB', databaseName: 'app', databaseId: 'database-id'," })
+    await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare: `binding: 'DB', databaseName: 'app', ${hasId ? "databaseId: 'database-id'," : ""}` })
     await mkdir(join(rootDir, "server/databases/default/migrations"), { recursive: true })
     await writeFile(join(rootDir, "server/databases/default/migrations/0001_init.sql"), "create table notes (title text);\n")
     const compiledHooks: Array<(...args: never[]) => unknown> = []
@@ -227,7 +227,7 @@ describe("hubDatabase", () => {
     cloudflareNitro.options.cloudflare = {
       wrangler: {
         d1_databases: [
-          { binding: "DB", database_id: "stale-id", database_name: "app" },
+          { binding: "DB", database_id: "nitro-id", database_name: "app", migrations_dir: "custom-migrations", migrations_pattern: "nested/*.sql" },
           { binding: "LEGACY", database_id: "legacy-id", database_name: "legacy" },
         ],
       },
@@ -242,11 +242,15 @@ describe("hubDatabase", () => {
     await resolveConfigResolved(vercelPlugin)({ root: rootDir })
     await Promise.all(compiledHooks.map(hook => hook()))
 
+    const migrationsDir = hasId ? ".vitehub/database/migrations/DB" : "custom-migrations"
     expect(cloudflareNitro.options.cloudflare.wrangler?.d1_databases).toEqual([
-      { binding: "DB", database_id: "database-id", database_name: "app", migrations_dir: ".vitehub/database/migrations/DB" },
+      { binding: "DB", database_id: hasId ? "database-id" : "nitro-id", database_name: "app", migrations_dir: migrationsDir },
       { binding: "LEGACY", database_id: "legacy-id", database_name: "legacy" },
     ])
-    await expect(readFile(join(serverDir, ".vitehub/database/migrations/DB/0001_init.sql"), "utf8")).resolves.toBe("create table notes (title text);\n")
+    await expect(readFile(join(serverDir, migrationsDir, "0001_init.sql"), "utf8")).resolves.toBe("create table notes (title text);\n")
+    const managed = readFile(join(serverDir, ".vitehub/d1-bindings.json"), "utf8")
+    if (hasId) await expect(managed).rejects.toMatchObject({ code: "ENOENT" })
+    else await expect(managed.then(text => JSON.parse(text))).resolves.toEqual([{ binding: "DB", database_name: "app" }])
     expect(vercelNitro.options.cloudflare).toBeUndefined()
   })
 
@@ -358,9 +362,7 @@ describe("hubDatabase", () => {
   })
 
   it.each([
-    { cloudflare: "databaseName: 'database-name',", missing: "cloudflare.databaseId" },
     { cloudflare: "databaseId: 'database-id',", missing: "cloudflare.databaseName" },
-    { cloudflare: "databaseId: '   ', databaseName: 'database-name',", missing: "cloudflare.databaseId" },
     { cloudflare: "databaseId: 'database-id', databaseName: '   ',", missing: "cloudflare.databaseName" },
   ])("rejects incomplete native D1 resources in a Cloudflare Vite build: $cloudflare", async ({ cloudflare, missing }) => {
     for (const name of ["default", "orders"]) {
@@ -378,6 +380,8 @@ describe("hubDatabase", () => {
   it.each([
     { name: "a D1 binding", cloudflare: "databaseId: 'database-id', databaseName: 'database-name',", connection: undefined, provisioned: false },
     { name: "a provisioned D1 database", cloudflare: "databaseName: 'database-name',", connection: undefined, provisioned: true },
+    { name: "a D1 database name and no id", cloudflare: "databaseName: 'database-name',", connection: undefined, provisioned: false },
+    { name: "a D1 database name and a blank id", cloudflare: "databaseId: '   ', databaseName: 'database-name',", connection: undefined, provisioned: false },
     { name: "D1 HTTP", cloudflare: "databaseId: 'database-id', http: true,", connection: undefined, provisioned: false },
     { name: "remote libSQL", cloudflare: undefined, connection: "url: 'libsql://database.example',", provisioned: false },
     { name: "remote libSQL with incomplete D1 options", cloudflare: "databaseName: 'database-name',", connection: "url: 'libsql://database.example',", provisioned: false },
@@ -1071,7 +1075,7 @@ describe("hubDatabase", () => {
     const unprovisioned = await plugin.api.refresh()
     expect(unprovisioned?.databases.default?.cloudflare?.databaseId).toBeUndefined()
     expect(unprovisioned?.definitionDefaults.cloudflareProjections.default?.provisionedId).toBeUndefined()
-    expect(unprovisioned?.definitionDefaults.cloudflareProjections.default?.binding).toBeUndefined()
+    expect(unprovisioned?.definitionDefaults.cloudflareProjections.default?.binding).toBe("DB")
   })
 
   it("writes one Drizzle config per named database migrations directory", async () => {

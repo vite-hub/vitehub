@@ -1,9 +1,10 @@
-import { readFile } from "node:fs/promises"
-import { resolve } from "node:path"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { dirname, relative, resolve, sep } from "node:path"
 
-import { collapseWranglerConfigFile } from "@vite-hub/internal/build/cloudflare"
+import { collapseWranglerConfigFile, isPlaceholderCloudflareId, vitehubD1BindingsFile } from "@vite-hub/internal/build/cloudflare"
 import type { WranglerEntrySpec } from "@vite-hub/internal/build/cloudflare"
 import { isPlainObject } from "@vite-hub/internal/object"
+import { isAbsolute } from "pathe"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -23,6 +24,34 @@ const d1EntrySpec: WranglerEntrySpec = {
   ids: ["database_id", "preview_database_id"],
   preservePlaceholderIds: ["preview_database_id"],
   groups: [["migrations_dir", "migrations_pattern"]],
+}
+
+export async function writeManagedD1Bindings(serverDir: string, bindings: readonly { binding: string, database_name: string, database_id?: string }[]): Promise<void> {
+  const file = resolve(serverDir, vitehubD1BindingsFile)
+  const pending = bindings.flatMap(({ binding, database_name, database_id }) => database_id && !isPlaceholderCloudflareId(database_id) ? [] : [{ binding, database_name }])
+  if (!pending.length) return await rm(file, { force: true })
+  await mkdir(dirname(file), { recursive: true })
+  await writeFile(file, JSON.stringify(pending))
+}
+
+export function assertD1MigrationTargets(bindings: readonly { binding: string, migrations_dir?: string }[], managed: readonly string[]): void {
+  for (const target of managed) {
+    const path = resolve(target)
+    const normalized = relative(resolve("."), path)
+    if (isAbsolute(target) || normalized === "" || normalized === ".." || normalized.startsWith(`..${sep}`)) {
+      throw databaseErrorDiagnostics.DATABASE_D1_MIGRATIONS_DIR_INVALID()
+    }
+  }
+  const managedPaths = new Set(managed.map(target => resolve(target)))
+  const targets = bindings.map(binding => ({ binding: binding.binding, path: resolve(binding.migrations_dir ?? "migrations") }))
+  for (const [index, target] of targets.entries()) {
+    for (const other of targets.slice(index + 1)) {
+      if (!managedPaths.has(target.path) && !managedPaths.has(other.path)) continue
+      if (target.path === other.path || target.path.startsWith(`${other.path}${sep}`) || other.path.startsWith(`${target.path}${sep}`)) {
+        throw databaseErrorDiagnostics.DATABASE_D1_MIGRATIONS_DIR_OVERLAP({ first: target.binding, second: other.binding })
+      }
+    }
+  }
 }
 
 /** The `compiled` hook step: collapses `d1_databases` in the wrangler.json in `serverDir`, at the top level and in each `env`. */
