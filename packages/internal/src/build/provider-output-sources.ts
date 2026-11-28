@@ -8,11 +8,12 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import type { Rolldown } from "vite"
 
 import { createImportPath } from "./paths.ts"
-import { importRolldown } from "./rolldown.ts"
+import { createResolvedAliasPlugin, importRolldown } from "./rolldown.ts"
 import { copyRetainedSourceTree, isPublishedPackagePath, publishedPackagePaths, unlessGone } from "./runtime-package-files.ts"
 import { maskLiterals, scanModule, walk } from "./scan-module.ts"
 
 interface RetainProviderOutputSourcesOptions {
+  aliases?: Record<string, string>
   artifactDir: string
   paths?: string[]
   roots: string[]
@@ -231,6 +232,10 @@ const ignoredSourceDirectories = new Set([
 ])
 
 const ignoredGeneratedDirectories = new Set([".vitehub", ".vitest-tmp"])
+
+function crossesIgnoredDirectory(parent: string, child: string): boolean {
+  return relative(parent, child).split(sep).some(segment => ignoredSourceDirectories.has(segment) || ignoredGeneratedDirectories.has(segment))
+}
 
 function isTransientSourceDirectory(path: string): boolean {
   return basename(path).startsWith(".drizzle-generate-")
@@ -625,7 +630,7 @@ function traceComputedModuleSources(
   return paths
 }
 
-async function traceImportedSources(paths: string[], root: string, configuredRoots: string[]): Promise<Set<string>> {
+async function traceImportedSources(paths: string[], root: string, configuredRoots: string[], aliases?: Record<string, string>): Promise<Set<string>> {
   const entries = paths.filter(path => traceableSourceExtensions.has(extname(path)))
   if (!entries.length) return new Set()
   // Load Rolldown when a trace runs, so code that only imports these helpers does not load it.
@@ -744,7 +749,7 @@ async function traceImportedSources(paths: string[], root: string, configuredRoo
               if (log.code === "UNRESOLVED_IMPORT") throw Object.assign(new Error(log.message), { code: log.code })
             },
             platform: variant.platform,
-            plugins: [tracePlugin],
+            plugins: [createResolvedAliasPlugin(aliases, configuredRoots[0] ?? root, root, false), tracePlugin],
             resolve: { conditionNames: variant.conditions },
           })
           try {
@@ -1001,7 +1006,7 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
     const [index, root] = next.value
     const requested = paths.filter(path => path !== root && pathContains(root, path))
     const nestedConfiguredRoots = configuredRoots.filter(path => pathContains(root, path))
-    const importedSources = await traceImportedSources(requested, root, nestedConfiguredRoots)
+    const importedSources = await traceImportedSources(requested, root, nestedConfiguredRoots, options.aliases)
     const materializedSourcePaths = [...requested, ...importedSources]
     const tsconfigSources = await tsconfigSourcesForPaths(root, materializedSourcePaths)
     materializedSourcePaths.push(...tsconfigSources)
@@ -1135,7 +1140,7 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
         const packageOutput = scopedSegments[ignoredIndex] === "dist" && !containingConfiguredRoot
           && (ignoredIndex === 0 ? packageRoots.has(root) : referencedPackages.has(resolve(root, ...scopedSegments.slice(0, ignoredIndex))))
         if (nestedGeneratedOutput || (ignoredIndex !== -1 && !packageOutput)) {
-          return requested.some(path => pathContains(resolvedSource, path) || pathContains(path, resolvedSource))
+          return requested.some(path => pathContains(resolvedSource, path) || (pathContains(path, resolvedSource) && !crossesIgnoredDirectory(path, resolvedSource)))
             || [...importedSources].some(path => pathContains(resolvedSource, path) || pathContains(path, resolvedSource))
             || requestedOutputRoots.some(outputRoot => pathContains(outputRoot, resolvedSource))
             || configuredOutputClosures.some(outputRoot => pathContains(outputRoot, resolvedSource)
