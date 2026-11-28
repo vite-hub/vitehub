@@ -294,9 +294,9 @@ async function link(): Promise<void> {
             <span class="vitehub-account-step__line" />
           </div>
           <div class="vitehub-account-step__body">
-            <h3 class="vitehub-account-step__title"><span class="sr-only">{{ stepLabel(0, steps[0].done) }} </span>Link an app</h3>
+            <h3 class="vitehub-account-step__title"><span class="sr-only">{{ stepLabel(0, steps[0].done) }} </span>{{ commentsOnly ? "Register your site" : "Add the Console to your config" }}</h3>
             <p v-if="!steps[0].done" class="vitehub-account-step__text">
-              <template v-if="manage">{{ commentsOnly ? "Enter the URL of the site you want to review." : "Enable Console access, deploy your app, then enter its URL." }}</template>
+              <template v-if="manage">{{ commentsOnly ? "Enter the URL of the site you want to review." : "Deploy, then enter the app's URL." }}</template>
               <template v-else>Only owners and admins of {{ teamName }} link apps. Ask one of them to link yours.</template>
             </p>
             <template v-if="active === 'link' && manage">
@@ -308,7 +308,7 @@ async function link(): Promise<void> {
                     <UInput id="vitehub-home-link-url" v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="w-full" :ui="{ base: 'pointer-coarse:h-11' }" />
                     <p v-if="problem" id="vitehub-home-link-problem" role="alert" class="text-[13px] text-error">{{ problem }}</p>
                   </div>
-                  <UCheckbox v-model="commentsOnly" label="Hosted Comments only" />
+                  <UCheckbox v-model="commentsOnly" label="Hosted Comments only" description="Use a browser script to add page review." />
                   <UButton type="submit" icon="i-lucide-link" :label="commentsOnly ? 'Register site' : 'Link app'" class="justify-center justify-self-start max-sm:w-full pointer-coarse:h-11" :loading="busy" />
                 </form>
               </div>
@@ -324,6 +324,7 @@ async function link(): Promise<void> {
             <h3 class="vitehub-account-step__title"><span class="sr-only">{{ stepLabel(1, steps[1].done) }} </span>Connect your app</h3>
             <p v-if="!steps[1].done" class="vitehub-account-step__text">
               <template v-if="active === 'connect' && checking">Checking the app…</template>
+              <template v-else-if="commentsOnly">Add the Comments script to your pages.</template>
               <template v-else>Set one environment variable on the app, then redeploy.</template>
             </p>
             <UButton v-if="active === 'connect' && setupApp" class="justify-self-start" icon="i-lucide-key-round" :label="status[setupApp.id] === 'setup' ? `Show the variable for ${name(setupApp)}` : `Open ${name(setupApp)}`" @click="openAccountProject(setupApp.id)" />
