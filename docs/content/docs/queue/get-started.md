@@ -95,7 +95,7 @@ The route returns `{ "status": "queued", "messageId": "..." }`, and the dev serv
 Processing welcome job <message-id> for dev@example.com
 ```
 
-When the handler throws, the job runs again after 1, 2, and 4 seconds, up to 4 attempts in total. After that, it is a dead job that you can retry from the CLI.
+When the handler throws a retryable error, the job runs again after 1, 2, and 4 seconds, up to 4 attempts in total. After that, it is a dead job that you can retry from the CLI.
 
 List saved jobs, inspect one, or retry a failed job from the CLI:
 
@@ -112,7 +112,7 @@ The list is empty after the handler runs, because ViteHub deletes a job that suc
 ::tutorial-step{title="Build and run on Node"}
 ## Build and run on Node
 
-Build the app, check that ViteHub found the queue, and start the built server:
+Stop the dev server with Ctrl+C, because the built server listens on port 3000 too. Then build the app, check that ViteHub found the queue, and start the built server:
 
 ```bash [commands/build]
 pnpm build
@@ -178,7 +178,7 @@ export default defineConfig({
 :::
 ::
 
-`pnpm dev` still runs the jobs in the dev server, now with the Cloudflare rules: after a failure, the handler runs again at once. [Dev delivery](/docs/queue/limits-and-errors#dev-delivery) lists the rules.
+`pnpm dev` still runs the jobs in the dev server, now with the Cloudflare rules: after a retryable failure, the handler runs again at once. [Dev delivery](/docs/queue/limits-and-errors#dev-delivery) lists the rules.
 
 Install Wrangler, the Cloudflare CLI, to deploy and read the logs:
 
