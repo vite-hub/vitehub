@@ -23,9 +23,9 @@ export function isBlobResultError(value: unknown): value is ResultError<BlobErro
   return value instanceof Error && blobResultCodes.has(Reflect.get(value, "code"))
 }
 
-function isBlobConfigurationError(value: unknown): boolean {
+function isBlobSetupError(value: unknown): value is Error {
   const code = value instanceof Error ? Reflect.get(value, "code") : undefined
-  return typeof code === "string" && /^BLOB_C\d{4}$/.test(code)
+  return typeof code === "string" && (/^BLOB_C\d{4}$/.test(code) || code === "BLOB_R0027")
 }
 
 export function blobError(
@@ -52,6 +52,16 @@ export function blobHttpError(status: number, cause: Diagnostic): BlobHttpError 
   return Object.assign(createError({ body: { code, docs, fix }, cause, message, status }), { code, docs, fix, why })
 }
 
+export async function blobStoreResult<TResult>(
+  operation: BlobOperation,
+  store: string,
+  open: () => Promise<TResult>,
+): Promise<Result<TResult, BlobErrorCode>> {
+  const result = await blobResult(operation, store, open)
+  if (isBlobSetupError(result[0]?.cause)) throw result[0].cause
+  return result
+}
+
 export async function blobResult<TResult>(
   operation: BlobOperation,
   store: string,
@@ -62,7 +72,6 @@ export async function blobResult<TResult>(
   }
   catch (cause) {
     if (isBlobResultError(cause)) return [cause, undefined]
-    if (isBlobConfigurationError(cause)) throw cause
     return [blobError("BLOB_OPERATION_FAILED", operation, store, { cause }), undefined]
   }
 }
