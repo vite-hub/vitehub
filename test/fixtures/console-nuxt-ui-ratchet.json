@@ -1,7 +1,7 @@
 {
   "packages/vite-hub/src/console/runtime/client/app.vue": 3,
   "packages/vite-hub/src/console/runtime/components/console-account-api-keys.vue": 21,
-  "packages/vite-hub/src/console/runtime/components/console-account-env.vue": 33,
+  "packages/vite-hub/src/console/runtime/components/console-account-env.vue": 31,
   "packages/vite-hub/src/console/runtime/components/console-account-home.vue": 13,
   "packages/vite-hub/src/console/runtime/components/console-account-link.vue": 8,
   "packages/vite-hub/src/console/runtime/components/console-account-menu.vue": 7,
@@ -9,7 +9,7 @@
   "packages/vite-hub/src/console/runtime/components/console-account-settings.vue": 13,
   "packages/vite-hub/src/console/runtime/components/console-account-setup.vue": 4,
   "packages/vite-hub/src/console/runtime/components/console-account-shell.vue": 5,
-  "packages/vite-hub/src/console/runtime/components/console-account-sign-in.vue": 9,
+  "packages/vite-hub/src/console/runtime/components/console-account-sign-in.vue": 8,
   "packages/vite-hub/src/console/runtime/components/console-account-snippet.vue": 1,
   "packages/vite-hub/src/console/runtime/components/console-account-team-settings.vue": 6,
   "packages/vite-hub/src/console/runtime/components/console-account-team.vue": 15,
