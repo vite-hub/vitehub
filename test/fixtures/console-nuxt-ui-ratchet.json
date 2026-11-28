@@ -16,7 +16,7 @@
   "packages/vite-hub/src/console/runtime/components/console-account-unlink.vue": 3,
   "packages/vite-hub/src/console/runtime/components/console-activity-feed.vue": 3,
   "packages/vite-hub/src/console/runtime/components/console-add-primitive.vue": 5,
-  "packages/vite-hub/src/console/runtime/components/console-app-settings.vue": 9,
+  "packages/vite-hub/src/console/runtime/components/console-app-settings.vue": 8,
   "packages/vite-hub/src/console/runtime/components/console-app.vue": 26,
   "packages/vite-hub/src/console/runtime/components/console-auth-action.vue": 14,
   "packages/vite-hub/src/console/runtime/components/console-auth-activity.vue": 6,

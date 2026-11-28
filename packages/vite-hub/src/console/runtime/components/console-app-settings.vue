@@ -20,6 +20,7 @@ import ConsoleSectionIcon from "./console-section-icon.vue";
 import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import ConsoleSettingsValue from "./console-settings-value.vue";
+import Icon from "./console-icon.vue";
 
 const props = defineProps<{ sectionsBase: string }>();
 
@@ -183,7 +184,7 @@ onBeforeUnmount(() => unsubscribe?.());
                     <RouterLink :to="primitive.to" class="vitehub-app-settings__row vitehub-app-settings__link" data-focus-inset>
                       <ConsoleSectionIcon :icon="primitive.icon" class="size-4 shrink-0 text-muted" />
                       <span class="min-w-0 flex-1 truncate text-highlighted">{{ primitive.label }}</span>
-                      <UIcon name="i-lucide-chevron-right" class="vitehub-app-settings__chevron size-4 shrink-0 text-dimmed" />
+                      <Icon name="i-lucide-chevron-right" class="vitehub-app-settings__chevron size-4 shrink-0 text-dimmed" aria-hidden="true" />
                     </RouterLink>
                   </li>
                 </ul>
