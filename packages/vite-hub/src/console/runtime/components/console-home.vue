@@ -197,7 +197,7 @@ onBeforeUnmount(() => {
       <template #header>
         <ConsolePageHeader title="Overview" :toggle="false">
           <template v-if="siteUrl || commentsEnabled" #right>
-            <UButton v-if="siteUrl" color="neutral" variant="outline" icon="i-lucide-external-link" label="Visit site" :to="siteUrl" target="_blank" rel="noreferrer" />
+            <UButton v-if="siteUrl" color="neutral" variant="outline" icon="i-lucide-external-link" label="Visit site" data-compact :to="siteUrl" target="_blank" rel="noreferrer" />
             <ConsoleCommentOnSite v-if="commentsEnabled" />
           </template>
         </ConsolePageHeader>

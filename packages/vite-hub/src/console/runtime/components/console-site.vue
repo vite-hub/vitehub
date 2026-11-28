@@ -246,8 +246,8 @@ onBeforeUnmount(() => {
     <ConsolePageHeader title="Site access" :toggle="false">
       <template #right>
         <UButton icon="i-lucide-smartphone" label="Link a phone" variant="ghost" class="max-sm:hidden" @click="linkPhone" />
-        <UButton icon="i-lucide-external-link" label="Open site" variant="ghost" :loading="opening" @click="open" />
-        <UButton icon="i-lucide-user-plus" label="Invite someone" :disabled="!guestGrants.length" @click="startInvite" />
+        <UButton icon="i-lucide-external-link" label="Open site" variant="ghost" data-compact :loading="opening" @click="open" />
+        <UButton icon="i-lucide-user-plus" label="Invite" :disabled="!guestGrants.length" @click="startInvite" />
       </template>
     </ConsolePageHeader>
 

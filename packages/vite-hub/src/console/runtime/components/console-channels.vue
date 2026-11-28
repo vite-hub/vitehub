@@ -418,7 +418,7 @@ onBeforeUnmount(() => {
     <UDashboardPanel id="channels-conversation">
       <ConsolePageHeader title="Channels" :description="selectedThread ?? selected?.channel" :toggle="false">
         <template #right>
-          <UButton v-if="selected?.simulator" label="Open chat" icon="i-lucide-external-link" size="sm" variant="outline" color="neutral" :href="selected.simulator" external target="_blank" rel="noopener" />
+          <UButton v-if="selected?.simulator" label="Open chat" icon="i-lucide-external-link" size="sm" variant="outline" color="neutral" data-compact :href="selected.simulator" external target="_blank" rel="noopener" />
           <template v-if="selectedThread">
             <UButton label="Markdown" icon="i-lucide-download" variant="outline" :loading="downloading === 'markdown'" :disabled="Boolean(downloading)" @click="download('markdown')" />
             <UButton label="JSON" icon="i-lucide-download" variant="outline" :loading="downloading === 'json'" :disabled="Boolean(downloading)" @click="download('json')" />

@@ -23,13 +23,15 @@ describe("shared Console navigation layout", () => {
     expect(invocation).not.toMatch(/import \{[^}]*\bPatchDiff\b[^}]*\} from "@vite-hub\/ui"/)
   })
 
-  it("keeps page header tabs whole and shows only the icon of an icon tab on a phone", () => {
+  it("moves page header tabs to their own row on a phone and keeps compact action labels for screen readers", () => {
     const header = readFileSync(new URL("../src/console/runtime/components/console-page-header.vue", import.meta.url), "utf8")
     expect(header).toMatch(/\.vitehub-page-header__tabs > \[data-slot="root"\] \{\s*width: max-content;/)
-    const phone = header.match(/@media \(width < 40rem\) \{([\s\S]*?)\n\}/)?.[1] ?? ""
-    expect(phone).toContain('.vitehub-page-header__tabs [data-slot="trigger"]:has([data-slot="leadingIcon"]) [data-slot="label"]')
-    expect(phone).toContain("clip-path: inset(50%);")
-    expect(phone).not.toMatch(/display:\s*none|visibility:\s*hidden/)
+    const phone = [...header.matchAll(/@media \(width < 40rem\) \{([\s\S]*?)\n\}/g)].map((match) => match[1]).join("\n")
+    expect(phone).toMatch(/\.vitehub-page-header__tabs \{[^}]*flex-basis: 100%;[^}]*order: 1;/)
+    expect(phone).toContain('.vitehub-page-header__tabs [data-slot="trigger"] [data-slot="leadingIcon"] {\n    display: none;')
+    const compactLabel = phone.match(/\[data-compact\] > \[data-slot="label"\] \{([^}]*)\}/)?.[1] ?? ""
+    expect(compactLabel).toContain("clip-path: inset(50%);")
+    expect(compactLabel).not.toMatch(/display:\s*none|visibility:\s*hidden/)
   })
 
   it("loads only the requested syntax grammar for workspace previews", () => {

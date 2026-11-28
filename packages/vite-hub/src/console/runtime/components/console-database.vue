@@ -421,9 +421,6 @@ onBeforeUnmount(() => {
         :title="view === 'schema' ? 'Schema' : selectedTable?.name || 'Database'"
         :description="database?.database"
       >
-        <template #right>
-          <span class="hidden text-xs text-dimmed sm:inline">Read-only</span>
-        </template>
         <template #tabs>
           <UTabs :model-value="view" :items="viewItems" :content="false" aria-label="View" @update:model-value="selectView" />
         </template>

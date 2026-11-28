@@ -189,6 +189,7 @@ onBeforeUnmount(() => request?.abort());
             icon="i-lucide-heart-pulse"
             label="Check status"
             variant="ghost"
+            data-compact
             :loading="checking"
             :disabled="loading"
             @click="refresh()"

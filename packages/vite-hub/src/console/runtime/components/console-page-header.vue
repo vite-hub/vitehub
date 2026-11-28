@@ -4,14 +4,18 @@ import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleAppCrumb from "./console-app-crumb.vue";
 
 /**
- * The header of every Console page, in one row: the sidebar button, the app, the pages above this one, the title, a
- * quiet mono description such as a collection's glob or a store name, the tabs of the page, and the actions on the
- * right. Content, KV, Database, Blob, and the contributed sections share it, so titles keep one weight, one height, and
- * one place for the next action.
+ * The header of every Console page: the sidebar button, the app, the pages above this one, the title, a quiet mono
+ * description such as a collection's glob or a store name, the tabs of the page, and the actions on the right. Content,
+ * KV, Database, Blob, and the contributed sections share it, so titles keep one weight, one height, and one place for the
+ * next action.
  *
  * Ancestors hide on small screens; Back then leads one level up. A `UTabs` view switch goes in the `tabs` slot, after the
- * title, never in `right`. Tabs keep their full labels and scroll when the row is too narrow. On small screens a tab with
- * an icon shows only the icon, and its label stays in the accessible name.
+ * title, never in `right`. Tabs keep their full labels. On a phone they move to their own row under the title, without
+ * their icons.
+ *
+ * On a phone, a page with a section sidebar shows its title as the button that opens that sidebar, and a button in
+ * `right` with `data-compact` shows only its icon. Its label stays its accessible name. Leave the primary action without
+ * it.
  */
 withDefaults(defineProps<{
   /** One level up. Pages with ancestors usually pass the last one. */
@@ -27,10 +31,27 @@ withDefaults(defineProps<{
 </script>
 
 <template>
-  <UDashboardNavbar class="vitehub-page-header" :ui="{ root: 'border-b border-default', left: 'self-stretch', right: 'gap-1.5' }" :toggle="toggle ? { 'aria-label': 'Open section navigation' } : false">
-    <template #leading>
-      <ConsoleSidebarTrigger />
+  <UDashboardNavbar
+    class="vitehub-page-header"
+    :class="{ 'vitehub-page-header--sections': toggle }"
+    :ui="{ root: 'border-b border-default', left: 'self-stretch', right: 'gap-1.5', toggle: 'max-sm:hidden' }"
+    :toggle="toggle ? { 'aria-label': 'Open section navigation' } : false"
+  >
+    <template #leading="{ sidebarOpen, toggleSidebar }">
+      <span class="contents" :class="{ 'max-sm:hidden': toggle }">
+        <ConsoleSidebarTrigger />
+      </span>
       <UButton v-if="back" :to="back.to" variant="ghost" icon="i-lucide-arrow-left" :aria-label="`Back to ${back.label}`" />
+      <UButton
+        v-if="toggle"
+        class="vitehub-page-header__section-toggle sm:hidden"
+        variant="ghost"
+        trailing-icon="i-lucide-chevron-down"
+        :label="title"
+        :aria-label="`${title}, open section navigation`"
+        :aria-expanded="sidebarOpen?.value ?? false"
+        @click="toggleSidebar?.()"
+      />
     </template>
     <template #title>
       <span class="flex min-w-0 items-center gap-2">
@@ -44,7 +65,7 @@ withDefaults(defineProps<{
           </RouterLink>
           <span class="hidden text-sm font-normal text-dimmed sm:inline" aria-hidden="true">/</span>
         </template>
-        <span class="truncate text-sm font-semibold text-highlighted">{{ title }}</span>
+        <span class="truncate text-sm font-semibold text-highlighted" :class="{ 'max-sm:sr-only': toggle }">{{ title }}</span>
         <span v-if="description" class="hidden truncate font-mono text-xs font-normal text-dimmed sm:inline">{{ description }}</span>
         <slot name="title-trailing" />
       </span>
@@ -66,15 +87,23 @@ withDefaults(defineProps<{
   min-width: 3rem;
 }
 
-/*
- * Tabs follow the title and rest on the bottom border, so the tab line and the border are one line. The tab list draws
- * its line 1px below itself, so the scroller makes room for it and overlaps the border.
- */
+@media (width < 40rem) {
+  .vitehub-page-header--sections [data-slot="title"] {
+    min-width: 0;
+  }
+}
+
+.vitehub-page-header__section-toggle {
+  font-weight: 600;
+  margin-inline-start: -0.625rem;
+  min-width: 0;
+}
+
 .vitehub-page-header__tabs {
-  align-self: flex-end;
+  align-self: stretch;
+  display: flex;
   flex: 0 1 auto;
   margin-bottom: -1px;
-  padding-bottom: 1px;
   margin-inline-start: 0.5rem;
   min-width: 0;
   overflow-x: auto;
@@ -85,14 +114,49 @@ withDefaults(defineProps<{
   width: max-content;
 }
 
+.vitehub-page-header__tabs :is([data-slot="root"], [data-slot="list"], [data-slot="trigger"]) {
+  height: 100%;
+}
+
 @media (width < 40rem) {
-  .vitehub-page-header__tabs [data-slot="trigger"]:has([data-slot="leadingIcon"]) [data-slot="label"] {
-    position: absolute;
-    width: 1px;
+  .vitehub-page-header:has(.vitehub-page-header__tabs) {
+    flex-wrap: wrap;
+    height: auto;
+    row-gap: 0;
+  }
+
+  .vitehub-page-header:has(.vitehub-page-header__tabs) > [data-slot="left"] {
+    display: contents;
+  }
+
+  .vitehub-page-header:has(.vitehub-page-header__tabs) > [data-slot="right"] {
+    height: var(--ui-header-height);
+    margin-inline-start: auto;
+  }
+
+  .vitehub-page-header__tabs {
+    flex-basis: 100%;
+    height: 2.5rem;
+    margin-inline: -0.75rem;
+    order: 1;
+    padding-inline: 0.25rem;
+  }
+
+  .vitehub-page-header__tabs [data-slot="trigger"] [data-slot="leadingIcon"] {
+    display: none;
+  }
+
+  .vitehub-page-header [data-slot="right"] [data-compact]:has(> [data-slot="leadingIcon"]) {
+    padding-inline: 0.375rem;
+  }
+
+  .vitehub-page-header [data-slot="right"] [data-compact] > [data-slot="label"] {
+    clip-path: inset(50%);
     height: 1px;
     overflow: hidden;
-    clip-path: inset(50%);
+    position: absolute;
     white-space: nowrap;
+    width: 1px;
   }
 }
 </style>
