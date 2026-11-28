@@ -7,7 +7,6 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-// A name matches as whole words: "Bar" does not match "barcode", and "not" does not match "another".
 const edge = String.raw`[\p{L}\p{M}\p{N}_]`
 
 function wordPattern(pattern: string): RegExp {

@@ -66,22 +66,15 @@ function gatewayFailed(cause: unknown): ChoicesError {
 
 declare global {
   interface ImportMeta {
-    /** Nitro replaces it with the build mode in every module that it bundles. */
     dev?: boolean
   }
 }
 
-/**
- * Whether this code runs in production host output. Nitro replaces `import.meta.dev` in every module that it bundles,
- * so a production build, such as a Cloudflare Worker, is `false` even without a `NODE_ENV` binding. Outside a Nitro
- * bundle, `import.meta.dev` is undefined and `NODE_ENV` decides.
- */
 function isProduction(): boolean {
   if (import.meta.dev === false) return true
   return globalThis.process?.env?.NODE_ENV === "production"
 }
 
-/** The public reason of a missing gateway API key, or undefined for every other failure. */
 function missingKey(cause: unknown): string | undefined {
   if (!(cause instanceof Error) || Reflect.get(cause, "code") !== "GATEWAYS_R0002") return
   return getPublicAiGatewayDiagnostic(cause)?.message.replace(/^\[vitehub\]\s*/, "") ?? cause.message
@@ -301,10 +294,6 @@ export function defineChoices<const TGroups extends ChoiceGroups>(definition: Ch
   const hints = definition.hints?.trim() ?? ""
   let words: { ask: AiGatewayAsk } | undefined
 
-  /**
-   * Asks the gateway. Outside production, a gateway without its API key answers by word match, with a warning, so an app
-   * runs with no key in dev and tests. In production, the missing key stays a `DECISIONS_R0005` error.
-   */
   async function askGateway(plan: ChoicesPlan, options: AiGatewayAskOptions): Promise<AiGatewayAskResult<AskQuestions>> {
     // SAFETY: The plan questions come from the `ask` builders.
     const questions = plan.questions as AskQuestions
