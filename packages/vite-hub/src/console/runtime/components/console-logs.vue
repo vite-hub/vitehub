@@ -45,17 +45,20 @@ function logDate(timestamp: string) {
   return Number.isFinite(time) ? logDateFormat.format(time) : "";
 }
 const entries = ref<LogEntry[]>([]);
+const phone = useMediaQuery("(max-width: 640px)");
 const {
   list: visibleEntries,
   containerProps,
   wrapperProps,
   scrollTo,
-} = useVirtualList(entries, { itemHeight: 32, overscan: 8 });
+} = useVirtualList(entries, { itemHeight: () => (phone.value ? 52 : 32), overscan: 8 });
 const source = ref<LogSourceInfo>();
 // Without an open event in the URL, or when the open event left the list, the newest event shows.
 const selected = computed(() => entries.value.find((entry) => entry.id === selectedId.value) ?? entries.value[0]);
+function marked(entry: LogEntry): boolean {
+  return phone.value ? selectedId.value === entry.id : selected.value?.id === entry.id;
+}
 const [DefineDetails, Details] = createReusableTemplate<{ heading: boolean }>();
-const phone = useMediaQuery("(max-width: 640px)");
 const detailOpen = computed({
   get: () => phone.value && Boolean(selectedId.value) && selected.value?.id === selectedId.value,
   set: (open: boolean) => {
@@ -241,7 +244,7 @@ onBeforeUnmount(() => {
       <div v-else class="logs-workspace min-h-0 flex-1">
         <section aria-label="Log events" class="flex min-h-0 min-w-0 flex-col">
           <div
-            class="sticky top-0 z-10 flex justify-between bg-default px-4 py-2 text-xs text-muted"
+            class="sticky top-0 z-10 flex justify-between bg-default px-5 py-2 text-xs text-muted"
           >
             <span class="tabular-nums">{{ entries.length === 1 ? "1 event" : `${entries.length} events` }}{{ following ? " · polling every 2s" : "" }}</span>
           </div>
@@ -265,24 +268,24 @@ onBeforeUnmount(() => {
                 v-for="{ data: entry } in visibleEntries"
                 :key="entry.id"
                 class="log-row w-full rounded-md text-left hover:bg-elevated"
-                :class="[{ 'bg-elevated': selected?.id === entry.id }, mode]"
+                :class="[{ 'bg-elevated': marked(entry) }, mode]"
                 data-focus-inset
-                :aria-pressed="selected?.id === entry.id"
+                :aria-pressed="marked(entry)"
                 @click="selectedId = entry.id"
               >
                 <time
-                  class="whitespace-nowrap font-mono text-xs text-muted tabular-nums"
+                  class="log-time whitespace-nowrap font-mono text-xs text-muted tabular-nums"
                   :datetime="entry.timestamp"
                   :title="exactTitle(entry.timestamp)"
                   ><span class="log-date me-[1ch] text-dimmed">{{ logDate(entry.timestamp) }}</span>{{ consoleClockTime(entry.timestamp) }}</time
                 >
-                <span class="font-mono text-xs uppercase" :class="levelClass(entry.level)">{{
+                <span class="log-level font-mono text-xs uppercase" :class="levelClass(entry.level)">{{
                   entry.level
                 }}</span>
-                <span v-if="mode === 'explorer'" class="truncate text-xs text-muted">{{
+                <span v-if="mode === 'explorer'" class="log-service truncate text-xs text-muted">{{
                   entry.service
                 }}</span>
-                <span class="truncate text-[13px]">{{ entry.message }}</span>
+                <span class="log-message truncate text-[13px]">{{ entry.message }}</span>
               </button>
             </div>
           </div>
@@ -401,7 +404,26 @@ onBeforeUnmount(() => {
   }
   .log-row.explorer,
   .log-row.stream {
-    grid-template-columns: 92px 40px minmax(0, 1fr);
+    align-content: center;
+    gap: 2px 8px;
+    grid-template-areas: "message message message" "level time service";
+    grid-template-columns: auto auto minmax(0, 1fr);
+    height: 3.25rem;
+  }
+  .log-row.explorer > .log-service {
+    display: block;
+  }
+  .log-message {
+    grid-area: message;
+  }
+  .log-level {
+    grid-area: level;
+  }
+  .log-time {
+    grid-area: time;
+  }
+  .log-service {
+    grid-area: service;
   }
 }
 </style>
