@@ -95,7 +95,7 @@
     {
       "path": "components/vitehub/sidebar/SidebarSeparator.vue",
       "type": "registry:component",
-      "content": "<template>\n  <hr data-slot=\"sidebar-separator\">\n</template>\n"
+      "content": "<script setup lang=\"ts\">\ndefineOptions({ name: \"SidebarSeparator\" });\n</script>\n\n<template>\n  <hr data-slot=\"sidebar-separator\">\n</template>\n"
     },
     {
       "path": "components/vitehub/sidebar/SidebarTrigger.vue",

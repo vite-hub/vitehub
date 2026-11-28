@@ -33,10 +33,8 @@ export interface Registry {
   items: RegistryItem[];
 }
 
-/** What the builder reads. Every path is relative to `packages/ui/`. */
 export interface RegistrySource {
   read: (path: string) => string;
-  /** The file names in a directory, without subdirectories. */
   list: (directory: string) => string[];
 }
 
@@ -48,11 +46,8 @@ function isRegistry(value: unknown): value is Registry {
   return registryValidator.validate(value).valid;
 }
 
-/** The registry scope. An item's files import another item as `../<name>`, which becomes `@vitehub/<name>`. */
 export const scope = "@vitehub";
-/** shadcn-vue writes a component file without a target under the components alias, after the `components/` segment. */
 const componentRoot = "components/vitehub";
-/** Packages that every Vue app has, so an item does not list them. */
 const implicitPackages = new Set(["vue"]);
 
 const themeTokens = new Set(["font-sans", "font-mono"]);
@@ -75,7 +70,6 @@ export function tokensToCssVars(css: string): CssVars {
   return { theme: pick(root, true), light: pick(root, false), dark: pick(dark, false) };
 }
 
-/** The module specifiers of the `import` statements and CSS `@import` rules in a file. */
 export function importsOf(content: string): string[] {
   const specifiers = [
     ...content.matchAll(/^\s*import\s+(?:type\s+)?(?:[^"';]*?\s+from\s+)?["']([^"']+)["']/gm),
@@ -84,7 +78,6 @@ export function importsOf(content: string): string[] {
   return [...new Set(specifiers)];
 }
 
-/** The registry items and npm packages that a set of files imports. */
 export function dependenciesOf(item: string, contents: string[], versions: Record<string, string>): { registry: string[]; packages: string[] } {
   const registry = new Set<string>();
   const packages = new Set<string>();
@@ -99,7 +92,6 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
     if (specifier.startsWith("/") || /^[a-z]+:/.test(specifier)) throw invariantError(`The registry item "${item}" imports "${specifier}". Import a package or another item.`);
     const name = specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0] ?? specifier;
     if (implicitPackages.has(name)) continue;
-    // ui-sdk is in beta and changes between releases, so an item pins the release that the npm package builds with.
     if (name.startsWith("@ui-sdk/")) {
       const version = versions[name];
       if (!version || !/^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(version)) throw invariantError(`The registry item "${item}" imports ${name}, which packages/ui/package.json does not pin to an exact version.`);
@@ -122,12 +114,6 @@ function packageVersions(read: RegistrySource["read"]): Record<string, string> {
   return versions;
 }
 
-/**
- * Builds the `@vitehub` registry from `registry/registry.json`. An item without `files` publishes the files of
- * `registry/<name>/` to `components/vitehub/<name>/`. Its
- * `registryDependencies` and `dependencies` come from the imports of those files. The index carries no file content;
- * each `<name>.json` does.
- */
 export function buildRegistry({ list, read }: RegistrySource): Record<string, string> {
   const registry: unknown = JSON.parse(read("registry/registry.json"));
   if (!isRegistry(registry)) throw invariantError("registry/registry.json does not match the shadcn-vue registry schema.");

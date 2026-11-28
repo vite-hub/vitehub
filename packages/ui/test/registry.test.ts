@@ -9,6 +9,7 @@ import type { RegistryItem, RegistrySource } from "../registry/registry.ts";
 const ui = new URL("../", import.meta.url);
 const published = new URL("../../../docs/public/r/", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, ui), "utf8");
+const pinned = JSON.parse(read("package.json")).dependencies as Record<string, string>;
 const list = (directory: string) => {
   const url = new URL(directory, ui);
   return existsSync(url) ? readdirSync(url, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name) : [];
@@ -64,8 +65,8 @@ describe("@vitehub registry", () => {
   it("derives the item and package dependencies from the imports", () => {
     expect(item("status")?.registryDependencies).toEqual(["@vitehub/core"]);
     expect(item("copy-button")?.registryDependencies).toEqual(["@vitehub/core"]);
-    expect(item("copy-button")?.dependencies).toEqual(["@lucide/vue", "@ui-sdk/vue@0.1.0-beta.19"]);
-    expect(item("core")?.dependencies).toEqual(["@ui-sdk/core@0.1.0-beta.19"]);
+    expect(item("copy-button")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pinned["@ui-sdk/vue"]}`]);
+    expect(item("core")?.dependencies).toEqual([`@ui-sdk/core@${pinned["@ui-sdk/core"]}`]);
     expect(item("example-status")?.registryDependencies).toEqual(["@vitehub/status"]);
     expect(item("example-copy-button")?.registryDependencies).toEqual(["@vitehub/copy-button"]);
     expect(item("base")?.registryDependencies).toEqual(["@vitehub/theme", "@vitehub/core"]);

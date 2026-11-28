@@ -100,6 +100,8 @@ const pages: Record<string, string> = {
   ConnectionStatusLabel: "connection-status",
   RelativeTime: "relative-time",
   Status: "status",
+  StatusIndicator: "status",
+  StatusLabel: "status",
   SyncStatus: "sync-status",
   SyncStatusIndicator: "sync-status",
   SyncStatusLabel: "sync-status",
