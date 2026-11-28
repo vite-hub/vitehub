@@ -89,9 +89,16 @@ function uiMessageStreamErrorText(error: unknown): string {
 }
 
 /**
+ * Diagnostics whose message and fix are built only from the developer's configuration, never from provider, process, or
+ * user text, so a chat client may show them in full.
+ */
+const publicDiagnosticCodes = new Set(["AGENT_R1016", "AGENT_R1017", "AGENT_R1018", "AGENT_R1019", "AGENT_R1020", "AGENT_R1026"])
+
+/**
  * The `onError` text of an AI SDK UI message stream, which also becomes the `errorText` of a failed tool call. The AI SDK
- * default hides every error, because a provider or tool error can quote a secret. A ViteHub diagnostic with a fix is
- * written for the developer, so the tool card shows its code, message, and fix. Every other error keeps the default.
+ * default hides every error, because a provider or tool error can quote a secret. A ViteHub diagnostic names its code,
+ * so the developer can find the failure; a reviewed public diagnostic also shows its message and fix. Other diagnostic
+ * messages can quote provider or process text, so only the code leaves the server. Every other error keeps the default.
  * A tool that throws a diagnostic arrives wrapped in AGENT_R0009, so the tool's own diagnostic is read from its cause.
  */
 function uiMessageStreamOnErrorText(thrown: unknown): string {
@@ -101,7 +108,8 @@ function uiMessageStreamOnErrorText(thrown: unknown): string {
   const code = readAgentErrorProperty(error, "code")
   const fix = readAgentErrorProperty(error, "fix")
   const message = readAgentErrorProperty(error, "message")
-  if (typeof code !== "string" || typeof fix !== "string" || !fix || typeof message !== "string" || relayedErrorCodes.has(code)) return "An error occurred."
+  if (typeof code !== "string" || !/^[A-Z][A-Z\d_]*$/.test(code) || typeof fix !== "string" || !fix || relayedErrorCodes.has(code)) return "An error occurred."
+  if (!publicDiagnosticCodes.has(code) || typeof message !== "string") return `${code}: The operation failed. The server error with this code has the message and fix.`
   return `${diagnosticErrorText(code, message)}\nFix: ${fix}`
 }
 

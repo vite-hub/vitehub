@@ -56,7 +56,7 @@ async function toolErrorText(error: Error): Promise<unknown> {
     runtime: false,
   })
   // SAFETY: A ui-message-stream output is a ReadableStream of UI message chunks.
-  const output = await streamAgentInline(agent, { memo: () => {}, runtime: "unknown", waitUntil: () => {} }, { prompt: "Look it up." }, { output: "ui-message-stream" }) as ReadableStream<{ errorText?: unknown, type?: unknown }>
+  const output = await streamAgentInline(agent, { memo: (_key, create) => create(), runtime: "unknown", waitUntil: () => {} }, { prompt: "Look it up." }, { output: "ui-message-stream" }) as ReadableStream<{ errorText?: unknown, type?: unknown }>
   const chunks = []
   for await (const chunk of output) chunks.push(chunk)
   return chunks.find(chunk => chunk.type === "tool-output-error")?.errorText
@@ -68,6 +68,12 @@ describe("tool errors in a UI message stream", { timeout: 30_000 }, () => {
     expect(diagnostic.fix).toBeTruthy()
 
     await expect(toolErrorText(diagnostic)).resolves.toBe(`AGENT_R1016: The ChatGPT Connection cannot provide plan access (sign-in).\nFix: ${diagnostic.fix}`)
+  })
+
+  it("shows only the code of a diagnostic whose message can quote provider text", async () => {
+    const providerFailure = Object.assign(new Error("The provider rejected key sk-live-secret."), { code: "CONNECTIONS_PROVIDER_FAILED", fix: "Reconnect the Connection." })
+
+    await expect(toolErrorText(providerFailure)).resolves.toBe("CONNECTIONS_PROVIDER_FAILED: The operation failed. The server error with this code has the message and fix.")
   })
 
   it("hides other tool errors, which can quote a secret", async () => {
