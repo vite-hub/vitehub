@@ -42,16 +42,17 @@ withDefaults(defineProps<{
         <ConsoleSidebarTrigger />
       </span>
       <UButton v-if="back" :to="back.to" variant="ghost" icon="i-lucide-arrow-left" :aria-label="`Back to ${back.label}`" />
-      <UButton
+      <button
         v-if="toggle"
+        type="button"
         class="vitehub-page-header__section-toggle sm:hidden"
-        variant="ghost"
-        trailing-icon="i-lucide-chevron-down"
-        :label="title"
         :aria-label="`${title}, open section navigation`"
         :aria-expanded="sidebarOpen?.value ?? false"
         @click="toggleSidebar?.()"
-      />
+      >
+        <span class="truncate">{{ title }}</span>
+        <Icon name="i-lucide-chevron-down" class="size-4 shrink-0 text-muted" aria-hidden="true" />
+      </button>
     </template>
     <template #title>
       <span class="flex min-w-0 items-center gap-2">
@@ -94,9 +95,26 @@ withDefaults(defineProps<{
 }
 
 .vitehub-page-header__section-toggle {
+  align-items: center;
+  border-radius: var(--radius);
+  color: var(--foreground);
+  display: inline-flex;
+  font-size: 0.875rem;
   font-weight: 600;
+  gap: 0.375rem;
+  height: 2rem;
   margin-inline-start: -0.625rem;
   min-width: 0;
+  padding-inline: 0.625rem;
+}
+
+.vitehub-page-header__section-toggle:hover {
+  background: var(--ui-bg-elevated);
+}
+
+.vitehub-page-header__section-toggle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 
 .vitehub-page-header__tabs {
