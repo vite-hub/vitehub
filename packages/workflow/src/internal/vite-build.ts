@@ -405,6 +405,7 @@ export function hasVercelNativeWorkflowEntry(rootDir: string, definitions: Disco
       }
       return
     }
+    if (!/\.(?:c|m)?[jt]sx?$/.test(file)) return
     const parsed = parseWorkflowModule(file)
     const parsedSource = parsed.outputFiles[0].text
     if (useWorkflowDirectivePattern.test(parsedSource)) {
