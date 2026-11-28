@@ -517,7 +517,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   function installNitroMigrateOnStart() {
     const database = resolvedOptions()
     const settings = resolveMigrateOnStart(database)
-    if (!nitroOptions || !runtimeConfig || !settings || nitroOptions.preset === "nitro-prerender" || (database && "nuxtHostResource" in database)) return
+    if (!nitroOptions || !runtimeConfig || !settings || Reflect.get(resolved ?? {}, "vitehubCliDiscovery") === true || nitroOptions.preset === "nitro-prerender" || (database && "nuxtHostResource" in database)) return
     const dev = Boolean(nitroOptions.dev)
     const databases = dev
       ? selectDevMigrateOnStartDatabases(runtimeConfig)

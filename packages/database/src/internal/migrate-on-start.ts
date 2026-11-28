@@ -2,11 +2,12 @@ import { resolve } from "pathe"
 
 import { readFileSync } from "node:fs"
 
+import { readDatabaseDefinitionConnectionIsStatic } from "../config.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
-import { recordD1MigrationNames } from "./d1-migrations.ts"
+import { listD1Migrations, recordD1MigrationNames } from "./d1-migrations.ts"
 import { readMigrations, readPendingMigration } from "./migration-journal.ts"
 
-import type { MigrationBackup, StartD1Migrations, StartMigration } from "../runtime/migrate-on-start.ts"
+import type { MigrationBackup, ShippedMigrations, StartD1Migrations, StartMigration } from "../runtime/migrate-on-start.ts"
 import type { DatabaseDialect, DatabaseIntegrationOptions, MigrationBackupOptions, ResolvedDBViteConfig } from "../types.ts"
 
 /** The Nitro plugin that applies migrations at boot, relative to the Database project root. */
@@ -55,7 +56,7 @@ export function selectMigrateOnStartDatabases(config: ResolvedDBViteConfig | und
   if (!config || host !== "node") return []
   return config.databaseNames.filter((name) => {
     const database = config.databases[name]!
-    return database.dialect === "postgresql" || isLocalSqliteFile(database)
+    return database.dialect === "postgresql" || (isLocalSqliteFile(database) && (config.definitions ?? []).every(definition => definition.name !== name || readDatabaseDefinitionConnectionIsStatic(definition.handler)))
   })
 }
 
@@ -91,15 +92,10 @@ interface RenderMigrateOnStartOptions {
  * fails only the call that needs it, so a build that never migrates in the server does not fail.
  */
 export function renderShippedMigrationsModule(config: ResolvedDBViteConfig | undefined, settings: Pick<MigrateOnStartSettings, "allowDataLoss" | "backup"> | undefined): string {
-  const databases: Record<string, { d1?: StartD1Migrations, dialect: string, migrations: StartMigration[], migrationsSchema?: string } | { problem: string }> = {}
+  const databases: ShippedMigrations["databases"] = {}
   for (const name of config?.databaseNames ?? []) {
-    try {
-      const database = readShippedDatabaseMigrations(config!, name)
-      if (database) databases[name] = database
-    }
-    catch (error) {
-      databases[name] = { problem: error instanceof Error ? error.message : String(error) }
-    }
+    const database = readShippedDatabaseMigrations(config!, name, false)
+    if (database) databases[name] = database
   }
   return `export default ${JSON.stringify({ allowDataLoss: settings?.allowDataLoss ?? false, ...settings?.backup && { backup: settings.backup }, databases })}\n`
 }
@@ -110,7 +106,7 @@ export function renderShippedMigrationsModule(config: ResolvedDBViteConfig | und
  * when no database has migrations.
  */
 export function renderMigrateOnStartPlugin(config: ResolvedDBViteConfig, options: RenderMigrateOnStartOptions): string | undefined {
-  const databases = options.databases.filter(name => readShippedDatabaseMigrations(config, name))
+  const databases = options.databases.filter(name => readShippedDatabaseMigrations(config, name, !options.dev))
   if (!databases.length) return
   if (options.dev) {
     return [
@@ -177,7 +173,18 @@ function startMigrationsFromEntries(migrationsDir: string, entries: ReturnType<t
   })
 }
 
-function readShippedDatabaseMigrations(config: ResolvedDBViteConfig, name: string) {
+function readShippedDatabaseMigrations(config: ResolvedDBViteConfig, name: string, strict: boolean): ShippedMigrations["databases"][string] | undefined {
+  try {
+    return readDatabaseMigrations(config, name)
+  }
+  catch (error) {
+    if (strict) throw error
+    const fix: unknown = Reflect.get(Object(error), "fix")
+    return { ...typeof fix === "string" && { fix }, problem: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+function readDatabaseMigrations(config: ResolvedDBViteConfig, name: string) {
   const database = config.databases[name]!
   const migrationsDir = resolve(config.rootDir, database.migrationsDir)
   const mayUseD1 = database.dialect === "sqlite" && (database.cloudflare || config.definitionDefaults?.cloudflareProjections[name]?.resource === "opaque")
@@ -189,5 +196,10 @@ function readShippedDatabaseMigrations(config: ResolvedDBViteConfig, name: strin
       return { dataLoss, name: file.name, sql: readFileSync(file.source, "utf8"), statements, tag: file.tag }
     }),
   } : undefined
-  if (migrations.length || d1?.files.length) return { ...d1 && { d1 }, dialect: database.dialect, migrations, ...database.migrationsSchema !== undefined && { migrationsSchema: database.migrationsSchema } }
+  if (!migrations.length && !d1?.files.length) return
+  const sqliteHistory = database.dialect === "sqlite" && !database.cloudflare?.http ? {
+    files: listD1Migrations(migrationsDir).map(({ name, tag }) => ({ name, tag })),
+    table: database.cloudflare?.migrationsTable,
+  } : undefined
+  return { ...d1 && { d1 }, dialect: database.dialect, migrations, ...database.migrationsSchema !== undefined && { migrationsSchema: database.migrationsSchema }, ...sqliteHistory && { sqliteHistory } }
 }
