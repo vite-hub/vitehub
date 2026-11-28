@@ -554,6 +554,7 @@ The page overlay. Renders a `div` with `data-slot="comment-layer"`. Give it a `c
 | `people` | `AvatarStackPerson[]` | `[]` | People on the page, shown in the toolbar's [Avatar Stack](/docs/ui/avatar-stack). |
 | `hotkey` | `string \| false` | `"c"` | The key of comment mode. |
 | `readOnly` | `boolean` | `false` | Hide reply, edit, delete, and status controls. |
+| `canComment` | `boolean` | `true` | Allow a new whole-page draft without affecting permissions on existing threads. |
 | `subjectUrl` | `(subject: CommentSubject) => string \| undefined` | | The page URL of a subject, for links of non-page threads. |
 | `can` | `(action, { thread, message }) => boolean` | | What the user may do in a thread. Defaults to the state's `can`. See [Permissions](#permissions). |
 | `navigate` | `(href: string) => void` | | Opens the page of a listed thread. Defaults to `location.assign`. |
