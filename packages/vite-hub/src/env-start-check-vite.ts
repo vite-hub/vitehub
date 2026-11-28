@@ -1,4 +1,6 @@
-import { describeServerEnv } from "@vite-hub/env/server"
+import { fileURLToPath } from "node:url"
+
+import { serverEnvStartCheckRegistry } from "@vite-hub/env/vite"
 
 import { generatedNitroPlugin } from "./generated-nitro-plugin.ts"
 
@@ -9,6 +11,7 @@ import type { ViteHubHost } from "./deployment.ts"
 const envStartCheckId = "#vitehub/env/start-check"
 const resolvedEnvStartCheckId = `\0${envStartCheckId}`
 const envStartCheckPluginFile = "env-start-check.mjs"
+const envServerRuntimeImport = fileURLToPath(import.meta.resolve("@vite-hub/env/internal/server"))
 
 const startCheckPlugin = [
   `export { default } from ${JSON.stringify(envStartCheckId)}`,
@@ -21,12 +24,11 @@ const startCheckPlugin = [
  * gets an empty plugin and does not load the Env runtime at start.
  */
 export function renderEnvStartCheck(registry: EnvRuntimeRegistry | undefined, host: ViteHubHost): string {
-  const required = registry
-    ? describeServerEnv(registry).entries.some(entry => entry.source === "env" && entry.required && !entry.hasDefault)
-    : false
-  if (!required) return "export default function viteHubEnvStartCheckPlugin() {}\n"
+  const required = registry && serverEnvStartCheckRegistry(registry)
+  if (!required || !Object.keys(required).length) return "export default function viteHubEnvStartCheckPlugin() {}\n"
   return [
-    `import { warnMissingServerEnv } from "#vitehub/env/server"`,
+    `import { warnMissingServerEnv } from ${JSON.stringify(envServerRuntimeImport)}`,
+    `const registry = JSON.parse(${JSON.stringify(JSON.stringify(required))})`,
     "",
     "export default function viteHubEnvStartCheckPlugin(nitroApp) {",
     ...host === "cloudflare"
@@ -35,10 +37,10 @@ export function renderEnvStartCheck(registry: EnvRuntimeRegistry | undefined, ho
           `  nitroApp.hooks.hook("request", (event) => {`,
           "    if (checked) return",
           "    checked = true",
-          "    warnMissingServerEnv(event)",
+          "    warnMissingServerEnv(registry, event)",
           "  })",
         ]
-      : ["  warnMissingServerEnv()"],
+      : ["  warnMissingServerEnv(registry)"],
     "}",
     "",
   ].join("\n")

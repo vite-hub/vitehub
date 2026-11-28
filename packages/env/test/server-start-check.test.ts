@@ -46,6 +46,16 @@ describe("warnMissingServerEnv", () => {
     expect(warn).not.toHaveBeenCalled()
   })
 
+  it("names and resolves an explicit non-canonical host variable", () => {
+    const registry = createRuntimeRegistry({ token: env({ source: env.source("START-CHECK-TOKEN", { canonical: false }) }) })
+    vi.stubEnv("START-CHECK-TOKEN", "")
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    expect(warnMissingServerEnv(registry)).toEqual([{ names: ["START-CHECK-TOKEN"], path: "env.server.token" }])
+    expect(warn.mock.calls[0]?.[0]).toContain('env.server.token (set "START-CHECK-TOKEN")')
+    vi.stubEnv("START-CHECK-TOKEN", "set")
+    expect(warnMissingServerEnv(registry)).toEqual([])
+  })
+
   it("reads Cloudflare bindings from the request and never logs a value", () => {
     vi.stubEnv("START_CHECK_STRIPE_KEY", "")
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})

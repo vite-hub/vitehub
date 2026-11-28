@@ -613,10 +613,10 @@ export function warnMissingServerEnv(registry: EnvRuntimeRegistry, event?: ViteH
   for (const { entry, path } of runtimeRegistryEntries(registry)) {
     if (!isRuntimeEnvEntry(entry) || !entry.required || entry.default !== undefined) continue
     if (readRuntimeSource(entry, env).found) continue
-    missing.push({ names: (entry.source.names || [entry.source.name]).filter(name => hostVariableName.test(name)), path })
+    missing.push({ names: entry.source.names || [entry.source.name], path })
   }
   if (missing.length === 0) return missing
-  const values = missing.map(value => value.names.length ? `${value.path} (set ${value.names.join(" or ")})` : value.path).join(", ")
+  const values = missing.map(({ path, names }) => `${path} (set ${names.map(name => hostVariableName.test(name) ? name : JSON.stringify(name)).join(" or ")})`).join(", ")
   reportDiagnostic(envErrorDiagnostics.ENV_SERVER_VALUES_MISSING({ values }), {})
   return missing
 }

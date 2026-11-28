@@ -1,6 +1,6 @@
 ---
 description: "Fix ENV_SERVER_VALUES_MISSING in ViteHub. A built server started without a required Server Env value. Set the variables that the warning names."
-seo.title: "ENV_SERVER_VALUES_MISSING: Server Env unset at start"
+seo.title: "ENV_SERVER_VALUES_MISSING: Server Env unset"
 ---
 
 A built server logs one `ENV_SERVER_VALUES_MISSING` warning when it starts. The warning names each required Server Env value that has no value and no default, and the host variables that can supply it. The server still starts.
@@ -24,7 +24,7 @@ Set each variable that the warning names where the server runs:
 | Host | Where |
 | --- | --- |
 | Node | The shell or the process manager that runs `node .output/server/index.mjs`. The built server does not read `.env`: use `node --env-file=.env .output/server/index.mjs`. |
-| Cloudflare | `wrangler secret put GITHUB_TOKEN`. For `wrangler dev`, put it in `.output/server/.dev.vars`. |
+| Cloudflare | `wrangler secret put GITHUB_TOKEN`. For `wrangler dev`, put `.dev.vars` in the app root. If you pass `--config .output/server/wrangler.json`, put `.dev.vars` in `.output/server` instead. |
 | Any linked host | `vitehub env push --stage production` sets the host variables from the shell and the stage's `.env` files with the host CLI. |
 
 If the app can run without the value, declare it with `optional: true`:

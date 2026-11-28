@@ -37,6 +37,7 @@ export const nitroRuntimeResolverNames = new Set([
   "vite-hub/optional-owner-imports",
   "vite-hub/cloudflare-sh-syntax",
   "vite-hub/durability",
+  "vite-hub/env-start-check",
   "vite-hub/cloudflare-pkce-challenge",
   "vite-hub/unavailable-services",
 ])

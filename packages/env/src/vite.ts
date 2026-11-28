@@ -671,6 +671,22 @@ function createPublicEnvModuleTypes(publicTypes: Record<string, string>): string
   ].join("\n")
 }
 
+/** Keep only the source metadata that a server startup presence check needs. */
+export function serverEnvStartCheckRegistry(registry: EnvRuntimeRegistry): EnvRuntimeRegistry {
+  const entries: [string, EnvRuntimeRegistryValue][] = []
+  for (const [key, entry] of Object.entries(registry)) {
+    if (isEnvEntry(entry)) {
+      if (entry.required && entry.default === undefined) {
+        entries.push([key, { required: true, secret: entry.secret, source: entry.source }])
+      }
+    } else if (!isProviderEntry(entry) && !isLiteralEntry(entry)) {
+      const nested = serverEnvStartCheckRegistry(entry as EnvRuntimeRegistry)
+      if (Object.keys(nested).length) entries.push([key, nested])
+    }
+  }
+  return Object.fromEntries(entries)
+}
+
 function createServerEnvModule(
   serverRegistry: EnvRuntimeRegistry,
   runtimeImports: Required<EnvRuntimeImportSpecifiers>,
@@ -702,7 +718,6 @@ function createServerEnvModule(
     "export async function unseal(purpose, sealed, options) { return await useSealing().unseal(purpose, sealed, options); }",
     "export async function loadServerEnv(event, options) { return await envRuntime.loadServerEnv(registry, event, { ...options, providers }); }",
     "export async function inspectServerEnv(event, options) { return await envRuntime.inspectServerEnv(registry, event, { ...options, providers }); }",
-    "export function warnMissingServerEnv(event) { return envRuntime.warnMissingServerEnv(registry, event); }",
     "export async function runWithServerEnv(event, callback, options) { return await callback(await loadServerEnv(event, options)); }",
     "",
   ].join("\n")

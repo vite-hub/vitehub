@@ -54,10 +54,10 @@ describe("renderEnvStartCheck", () => {
   const required = createRuntimeEnvRegistry({ token: env({ secret: true, source: env.source("START_CHECK_TOKEN") }) });
 
   it("checks at start on Node and on the first request on Cloudflare", () => {
-    expect(renderEnvStartCheck(required, "node")).toContain("  warnMissingServerEnv()\n");
+    expect(renderEnvStartCheck(required, "node")).toContain("  warnMissingServerEnv(registry)\n");
     const cloudflare = renderEnvStartCheck(required, "cloudflare");
     expect(cloudflare).toContain(`nitroApp.hooks.hook("request"`);
-    expect(cloudflare).toContain("warnMissingServerEnv(event)");
+    expect(cloudflare).toContain("warnMissingServerEnv(registry, event)");
   });
 
   it("loads no Env runtime when no value is required", () => {
@@ -78,13 +78,20 @@ describe("a Node build", () => {
     await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir");
     await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }));
     await writeFile(join(root, "server/api/ping.get.ts"), `export default () => ({ ok: true })\n`);
+    await writeFile(join(root, "provider.mjs"), `if (!process.env.START_CHECK_PROVIDER_URL) throw new Error("Provider evaluated at startup");\nexport default { read: () => ({}) };\n`);
     const { nitro } = (await import("nitro/vite" as string)) as { nitro: () => unknown };
     const builder = await createBuilder({
       logLevel: "silent",
       nitro: { prerender: { routes: ["/api/ping"], failOnError: true } },
       plugins: [
         nitro() as never,
-        vitehub({ host: "node", env: { server: { token: env({ secret: true, source: env.source("START_CHECK_TOKEN") }) } } }),
+        vitehub({ host: "node", env: {
+          providers: { vault: "./provider.mjs" },
+          server: {
+            token: env({ secret: true, source: env.source("START_CHECK_TOKEN") }),
+            vault: env({ optional: true, source: env.provider("vault", "token") }),
+          },
+        } }),
       ],
       root,
     });
