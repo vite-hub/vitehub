@@ -1,17 +1,17 @@
 import { forgeGitAuthHeader, forgeGitCredentials } from "vite-hub/forge"
 import { kv } from "vite-hub/kv"
 import { runSandboxTask } from "vite-hub/sandbox/task"
+import type { WorkflowStepContext } from "vite-hub/workflow"
 
 import type { SandboxResult } from "#shared/jobs"
 
 import { configuredForge } from "../../utils/forge"
 import { log, readRun, saveRun, setStep } from "../../utils/runs"
 
-// A failed check is a result, not an error. Do not clone and test the repository again.
 export const retries = { limit: 0 }
 export const timeout = "15 minutes"
 
-export default async function checks(input: { runId: string, cloneUrl: string, ref?: string, forge: boolean }, signal: AbortSignal) {
+export default async function checks(input: { runId: string, cloneUrl: string, ref?: string, forge: boolean }, { signal }: WorkflowStepContext) {
   const run = await readRun(input.runId)
   await setStep(run, "checks", { status: "running" })
 
@@ -26,12 +26,12 @@ export default async function checks(input: { runId: string, cloneUrl: string, r
   const [error, result] = await runSandboxTask("review", { cloneUrl: input.cloneUrl, ref: input.ref, auth }, { signal })
   if (error) {
     const code = typeof error.data?.code === "string" ? error.data.code : error.code
-    // These codes mean that the host has no Sandbox: no Docker in dev or on Node, no credentials on Vercel.
-    const notConfigured = /NOT_CONFIGURED|UNAVAILABLE|MISSING|CREDENTIAL|DOCKER/i.test(code)
-    run.sandbox = { status: notConfigured ? "not-configured" : "failed", code, message: error.message } satisfies SandboxResult
+    const message = error.cause instanceof Error ? error.cause.message : error.message
+    const hostHasNoSandbox = /NOT_CONFIGURED|UNAVAILABLE|MISSING|CREDENTIAL|DOCKER/i.test(code) || /\bSANDBOX_\w*(?:NOT_CONFIGURED|UNAVAILABLE|MISSING|CREDENTIAL)\b/.test(message)
+    run.sandbox = { status: hostHasNoSandbox ? "not-configured" : "failed", code, message } satisfies SandboxResult
     await kv.set("sandbox:last", { ...run.sandbox, at: new Date().toISOString() })
-    await log(run, "checks", `Sandbox ${run.sandbox.status}: ${error.message}`)
-    await setStep(run, "checks", { status: notConfigured ? "skipped" : "failed", detail: notConfigured ? "Sandbox not configured. See Setup." : error.message })
+    await log(run, "checks", `Sandbox ${run.sandbox.status}: ${message}`)
+    await setStep(run, "checks", { status: hostHasNoSandbox ? "skipped" : "failed", detail: hostHasNoSandbox ? "Sandbox not configured. See Setup." : message })
     return { runId: run.id }
   }
 

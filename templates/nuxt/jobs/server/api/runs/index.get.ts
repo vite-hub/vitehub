@@ -13,6 +13,6 @@ export default defineEventHandler(async (event) => {
   const [error, runs] = await kv.getMany<Run>(page.keys.sort().reverse().slice(0, 50))
   if (error) throw error
   return runs
-    .filter(run => run !== null && (!repository || run.repositoryId === repository))
-    .map(({ log, report, ...run }) => run)
+    .filter((run): run is Run => run !== null && (!repository || run.repositoryId === repository))
+    .map(({ log: _log, report: _report, ...run }) => run)
 })

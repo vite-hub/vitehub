@@ -7,11 +7,9 @@ import { join } from "node:path"
 interface Input {
   cloneUrl: string
   ref?: string
-  /** `http.<url>.extraheader` for a private repository, passed through GIT_CONFIG_* so it is not in the process list. */
   auth?: { key: string, value: string }
 }
 
-// This file runs in the Sandbox, not in the app server. It clones the repository and runs its test and lint scripts.
 export default async function review(input: Input) {
   const lines: string[] = []
   const run = (command: string, args: string[], cwd: string, env: Record<string, string> = {}) => new Promise<number>((resolve) => {

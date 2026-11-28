@@ -7,7 +7,6 @@ import type { Repository } from "#shared/jobs"
 import { requireAdmin } from "../../../utils/admin"
 import { createRun } from "../../../utils/runs"
 
-// "Run now" starts the workflow at once. The nightly Schedule goes through the review Queue.
 export default defineEventHandler(async (event) => {
   await requireAdmin(event)
   const [readError, repository] = await kv.get<Repository>(`repos:${getRouterParam(event, "id")}`)

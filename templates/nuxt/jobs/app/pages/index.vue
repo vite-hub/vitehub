@@ -93,22 +93,24 @@ async function runNightly() {
       </Empty>
 
       <ul v-else class="divide-y rounded-lg border">
-        <li v-for="repository in repositories" :key="repository.id" class="flex items-center gap-3 px-4 py-3">
-          <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+        <li v-for="repository in repositories" :key="repository.id" class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+          <div class="flex min-w-0 flex-1 basis-full flex-col gap-0.5 sm:basis-0">
             <span class="truncate font-mono text-[0.8125rem] font-medium">{{ repository.source }}</span>
             <NuxtLink v-if="lastRun(repository.id)" :to="`/runs/${lastRun(repository.id)!.id}`" class="w-fit rounded-sm text-xs text-muted-foreground hover:text-foreground">
               Last run <NuxtTime :datetime="lastRun(repository.id)!.createdAt" relative />
             </NuxtLink>
             <span v-else class="text-xs text-muted-foreground">No runs yet</span>
           </div>
-          <StatusBadge v-if="lastRun(repository.id)" :status="lastRun(repository.id)!.status" />
-          <Button variant="outline" size="sm" @click="runNow(repository.id)">
-            <PlayIcon aria-hidden="true" />
-            Run now
-          </Button>
-          <Button variant="ghost" size="icon-sm" :aria-label="`Remove ${repository.source}`" @click="remove(repository.id)">
-            <Trash2Icon aria-hidden="true" />
-          </Button>
+          <div class="ml-auto flex items-center gap-3">
+            <StatusBadge v-if="lastRun(repository.id)" :status="lastRun(repository.id)!.status" />
+            <Button variant="outline" size="sm" @click="runNow(repository.id)">
+              <PlayIcon aria-hidden="true" />
+              Run now
+            </Button>
+            <Button variant="ghost" size="icon-sm" :aria-label="`Remove ${repository.source}`" @click="remove(repository.id)">
+              <Trash2Icon aria-hidden="true" />
+            </Button>
+          </div>
         </li>
       </ul>
 

@@ -31,6 +31,8 @@ for (const name of requested) {
 export const selectedTemplates = templates.filter(template => requested.length === 0 || requested.includes(template.name))
 export const selectedMode: Mode = parse(picklist(modes), process.env.VITEHUB_TEMPLATE_MODE || "dev")
 
+export const templateEnv: Record<string, Record<string, string>> = {}
+
 const ports: Record<string, number> = { agent: 29642, dashboard: 29641, jobs: 29643 }
 
 async function portIsFree(port: number) {
@@ -59,11 +61,11 @@ export function nuxt(template: Template, args: string[], preset?: string) {
   })
 }
 
-function spawnServer(command: string, args: string[], cwd: string) {
+function spawnServer(command: string, args: string[], cwd: string, env: Record<string, string> = {}) {
   const child = spawn(command, args, {
     cwd,
     detached: true,
-    env: { ...process.env, NO_COLOR: "1", NUXT_TELEMETRY_DISABLED: "1" },
+    env: { ...process.env, ...env, NO_COLOR: "1", NUXT_TELEMETRY_DISABLED: "1" },
     stdio: ["ignore", "pipe", "pipe"],
   })
   let logs = ""
@@ -107,27 +109,32 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
   const port = Number(process.env.VITEHUB_TEMPLATE_PORT) || ports[template.name] || 29644
   await waitForFreePort(port)
   const origin = `http://127.0.0.1:${port}`
+  const env = templateEnv[template.name] ?? {}
 
   if (mode === "vercel") {
     await nuxt(template, ["build"], "vercel")
+    Object.assign(process.env, env)
     const bridge = await createVercelBridge({ outputDir: join(template.dir, ".vercel/output"), port })
     return { logs: () => "", origin, stop: () => bridge.close() }
   }
 
   let server: ReturnType<typeof spawnServer>
   if (mode === "dev") {
-    server = spawnServer(join(template.dir, "node_modules/.bin/nuxt"), ["dev", "--no-fork", "--host", "127.0.0.1", "--port", String(port)], template.dir)
+    server = spawnServer(join(template.dir, "node_modules/.bin/nuxt"), ["dev", "--no-fork", "--host", "127.0.0.1", "--port", String(port)], template.dir, env)
   }
   else if (mode === "cloudflare") {
     await nuxt(template, ["build"], "cloudflare_module")
-    server = spawnServer(join(repoRoot, "node_modules/.bin/wrangler"), ["dev", "--config", ".output/server/wrangler.json", "--persist-to", ".wrangler/state", "--ip", "127.0.0.1", "--port", String(port), "--local", "--show-interactive-dev-session=false"], template.dir)
+    server = spawnServer(join(repoRoot, "node_modules/.bin/wrangler"), ["dev", "--config", ".output/server/wrangler.json", "--persist-to", ".wrangler/state", "--ip", "127.0.0.1", "--port", String(port), "--local", "--show-interactive-dev-session=false", "--enable-containers=false", ...Object.entries(env).map(([name, value]) => `--var=${name}:${value}`)], template.dir)
   }
   else {
     const image = `vitehub-template-${template.name}:test`
     const container = `vitehub-template-${template.name}-${port}`
     await nuxt(template, ["build"], "node-server")
     await run("docker", ["build", "--tag", image, template.dir], template.dir)
-    const docker = spawnServer("docker", ["run", "--rm", "--name", container, "--publish", `127.0.0.1:${port}:3000`, image], template.dir)
+    const hostSocket = process.env.DOCKER_HOST?.startsWith("unix://") ? process.env.DOCKER_HOST.slice("unix://".length) : "/var/run/docker.sock"
+    const rootlessDockerNeedsRoot = hostSocket === "/var/run/docker.sock" ? [] : ["--user", "root"]
+    const sandboxContainersThroughHostDocker = template.primitives.includes("sandbox") ? ["--volume", `${hostSocket}:/var/run/docker.sock`, ...rootlessDockerNeedsRoot] : []
+    const docker = spawnServer("docker", ["run", "--rm", "--name", container, "--network", "host", ...sandboxContainersThroughHostDocker, "--env", "HOST=127.0.0.1", "--env", `PORT=${port}`, ...Object.entries(env).flatMap(([name, value]) => ["--env", `${name}=${value}`]), image], template.dir)
     server = { ...docker, stop: async () => {
       await run("docker", ["rm", "--force", container], template.dir).catch(() => undefined)
       await docker.stop()

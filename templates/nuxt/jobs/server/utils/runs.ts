@@ -11,7 +11,6 @@ export async function listRepositories(): Promise<Repository[]> {
   return repositories.filter(repository => repository !== null).sort((a, b) => a.addedAt.localeCompare(b.addedAt))
 }
 
-/** Run ids sort by time, so the newest run is last. */
 export async function createRun(repository: Repository, trigger: Run["trigger"], batch?: string): Promise<Run> {
   const run: Run = {
     id: `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`,
@@ -41,7 +40,6 @@ export async function saveRun(run: Run): Promise<void> {
   if (error) throw error
 }
 
-/** Saves the step and tells open run pages through Realtime. */
 export async function setStep(run: Run, name: StepName, patch: Omit<Partial<RunStep>, "name">): Promise<void> {
   const step = run.steps.find(item => item.name === name)!
   Object.assign(step, patch)
@@ -49,12 +47,12 @@ export async function setStep(run: Run, name: StepName, patch: Omit<Partial<RunS
   if (patch.status === "passed" || patch.status === "failed" || patch.status === "skipped") step.finishedAt = new Date().toISOString()
   if (run.status === "queued") run.status = "running"
   await saveRun(run)
-  await notifyRealtimeRoom("runs", run.id, { type: "step", step, status: run.status } satisfies RunNotice)
+  await notifyRealtimeRoom("repositories", run.repositoryId, { type: "step", runId: run.id, step, status: run.status } satisfies RunNotice)
 }
 
 export async function log(run: Run, step: StepName, ...lines: string[]): Promise<void> {
   const added = lines.map(text => ({ at: new Date().toISOString(), step, text }))
   run.log.push(...added)
   await saveRun(run)
-  for (const line of added) await notifyRealtimeRoom("runs", run.id, { type: "log", line } satisfies RunNotice)
+  for (const line of added) await notifyRealtimeRoom("repositories", run.repositoryId, { type: "log", runId: run.id, line } satisfies RunNotice)
 }

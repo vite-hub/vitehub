@@ -1,6 +1,5 @@
 export interface Repository {
   id: string
-  /** `owner/name` on GitHub, or any git URL that the Sandbox can clone. */
   source: string
   branch?: string
   addedAt: string
@@ -49,15 +48,13 @@ export interface Run {
   log: LogLine[]
   checks: Check[]
   sandbox?: SandboxResult
-  /** Where the result was reported on the forge, such as a GitHub commit status. */
   forge?: { status: "posted" | "skipped", detail: string }
   report?: string
 }
 
-/** What `notifyRealtimeRoom()` sends to the run page while a review runs. */
 export type RunNotice =
-  | { type: "step", step: RunStep, status: Run["status"] }
-  | { type: "log", line: LogLine }
+  | { type: "step", runId: string, step: RunStep, status: Run["status"] }
+  | { type: "log", runId: string, line: LogLine }
 
 export interface Digest {
   batch: string

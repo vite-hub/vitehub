@@ -1,7 +1,7 @@
 # {{ data.source }}
 
 ::if{:condition="data.ran"}
-Commit `{{ data.commit }}`: {{ data.summary }}
+Commit {{ data.commit }}: {{ data.summary }}
 
 :insert{:markdown="data.checks"}
 ::else

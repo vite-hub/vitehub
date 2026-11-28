@@ -1,3 +1,5 @@
+import { jobs } from "./flows/jobs.ts"
+
 export interface TemplateApp {
   fetch: (path: string, init?: RequestInit) => Promise<Response>
   origin: string
@@ -40,14 +42,5 @@ export const flows: Record<string, Record<string, Flow>> = {
     sync: "pending",
     webhooks: "pending",
   },
-  jobs: {
-    email: "pending",
-    forge: "pending",
-    "markdown-template": "pending",
-    queue: "pending",
-    realtime: "pending",
-    sandbox: "pending",
-    schedule: "pending",
-    workflow: "pending",
-  },
+  jobs,
 }

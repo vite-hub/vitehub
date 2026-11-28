@@ -25,7 +25,6 @@ export default defineEventHandler(async (event) => {
     .map(entry => ({ name: entry.names?.at(-1) ?? entry.path ?? "", set: entry.status === "available" || entry.status === "defaulted" }))
     .filter(key => key.name in unlocks)
     .map(key => ({ ...key, unlocks: unlocks[key.name] }))
-  // The checks step writes the last Sandbox result. "not-configured" means that this host has no Sandbox.
   const [, sandbox] = await kv.get<SandboxResult & { at: string }>("sandbox:last")
   return { admin: await isAdmin(event), dev: import.meta.dev, keys, sandbox: sandbox ?? undefined }
 })

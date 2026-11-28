@@ -15,7 +15,6 @@ export default async function report(input: { runId: string }) {
     ran: run.sandbox?.status === "ran",
     commit: run.commit ?? "unknown",
     summary: failed.length ? `${failed.length} of ${run.checks.length} checks failed.` : run.checks.length ? "all checks passed." : "the repository has no test or lint script.",
-    // Markdown Template has no loops, so build the table here and insert it as trusted Markdown.
     checks: run.checks.length
       ? ["| Check | Command | Result | Time |", "| --- | --- | --- | --- |", ...run.checks.map(check => `| ${check.name} | \`${check.command}\` | ${check.exitCode === 0 ? "passed" : `exit ${check.exitCode}`} | ${(check.durationMs / 1000).toFixed(1)} s |`)].join("\n")
       : "",

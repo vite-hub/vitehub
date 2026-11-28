@@ -8,12 +8,8 @@ export async function tokenDigest(token: string): Promise<string> {
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("")
 }
 
-/**
- * With `JOBS_ADMIN_TOKEN` set, a request needs the session cookie or `Authorization: Bearer <token>`.
- * Without it, only `nuxt dev` is open: a deployed app answers 401 until the token is set.
- */
 export async function isAdmin(event: H3Event): Promise<boolean> {
-  const token = useServerEnv(event).admin.token
+  const token = useServerEnv(event).admin.token?.unseal()
   if (!token) return import.meta.dev
   const bearer = getRequestHeader(event, "authorization")?.replace(/^Bearer /, "")
   const expected = await tokenDigest(token)

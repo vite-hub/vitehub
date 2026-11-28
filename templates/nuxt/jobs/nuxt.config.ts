@@ -15,7 +15,6 @@ export default defineNuxtConfig({
   vitehub: {
     kv: true,
     sandboxTask: true,
-    // The driver is picked at build time. Without a Resend key, each digest is printed to the server log.
     email: process.env.RESEND_API_KEY ? resend : { driver: "log" },
     env: {
       server: {
@@ -33,7 +32,6 @@ export default defineNuxtConfig({
           token: env({ optional: true, secret: true, source: env.source("VITEHUB_GITHUB_TOKEN") }),
           appId: env({ optional: true, source: env.source("VITEHUB_GITHUB_APP_ID") }),
           privateKey: env({ optional: true, secret: true, source: env.source("VITEHUB_GITHUB_PRIVATE_KEY") }),
-          // GitHub Enterprise Server API, such as https://github.example.com/api/v3.
           apiUrl: env({ optional: true, source: env.source("VITEHUB_GITHUB_BASE_URL") }),
         },
         sandbox: {

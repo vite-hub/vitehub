@@ -1,0 +1,279 @@
+import { execFileSync, spawn } from "node:child_process"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+import { networkInterfaces, tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { afterAll, expect } from "vitest"
+
+import type { Flow, TemplateApp } from "../flows.ts"
+import { selectedMode, selectedTemplates, templateEnv } from "../templates.ts"
+
+const token = "jobs-flow-token"
+const sandboxRuns = selectedMode === "dev" || selectedMode === "docker"
+const requests: { method: string, url: string, authorization?: string, body?: unknown }[] = []
+let commit = ""
+
+if (selectedMode !== "url" && selectedTemplates.some(template => template.name === "jobs")) {
+  const root = mkdtempSync(join(tmpdir(), "vitehub-jobs-fixture-"))
+  const work = join(root, "work")
+  const git = (args: string[], cwd = root) => execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GIT_AUTHOR_EMAIL: "dev@example.com", GIT_AUTHOR_NAME: "Dev", GIT_COMMITTER_EMAIL: "dev@example.com", GIT_COMMITTER_NAME: "Dev", LC_ALL: "C" },
+  }).trim()
+  git(["init", "--quiet", "--initial-branch", "main", work])
+  writeFileSync(join(work, "package.json"), JSON.stringify({ name: "fixture", private: true, scripts: { lint: "node lint.js", test: "node test.js" } }, null, 2))
+  writeFileSync(join(work, "test.js"), "console.log('1 test passed')\n")
+  writeFileSync(join(work, "lint.js"), "console.log('No lint problems')\n")
+  git(["add", "."], work)
+  git(["commit", "--quiet", "--message", "Add fixture"], work)
+  commit = git(["rev-parse", "HEAD"], work)
+  const bare = join(root, "acme/fixture.git")
+  git(["clone", "--quiet", "--bare", work, bare])
+
+  const repository = { id: 1, name: "fixture", full_name: "acme/fixture", owner: { id: 1, login: "acme", type: "Organization" }, private: false, default_branch: "main" }
+  const readBody = async (request: IncomingMessage) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(chunk as Buffer)
+    return Buffer.concat(chunks)
+  }
+  const gitHttp = (request: IncomingMessage, url: URL, body: Buffer, response: ServerResponse) => {
+    const backend = spawn("git", ["http-backend"], {
+      env: {
+        ...process.env,
+        CONTENT_TYPE: request.headers["content-type"] ?? "",
+        GIT_HTTP_EXPORT_ALL: "1",
+        GIT_PROJECT_ROOT: root,
+        HTTP_CONTENT_ENCODING: request.headers["content-encoding"] ?? "",
+        HTTP_GIT_PROTOCOL: String(request.headers["git-protocol"] ?? ""),
+        PATH_INFO: url.pathname,
+        QUERY_STRING: url.search.slice(1),
+        REMOTE_ADDR: request.socket.remoteAddress ?? "",
+        REQUEST_METHOD: request.method ?? "GET",
+      },
+    })
+    const output: Buffer[] = []
+    backend.stdout.on("data", (chunk: Buffer) => output.push(chunk))
+    backend.on("close", () => {
+      const all = Buffer.concat(output)
+      const split = all.indexOf("\r\n\r\n")
+      const headers = all.subarray(0, split).toString("utf8").split("\r\n").map(line => line.split(/:\s*/, 2) as [string, string])
+      const status = Number(headers.find(([name]) => name.toLowerCase() === "status")?.[1].slice(0, 3) ?? 200)
+      response.writeHead(status, Object.fromEntries(headers.filter(([name]) => name.toLowerCase() !== "status"))).end(all.subarray(split + 4))
+    })
+    backend.stdin.end(body)
+  }
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url ?? "/", "http://fixture")
+    const raw = await readBody(request)
+    const body = raw.length && url.pathname.startsWith("/api/") ? JSON.parse(raw.toString("utf8")) as unknown : undefined
+    requests.push({ method: request.method ?? "GET", url: url.pathname, authorization: request.headers.authorization, body })
+    if (url.pathname === "/api/v3/repos/acme/fixture") {
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(repository))
+      return
+    }
+    const status = url.pathname.match(/^\/api\/v3\/repos\/acme\/fixture\/statuses\/(\w+)$/)
+    if (status && request.method === "POST") {
+      response.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ id: requests.length, ...body as object, created_at: new Date().toISOString() }))
+      return
+    }
+    if (url.pathname.startsWith("/acme/fixture.git/")) {
+      gitHttp(request, url, raw, response)
+      return
+    }
+    response.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ message: "Not Found" }))
+  })
+  await new Promise<void>(resolve => server.listen(0, "0.0.0.0", resolve))
+  const address = server.address()
+  if (!address || typeof address === "string") throw new Error("The fake GitHub server has no port.")
+  const lan = Object.entries(networkInterfaces())
+    .filter(([name]) => !/^(?:br-|docker|tailscale|veth|virbr)/.test(name))
+    .flatMap(([, entries]) => entries ?? [])
+    .find(entry => entry.family === "IPv4" && !entry.internal)
+  if (!lan) throw new Error("The Jobs flows need a LAN IPv4 address that Sandbox Task containers can reach.")
+
+  templateEnv.jobs = {
+    DIGEST_TO: "team@example.com",
+    JOBS_ADMIN_TOKEN: token,
+    VITEHUB_GITHUB_BASE_URL: `http://${lan.address}:${address.port}/api/v3`,
+    VITEHUB_GITHUB_TOKEN: "fake-github-token",
+  }
+  afterAll(async () => {
+    await new Promise(resolve => server.close(resolve))
+    rmSync(root, { force: true, recursive: true })
+  })
+}
+
+interface Step { name: string, status: string, detail?: string }
+interface Run {
+  id: string
+  batch?: string
+  checks: { name: string, exitCode: number }[]
+  commit?: string
+  forge?: { status: string, detail: string }
+  log: { step: string, text: string }[]
+  report?: string
+  repositoryId: string
+  sandbox?: { status: string, code?: string, message?: string }
+  status: string
+  steps: Step[]
+  trigger: string
+}
+type Notice = { type: "step", runId: string, step: Step } | { type: "log", runId: string, line: { text: string } }
+
+function api(app: TemplateApp, path: string, init: RequestInit = {}) {
+  return app.fetch(path, { ...init, headers: { "authorization": `Bearer ${token}`, "content-type": "application/json", ...init.headers } })
+}
+
+async function json<T>(response: Response): Promise<T> {
+  const text = await response.text()
+  expect(response.status, text).toBeLessThan(300)
+  return (text ? JSON.parse(text) : undefined) as T
+}
+
+async function listen(app: TemplateApp, room: string) {
+  const notices: Notice[] = []
+  const url = `${app.origin.replace(/^http/, "ws")}/_vitehub/realtime/repositories/${encodeURIComponent(room)}?clientId=${Date.now() % 1_000_000}`
+  // SAFETY: Node's WebSocket accepts `headers`, which the DOM type does not declare.
+  const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[])
+  socket.binaryType = "arraybuffer"
+  socket.addEventListener("message", (event) => {
+    const bytes = new Uint8Array(event.data as ArrayBuffer)
+    if (bytes[0] !== 6) return
+    let length = 0
+    let offset = 1
+    for (let shift = 0; ; shift += 7) {
+      const byte = bytes[offset++]!
+      length += (byte & 0x7F) * 2 ** shift
+      if (byte < 0x80) break
+    }
+    const frame = JSON.parse(new TextDecoder().decode(bytes.subarray(offset, offset + length))) as { kind: string, body: Notice }
+    if (frame.kind === "notice") notices.push(frame.body)
+  })
+  await new Promise((resolve, reject) => {
+    socket.addEventListener("open", resolve, { once: true })
+    socket.addEventListener("error", () => reject(new Error(`The Realtime socket ${url} did not open.`)), { once: true })
+  })
+  return { notices, close: () => socket.close() }
+}
+
+let nightly: Promise<{ run: Run, notices: Notice[] }> | undefined
+
+function nightlyRun(app: TemplateApp) {
+  nightly ??= (async () => {
+    for (const repository of await json<{ id: string }[]>(await api(app, "/api/repositories"))) {
+      await json(await api(app, `/api/repositories/${repository.id}`, { method: "DELETE" }))
+    }
+    const repository = await json<{ id: string }>(await api(app, "/api/repositories", { method: "POST", body: JSON.stringify({ source: "acme/fixture" }) }))
+    const room = await listen(app, repository.id)
+    try {
+      await json(await api(app, "/api/nightly", { method: "POST" }))
+      const deadline = Date.now() + 100_000
+      while (Date.now() < deadline) {
+        const [summary] = await json<Run[]>(await api(app, `/api/runs?repository=${repository.id}`))
+        if (summary && (summary.status === "passed" || summary.status === "failed")) {
+          await new Promise(resolve => setTimeout(resolve, 500))
+          return { run: await json<Run>(await api(app, `/api/runs/${summary.id}`)), notices: room.notices.filter(notice => notice.runId === summary.id) }
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      }
+      throw new Error(`The nightly run of acme/fixture did not finish in 100 seconds. Notices: ${JSON.stringify(room.notices)}`)
+    }
+    finally {
+      room.close()
+    }
+  })()
+  return nightly
+}
+
+const step = (run: Run, name: string) => run.steps.find(item => item.name === name)
+
+export const jobs: Record<string, Flow> = {
+  schedule: async (app) => {
+    const { run } = await nightlyRun(app)
+
+    expect(run.trigger).toBe("schedule")
+    expect(run.batch).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+  },
+  queue: async (app) => {
+    const { run } = await nightlyRun(app)
+    const runs = await json<Run[]>(await api(app, `/api/runs?repository=${run.repositoryId}`))
+
+    expect(runs.map(item => item.id)).toEqual([run.id])
+    expect(step(run, "checkout")?.status).toBe("passed")
+  },
+  workflow: async (app) => {
+    const { run } = await nightlyRun(app)
+
+    expect(run.steps.map(item => [item.name, item.status])).toEqual([
+      ["checkout", "passed"],
+      ["checks", sandboxRuns ? "passed" : "skipped"],
+      ["report", "passed"],
+      ["digest", "passed"],
+    ])
+    expect(run.status).toBe(sandboxRuns ? "passed" : "failed")
+  },
+  sandbox: async (app) => {
+    const { run } = await nightlyRun(app)
+    const setup = await json<{ sandbox?: { status: string } }>(await api(app, "/api/setup"))
+
+    if (sandboxRuns) {
+      expect(run.sandbox).toEqual({ status: "ran" })
+      expect(run.commit).toBe(commit)
+      expect(run.checks.map(check => [check.name, check.exitCode])).toEqual([["test", 0], ["lint", 0]])
+      expect(run.log.map(line => line.text)).toContain("1 test passed")
+    }
+    else {
+      expect(run.sandbox?.status, JSON.stringify(run.sandbox)).toBe("not-configured")
+      expect(step(run, "checks")?.detail).toBe("Sandbox not configured. See Setup.")
+    }
+    expect(setup.sandbox?.status).toBe(run.sandbox?.status)
+  },
+  forge: async (app) => {
+    const { run } = await nightlyRun(app)
+
+    expect(step(run, "checkout")?.detail).toBe("Default branch main.")
+    expect(requests.some(request => request.url === "/api/v3/repos/acme/fixture" && request.authorization === "Bearer fake-github-token")).toBe(true)
+    if (sandboxRuns) {
+      const basic = Buffer.from("x-access-token:fake-github-token").toString("base64")
+      expect(requests.some(request => request.url.startsWith("/acme/fixture.git/") && request.authorization?.replace(/^basic /i, "") === basic)).toBe(true)
+      expect(requests.find(request => request.url === `/api/v3/repos/acme/fixture/statuses/${commit}`)?.body).toMatchObject({ context: "jobs/nightly-review", state: "success" })
+      expect(run.forge?.status).toBe("posted")
+    }
+    else {
+      expect(run.forge?.status).toBe("skipped")
+    }
+  },
+  realtime: async (app) => {
+    const { notices } = await nightlyRun(app)
+    const steps = notices.flatMap(notice => notice.type === "step" ? [`${notice.step.name}:${notice.step.status}`] : [])
+
+    expect(steps).toEqual(expect.arrayContaining(["checkout:running", "checkout:passed", "report:passed", "digest:passed"]))
+    expect(notices.some(notice => notice.type === "log" && notice.line.text.startsWith("Clone "))).toBe(true)
+  },
+  email: async (app) => {
+    const { run } = await nightlyRun(app)
+    const digests = await json<{ batch: string, delivery: Record<string, string>, subject: string, text: string, to?: string }[]>(await api(app, "/api/digests"))
+    const digest = digests.find(item => item.batch === run.batch)
+
+    expect(digest?.to).toBe("team@example.com")
+    expect(digest?.subject).toBe(`Nightly review: ${sandboxRuns ? 0 : 1} of 1 repositories need attention`)
+    expect(digest?.delivery.driver, JSON.stringify(digest?.delivery)).toBe(selectedMode === "dev" ? "outbox" : "log")
+    expect(digest?.delivery.id).toBeTruthy()
+    expect(digest?.text).toContain("acme/fixture")
+  },
+  "markdown-template": async (app) => {
+    const { run } = await nightlyRun(app)
+
+    expect(run.report).toMatch(/^# acme\/fixture/)
+    expect(run.report).not.toContain("{{")
+    if (sandboxRuns) {
+      expect(run.report).toContain(`Commit ${commit}`)
+      expect(run.report).toMatch(/\|\s*test\s*\|/)
+    }
+    else {
+      expect(run.report).toContain("The checks did not run")
+    }
+  },
+}

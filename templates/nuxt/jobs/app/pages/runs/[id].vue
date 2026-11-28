@@ -12,11 +12,15 @@ useSeoMeta({ title: () => run.value ? `${run.value.source} run` : "Run" })
 
 const logBox = useTemplateRef("logBox")
 
-// The workflow sends each step change and log line to the room of this run. Reload the run when a step ends to get the report.
+function isRunNotice(body: unknown): body is RunNotice {
+  return typeof body === "object" && body !== null && "runId" in body && "type" in body
+}
+
 onMounted(() => {
-  const room = connectRealtimeRoom("runs", id)
-  const stop = room.onNotice((notice: RunNotice) => {
-    if (!run.value) return
+  if (!run.value) return
+  const room = connectRealtimeRoom("repositories", run.value.repositoryId)
+  const stop = room.onNotice((notice) => {
+    if (!run.value || !isRunNotice(notice) || notice.runId !== id) return
     if (notice.type === "log") {
       run.value.log.push(notice.line)
       nextTick(() => logBox.value?.scrollTo({ top: logBox.value.scrollHeight }))

@@ -7,7 +7,6 @@ import type { Digest } from "#shared/jobs"
 
 import { readRun, saveRun, setStep } from "../../utils/runs"
 
-// The last run of a nightly batch sends one digest for the whole batch.
 export default async function digest(input: { runId: string }) {
   const run = await readRun(input.runId)
   const failed = run.sandbox?.status !== "ran" || run.checks.some(check => check.exitCode !== 0)
@@ -27,8 +26,6 @@ export default async function digest(input: { runId: string }) {
     return { runId: run.id, status: run.status }
   }
 
-  // Two runs can finish at the same time. Only the one that writes the claim first sends the digest.
-  // Cloudflare KV cannot write a key only when it is absent, so there both can send.
   const [claimError, claimed] = await kv.setIfAbsent(`digest-claims:${run.batch}`, run.id)
   if (!claimError && !claimed) {
     await setStep(run, "digest", { status: "passed", detail: "Another run sent the digest." })
