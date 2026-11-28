@@ -646,10 +646,12 @@ describe("Manual Schedule runs", () => {
     const registry = {
       disabled: async () => defineSchedule({ cron: "0 9 * * *", manual: false, handler: () => {} }),
       cronless: async () => ({ handler: () => {} }) as unknown as ScheduleDefinition,
+      undefinedCron: async () => ({ cron: undefined, handler: () => {} }),
     }
 
     await expect(runScheduleFrom(registry, "disabled")).rejects.toMatchObject({ code: "SCHEDULE_MANUAL_RUN_DISABLED" })
     await expect(runScheduleFrom(registry, "cronless")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
+    await expect(runScheduleFrom(registry, "undefinedCron")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
     await expect(runScheduleFrom(registry, "missing")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
     await expect(runScheduleFrom(registry, "toString")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
     await expect(runScheduleFrom(registry, "")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })

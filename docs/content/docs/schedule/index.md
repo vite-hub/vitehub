@@ -84,7 +84,7 @@ export default defineConfig({
   :::
 
   :::product-feature-item{title="Test without waiting" icon="i-lucide-play-circle" to="/docs/schedule/configure#schedule-definition-options"}
-  Start any schedule by hand with `vitehub schedule run` or from the Console.
+  Run a Static Schedule by hand with `vitehub schedule run` or from the Console, unless it sets `manual: false`.
   :::
 
   :::product-feature-item{title="Uses the cron your host has" icon="i-lucide-cloud-cog" to="/docs/schedule/hosts#provider-output"}

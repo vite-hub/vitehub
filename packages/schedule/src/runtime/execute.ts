@@ -281,6 +281,7 @@ function isStaticScheduleDefinition(value: unknown): value is ScheduleDefinition
     && Object.hasOwn(value, "handler")
     && typeof value.handler === "function"
     && Object.hasOwn(value, "cron")
+    && typeof value.cron === "string"
 }
 
 export async function loadStaticScheduleDefinition(name: string, registry: ScheduleDefinitionRegistry): Promise<ScheduleDefinition | undefined> {

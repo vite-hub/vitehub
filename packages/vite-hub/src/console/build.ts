@@ -15,7 +15,7 @@ import type { ConsoleSectionContent } from "./runtime/definitions.ts"
 import type { ConsoleSectionId } from "./runtime/sections.ts"
 
 export type ConsoleAgentEntry = { handler: string; name: string }
-/** A Static Schedule Definition that does not set `manual: false`. */
+/** A Schedule whose source does not rule out a manual run. */
 type ConsoleScheduleEntry = { handler: string; name: string }
 
 export interface ConsoleBuildCatalog {
@@ -171,7 +171,7 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     if (!entries.includes("served-skills")) entries.push("served-skills")
   }
   const manualSchedules = (schedules ?? [])
-    .filter(definition => definition.manual === true)
+    .filter(definition => definition.manual !== false)
     .map(definition => ({ handler: definition.handler, name: definition.name }))
   const contributed = await collectOperationContributions(await flattenPluginOptions(options.plugins))
   await assertUniqueOperationNames(contributed)
