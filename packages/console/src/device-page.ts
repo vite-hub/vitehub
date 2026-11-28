@@ -2,15 +2,21 @@ import { deviceScript } from "./device-page.injected.ts"
 import { renderStandalonePage } from "./oauth-page.ts"
 
 const styles = `
-form { display: flex; gap: 8px; }
-input, select { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; }
-#code { font-family: ui-monospace, monospace; letter-spacing: 0.08em; text-transform: uppercase; }
-input:focus-visible, select:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-.panel { flex-direction: column; align-items: stretch; }
-.row { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
-.row > span:first-child { color: var(--muted); }
-#code-shown { font-family: ui-monospace, monospace; letter-spacing: 0.08em; }
-label { display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
+form { display: flex; gap: 0.5rem; }
+input, select { flex: 1; min-width: 0; height: 2.5rem; padding: 0 0.75rem; border: 1px solid var(--border-accented); border-radius: 0.375rem; background: var(--bg); color: var(--highlighted); font: inherit; }
+input:focus-visible, select:focus-visible { outline: none; border-color: var(--focus); box-shadow: inset 0 0 0 1px var(--focus); }
+@media (pointer: coarse) { input, select { height: 2.75rem; font-size: 1rem; } }
+#code { font-family: var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
+#code-shown { color: var(--highlighted); font-family: var(--mono); font-size: 1.5rem; line-height: 2rem; font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: 0.08em; }
+#request { display: grid; gap: 1.25rem; }
+#request .panel { display: grid; gap: 0; padding: 0; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; min-height: 2.75rem; padding: 0.5rem 0.75rem; }
+.row + .row, .row + .note { border-top: 1px solid var(--border); }
+.row > :first-child { flex: none; color: var(--muted); }
+.row > :not(:first-child) { min-width: 0; color: var(--highlighted); text-align: end; overflow-wrap: anywhere; }
+.row select { flex: 0 1 12rem; height: 2rem; }
+@media (pointer: coarse) { .row select { height: 2.75rem; } }
+#request .note { padding: 0.625rem 0.75rem; }
 `
 
 export function renderDevicePage(): Response {
@@ -18,20 +24,25 @@ export function renderDevicePage(): Response {
     title: "Connect the ViteHub CLI",
     script: deviceScript,
     styles,
-    body: `      <h1>Connect the ViteHub CLI</h1>
-      <p id="text">One moment.</p>
+    body: `      <div class="intro">
+        <h1 tabindex="-1">Connect the ViteHub CLI</h1>
+        <p id="text">One moment.</p>
+      </div>
       <form id="code-form" hidden>
         <input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-1234" aria-label="Code" required>
         <button type="submit">Continue</button>
       </form>
-      <div id="request" class="panel" hidden>
-        <div class="row"><span>Asked by</span><span id="client"></span></div>
-        <div class="row"><span>Code</span><span id="code-shown"></span></div>
-        <label>Team<select id="team"></select></label>
-        <p class="note">The CLI gets an API key for this team that acts as you for 90 days.</p>
+      <div id="request" hidden>
+        <p id="code-shown"></p>
+        <div class="panel">
+          <div class="row"><span>Requested by</span><span id="client"></span></div>
+          <div class="row"><span>Team</span><span id="team-name"></span><select id="team" aria-label="Team" hidden></select></div>
+          <p class="note">The CLI gets an API key for this team that acts as you for 90 days.</p>
+        </div>
       </div>
       <div id="buttons" class="actions"></div>
-      <p id="sign-in" class="note" hidden>New to ViteHub? <a href="/" target="_blank" rel="noopener">Create an account</a>, then sign in here.</p>
+      <p id="after" class="note" hidden>To revoke the CLI's key, open <a href="/settings#vitehub-settings-api-keys">API keys</a> in Account settings.</p>
+      <p id="sign-in" hidden>New to ViteHub? <a href="/" target="_blank" rel="noopener">Create an account</a>, then sign in here.</p>
       <p role="alert" hidden></p>`,
   })
 }
