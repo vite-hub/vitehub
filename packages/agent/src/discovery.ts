@@ -748,6 +748,7 @@ export function discoverAgentDefinitions(options:
   if (options.mode === "server-agents") {
     const folderDefinitions = discoverFolderAgentDefinitions(options.scanDirs)
     const folderAgentDirs = new Set(folderDefinitions.map(definition => dirname(definition.handler)))
+    const applicationServerDir = options.scanDirs[0]
     const directoryDefinitions = discoverDefinitions("agent", [
       createDirectoryDefinitionSource<DiscoveredAgentDefinition>("server-agents", options.scanDirs, "agents", {
         normalizeName(directory, file) {
@@ -762,10 +763,12 @@ export function discoverAgentDefinitions(options:
           return normalizeDiscoveredAgentName(relative(directory, file).replace(/\.(?:c|m)?[jt]s$/i, "").replace(/\/index$/i, ""))
         },
         createDefinition({ file, name }) {
+          const inApplication = applicationServerDir !== undefined && !relative(resolve(applicationServerDir, "agents"), file).startsWith("..")
           return {
             handler: file,
             name,
             source: "server-agents",
+            ...(inApplication ? { sourceRootDir: dirname(resolve(applicationServerDir)) } : {}),
           }
         },
       }),

@@ -1090,8 +1090,8 @@ function resolveColocatedAgentWorkspaceRoot(file: string): string | undefined {
     : undefined
 }
 
-function resolveWorkspaceSourceRoot(file: string): string {
-  return resolveColocatedAgentWorkspaceRoot(file) ?? dirname(file)
+function resolveWorkspaceSourceRoot(definition: DiscoveredAgentDefinition): string {
+  return resolveColocatedAgentWorkspaceRoot(definition.handler) ?? definition.sourceRootDir ?? dirname(definition.handler)
 }
 
 function generatedWorkspaceSourceRootHelper(name: string, workspaceDefinitionFromOptions: string, typescript = false): string[] {
@@ -1866,7 +1866,7 @@ async function generateAgentDeploymentCatalog(
   }
   const entries = await Promise.all(definitions.map(async (definition, index) => {
     const moduleName = `agent${index}`
-    const sourceRootDir = resolveWorkspaceSourceRoot(definition.handler)
+    const sourceRootDir = resolveWorkspaceSourceRoot(definition)
     const colocatedInstructions = await resolveDeploymentColocatedInstructions(definition)
     const colocatedSkills = readColocatedAgentSkills(definition.handler)
     const agentExpression = `withWorkspaceSourceRoot(agentWithColocatedInstructions(resolveAgentModule(${moduleName}), ${JSON.stringify(colocatedInstructions)}), ${JSON.stringify(sourceRootDir)}, ${JSON.stringify(colocatedInstructions)}, ${JSON.stringify(colocatedSkills)})`
