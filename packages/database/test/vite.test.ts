@@ -393,6 +393,50 @@ describe("hubDatabase", () => {
     expect(buildStart).not.toThrow()
   })
 
+  async function buildStartForVercel(rootDir: string, options?: Parameters<typeof hubDatabase>[0]) {
+    const plugin = hubDatabase(options)
+    await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command: "build", nitro: { preset: "vercel" }, plugins: [{ name: "nitro:main" }], root: rootDir })
+    return () => Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])
+  }
+
+  it("rejects a SQLite Definition without a remote connection when Vite builds for Vercel", async () => {
+    const rootDir = await createTempProject()
+    await writeDefinition(rootDir, "server/databases/default.ts")
+    const buildStart = await buildStartForVercel(rootDir)
+
+    expect(buildStart).toThrow(expect.objectContaining({
+      code: "DATABASE_MISSING_HOSTED_CONNECTION",
+      why: expect.stringContaining("\"default\""),
+    }))
+  })
+
+  it.each([
+    { name: "remote libSQL", cloudflare: undefined, connection: "url: 'libsql://database.example'," },
+    { name: "D1 HTTP", cloudflare: "databaseId: 'database-id', http: true,", connection: undefined },
+  ])("builds a Vercel Definition with $name", async ({ cloudflare, connection }) => {
+    const rootDir = await createTempProject()
+    await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare, connection })
+    const buildStart = await buildStartForVercel(rootDir)
+
+    expect(buildStart).not.toThrow()
+  })
+
+  it("reads an Env URL at runtime when Vite builds for Vercel", async () => {
+    vi.stubEnv("VITEHUB_VITE_TEST_VERCEL_URL", undefined)
+    try {
+      const fromDefinition = await createTempProject()
+      await writeDefinition(fromDefinition, "server/databases/default.ts", "notes", { connection: "url: process.env.VITEHUB_VITE_TEST_VERCEL_URL," })
+      expect(await buildStartForVercel(fromDefinition)).not.toThrow()
+
+      const fromOption = await createTempProject()
+      await writeDefinition(fromOption, "server/databases/default.ts")
+      const url = { kind: "env-variable", source: { kind: "env", name: "VITEHUB_VITE_TEST_VERCEL_URL" } } as const
+      expect(await buildStartForVercel(fromOption, { connection: { url } })).not.toThrow()
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
   it.each([undefined, "binding: 'DB',"])("checks the resolved runtime Env URL with Cloudflare options %s", async (cloudflare) => {
     vi.stubEnv("VITEHUB_VITE_TEST_REMOTE_URL", undefined)
     try {
