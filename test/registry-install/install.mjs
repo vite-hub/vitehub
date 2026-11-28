@@ -89,7 +89,7 @@ const viteFiles = (extraDependencies = {}) => ({
   }, null, 2),
   "index.html": `<!doctype html>
 <html lang="en">
-  <head><meta charset="UTF-8" /><title>registry install</title></head>
+  <head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>registry install</title></head>
   <body><div id="app"></div><script type="module" src="/src/main.ts"></script></body>
 </html>
 `,
@@ -290,7 +290,9 @@ function filesUnder(directory) {
 
 async function flows({ browser, url, app, theme, width }) {
   const context = await browser.newContext({ colorScheme: theme, viewport: { width, height: 900 }, hasTouch: width < 768, isMobile: width < 768 });
-  await context.addInitScript((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+  await context.addInitScript((dark) => {
+    document.addEventListener("DOMContentLoaded", () => document.documentElement.classList.toggle("dark", dark));
+  }, theme === "dark");
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
