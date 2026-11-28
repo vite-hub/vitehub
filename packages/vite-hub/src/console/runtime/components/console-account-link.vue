@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMediaQuery } from "@vueuse/core";
 import { computed, ref, shallowRef, watch } from "vue";
 
 import { linkAccountProject } from "../client/project-session";
@@ -17,6 +18,13 @@ const commentsOnly = shallowRef(false);
 const busy = ref(false);
 const problem = ref<string>();
 const host = computed(() => URL.parse(url.value.trim())?.host || "app.example.com");
+const touch = useMediaQuery("(pointer: coarse)");
+
+function focusDialogOnTouch(event: Event): void {
+  if (!touch.value || !(event.target instanceof HTMLElement)) return;
+  event.preventDefault();
+  event.target.focus();
+}
 
 watch(open, (value) => {
   if (value) {
@@ -45,7 +53,7 @@ async function link(): Promise<void> {
 </script>
 
 <template>
-  <UModal v-model:open="open" title="Link app" :ui="{ content: 'vitehub-account-link' }">
+  <UModal v-model:open="open" title="Link app" :content="{ onOpenAutoFocus: focusDialogOnTouch }" :ui="{ content: 'vitehub-account-link' }">
     <template #body>
       <form id="vitehub-account-link" class="grid gap-4" @submit.prevent="link">
         <UFormField label="App URL" name="url" :error="problem" :ui="{ error: problem ? undefined : 'mt-0' }">
@@ -53,7 +61,7 @@ async function link(): Promise<void> {
           <template #error="{ error }">
             <span role="alert">{{ error }}</span>
           </template>
-          <UInput v-model="url" required type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" class="w-full" :ui="{ base: 'pointer-coarse:h-11' }" autofocus />
+          <UInput v-model="url" required type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" class="w-full" :ui="{ base: 'pointer-coarse:h-11' }" :autofocus="!touch" />
         </UFormField>
         <UFormField label="Name" name="label" hint="Optional">
           <UInput v-model="label" :placeholder="host" class="w-full" :ui="{ base: 'pointer-coarse:h-11' }" />
