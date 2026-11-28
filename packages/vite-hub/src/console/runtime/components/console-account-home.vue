@@ -218,7 +218,7 @@ async function link(): Promise<void> {
             <tr>
               <th scope="col">App</th>
               <th scope="col" class="max-sm:hidden">Last deploy</th>
-              <th scope="col">Status</th>
+              <th scope="col"><span class="max-sm:sr-only">Status</span></th>
               <th scope="col"><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
@@ -251,7 +251,7 @@ async function link(): Promise<void> {
               <td class="whitespace-nowrap">
                 <span class="inline-flex items-center gap-1.5 text-muted">
                   <span class="vitehub-account-shell__dot" :data-status="status[row.app.id] ?? 'checking'" aria-hidden="true" />
-                  {{ accountAppStatusLabels[status[row.app.id] ?? "checking"] }}
+                  <span class="max-sm:sr-only">{{ accountAppStatusLabels[status[row.app.id] ?? "checking"] }}</span>
                 </span>
               </td>
               <td>
