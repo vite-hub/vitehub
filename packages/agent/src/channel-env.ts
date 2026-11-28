@@ -36,8 +36,8 @@ export const builtInChannelEnv: BuiltInChannelEnv = {
   gitlab: forgeEnv.gitlab,
   forgejo: forgeEnv.forgejo,
   slack: {
-    botToken: { names: ["SLACK_BOT_TOKEN"], secret: true },
-    signingSecret: { names: ["SLACK_SIGNING_SECRET"], secret: true },
+    botToken: { names: ["SLACK_BOT_TOKEN"], secret: true, canonical: false },
+    signingSecret: { names: ["SLACK_SIGNING_SECRET"], secret: true, canonical: false },
   },
   teams: {
     // The Teams SDK sends to the service URL of each conversation. TEAMS_API_URL only pins a gateway or an emulator.

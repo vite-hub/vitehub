@@ -1057,8 +1057,8 @@ describe("built-in Channel discovery", () => {
         export default defineAgent({ channels: { slack: slack({ adapter: ${adapter} }) } })
       `)
       expect(discoverAgentChannelEnv({ rootDir: root }).slack).toEqual({
-        botToken: { names: ["SLACK_BOT_TOKEN"], required: false, secret: true },
-        signingSecret: { names: ["SLACK_SIGNING_SECRET"], required: false, secret: true },
+        botToken: { names: ["SLACK_BOT_TOKEN"], required: false, secret: true, canonical: false },
+        signingSecret: { names: ["SLACK_SIGNING_SECRET"], required: false, secret: true, canonical: false },
       })
     }
     finally {
