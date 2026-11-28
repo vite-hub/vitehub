@@ -248,7 +248,7 @@ onBeforeUnmount(() => unsubscribe?.());
                 <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-unlink" label="Unlink app" @click="unlinking = true" />
               </template>
             </ConsoleSettingsCard>
-            <ConsoleAccountUnlink v-model:open="unlinking" :project-id="link.id" :name="app.name" />
+            <ConsoleAccountUnlink v-model:open="unlinking" :project-id="link.id" :name="app.name" :keyed="Boolean(link.publicKey)" />
           </template>
         </ConsoleSettings>
       </main>

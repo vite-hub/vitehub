@@ -3,7 +3,7 @@ import { ref, watch } from "vue";
 
 import { forgetConsoleProject } from "../client/project-session";
 
-const props = defineProps<{ projectId: string, name: string }>();
+const props = defineProps<{ projectId: string, name: string, keyed: boolean }>();
 const open = defineModel<boolean>("open", { required: true });
 
 const busy = ref(false);
@@ -32,7 +32,7 @@ async function unlink(): Promise<void> {
   <UModal
     v-model:open="open"
     :title="`Unlink ${name}?`"
-    description="The link key stops working. Hosted comment threads and replies for this app are permanently deleted."
+    :description="`${keyed ? 'The Console key stops working. ' : ''}Hosted comment threads and replies for this app are permanently deleted.`"
     :dismissible="!busy"
     :close="{ disabled: busy }"
   >
