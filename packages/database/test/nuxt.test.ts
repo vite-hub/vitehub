@@ -1023,8 +1023,42 @@ describe("Database Nuxt integration", () => {
       const hosted = createNuxt({ dev: false, rootDir, vite: {} })
       await hubDatabase({ connection: { url: "libsql://database.example" } })(undefined, hosted.nuxt)
       await expect(callHook(hosted.hooks, "nitro:config", { alias: {}, preset: "vercel" })).resolves.toBeUndefined()
+
+      const explicit = createNuxt({ dev: false, rootDir, vite: {} })
+      await hubDatabase()(undefined, explicit.nuxt)
+      await expect(callHook(explicit.hooks, "nitro:config", { alias: { "@vite-hub/database/runtime/registry": "/custom/database.mjs" }, preset: "vercel" })).resolves.toBeUndefined()
     }
     finally {
+      await rm(rootDir, { recursive: true, force: true })
+    }
+  })
+
+  it.each([
+    ["an Env URL that is not set at build time", "connection: { url: process.env.VITEHUB_TEST_VERCEL_DATABASE_URL },"],
+    ["an Env URL with a local fallback", "connection: { url: process.env.VITEHUB_TEST_VERCEL_DATABASE_URL || \"file:.data/local.db\" },"],
+    ["a connection that the build cannot read", "connection: readConnection(),"],
+  ])("lets a Vercel build through for %s", async (_case, connection) => {
+    const rootDir = await mkdtemp(join(process.cwd(), ".vitest-nuxt-vercel-env-"))
+    const original = process.env.VITEHUB_TEST_VERCEL_DATABASE_URL
+    delete process.env.VITEHUB_TEST_VERCEL_DATABASE_URL
+    try {
+      await writeFile(join(rootDir, "package.json"), '{"private":true,"type":"module"}')
+      await mkdir(join(rootDir, "server/databases"), { recursive: true })
+      await writeFile(join(rootDir, "server/databases/default.ts"), `const readConnection = () => ({ url: process.env.VITEHUB_TEST_VERCEL_DATABASE_URL })\nexport default defineDatabase({ ${connection} schema: {} })\n`)
+      const build = createNuxt({ dev: false, rootDir, vite: {} })
+      await hubDatabase()(undefined, build.nuxt)
+      await expect(callHook(build.hooks, "nitro:config", { alias: {}, preset: "vercel" })).resolves.toBeUndefined()
+
+      process.env.VITEHUB_TEST_VERCEL_DATABASE_URL = "file:.data/local.db"
+      const local = createNuxt({ dev: false, rootDir, vite: {} })
+      await hubDatabase()(undefined, local.nuxt)
+      const result = callHook(local.hooks, "nitro:config", { alias: {}, preset: "vercel" })
+      if (connection.includes("readConnection")) await expect(result).resolves.toBeUndefined()
+      else await expect(result).rejects.toMatchObject({ code: "DATABASE_MISSING_HOSTED_CONNECTION" })
+    }
+    finally {
+      if (original === undefined) delete process.env.VITEHUB_TEST_VERCEL_DATABASE_URL
+      else process.env.VITEHUB_TEST_VERCEL_DATABASE_URL = original
       await rm(rootDir, { recursive: true, force: true })
     }
   })

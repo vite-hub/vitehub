@@ -4,8 +4,8 @@ import { computePackageDir, createImportPath, resolveRuntimeModule as resolveRun
 import { readProvisionedId } from "@vite-hub/internal/provision-state"
 import { resolve } from "pathe"
 
-import { resolveConfigValue } from "../config-value.ts"
-import { isImplicitDefaultDatabase, isStaticD1HttpDefinition, mayUseRemoteLibsql, serializeGeneratedRegistry } from "../config.ts"
+import { isUnsetRuntimeEnvValue, resolveConfigValue } from "../config-value.ts"
+import { isImplicitDefaultDatabase, isStaticD1HttpDefinition, mayUseRemoteLibsql, readDatabaseDefinitionConnectionIsStatic, serializeGeneratedRegistry } from "../config.ts"
 import { implicitDefaultDatabaseContributions } from "../contributions.ts"
 import { resolveCloudflareD1Bindings } from "./cloudflare.ts"
 import { renderDatabaseRuntimeModule } from "./runtime-module.ts"
@@ -186,8 +186,10 @@ function getVercelUnsupportedDatabases(runtimeConfig: ResolvedDBViteConfig) {
     if (database?.dialect === "postgresql") return false
     const hasD1Http = Boolean(database?.cloudflare?.http)
       && hasConfigValue(database.cloudflare?.databaseId)
-    return !hasD1Http
-      && !isRemoteLibsqlConnectionUrl(database?.connection?.url)
+    if (hasD1Http || isRemoteLibsqlConnectionUrl(database?.connection?.url)) return false
+    if (isUnsetRuntimeEnvValue(database?.connection?.url)) return false
+    const definition = runtimeConfig.definitions.find(item => item.name === name)
+    return !definition || readDatabaseDefinitionConnectionIsStatic(definition.handler)
   })
 }
 
