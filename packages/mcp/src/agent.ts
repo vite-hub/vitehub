@@ -30,7 +30,6 @@ export interface AppMcpServerConfig {
   tools?: readonly string[]
 }
 
-/** The MCP caller of an Agent run: the Auth user of the Invoker, or `undefined` when the Invoker has no Auth user. */
 function appMcpCaller(context: AppMcpContext): McpToolCaller | undefined {
   const { invoker } = context
   const userId = invoker.meta?.authUserId
