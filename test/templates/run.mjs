@@ -18,6 +18,9 @@ const { values } = parseArgs({
 
 const mode = values.url ? "url" : values.mode
 if (mode === "url" && !values.template) throw new Error("--url needs --template, because one deployment serves one template.")
+if (mode === "vercel" && (values.template ?? "dashboard").split(",").includes("dashboard")) {
+  throw new Error("Dashboard does not support Vercel. Use --mode dev, docker, or cloudflare, or select another template.")
+}
 
 const vp = resolve(root, "node_modules/.bin/vp")
 if (mode !== "url") {

@@ -1,3 +1,4 @@
 {
-  "20261128141618_optimal_nebula": "0000_optimal_nebula.sql"
+  "20261128141618_optimal_nebula": "0000_optimal_nebula.sql",
+  "20261128214702_team_access": "0001_team_access.sql"
 }

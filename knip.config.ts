@@ -278,7 +278,7 @@ const config: KnipConfiguration = {
     },
     "playground/logs": { entry: appEntries("playground/logs"), vite: false },
     "templates/nuxt/*": { ignoreDependencies: ["vue-tsc"] },
-    "templates/nuxt/dashboard": { entry: matching("templates/nuxt/dashboard", viteHubAppEntries), ignoreDependencies: ["vue-tsc"], paths: { "@/*": ["app/*"], "~~/*": ["./*"] } },
+    "templates/nuxt/dashboard": { entry: matching("templates/nuxt/dashboard", [...viteHubAppEntries, "app/components/*.vue", "server/mcp.ts"]), ignoreDependencies: ["vue-tsc"], paths: { "@/*": ["app/*"], "~~/*": ["./*"] } },
   },
   ignoreWorkspaces: [
     "fixtures/tutorials/chat-app",

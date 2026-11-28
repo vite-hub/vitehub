@@ -1,11 +1,13 @@
+import { createHash, randomBytes } from "node:crypto"
 import { createServer } from "node:http"
 import { expect } from "vitest"
 
 import type { Flow, TemplateApp } from "../flows.ts"
-import { selectedMode } from "../templates.ts"
+import { dashboardClaimCode, selectedMode } from "../templates.ts"
 
 const dev = selectedMode === "dev"
 const run = Date.now().toString(36)
+const password = randomBytes(24).toString("base64url")
 
 const webhookPort = 29651
 const received: { body: string, signature: string | null }[] = []
@@ -43,10 +45,19 @@ function signIn(app: TemplateApp, name = "member") {
       const response = await app.fetch("/api/auth/sign-up/email", {
         method: "POST",
         headers: { "content-type": "application/json", origin: app.origin },
-        body: JSON.stringify({ name: `Smoke ${name}`, email: `${name}-${run}@example.com`, password: "correct horse battery" }),
+        body: JSON.stringify({ name: `Smoke ${name}`, email: `${name}-${run}@example.com`, password }),
       })
       expect(response.status, await response.clone().text()).toBe(200)
-      return response.headers.getSetCookie().map(cookie => cookie.split(";")[0]).join("; ")
+      const cookie = response.headers.getSetCookie().map(cookie => cookie.split(";")[0]).join("; ")
+      const headers = { "content-type": "application/json", origin: app.origin, cookie }
+      if (name === "member") {
+        await json(await app.fetch("/api/auth/vitehub/admin-claim", { method: "POST", headers, body: JSON.stringify({ code: dashboardClaimCode }) }))
+      }
+      if (name === "limited") {
+        const account = await response.json() as { user: { id: string } }
+        await json(await member(app, "/api/auth/admin/set-role", { method: "POST", body: JSON.stringify({ userId: account.user.id, role: "admin" }) }))
+      }
+      return cookie
     })())
   }
   return sessions.get(key)!
@@ -111,6 +122,11 @@ export const dashboard: Record<string, Flow> = {
     expect(page.status).toBe(302)
     expect(page.headers.get("location")).toMatch(/^\/login/)
     expect((await app.fetch("/api/dashboard/me")).status).toBe(401)
+    expect((await member(app, "/dashboard", { redirect: "manual" }, "visitor")).headers.get("location")).toBe("/team-access")
+    for (const path of ["/api/dashboard/customers", "/api/dashboard/posts", "/api/dashboard/me", "/_vitehub/sync/feedback"]) {
+      expect((await member(app, path, {}, "visitor")).status, path).toBe(403)
+    }
+    expect((await member(app, "/api/dashboard/assistant", { method: "POST", body: "{}" }, "visitor")).status).toBe(403)
     const me = await json(await member(app, "/api/dashboard/me"))
     expect(me.email).toBe(`member-${run}@example.com`)
     expect((await member(app, "/dashboard")).status).toBe(200)
@@ -182,6 +198,49 @@ export const dashboard: Record<string, Flow> = {
     expect(metadata).toBeTruthy()
     const resource = await json(await app.fetch(new URL(metadata!).pathname))
     expect(resource.resource).toBe(`${app.origin}/mcp`)
+
+    const redirectUri = "http://127.0.0.1:39999/callback"
+    const registration = await json<{ client_id: string }>(await app.fetch("/api/auth/oauth2/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_name: "Dashboard smoke client", redirect_uris: [redirectUri], token_endpoint_auth_method: "none", grant_types: ["authorization_code"], response_types: ["code"] }),
+    }), 201)
+    const verifier = randomBytes(32).toString("base64url")
+    const params = new URLSearchParams({
+      response_type: "code", client_id: registration.client_id, redirect_uri: redirectUri,
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
+      scope: "openid", resource: `${app.origin}/mcp`, state: run,
+    })
+    const authorize = await app.fetch(`/api/auth/oauth2/authorize?${params}`, { redirect: "manual" })
+    const login = new URL(authorize.headers.get("location")!, app.origin)
+    expect(login.pathname).toBe("/login")
+    const signIn = await app.fetch("/api/auth/sign-in/email", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json", origin: app.origin },
+      body: JSON.stringify({ email: `member-${run}@example.com`, password, oauth_query: login.search.slice(1) }),
+    })
+    const { url } = await json<{ url: string }>(signIn.clone())
+    const consent = new URL(url, app.origin)
+    expect(consent.pathname).toBe("/mcp-consent")
+    const headers = { "content-type": "application/json", origin: app.origin, cookie: signIn.headers.getSetCookie().map(cookie => cookie.split(";")[0]).join("; ") }
+    expect(await (await app.fetch(`${consent.pathname}${consent.search}`, { headers })).text()).toContain("Dashboard smoke client")
+    const accepted = await json<{ url: string }>(await app.fetch("/api/auth/oauth2/consent", {
+      method: "POST", headers, body: JSON.stringify({ accept: true, oauth_query: consent.search.slice(1) }),
+    }))
+    const callback = new URL(accepted.url)
+    expect(`${callback.origin}${callback.pathname}`).toBe(redirectUri)
+    expect(callback.searchParams.get("state")).toBe(run)
+    const token = await json<{ access_token: string }>(await app.fetch("/api/auth/oauth2/token", {
+      method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", client_id: registration.client_id, code: callback.searchParams.get("code")!, code_verifier: verifier, redirect_uri: redirectUri, resource: `${app.origin}/mcp` }),
+    }))
+    const call = await app.fetch("/mcp", {
+      method: "POST", headers: { authorization: `Bearer ${token.access_token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "feedback_stats", arguments: {} } }),
+    })
+    expect(call.status).toBe(200)
+    const body = await call.text()
+    expect(body).toContain('"result"')
+    expect(body).not.toContain('"isError":true')
   },
 
   async sync(app) {
@@ -191,11 +250,15 @@ export const dashboard: Record<string, Flow> = {
     expect(pull.rows.find(row => row.id === id)).toMatchObject({ status: "open" })
     const push = await json<{ results: { status: string }[] }>(await member(app, "/_vitehub/sync/feedback", {
       method: "POST",
-      body: JSON.stringify({ account: pull.account, cursor: pull.cursor, mutations: [{ id: `smoke-${run}`, op: "update", key: id, patch: { status: "planned" } }] }),
+      body: JSON.stringify({ account: pull.account, cursor: pull.cursor, mutations: [
+        { id: `direct-${run}`, op: "update", key: id, patch: { message: "Replacement" } },
+        { id: `invalid-${run}`, op: "action", name: "setStatus", args: { id, status: "not-a-status" } },
+        { id: `smoke-${run}`, op: "action", name: "setStatus", args: { id, status: "planned" } },
+      ] }),
     }))
-    expect(push.results).toMatchObject([{ status: "applied" }])
+    expect(push.results).toMatchObject([{ status: "rejected" }, { status: "rejected" }, { status: "applied" }])
     const after = await json<{ rows: { id: string, status: string }[] }>(await member(app, "/_vitehub/sync/feedback"))
-    expect(after.rows.find(row => row.id === id)).toMatchObject({ status: "planned" })
+    expect(after.rows.find(row => row.id === id)).toMatchObject({ status: "planned", message: "The export button does nothing on Safari." })
   },
 
   async device(app) {
@@ -208,6 +271,12 @@ export const dashboard: Record<string, Flow> = {
   },
 
   async choices(app) {
+    if (dev) {
+      for (let index = 0; index < 94; index++) {
+        const response = await sendFeedback(app, { name: `Customer ${index}`, email: `choices-${index}-${run}@example.com`, topic: "idea", message: "An idea for the large inbox smoke test." })
+        expect(response.status).toBe(201)
+      }
+    }
     const response = await member(app, "/api/dashboard/filters", { method: "POST", body: JSON.stringify({ text: "open bugs" }) })
     if (!dev) {
       expect((await json(response, 422)).message).toContain("TYPESAFE_API_KEY")
@@ -253,9 +322,12 @@ export const dashboard: Record<string, Flow> = {
   async cms(app) {
     const id = `smoke-${run}`
     const draft = { title: "Smoke post", description: "Written by the smoke test.", date: "2026-11-28", body: "The team shipped dark mode." }
-    await json(await member(app, `/api/dashboard/posts/${id}`, { method: "PUT", body: JSON.stringify(draft) }))
+    const write = (ifDigest: string | null, publish = false) => member(app, `/api/dashboard/posts/${id}`, { method: "PUT", body: JSON.stringify({ ...draft, ifDigest, publish }) })
+    const { digest } = await json<{ digest: string }>(await write(null))
+    expect((await write(null)).status).toBe(409)
+    expect((await write(`sha256-${"0".repeat(64)}`)).status).toBe(409)
     expect((await json<{ id: string }[]>(await app.fetch("/api/blog"))).some(post => post.id === id)).toBe(false)
-    await json(await member(app, `/api/dashboard/posts/${id}`, { method: "PUT", body: JSON.stringify({ ...draft, publish: true }) }))
+    await json(await write(digest, true))
     const posts = await json<{ id: string, title: string }[]>(await app.fetch("/api/blog"))
     expect(posts.find(post => post.id === id)).toMatchObject({ title: "Smoke post" })
     expect((await json(await app.fetch(`/api/blog/${id}`))).html).toContain("shipped dark mode")

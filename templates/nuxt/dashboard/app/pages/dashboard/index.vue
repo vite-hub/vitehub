@@ -15,17 +15,45 @@ import { Skeleton } from "@/components/ui/skeleton"
 definePageMeta({ layout: "dashboard" })
 useSeoMeta({ title: "Inbox" })
 
-const inbox = useSync("feedback")
+const inbox = useSync("feedback", {
+  actions: { setStatus: (local, { id, status }) => local.update(id, { status }) },
+})
 const { data: stats } = await useFetch("/api/dashboard/stats")
 const { data: preferences } = await useFetch<Preferences>("/api/dashboard/preferences")
 
-const filters = reactive({
-  status: preferences.value?.inboxStatus ?? "open",
-  topics: [] as string[],
-  customers: [] as string[],
-})
+const manualStatus = ref(preferences.value?.inboxStatus ?? "open")
+const manualTopics = ref<string[]>([])
+type Constraint = { include: readonly string[], exclude: readonly string[] }
+const statusFilter = ref<Constraint>()
+const topicFilter = ref<Constraint>()
+const customerFilter = ref<Constraint>()
 
-watch(() => filters.status, async (inboxStatus) => {
+function matches(value: string, filter: Constraint) {
+  return (!filter.include.length || filter.include.includes(value)) && !filter.exclude.includes(value)
+}
+
+const visibleStatuses = computed(() => statuses.filter(status => statusFilter.value
+  ? matches(status, statusFilter.value)
+  : manualStatus.value === "all" || status === manualStatus.value))
+const statusControl = computed({
+  get: () => visibleStatuses.value.length === statuses.length ? "all" : visibleStatuses.value.length === 1 ? visibleStatuses.value[0]! : "custom",
+  set: (value) => {
+    if (value === "custom") return
+    statusFilter.value = undefined
+    manualStatus.value = value
+  },
+})
+const topicsSelected = computed(() => topicFilter.value
+  ? topics.filter(topic => matches(topic, topicFilter.value!))
+  : manualTopics.value)
+
+function toggleTopic(topic: string) {
+  const selected = topicsSelected.value
+  manualTopics.value = selected.includes(topic) ? selected.filter(item => item !== topic) : [...selected, topic]
+  topicFilter.value = undefined
+}
+
+watch(manualStatus, async (inboxStatus) => {
   if (!preferences.value || preferences.value.inboxStatus === inboxStatus) return
   preferences.value = await $fetch<Preferences>("/api/dashboard/preferences", { method: "PUT", body: { ...preferences.value, inboxStatus } })
 })
@@ -33,20 +61,22 @@ watch(() => filters.status, async (inboxStatus) => {
 const ask = useChoices<typeof inboxFilters>({
   resolve: (text, { signal }) => $fetch("/api/dashboard/filters", { method: "POST", body: { text }, signal }),
   onSelect: (selection) => {
-    filters.status = selection.status.include.length === 1 ? selection.status.include[0]! : "all"
-    filters.topics = selection.topic.include
-    filters.customers = selection.customer.include
+    statusFilter.value = selection.status
+    topicFilter.value = selection.topic.include.length || selection.topic.exclude.length ? selection.topic : undefined
+    customerFilter.value = selection.customer.include.length || selection.customer.exclude.length ? selection.customer : undefined
   },
   onClear: () => {
-    filters.topics = []
-    filters.customers = []
+    statusFilter.value = undefined
+    topicFilter.value = undefined
+    customerFilter.value = undefined
+    manualTopics.value = []
   },
 })
 
 const rows = computed(() => inbox.rows
-  .filter(row => filters.status === "all" || row.status === filters.status)
-  .filter(row => !filters.topics.length || filters.topics.includes(row.topic))
-  .filter(row => !filters.customers.length || filters.customers.includes(row.customerId))
+  .filter(row => visibleStatuses.value.includes(row.status))
+  .filter(row => topicFilter.value ? matches(row.topic, topicFilter.value) : !manualTopics.value.length || manualTopics.value.includes(row.topic))
+  .filter(row => !customerFilter.value || matches(row.customerId, customerFilter.value))
   .toSorted((a, b) => b.createdAt - a.createdAt))
 
 const statusLabels = computed<Record<string, string>>(() => ({ all: t`All`, open: t`Open`, planned: t`Planned`, done: t`Done` }))
@@ -55,7 +85,7 @@ const { locale } = useLocale()
 
 async function setStatus(id: string, status: string) {
   const next = statuses.find(value => value === status)
-  if (next) await inbox.update(id, { status: next })
+  if (next) await inbox.actions.setStatus({ id, status: next })
 }
 </script>
 
@@ -89,15 +119,16 @@ async function setStatus(id: string, status: string) {
       </form>
       <p v-if="ask.error.value" role="alert" class="text-sm text-vh-text-error">{{ ask.error.value.message }}</p>
       <div class="flex flex-wrap items-center gap-2">
-        <NativeSelect v-model="filters.status" class="w-36" :aria-label="t`Status`">
+        <NativeSelect v-model="statusControl" class="w-36" :aria-label="t`Status`">
+          <option v-if="statusControl === 'custom'" value="custom" disabled>{{ visibleStatuses.join(", ") || t`No statuses` }}</option>
           <option v-for="(label, value) in statusLabels" :key="value" :value="value">{{ label }}</option>
         </NativeSelect>
-        <Button v-for="topic in topics" :key="topic" size="sm" :variant="filters.topics.includes(topic) ? 'secondary' : 'ghost'" :aria-pressed="filters.topics.includes(topic)" @click="filters.topics = filters.topics.includes(topic) ? filters.topics.filter(item => item !== topic) : [...filters.topics, topic]">
+        <Button v-for="topic in topics" :key="topic" size="sm" :variant="topicsSelected.includes(topic) ? 'secondary' : 'ghost'" :aria-pressed="topicsSelected.includes(topic)" @click="toggleTopic(topic)">
           {{ topic }}
         </Button>
-        <Badge v-if="filters.customers.length" variant="outline">
-          {{ t`${filters.customers.length} customers` }}
-          <button type="button" class="cursor-pointer" :aria-label="t`Clear customers`" @click="filters.customers = []"><XIcon aria-hidden="true" /></button>
+        <Badge v-if="customerFilter" variant="outline">
+          {{ t`Customer filter` }}
+          <button type="button" class="cursor-pointer" :aria-label="t`Clear customers`" @click="customerFilter = undefined"><XIcon aria-hidden="true" /></button>
         </Badge>
         <span class="ms-auto flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="sync-status">
           <span class="size-1.5 rounded-full" :class="inbox.live ? 'bg-ui-success' : 'bg-ui-border-accented'" aria-hidden="true" />

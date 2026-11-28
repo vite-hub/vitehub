@@ -13,7 +13,7 @@ export default defineEventHandler(async (event) => {
   const { prompt } = await readValidatedBody(event, v.object({ prompt: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(2000)) }))
   const [error, result] = await runAgent(assistant, {
     prompt,
-    context: { invoker: { id: user.id, kind: "user", label: user.email } },
+    context: { invoker: { id: user.id, kind: "user", label: user.email, meta: { authUserId: user.id } } },
   }, { runtimeContext: getRuntimeContext(event) })
   if (error) {
     console.error(error.cause)

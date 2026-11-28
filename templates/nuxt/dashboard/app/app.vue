@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Toaster } from "@/components/ui/toast"
+import { useTheme } from "@/composables/theme"
 
 const theme = useTheme()
 const { locale } = useLocale()
