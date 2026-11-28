@@ -242,7 +242,7 @@ onBeforeUnmount(() => unsubscribe?.());
           <template v-else-if="section === 'danger' && link">
             <ConsoleSettingsCard title="Unlink app" :description="`Unlink ${app.name} for the whole team and permanently delete its hosted comments. The site keeps running.`" danger>
               <template #footer>
-                <template v-if="link.keyVariable">After this, <code>{{ link.keyVariable }}</code> stops working. Remove it from the app.</template>
+                <template v-if="link.keyVariable">After this, <code class="break-all">{{ link.keyVariable }}</code> stops working. Remove it from the app.</template>
               </template>
               <template #action>
                 <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-unlink" label="Unlink app" @click="unlinking = true" />
