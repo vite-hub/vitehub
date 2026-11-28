@@ -1,5 +1,24 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
-import { basename, dirname, join, relative } from "node:path"
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+
+export function flatAgentProjectSourceRoot(handler: string, serverDir: string | undefined, projectRoot: string | undefined): string | undefined {
+  if (!serverDir || !projectRoot) return
+  const path = relative(resolve(serverDir, "agents"), handler)
+  if (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`)) return resolve(projectRoot)
+}
+
+export function resolveColocatedAgentWorkspaceRoot(handler: string): string | undefined {
+  const directory = join(dirname(handler), "workspace")
+  return existsSync(directory) && statSync(directory).isDirectory() ? directory : undefined
+}
+
+export function resolveDiscoveredAgentSourceRoot(definition: { handler: string, sourceRootDir?: string }) {
+  const colocatedRoot = resolveColocatedAgentWorkspaceRoot(definition.handler)
+  return {
+    sourceRootDir: colocatedRoot ?? definition.sourceRootDir ?? dirname(definition.handler),
+    projectSourceRoot: !colocatedRoot && definition.sourceRootDir !== undefined,
+  }
+}
 
 interface EncodedColocatedAgentFile {
   content: string

@@ -280,16 +280,19 @@ describe("agent discovery", () => {
   it("reads local Sources of a flat application Agent from the project root", async () => {
     const root = await createTempRoot("vitehub-agent-flat-source-root-")
     const layer = await createTempRoot("vitehub-agent-flat-source-root-layer-")
-    await mkdir(join(root, "server", "agents", "support"), { recursive: true })
+    const serverDir = join(root, "src", "backend")
+    await mkdir(join(serverDir, "agents", "support"), { recursive: true })
     await mkdir(join(layer, "server", "agents"), { recursive: true })
-    await writeFile(join(root, "server", "agents", "assistant.ts"), "export default defineAgent({ driver: { model } })", "utf8")
-    await writeFile(join(root, "server", "agents", "support", "agent.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFile(join(serverDir, "agents", "assistant.ts"), "export default defineAgent({ driver: { model } })", "utf8")
+    await writeFile(join(serverDir, "agents", "support", "agent.ts"), "export default defineAgent({ driver: { model } })", "utf8")
     await writeFile(join(layer, "server", "agents", "triage.ts"), "export default defineAgent({ driver: { model } })", "utf8")
 
-    const definitions = discoverAgentDefinitions({
-      mode: "server-agents",
-      scanDirs: [join(root, "server"), join(layer, "server")],
-    })
+    const options = {
+      mode: "server-agents" as const,
+      rootDir: root,
+      scanDirs: [serverDir, join(layer, "server")],
+    }
+    const definitions = discoverAgentDefinitions(options)
 
     expect(definitions.find(definition => definition.name === "assistant")).toMatchObject({ sourceRootDir: root })
     expect(definitions.find(definition => definition.name === "support")).not.toHaveProperty("sourceRootDir")

@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { cloudflareRuntimeExternal, defaultCloudflareCompatibilityDate } from "@vite-hub/internal/build/cloudflare"
 import { getAgentInvocationRecoveryWorkflowName } from "@vite-hub/internal/agent-workflow"
-import { readColocatedAgentFiles, resolveColocatedAgentFilesRoot } from "@vite-hub/internal/build/colocated-agent-files"
+import { readColocatedAgentFiles, resolveColocatedAgentFilesRoot, resolveDiscoveredAgentSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
 import { createDefaultCloudflareOutputRoot, createDefaultVercelOutputRoot, withProviderDeploymentOutputLock } from "@vite-hub/internal/build/deployment-output"
 import { bundleEsbuildEntry } from "@vite-hub/internal/build/esbuild"
 import { encodedAliasExactMarker, encodedAliasPrefixMarker } from "@vite-hub/internal/build/bundle-options"
@@ -1163,13 +1163,6 @@ function renderRegistryImport(registryFile: string, file: string): string {
   return `import(${JSON.stringify(pathToFileURL(file).href)})`
 }
 
-function resolveAgentWorkspaceSourceRoot(file: string): string {
-  const workspaceDirectory = join(dirname(file), "workspace")
-  return existsSync(workspaceDirectory) && statSync(workspaceDirectory).isDirectory()
-    ? workspaceDirectory
-    : dirname(file)
-}
-
 function readAgentInstructions(file: string, dependencies?: Set<string>): string | undefined {
   const instructions = join(dirname(file), "instructions.md")
   if (!existsSync(instructions) || !statSync(instructions).isFile()) return
@@ -1199,6 +1192,7 @@ function renderAgentWorkflowRegistryEntry(
   definition: DiscoveredWorkflowDefinition,
   retainedAgentInstructions?: ReadonlyMap<string, string | undefined>,
 ) {
+  const { sourceRootDir, projectSourceRoot } = resolveDiscoveredAgentSourceRoot(definition)
   const instructions = retainedAgentInstructions?.has(definition.handler)
     ? retainedAgentInstructions.get(definition.handler)
     : readAgentInstructions(definition.handler)
@@ -1207,7 +1201,7 @@ function renderAgentWorkflowRegistryEntry(
     `    const cached = registryEntryCache.get(${JSON.stringify(definition.name)})`,
     "    if (cached) return cached",
     `    const loaded = await ${renderRegistryImport(registryFile, definition.handler)}`,
-    `    const agent = workspaceAgentWithSourceRoot(agentWithColocatedSkills(agentWithColocatedInstructions("default" in loaded ? loaded.default : loaded, ${JSON.stringify(instructions)}), ${JSON.stringify(readAgentSkills(definition.handler))}), ${JSON.stringify(resolveAgentWorkspaceSourceRoot(definition.handler))}, ${JSON.stringify(instructions)})`,
+    `    const agent = workspaceAgentWithSourceRoot(agentWithColocatedSkills(agentWithColocatedInstructions("default" in loaded ? loaded.default : loaded, ${JSON.stringify(instructions)}), ${JSON.stringify(readAgentSkills(definition.handler))}), ${JSON.stringify(sourceRootDir)}, ${JSON.stringify(instructions)}, ${projectSourceRoot})`,
     `    const entry = { rootStep: false, handler: async (context) => await runAgentWorkflowDefinition(agent, { ...context, payload: { ...context.payload, agentIdentity: context.payload?.agentIdentity || { name: ${JSON.stringify(definition.agentIdentity || definition.name)} } } }, runAgentInline)${definition.source === "agent-workflow-recovery" ? ", internalAgentInvocationRecovery: true" : ""} }`,
     `    registryEntryCache.set(${JSON.stringify(definition.name)}, entry)`,
     "    return entry",
@@ -1590,11 +1584,12 @@ export async function writeProviderEntries(
   generatedDir = ensureGeneratedDir(rootDir, productName),
   retainedAgentInstructions?: ReadonlyMap<string, string | undefined>,
   requireVercelNative = false,
+  projectRoot = definitionRootDir,
 ) {
   await mkdir(generatedDir, { recursive: true })
 
   const registryFile = resolve(generatedDir, generatedRegistryFileName)
-  const definitions = discoverWorkflowDefinitions({ rootDir: definitionRootDir, serverDirs })
+  const definitions = discoverWorkflowDefinitions({ projectRoot, rootDir: definitionRootDir, serverDirs })
   const providerDefinitions = withAgentInvocationRecoveryDefinitions(definitions)
   const userAppEntry = includeUserAppEntry ? resolveWorkflowUserAppEntry(definitionRootDir, includeUserAppEntry) : undefined
   const cloudflareWorkflowConfig = resolveWorkflowConfig(workflow, "cloudflare")
