@@ -221,6 +221,7 @@
   [data-slot="attachment-action"] > * {
     flex-shrink: 0;
     height: 1rem;
+    opacity: 0.8;
     width: 1rem;
   }
 
@@ -240,7 +241,7 @@
 
   [data-slot="attachment-action"]:disabled {
     cursor: not-allowed;
-    opacity: 0.75;
+    opacity: 0.5;
   }
 
   [data-slot="attachment-trigger"] {

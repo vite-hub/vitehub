@@ -93,6 +93,7 @@
 
   [data-slot="bubble"][data-variant="soft"]:not([data-tone="neutral"]) > [data-slot="bubble-content"] {
     background: color-mix(in oklab, var(--vh-bubble-tone) 14%, var(--vh-bg));
+    color: var(--vh-highlighted);
   }
 
   @media (hover: hover) {

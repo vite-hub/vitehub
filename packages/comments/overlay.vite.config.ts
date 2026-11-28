@@ -22,7 +22,6 @@ export default defineConfig({
     __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: "false",
     "process.env.NODE_ENV": JSON.stringify("production"),
   },
-  // Some parts are registry items: Vue SFCs whose CSS imports are in `styles.css`.
   plugins: [standaloneUI(), standaloneStyles(), registrySourceStyles(), vue()],
   resolve: { alias: overlayAliases, dedupe: ["vue"] },
   build: {

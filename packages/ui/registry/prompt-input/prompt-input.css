@@ -88,10 +88,11 @@
     transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
   }
 
-  [data-slot="prompt-input-attach"] > svg,
-  [data-slot="prompt-input-submit"] > svg {
+  [data-slot="prompt-input-attach"] > *,
+  [data-slot="prompt-input-submit"] > * {
     flex-shrink: 0;
     height: 1rem;
+    opacity: 0.8;
     width: 1rem;
   }
 
@@ -104,7 +105,7 @@
   [data-slot="prompt-input-attach"]:disabled,
   [data-slot="prompt-input-submit"]:disabled {
     cursor: not-allowed;
-    opacity: 0.75;
+    opacity: 0.5;
   }
 
   [data-slot="prompt-input-attach"][data-variant="outline"] {

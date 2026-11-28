@@ -361,7 +361,6 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await page.locator("[data-slot=copy-button][data-copied]").first().waitFor();
         assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "pnpm add @vite-hub/ui");
 
-        // The chat parts: their stylesheets loaded, and the prompt sends with Enter.
         const bubble = await page.locator("[data-slot=bubble][data-variant=soft] [data-slot=bubble-content]").first().evaluate((element) => {
           const style = getComputedStyle(element);
           return { padding: style.paddingLeft, background: style.backgroundColor };

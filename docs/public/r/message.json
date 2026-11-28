@@ -51,7 +51,7 @@
     {
       "path": "components/vitehub/message/types.ts",
       "type": "registry:component",
-      "content": "export type MessageAlign = \"start\" | \"end\";\n\nexport interface MessageProps {\n  /** The side the message speaks from. A reply from the viewer uses `end`. */\n  align?: MessageAlign;\n}\n\nexport interface MessageSlots {\n  /** The parts of the message: `MessageAvatar` and `MessageContent`, with `MessageHeader` and `MessageFooter` in it. */\n  default?: () => unknown;\n}\n"
+      "content": "export type MessageAlign = \"start\" | \"end\";\n\nexport interface MessageProps {\n  align?: MessageAlign;\n}\n\nexport interface MessageSlots {\n  default?: () => unknown;\n}\n"
     }
   ]
 }

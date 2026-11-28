@@ -4,14 +4,11 @@ import { usePromptInput } from "./context.ts";
 import { touchOnly } from "./files.ts";
 
 const context = usePromptInput();
-// Read after mount, so the server and the client render the same first markup.
 const touch = ref(false);
 onMounted(() => {
   touch.value = touchOnly();
 });
 
-// Enter sends and Shift+Enter adds a line. Composing text with an input method never sends. On a touch-only device the
-// on-screen keyboard has no Shift+Enter, so Enter adds a line and the send button sends.
 function onKeydown(event: KeyboardEvent) {
   if (!context || event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
   if (touchOnly()) return;
@@ -19,8 +16,6 @@ function onKeydown(event: KeyboardEvent) {
   if (context.status.value === "ready" && !context.disabled.value && !context.readonly.value) context.requestSubmit();
 }
 
-// A pasted picture is attached. Other files are attached only when the clipboard has no text, so a paste from an
-// office app that also carries a picture of the text pastes the text.
 async function onPaste(event: ClipboardEvent) {
   const clipboard = event.clipboardData;
   if (!context?.takesFiles.value || !clipboard) return;

@@ -10,7 +10,6 @@ defineSlots<PromptInputAttachSlots>();
 const attrs = useAttrs();
 const context = usePromptInput();
 const input = useTemplateRef<HTMLInputElement>("input");
-// The prompt takes files while an attach button that is not disabled is in it, so a paste adds files too.
 if (context) onScopeDispose(context.addAttach(() => disabled));
 const locked = () => disabled || (context?.disabled.value ?? true);
 

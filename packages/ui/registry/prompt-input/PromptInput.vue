@@ -62,7 +62,6 @@ function addAttach(isDisabled: () => boolean) {
   };
 }
 
-// Files read in batches. A later batch can finish first, so the files join in the order they were picked.
 let disposed = false;
 let nextBatch = 0;
 const read = new Map<number, readonly FileUIPart[]>();
