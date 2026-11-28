@@ -474,7 +474,6 @@ onBeforeUnmount(() => {
   color: var(--muted-foreground);
   flex: none;
   height: 1rem;
-  transition: rotate 150ms ease;
   width: 1rem;
 }
 
