@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { toAgentPublicError } from "../src/agent-error.ts"
 import { defineAgent, runAgent, streamAgent } from "../src/index.ts"
+import type { StreamEvent } from "../src/messages.ts"
 
 function gatewayAuthenticationError(): Error {
   const error = new Error("\u001B[1mAI Gateway authentication failed: No authentication provided.\u001B[0m")
@@ -16,6 +17,25 @@ function gatewayAuthenticationError(): Error {
 }
 
 describe("AI Gateway authentication failures", () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it("classifies a missing Gateway key after the event stream starts", async () => {
+    vi.stubEnv("AI_GATEWAY_API_KEY", undefined)
+    vi.stubEnv("VERCEL_OIDC_TOKEN", undefined)
+    const agent = defineAgent({ driver: { model: "openai/gpt-5.1-mini" }, runtime: false })
+
+    const [error, stream] = await streamAgent(agent, { prompt: "hello" })
+    expect(error).toBeUndefined()
+    if (!stream) throw new Error("Expected an event stream.")
+    const events: StreamEvent[] = []
+    for await (const event of stream) events.push(event)
+    expect(events).toContainEqual(expect.objectContaining({
+      code: "AGENT_MODEL_GATEWAY_UNAUTHENTICATED",
+      error: expect.stringContaining("AI_GATEWAY_API_KEY"),
+      type: "error",
+    }))
+  })
+
   it("returns AGENT_MODEL_GATEWAY_UNAUTHENTICATED from runAgent() and streamAgent()", async () => {
     const failure = gatewayAuthenticationError()
     const agent = defineAgent({ driver: { run() { throw failure } }, runtime: false })

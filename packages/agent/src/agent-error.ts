@@ -314,13 +314,17 @@ function quotaExhausted(...messages: unknown[]): AgentPublicError {
   return publicError("PROVIDER_QUOTA_EXHAUSTED", "AI provider quota is exhausted.", details)
 }
 
+function providerAuthenticationFailed(): AgentPublicError {
+  return publicError("PROVIDER_AUTHENTICATION_FAILED", "AI provider credentials were rejected.")
+}
+
 function aiSdkProviderPublicError(error: unknown): AgentPublicError | undefined {
   const retry = readAgentErrorProperty(error, "name") === "AI_RetryError"
     ? readAgentErrorProperty(error, "lastError")
     : error
   const name = readAgentErrorProperty(retry, "name")
   if (name === "AI_LoadAPIKeyError" || findGatewayAuthenticationError(retry)) {
-    return publicError("PROVIDER_AUTHENTICATION_FAILED", "AI provider credentials were rejected.")
+    return providerAuthenticationFailed()
   }
   if (name !== "AI_APICallError") return
 
@@ -341,7 +345,7 @@ function aiSdkProviderPublicError(error: unknown): AgentPublicError | undefined 
   ].includes(code)
 
   if (status === 401 || status === 403 && !quota) {
-    return publicError("PROVIDER_AUTHENTICATION_FAILED", "AI provider credentials were rejected.")
+    return providerAuthenticationFailed()
   }
   if (status === 402 || quota) {
     return quotaExhausted(readAgentErrorProperty(nested, "message"), readAgentErrorProperty(retry, "message"))
@@ -370,6 +374,12 @@ const chatgptGatewayDiagnosticCodes = new Set([
 /** A diagnostic message that starts with its code, so a client can find the documented fix. */
 export function diagnosticErrorText(code: string, message: string): string {
   return message.startsWith(code) ? message : `${code}: ${message}`
+}
+
+export function aiGatewayAuthenticationDiagnostic(error: unknown): string | undefined {
+  if (!findGatewayAuthenticationError(error)) return
+  const failure = providerAuthenticationFailed()
+  return diagnosticErrorText(failure.code, failure.error)
 }
 
 export function chatgptGatewayDiagnostic(error: unknown): string | undefined {

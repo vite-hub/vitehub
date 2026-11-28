@@ -155,7 +155,7 @@ for await (const event of events) {
 }
 ```
 
-The tuple covers the start of the Invocation. An error during stream consumption reaches the reader of the stream.
+The tuple covers the start of the Invocation. An error during stream consumption reaches the reader of the stream. If the AI Gateway rejects the model Driver's credentials, the typed `error` event has `code: 'AGENT_MODEL_GATEWAY_UNAUTHENTICATED'`.
 
 Streaming routes must provide a real host `waitUntil` lifetime in `runtimeContext`. A drain before returning cannot cover work scheduled when the caller consumes or cancels the stream. See [Runtime Context](/docs/runtime/context#background-work-and-cleanup).
 

@@ -52,10 +52,12 @@ export function findGatewayAuthenticationError(failure: unknown): object | undef
   }
 }
 
+export function gatewayAuthenticationRunError(cause: unknown) {
+  if (findGatewayAuthenticationError(cause)) return agentRunErrors.AGENT_MODEL_GATEWAY_UNAUTHENTICATED({ cause })
+}
+
 /** Returns the `runAgent()` error for a failure. A failure after the input's `abortSignal` aborted is a cancellation. */
 export function agentRunError(cause: unknown, cancelled: boolean): ResultError<AgentErrorCode> {
   if (cancelled) return agentRunErrors.AGENT_RUN_CANCELLED({ cause })
-  return findGatewayAuthenticationError(cause)
-    ? agentRunErrors.AGENT_MODEL_GATEWAY_UNAUTHENTICATED({ cause })
-    : agentRunErrors.AGENT_RUN_FAILED({ cause })
+  return gatewayAuthenticationRunError(cause) ?? agentRunErrors.AGENT_RUN_FAILED({ cause })
 }
