@@ -2898,6 +2898,39 @@ export default defineAgent({
     }
   })
 
+  it.each([
+    ["Nuxt", true],
+    ["plain Vite", false],
+  ])("uses the correct local SQLite state root for %s with a nested Vite root", async (_framework, nuxt) => {
+    vi.stubEnv("VITEHUB_HOST", undefined)
+    const { hubAgent } = await import("../src/vite.ts")
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-state-root-"))
+    const viteRoot = join(root, "app")
+    try {
+      await mkdir(viteRoot, { recursive: true })
+      await writeFile(join(viteRoot, "package.json"), "{}", "utf8")
+      await mkdir(join(root, "server", "workspaces"), { recursive: true })
+      const agentsDir = join(nuxt ? root : viteRoot, "server", "agents")
+      await mkdir(agentsDir, { recursive: true })
+      await writeFile(join(agentsDir, "support.ts"), "export default {}", "utf8")
+      const plugin = hubAgent()
+      const config = nuxt
+        ? { root: viteRoot, __vitehubProjectRoot: root, __vitehubServerDirs: [join(root, "server")] }
+        : { root: viteRoot }
+      await resolveAgentViteConfig(plugin, config, { command: "serve", mode: "development" })
+      if (typeof plugin.configResolved === "function") {
+        // SAFETY: This fixture is intentionally constructed with the asserted test-only contract.
+        await plugin.configResolved.call({} as never, { command: "serve", ...config } as never)
+      }
+
+      const webhookRoute = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
+      expect(webhookRoute).toContain(JSON.stringify(pathToFileURL(join(nuxt ? root : viteRoot, ".vitehub/data/agent-state.sqlite")).href))
+      expect(webhookRoute).not.toContain(JSON.stringify(pathToFileURL(join(nuxt ? viteRoot : root, ".vitehub/data/agent-state.sqlite")).href))
+    } finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
   it("writes local SQLite state in Vite development with a Cloudflare production preset", async () => {
     vi.stubEnv("VITEHUB_HOST", undefined)
     const { hubAgent } = await import("../src/vite.ts")

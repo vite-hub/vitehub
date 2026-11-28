@@ -457,7 +457,7 @@
   {
     "key": "docs/content/docs/env/configure.md#1",
     "file": "vite.config.ts",
-    "code": "import { env, hubEnv } from '@vite-hub/env/vite'\nimport { defineConfig } from 'vite'\n\nexport default defineConfig({\n  plugins: [hubEnv()],\n  env: {\n    public: {\n      appName: env({ default: 'Acme', mode: 'build' }),\n    },\n    define: {\n      __BUILD_TARGET__: env({ default: 'preview', mode: 'build' }),\n    },\n    server: {\n      github: {\n        token: env({ secret: true, source: env.source('GITHUB_TOKEN') }),\n      },\n    },\n  },\n})\n"
+    "code": "import { env, hubEnv } from '@vite-hub/env/vite'\nimport { defineConfig } from 'vite'\n\nexport default defineConfig({\n  plugins: [hubEnv()],\n  env: {\n    public: {\n      appName: env({ default: 'Acme' }),\n    },\n    define: {\n      __BUILD_TARGET__: env({ default: 'preview' }),\n    },\n    server: {\n      github: {\n        token: env({ secret: true, source: env.source('GITHUB_TOKEN') }),\n      },\n    },\n  },\n})\n"
   },
   {
     "key": "docs/content/docs/env/configure.md#2",
@@ -477,12 +477,12 @@
   {
     "key": "docs/content/docs/env/get-started.md#1",
     "file": "vite.config.ts",
-    "code": "import { env, hubEnv } from '@vite-hub/env/vite'\nimport { defineConfig } from 'vite'\n\nexport default defineConfig({\n  plugins: [hubEnv()],\n  env: {\n    public: {\n      appName: env({ default: 'Acme', mode: 'build' }),\n    },\n  },\n})\n"
+    "code": "import { env, hubEnv } from '@vite-hub/env/vite'\nimport { defineConfig } from 'vite'\n\nexport default defineConfig({\n  plugins: [hubEnv()],\n  env: {\n    public: {\n      appName: env({ default: 'Acme' }),\n    },\n  },\n})\n"
   },
   {
     "key": "docs/content/docs/env/index.md#1",
     "file": "vite.config.ts",
-    "code": "import { env, hubEnv } from '@vite-hub/env/vite'\nimport { defineConfig } from 'vite'\n\nexport default defineConfig({\n  plugins: [hubEnv()],\n  env: {\n    // Safe to show in the browser\n    public: {\n      appName: env({ default: 'Acme', mode: 'build' }),\n    },\n    // Only server code can read these\n    server: {\n      github: {\n        token: env({\n          secret: true,\n          source: env.source('GITHUB_TOKEN'),\n        }),\n      },\n      dryRun: env.boolean({ default: true }),\n    },\n  },\n})\n"
+    "code": "import { env, hubEnv } from '@vite-hub/env/vite'\nimport { defineConfig } from 'vite'\n\nexport default defineConfig({\n  plugins: [hubEnv()],\n  env: {\n    // Safe to show in the browser\n    public: {\n      appName: env({ default: 'Acme' }),\n    },\n    // Only server code can read these\n    server: {\n      github: {\n        token: env({\n          secret: true,\n          source: env.source('GITHUB_TOKEN'),\n        }),\n      },\n      dryRun: env.boolean({ default: true }),\n    },\n  },\n})\n"
   },
   {
     "key": "docs/content/docs/env/server-api.md#1",
@@ -757,7 +757,7 @@
   {
     "key": "docs/content/docs/reference/config-options.md#2",
     "file": "vite.config.ts",
-    "code": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\nimport { env } from 'vite-hub/env'\n\nexport default defineConfig({\n  plugins: [vitehub({\n    host: \"node\",\n    env: {\n      diagnostics: 'summary',\n      providers: { credentials: './server/env/credentials.ts' },\n    },\n  })],\n  env: {\n    public: {\n      appName: env({ default: 'Acme', mode: 'build' }),\n    },\n    server: {\n      apiToken: env({ secret: true, source: env.source('API_TOKEN') }),\n      githubToken: env({ secret: true, source: env.provider('credentials', 'github/token') }),\n    },\n  },\n})\n"
+    "code": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\nimport { env } from 'vite-hub/env'\n\nexport default defineConfig({\n  plugins: [vitehub({\n    host: \"node\",\n    env: {\n      diagnostics: 'summary',\n      providers: { credentials: './server/env/credentials.ts' },\n    },\n  })],\n  env: {\n    public: {\n      appName: env({ default: 'Acme' }),\n    },\n    server: {\n      apiToken: env({ secret: true, source: env.source('API_TOKEN') }),\n      githubToken: env({ secret: true, source: env.provider('credentials', 'github/token') }),\n    },\n  },\n})\n"
   },
   {
     "key": "docs/content/docs/reference/doctor-rules.md#1",

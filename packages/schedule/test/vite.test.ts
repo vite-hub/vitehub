@@ -82,7 +82,7 @@ describe("Vite schedule integration", () => {
       state.setHostScheduleInventory({ registry, timings: {} })
       const operations = createOperationRegistry([{ operations: scheduleOperations }])
       const run = (name: string) => runOperation(operations, "schedule.run", { name }, { access: { mode: "local", sections: "all" }, surface: "cli", user: null })
-      const disabled = { code: "SCHEDULE_MANUAL_RUN_DISABLED", fix: expect.stringContaining("manual: true"), ok: false, status: 403 }
+      const disabled = { code: "SCHEDULE_MANUAL_RUN_DISABLED", fix: expect.stringContaining("manual: false"), ok: false, status: 403 }
       const notFound = { code: "SCHEDULE_DEFINITION_NOT_FOUND", ok: false, status: 404 }
 
       await expect(run("nightly")).resolves.toMatchObject(disabled)
