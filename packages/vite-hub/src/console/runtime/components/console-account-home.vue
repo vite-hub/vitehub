@@ -262,9 +262,7 @@ async function link(): Promise<void> {
                         <span v-if="commentsOf(row)?.open" class="vitehub-apps__count">{{ commentsOf(row)?.open }}</span>
                       </UButton>
                     </UTooltip>
-                    <UTooltip :text="`Open ${row.identity.host} with your tools`">
-                      <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-external-link" label="Visit" :to="siteEntry(row.app)" target="_blank" rel="noopener" :aria-label="`Open ${row.identity.host} with your tools`" />
-                    </UTooltip>
+                    <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-external-link" label="Visit" :to="siteEntry(row.app)" target="_blank" rel="noopener" :aria-label="`Visit ${row.identity.host}`" />
                   </span>
                   <UDropdownMenu :items="appActions(row)" :content="{ align: 'end' }">
                     <UButton icon="i-lucide-ellipsis" color="neutral" variant="ghost" size="sm" class="justify-center pointer-coarse:size-11" :aria-label="`More actions for ${row.identity.name}`" />
