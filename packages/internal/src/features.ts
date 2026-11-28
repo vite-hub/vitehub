@@ -200,7 +200,7 @@ export default defineAgent({
     docs: "/docs/blob",
     hosts: {
       cloudflare: native("cloudflare", "R2", "Cloudflare R2 binding or S3-compatible HTTP access."),
-      deno: explicit("blob.driver", "S3", "Use a remote S3-compatible store. No Deno-native Blob driver is provided."),
+      deno: explicit("blob.driver", "S3", "Set `blob: { driver: \"s3\", bucket: \"my-bucket\" }` with a remote S3-compatible store. No Deno-native Blob driver is provided."),
       dev: native("fs", "fs", "Local filesystem storage for development.", "single-host"),
       netlify: native("netlify-blobs", "Netlify Blobs", "Netlify Blobs selected from the detected host."),
       node: native("fs", "fs / S3", "Filesystem, S3-compatible, MinIO, or files-sdk drivers.", "single-host"),
@@ -309,6 +309,7 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
     developmentOverrides: ["deno", "netlify", "vercel"],
     devPackages: ["drizzle-kit"],
     docs: "/docs/database",
+    enabledByDiscovery: ["databases"],
     hosts: {
       cloudflare: native("cloudflare", "D1", "Cloudflare D1 binding, with authenticated HTTP available for development. A PostgreSQL Database Definition connects through Hyperdrive or `connection.url`."),
       deno: explicit("database.connection", "libSQL / D1 / Postgres", "Configure hosted libSQL, D1 over authenticated HTTP, or a PostgreSQL Database Definition. No Deno-native database driver is provided."),
