@@ -784,7 +784,7 @@ function packageName(root?: string): string | undefined {
   }
 }
 
-function resolveDeploymentIdentity(
+export function resolveDeploymentIdentity(
   root: string | undefined,
   configuredName: string | undefined,
   workersBuildsName?: string,
