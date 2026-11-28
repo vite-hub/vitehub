@@ -676,6 +676,34 @@ it("retains Nuxt build tsconfigs without retaining other generated output", asyn
   await expect(readFile(retained.resolve(requestedAliasTarget), "utf8")).resolves.toContain("generated = true")
 })
 
+it("does not copy earlier generations when a requested directory contains the app output", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-requested-app-dir-"))
+  tempDirs.push(workspace)
+  const appDir = join(workspace, "apps", "web")
+  const srcDir = join(appDir, "app")
+  const handler = join(appDir, "server", "workflow.ts")
+  const published = join(appDir, ".vitehub", "schedule", "sources", "0", "server", "workflow.ts")
+  const earlier = join(appDir, ".vitehub", "schedule-generations", "earlier", "sources", "0", "server", "workflow.ts")
+  const output = join(appDir, ".output", "server", "index.mjs")
+  await Promise.all([srcDir, dirname(handler), dirname(published), dirname(earlier), dirname(output)].map(directory => mkdir(directory, { recursive: true })))
+  await Promise.all([
+    writeFile(join(workspace, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n"),
+    writeFile(join(appDir, "package.json"), "{\"type\":\"module\"}\n"),
+    writeFile(join(srcDir, "app.vue"), "<template><div /></template>\n"),
+    writeFile(handler, "export const value = \"retained\"\n"),
+    writeFile(published, "export const value = \"published\"\n"),
+    writeFile(earlier, "export const value = \"earlier\"\n"),
+    writeFile(output, "export default {}\n"),
+  ])
+
+  const artifactDir = join(appDir, ".vitehub", "schedule-generations", "next", "sources")
+  const retained = await retainProviderOutputSources({ artifactDir, paths: [handler, appDir], roots: [srcDir] })
+
+  await expect(readFile(retained.resolve(handler), "utf8")).resolves.toContain("retained")
+  const retainedFiles = await readdir(artifactDir, { recursive: true })
+  expect(retainedFiles.filter(file => file.split(sep).some(segment => segment === ".vitehub" || segment === ".output"))).toEqual([])
+})
+
 it.each([{}, { files: ["dist"] }])("relinks nested workspace dependency trees (publish options: %j)", async (publishOptions) => {
   const workspace = await mkdtemp(join(tmpdir(), "vitehub-provider-nested-dependencies-"))
   tempDirs.push(workspace)

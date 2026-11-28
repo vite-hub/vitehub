@@ -232,6 +232,10 @@ const ignoredSourceDirectories = new Set([
 
 const ignoredGeneratedDirectories = new Set([".vitehub", ".vitest-tmp"])
 
+function crossesIgnoredDirectory(parent: string, child: string): boolean {
+  return relative(parent, child).split(sep).some(segment => ignoredSourceDirectories.has(segment) || ignoredGeneratedDirectories.has(segment))
+}
+
 function isTransientSourceDirectory(path: string): boolean {
   return basename(path).startsWith(".drizzle-generate-")
 }
@@ -1127,7 +1131,7 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
         const packageOutput = scopedSegments[ignoredIndex] === "dist" && !containingConfiguredRoot
           && (ignoredIndex === 0 ? packageRoots.has(root) : referencedPackages.has(resolve(root, ...scopedSegments.slice(0, ignoredIndex))))
         if (nestedGeneratedOutput || (ignoredIndex !== -1 && !packageOutput)) {
-          return requested.some(path => pathContains(resolvedSource, path) || pathContains(path, resolvedSource))
+          return requested.some(path => pathContains(resolvedSource, path) || (pathContains(path, resolvedSource) && !crossesIgnoredDirectory(path, resolvedSource)))
             || [...importedSources].some(path => pathContains(resolvedSource, path) || pathContains(path, resolvedSource))
             || requestedOutputRoots.some(outputRoot => pathContains(outputRoot, resolvedSource))
             || configuredOutputClosures.some(outputRoot => pathContains(outputRoot, resolvedSource)
