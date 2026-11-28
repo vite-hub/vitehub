@@ -1078,9 +1078,9 @@ function assertNoProviderKey(options: ViteHubOptions): void {
  */
 function buildRateLimitDriver(plan: DeploymentPlan, options: ViteHubOptions): { driver: "cloudflare" | "kv" | "memory", memoryFallback?: true } {
   const configured = options.rateLimit && options.rateLimit !== true ? options.rateLimit.driver : undefined
-  // Only Node has a KV store with a shared atomic increment that ViteHub selects. Cloudflare KV has none.
-  if (configured === "kv" && plan.host !== "node") {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: `[vitehub] rateLimit.driver "kv" works with the "node" host only. The "${plan.host}" host uses its own Rate Limit. Remove rateLimit.driver, or use the "node" host.` })
+  // Node and Vercel have a KV store with a shared atomic increment that ViteHub selects. Cloudflare KV has none.
+  if (configured === "kv" && plan.host !== "node" && plan.host !== "vercel") {
+    throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: `[vitehub] rateLimit.driver "kv" works with the "node" and "vercel" hosts only. The "${plan.host}" host uses its own Rate Limit. Remove rateLimit.driver, or use the "node" or "vercel" host.` })
   }
   // An app that sets the driver chooses it itself, also when the host has another one.
   const explicit = explicitRateLimitDriver(options.rateLimit)

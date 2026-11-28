@@ -36,7 +36,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Email | Log | Cloudflare Email | Resend | Resend | Resend | Host driver | Resend / SMTP / custom |
 | KV | fs-lite | Workers KV | Upstash | Upstash / Redis | Deno KV | Host driver | Redis / Postgres / fs-lite |
 | Queue | Local driver | Queues | Vercel Queues | — | — | Cloudflare / Vercel | Postgres / local driver |
-| Rate Limit | memory | Cloudflare | — | — | — | Cloudflare | memory, or KV |
+| Rate Limit | memory | Cloudflare | KV | — | — | Cloudflare | memory, or KV |
 | Realtime | memory | Durable Objects | — | — | — | Host driver | Postgres or Redis |
 | Sandbox | — | CF Sandbox | Vercel Sandbox | Vercel Sandbox | — | Cloudflare / Vercel | Vercel Sandbox |
 | Schedule | Local / process | Cron triggers | Vercel Cron | Scheduled fn | Deno.cron | Provider Wake | process |
@@ -115,7 +115,7 @@ On Cloudflare and Vercel, the status changes per primitive. A dash means that th
 | Email | Experimental | Experimental |
 | KV | Live tested | Live tested |
 | Queue | Live tested | Live tested (markers missing) |
-| Rate Limit | Live tested | — |
+| Rate Limit | Live tested | Experimental |
 | Realtime | Experimental | — |
 | Sandbox | Live tested | Live tested |
 | Schedule | Live tested | Live tested |

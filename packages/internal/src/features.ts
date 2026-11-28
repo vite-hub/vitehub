@@ -425,7 +425,7 @@ export default defineQueue<{ id: string }>({
       dev: native("memory", "memory", "Process-local memory driver for development and tests.", "process-local"),
       netlify: unsupported("ViteHub has no native Netlify Rate Limit driver."),
       node: native("memory", "memory, or KV", "Without KV, each process counts alone. With KV on, ViteHub selects the kv provider, which shares the counts when KV uses Redis or a Postgres Database.", "process-local"),
-      vercel: unsupported("ViteHub has no native Vercel Rate Limit driver."),
+      vercel: native("kv", "KV", "Counts in the default KV store, which uses Upstash Redis on Vercel. Turn on KV."),
     },
     id: "rateLimit",
     packages: ["@vite-hub/rate-limit"],

@@ -205,7 +205,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_R0144: {
       ...dynamicError,
-      fix: "Remove `rateLimit.driver` to use the driver of the host, or use the `node` host to count in KV.",
+      fix: "Remove `rateLimit.driver` to use the driver of the host, or use the `node` or `vercel` host to count in KV.",
     },
     VITE_HUB_R0116: {
       ...dynamicError,

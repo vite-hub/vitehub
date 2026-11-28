@@ -2270,9 +2270,12 @@ describe("vitehub", () => {
       [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } },
     })
 
-    // Off Node, no KV store has a shared atomic increment that ViteHub selects.
-    for (const preset of ["cloudflare", "vercel"] as const) {
-      expect(() => vitehub({ kv: true, host: preset, rateLimit: { driver: "kv" } })).toThrow(expect.objectContaining({ code: "VITE_HUB_R0144" }))
+    expect(() => vitehub({ kv: true, host: "cloudflare", rateLimit: { driver: "kv" } })).toThrow(expect.objectContaining({ code: "VITE_HUB_R0144" }))
+    // Vercel counts in the KV store, which uses Upstash Redis there, and never falls back to memory.
+    for (const rateLimit of [true, { driver: "kv" as const }]) {
+      const vercel = await applyDeploymentConfig({ kv: true, host: "vercel", rateLimit }, {}, "build")
+      expect(vercel).toMatchObject({ [VITEHUB_FEATURES]: { rateLimit: { driver: "kv" } } })
+      expect(vercel).not.toMatchObject({ [VITEHUB_FEATURES]: { rateLimit: { memoryFallback: true } } })
     }
 
     integrationMocks.hubRateLimit.mockClear()

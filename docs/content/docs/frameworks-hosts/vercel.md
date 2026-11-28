@@ -18,7 +18,7 @@ Vercel details stay in the config and output.
 | Sandbox | Vercel Sandbox |
 | Schedule | Vercel Cron Jobs |
 | Workflow | Vercel Workflow |
-| Rate Limit | None. `rateLimit: true` fails the build. |
+| Rate Limit | The KV store, Upstash Redis. Turn on KV, or the build fails. |
 
 ## Vercel boundaries
 
