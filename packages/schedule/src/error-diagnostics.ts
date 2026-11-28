@@ -8,8 +8,8 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/schedule/diagnostics",
   codes: {
     SCHEDULE_DEFINITION_NOT_FOUND: {
-      why: "Schedule run is not available. Set manual: true on the Schedule Definition and enable Console invocation.",
-      fix: "Set `manual: true` in defineSchedule() and keep `console.invoke` on (it is on in development).",
+      why: "The app has no Static Schedule Definition with this name, or the Console cannot run Schedules because `console.invoke` is off.",
+      fix: "Pass the file name of a Schedule with `cron` in `server/schedules/`, such as `daily-report`. For a deployed app, set `console: { invoke: true }` (it is on in development).",
     },
     SCHEDULE_OPERATION_FAILED: {
       why: "Schedule operation failed.",
