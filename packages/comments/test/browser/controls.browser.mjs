@@ -92,18 +92,15 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     await shot("pill-view")
   })
 
-  await t.test("comment mode shows Click anywhere, the eye, All comments, Copy prompt, and + for Whole page and Highlight", async () => {
+  await t.test("comment mode shows Click anywhere, the eye, All comments, Copy prompt, and Highlight inline", async () => {
     await page.keyboard.press("c")
     await page.waitForFunction(() => document.documentElement.classList.contains("vitehub-comment-mode"))
-    assert.deepEqual(await controls(page), ["Comments: click anywhere on the page", "Hide comments", "All comments2", "copy-page-prompt", "more-tools"])
+    assert.deepEqual(await controls(page), ["Comments: click anywhere on the page", "Hide comments", "All comments2", "copy-page-prompt", "Highlight"])
     await page.evaluate(() => navigator.clipboard.writeText(""))
     await copyButton.click()
     assert.equal(await clipboard(), prompt)
     await shot("pill-comment")
-    await tool.locator("[data-action='more-tools']").click()
-    const more = await page.evaluate(() => [...document.querySelector("vitehub-tool").shadowRoot.querySelectorAll(".more > button")].map(button => button.textContent.trim()))
-    assert.deepEqual(more, ["Whole page", "Highlight"])
-    await tool.locator("[data-action='more-tools']").click()
+    assert.equal(await tool.locator("[data-action='more-tools']").count(), 0)
   })
 
   await t.test("Shift+C hides and shows comments with a toast, and plain c still toggles comment mode", async () => {
@@ -119,6 +116,7 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     const toast = page.locator("vitehub-comments .toast")
     await toast.waitFor({ timeout: 5000 })
     assert.equal((await toast.textContent()).trim(), "Comments hidden. Press Shift+C to show them.")
+    await eye.evaluate(button => Promise.all(button.getAnimations().map(animation => animation.finished)))
     const fill = await eye.evaluate(button => getComputedStyle(button).backgroundColor)
     assert.ok(luminance(fill) > 200, `the hidden eye is filled: ${fill}`)
     await shot("pill-hidden")
@@ -202,14 +200,14 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     assert.ok(luminance((await layout()).color) < 100)
   })
 
-  await t.test("the bottom-docked panel and the replacement composer are clickable at 320px", async () => {
+  await t.test("the bottom-docked panel is clickable at 320px, and the island opens the composer once the sheet is minimized", async () => {
     await page.setViewportSize({ width: 320, height: 720 })
     await panel.getByRole("radio", { name: /Open/ }).click({ trial: true, timeout: 5000 })
     await panel.getByRole("radio", { name: /Resolved/ }).click({ trial: true, timeout: 5000 })
     await panel.getByRole("button", { name: /Copy prompt|Copied/ }).click({ trial: true, timeout: 5000 })
     await panel.getByRole("link", { name: "Open in T3 Code" }).click({ trial: true, timeout: 5000 })
-    await tool.locator("[data-action='more-tools']").click({ timeout: 5000 })
-    await tool.getByRole("button", { name: "Whole page" }).click({ timeout: 5000 })
+    await windowHost.getByRole("button", { name: "Minimize window" }).click({ timeout: 5000 })
+    await page.locator("vitehub-comments [data-slot='comment-page-island-trigger']").click({ timeout: 5000 })
     await page.locator("vitehub-comments textarea[aria-label='Comment']").click({ timeout: 5000 })
     assert.equal(await windowHost.isHidden(), true)
   })

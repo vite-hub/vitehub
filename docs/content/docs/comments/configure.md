@@ -688,7 +688,9 @@ The Comments toolbar is one segment of the ViteHub tools pill at the bottom of t
 
 Outside comment mode, the segment shows **Comments**, the eye, **Copy prompt**, and **+**. In comment mode, it shows **Click anywhere**, the eye, **All comments**, **Copy prompt**, and **+**. **All comments** opens the list of the page's threads. **Copy prompt** shows only when the page has open threads.
 
-**+** holds **Highlight**, which draws on the page, and **Edit**, which changes text when the app has Content. In comment mode it also holds **Whole page**, which starts a comment on the page itself. **+** shows these tools and turns into **×**, which hides them again. When only one of them is available, the segment shows it in place of **+**. **Edit** opens these tools by itself, so you can see that it is on.
+**+** holds **Highlight**, which draws on the page, and **Edit**, which changes text when the app has Content. **+** shows these tools and turns into **×**, which hides them again. When only one of them is available, the segment shows it in place of **+**. **Edit** opens these tools by itself, so you can see that it is on.
+
+Comments on the page itself live in the island at the top center of the screen, not in the pill. It shows how many whole-page threads are open. In comment mode it also says **Comment on the whole page**, and a click opens a box for one. When the pill sits at the top edge, the island moves under it. The eye hides the island with the pins.
 
 With [presence](/docs/comments/hosts#in-a-vitehub-app), the segment also shows the faces of the other people on the page. Each person shows once. When a person has the page open in several tabs, their face says so, such as "Grace Hopper · 2 tabs". You never see your own face. When your app shows its own list of people, turn the faces and cursors off. Threads still update live:
 
@@ -736,8 +738,8 @@ export default defineConfig({
 
 | Key | Action |
 | --- | --- |
-| <kbd>C</kbd> | Turn comment mode on or off, as **Comments** does. While it is on, a click anywhere starts a thread, and the segment shows **All comments**. |
-| <kbd>Shift</kbd> <kbd>C</kbd> | Hide or show the pins, as the eye does. When the key hides them, a note says **Comments hidden. Press Shift+C to show them.** |
+| <kbd>C</kbd> | Turn comment mode on or off, as **Comments** does. While it is on, a click anywhere starts a thread, the island at the top offers a comment on the whole page, and the segment shows **All comments**. |
+| <kbd>Shift</kbd> <kbd>C</kbd> | Hide or show the pins and the island, as the eye does. When the key hides them, a note says **Comments hidden. Press Shift+C to show them.** |
 | <kbd>B</kbd> | Turn **Highlight** on or off. While it is on, a drag draws with the marker. With another tip in hand, <kbd>B</kbd> takes the marker. |
 | <kbd>P</kbd>, <kbd>A</kbd>, <kbd>T</kbd> | With **Highlight** on, take the pen, the arrow, or the text tip. |
 | <kbd>E</kbd> | Turn **Edit** on or off, when the app has Content. |
