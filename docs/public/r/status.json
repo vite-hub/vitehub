@@ -16,12 +16,12 @@
     {
       "path": "components/vitehub/status/StatusIndicator.vue",
       "type": "registry:component",
-      "content": "<template>\n  <span data-slot=\"status-indicator\" aria-hidden=\"true\" />\n</template>\n"
+      "content": "<script setup lang=\"ts\">\ndefineOptions({ name: \"StatusIndicator\" });\n</script>\n\n<template>\n  <span data-slot=\"status-indicator\" aria-hidden=\"true\" />\n</template>\n"
     },
     {
       "path": "components/vitehub/status/StatusLabel.vue",
       "type": "registry:component",
-      "content": "<template>\n  <span data-slot=\"status-label\"><slot /></span>\n</template>\n"
+      "content": "<script setup lang=\"ts\">\ndefineOptions({ name: \"StatusLabel\" });\n</script>\n\n<template>\n  <span data-slot=\"status-label\"><slot /></span>\n</template>\n"
     },
     {
       "path": "components/vitehub/status/index.ts",
@@ -36,7 +36,7 @@
     {
       "path": "components/vitehub/status/types.ts",
       "type": "registry:component",
-      "content": "export type StatusTone = \"neutral\" | \"success\" | \"warning\" | \"error\" | \"info\";\nexport type StatusSize = \"sm\" | \"md\";\n\nexport interface StatusProps {\n  /** The color of the dot. */\n  tone?: StatusTone;\n  /** The text after the dot. Without it and without children, only the dot renders. */\n  label?: string;\n  size?: StatusSize;\n  /** The label takes the tone's color too, when the label is the status itself, such as \"Failed\". */\n  colored?: boolean;\n  /** The dot pulses, for a live or pending status. */\n  pulse?: boolean;\n}\n\nexport interface StatusSlots {\n  /** Replaces the default composition: put `StatusIndicator` and `StatusLabel` in it. */\n  default?: () => unknown;\n}\n"
+      "content": "export type StatusTone = \"neutral\" | \"success\" | \"warning\" | \"error\" | \"info\";\nexport type StatusSize = \"sm\" | \"md\";\n\nexport interface StatusProps {\n  tone?: StatusTone;\n  label?: string;\n  size?: StatusSize;\n  colored?: boolean;\n  pulse?: boolean;\n}\n\nexport interface StatusSlots {\n  default?: () => unknown;\n}\n"
     }
   ]
 }

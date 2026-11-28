@@ -12,10 +12,6 @@ const root = import.meta.dirname
 const ui = resolve(root, "../ui")
 export const motionCore = resolve(ui, "src/motion-core.ts")
 
-/**
- * The `@vite-hub/ui` parts are Vue SFCs, so every build of their sources compiles `.vue` files too. Their styles come
- * from `styles.css?inline`, so the CSS imports of the registry items stay empty.
- */
 export function standaloneUI(): PluginOption[] {
   return [vue(), uiStandalone(), registrySourceStyles()]
 }
