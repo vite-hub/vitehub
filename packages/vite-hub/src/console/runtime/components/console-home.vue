@@ -316,10 +316,6 @@ onBeforeUnmount(() => {
                   </div>
                 </dl>
               </details>
-              <button v-if="addablePrimitives.length" type="button" class="vitehub-overview__detail vitehub-overview__add" data-focus-inset @click="openConsoleAddPrimitive()">
-                <Icon name="i-lucide-plus" class="size-4 shrink-0" />
-                <span class="flex-1 text-start">Add a primitive</span>
-              </button>
             </aside>
 
             <div class="grid min-w-0 content-start gap-8">
@@ -370,10 +366,16 @@ onBeforeUnmount(() => {
               <section v-else-if="!availableSections.length" class="grid justify-items-start gap-1 rounded-lg border border-default p-4" aria-labelledby="console-home-start">
                 <h2 id="console-home-start" class="text-sm font-medium text-highlighted">Add your first primitive</h2>
                 <p class="max-w-md text-sm text-pretty text-muted">No primitive in this app has a Console page yet.</p>
-                <UButton class="mt-3" icon="i-lucide-plus" label="Add a primitive" @click="openConsoleAddPrimitive()" />
+                <UButton class="mt-3" icon="i-lucide-plus" label="Add primitive" @click="openConsoleAddPrimitive()" />
               </section>
               <section v-else class="grid gap-2" aria-labelledby="console-home-primitives">
-                <h2 id="console-home-primitives" class="text-sm font-semibold text-highlighted">Primitives</h2>
+                <div class="flex items-center justify-between gap-2">
+                  <h2 id="console-home-primitives" class="text-sm font-semibold text-highlighted">Primitives</h2>
+                  <button v-if="addablePrimitives.length" type="button" class="vitehub-overview__add" @click="openConsoleAddPrimitive()">
+                    <Icon name="i-lucide-plus" class="size-4 shrink-0" />
+                    Add primitive
+                  </button>
+                </div>
                 <ul aria-label="Primitives" class="vitehub-overview__primitives">
                   <li v-for="section in primitiveRows" :key="section.id" class="min-w-0">
                     <RouterLink
@@ -482,11 +484,26 @@ onBeforeUnmount(() => {
 }
 
 .vitehub-overview__add {
-  border-top: 1px solid var(--border);
+  align-items: center;
+  border-radius: 0.375rem;
   color: var(--muted-foreground);
   cursor: pointer;
-  margin-block: 0.25rem -0.25rem;
+  display: inline-flex;
+  font-size: 0.75rem;
+  font-weight: 500;
+  gap: 0.25rem;
+  height: 1.75rem;
+  margin-block: -0.25rem;
+  margin-inline-end: -0.5rem;
+  padding-inline: 0.5rem;
   transition: background-color 150ms ease, color 150ms ease;
+}
+
+@media (pointer: coarse) {
+  .vitehub-overview__add {
+    height: 2.75rem;
+    margin-block: -0.75rem;
+  }
 }
 
 @media (hover: hover) {

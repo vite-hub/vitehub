@@ -63,7 +63,7 @@ export function closeConsoleSidebarDrawer(): void {
 }
 
 /**
- * The "Add a primitive" item of the sidebar sets it. The dialog that lists the primitives to add binds to it.
+ * The "Add primitive" item of the sidebar sets it. The dialog that lists the primitives to add binds to it.
  */
 export const consoleAddPrimitiveOpen = ref(false)
 
