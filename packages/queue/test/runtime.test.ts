@@ -27,7 +27,7 @@ const { send: sendQueue, defer: deferQueue } = dynamicQueue
 const vercelQueueMock = vi.hoisted(() => {
   const state = {
     handleCallback: vi.fn<(handler: unknown, options?: unknown) => () => Promise<unknown>>(() => async () => new Response("queued")),
-    options: undefined as { region: string } | undefined,
+    options: undefined as { deploymentId?: null, region: string, resolveBaseUrl?: () => URL, token?: string } | undefined,
     send: vi.fn(async () => ({ messageId: "message-1" })),
   }
 
@@ -56,7 +56,7 @@ it("does not load inherited Queue Definitions", async () => {
 
 vi.mock("@vercel/queue", () => ({
   QueueClient: class {
-    constructor(options: { region: string }) {
+    constructor(options: { deploymentId?: null, region: string, resolveBaseUrl?: () => URL, token?: string }) {
       vercelQueueMock.options = options
     }
 
@@ -78,6 +78,9 @@ afterEach(() => {
   vercelFunctionsMock.waitUntil.mockClear()
   delete process.env.QUEUE_REGION
   delete process.env.VERCEL_REGION
+  delete process.env.VERCEL_DEPLOYMENT_ID
+  delete process.env.VERCEL_QUEUE_BASE_URL
+  delete process.env.VERCEL_QUEUE_TOKEN
   delete (globalThis as Record<string, unknown>).__vitehubVercelQueue
   vi.restoreAllMocks()
   clearActiveCloudflareEnv()
@@ -1424,6 +1427,38 @@ describe("vercel provider", () => {
     expect(vercelQueueMock.send).toHaveBeenCalledWith("topic--77656c636f6d65", { email: "ava@example.com" }, expect.objectContaining({
       idempotencyKey: expect.any(String),
     }))
+  })
+
+  it("sends to the local Vercel Queue broker of VERCEL_QUEUE_BASE_URL in a build", async () => {
+    process.env.VERCEL_QUEUE_BASE_URL = "http://127.0.0.1:4100/queues"
+    process.env.VERCEL_QUEUE_TOKEN = "local-token"
+
+    await createVercelQueueClient({ driver: "vercel", topic: "topic--77656c636f6d65" })
+
+    expect(vercelQueueMock.options).toEqual({ deploymentId: null, region: "iad1", resolveBaseUrl: expect.any(Function), token: "local-token" })
+    expect(vercelQueueMock.options?.resolveBaseUrl?.().href).toBe("http://127.0.0.1:4100/queues")
+  })
+
+  it("ignores VERCEL_QUEUE_BASE_URL on a Vercel deployment", async () => {
+    process.env.VERCEL_DEPLOYMENT_ID = "dpl_123"
+    process.env.VERCEL_QUEUE_BASE_URL = "http://127.0.0.1:4100"
+    process.env.VERCEL_REGION = "fra1"
+
+    await createVercelQueueClient({ driver: "vercel", topic: "topic--77656c636f6d65" })
+
+    expect(vercelQueueMock.options).toEqual({ region: "fra1" })
+  })
+
+  it.each([
+    { baseUrl: "http://127.0.0.1:4100", token: undefined },
+    { baseUrl: "127.0.0.1:4100", token: "local-token" },
+  ])("rejects an incomplete local Vercel Queue broker $baseUrl", async ({ baseUrl, token }) => {
+    process.env.VERCEL_QUEUE_BASE_URL = baseUrl
+    if (token) process.env.VERCEL_QUEUE_TOKEN = token
+
+    await expect(createVercelQueueClient({ driver: "vercel", topic: "topic--77656c636f6d65" })).rejects.toMatchObject({
+      code: "QUEUE_VERCEL_LOCAL_BROKER_INVALID",
+    })
   })
 
   it("infers the sdk region from Nitro request headers", async () => {

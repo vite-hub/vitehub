@@ -1,8 +1,10 @@
 import { createServer } from "node:http"
 import { existsSync } from "node:fs"
-import { readFile, realpath, stat } from "node:fs/promises"
+import { readdir, readFile, realpath, stat } from "node:fs/promises"
 import { pathToFileURL } from "node:url"
-import { extname, resolve, sep } from "node:path"
+import { extname, join, resolve, sep } from "node:path"
+
+import { createVercelQueueBroker } from "./vercel-queue-broker.mjs"
 
 const staticContentTypes = new Map([
   [".css", "text/css"],
@@ -55,6 +57,23 @@ async function loadFunction(outputDir, funcPath) {
   return handler
 }
 
+async function findQueueConsumers(functionsDir, path = "") {
+  const consumers = []
+  for (const entry of await readdir(join(functionsDir, path), { withFileTypes: true }).catch(() => [])) {
+    if (!entry.isDirectory()) continue
+    const child = `${path}/${entry.name}`
+    if (!entry.name.endsWith(".func")) {
+      consumers.push(...await findQueueConsumers(functionsDir, child))
+      continue
+    }
+    const config = JSON.parse(await readFile(join(functionsDir, child, ".vc-config.json"), "utf8").catch(() => "{}"))
+    for (const trigger of config.experimentalTriggers ?? []) {
+      if (trigger.type === "queue/v2beta") consumers.push({ consumer: trigger.consumer, path: child.slice(0, -".func".length), topic: trigger.topic })
+    }
+  }
+  return consumers
+}
+
 function nodeRequestToWebRequest(req, origin) {
   const url = new URL(req.url, origin)
   const headers = new Headers()
@@ -80,6 +99,11 @@ export async function writeWebResponse(res, response) {
 
 export async function createVercelBridge({ outputDir, port, env = {} }) {
   Object.assign(process.env, env)
+  const queueConsumers = await findQueueConsumers(resolve(outputDir, "functions"))
+  const queueBroker = queueConsumers.length && !process.env.VERCEL_QUEUE_BASE_URL
+    ? await createVercelQueueBroker({ consumers: queueConsumers, origin: `http://127.0.0.1:${port}` })
+    : undefined
+  if (queueBroker) Object.assign(process.env, { VERCEL_QUEUE_BASE_URL: queueBroker.baseUrl, VERCEL_QUEUE_TOKEN: queueBroker.token })
   const serverHandler = await loadFunction(outputDir, "__server.func")
   const staticDir = resolve(outputDir, "static")
   const staticRoot = existsSync(staticDir) ? await realpath(staticDir) : undefined
@@ -97,6 +121,12 @@ export async function createVercelBridge({ outputDir, port, env = {} }) {
     functionRoutes.push({
       load: path => loadFunction(outputDir, `${path.slice(1)}.func`),
       match: path => path.startsWith("/api/vitehub/schedules/"),
+    })
+  }
+  for (const consumer of queueConsumers) {
+    functionRoutes.push({
+      load: () => loadFunction(outputDir, `${consumer.path.slice(1)}.func`),
+      match: path => path === consumer.path,
     })
   }
   const loaded = new Map()
@@ -135,6 +165,13 @@ export async function createVercelBridge({ outputDir, port, env = {} }) {
   })
 
   return {
-    close: () => new Promise(resolvePromise => server.close(resolvePromise)),
+    close: async () => {
+      if (queueBroker) {
+        await queueBroker.close()
+        delete process.env.VERCEL_QUEUE_BASE_URL
+        delete process.env.VERCEL_QUEUE_TOKEN
+      }
+      await new Promise(resolvePromise => server.close(resolvePromise))
+    },
   }
 }
