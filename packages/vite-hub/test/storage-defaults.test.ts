@@ -336,6 +336,15 @@ describe("Default Agent State on a Node Postgres Database", () => {
     expect(route).not.toContain("createDatabaseAgentState")
     expect(info.join("\n")).not.toContain("Agent State: the Postgres")
   })
+
+  it.each([
+    ["a SQLite default Database", node, sqlite],
+    ["no Database", { host: "node", agent: true }, {}],
+  ] satisfies Array<[string, ViteHubOptions, Record<string, string>]>)("keeps Agent State in the local SQLite file of a Node build with %s", async (_, options, files) => {
+    const { durability, route } = await generatedStatePlugin(options, "build", files)
+    expect(stateRow(durability)).toMatchObject({ input: { provider: "libsql", url: expect.stringMatching(/^file:\/\/.*\/\.vitehub\/data\/agent-state\.sqlite$/) } })
+    expect(route).not.toContain("Agent state requires a durable VITEHUB_AGENT_STATE_URL")
+  })
 })
 
 describe("Connections database default", () => {

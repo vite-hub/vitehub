@@ -553,13 +553,13 @@ In an inline Slack turn, the tool adds a card with a **Fill in <title>** button.
 
 ## Chat state
 
-Chat History and the Concurrent Invocation Guard need an Agent State Provider when they should survive a process restart. The default `driver: "auto"` uses Cloudflare state on Cloudflare and local SQLite at `file:.vitehub/data/agent-state.sqlite` during Vite development.
+Chat History and the Concurrent Invocation Guard need an Agent State Provider when they should survive a process restart. The default `driver: "auto"` uses Cloudflare state on Cloudflare, and local SQLite at `file:.vitehub/data/agent-state.sqlite` in the project during Vite development and in a Node build. The file is on one host, so a Node build with that default runs as one instance.
 
 Nitro's `miniflare` dev runner runs the server in workerd, which cannot open that file. Conversations stay in memory, and queued Channel tasks and triggers are off unless you set `agent.providers.state.url` to a libSQL server URL. A `file:` URL that the app sets fails there with `AGENT_STATE_FILE_URL_UNSUPPORTED`.
 
 A `vite-hub` build for the Node host whose Database named `default` runs on Postgres keeps Agent State in that Database, as the Invocation journal does. The store creates its `vitehub_agent_state_*` tables on first use, and every server that uses the Database shares the State. `VITEHUB_AGENT_STATE_URL` at boot still selects libSQL when no State URL is configured. An explicit State URL or a driver other than `auto` overrides the Postgres default. Setting `dataDir` supplies a local `agent-state.sqlite` unless you configure another State store.
 
-Other production Node and serverless output require `VITEHUB_AGENT_STATE_URL` or an explicit State driver because ViteHub cannot infer a durable filesystem there. A Vercel or Netlify build warns if State needs a URL and `VITEHUB_AGENT_STATE_URL` is not visible to the build. This does not check the deployed function's environment. If the function also lacks the URL, State fails with `AGENT_R0893`. On Netlify, set the variable in the Functions scope for the target deploy context.
+Vercel, Netlify, and `agent.runtime: "deno"` output require `VITEHUB_AGENT_STATE_URL` or an explicit State driver because ViteHub cannot infer a durable filesystem there. A Vercel or Netlify build warns if State needs a URL and `VITEHUB_AGENT_STATE_URL` is not visible to the build. This does not check the deployed function's environment. If the function also lacks the URL, State fails with `AGENT_R0893`. On Netlify, set the variable in the Functions scope for the target deploy context.
 
 ```ts
 // vite.config.ts

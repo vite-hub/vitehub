@@ -755,19 +755,20 @@ function resolveLibsqlAgentState(
   const localDefaultUrl = projectRoot
     ? pathToFileURL(resolve(projectRoot, defaultLocalAgentStateUrl.slice("file:".length))).href
     : defaultLocalAgentStateUrl
-  const resolvedUrl = url || (auto && localDevelopment ? localDefaultUrl : undefined)
   const explicitEphemeralHosting = options.runtime === "cloudflare-agents" ? "cloudflare" : options.runtime === "vercel" ? "vercel" : undefined
   const ephemeralHosting = localDevelopment ? undefined : explicitEphemeralHosting || resolveAgentHosting(config)
-  if (ephemeralHosting && resolvedUrl?.startsWith("file:")) {
-    throw agentDiagnostics.AGENT_B0005({ message: `[vitehub] Agent state cannot use a file: URL on ${ephemeralHosting} because its filesystem is ephemeral. Configure a durable libSQL URL.` })
-  }
-  if (auto && !resolvedUrl && !ephemeralHosting && database) {
+  const localProduction = target.command === "build" && !ephemeralHosting && options.runtime !== "deno"
+  if (auto && !url && !localDevelopment && !ephemeralHosting && database) {
     return {
       ...(authTokenEnvNames ? { authTokenEnvNames } : {}),
       database,
       ...(journalMode ? { journalMode } : {}),
       ...(tablePrefix ? { tablePrefix } : {}),
     }
+  }
+  const resolvedUrl = url || (auto && (localDevelopment || localProduction) ? localDefaultUrl : undefined)
+  if (ephemeralHosting && resolvedUrl?.startsWith("file:")) {
+    throw agentDiagnostics.AGENT_B0005({ message: `[vitehub] Agent state cannot use a file: URL on ${ephemeralHosting} because its filesystem is ephemeral. Configure a durable libSQL URL.` })
   }
   return {
     ...(authTokenEnvNames ? { authTokenEnvNames } : {}),
@@ -784,7 +785,7 @@ async function postgresAgentStateDatabase(options: false | ResolvedAgentModuleOp
   if (!options || options.runtime === "deno" || config.command !== "build") return
   if (options.providers.state.driver !== "auto") return
   const state = resolveLibsqlAgentState(options, config)
-  if (!state?.durableUrlRequired || state.ephemeralHosting) return
+  if (!state?.localDefault || state.ephemeralHosting) return
   const owner = config.plugins.find((plugin): plugin is DBVitePlugin => plugin.name === "@vite-hub/database/vite")
   if (!owner) return
   await owner.api.whenConfigResolved?.()
@@ -2976,6 +2977,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
   const buildEnvironment = (context: { environment?: object } | undefined): object =>
     context?.environment ?? context ?? fallbackEnvironment
   let resolved: ResolvedConfig | undefined
+  let nitroStateConfig: Record<string | symbol, unknown> | undefined
   // The Agent state store that the server uses, when the app has hosted Agents.
   let stateDurability: AgentStateDurabilityInput | undefined
   let stateDatabase: string | undefined
@@ -2992,8 +2994,9 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       : discoverStandaloneChannels(viteHubProjectRoot(config), agentServerDirs ?? [join(root, "server")])
   }
 
-  function workflowState(config: ResolvedConfig) {
+  function workflowState(resolvedConfig: ResolvedConfig | undefined) {
     const normalized = normalizeAgentOptions(agent)
+    const config = resolvedConfig ?? nitroStateConfig
     installsCloudflareState ||= shouldInstallCloudflareAgentState(normalized, config)
     return {
       cloudflare: installsCloudflareState,
@@ -3312,7 +3315,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           return agentTransformResult(transformGeneratedAgentWorkflowRegistry(
             code,
             runtimeCapabilities,
-            workflowState(resolved!),
+            workflowState(resolved),
           ))
         }
       },
@@ -3353,7 +3356,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           ? transformGeneratedAgentWorkflowRegistry(
               code,
               runtimeCapabilities,
-              workflowState(resolved!),
+              workflowState(resolved),
             ).toString()
           : code,
       },
@@ -3415,6 +3418,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       }
       const generatedRoot = resolveViteHubGeneratedRoot(config)
       const nitroContext = hasNitroConfigContext(config)
+      if (nitroContext) nitroStateConfig = { ...config, root, command: environment?.command }
       const standaloneChannels = resolved ? discoverHostedChannels(config, serverDirs) : []
       const hasHostedAgents = Boolean(resolved && hasHostedAgentDefinitions(root, serverDirs, standaloneChannels))
       const hasAgentDefinitions = Boolean(resolved && discoverProjectAgentDefinitions(root, serverDirs).length)
