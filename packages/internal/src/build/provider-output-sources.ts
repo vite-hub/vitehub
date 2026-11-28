@@ -939,9 +939,12 @@ async function tsconfigSourcesForPaths(root: string, paths: string[]): Promise<s
     if (sources.has(config)) continue
     sources.add(config)
     try {
-      // SAFETY: TypeScript config inheritance only reads the optional string or string-array `extends` field.
-      const parsed = parseJsonWithComments(await readFile(config, "utf8")) as { extends?: string | string[] }
-      const references = Array.isArray(parsed.extends) ? parsed.extends : parsed.extends ? [parsed.extends] : []
+      // SAFETY: TypeScript config inheritance reads the optional `extends` field and the project `references` paths.
+      const parsed = parseJsonWithComments(await readFile(config, "utf8")) as { extends?: string | string[], references?: Array<{ path?: unknown }> }
+      const references = [
+        ...Array.isArray(parsed.extends) ? parsed.extends : parsed.extends ? [parsed.extends] : [],
+        ...Array.isArray(parsed.references) ? parsed.references.flatMap(reference => typeof reference?.path === "string" ? [reference.path] : []) : [],
+      ]
       for (const reference of references) {
         const resolved = resolveTsconfigReference(config, reference)
         if (resolved && !sources.has(resolved)) pending.push(resolved)
