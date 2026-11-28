@@ -21,10 +21,6 @@ import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import ConsoleSettingsValue from "./console-settings-value.vue";
 
-/**
- * The Settings page of an app: what the Console knows about the app, where each value comes from, the primitives that
- * the app turned on, and, in an `account` Console, the link to the app.
- */
 const props = defineProps<{ sectionsBase: string }>();
 
 const route = useRoute();
@@ -32,7 +28,6 @@ const router = useRouter();
 const projects = useConsoleProjects();
 const app = useConsoleApp();
 const current = computed(() => projects.current.value);
-// An `account` Console links the app with a key. An embedded Console runs in the app, so it has no link.
 const link = computed(() => projects.mode === "account" ? projects.account.value?.projects.find(project => project.id === current.value?.id) : undefined);
 const manage = computed(() => projects.account.value ? canManageConsoleProjects(projects.account.value) : false);
 const origin = computed(() => current.value ? new URL(current.value.url).origin : window.location.origin);
@@ -56,7 +51,6 @@ function select(id: string): void {
   void router.push(settingsRoute(id));
 }
 
-// The sidebar loads the same navigation, so the primitives are usually there when the page opens.
 const navigation = shallowRef<ConsoleNavigation>();
 const navigationFailed = ref(false);
 const primitiveGroups = computed(() =>
@@ -95,7 +89,6 @@ const checkNote = computed(() => {
   return `${checkFailed.value ? "Last successful check" : "Checked"} at ${timeFormat.format(check.value.at)}.`;
 });
 
-/** The Console server calls the app with a signed request, as Home does for every app. */
 async function runCheck(): Promise<void> {
   const id = link.value?.id;
   if (!id || checking.value) return;

@@ -19,7 +19,6 @@ async function unlink(): Promise<void> {
   busy.value = true;
   problem.value = undefined;
   try {
-    // The Console loads again at its home path after the unlink.
     await forgetConsoleProject(props.projectId);
   }
   catch {

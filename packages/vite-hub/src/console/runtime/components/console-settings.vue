@@ -1,11 +1,5 @@
 <script setup lang="ts">
-/**
- * The frame of a settings page: the section menu on the left and the cards of one section on the right. The menu stays
- * mounted while a section loads, so only the values in the cards change. A page with one section shows no menu, and its
- * cards keep their place.
- */
 defineProps<{
-  /** The sections of the page, in menu order. `href` is the address of the section, for a new tab. */
   sections: readonly { id: string, label: string, href: string }[];
   current: string;
   label: string;
@@ -13,7 +7,6 @@ defineProps<{
 
 const emit = defineEmits<{ select: [id: string] }>();
 
-/** A plain click changes the section in place. A click with a modifier key opens the link as the browser does. */
 function follow(event: MouseEvent, id: string): void {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
   event.preventDefault();

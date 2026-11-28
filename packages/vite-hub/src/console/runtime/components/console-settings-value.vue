@@ -2,16 +2,11 @@
 import { CopyButton } from "@vite-hub/ui";
 import { useConsoleToast } from "../client/toast";
 
-/**
- * A value that the Console reads and does not change, such as an ID. A value with `copy` sits in a field-shaped box with
- * a copy button. Without `copy` it is plain text, so it does not look like a disabled field.
- */
 const props = defineProps<{
   value?: string;
   label: string;
   mono?: boolean;
   copy?: boolean;
-  /** A skeleton holds the place of a value that has not loaded. */
   loading?: boolean;
 }>();
 
