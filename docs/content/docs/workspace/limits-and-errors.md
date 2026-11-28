@@ -56,7 +56,7 @@ These checks do not protect against another process that changes paths during an
 
 ## Recover a Local Store after a crash
 
-Local Store lock markers do not expire. A crashed process can leave one, and later operations report `Timed out waiting to read Workspace` or `Timed out waiting to write Workspace`.
+Local Store lock markers do not expire. Each marker records the process that holds it. When that process stops on the same host, or the host restarts, the next operation that waits on the marker removes it. A marker from another host or from an older ViteHub version stays, and later operations report `Timed out waiting to read Workspace` or `Timed out waiting to write Workspace` with the marker paths.
 
 Stop every process that uses the Workspace. Keep the Store and its parent directories unchanged during the call. Then run `recoverLocalWorkspaceLocks()` with the exact `root` of the Local Store:
 
@@ -71,4 +71,4 @@ await recoverLocalWorkspaceLocks({
 
 `offline: true` confirms that you have exclusive offline access. It does not stop other processes. Restart the Workspace processes when recovery succeeds.
 
-An interrupted removal needs its own retry. If reads report `Interrupted Workspace removal`, remove the reported path again with `force: true`, plus `recursive: true` for directories. Do this before you restore files, so restored files do not reuse deleted Source ownership.
+An interrupted removal recovers on its own. The next operation on that path rolls the removal back: files that are still on disk, or that you restored, stay, and their old metadata is dropped, so they do not reuse deleted Source ownership. Remove the path again if you still want it gone.

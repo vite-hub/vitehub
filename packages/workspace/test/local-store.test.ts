@@ -351,7 +351,7 @@ describe("local workspace store", () => {
     }
   })
 
-  it("keeps a missing target guarded when stale metadata cleanup fails", async () => {
+  it("rolls back an interrupted removal and keeps a restored file without its old metadata", async () => {
     const store = await createStore()
     const root = tempDirs.at(-1)!
     await store.writeFile("missing", { path: "missing", content: "old", metadata: { source: "docs" } })
@@ -368,7 +368,23 @@ describe("local workspace store", () => {
       vi.mocked(rm).mockImplementation(actual.rm)
     }
     await writeFile(`${root}/missing`, "new")
-    await expect(createLocalWorkspaceStore(root).readFile("missing")).rejects.toThrow("Interrupted Workspace removal")
+    const file = await createLocalWorkspaceStore(root).readFile("missing")
+    expect(new TextDecoder().decode(file?.content)).toBe("new")
+    expect(file?.metadata).toBeUndefined()
+    expect(await readdir(`${root}/.vitehub/file-removals`)).toEqual([])
+  })
+
+  it.each(["filesystem", "process"] as const)("rolls back a removal that a stopped process left before %s-locked listing", async (locks) => {
+    const store = await createStore()
+    const root = tempDirs.at(-1)!
+    await store.writeFile("docs/limits.md", { path: "docs/limits.md", content: "limits", metadata: { source: "docs" } })
+    await mkdir(`${root}/.vitehub/file-removals`, { mode: 0o700 })
+    await writeFile(`${root}/.vitehub/file-removals/${createHash("sha256").update("docs/limits.md").digest("hex")}`, "")
+    const restarted = createLocalWorkspaceStore(root, { locks })
+    await expect(restarted.list("", { recursive: true })).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ path: "docs/limits.md", metadata: undefined })]))
+    await expect(restarted.snapshot()).resolves.toHaveProperty("entries")
+    await expect(restarted.readFile("docs/limits.md")).resolves.toMatchObject({ metadata: undefined })
+    expect(await readdir(`${root}/.vitehub/file-removals`)).toEqual([])
   })
 
   it.each(["file", "directory"])("keeps metadata readable after rejected non-recursive %s removal", async (kind) => {
@@ -398,7 +414,7 @@ describe("local workspace store", () => {
     expect(await readdir(`${root}/.vitehub/file-removals`)).toEqual([])
   })
 
-  it.each([false, true])("rejects restored ownership after interrupted removal, recursive: %s", async (recursive) => {
+  it.each([false, true])("drops restored ownership after interrupted removal, recursive: %s", async (recursive) => {
     const store = await createStore()
     const root = tempDirs.at(-1)!
     const path = recursive ? "docs/file.txt" : "file.txt"
@@ -430,10 +446,10 @@ describe("local workspace store", () => {
       vi.mocked(rm).mockImplementation(actual.rm)
     }
     for (const reader of [store, createLocalWorkspaceStore(root)]) {
-      await expect(reader.readFile(path)).rejects.toThrow("Interrupted Workspace removal")
-      await expect(reader.stat(path)).rejects.toThrow("Interrupted Workspace removal")
-      await expect(reader.list("", { recursive: true })).rejects.toThrow("Interrupted Workspace removal")
-      await expect(reader.snapshot()).rejects.toThrow("Interrupted Workspace removal")
+      await expect(reader.readFile(path)).resolves.toMatchObject({ metadata: undefined })
+      await expect(reader.stat(path)).resolves.toMatchObject({ metadata: undefined })
+      await expect(reader.list("", { recursive: true })).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ path, metadata: undefined })]))
+      await expect(reader.snapshot()).resolves.toHaveProperty("entries")
     }
     await createLocalWorkspaceStore(root).rm(removedPath, { recursive, force: true })
     if (recursive) await mkdir(`${root}/docs`)

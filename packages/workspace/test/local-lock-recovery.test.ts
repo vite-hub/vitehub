@@ -1,7 +1,9 @@
+import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import { expect, it } from "vitest"
 import { recoverLocalWorkspaceLocks } from "../src/storage/recover-local-locks.ts"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
@@ -22,6 +24,8 @@ it("unblocks a local store after offline recovery and preserves its files", asyn
     await writeFile(join(locks, `${hash}.writers/writer`), "")
     await writeFile(join(locks, "unrelated"), "keep")
     await expect(store.readFile(path)).rejects.toThrow(`Timed out waiting to read Workspace path: ${path}.`)
+    await expect(store.readFile(path)).rejects.toThrow(`${join(locks, hash)}.gate`)
+    await expect(store.readFile(path)).rejects.toThrow(`recoverLocalWorkspaceLocks({ root: ${JSON.stringify(root)}, offline: true })`)
     await expect(recoverLocalWorkspaceLocks({ root, offline: true })).resolves.toEqual({
       removed: 3,
     })
@@ -34,7 +38,7 @@ it("unblocks a local store after offline recovery and preserves its files", asyn
   } finally {
     await rm(root, { recursive: true, force: true })
   }
-}, 20_000)
+}, 60_000)
 
 it("refuses symlinked lock directories", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-lock-symlink-"))
@@ -66,3 +70,51 @@ it("reclaims an interrupted quarantine on a later run", async () => {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+async function heldGateOwner(root: string, path: string) {
+  const store = createLocalWorkspaceStore(root)
+  let release!: () => void
+  const content = new ReadableStream<Uint8Array>({ start: controller => {
+    release = () => controller.close()
+  } })
+  const writing = store.writeFileStream(path, { path, content })
+  const owner = join(root, ".vitehub/locks", `${createHash("sha256").update(path).digest("hex")}.gate/owner`)
+  for (let attempt = 0; attempt < 400; attempt++) {
+    const value = await readFile(owner, "utf8").catch(() => undefined)
+    if (value) {
+      release()
+      await writing
+      return value
+    }
+    await delay(25)
+  }
+  throw new Error("The gate owner was not written.")
+}
+
+it("reclaims lock markers whose process stopped and keeps markers of live processes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-lock-abandoned-"))
+  try {
+    const path = "docs/limits.md"
+    const owner = (await heldGateOwner(root, path)).split("~")
+    const stopped = spawnSync(process.execPath, ["-e", ""]).pid
+    const lease = (pid: number) => [owner[0], pid, ...owner.slice(2)].join("~")
+    const locks = join(root, ".vitehub/locks")
+    const hash = createHash("sha256").update(path).digest("hex")
+    await mkdir(join(locks, `${hash}.gate`))
+    await writeFile(join(locks, `${hash}.gate/owner`), lease(stopped))
+    await mkdir(join(locks, `${hash}.readers`))
+    await writeFile(join(locks, `${hash}.readers`, lease(stopped)), "")
+    await mkdir(join(locks, `${hash}.writers/${lease(stopped)}`), { recursive: true })
+    const store = createLocalWorkspaceStore(root)
+    await store.writeFile(path, { path, content: "after restart" })
+    expect(await readFile(join(root, path), "utf8")).toBe("after restart")
+    expect((await readdir(locks)).filter(name => name.startsWith(hash))).toEqual([])
+
+    await mkdir(join(locks, `${hash}.gate`))
+    await writeFile(join(locks, `${hash}.gate/owner`), lease(process.ppid))
+    await expect(store.writeFile(path, { path, content: "blocked" })).rejects.toThrow(`Timed out waiting to write Workspace path: ${path}.`)
+    expect(await readFile(join(locks, `${hash}.gate/owner`), "utf8")).toBe(lease(process.ppid))
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 60_000)
