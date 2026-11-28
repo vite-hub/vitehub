@@ -105,10 +105,10 @@ function added(value: string | undefined): string {
   <ConsoleSettings label="Account settings">
     <ConsoleSettingsCard title="Name">
       <form id="vitehub-settings-name" @submit.prevent="save">
-        <UInput v-model="name" autocomplete="name" aria-label="Name" required size="md" class="w-full max-w-105" />
+        <UInput v-model="name" autocomplete="name" aria-label="Name" required size="md" class="w-full max-w-105" :ui="{ base: 'pointer-coarse:min-h-11' }" />
       </form>
       <template #action>
-        <UButton type="submit" form="vitehub-settings-name" size="sm" label="Save" :loading="saving" :disabled="!name.trim() || name.trim() === account?.user.name" />
+        <UButton type="submit" form="vitehub-settings-name" size="sm" class="pointer-coarse:min-h-11" label="Save" :loading="saving" :disabled="!name.trim() || name.trim() === account?.user.name" />
       </template>
     </ConsoleSettingsCard>
 
@@ -120,7 +120,7 @@ function added(value: string | undefined): string {
             <span class="text-sm font-medium text-highlighted">GitHub</span>
             <span class="text-xs text-muted">{{ github ? "Connected" : "Sign in with GitHub, and accept invitations sent to its email." }}</span>
           </span>
-          <UButton v-if="providers && !github" size="sm" color="neutral" variant="outline" label="Connect" :loading="busy === 'github'" @click="run('github', () => linkConsoleGitHub(`${projects.pageOrigin}/settings`))" />
+          <UButton v-if="providers && !github" size="sm" color="neutral" variant="outline" class="pointer-coarse:min-h-11" label="Connect" :loading="busy === 'github'" @click="run('github', () => linkConsoleGitHub(`${projects.pageOrigin}/settings`))" />
         </li>
         <!-- Two rows, GitHub and a passkey, the list of most accounts. -->
         <template v-if="!passkeys && !loadProblem">
@@ -167,7 +167,7 @@ function added(value: string | undefined): string {
       </div>
       <template #footer>The Console keeps at least one way to sign in.</template>
       <template v-if="passkeySupport" #action>
-        <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-plus" label="Add passkey" :loading="busy === 'passkey'" @click="run('passkey', addConsolePasskey, 'Passkey added')" />
+        <UButton size="sm" color="neutral" variant="outline" class="pointer-coarse:min-h-11" icon="i-lucide-plus" label="Add passkey" :loading="busy === 'passkey'" @click="run('passkey', addConsolePasskey, 'Passkey added')" />
       </template>
     </ConsoleSettingsCard>
 

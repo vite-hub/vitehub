@@ -87,11 +87,15 @@ async function revoke(): Promise<void> {
   revokeBusy.value = false;
 }
 
-function detail(key: ConsoleApiKey): string {
+function access(key: ConsoleApiKey): string {
   const scopeLabel = key.projectIds ? `${key.projectIds.length} ${key.projectIds.length === 1 ? "project" : "projects"}` : "All projects";
+  return `${key.team.name} · ${scopeLabel}`;
+}
+
+function lifetime(key: ConsoleApiKey): string {
   const expiry = key.expiresAt <= Date.now() ? "Expired" : `Expires ${dateFormat.format(new Date(key.expiresAt))}`;
   const used = key.lastUsedAt ? `Last used ${dateFormat.format(new Date(key.lastUsedAt))}` : "Never used";
-  return `${key.team.name} · ${scopeLabel} · ${expiry} · ${used}`;
+  return `${expiry} · ${used}`;
 }
 </script>
 
@@ -115,7 +119,10 @@ function detail(key: ConsoleApiKey): string {
             <span class="truncate text-sm font-medium text-highlighted">{{ key.name }}</span>
             <code class="shrink-0 font-mono text-xs text-muted">{{ key.start }}…</code>
           </span>
-          <span class="truncate text-xs text-muted">{{ detail(key) }}</span>
+          <span class="grid text-xs text-muted sm:flex sm:flex-wrap sm:gap-x-1">
+            <span>{{ access(key) }}</span>
+            <span class="sm:before:me-1 sm:before:content-['·']">{{ lifetime(key) }}</span>
+          </span>
         </span>
         <UTooltip text="Revoke key">
           <UButton icon="i-lucide-trash-2" size="xs" color="neutral" variant="ghost" class="vitehub-account-row-action" :aria-label="`Revoke the API key ${key.name}`" @click="revoking = key" />
@@ -128,7 +135,7 @@ function detail(key: ConsoleApiKey): string {
     </div>
     <template #footer><code class="font-mono">vitehub login</code> makes one for you.</template>
     <template v-if="team" #action>
-      <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-plus" label="Create key" @click="creating = true" />
+      <UButton size="sm" color="neutral" variant="outline" class="pointer-coarse:min-h-11" icon="i-lucide-plus" label="Create key" @click="creating = true" />
     </template>
 
     <UModal
