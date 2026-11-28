@@ -10,6 +10,8 @@ import { useConsoleToast } from "../client/toast";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
 import Icon from "./console-icon.vue";
 
+defineProps<{ current?: boolean }>();
+
 /**
  * The user menu of an `account` Console, the last row of the sidebar: the account, the teams, the pages of the team,
  * the theme, the docs, and Sign out.
@@ -98,7 +100,7 @@ async function create(): Promise<void> {
 
 <template>
   <UDropdownMenu size="sm" :items="items" :content="{ side: 'top', align: 'start', sideOffset: 4 }" :ui="{ content: 'w-60' }">
-    <ConsoleSidebarItem :label="label">
+    <ConsoleSidebarItem :label="label" :current="current">
       <template #icon><UAvatar :src="account?.user.image ?? undefined" :alt="label" :text="initials" size="2xs" /></template>
       <template #trailing>
         <Icon name="i-lucide-chevrons-up-down" class="vitehub-sidebar__fade size-3.5 shrink-0 text-dimmed" aria-hidden="true" />
@@ -106,7 +108,7 @@ async function create(): Promise<void> {
     </ConsoleSidebarItem>
   </UDropdownMenu>
 
-  <UModal v-model:open="creating" title="Create team" description="Teams share their linked apps. You will be the owner." :ui="{ content: 'sm:max-w-[440px]' }">
+  <UModal v-model:open="creating" title="Create team" description="Teams share their linked apps. You will be the owner.">
     <template #body>
       <form id="vitehub-account-team" class="grid gap-3" @submit.prevent="create">
         <UFormField label="Team name" name="team" required>
@@ -117,7 +119,7 @@ async function create(): Promise<void> {
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton color="neutral" variant="ghost" label="Cancel" @click="creating = false" />
+        <UButton color="neutral" variant="outline" label="Cancel" @click="creating = false" />
         <UButton type="submit" form="vitehub-account-team" label="Create team" :loading="busy" />
       </div>
     </template>

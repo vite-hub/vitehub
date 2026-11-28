@@ -85,19 +85,19 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
 
   <template v-else>
     <div class="grid gap-1.5">
-      <h1 class="text-xl/7 font-semibold text-balance text-highlighted">{{ creating ? "Create your account" : invitation ? "Sign in to join the team" : "Sign in to ViteHub Console" }}</h1>
+      <h1 class="vitehub-project-gate__title">{{ creating ? "Create your account" : invitation ? "Sign in to join the team" : "Sign in to ViteHub Console" }}</h1>
       <p v-if="invitation" class="vitehub-project-gate__text">This invitation is for a GitHub account. Continue with GitHub to accept it.</p>
-      <p v-else-if="siteHost" class="vitehub-project-gate__text">Then you go back to {{ siteHost }}, signed in with your tools.</p>
-      <p v-else class="vitehub-project-gate__text">Open your team's ViteHub apps from any browser.</p>
+      <p v-else-if="siteHost && !creating" class="vitehub-project-gate__text">Then you go back to {{ siteHost }}, signed in with your tools.</p>
     </div>
 
     <!-- The buttons wait for the sign-in methods in a reserved space, so GitHub does not push the passkey button down. -->
-    <div v-if="!creating" class="grid min-h-[7.75rem] content-start gap-2" :aria-busy="!methods">
+    <div v-if="!creating" class="grid min-h-[8.5rem] content-start gap-2" :aria-busy="!methods">
       <UButton
         v-if="methods?.github"
         icon="i-lucide-github"
         label="Continue with GitHub"
         block
+        size="lg"
         class="h-10"
         :loading="busy === 'github'"
         @click="run('github', () => signInWithGitHub(`${projects.pageOrigin}${invitationPath ?? consoleSignInReturnPath()}`))"
@@ -109,44 +109,42 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
         icon="i-lucide-key-round"
         label="Sign in with a passkey"
         block
+        size="lg"
         class="h-10"
         :loading="busy === 'passkey'"
         @click="run('passkey', signInWithPasskey)"
       />
       <!-- A new passkey account has no email, so it cannot accept an invitation. Invitation pages do not offer it. -->
-      <p v-if="passkeys && methods && !invitation" class="mt-2 text-sm text-muted">
-        New to ViteHub?
-        <button ref="createLink" type="button" class="vitehub-account-sign-in__create" @click="creating = true">Create an account with a passkey</button>
-      </p>
+      <button v-if="passkeys && methods && !invitation" ref="createLink" type="button" class="vitehub-account-sign-in__link" @click="creating = true">Create account</button>
       <p v-if="methods && !passkeys && !methods.github" class="vitehub-project-gate__text">This browser has no passkeys. Use a current browser to sign in.</p>
     </div>
 
-    <form v-else class="grid gap-3" @submit.prevent="create">
-      <UFormField label="Your name" name="name" help="The Console shows it to your team.">
-        <UInput v-model="name" autocomplete="name" autofocus class="w-full" />
+    <form v-else class="grid gap-2" @submit.prevent="create">
+      <UFormField label="Name" name="name" class="mb-2">
+        <UInput v-model="name" autocomplete="name" autofocus required maxlength="100" size="lg" class="w-full" :ui="{ base: 'h-10' }" />
       </UFormField>
-      <div class="flex flex-wrap gap-2">
-        <UButton type="submit" icon="i-lucide-key-round" label="Create passkey" class="h-10" :loading="busy === 'create'" />
-        <UButton color="neutral" variant="ghost" label="Back" @click="back" />
-      </div>
+      <UButton type="submit" icon="i-lucide-key-round" label="Create passkey" block size="lg" class="h-10" :loading="busy === 'create'" :disabled="!name.trim()" />
+      <button type="button" class="vitehub-account-sign-in__link" @click="back">Back</button>
     </form>
   </template>
 
   <!-- Both branches report here, so a failed invitation also says why. -->
-  <p v-if="problem" role="alert" class="text-[13px] text-error">{{ problem }}</p>
+  <p v-if="problem" role="alert" class="text-sm text-error">{{ problem }}</p>
 </template>
 
 <style>
-.vitehub-account-sign-in__create {
-  border-radius: 0.125rem;
-  color: var(--foreground);
-  font-weight: 500;
-  text-decoration: underline;
-  text-decoration-color: var(--ui-border-accented);
+.vitehub-account-sign-in__link {
+  border-radius: 0.375rem;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  justify-self: center;
+  min-height: 2.5rem;
+  padding-inline: 0.5rem;
   text-underline-offset: 0.2em;
 }
 
-.vitehub-account-sign-in__create:hover {
-  text-decoration-color: currentColor;
+.vitehub-account-sign-in__link:hover {
+  color: var(--foreground);
+  text-decoration: underline;
 }
 </style>

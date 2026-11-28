@@ -205,7 +205,7 @@ async function retry(): Promise<void> {
       />
 
       <template #footer>
-        <ConsoleAccountMenu />
+        <ConsoleAccountMenu :current="page === 'settings'" />
       </template>
     </ConsoleSidebar>
 

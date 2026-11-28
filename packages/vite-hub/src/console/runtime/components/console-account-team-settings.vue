@@ -78,9 +78,8 @@ function closeLeave(): void {
     <template v-if="section === 'general'">
       <ConsoleSettingsCard v-if="manage" title="Team name" description="Members see it in the sidebar and in the team menu.">
         <form id="vitehub-team-settings-name" @submit.prevent="rename">
-          <UInput v-model="name" aria-label="Team name" required class="w-full max-w-105" />
+          <UInput v-model="name" aria-label="Team name" required size="md" class="w-full max-w-105" />
         </form>
-        <template #footer>Owners and admins can change it.</template>
         <template #action>
           <UButton type="submit" form="vitehub-team-settings-name" size="sm" label="Save" :loading="renaming" :disabled="!name.trim() || name.trim() === team?.name" />
         </template>
@@ -90,9 +89,8 @@ function closeLeave(): void {
         <template #footer>Only owners and admins can change it.</template>
       </ConsoleSettingsCard>
 
-      <ConsoleSettingsCard title="Team ID" description="The ID of this team in the Console.">
+      <ConsoleSettingsCard title="Team ID">
         <ConsoleSettingsValue label="Team ID" :value="team?.id" mono copy />
-        <template #footer>The Console made it when the team was created.</template>
       </ConsoleSettingsCard>
     </template>
 
@@ -104,7 +102,7 @@ function closeLeave(): void {
     >
       <template #footer>The apps of the team keep running.</template>
       <template #action>
-        <UButton size="sm" color="error" variant="outline" label="Leave team" @click="leaving = true" />
+        <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-log-out" label="Leave team" @click="leaving = true" />
       </template>
     </ConsoleSettingsCard>
 
@@ -114,15 +112,14 @@ function closeLeave(): void {
       description="You can no longer open its apps. An owner or admin can invite you again."
       :dismissible="!leaveBusy"
       :close="{ disabled: leaveBusy }"
-      :ui="{ content: 'sm:max-w-[440px]' }"
       @update:open="(value: boolean) => { if (!value) closeLeave(); }"
     >
       <template v-if="leaveProblem" #body>
-        <p role="alert" class="text-[13px] text-error">{{ leaveProblem }}</p>
+        <p role="alert" class="text-sm text-error">{{ leaveProblem }}</p>
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <UButton color="neutral" variant="ghost" label="Cancel" :disabled="leaveBusy" @click="closeLeave" />
+          <UButton color="neutral" variant="outline" label="Cancel" :disabled="leaveBusy" @click="closeLeave" />
           <UButton color="error" label="Leave team" :loading="leaveBusy" @click="leave" />
         </div>
       </template>
