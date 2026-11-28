@@ -21,7 +21,7 @@ it("gives each code that replaced an error class a fix and its own docs page", (
 it("gives a name that this server does not know SCHEDULE_DEFINITION_NOT_FOUND with status 404 and a fix", async () => {
   await expect(runScheduleNow({ name: "report" }, {})).rejects.toMatchObject({
     code: "SCHEDULE_DEFINITION_NOT_FOUND",
-    fix: expect.stringContaining("manual: true"),
+    fix: expect.stringContaining("console: { invoke: true }"),
     status: 404,
   })
 })

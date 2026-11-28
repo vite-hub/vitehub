@@ -102,7 +102,7 @@ import { chatgptWithoutConnectionsSource, standaloneChannelDriverSource } from "
 interface AgentCliContributingPlugin {
   vitehub?: ViteHubInspectionPluginMetadata & DurabilityPluginMetadata & {
     agent?: {
-      transformWorkflowRegistry: (code: string, id: string) => string
+      transformWorkflowRegistry: (code: string, id: string) => Promise<string>
       /** Runs the Agent Definition transform in a server build that does not run Vite transforms, such as Nitro on Nuxt 4.7. */
       transformAgentDefinition: (code: string, id: string, options: {
         root: string
@@ -739,6 +739,7 @@ function resolveLibsqlAgentState(
   options: false | ResolvedAgentModuleOptions,
   config: unknown,
   database?: string,
+  nitroPreset?: string,
 ): GeneratedLibsqlAgentStateOptions | undefined {
   if (!options) return
   const state = options.providers.state
@@ -749,16 +750,17 @@ function resolveLibsqlAgentState(
   const authTokenEnvNames = authToken ? agentStateAuthTokenEnvNames(authToken) : undefined
   const target = isRecord(config) ? config : {}
   const localDevelopment = target.command === "serve" && options.runtime !== "cloudflare-agents" && options.runtime !== "deno"
-  const projectRoot = typeof target.root === "string"
-    ? resolveViteHubProjectRoot(target.root, { projectRoot: typeof target[VITEHUB_PROJECT_ROOT] === "string" ? target[VITEHUB_PROJECT_ROOT] : undefined })
-    : undefined
-  const localDefaultUrl = projectRoot
-    ? pathToFileURL(resolve(projectRoot, defaultLocalAgentStateUrl.slice("file:".length))).href
+  const projectRoot = target[VITEHUB_PROJECT_ROOT]
+  const localDefaultUrl = localDevelopment && typeof target.root === "string"
+    ? pathToFileURL(resolve(target.root, typeof projectRoot === "string" ? projectRoot : "", defaultLocalAgentStateUrl.slice("file:".length))).href
     : defaultLocalAgentStateUrl
+  const preset = nitroPreset || readStringField(target.nitro, "preset") || process.env.NITRO_PRESET || process.env.SERVER_PRESET
+  const host = hostFromNitroPreset(preset || readStringField(target.vitehub, "host") || process.env.VITEHUB_HOST)
   const explicitEphemeralHosting = options.runtime === "cloudflare-agents" ? "cloudflare" : options.runtime === "vercel" ? "vercel" : undefined
-  const ephemeralHosting = localDevelopment ? undefined : explicitEphemeralHosting || resolveAgentHosting(config)
+  const ephemeralHosting = localDevelopment ? undefined : explicitEphemeralHosting || (preset ? getHostingProvider(preset) : resolveAgentHosting(config))
   const localProduction = target.command === "build" && !ephemeralHosting && options.runtime !== "deno"
-  if (auto && !url && !localDevelopment && !ephemeralHosting && database) {
+    && (preset ? host === "node" : !host || host === "node")
+  if (auto && !url && localProduction && database) {
     return {
       ...(authTokenEnvNames ? { authTokenEnvNames } : {}),
       database,
@@ -781,10 +783,10 @@ function resolveLibsqlAgentState(
   }
 }
 
-async function postgresAgentStateDatabase(options: false | ResolvedAgentModuleOptions, config: ResolvedConfig): Promise<string | undefined> {
+async function postgresAgentStateDatabase(options: false | ResolvedAgentModuleOptions, config: ResolvedConfig, nitroPreset?: string): Promise<string | undefined> {
   if (!options || options.runtime === "deno" || config.command !== "build") return
   if (options.providers.state.driver !== "auto") return
-  const state = resolveLibsqlAgentState(options, config)
+  const state = resolveLibsqlAgentState(options, config, undefined, nitroPreset)
   if (!state?.localDefault || state.ephemeralHosting) return
   const owner = config.plugins.find((plugin): plugin is DBVitePlugin => plugin.name === "@vite-hub/database/vite")
   if (!owner) return
@@ -799,11 +801,11 @@ function warnMissingServerlessStateUrl(config: ViteHubHintsConfig, state: Genera
 }
 
 /** The Agent state store for the durability report. A remote URL becomes `remote`, so no credential reaches the server bundle. */
-function agentStateDurabilityInput(options: ResolvedAgentModuleOptions, config: unknown, cloudflare: boolean, database?: string): AgentStateDurabilityInput | undefined {
+function agentStateDurabilityInput(options: ResolvedAgentModuleOptions, config: unknown, cloudflare: boolean, database?: string, nitroPreset?: string): AgentStateDurabilityInput | undefined {
   if (cloudflare) return { provider: "cloudflare" }
   const { driver } = options.providers.state
   if (driver === "memory") return { provider: "memory" }
-  const libsql = resolveLibsqlAgentState(options, config, database)
+  const libsql = resolveLibsqlAgentState(options, config, database, nitroPreset)
   if (!libsql) return
   if (libsql.database) return { database: libsql.database, provider: "database" }
   return { provider: "libsql", ...(libsql.url ? { url: sqliteUrlInput(libsql.url) } : {}) }
@@ -1656,9 +1658,7 @@ function generatedHostedWorkspaceRuntimeSetup(
   definitions: DiscoveredAgentDefinition[],
   typescript = false,
 ): { imports: string[], setup: string[] } {
-  const modules = definitions
-    .map((definition, index) => definition.workspace ? `agent${index}` : undefined)
-    .filter((module): module is string => Boolean(module))
+  const modules = definitions.map((_, index) => `agent${index}`)
   if (!modules.length) return { imports: [], setup: [] }
   return {
     imports: [
@@ -2881,7 +2881,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     }
   }
   type WranglerVars = { vars?: Record<string, unknown> }
-  let nitroInstance: { options: { dev?: boolean, devServer?: { runner?: string }, cloudflare?: { wranglerEnv?: string, wrangler?: WranglerVars & { env?: Record<string, WranglerVars | undefined> } } } } | undefined
+  let nitroInstance: { options: { preset?: string, dev?: boolean, devServer?: { runner?: string }, cloudflare?: { wranglerEnv?: string, wrangler?: WranglerVars & { env?: Record<string, WranglerVars | undefined> } } } } | undefined
   /**
    * Ties the AI emulator of `agent.models.emulate` to each dev server that Vite creates from this config. Vite calls
    * `createEnvironment` only for a dev server, so a config-only load, a build, or a preview starts nothing, and the
@@ -2981,6 +2981,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
   // The Agent state store that the server uses, when the app has hosted Agents.
   let stateDurability: AgentStateDurabilityInput | undefined
   let stateDatabase: string | undefined
+  let stateDatabaseReady: Promise<string | undefined> | undefined
   let recoveryDurability: AgentRecoveryDurabilityInput | undefined
   let processHostDurability: AgentProcessHostDurabilityInput | undefined
   let closeDiscoveryWatcher: (() => Promise<void>) | undefined
@@ -2994,13 +2995,18 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       : discoverStandaloneChannels(viteHubProjectRoot(config), agentServerDirs ?? [join(root, "server")])
   }
 
-  function workflowState(resolvedConfig: ResolvedConfig | undefined) {
+  function libsqlState(options: false | ResolvedAgentModuleOptions, config: unknown) {
+    return resolveLibsqlAgentState(options, config, stateDatabase, nitroInstance?.options.preset)
+  }
+
+  async function workflowState(resolvedConfig: ResolvedConfig | undefined) {
+    await stateDatabaseReady
     const normalized = normalizeAgentOptions(agent)
     const config = resolvedConfig ?? nitroStateConfig
     installsCloudflareState ||= shouldInstallCloudflareAgentState(normalized, config)
     return {
       cloudflare: installsCloudflareState,
-      libsql: installsCloudflareState ? undefined : resolveLibsqlAgentState(normalized, config, stateDatabase),
+      libsql: installsCloudflareState ? undefined : libsqlState(normalized, config),
     }
   }
 
@@ -3071,7 +3077,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     }
     if (normalized && hasHostedAgents) {
       if (normalized.runtime !== "deno" && config.command === "build" && !Reflect.get(config, VITEHUB_NUXT_HINTS)) {
-        warnMissingServerlessStateUrl(config, resolveLibsqlAgentState(normalized, config, stateDatabase))
+        warnMissingServerlessStateUrl(config, libsqlState(normalized, config))
       }
       if (normalized.runtime === "deno") {
         await writeAgentDenoServer(generatedRoot, {
@@ -3082,7 +3088,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
             join(resolveViteHubProjectRoot(config.root), ".vitehub", "schedule", "deno-cron.mjs"),
           ),
           inspectionRoute: normalized.routes.inspection,
-          libsqlState: resolveLibsqlAgentState(normalized, config, stateDatabase),
+          libsqlState: libsqlState(normalized, config),
           runtimeCapabilities: standaloneRuntimeCapabilities,
           workflowModules: getWorkflowModules(agent, frameworkOptions),
           workspaceDependencyRuntimeImports: getWorkspaceDependencyRuntimeImports(agent, frameworkOptions),
@@ -3096,7 +3102,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           webhookAliases: normalized.routes.aliases,
           cloudflareState: shouldInstallCloudflareAgentState(normalized, config),
           inspectionRoute: normalized.routes.inspection,
-          libsqlState: resolveLibsqlAgentState(normalized, config, stateDatabase),
+          libsqlState: libsqlState(normalized, config),
           processDiscordGateway,
           recoverySweep: recoveryDurability?.sweep,
           ...(config.command === "serve" ? { runtime: "vite" as const } : {}),
@@ -3119,7 +3125,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         if (config.command === "serve" && isNetlifyHosting(config)) {
           await writeNetlifyAgentProviderOutput(config, normalized, {
             standaloneChannels,
-            libsqlState: resolveLibsqlAgentState(normalized, config, stateDatabase),
+            libsqlState: libsqlState(normalized, config),
             providerImportAliases: getProviderImportAliases(agent, frameworkOptions),
             runtime: "vite",
             runtimeCapabilities: standaloneRuntimeCapabilities,
@@ -3315,7 +3321,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           return agentTransformResult(transformGeneratedAgentWorkflowRegistry(
             code,
             runtimeCapabilities,
-            workflowState(resolved),
+            await workflowState(resolved),
           ))
         }
       },
@@ -3352,11 +3358,11 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           return await transformDiscoveredAgentDefinition(code, await parseTypeScript(), file, definition,
             discoverAgentChannelModules(roots), resolveId && applicationModuleResolver([root, projectRoot, ...roots], resolveId))
         },
-        transformWorkflowRegistry: (code, id) => isGeneratedAgentWorkflowRegistryId(id)
+        transformWorkflowRegistry: async (code, id) => isGeneratedAgentWorkflowRegistryId(id)
           ? transformGeneratedAgentWorkflowRegistry(
               code,
               runtimeCapabilities,
-              workflowState(resolved),
+              await workflowState(resolved),
             ).toString()
           : code,
       },
@@ -3631,6 +3637,13 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       resolved = config
       providerOutput = useProviderOutputCatalog(config)
       installsCloudflareState ||= shouldInstallCloudflareAgentState(normalizeAgentOptions(agent), config)
+      const normalized = normalizeAgentOptions(agent)
+      stateDatabaseReady = (async () => {
+        stateDatabase = installsCloudflareState || !getInternalAgentOptions(agent)?.postgresStateDatabase
+          ? undefined
+          : await postgresAgentStateDatabase(normalized, config, nitroInstance?.options.preset)
+        return stateDatabase
+      })()
       // SAFETY: ViteHub's config hook adds this private server-directory symbol before config resolution.
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
       const build = { agent, config, providerOutput, serverDirs, runtimeCapabilities: new Array<GeneratedAgentRuntimeCapability>() }
@@ -3643,11 +3656,10 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       )
       standaloneRuntimeCapabilities = await writeStandaloneAgentRuntimeCapabilities(config, runtimeCapabilities)
       build.runtimeCapabilities = standaloneRuntimeCapabilities
-      const normalized = normalizeAgentOptions(agent)
-      stateDatabase = installsCloudflareState || !getInternalAgentOptions(agent)?.postgresStateDatabase ? undefined : await postgresAgentStateDatabase(normalized, config)
-      if (stateDatabase && normalized && stateDurability?.provider === "libsql") {
-        stateDurability = agentStateDurabilityInput(normalized, config, false, stateDatabase)
-        config.logger.info(`[vitehub] Agent State: the Postgres ${stateDatabase} Database. The store creates its tables on first use.`)
+      await stateDatabaseReady
+      if (normalized && stateDurability) {
+        stateDurability = agentStateDurabilityInput(normalized, config, installsCloudflareState, stateDatabase, nitroInstance?.options.preset)
+        if (stateDatabase) config.logger.info(`[vitehub] Agent State: the Postgres ${stateDatabase} Database. The store creates its tables on first use.`)
       }
       await writeGeneratedAgentOutputs(config)
       ownDevModelEmulation(config)
@@ -3804,7 +3816,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
             await writeFile(handlerPath, await generateAgentNetlifyFunctionRouteHandler(retainedDefinitions.filter(definition => hostedDefinitions.some(hosted => hosted.name === definition.name)), handlerPath, {
               standaloneChannels,
               inspectionRoute: normalized.routes.inspection,
-              libsqlState: resolveLibsqlAgentState(normalized, config, stateDatabase),
+              libsqlState: libsqlState(normalized, config),
               runtimeCapabilities: build?.runtimeCapabilities ?? standaloneRuntimeCapabilities,
               workflowModules: getWorkflowModules(buildAgent, frameworkOptions),
               workspaceDependencyRuntimeImports: getWorkspaceDependencyRuntimeImports(buildAgent, frameworkOptions),
@@ -3828,7 +3840,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           if (normalized && hostedDefinitions.length && isNetlifyHosting(config)) {
             await writeNetlifyAgentProviderOutput(config, normalized, {
               standaloneChannels,
-              libsqlState: resolveLibsqlAgentState(normalized, config, stateDatabase),
+              libsqlState: libsqlState(normalized, config),
               providerImportAliases: retainedProviderImportAliases,
               runtimeCapabilities: build?.runtimeCapabilities ?? standaloneRuntimeCapabilities,
               sourceRootDir: retainedSources?.resolve(config.root),

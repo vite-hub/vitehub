@@ -59,7 +59,7 @@ function throwingValidate(): StandardSchemaV1 {
 
 function resolvePublic(schema: unknown, value: string): Promise<unknown> {
   return resolveEnvEntries({
-    token: env({ mode: "build", schema, source: env.source("TOKEN") }),
+    token: env({ schema, source: env.source("TOKEN") }),
   }, {
     context: createSourceContext({ env: { TOKEN: value }, mode: "build", rootDir: process.cwd() }),
     exposure: "build public",
@@ -81,7 +81,7 @@ function capture(operation: () => unknown): unknown {
 describe("function-shaped Standard Schemas", () => {
   it("rejects a bad public value and names the issue", async () => {
     const resolving = resolveEnvEntries({
-      token: env({ mode: "build", schema: arkLikeSecret(), source: env.source("TOKEN") }),
+      token: env({ schema: arkLikeSecret(), source: env.source("TOKEN") }),
     }, {
       context: createSourceContext({ env: { TOKEN: "short" }, mode: "build", rootDir: process.cwd() }),
       exposure: "build public",
@@ -127,7 +127,7 @@ describe("function-shaped Standard Schemas", () => {
     expect(capture(() => bindServerEnvSchemas(registry, { "./server/env.schema.ts": { token: schema() } })))
       .toMatchObject({ code: "ENV_DECLARATION_INVALID", details: { path: "env.server.token" } })
 
-    expect(capture(() => env.json(schema(), { mode: "build" }))).toMatchObject({ code: "ENV_DECLARATION_INVALID" })
+    expect(capture(() => env.json(schema()))).toMatchObject({ code: "ENV_DECLARATION_INVALID" })
   })
 
   it("rejects a bad server value and names the issue", () => {
