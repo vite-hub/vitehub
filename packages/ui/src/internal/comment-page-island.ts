@@ -66,6 +66,7 @@ export const CommentPageIsland = defineComponent({
     const mayComment = computed(() => props.canComment && Boolean(state.user.value));
     const expanded = ref(false);
     const hidden = computed(() => state.visibility.value === "hidden");
+    const listed = computed(() => (hidden.value ? threads.value.filter((thread) => state.isShown(thread.id)) : threads.value));
     const uiRoot = (): Document | ShadowRoot => {
       const node = root.value?.getRootNode();
       return node instanceof ShadowRoot ? node : document;
@@ -73,14 +74,14 @@ export const CommentPageIsland = defineComponent({
 
     const status = computed<CommentPageIslandState>(() => {
       if (draft.value || opened.value) return "open";
-      if (hidden.value) return "none";
-      if (expanded.value && (threads.value.length > 0 || mayComment.value)) return "open";
+      if (expanded.value && (listed.value.length > 0 || mayComment.value)) return "open";
       if (state.active.value && mayComment.value) return "hint";
+      if (hidden.value) return "none";
       return openThreads.value.length > 0 ? "count" : "none";
     });
 
     const label = ref<HTMLElement>();
-    const count = computed(() => openThreads.value.length);
+    const count = computed(() => (hidden.value ? 0 : openThreads.value.length));
     const labelled = computed(() => status.value === "hint" || (status.value === "open" && mayComment.value));
     const labelText = computed(() => (labelled.value ? hintText : String(count.value)));
     watch([label, labelText], ([element, text], previous) => {
@@ -170,7 +171,7 @@ export const CommentPageIsland = defineComponent({
     };
 
     const rows = (): VNode =>
-      h("ul", { "data-slot": "comment-page-island-items" }, threads.value.map((thread) =>
+      h("ul", { "data-slot": "comment-page-island-items" }, listed.value.map((thread) =>
         h("li", { key: thread.id }, h("button", {
           "data-focus-inset": "",
           "data-slot": "comment-page-island-item",
@@ -187,7 +188,7 @@ export const CommentPageIsland = defineComponent({
       const showing = opened.value;
       if (showing && slots.thread) return slots.thread({ thread: showing });
       return [
-        threads.value.length > 0 ? rows() : null,
+        listed.value.length > 0 ? rows() : null,
         mayComment.value && slots.composer
           ? h("div", { "data-draft": "true", "data-slot": "comment-page-island-composer", key: "composer" }, slots.composer({
               autofocus: Boolean(draft.value),

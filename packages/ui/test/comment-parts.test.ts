@@ -1435,7 +1435,7 @@ describe("page island", () => {
     expect(island().get("[data-slot=comment-page-island-label]").text()).toBe("Comment on the whole page");
   });
 
-  it("shows no call to comment to a reader, and nothing while comments are hidden", async () => {
+  it("shows no call to comment to a reader, and only the call to comment while comments are hidden", async () => {
     const reader = await islandLayer([], { readOnly: true });
     reader.state.enter();
     await flushPromises();
@@ -1447,7 +1447,12 @@ describe("page island", () => {
     expect(island().attributes("data-state")).toBe("none");
     state.enter();
     await flushPromises();
-    expect(island().attributes("data-state")).toBe("none");
+    expect(island().attributes("data-state")).toBe("hint");
+    expect(island().find("[data-slot=comment-page-island-faces]").exists()).toBe(false);
+    await island().get("[data-slot=comment-page-island-trigger]").trigger("click");
+    await flushPromises();
+    expect(state.draft.value?.anchor.kind).toBe("page");
+    expect(island().find("[data-slot=comment-page-island-item]").exists()).toBe(false);
   });
 
   it("opens the island with a focused box for a whole-page comment, with no pin on the page", async () => {

@@ -774,7 +774,9 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
 
     await page.keyboard.press("c")
     await page.locator("vitehub-comments [data-slot='comment-layer-overlay']").waitFor()
-    assert.equal(await island.getAttribute("data-state"), "none", "the island stays hidden in comment mode")
+    assert.equal(await island.getAttribute("data-state"), "hint", "comment mode still offers the whole page while comments are hidden")
+    assert.equal(await island.locator("[data-slot='comment-page-island-faces']").count(), 0)
+    assert.equal(await island.locator("[data-slot='comment-page-island-trigger']").getAttribute("aria-label"), "Comment on the whole page")
     const box = await page.locator("#second").boundingBox()
     await page.mouse.click(box.x + box.width - 40, box.y + 8)
     await composer.waitFor({ timeout: 5000 })
