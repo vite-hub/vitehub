@@ -201,15 +201,15 @@ Cron uses UTC unless you set `timeZone`. The file name is the schedule name.
 | --- | --- | --- | --- |
 | `cron` | `string` | Yes | Five-field cron expression, evaluated in `timeZone`. |
 | `handler` | `ScheduleHandler` | Yes | Function called with Schedule Run Context. |
-| `manual` | `boolean` | No | Allows `vitehub schedule run` and Console invocation to run this definition outside its cron. |
+| `manual` | `boolean` | No | Set `false` to stop `vitehub schedule run`, Console invocation, and `runSchedule()` from running this definition outside its cron. Defaults to `true`. |
 | `timeZone` | `string` | No | IANA time zone of `cron`, such as `Europe/Madrid`. Defaults to `UTC`. Works on every host. |
 
-Set `manual: true` to allow runs on demand:
+Every Static Schedule Definition can run on demand. Set `manual: false` to allow only its cron:
 
 ```ts [server/schedules/daily-report.ts] fragment
 export default defineSchedule({
   cron: '0 8 * * *',
-  manual: true,
+  manual: false,
   async handler() {
     await sendDailyReport()
   },
@@ -264,7 +264,7 @@ Start a manual run in one of these ways:
 
 Manual runs never move the Process Runtime's catch-up cursor, even with a future time.
 
-Write `manual` as a literal `true` or `false` in the exported definition, with a plain or quoted key without escapes. The build does not evaluate constants, spreads, computed keys, or getters. Other forms fail with the file and line, so manual runs are never dropped in silence.
+Write `manual` as a literal `true` or `false` in the exported definition, with a plain or quoted key without escapes. The build does not evaluate constants, spreads, computed keys, or getters. Other forms fail with the file and line, so a `manual: false` is never dropped in silence.
 
 `ScheduleRunContext` has `id`, `scheduledAt`, `waitUntil`, and optional `attemptId`, `runId`, `scheduleId`, and `target` (the name of the schedule that runs).
 
@@ -290,7 +290,7 @@ export function myPackage(): Plugin & ScheduleContributingPlugin {
         await writeFile(module, [
           `import { defineSchedule } from '@vite-hub/schedule'`,
           `import { publishDue } from 'my-package/server'`,
-          `export default defineSchedule({ cron: '*/5 * * * *', manual: true, handler: () => publishDue() })`,
+          `export default defineSchedule({ cron: '*/5 * * * *', handler: () => publishDue() })`,
           '',
         ].join('\n'))
         return [{

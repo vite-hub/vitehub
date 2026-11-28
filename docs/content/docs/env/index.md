@@ -22,7 +22,7 @@ export default defineNuxtConfig({
     env: {
       // Safe to show in the browser
       public: {
-        appName: env({ default: 'Acme', mode: 'build' }),
+        appName: env({ default: 'Acme' }),
       },
       // Only server code can read these
       server: {
@@ -51,7 +51,7 @@ export default defineConfig({
     env: {
       // Safe to show in the browser
       public: {
-        appName: env({ default: 'Acme', mode: 'build' }),
+        appName: env({ default: 'Acme' }),
       },
       // Only server code can read these
       server: {
@@ -79,7 +79,7 @@ export default defineConfig({
     env: {
       // Safe to show in the browser
       public: {
-        appName: env({ default: 'Acme', mode: 'build' }),
+        appName: env({ default: 'Acme' }),
       },
       // Only server code can read these
       server: {
