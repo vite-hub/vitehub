@@ -38,7 +38,6 @@ interface Box {
   old?: { element: HTMLElement; spring: Spring };
   fade: Spring;
   timers: Set<number>;
-  /** True for a tooltip. Only a tooltip takes the place of the last one; an element with `data-motion-appear` rises on its own. */
   handoff: boolean;
   holding: boolean;
   done?: () => void;
@@ -494,8 +493,6 @@ function checkMoves(): void {
     const rest = measureRest(element);
     const text = labelText(box);
     const moved = Math.abs(rest.left - box.rest.left) > 1 || Math.abs(rest.top - box.rest.top) > 1 || Math.abs(rest.width - box.rest.width) > 1;
-    // An element with `data-motion-appear` that has appeared and only changed its size around the same center, such as
-    // an island whose label morphs or whose open card shows other content, owns that size: it does not move again.
     const resized = (moved || Math.abs(rest.height - box.rest.height) > 1) && !box.handoff && !moving(box)
       && Math.abs(rest.left + rest.width / 2 - (box.rest.left + box.rest.width / 2)) <= 1 && Math.abs(rest.top - box.rest.top) <= 1;
     if (!moved && !resized && text === tip.text) continue;

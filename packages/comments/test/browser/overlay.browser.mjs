@@ -347,7 +347,6 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
 
     await page.keyboard.press("c")
     await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island']").dataset.state === "hint")
-    // The card comes down from the top edge with the appear effect, then settles with no motion styles left.
     await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island-card']").style.translate, undefined, { timeout: 2000 })
     await page.waitForFunction(() => {
       const card = document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island-card']")
@@ -378,7 +377,6 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
 
     await page.keyboard.press("c")
     await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island']").dataset.state === "count")
-    // The label morphs back to the count: the letters leave, and the card's width follows them.
     await page.waitForFunction(() => document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island-label']").style.width, undefined, { timeout: 2000 })
     await page.waitForFunction(() => {
       const label = document.querySelector("vitehub-comments").shadowRoot.querySelector("[data-slot='comment-page-island-label']")
@@ -408,7 +406,6 @@ test("comments on a page, as in Drop", { timeout: 120_000 }, async (t) => {
           const card = button.parentElement
           const content = card.querySelector("[data-slot='comment-page-island-content']")
           const animations = card.getAnimations().length + (content?.getAnimations().length ?? 0)
-          // A focus or a pointer that moves in the card must not make the appear effect widen it again.
           card.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, composed: true }))
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
           return {

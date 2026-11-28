@@ -83,14 +83,11 @@ export const CommentPageIsland = defineComponent({
     const count = computed(() => openThreads.value.length);
     const labelled = computed(() => status.value === "hint" || (status.value === "open" && mayComment.value));
     const labelText = computed(() => (labelled.value ? hintText : String(count.value)));
-    // A new card shows its label at once, and the appear effect reveals it. A label that changes in place morphs.
     watch([label, labelText], ([element, text], previous) => {
       if (!element) return;
       if (element === previous?.[0]) morphText(element, text);
       else element.textContent = text;
     }, { flush: "post", immediate: true });
-    // The card appears only when it shows after the threads loaded, so it does not play on page load or when it shows
-    // as an open card, which a person reads.
     let loaded = false;
     let appears: boolean | undefined;
 
