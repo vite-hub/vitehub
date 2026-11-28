@@ -65,6 +65,22 @@ const id = props.headingId ?? generated;
   font-size: 0.78125rem;
 }
 
+@media (max-width: 40rem) {
+  .vitehub-settings-card__body {
+    padding: 1rem;
+  }
+
+  .vitehub-settings-card__footer {
+    align-items: flex-start;
+    flex-direction: column;
+    padding-inline: 1rem;
+  }
+
+  .vitehub-settings-card__footer > span:empty {
+    display: none;
+  }
+}
+
 .vitehub-settings-card[data-danger] {
   border-color: color-mix(in oklab, var(--ui-error) 35%, var(--border));
 }

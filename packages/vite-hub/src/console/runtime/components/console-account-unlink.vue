@@ -36,14 +36,13 @@ async function unlink(): Promise<void> {
     description="The link key stops working. Hosted comment threads and replies for this app are permanently deleted."
     :dismissible="!busy"
     :close="{ disabled: busy }"
-    :ui="{ content: 'sm:max-w-[440px]' }"
   >
     <template v-if="problem" #body>
       <p role="alert" class="text-[13px] text-error">{{ problem }}</p>
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton color="neutral" variant="ghost" label="Cancel" :disabled="busy" @click="open = false" />
+        <UButton color="neutral" variant="outline" label="Cancel" :disabled="busy" @click="open = false" />
         <UButton color="error" label="Unlink and delete comments" :loading="busy" @click="unlink" />
       </div>
     </template>

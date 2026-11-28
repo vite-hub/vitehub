@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
  * The frame of a settings page: the section menu on the left and the cards of one section on the right. The menu stays
- * mounted while a section loads, so only the values in the cards change.
+ * mounted while a section loads, so only the values in the cards change. A page with one section shows no menu, and its
+ * cards keep their place.
  */
 defineProps<{
   /** The sections of the page, in menu order. `href` is the address of the section, for a new tab. */
@@ -22,7 +23,7 @@ function follow(event: MouseEvent, id: string): void {
 
 <template>
   <div class="vitehub-settings">
-    <nav class="vitehub-settings__menu" :aria-label="label">
+    <nav v-if="sections.length > 1" class="vitehub-settings__menu" :aria-label="label">
       <a
         v-for="section in sections"
         :key="section.id"
@@ -76,6 +77,7 @@ function follow(event: MouseEvent, id: string): void {
 .vitehub-settings__cards {
   display: grid;
   gap: 1.25rem;
+  grid-column: 2;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
@@ -95,6 +97,10 @@ function follow(event: MouseEvent, id: string): void {
 
   .vitehub-settings__menu-item {
     flex-shrink: 0;
+  }
+
+  .vitehub-settings__cards {
+    grid-column: 1;
   }
 }
 </style>
