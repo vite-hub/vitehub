@@ -1053,6 +1053,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
         }
         const retainedSources = bundles
           ? await retainProviderOutputSources({
+              aliases,
               artifactDir: resolve(contributionArtifactDir, "sources"),
               paths: [...definitions.map(definition => definition.handler), ...providerOutputAliasSources(aliases, [rootDir])],
               roots: [rootDir],
