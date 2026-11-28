@@ -25,7 +25,7 @@ import { libsqlStartupRule } from "./internal/bundle-startup.ts"
 import { resolveDBViteConfig, serializeGeneratedRegistry } from "./config.ts"
 import { removeGeneratedDatabaseTypes, writeGeneratedDatabaseArtifacts } from "./internal/generated.ts"
 import { pgliteDatabases, renderDatabaseConfigExpression, renderPostgresDatabaseExpression, renderPostgresRuntimeImports, usesD1ReadReplication, usesPostgres, usesSqlite } from "./internal/runtime-config-expression.ts"
-import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, dbPackageName, supportsHostedDatabaseRuntime, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
+import { assertDefinitionD1Resources, assertDefinitionVercelConnections, assertHostedDatabaseRuntimeResources, dbPackageName, supportsHostedDatabaseRuntime, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
 import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
 import { migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectMigrateOnStartDatabases } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy } from "./internal/migrate-on-deploy.ts"
@@ -654,11 +654,15 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
         const databases = pgliteDatabases(runtimeConfig)
         if (databases.length) throw databaseErrorDiagnostics.DATABASE_PGLITE_IN_BUILD({ databases })
       }
-      // Fail before bundling: without a D1 resource, the server bundle falls back to the Node libSQL client. Under Nuxt,
-      // the module checks this in `nitro:config`, where it can see an alias that the app sets.
-      if (resolved && runtimeConfig && !(database && "nuxtHostResource" in database) && !shouldSkipViteProviderBuild(resolved.command) && resolveHostedProvider(resolved) === "cloudflare") {
-        const { unresolved } = resolveCloudflareD1Bindings(runtimeConfig, { provisionState: readProvisionStateSync(resolved.root) })
-        assertDefinitionD1Resources(runtimeConfig, contributions, unresolved.map(binding => binding.database))
+      // Fail before bundling: without a D1 resource or a remote URL, the server bundle falls back to the Node libSQL client
+      // and a local file. Under Nuxt, the module checks this in `nitro:config`, where it can see an alias that the app sets.
+      if (resolved && runtimeConfig && !(database && "nuxtHostResource" in database) && !shouldSkipViteProviderBuild(resolved.command)) {
+        const provider = resolveHostedProvider(resolved)
+        if (provider === "cloudflare") {
+          const { unresolved } = resolveCloudflareD1Bindings(runtimeConfig, { provisionState: readProvisionStateSync(resolved.root) })
+          assertDefinitionD1Resources(runtimeConfig, contributions, unresolved.map(binding => binding.database))
+        }
+        if (provider === "vercel") assertDefinitionVercelConnections(runtimeConfig, contributions)
       }
       resetProviderOutputRuntime(providerOutput)
       siblingRuntimeGenerations.capture(this, providerOutput)

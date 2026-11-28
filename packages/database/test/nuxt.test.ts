@@ -2219,6 +2219,25 @@ describe("Database Nuxt integration", () => {
   })
 })
 
+it.each([
+  ["", "DATABASE_MISSING_VERCEL_CONNECTION"],
+  ["connection: { url: 'libsql://database.example.com' },", undefined],
+] as const)("checks the Vercel connection of a Definition before Nuxt output: %s", async (options, code) => {
+  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-db-nuxt-vercel-connection-"))
+  try {
+    await mkdir(join(rootDir, "server/databases"), { recursive: true })
+    await writeFile(join(rootDir, "server/databases/default.ts"), `export default defineDatabase({ ${options} schema: {} })\n`)
+    const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: {} })
+    await hubDatabase()(undefined, nuxt)
+    const result = callHook(hooks, "nitro:config", { alias: {}, preset: "vercel" })
+    if (code) await expect(result).rejects.toMatchObject({ code })
+    else await expect(result).resolves.toBeUndefined()
+  }
+  finally {
+    await rm(rootDir, { force: true, recursive: true })
+  }
+})
+
 it("discovers a production named D1 resource before provisioning but validates the real build", async () => {
   const rootDir = await mkdtemp(join(tmp, "discovery-"))
   const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: {}, vitehubCliDiscovery: true })

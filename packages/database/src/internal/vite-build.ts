@@ -204,6 +204,19 @@ export function assertDefinitionD1Resources(runtimeConfig: ResolvedDBViteConfig,
   throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases, missing: `\`${options}.databaseName\`, and \`${options}.databaseId\` or provision state,` })
 }
 
+/**
+ * Fails a Vercel build for a SQLite Definition without D1 HTTP or a remote libSQL URL. The implicit default Database is
+ * checked only when a contributed table or use needs it, as for Cloudflare.
+ */
+export function assertDefinitionVercelConnections(runtimeConfig: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions) {
+  const implicitDefaultUsed = implicitDefaultDatabaseContributions(contributions).length > 0
+  const unsupported = new Set(getVercelUnsupportedDatabases(runtimeConfig))
+  const databases = runtimeConfig.definitions
+    .filter(definition => unsupported.has(definition.name) && (implicitDefaultUsed || !isImplicitDefaultDatabase(definition)))
+    .map(definition => definition.name)
+  if (databases.length) throw databaseErrorDiagnostics.DATABASE_MISSING_VERCEL_CONNECTION({ databases })
+}
+
 /** Reports whether a Definition reaches its database over the network: D1 HTTP or a remote libSQL URL. */
 export function hasRemoteDefinitionRuntime(database: ResolvedDrizzleDatabaseConfig) {
   if (database.cloudflare?.http) return true

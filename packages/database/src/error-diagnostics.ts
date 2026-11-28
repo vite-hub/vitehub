@@ -438,6 +438,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ databases, missing }: { databases: readonly string[], missing: string }) => `Cloudflare D1 output needs ${missing} for ${quoteList(databases)}.`,
       fix: "Set `cloudflare.databaseId` and `cloudflare.databaseName` at build time, or run `vitehub provision run --host cloudflare`. For values that resolve at runtime, use D1 HTTP or a remote libSQL connection.",
     },
+    DATABASE_MISSING_VERCEL_CONNECTION: {
+      why: ({ databases }: { databases: readonly string[] }) => `Vercel output needs a remote connection for ${quoteList(databases)}, because a Vercel Function has no local SQLite file.`,
+      fix: "Set `connection.url` in the Database Definition, or in the `database` option, to a libSQL URL, such as `url: process.env.TURSO_DATABASE_URL`, and set the variable for the build and the deployment. D1 over HTTP (`cloudflare.http`) and a Postgres Database also work on Vercel.",
+    },
     DATABASE_MIXED_DEFINITIONS: {
       why: ({ files }: { files: readonly string[] }) => `\`src/database.ts\` defines the default Database, so other Databases cannot use the Vite form beside it.${fileList(files)}`,
       fix: "Move the Databases to `server/databases/<name>.ts`, including `server/databases/default.ts` for the default one.",
