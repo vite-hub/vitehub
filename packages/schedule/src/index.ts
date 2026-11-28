@@ -28,6 +28,7 @@ export type {
   ScheduleHandler,
   ScheduleName,
   ScheduleRegistry,
+  ScheduleRegistryState,
   ScheduleRegistryDefinition,
   ScheduleRunContext,
   ScheduleRunError,

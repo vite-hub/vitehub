@@ -147,11 +147,16 @@ export interface ScheduleRegistry {}
  */
 export interface StartableScheduleRegistry {}
 
+/** @internal Augmented when Schedule discovery writes a registry, even if it finds no Definitions. */
+export interface ScheduleRegistryState {}
+
+type RegistryName<TRegistry> = [keyof (TRegistry & ScheduleRegistryState)] extends [never] ? string : Extract<keyof TRegistry, string>
+
 /** A Static Schedule name from `ScheduleRegistry`. Any string before ViteHub writes the registry. */
-export type ScheduleName = [keyof ScheduleRegistry] extends [never] ? string : Extract<keyof ScheduleRegistry, string>
+export type ScheduleName = RegistryName<ScheduleRegistry>
 
 /** A name of a Schedule Definition without `cron`, from `StartableScheduleRegistry`. Any string before ViteHub writes the registry. */
-export type StartableScheduleName = [keyof StartableScheduleRegistry] extends [never] ? string : Extract<keyof StartableScheduleRegistry, string>
+export type StartableScheduleName = RegistryName<StartableScheduleRegistry>
 
 /**
  * A name that the code reads at runtime, such as from a request. It accepts a `string` value but not a string

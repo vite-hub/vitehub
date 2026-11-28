@@ -64,6 +64,9 @@ it("writes the Schedule names when Vite loads the config", async () => {
     expect(await readFile(join(root, ".vitehub/schedule.d.ts"), "utf8")).toBe([
       'import "@vite-hub/schedule"',
       'declare module "@vite-hub/schedule" {',
+      "  interface ScheduleRegistryState {",
+      "    generated: true",
+      "  }",
       "  interface ScheduleRegistry {",
       '    "daily-report": true',
       '    "vitehub/started-schedules": true',
