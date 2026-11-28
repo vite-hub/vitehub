@@ -8,7 +8,7 @@ import { createPostgresLedger, defaultLedgerSchema, postgresLedgerTable, quotePo
 import { matchSqliteRecordedHistory, quoteSqliteIdentifier, recordedLedgerTables, sqliteMigrationsTable as migrationsTable } from "../internal/sqlite-ledger.ts"
 
 import type { D1Ledger } from "../internal/d1-ledger.ts"
-import type { LedgerMigration, LedgerRow, NamedMigration } from "../internal/migration-ledger.ts"
+import type { LedgerMatch, LedgerMigration, LedgerRow, NamedMigration } from "../internal/migration-ledger.ts"
 import type { DataLossStatement } from "../internal/migration-sql.ts"
 import type { PostgresLedgerEntry } from "../internal/postgres-ledger.ts"
 import type { D1HttpClient } from "./d1-http.ts"
