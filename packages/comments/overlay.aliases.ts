@@ -3,6 +3,7 @@ import { resolve } from "node:path"
 import vue from "@vitejs/plugin-vue"
 import type { PluginOption } from "vite"
 
+import { registrySourceStyles } from "../ui/registry/source-styles.ts"
 import { standaloneUI as uiStandalone } from "../ui/src/standalone/vite.ts"
 
 export { standaloneStyles } from "../ui/src/standalone/stylesheet.ts"
@@ -12,9 +13,12 @@ const root = import.meta.dirname
 const ui = resolve(root, "../ui")
 export const motionCore = resolve(ui, "src/motion-core.ts")
 
-/** The `@vite-hub/ui` parts are Vue SFCs, so every build of their sources compiles `.vue` files too. */
+/**
+ * The `@vite-hub/ui` parts are Vue SFCs, so every build of their sources compiles `.vue` files too. Their styles come
+ * from `styles.css?inline`, so the CSS imports of the registry items stay empty.
+ */
 export function standaloneUI(): PluginOption[] {
-  return [vue(), uiStandalone()]
+  return [vue(), uiStandalone(), registrySourceStyles()]
 }
 
 /**
