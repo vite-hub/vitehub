@@ -876,6 +876,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       watch(() => state.draft.value, trackSelection)
       watch(() => state.draft.value, (draft) => {
         if (ink && draft !== ink.draft) dropInk()
+        if (draft?.anchor.kind === "page" && panelOpen.value) pageWindow?.hide()
       })
       const islandTop = usePillClearance(options.toolbar)
 
