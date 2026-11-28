@@ -179,7 +179,7 @@ export default defineNuxtConfig({
       diagnostics: 'summary',
       providers: { credentials: './server/env/credentials.ts' },
       public: {
-        appName: env({ default: 'Acme', mode: 'build' }),
+        appName: env({ default: 'Acme' }),
       },
       server: {
         apiToken: env({ secret: true, source: env.source('API_TOKEN') }),
@@ -204,7 +204,7 @@ export default defineConfig({
       diagnostics: 'summary',
       providers: { credentials: './server/env/credentials.ts' },
       public: {
-        appName: env({ default: 'Acme', mode: 'build' }),
+        appName: env({ default: 'Acme' }),
       },
       server: {
         apiToken: env({ secret: true, source: env.source('API_TOKEN') }),
@@ -228,7 +228,7 @@ export default defineConfig({
       diagnostics: 'summary',
       providers: { credentials: './server/env/credentials.ts' },
       public: {
-        appName: env({ default: 'Acme', mode: 'build' }),
+        appName: env({ default: 'Acme' }),
       },
       server: {
         apiToken: env({ secret: true, source: env.source('API_TOKEN') }),

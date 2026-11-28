@@ -57,7 +57,6 @@ function defaultCode(value: NonNullable<EnvField["default"]>, style: CodeStyle):
 export function declarationCode(field: EnvField, envName: string, style: CodeStyle, schema?: string): string {
   const options: string[] = []
   if (field.default !== undefined) options.push(`default: ${defaultCode(field.default, style)}`)
-  if (field.section === "public") options.push(`mode: ${quoteString("build", style)}`)
   if (!field.required && field.default === undefined) options.push("optional: true")
   if (schema && field.kind !== "json") options.push(`schema: ${schema}`)
   if (field.secret) options.push("secret: true")

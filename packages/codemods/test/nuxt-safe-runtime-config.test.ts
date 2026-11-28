@@ -393,7 +393,6 @@ describe("envSchema mapping", () => {
     for (const field of plan.fields) {
       expect(declarationAt(field.section === "public" ? config.public : config.server, field.envPath), field.variable).toMatchObject({
         kind: "env-variable",
-        mode: field.section === "public" ? "build" : "runtime",
         secret: field.secret,
         source: { kind: "env", name: field.variable, canonical: false },
       })

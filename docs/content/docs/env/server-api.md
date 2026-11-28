@@ -44,7 +44,7 @@ export default defineNuxtConfig({
   vitehub: {
     env: {
       public: {
-        appName: env({ default: 'Acme', mode: 'build' }),
+        appName: env({ default: 'Acme' }),
       },
       server: {
         github: {
@@ -68,7 +68,7 @@ export default defineConfig({
   plugins: [vitehub({
     env: {
       public: {
-        appName: env({ default: 'Acme', mode: 'build' }),
+        appName: env({ default: 'Acme' }),
       },
       server: {
         github: {
@@ -91,7 +91,7 @@ export default defineConfig({
   plugins: [vitehub({
     env: {
       public: {
-        appName: env({ default: 'Acme', mode: 'build' }),
+        appName: env({ default: 'Acme' }),
       },
       server: {
         github: {
