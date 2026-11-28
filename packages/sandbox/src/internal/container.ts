@@ -32,7 +32,7 @@ export interface ContainerSandboxCredential {
  */
 export type ContainerSandboxEgress = "none" | "open" | "direct" | { allow: readonly string[] };
 
-/** Requires rootful Docker Engine 28 or newer on native Linux, through a local or remote Docker context. */
+/** Requires Docker Engine 28 or newer. Egress other than `direct` requires rootful Docker Engine on native Linux. */
 export interface ContainerSandboxOptions {
   /** Image for the Sandbox container. It must have `sh`, coreutils, and GNU `find`, and `git` for a checkout. */
   image: string;
@@ -264,9 +264,9 @@ async function startContainer(
     const major = /^v?(\d+)\./.exec(version.stdout.trim());
     if (!major || Number(major[1]) < 28)
       throw invalid("Container Sandbox requires Docker Engine 28 or newer for isolated bridge gateway mode.");
-    if (options.egress.policy === "none" || options.egress.policy === "allowlist") {
+    if (options.egress.policy !== "direct") {
       const details = await required(docker(["info", "--format", "{{json .}}"], { signal }), "check the Docker daemon platform");
-      const unsupportedPlatform = () => invalid("Container Sandbox with egress \"none\" or { allow } requires rootful Docker Engine on native Linux. Docker Desktop, OrbStack, WSL, and rootless Docker are not supported because their host routes bypass isolated bridge gateway mode. Set egress to \"open\" to run there without a network limit.");
+      const unsupportedPlatform = () => invalid("Container Sandbox with isolated egress requires rootful Docker Engine on native Linux. Docker Desktop, OrbStack, WSL, and rootless Docker are not supported because their host routes bypass isolated bridge gateway mode. Egress \"direct\" allows unrestricted access, including to the Docker host, and does not use isolated bridge gateway mode.");
       let platform: { OSType?: unknown; OperatingSystem?: unknown; KernelVersion?: unknown; SecurityOptions?: unknown };
       try {
         platform = JSON.parse(details.stdout);

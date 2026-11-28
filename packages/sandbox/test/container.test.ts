@@ -20,7 +20,7 @@ async function fakeDocker(options: { processes?: boolean; failSignals?: boolean;
   const log = join(root, "calls.jsonl");
   const docker = join(root, "docker");
   await writeFile(docker, `#!/usr/bin/env node
-const { appendFileSync, mkdirSync } = require("node:fs")
+const { appendFileSync, mkdirSync, writeSync } = require("node:fs")
 const { spawn } = require("node:child_process")
 const argv = process.argv.slice(2)
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith("VITEHUB_BROKER_SECRET_") || key === "GH_TOKEN" || key === "PROJECT_ENV"))
@@ -30,10 +30,10 @@ mkdirSync(pidRoot, { recursive: true })
 const pidIndex = argv.findIndex(arg => arg.startsWith("/vitehub/.pids/"))
 const script = argv[argv.indexOf("-c") + 1] || ""
 const signal = script.includes("pid=$(cat")
-if (argv[0] === "ps") process.stdout.write(${JSON.stringify(options.ps ?? "")})
-if (argv[0] === "network" && argv[1] === "ls") process.stdout.write(${JSON.stringify(options.networks ?? "")})
-if (argv[0] === "version") process.stdout.write(${JSON.stringify(options.serverVersion ?? "29.1.3")})
-if (argv[0] === "info") process.stdout.write(${JSON.stringify(JSON.stringify(options.serverInfo ?? {
+if (argv[0] === "ps") writeSync(1, ${JSON.stringify(options.ps ?? "")})
+if (argv[0] === "network" && argv[1] === "ls") writeSync(1, ${JSON.stringify(options.networks ?? "")})
+if (argv[0] === "version") writeSync(1, ${JSON.stringify(options.serverVersion ?? "29.1.3")})
+if (argv[0] === "info") writeSync(1, ${JSON.stringify(JSON.stringify(options.serverInfo ?? {
   KernelVersion: "6.8.0-51-generic",
   OSType: "linux",
   OperatingSystem: "Ubuntu 24.04.1 LTS",
@@ -41,7 +41,7 @@ if (argv[0] === "info") process.stdout.write(${JSON.stringify(JSON.stringify(opt
 }))})
 if (${!!options.processes} && ((pidIndex >= 0 && argv[pidIndex + 1].includes("sleep 1")) || signal)) {
   if (signal && ${!!options.failSignals}) {
-    process.stderr.write("signal exec failed")
+    writeSync(2, "signal exec failed")
     process.exit(1)
   }
   const args = argv.slice(argv.indexOf("-c")).map(arg => arg.replaceAll("/vitehub/.pids", pidRoot).replaceAll("/vitehub/workspace", ${JSON.stringify(root)}))
@@ -53,7 +53,7 @@ if (${!!options.processes} && ((pidIndex >= 0 && argv[pidIndex + 1].includes("sl
     })
   }, signal ? 0 : 250)
 } else {
-  if (argv.join(" ").includes("socket.create_connection")) process.stdout.write("-----BEGIN CERTIFICATE-----\\nfake\\n-----END CERTIFICATE-----\\n")
+  if (argv.join(" ").includes("socket.create_connection")) writeSync(1, "-----BEGIN CERTIFICATE-----\\nfake\\n-----END CERTIFICATE-----\\n")
   process.stdin.resume()
   process.stdin.on("end", () => process.exit(0))
 }
@@ -125,8 +125,8 @@ describe("container Sandbox runtime", () => {
     { KernelVersion: "6.8.0-generic", OSType: "linux", OperatingSystem: "Ubuntu 24.04", SecurityOptions: ["name=rootless"] },
     { KernelVersion: "10.0", OSType: "windows", OperatingSystem: "Windows Server", SecurityOptions: [] },
     {},
-  ])("rejects a network limit on unsupported daemon $OperatingSystem before creating resources", async (serverInfo) => {
-    for (const egress of ["none", { allow: ["registry.npmjs.org"] }] as const) {
+  ])("rejects isolated egress on unsupported daemon $OperatingSystem before creating resources", async (serverInfo) => {
+    for (const egress of ["none", "open", { allow: ["registry.npmjs.org"] }] as const) {
       const fake = await fakeDocker({ serverInfo });
       const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, egress, image: "node:24", kind: "container" } }, {});
       await expect(sandbox.open()).rejects.toThrow(/requires rootful Docker Engine on native Linux/);
@@ -137,9 +137,9 @@ describe("container Sandbox runtime", () => {
   it.each([
     { KernelVersion: "6.10.14-linuxkit", OSType: "linux", OperatingSystem: "Docker Desktop", SecurityOptions: [] },
     { KernelVersion: "6.8.0-generic", OSType: "linux", OperatingSystem: "Ubuntu 24.04", SecurityOptions: ["name=rootless"] },
-  ])("runs with open egress on daemon $OperatingSystem", async (serverInfo) => {
+  ])("runs with direct egress on daemon $OperatingSystem", async (serverInfo) => {
     const fake = await fakeDocker({ serverInfo });
-    const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, egress: "open", image: "node:24", kind: "container" } }, {});
+    const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, egress: "direct", image: "node:24", kind: "container" } }, {});
     expect(sandbox.plan.executionAuthority).toMatchObject({ isolation: "container", network: "unrestricted" });
     const session = await sandbox.open();
     try {
@@ -213,7 +213,7 @@ describe("container Sandbox runtime", () => {
 
   it("removes the containers and networks of dead processes before the first session", async () => {
     const host = hostname();
-    const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout;
+    const dead = spawnSync(process.execPath, ["-e", "require('node:fs').writeSync(1, String(process.pid))"], { encoding: "utf8" }).stdout;
     const fake = await fakeDocker({
       networks: `vitehub-sandbox-a-net\t${host}:${dead}:1\nvitehub-sandbox-b-net\t${host}:${process.ppid}:1\nvitehub-sandbox-c-net\tother-host:${dead}:1\n`,
       ps: `vitehub-sandbox-a\t${host}:${dead}:1\nvitehub-sandbox-a-broker\t${host}:${dead}:1\nvitehub-sandbox-b\t${host}:${process.ppid}:1\n`,

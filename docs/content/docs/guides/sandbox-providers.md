@@ -211,7 +211,7 @@ The runtime reports `isolation: 'container'`. It reports `network: 'none'` witho
 
 Plan for these limits:
 
-- The ViteHub process needs the Docker CLI and Docker Engine 28 or newer. If the CLI or the daemon is missing, the run fails with `SANDBOX_DOCKER_UNAVAILABLE`. With egress `"none"` or `{ allow }`, it needs rootful Docker Engine on native Linux: the isolated bridge has no host address, and the Sandbox cannot connect directly to host services. Docker Desktop, OrbStack, WSL, and rootless Docker have additional host routes outside this boundary, so these egress values are rejected there before resources are created. Egress `"open"` has no network limit and runs on every Docker. Serverless hosts cannot run it.
+- The ViteHub process needs the Docker CLI and Docker Engine 28 or newer. If the CLI or the daemon is missing, the run fails with `SANDBOX_DOCKER_UNAVAILABLE`. With egress `"none"`, `"open"`, or `{ allow }`, it needs rootful Docker Engine on native Linux: the isolated bridge has no host address, and the Sandbox cannot connect directly to host services. Docker Desktop, OrbStack, WSL, and rootless Docker have additional host routes outside this boundary, so these egress values are rejected there before resources are created. Only `"direct"` works on those daemons: it skips the broker and permits direct access to host services. Serverless hosts cannot run the container runtime.
 - Egress and credential host patterns without a port allow only port 443. Use `host:port` for another HTTP or HTTPS port.
 - The image needs `sh`, coreutils, GNU `find`, and `git` for a `checkout`. Debian-based images such as `node:24-bookworm` work. BusyBox `find` does not.
 - Git over SSH and other non-HTTP protocols cannot leave the Sandbox. Use HTTPS remotes.
