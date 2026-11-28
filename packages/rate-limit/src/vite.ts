@@ -257,7 +257,7 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
       inspect: () => ({
         definitions: [{
           kind: "rate-limit",
-          label: "Rate Limits",
+          label: "Rate limits",
           list: () => inspectRateLimitDefinitions({ projectRoot: inspectionRoot(), rootDir: inspectionRoot(), scanDirs: rateLimit.scanDirs }),
         }],
         providerOutput: [{

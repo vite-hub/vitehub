@@ -48,7 +48,7 @@ function inspectPlugins(rootDir: string) {
         inspect: {
           definitions: [{
             kind: "rate-limit",
-            label: "Rate Limits",
+            label: "Rate limits",
             list: async () => [{ fields: [{ label: "Api token", value: "secret-token-value" }], file: "server/api/login.ts", name: "login", source: "require-rate-limit" }],
           }],
           providerOutput: [
@@ -94,7 +94,7 @@ describe("vitehub inspect", () => {
     expect(result.stdout).toContain("Queues (queue): 1")
     expect(result.stdout).toContain("  email  server/queues/email.ts  [server-queue]")
     expect(result.stdout).toContain("    Kind: Queue")
-    expect(result.stdout).toContain("Rate Limits (rate-limit): 1")
+    expect(result.stdout).toContain("Rate limits (rate-limit): 1")
     expect(result.stdout).toContain("    Api token: [redacted]")
     expect(result.stdout).not.toContain("secret-token-value")
   })
@@ -108,7 +108,7 @@ describe("vitehub inspect", () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toContain("Queues (queue): 1")
-    expect(result.stdout).not.toContain("Rate Limits")
+    expect(result.stdout).not.toContain("Rate limits")
   })
 
   it("rejects an unknown kind and lists the available kinds", async () => {
@@ -135,7 +135,7 @@ describe("vitehub inspect", () => {
         {
           definitions: [{ fields: [{ label: "Api token", value: "[redacted]" }], file: "server/api/login.ts", name: "login", source: "require-rate-limit" }],
           kind: "rate-limit",
-          label: "Rate Limits",
+          label: "Rate limits",
         },
       ],
     })

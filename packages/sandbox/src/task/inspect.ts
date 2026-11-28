@@ -70,7 +70,7 @@ export const sandboxTaskConsoleSection: ViteHubConsoleSectionContribution<Sandbo
   description: 'Inspect discovered Sandbox Task Definitions without starting runtime resources.',
   icon: 'i-vitehub-sandbox',
   id: 'sandbox-tasks',
-  label: 'Sandbox Tasks',
+  label: 'Sandbox tasks',
   read: inspectSandboxTaskDefinitions,
   view: {
     kind: 'definition-catalog',

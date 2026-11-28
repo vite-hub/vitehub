@@ -177,7 +177,7 @@ pnpm vitehub inspect definitions --kind sandbox-task
 The list shows your package:
 
 ```text [output/inspect.txt]
-Sandbox Tasks (sandbox-task): 1
+Sandbox tasks (sandbox-task): 1
   image-optimizer  server/sandbox-tasks/image-optimizer/index.ts  [server-sandbox-tasks]
     Kind: Package entry
 ```

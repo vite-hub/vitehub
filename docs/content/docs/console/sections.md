@@ -7,7 +7,7 @@ navigation.group: Use the Console
 icon: i-lucide-layout-list
 ---
 
-The Console shows a section for each primitive that your app installs and that [`authorize`](/docs/console/access) allows for you: Auth, Env, Agents, Skills, Served skills, Channels, Usage, MCP client, Logs, Content, Comments, Blob, Databases, Email, KV, Cache, Rate Limits, Sandbox Tasks, Workspaces, Workflows, Queues and Schedules.
+The Console shows a section for each primitive that your app installs and that [`authorize`](/docs/console/access) allows for you: Auth, Env, Agents, Skills, Served skills, Channels, Usage, MCP client, Logs, Content, Comments, Blob, Databases, Email, KV, Cache, Rate limits, Sandbox tasks, Workspaces, Workflows, Queues and Schedules.
 
 [Agents in the Console](/docs/console/agents) covers Agents, Skills and Usage, and [MCP client](/docs/console/mcp-client) covers its section.
 
@@ -20,7 +20,7 @@ The Console shows a section for each primitive that your app installs and that [
 | **Cache** | Keys, tags and values when the app sets `cache`. | Deletes cached entries with `cache.delete`; `cache:read` only lists and reads. |
 | **Blob** | Object metadata per store, 100 objects first and 250 per request, with an optional pathname prefix. Objects under `_vitehub/`, such as Workspace history and Console attachments, stay hidden until you select **Show ViteHub files**. | Uploads up to 8 MiB and deletes. Object contents and provider URLs never reach the Console. |
 | **Databases** | Found Definitions, with their source, definition mode and table names. | Nothing. It never connects to a database. |
-| **Rate Limits** | Policies. | Reads or resets the counter of a key that you enter. |
+| **Rate limits** | Policies. | Reads or resets the counter of a key that you enter. |
 
 KV inspection calls the store's paginated `list`, `get` and `has`, and Blob inspection only `list`, so both can count as provider operations.
 
@@ -29,7 +29,7 @@ KV inspection calls the store's paginated `list`, `get` and `has`, and Blob insp
 | Section | Shows | Changes |
 | --- | --- | --- |
 | **Schedules** | Schedule Definitions with their cron expression and time zone. | Runs a Definition that sets `manual: true`, when [`invoke`](/docs/console/agents#start-agent-invocations) is on. |
-| **Sandbox Tasks**, **Workspaces**, **Workflows**, **Queues** | Definitions and their source. | Nothing. They start no runtime resources. |
+| **Sandbox tasks**, **Workspaces**, **Workflows**, **Queues** | Definitions and their source. | Nothing. They start no runtime resources. |
 | **Logs** | [Evlog logs](/docs/logs) in Explorer and Stream, with the selected event in the right inspector. | Nothing. `pnpm vitehub logs list --level error --json` reads the same data through `logs.list`. |
 
 None of these use the Agent journal. Workflow and Queue show no run or message history, because ViteHub has no provider-independent contract for it yet. To run Schedules or list their runs, locally or with `--url`, use [`vitehub schedule`](/docs/cli/primitives#run-and-inspect-schedules).

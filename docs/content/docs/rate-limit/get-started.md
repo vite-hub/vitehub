@@ -131,7 +131,7 @@ pnpm vitehub inspect definitions --kind rate-limit
 The output shows your rate limit along with its settings and source location:
 
 ```text [output/inspect.txt]
-Rate Limits (rate-limit): 1
+Rate limits (rate-limit): 1
   image-upload  server/api/image-upload.post.ts  [require-rate-limit]
     Limit: 2
     Window: 1m

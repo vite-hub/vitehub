@@ -38,7 +38,7 @@ export const rateLimitConsoleSection: ViteHubConsoleSectionContribution<RateLimi
   description: "Inspect discovered Rate Limit policies and their source locations.",
   icon: "i-vitehub-rate-limit",
   id: "rate-limits",
-  label: "Rate Limits",
+  label: "Rate limits",
   read: inspectRateLimitDefinitions,
   view: {
     kind: "definition-catalog",
