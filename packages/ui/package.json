@@ -84,8 +84,8 @@
       "default": "./dist/workspace.js"
     },
     "./package.json": "./package.json",
-    "./comment-marks.css": "./dist/comment-marks.css",
     "./styles.css": "./dist/styles.css",
+    "./comment-marks.css": "./dist/comment-marks.css",
     "./theme.css": "./dist/theme.css"
   },
   "scripts": {

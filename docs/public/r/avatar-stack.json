@@ -27,12 +27,12 @@
     {
       "path": "components/vitehub/avatar-stack/initials.ts",
       "type": "registry:component",
-      "content": "/** Two letters for an avatar without an image: `Ana Lopez` and `ana.lopez@vitehub.dev` are `AL`, `Ana` is `AN`. */\nexport function initials(name: string): string {\n  // An email address names its local part.\n  const words = name.replace(/@.*/, \"\").trim().split(/[\\s._-]+/).filter(Boolean);\n  const first = words[0] ?? \"\";\n  const second = words.length > 1 ? (words.at(-1) ?? \"\") : first.slice(1);\n  return (first.slice(0, 1) + second.slice(0, 1)).toUpperCase() || \"?\";\n}\n"
+      "content": "export function initials(name: string): string {\n  const words = name.replace(/@.*/, \"\").trim().split(/[\\s._-]+/).filter(Boolean);\n  const first = words[0] ?? \"\";\n  const second = words.length > 1 ? (words.at(-1) ?? \"\") : first.slice(1);\n  return (first.slice(0, 1) + second.slice(0, 1)).toUpperCase() || \"?\";\n}\n"
     },
     {
       "path": "components/vitehub/avatar-stack/types.ts",
       "type": "registry:component",
-      "content": "// Named after the presence stacks of Liveblocks, Kibo UI, and Supabase UI, which all call it `AvatarStack`.\n\n/** One person in the stack. A Realtime `people` entry fits as it is. */\nexport interface AvatarStackPerson {\n  id: string;\n  name: string;\n  image?: string;\n  /** The person's presence color, `#RRGGBB`. The `outline` variant rings the avatar with it, to match their caret. */\n  color?: string;\n}\n\nexport type AvatarStackSize = \"sm\" | \"md\" | \"lg\";\n/** `solid` puts the avatars on the background. `outline` rings each one in the person's presence color. */\nexport type AvatarStackVariant = \"solid\" | \"outline\";\n\nexport interface AvatarStackProps {\n  /** Each person once: entries with the same `id` (a person in two tabs) show one avatar. */\n  people: AvatarStackPerson[];\n  /** The most items to show, counting the \"+N\" item, as in Liveblocks. `null` shows everyone. */\n  max?: number | null;\n  size?: AvatarStackSize;\n  variant?: AvatarStackVariant;\n}\n"
+      "content": "export interface AvatarStackPerson {\n  id: string;\n  name: string;\n  image?: string;\n  color?: string;\n}\n\nexport type AvatarStackSize = \"sm\" | \"md\" | \"lg\";\nexport type AvatarStackVariant = \"solid\" | \"outline\";\n\nexport interface AvatarStackProps {\n  people: AvatarStackPerson[];\n  max?: number | null;\n  size?: AvatarStackSize;\n  variant?: AvatarStackVariant;\n}\n"
     }
   ]
 }

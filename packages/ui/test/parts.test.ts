@@ -208,7 +208,6 @@ describe("shadcn/ui parts", () => {
     const parts = stylesheet.slice(stylesheet.indexOf("@layer components {"));
     for (const slot of ["message", "bubble-content", "trace-line", "trace-collapsible-content-inner", "attachment"])
       expect(parts, slot).toContain(`[data-slot="${slot}"]`);
-    // A registry item keeps its rules in its own stylesheet, in the same layer.
     expect(readFileSync(resolve(import.meta.dirname, "../registry/marker/marker.css"), "utf8")).toMatch(/^@layer components \{[\s\S]*\[data-slot="marker"\]/);
   });
 

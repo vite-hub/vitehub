@@ -14,7 +14,7 @@
     {
       "path": "components/vitehub/progress/Progress.vue",
       "type": "registry:component",
-      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./progress.css\";\nimport { createProgress, type Progress as ProgressController } from \"@vite-hub/ui/motion\";\nimport { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from \"vue\";\nimport type { ProgressProps } from \"./types.ts\";\n\n// The progress of work that runs, such as an upload, a deploy, or a sync, with the progress helper of\n// `@vite-hub/ui/motion` (docs/design/motion.md, \"Work runs\"). The helper draws the bar into the root.\nconst { value, done = false, label } = defineProps<ProgressProps>();\nconst root = useTemplateRef<HTMLElement>(\"root\");\nlet progress: ProgressController | undefined;\nfunction apply() {\n  if (!progress) return;\n  if (done) progress.done();\n  else if (value === undefined) progress.reset();\n  else progress.set(value);\n}\nonMounted(() => {\n  if (!root.value) return;\n  progress = createProgress(root.value);\n  apply();\n});\nwatch(() => [value, done], apply);\nonBeforeUnmount(() => progress?.destroy());\nconst now = computed(() => (done ? 100 : typeof value === \"number\" ? Math.round(Math.max(0, Math.min(1, value)) * 100) : undefined));\n</script>\n\n<template>\n  <div ref=\"root\" data-slot=\"progress\" role=\"progressbar\" :aria-label=\"label\" aria-valuemin=\"0\" aria-valuemax=\"100\" :aria-valuenow=\"now\" />\n</template>\n"
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./progress.css\";\nimport { createProgress, type Progress as ProgressController } from \"@vite-hub/ui/motion\";\nimport { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from \"vue\";\nimport type { ProgressProps } from \"./types.ts\";\n\nconst { value, done = false, label } = defineProps<ProgressProps>();\nconst root = useTemplateRef<HTMLElement>(\"root\");\nlet progress: ProgressController | undefined;\nfunction apply() {\n  if (!progress) return;\n  if (done) progress.done();\n  else if (value === undefined) progress.reset();\n  else progress.set(value);\n}\nonMounted(() => {\n  if (!root.value) return;\n  progress = createProgress(root.value);\n  apply();\n});\nwatch(() => [value, done], apply);\nonBeforeUnmount(() => progress?.destroy());\nconst now = computed(() => (done ? 100 : typeof value === \"number\" ? Math.round(Math.max(0, Math.min(1, value)) * 100) : undefined));\n</script>\n\n<template>\n  <div ref=\"root\" data-slot=\"progress\" role=\"progressbar\" :aria-label=\"label\" aria-valuemin=\"0\" aria-valuemax=\"100\" :aria-valuenow=\"now\" />\n</template>\n"
     },
     {
       "path": "components/vitehub/progress/index.ts",
@@ -29,7 +29,7 @@
     {
       "path": "components/vitehub/progress/types.ts",
       "type": "registry:component",
-      "content": "export interface ProgressProps {\n  /** How much is done, from 0 to 1. `null` shows a wave while work runs with no known total. */\n  value?: number | null;\n  /** The work is done: the bar draws a dot into a check. */\n  done?: boolean;\n  /** The accessible name of the bar, such as \"Upload cover.png\". */\n  label?: string;\n}\n"
+      "content": "export interface ProgressProps {\n  value?: number | null;\n  done?: boolean;\n  label?: string;\n}\n"
     }
   ]
 }

@@ -8,13 +8,11 @@ defineOptions({ inheritAttrs: false });
 const { text } = defineProps<MorphTextProps>();
 defineSlots<MorphTextSlots>();
 
-// Vue renders the first text once. After that the helper owns the letters, so a render never puts the old text back.
 const seed = text;
 let element: HTMLElement | undefined;
 function setElement(value: Element | ComponentPublicInstance | null) {
   const next = elementOf(value);
   if (!next) return;
-  // A new element from the `#render` slot starts at the current text, with no morph.
   if (element && next !== element) next.textContent = text;
   element = next;
 }

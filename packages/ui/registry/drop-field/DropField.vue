@@ -5,9 +5,6 @@ import { createDropField, type DropField } from "@vite-hub/ui/motion";
 import { onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 import type { DropFieldEmits, DropFieldProps, DropFieldSlots } from "./types.ts";
 
-// A place to drop files, with the drop field of `@vite-hub/ui/motion` (docs/design/motion.md, "Files are dragged in"):
-// a grid of dots that leans toward the dragged file. It is a label around a native file input, so a click and the
-// keyboard open the file picker as before.
 const {
   accept,
   multiple = false,

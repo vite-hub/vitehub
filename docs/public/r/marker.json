@@ -41,7 +41,7 @@
     {
       "path": "components/vitehub/marker/types.ts",
       "type": "registry:component",
-      "content": "import type { VNode } from \"vue\";\n\n/** `ghost` is a plain line of text. `outline` adds a border below, for a row boundary. */\nexport type MarkerVariant = \"ghost\" | \"outline\";\n\nexport interface MarkerProps {\n  variant?: MarkerVariant;\n}\n\nexport interface MarkerSlots {\n  /** The parts: `MarkerIcon` and `MarkerContent`. */\n  default?: () => unknown;\n  /**\n   * Renders your element, such as a link, in place of the `div`. Bind `props` to it and render `children` in it with\n   * `<component :is=\"children\" />`.\n   */\n  render?: (props: { props: Record<string, unknown>; children: VNode }) => unknown;\n}\n\nexport interface MarkerSeparatorSlots {\n  /** The parts between the two lines: `MarkerIcon` and `MarkerContent`. */\n  default?: () => unknown;\n}\n\nexport interface MarkerIconSlots {\n  /** The icon, such as a Lucide component. */\n  default?: () => unknown;\n}\n\nexport interface MarkerContentSlots {\n  /** The text. A link in it is underlined. */\n  default?: () => unknown;\n}\n"
+      "content": "import type { VNode } from \"vue\";\n\nexport type MarkerVariant = \"ghost\" | \"outline\";\n\nexport interface MarkerProps {\n  variant?: MarkerVariant;\n}\n\nexport interface MarkerSlots {\n  default?: () => unknown;\n  render?: (props: { props: Record<string, unknown>; children: VNode }) => unknown;\n}\n\nexport interface MarkerSeparatorSlots {\n  default?: () => unknown;\n}\n\nexport interface MarkerIconSlots {\n  default?: () => unknown;\n}\n\nexport interface MarkerContentSlots {\n  default?: () => unknown;\n}\n"
     }
   ]
 }

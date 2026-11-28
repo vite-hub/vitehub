@@ -4,7 +4,6 @@ import { createSSRApp, h } from "vue";
 import { describe, expect, it } from "vitest";
 import { Status, StatusIndicator, StatusLabel } from "../src/index.ts";
 
-// Without the `<!--[-->` fragment markers that slots add to server HTML.
 const render = async (props: Record<string, unknown>, slot?: () => unknown) =>
   (await renderToString(createSSRApp(() => h(Status, props, slot)))).replaceAll(/<!--[[\]]-->/g, "");
 

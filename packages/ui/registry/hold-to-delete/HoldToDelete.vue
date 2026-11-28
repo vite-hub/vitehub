@@ -5,12 +5,6 @@ import { createHoldToDelete, type HoldToDelete } from "@vite-hub/ui/motion";
 import { onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 import type { HoldToDeleteEmits, HoldToDeleteExposed, HoldToDeleteProps, HoldToDeleteStatus } from "./types.ts";
 
-// A delete that can be undone, with hold to delete of `@vite-hub/ui/motion` (docs/design/motion.md, "Something is
-// deleted and the delete can be undone"). Hold the button: it fills, and a release before the end cancels. At the end it
-// emits `delete`, so hide the item, the item leaves toward the trash, and the button turns into Undo. `commit` runs the
-// real delete once the Undo window passes. Undo emits `undo`, so show the item again.
-//
-// Use it only where the real delete can wait. Unmounting it during the Undo window, or leaving the page, commits.
 const props = withDefaults(defineProps<HoldToDeleteProps>(), {
   label: "Hold to delete",
   undoLabel: "Undo",
