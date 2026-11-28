@@ -1,12 +1,21 @@
 import { resolve } from "node:path"
 
-export { standaloneUI } from "../ui/src/standalone/vite.ts"
+import vue from "@vitejs/plugin-vue"
+import type { PluginOption } from "vite"
+
+import { standaloneUI as uiStandalone } from "../ui/src/standalone/vite.ts"
+
 export { standaloneStyles } from "../ui/src/standalone/stylesheet.ts"
 export { registrySourceStyles } from "../ui/registry/source-styles.ts"
 
 const root = import.meta.dirname
 const ui = resolve(root, "../ui")
 export const motionCore = resolve(ui, "src/motion-core.ts")
+
+/** The `@vite-hub/ui` parts are Vue SFCs, so every build of their sources compiles `.vue` files too. */
+export function standaloneUI(): PluginOption[] {
+  return [vue(), uiStandalone()]
+}
 
 /**
  * The overlay builds the comment parts from the `@vite-hub/ui` sources. `@vite-hub/ui` depends on this package, so this
