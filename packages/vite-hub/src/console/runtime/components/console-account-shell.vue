@@ -227,6 +227,9 @@ async function retry(): Promise<void> {
               <h1 id="vitehub-account-title" tabindex="-1" class="truncate font-semibold text-highlighted outline-none">{{ title }}</h1>
             </span>
           </template>
+          <template #right>
+            <div id="vitehub-account-actions" class="flex items-center gap-1.5" />
+          </template>
         </UDashboardNavbar>
       </template>
       <template #body>

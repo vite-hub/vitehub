@@ -208,10 +208,10 @@ async function link(): Promise<void> {
     </header>
 
     <section v-if="setupDone" class="grid grid-cols-1 gap-4" aria-labelledby="vitehub-account-title">
-      <div v-if="apps.length >= 8 || manage" class="flex items-center gap-2">
-        <UInput v-if="apps.length >= 8" v-model="filter" type="search" icon="i-lucide-search" placeholder="Filter apps" aria-label="Filter apps" class="min-w-0 flex-1 sm:w-64 sm:flex-none" />
-        <UButton v-if="manage" class="ms-auto" icon="i-lucide-plus" label="Link app" @click="projects.linkOpen.value = true" />
-      </div>
+      <Teleport v-if="manage" defer to="#vitehub-account-actions">
+        <UButton icon="i-lucide-plus" label="Link app" @click="projects.linkOpen.value = true" />
+      </Teleport>
+      <UInput v-if="apps.length >= 8" v-model="filter" type="search" icon="i-lucide-search" placeholder="Filter apps" aria-label="Filter apps" class="w-full sm:w-64" />
       <div v-if="shownRows.length" class="overflow-x-auto rounded-lg border border-default">
         <table class="vitehub-apps">
           <thead>
