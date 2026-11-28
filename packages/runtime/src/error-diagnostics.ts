@@ -92,7 +92,7 @@ const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
     fix: "Read the server logs for the error. To send a code, a why, and a fix to the client, return a `ResultError` from `defineErrors()` and pass it to `toResponse()`.",
   },
   RUNTIME_PUBLIC_URL_INVALID: {
-    why: ({ value }) => `\`VITEHUB_PUBLIC_URL\` must be an http or https origin without a path, but it is ${value}.`,
+    why: () => "`VITEHUB_PUBLIC_URL` must be an http or https origin without a path.",
     fix: "Set `VITEHUB_PUBLIC_URL` on the server to the origin that serves the app, such as `https://shop.example.com`, with no path, query, or user name. Then restart or deploy the server.",
   },
   RUNTIME_SERIALIZED_RESPONSE_INVALID: {

@@ -1528,10 +1528,12 @@ function publicUrlPlugin(publicUrl: ViteHubOptions["publicUrl"], signedConsole: 
     // `channels sync` and `channels history` use one public origin as their default `--url`.
     ...(typeof publicUrl === "string" ? { vitehub: { cli: () => ({ namespaces: [], publicUrl: normalizePublicUrl(publicUrl) }) } } : {}),
     config(config, { command }) {
-      // Signed Node requests need a configured deployment origin in development too.
-      if (publicUrl === undefined || (command !== "build" && !signedConsole)) return
+      // A development server uses the request origin, never `VITEHUB_PUBLIC_URL`, unless a signed Console needs the configured one.
+      const development = command !== "build"
+      if (publicUrl === undefined && !development) return
       let resolved: PublicUrlConfig
-      if (typeof publicUrl === "function") {
+      if (publicUrl === undefined || (development && !signedConsole)) resolved = {}
+      else if (typeof publicUrl === "function") {
         const root = resolveViteHubProjectRoot(config.root ?? process.cwd())
         // SAFETY: ViteHub hosts add this private server-directory symbol before plugins read the config.
         const serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]

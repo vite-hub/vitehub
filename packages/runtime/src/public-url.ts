@@ -31,29 +31,26 @@ export function registerPublicUrlAgentName(name: string, discoveredName: string)
 }
 
 /**
- * The origin of an `http(s)` URL without a path, query, hash, or user name, such as `https://shop.example.com/`, or
- * `undefined` when the value is not one.
+ * The origin of an `http(s)` URL written as only a scheme and host, with an optional port and trailing `/`, such as
+ * `https://shop.example.com/`, or `undefined` for any other value.
  */
 export function parsePublicOrigin(value: string): string | undefined {
   const url = URL.canParse(value) ? new URL(value) : undefined
-  const authority = value.trim().match(/^[a-z][a-z\d+.-]*:\/\/([^/?#]*)/i)?.[1]
-  if (!url || !["http:", "https:"].includes(url.protocol) || url.pathname !== "/" || url.search || url.hash || url.username || url.password || authority?.includes("@")) return undefined
+  if (!url || !/^https?:\/\/[^/?#@\\]+\/?$/i.test(value.trim()) || url.pathname !== "/") return undefined
   return url.origin
 }
 
 function runtimePublicUrl(): string | undefined {
-  if (globalThis.process?.env?.NODE_ENV === "development") return undefined
   const cloudflareValue = getActiveCloudflareEnv()?.[publicUrlEnv]
   const value = typeof cloudflareValue === "string" ? cloudflareValue : globalThis.process?.env?.[publicUrlEnv]
   if (!value) return undefined
   const origin = parsePublicOrigin(value)
-  if (!origin) throw runtimeErrorDiagnostics.RUNTIME_PUBLIC_URL_INVALID({ value: JSON.stringify(value) })
+  if (!origin) throw runtimeErrorDiagnostics.RUNTIME_PUBLIC_URL_INVALID()
   return origin
 }
 
 function publicUrlConfig(): PublicUrlConfig {
-  const built = typeof __VITEHUB_PUBLIC_URL__ === "undefined" ? undefined : __VITEHUB_PUBLIC_URL__
-  if (built && (built.url || Object.keys(built.agents ?? {}).length)) return built
+  if (typeof __VITEHUB_PUBLIC_URL__ !== "undefined") return __VITEHUB_PUBLIC_URL__
   const url = runtimePublicUrl()
   return url ? { url } : {}
 }
