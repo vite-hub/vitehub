@@ -662,7 +662,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
           const { unresolved } = resolveCloudflareD1Bindings(runtimeConfig, { provisionState: readProvisionStateSync(resolved.root) })
           assertDefinitionD1Resources(runtimeConfig, contributions, unresolved.map(binding => binding.database))
         }
-        if (provider === "vercel") assertDefinitionVercelConnections(runtimeConfig, contributions)
+        if (provider === "vercel") assertDefinitionVercelConnections(runtimeConfig, contributions, { runtimeEnv: true })
       }
       resetProviderOutputRuntime(providerOutput)
       siblingRuntimeGenerations.capture(this, providerOutput)

@@ -206,13 +206,15 @@ export function assertDefinitionD1Resources(runtimeConfig: ResolvedDBViteConfig,
 
 /**
  * Fails a Vercel build for a SQLite Definition without D1 HTTP or a remote libSQL URL. The implicit default Database is
- * checked only when a contributed table or use needs it, as for Cloudflare.
+ * checked only when a contributed table or use needs it, as for Cloudflare. With `runtimeEnv`, an Env URL passes, because
+ * the Vite output reads it when a request arrives; Nuxt needs the URL when it builds.
  */
-export function assertDefinitionVercelConnections(runtimeConfig: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions) {
+export function assertDefinitionVercelConnections(runtimeConfig: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions, { runtimeEnv = false }: { runtimeEnv?: boolean } = {}) {
   const implicitDefaultUsed = implicitDefaultDatabaseContributions(contributions).length > 0
   const unsupported = new Set(getVercelUnsupportedDatabases(runtimeConfig))
   const databases = runtimeConfig.definitions
     .filter(definition => unsupported.has(definition.name) && (implicitDefaultUsed || !isImplicitDefaultDatabase(definition)))
+    .filter(definition => !runtimeEnv || typeof runtimeConfig.databases[definition.name]?.connection?.url === "string")
     .map(definition => definition.name)
   if (databases.length) throw databaseErrorDiagnostics.DATABASE_MISSING_VERCEL_CONNECTION({ databases })
 }

@@ -14,7 +14,7 @@ A Vercel Function has no disk that lasts between requests, so it cannot keep a l
 
 A Postgres Database also works on Vercel. Without one of these, the build has no runtime for the Database, and Nitro cannot load `@vite-hub/database/runtime/registry`.
 
-`url: process.env.TURSO_DATABASE_URL` reads the variable when the build runs. When the variable is not set in the build, the Database falls back to the local file, and the build stops.
+A Vite app reads `url: process.env.TURSO_DATABASE_URL` when a request arrives. A Nuxt app also needs the variable when it builds: when the variable is not set in the build, the Database falls back to the local file, and the build stops.
 
 ## Fix it
 

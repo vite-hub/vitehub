@@ -393,8 +393,8 @@ describe("hubDatabase", () => {
     expect(buildStart).not.toThrow()
   })
 
-  async function buildStartForVercel(rootDir: string) {
-    const plugin = hubDatabase()
+  async function buildStartForVercel(rootDir: string, options?: Parameters<typeof hubDatabase>[0]) {
+    const plugin = hubDatabase(options)
     await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command: "build", nitro: { preset: "vercel" }, plugins: [{ name: "nitro:main" }], root: rootDir })
     // SAFETY: hubDatabase exposes buildStart as a callable Vite hook.
     return () => Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])
@@ -422,16 +422,17 @@ describe("hubDatabase", () => {
     expect(buildStart).not.toThrow()
   })
 
-  it("checks the resolved Env URL when Vite builds for Vercel", async () => {
+  it("reads an Env URL at runtime when Vite builds for Vercel", async () => {
     vi.stubEnv("VITEHUB_VITE_TEST_VERCEL_URL", undefined)
     try {
-      const rootDir = await createTempProject()
-      await writeDefinition(rootDir, "server/databases/default.ts", "notes", { connection: "url: process.env.VITEHUB_VITE_TEST_VERCEL_URL," })
-      const buildStart = await buildStartForVercel(rootDir)
+      const fromDefinition = await createTempProject()
+      await writeDefinition(fromDefinition, "server/databases/default.ts", "notes", { connection: "url: process.env.VITEHUB_VITE_TEST_VERCEL_URL," })
+      expect(await buildStartForVercel(fromDefinition)).not.toThrow()
 
-      expect(buildStart).toThrow(expect.objectContaining({ code: "DATABASE_MISSING_VERCEL_CONNECTION" }))
-      vi.stubEnv("VITEHUB_VITE_TEST_VERCEL_URL", "libsql://database.example")
-      expect(buildStart).not.toThrow()
+      const fromOption = await createTempProject()
+      await writeDefinition(fromOption, "server/databases/default.ts")
+      const url = { kind: "env-variable", source: { kind: "env", name: "VITEHUB_VITE_TEST_VERCEL_URL" } } as const
+      expect(await buildStartForVercel(fromOption, { connection: { url } })).not.toThrow()
     }
     finally {
       vi.unstubAllEnvs()
