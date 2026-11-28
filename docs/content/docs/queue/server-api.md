@@ -210,7 +210,7 @@ Use it when the host has `waitUntil` and the response must not wait for the prov
 
 ### `useQueue(name)`
 
-Returns the client of a queue at once. `send()` and `sendBatch()` load the provider on the first call and return `[error, result]`. Config errors, such as an unknown queue name, reject that call. `client.provider` names the provider. For the provider's own object, such as the Cloudflare binding, use [`createQueueClient()`](#createqueueclientoptions).
+Returns the client of a queue at once. `send()` and `sendBatch()` load the provider on the first call and return `[error, result]`. Config errors, such as an unknown queue name, reject that call. `client.provider` names the provider. You can create the client at module scope, but read `provider` and send only after the server starts, such as in a request handler. Before that, they throw [`QUEUE_RUNTIME_NOT_INSTALLED`](/docs/queue/limits-and-errors#queue_runtime_not_installed). For the provider's own object, such as the Cloudflare binding, use [`createQueueClient()`](#createqueueclientoptions).
 
 ```ts [examples/use-queue.ts]
 import { useQueue } from 'vite-hub/queue'

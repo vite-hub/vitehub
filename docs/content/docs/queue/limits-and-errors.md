@@ -52,7 +52,7 @@ Config errors throw instead, such as an unknown queue name or a missing Cloudfla
 
 | Code | Returned by | Thrown |
 | --- | --- | --- |
-| `QUEUE_PROVIDER_FAILED` | Every send method, also when the client cannot start | `createQueueClient()`, when the client cannot start |
+| `QUEUE_PROVIDER_FAILED` | Every send method, also when the client cannot start | |
 | `QUEUE_PROVIDER_INVALID_RESPONSE` | Vercel `send()`, `sendQueue()` | |
 | `QUEUE_UNSUPPORTED_OPTION` | Every send method | |
 | `QUEUE_BINDING_NOT_FOUND`, `QUEUE_DEFINITION_LOAD_FAILED`, `QUEUE_DEFINITION_NOT_FOUND`, `QUEUE_DISABLED`, `QUEUE_INVALID_BINDING`, `QUEUE_LOCAL_MODE_MISMATCH`, `QUEUE_MISSING_QUEUE`, `QUEUE_MISSING_REGION`, `QUEUE_MISSING_TOPIC`, `QUEUE_POSTGRES_CLOSING`, `QUEUE_POSTGRES_INVALID_URL`, `QUEUE_POSTGRES_MISSING_CONNECTION`, `QUEUE_DRIVER_MISMATCH`, `QUEUE_RUNTIME_NOT_INSTALLED`, `QUEUE_VERCEL_SDK_INVALID`, `QUEUE_VERCEL_SDK_UNAVAILABLE` | | When an operation starts |
@@ -141,7 +141,7 @@ The generated runtime got another driver. Set `queue.driver` to match the deploy
 
 ### QUEUE_RUNTIME_NOT_INSTALLED
 
-The Queue runtime has no client factory, which the generated server output installs. Set `queue` in `vitehub()`, or add `hubQueue()` to the Vite plugins when you use `@vite-hub/queue` alone. Then build and run the built server.
+The Queue runtime is not installed yet. The generated server plugin installs it when the server starts. A client from `useQueue()` can exist before that, but its `provider`, `send()` and `sendBatch()` throw this error until then. Use them inside a request handler or a hook, not at the top level of a module or a Nitro plugin. If the error stays, set `queue` in `vitehub()`, or add `hubQueue()` to the Vite plugins when you use `@vite-hub/queue` alone. Then build and run the built server.
 
 ### QUEUE_VERCEL_SDK_INVALID
 

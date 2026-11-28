@@ -36,6 +36,9 @@ function handleKind(r: Resolver, node: unknown, seen = new Set<unknown>()): Hand
   if (isNodeType(target, "MemberExpression") && target.computed !== true && isIdentifier(target.property, "media")) {
     return handleKind(r, target.object, seen) === "blob" ? "media" : undefined
   }
+  if (isNodeType(target, "AwaitExpression")) {
+    return handleKind(r, target.argument, seen) === "queueClient" ? "queueClient" : undefined
+  }
   if (isNodeType(target, "CallExpression")) {
     const callee = unwrap(target.callee)
     if (isNodeType(callee, "MemberExpression") && callee.computed !== true && isIdentifier(callee.property, "store")) {

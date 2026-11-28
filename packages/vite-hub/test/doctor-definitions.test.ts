@@ -167,12 +167,16 @@ describe("vitehub/no-destructure-non-tuples", () => {
     expect(await codes(noDestructureNonTuples, {
       "server/api/a.ts": [
         'import { deferWorkflow } from "vite-hub/workflow"',
+        'import { dynamicQueue, useQueue } from "vite-hub/queue"',
         "export async function run() {",
         '  const [deferred] = await deferWorkflow("onboard", {})',
-        "  return deferred",
+        '  const [error, queue] = useQueue("welcome-email")',
+        '  const [awaitedError, awaited] = await useQueue("welcome-email")',
+        '  const [dynamicError, dynamic] = dynamicQueue.use("welcome-email")',
+        "  return { deferred, error, queue, awaitedError, awaited, dynamicError, dynamic }",
         "}",
       ].join("\n"),
-    })).toEqual(["VHUB0018"])
+    })).toEqual(Array(4).fill("VHUB0018"))
   })
 
   it("accepts the tuple form of the calls that returned their value before", async () => {

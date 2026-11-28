@@ -170,7 +170,7 @@ The rule checks these calls:
 
 - every async method of the `kv` and `blob` Runtime Helpers, of stores from `.store(name)`, and of `blob.media`
 - `email.send()` from `vite-hub/email`
-- `sendQueue()`, `dynamicQueue.send()`, and `send()` and `sendBatch()` of a client from `useQueue()`
+- `sendQueue()`, `dynamicQueue.send()`, and `send()` and `sendBatch()` of a client from `useQueue()` or `dynamicQueue.use()`, also when the code awaits the client
 - `startWorkflow()`, `getWorkflowRun()`, `cancelWorkflow()`, and `resumeWorkflow()` from `vite-hub/workflow`
 - `runSchedule()` from `vite-hub/schedule`
 - `send()` of a Channel from `useChannel()` or `createChannel()`
@@ -730,16 +730,20 @@ The rule does not check test files.
 
 **Do not destructure results that are not tuples.** Rule `vitehub/no-destructure-non-tuples`.
 
-Code destructures `[error, value]` from `deferWorkflow()`. It returns `void` and logs start failures.
+Code destructures `[error, value]` from an API that returns no tuple:
+
+- `useQueue()` and `dynamicQueue.use()` return a Queue client. Its `send()` returns the tuple.
+- `deferWorkflow()` returns `void` and logs start failures.
 
 ```ts [server/api/welcome.post.ts] fragment
-import { deferWorkflow, startWorkflow } from 'vite-hub/workflow'
+import { useQueue } from 'vite-hub/queue'
 
 // Invalid
-const [error] = await deferWorkflow('onboard-user', { email: 'ada@example.com' })
+const [error, queue] = useQueue('welcome-email')
 
 // Valid
-const [startError] = await startWorkflow('onboard-user', { email: 'ada@example.com' })
+const queue = useQueue('welcome-email')
+const [sendError] = await queue.send({ email: 'ada@example.com' })
 ```
 
 The rule skips the calls that return `[error, value]`, such as `startWorkflow()`, `runSchedule()`, `runBrowser()`, `runSandboxTask()`, `runAgent()`, and `streamAgent()`.

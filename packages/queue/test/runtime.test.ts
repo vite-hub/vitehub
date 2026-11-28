@@ -211,6 +211,13 @@ describe("cloudflare queue runtime", () => {
     })
   })
 
+  it("names no provider before the generated runtime installs the Queue config", () => {
+    const queue = dynamicQueue.use("welcome")
+    expect(() => queue.provider).toThrow(expect.objectContaining({ code: "QUEUE_RUNTIME_NOT_INSTALLED" }))
+    setQueueRuntimeConfig({ driver: "cloudflare" })
+    expect(queue.provider).toBe("cloudflare")
+  })
+
   it("reports a disabled Queue before looking up the definition", async () => {
     const handler = vi.fn(async () => {})
     setQueueRuntimeConfig(false)

@@ -135,11 +135,17 @@ async function sendDynamicQueueBatch(name: string, items: unknown[], options?: u
 }
 
 function namedQueueProvider(): QueueDriver {
-  const config = getActiveQueueConfig()
+  const config = getQueueRuntimeConfig()
   if (config === false) {
     throw queueErrorDiagnostics.QUEUE_DISABLED()
   }
-  return getViteHubTestMode() ? "local" : config.driver
+  if (getViteHubTestMode()) {
+    return "local"
+  }
+  if (!config) {
+    throw queueErrorDiagnostics.QUEUE_RUNTIME_NOT_INSTALLED()
+  }
+  return config.driver
 }
 
 function useDynamicQueue(name: string): NamedQueueClient {

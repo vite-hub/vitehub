@@ -226,14 +226,26 @@ export const noModuleScopeDispatch: DoctorRule = createRule({
 })
 
 /** A non-tuple result of a call, or `undefined` when the call is not one of these APIs. */
-function nonTupleResult(r: Resolver, call: unknown): { name: string } | undefined {
+function nonTupleResult(r: Resolver, call: unknown): { why: string, fix: string } | undefined {
   const reference = r.callee(call)
   if (!reference) return
-  if (isExport(reference, ["workflow"], "deferWorkflow")) return { name: reference.name }
+  if (isExport(reference, ["workflow"], "deferWorkflow")) {
+    return {
+      why: "`deferWorkflow()` returns its value and throws on failure. It does not return an `[error, value]` tuple, so this destructuring throws or reads the wrong values.",
+      fix: "Assign the result directly: `const value = await deferWorkflow(...)`. Use `try`/`catch` to handle failures.",
+    }
+  }
+  const name = isExport(reference, ["queue"], "useQueue") ? "useQueue" : reference.module === "queue" && reference.name === "dynamicQueue" && reference.path.join(".") === "use" ? "dynamicQueue.use" : undefined
+  if (name) {
+    return {
+      why: `\`${name}()\` returns a Queue client, not an \`[error, value]\` tuple, so this destructuring throws.`,
+      fix: `Assign the client: \`const queue = ${name}(...)\`. Then destructure the result of \`queue.send()\`.`,
+    }
+  }
 }
 
-function arrayPatternTarget(awaited: unknown): AstNode | undefined {
-  const { parent, child } = semanticParent(awaited)
+function arrayPatternTarget(value: unknown): AstNode | undefined {
+  const { parent, child } = semanticParent(value)
   if (isNodeType(parent, "VariableDeclarator") && parent.init === child && isNodeType(parent.id, "ArrayPattern")) return parent.id
   if (isNodeType(parent, "AssignmentExpression") && parent.right === child && isNodeType(parent.left, "ArrayPattern")) return parent.left
 }
@@ -248,15 +260,18 @@ export const noDestructureNonTuples: DoctorRule = createRule({
   },
   create(ctx) {
     const r = resolver(ctx)
+    function check(call: unknown, value: unknown): void {
+      const result = nonTupleResult(r, unwrap(call))
+      const pattern = result && arrayPatternTarget(value)
+      if (!result || !pattern) return
+      ctx.report(diagnostics.VHUB0018(result), { range: ctx.range(pattern) })
+    }
     return {
       AwaitExpression(node) {
-        const result = nonTupleResult(r, unwrap(node.argument))
-        const pattern = result && arrayPatternTarget(node)
-        if (!result || !pattern) return
-        ctx.report(diagnostics.VHUB0018({
-          why: `\`${result.name}()\` returns its value and throws on failure. It does not return an \`[error, value]\` tuple, so this destructuring throws or reads the wrong values.`,
-          fix: `Assign the result directly: \`const value = await ${result.name}(...)\`. Use \`try\`/\`catch\` to handle failures.`,
-        }), { range: ctx.range(pattern) })
+        check(node.argument, node)
+      },
+      CallExpression(node) {
+        check(node, node)
       },
     }
   },
