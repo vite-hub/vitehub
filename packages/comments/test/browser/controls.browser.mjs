@@ -128,6 +128,33 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     assert.equal(await eye.getAttribute("aria-label"), "Hide comments")
   })
 
+  await t.test("a folded pill leaves c to the page, an open pill takes it first, and Shift+C works in both", async () => {
+    await page.evaluate(() => {
+      window.pageKeys = 0
+      addEventListener("keydown", (event) => { if (event.key.toLowerCase() === "c") window.pageKeys++ })
+    })
+    const pageKeys = () => page.evaluate(() => window.pageKeys)
+    const pill = page.locator("vitehub-pill")
+    const eye = tool.locator("button.eye")
+    await pill.getByRole("button", { name: "Hide ViteHub tools" }).click()
+    await page.waitForFunction(() => document.querySelector("vitehub-pill").hasAttribute("collapsed"))
+    await page.keyboard.press("c")
+    assert.equal(await pageKeys(), 1)
+    assert.equal(await commentMode(), false)
+    await page.keyboard.press("Shift+C")
+    assert.equal(await eye.getAttribute("aria-label"), "Show comments")
+    assert.equal(await pageKeys(), 1)
+    await pill.getByRole("button", { name: "Show ViteHub tools" }).click()
+    await page.waitForFunction(() => !document.querySelector("vitehub-pill").hasAttribute("collapsed"))
+    await page.keyboard.press("Shift+C")
+    assert.equal(await eye.getAttribute("aria-label"), "Hide comments")
+    await page.keyboard.press("c")
+    await page.waitForFunction(() => document.documentElement.classList.contains("vitehub-comment-mode"))
+    assert.equal(await pageKeys(), 1)
+    await page.keyboard.press("c")
+    await page.waitForFunction(() => !document.documentElement.classList.contains("vitehub-comment-mode"))
+  })
+
   const panel = page.locator("[data-slot='comment-panel']")
   const windowHost = page.locator("vitehub-window")
   const layout = () => panel.evaluate((element) => {

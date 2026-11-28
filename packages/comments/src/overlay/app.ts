@@ -182,6 +182,11 @@ export function hostIsDark(): boolean {
   return matchMedia("(prefers-color-scheme: dark)").matches
 }
 
+function keepFromPage(event: KeyboardEvent) {
+  event.preventDefault()
+  event.stopPropagation()
+}
+
 function isTyping(event: KeyboardEvent): boolean {
   const target = event.composedPath()[0]
   return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
@@ -1270,7 +1275,8 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     editElement: () => edit.element,
     startEdit: element => edit.start(element),
     key(event) {
-      if (event.key === "Escape" && editing.value) {
+      const inEditedField = Boolean(edit.element && event.composedPath().includes(edit.element))
+      if (event.key === "Escape" && editing.value && !inEditedField) {
         setMode("view")
         return
       }
@@ -1281,25 +1287,27 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         else if (event.key === "Enter") finishMarking()
         else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") marker?.undo()
         else if (![" ", "PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"].includes(event.key)) return
-        event.preventDefault()
+        keepFromPage(event)
         return
       }
       if (isTyping(event) || event.metaKey || event.ctrlKey || event.altKey) return
       if (event.shiftKey && event.key.toLowerCase() === "c" && canComment.value) {
-        event.preventDefault()
+        keepFromPage(event)
         if (!event.repeat) toggleVisibility()
         return
       }
+      const pillFolded = context?.bar.parentElement?.hasAttribute("collapsed") === true
+      if (mode.value === "view" && pillFolded) return
       if (event.key === "c" && !event.shiftKey && canComment.value) {
-        event.preventDefault()
+        keepFromPage(event)
         if (!commentOnSelection()) setMode(commentOn.value ? "view" : "comment")
       }
       if (event.key === "b" && canAttach.value) {
-        event.preventDefault()
+        keepFromPage(event)
         setMode(mode.value === "mark" ? "view" : "mark")
       }
       if (event.key === "e" && session?.content && canComment.value) {
-        event.preventDefault()
+        keepFromPage(event)
         setMode(mode.value === "edit" ? "view" : "edit")
       }
     },
