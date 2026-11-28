@@ -407,12 +407,18 @@ describe("kv runtime", () => {
     expect(upstashEval).toHaveBeenCalledWith("attempt:path", 60)
   })
 
-  it("rejects atomic operations on unsupported KV stores", async () => {
+  it("runs atomic operations on the default local store, and rejects them on Deno KV", async () => {
     process.env.VITEHUB_HOST = "local"
     const { kv } = await import("../src/runtime/storage.ts")
+    const id = crypto.randomUUID()
 
-    expect((await kv.getAndDelete("verification"))[0]).toMatchObject({ code: "KV_UNSUPPORTED_OPERATION", why: "kv.getAndDelete() needs atomic operations, and the \"default\" store does not support them." })
-    expect((await kv.increment("attempts", 60))[0]).toMatchObject({ code: "KV_UNSUPPORTED_OPERATION" })
+    expect(await kv.increment(`attempts:${id}`, 60)).toEqual([undefined, 1])
+    expect(await kv.increment(`attempts:${id}`, 60)).toEqual([undefined, 2])
+    expectKVSuccess(await kv.set(`verification:${id}`, { user: "ada" }))
+    expect(await kv.getAndDelete(`verification:${id}`)).toEqual([undefined, { user: "ada" }])
+    expect(await kv.getAndDelete(`verification:${id}`)).toEqual([undefined, null])
+    expect(await kv.deleteIfEquals(`attempts:${id}`, 1)).toEqual([undefined, false])
+    expect(await kv.deleteIfEquals(`attempts:${id}`, 2)).toEqual([undefined, true])
 
     const { createHostedKVStorage } = await import("../src/runtime/hosted-storage.ts")
     const denoStorage = createHostedKVStorage({ store: { driver: "deno-kv" } })
