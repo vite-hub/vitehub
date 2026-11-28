@@ -10,6 +10,8 @@ import type { LineResolver } from "../shared/config-editor.ts"
 import type { NuxtConfigFile } from "../shared/nuxt-config.ts"
 import type { EnvField } from "./fields.ts"
 
+export const publicEnvRequirement = { name: "vite-hub", range: ">=0.6.2 <1", feature: "Public Env without mode" }
+
 export type EnvSource =
   | { kind: "fields", fields: readonly EnvField[] }
   | { kind: "env-schema", file: string, paths: Record<string, string> }

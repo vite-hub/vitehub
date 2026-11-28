@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { parseProgram } from "@vite-hub/internal/ast"
 import { afterAll, describe, expect, it } from "vitest"
 
 import { detectCodemods, runCodemod, upgradeCodemods } from "../src/index.ts"
@@ -76,6 +77,43 @@ describe("env-mode", () => {
       "",
     ].join("\n"))
     expect((await detectCodemods(cwd)).map(entry => entry.codemod.name)).not.toContain("env-mode")
+  })
+
+  it.each([
+    ["env({ mode: 'build' },)", "env({},)"],
+    ["env(({ mode: 'build' }))", "env(({}))"],
+    ["env.enum((['light', 'dark']), { mode: 'build' })", "env.enum((['light', 'dark']), {})"],
+    ["env.enum(['light'], ({ mode: 'build' }))", "env.enum(['light'], ({}))"],
+    ["env({ mode: 'build', /* default */ default: 'light' })", "env({  /* default */ default: 'light' })"],
+    ["env({ /* timing */ mode: 'build', })", "env({ /* timing */  })"],
+    ["env({ mode: 'build' // keep, including the comma\n})", "env({  // keep, including the comma\n})"],
+  ])("preserves valid syntax in %s", async (input, expected) => {
+    const imports = "import { env } from 'vite-hub/env'\n"
+    const cwd = await project({ "env.ts": `${imports}${input}\n` })
+    const run = await runCodemod("env-mode", { cwd, dryRun: true })
+    const after = run.result.edits[0]?.after ?? ""
+    expect(() => parseProgram(after)).not.toThrow()
+    expect(after).toBe(`${imports}${expected}\n`)
+  })
+
+  it("matches static namespace and computed calls without changing shadowed bindings", async () => {
+    const source = [
+      "import * as Env from 'vite-hub/env'",
+      "import { env } from '@vite-hub/env'",
+      "Env.env({ mode: 'build' })",
+      "Env['env']['number']({ mode: 'build' })",
+      "env['number']({ mode: 'runtime' })",
+      "function local(Env: Other) { return Env.env({ mode: 'build' }) }",
+    ]
+    const cwd = await project({ "env.ts": source.join("\n") })
+    const run = await runCodemod("env-mode", { cwd, dryRun: true })
+    expect(run.result.edits[0]?.after).toBe([
+      ...source.slice(0, 2),
+      "Env.env()",
+      "Env['env']['number']()",
+      "env['number']()",
+      source[5],
+    ].join("\n"))
   })
 
   it("reports a mode that is not a literal and leaves other env() calls alone", async () => {

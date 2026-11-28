@@ -18,28 +18,70 @@ const envModule = /^@?vite-hub\/env(?:\/|$)/
 const declarationHelpers = new Set(["boolean", "enum", "json", "list", "number"])
 const modeValues = new Set(["build", "runtime"])
 
-function envBindings(program: File): Set<Identifier> {
+function envBindings(program: File) {
   const names = new Set<Identifier>()
+  const namespaces = new Set<Identifier>()
   for (const statement of program.program.body) {
     if (statement.type !== "ImportDeclaration" || statement.importKind === "type" || !envModule.test(statement.source.value)) continue
     for (const specifier of statement.specifiers) {
       if (specifier.type === "ImportSpecifier" && specifier.importKind !== "type" && keyName(specifier.imported) === "env") names.add(specifier.local)
+      if (specifier.type === "ImportNamespaceSpecifier") namespaces.add(specifier.local)
     }
   }
-  return names
+  return { names, namespaces }
 }
 
 function isDeclarationCall(call: CallExpression, isEnv: (node: Node) => boolean): boolean {
   const callee = call.callee
   if (isEnv(callee)) return true
-  return callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier"
-    && declarationHelpers.has(callee.property.name) && isEnv(callee.object)
+  if (callee.type !== "MemberExpression") return false
+  const name = keyName(callee.property, callee.computed)
+  return name !== undefined && declarationHelpers.has(name) && isEnv(callee.object)
 }
 
 function modeProperty(object: ObjectExpression): ObjectProperty | undefined {
   for (const entry of object.properties) {
     if (entry.type === "ObjectProperty" && keyName(entry.key, entry.computed) === "mode") return entry
   }
+}
+
+function removeMode(output: MagicString, code: string, call: CallExpression, object: ObjectExpression, mode: ObjectProperty) {
+  const index = object.properties.indexOf(mode)
+  const next = object.properties[index + 1]
+  const previous = object.properties[index - 1]
+  const beforeStart = previous ? end(previous) : start(object) + 1
+  const before = code.slice(beforeStart, start(mode))
+  const after = code.slice(end(mode), next ? start(next) : end(object) - 1)
+  const commaGap = /^\s*,\s*$/
+  if (next && commaGap.test(after)) {
+    output.remove(start(mode), start(next))
+    return
+  }
+  if (previous && commaGap.test(before)) {
+    output.remove(end(previous), end(mode))
+    return
+  }
+  if (!previous && !next && /^\s*$/.test(before) && /^\s*,?\s*$/.test(after)) {
+    if (call.arguments.at(-1) === object && /^\s*\)$/.test(code.slice(end(object), end(call)))) {
+      const argumentBefore = call.arguments.at(-2)
+      if (!argumentBefore || commaGap.test(code.slice(end(argumentBefore), start(object)))) {
+        output.remove(argumentBefore ? end(argumentBefore) : start(object), end(object))
+        return
+      }
+    }
+    output.remove(start(object) + 1, end(object) - 1)
+    return
+  }
+  const commaAfter = separatorOffset(after)
+  const commaBefore = commaAfter === undefined ? separatorOffset(before) : undefined
+  if (commaAfter !== undefined) output.remove(end(mode) + commaAfter, end(mode) + commaAfter + 1)
+  else if (commaBefore !== undefined) output.remove(beforeStart + commaBefore, beforeStart + commaBefore + 1)
+  output.remove(start(mode), end(mode))
+}
+
+function separatorOffset(gap: string): number | undefined {
+  const trivia = /^(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\r\n\u2028\u2029]*)*/.exec(gap)?.[0] ?? ""
+  return gap[trivia.length] === "," ? trivia.length : undefined
 }
 
 async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
@@ -56,14 +98,16 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
       followUps.push({ file, message: `The codemod could not parse this file (${error instanceof Error ? error.message : String(error)}). Remove \`mode\` from each \`env()\` declaration by hand.` })
       continue
     }
-    const names = envBindings(program)
-    if (!names.size) continue
+    const { names, namespaces } = envBindings(program)
+    if (!names.size && !namespaces.size) continue
     const resolve = bindingResolver(program)
-    const isEnv = (node: Node) => {
+    const hasBinding = (node: Node, bindings: Set<Identifier>) => {
       if (node.type !== "Identifier") return false
       const binding = resolve(node)
-      return binding !== undefined && names.has(binding)
+      return binding !== undefined && bindings.has(binding)
     }
+    const isEnv = (node: Node) => hasBinding(node, names) || (node.type === "MemberExpression"
+      && keyName(node.property, node.computed) === "env" && hasBinding(node.object, namespaces))
     const output = new MagicString(code)
     let changed = false
     walk(program, (node) => {
@@ -77,15 +121,7 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
         followUps.push({ file, line: line(mode), message: "`env()` has no `mode` option now: `env.public` and `env.define` resolve at build, and `env.server` at runtime. Remove `mode`, and move the declaration to the section that matches it." })
         return
       }
-      const index = object.properties.indexOf(mode)
-      const next = object.properties[index + 1]
-      const previous = object.properties[index - 1]
-      const argumentBefore = node.arguments.at(-2)
-      if (next) output.remove(start(mode), start(next))
-      else if (previous) output.remove(end(previous), end(mode))
-      else if (last !== object) output.remove(start(mode), end(object) - 1)
-      else if (argumentBefore) output.remove(end(argumentBefore), end(object))
-      else output.remove(start(object), end(object))
+      removeMode(output, code, node, object, mode)
       changed = true
     })
     if (changed) edits.push({ path: file, before: code, after: output.toString() })
