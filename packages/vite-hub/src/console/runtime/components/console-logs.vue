@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import * as v from "valibot";
+import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/vue/dialog";
 import { CopyButton } from "@vite-hub/ui";
 import { createReusableTemplate, useMediaQuery, useVirtualList } from "@vueuse/core";
 import { logPageSchema, logSourceInfoSchema } from "../../../logs/source";
@@ -8,6 +9,7 @@ import type { LogEntry, LogSourceInfo } from "../../../logs/source";
 import { requestConsole } from "../client/request";
 import { queryChoice, querySelection, queryText, useConsoleQuery } from "../client/route-query";
 import { consoleClockTime, exactTimestamps } from "../client/format";
+import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
@@ -346,17 +348,20 @@ onBeforeUnmount(() => {
         ><span v-if="dropped">{{ dropped }} dropped or evicted</span>
       </footer>
     </UDashboardPanel>
-    <USlideover
-      v-model:open="detailOpen"
-      :title="selected?.message ?? 'Event'"
-      description="Event details"
-      :ui="{ title: 'break-words text-sm', description: 'sr-only' }"
-    >
-      <template #actions>
-        <span v-if="selected" class="font-mono text-xs uppercase" :class="levelClass(selected.level)">{{ selected.level }}</span>
-      </template>
-      <template #body><Details :heading="false" /></template>
-    </USlideover>
+    <Dialog v-model:open="detailOpen">
+      <DialogBackdrop class="fixed inset-0 bg-black/40 dark:bg-black/60" />
+      <DialogContent class="fixed inset-y-0 end-0 start-auto m-0 flex h-dvh max-h-none w-[min(100vw-2rem,28rem)] max-w-none flex-col overflow-hidden border-0 border-s border-default bg-default p-0 text-sm text-default shadow-(--vh-shadow-dialog)">
+        <div class="flex min-w-0 items-start gap-3 border-b border-default py-3 ps-4 pe-2">
+          <DialogTitle class="m-0 min-w-0 flex-1 py-1 text-sm font-semibold break-words text-highlighted">{{ selected?.message ?? "Event" }}</DialogTitle>
+          <span v-if="selected" class="py-1.5 font-mono text-xs uppercase" :class="levelClass(selected.level)">{{ selected.level }}</span>
+          <DialogClose aria-label="Close" class="inline-flex shrink-0 items-center rounded-md border-0 bg-transparent p-1.5 text-muted hover:bg-elevated hover:text-default">
+            <Icon name="i-lucide-x" class="size-4" />
+          </DialogClose>
+        </div>
+        <DialogDescription class="sr-only">Event details</DialogDescription>
+        <div class="min-h-0 flex-1 overflow-y-auto p-4"><Details :heading="false" /></div>
+      </DialogContent>
+    </Dialog>
 </template>
 
 <style scoped>
