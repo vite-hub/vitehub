@@ -1,6 +1,6 @@
 ---
 description: "Fix DATABASE_MISSING_HOSTED_CONNECTION in ViteHub. A Vercel build found a Database that would use a local SQLite file."
-seo.title: "DATABASE_MISSING_HOSTED_CONNECTION: no hosted Database on Vercel"
+seo.title: "DATABASE_MISSING_HOSTED_CONNECTION on Vercel"
 ---
 
 A Vercel build fails with `DATABASE_MISSING_HOSTED_CONNECTION` when a Database would use a local SQLite file. The message names the Databases.
