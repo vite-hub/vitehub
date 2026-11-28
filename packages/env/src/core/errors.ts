@@ -83,7 +83,7 @@ export function envVariableClash(root: string, name: string, first: EnvVariableC
 }
 
 function builtInClash(appKey: string, name: string, builtInKey: string): string {
-  return `Server Env key ${appKey} reads ${name}, and ViteHub already declares that variable as env.server.${builtInKey}. Remove ${appKey} from env.server, and read useServerEnv(event).${builtInKey}.`
+  return `Server Env key ${appKey} reads ${name}, and ViteHub already declares that variable as env.server.${builtInKey}. If the built-in declaration reads the value you need, remove ${appKey} and read useServerEnv(event).${builtInKey}. If ${appKey} has its own source or options for that value, move it to env.server.${builtInKey}. If it is a different value, rename ${appKey}.`
 }
 
 function relativeKey(root: string, path: string): string {
