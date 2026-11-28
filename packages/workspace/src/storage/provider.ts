@@ -3,7 +3,6 @@ import { resolve } from "node:path"
 
 import { forgeEnv, readForgeEnv } from "@vite-hub/internal/forge"
 import { readEnv, trimmed } from "@vite-hub/internal/env"
-import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env-lookup"
 
 import { workspaceError } from "../core/errors.ts"
 import { assertNoGitHubRepositoryKey } from "../providers/github/shared.ts"
@@ -184,7 +183,7 @@ export function resolveWorkspaceDefinitionStore(
   const runtimeStore = runtimeConfig ? runtimeConfig.store : undefined
   return normalizeWorkspaceStoreOptions(definition.store || runtimeStore, {
     env: typeof process !== "undefined" ? process.env : {},
-    hosting: getActiveCloudflareEnv() ? "cloudflare" : typeof process !== "undefined" ? process.env.VITEHUB_HOST : undefined,
+    hosting: (typeof process !== "undefined" ? process.env.VITEHUB_HOST : undefined) || (globalThis.navigator?.userAgent === "Cloudflare-Workers" ? "cloudflare" : undefined),
     rootDir,
     runtime: true,
     ...input,
