@@ -23,6 +23,11 @@ export function isBlobResultError(value: unknown): value is ResultError<BlobErro
   return value instanceof Error && blobResultCodes.has(Reflect.get(value, "code"))
 }
 
+function isBlobConfigurationError(value: unknown): boolean {
+  const code = value instanceof Error ? Reflect.get(value, "code") : undefined
+  return typeof code === "string" && /^BLOB_C\d{4}$/.test(code)
+}
+
 export function blobError(
   code: Exclude<BlobErrorCode, "BLOB_INVALID_CURSOR" | "BLOB_PATHNAME_TOO_LONG">,
   operation: BlobOperation,
@@ -57,6 +62,7 @@ export async function blobResult<TResult>(
   }
   catch (cause) {
     if (isBlobResultError(cause)) return [cause, undefined]
+    if (isBlobConfigurationError(cause)) throw cause
     return [blobError("BLOB_OPERATION_FAILED", operation, store, { cause }), undefined]
   }
 }

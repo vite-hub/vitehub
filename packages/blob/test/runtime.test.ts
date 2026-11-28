@@ -721,6 +721,16 @@ describe("blob runtime", () => {
     })
   })
 
+  it("throws the missing Vercel credentials error instead of a provider failure", async () => {
+    setBlobRuntimeConfig({ store: { access: "private", driver: "vercel", token: "********" } })
+
+    await expect(blob.put("notes/hello.txt", "hello")).rejects.toMatchObject({
+      code: "BLOB_C0009",
+      fix: expect.stringContaining("BLOB_READ_WRITE_TOKEN"),
+    })
+    expect(vercelBlobMock.put).not.toHaveBeenCalled()
+  })
+
   it("shares store initialization across concurrent runtime operations", async () => {
     setBlobRuntimeConfig({ store: { bucket: "assets", driver: "s3" } })
 
