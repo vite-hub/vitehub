@@ -81,7 +81,7 @@ export const access: PrimitiveRow[] = [
     vitehub: () => ({
       env: {
         public: {
-          primitiveApp: envDeclaration(`env({ default: "Nuxt primitives", mode: "build" })`),
+          primitiveApp: envDeclaration(`env({ default: "Nuxt primitives" })`),
         },
         server: {
           primitiveGreeting: envDeclaration(`env({ source: env.source("PRIMITIVE_GREETING") })`),

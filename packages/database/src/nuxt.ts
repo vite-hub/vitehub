@@ -333,7 +333,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           const nodeD1Http = runtime && runtimeProvider === "cloudflare" && !provider ? runtime : undefined
           const migrateOnStart = resolveMigrateOnStart(resolvedOptions)
           if (runtime && (runtimeProvider === "cloudflare" || runtimeProvider === "vercel")) {
-            if (building) assertHostedDatabaseRuntimeResources(runtime, [runtimeProvider])
+            if (building && !(isRecord(config.alias) && databaseRegistryImport in config.alias)) assertHostedDatabaseRuntimeResources(runtime, [runtimeProvider])
             const shipped = nodeD1Http ? resolve(root, ".vitehub", generatedNitroShippedMigrations) : undefined
             if (shipped) await writeFileIfChanged(shipped, renderShippedMigrationsModule(runtime, migrateOnStart))
             await writeHostedDatabaseRuntimeModules(resolve(root, ".vitehub/database"), runtime, [runtimeProvider], shipped)
