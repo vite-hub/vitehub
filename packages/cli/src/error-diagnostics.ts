@@ -196,8 +196,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ host }: { host?: unknown, fix?: unknown }) => `No ${String(host)} credentials were found in the environment or in the host CLI login.`,
     },
     SETUP_DEPLOY_D1_DATABASE_ID_MISSING: {
-      fix: "Run `vitehub deploy` without --no-provision, so that it creates the database before the build. Or run `vitehub provision run --host cloudflare`, build again, then deploy.",
-      why: ({ bindings }: { bindings?: unknown }) => `The build output has no \`database_id\` for the D1 binding ${String(bindings)}, because the database was not provisioned when the app was built. Nothing was deployed.`,
+      fix: ({ wranglerOwned }: { wranglerOwned?: boolean }) => wranglerOwned
+        ? "Set `database_id` to the ID of an existing D1 database in the Wrangler binding and rebuild before uploading a preview."
+        : "Run `vitehub deploy` with build and provisioning enabled. Or run `vitehub provision run --host cloudflare`, build again, then deploy.",
+      why: ({ bindings }: { bindings?: unknown }) => `The build output has no \`database_id\` for the D1 binding ${String(bindings)}. Nothing was deployed.`,
     },
     SETUP_DEPLOY_D1_MIGRATIONS_PENDING: {
       fix: ({ apply }: { apply?: unknown, binding?: unknown, migrations?: unknown }) => `Set \`database.migrateOnDeploy: true\` so that \`vitehub deploy\` applies them before the Worker deploys. Or run \`${String(apply)}\` in the build output folder, then deploy again.`,

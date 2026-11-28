@@ -13,7 +13,7 @@ import { isPlainObject as isRecord } from "@vite-hub/internal/object"
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
 
 import { mergeCloudflareD1Bindings, mergeCloudflareHyperdriveBindings, resolveCloudflareD1Binding, resolveCloudflareD1BindingName, resolveCloudflareD1Bindings, resolveCloudflareHyperdriveBindings } from "./internal/cloudflare.ts"
-import { collapseGeneratedWranglerD1Bindings } from "./internal/wrangler-output.ts"
+import { assertD1MigrationTargets, collapseGeneratedWranglerD1Bindings, writeManagedD1Bindings } from "./internal/wrangler-output.ts"
 import { copyD1MigrationFiles } from "./internal/d1-migrations.ts"
 import { libsqlStartupRule } from "./internal/bundle-startup.ts"
 import { getDatabaseNuxtProvisionStateKey } from "./provision.ts"
@@ -297,6 +297,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           mergeNitroConfigCloudflareConfig(config, d1)
         }
         if (!nuxtOptions.dev) {
+          const managedD1Bindings = d1?.d1Database ? [d1.d1Database] : []
           const runtime = resolveDBViteConfig(runtimeOptions, root, {
             contributions,
             implicitDefault: true,
@@ -366,10 +367,12 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
             }
             const bindings = d1Databases.filter(binding => !(d1 && binding.binding === d1.bindingName && runtime.definitionDefaults.cloudflareProjections.default?.resource === "inherited"))
             const wrangler = ensureRecord(ensureRecord(config, "cloudflare"), "wrangler")
-            wrangler.d1_databases = mergeCloudflareD1Bindings(wrangler.d1_databases, bindings.map(binding => ({
+            managedD1Bindings.push(...bindings)
+            const merged = mergeCloudflareD1Bindings(wrangler.d1_databases, bindings.map(binding => ({
               ...binding,
               migrations_dir: `${generatedNitroMigrationsDir}/${binding.binding}`,
             })))
+            wrangler.d1_databases = merged
             const inheritedSource = d1 && runtime.definitions.some(definition => definition.name === "default") && runtime.definitionDefaults.cloudflareProjections.default?.resource === "inherited"
               ? runtime.databases.default?.migrationsDir
               : undefined
@@ -379,33 +382,21 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
               if (inheritedBinding) {
                 const target = typeof inheritedBinding.migrations_dir === "string" ? inheritedBinding.migrations_dir : `${generatedNitroMigrationsDir}/${d1.bindingName}`
                 inheritedBinding.migrations_dir = target
+                delete inheritedBinding.migrations_pattern
                 migrationCopies.push({ source: resolve(root, inheritedSource), target })
                 migratedBindings.push(d1.bindingName)
               }
             }
             for (const binding of bindings) {
-              if (!binding.migrations_dir) continue
-              migrationCopies.push({ source: resolve(root, binding.migrations_dir), target: `${generatedNitroMigrationsDir}/${binding.binding}` })
+              const target = merged.find(item => item.binding === binding.binding)?.migrations_dir
+              if (!binding.migrations_dir || !target) continue
+              migrationCopies.push({ source: resolve(root, binding.migrations_dir), target })
               migratedBindings.push(binding.binding)
             }
-            // Copy callbacks remove their entire target, so aliases and nested targets cannot be shared.
-            const managedTargets = new Set(migrationCopies.map(copy => resolve(root, copy.target)))
-            const targets = (wrangler.d1_databases as Array<{ binding: string, migrations_dir?: string }>).map(binding => ({
-              binding: binding.binding,
-              path: resolve(root, binding.migrations_dir ?? "migrations"),
-            }))
-            for (let index = 0; index < targets.length; index++) {
-              const target = targets[index]!
-              for (const other of targets.slice(index + 1)) {
-                if (!managedTargets.has(target.path) && !managedTargets.has(other.path)) continue
-                if (target.path === other.path || target.path.startsWith(`${other.path}${sep}`) || other.path.startsWith(`${target.path}${sep}`)) {
-                  throw databaseErrorDiagnostics.DATABASE_D1_MIGRATIONS_DIR_OVERLAP({ first: target.binding, second: other.binding })
-                }
-              }
-            }
+            assertD1MigrationTargets(merged, migrationCopies.map(copy => copy.target))
             for (const copy of migrationCopies) installNitroCloudflareMigrations(config, copy.source, copy.target)
-            installNitroCloudflareD1BindingCollapse(config)
           }
+          if (provider === "cloudflare") installNitroCloudflareD1Output(config, managedD1Bindings)
           if (building && resolvedOptions.migrateOnDeploy) installNitroMigrateOnDeploy(config, { bindings: migratedBindings, config: runtime })
           mergeNitroDatabaseRuntimeAlias(config, root, runtimeProvider)
           if (runtime) installNitroBundleStartupRule(config, runtime)
@@ -890,11 +881,7 @@ async function installNitroMigrateOnStart(config: Record<string, unknown>, root:
   config.modules = modules
 }
 
-function installNitroCloudflareMigrations(config: Record<string, unknown>, sourceDir: string, targetDir = generatedNitroMigrationsDir) {
-  const normalizedTarget = relative(resolve("."), resolve(targetDir))
-  if (isAbsolute(targetDir) || normalizedTarget === "" || normalizedTarget === ".." || normalizedTarget.startsWith(`..${sep}`)) {
-    throw databaseErrorDiagnostics.DATABASE_D1_MIGRATIONS_DIR_INVALID()
-  }
+function installNitroCloudflareMigrations(config: Record<string, unknown>, sourceDir: string, targetDir: string) {
   const modules = Array.isArray(config.modules) ? [...config.modules] : []
   modules.push((nitro: {
     hooks: { hook: (name: "compiled", callback: () => Promise<void>) => void }
@@ -902,7 +889,9 @@ function installNitroCloudflareMigrations(config: Record<string, unknown>, sourc
   }) => {
     nitro.hooks.hook("compiled", async () => {
       const outputDir = resolve(nitro.options.output.serverDir, targetDir)
-      await rm(outputDir, { force: true, recursive: true })
+      if (resolve(outputDir).startsWith(`${resolve(nitro.options.output.serverDir, generatedNitroMigrationsDir)}${sep}`)) {
+        await rm(outputDir, { force: true, recursive: true })
+      }
       await copyD1MigrationFiles(sourceDir, outputDir)
     })
   })
@@ -931,14 +920,17 @@ function installNitroBundleStartupRule(config: Record<string, unknown>, runtime:
   config.modules = modules
 }
 
-/** Nitro merges a project wrangler.json into its output after this config, so a binding both declare appears twice. */
-function installNitroCloudflareD1BindingCollapse(config: Record<string, unknown>) {
+function installNitroCloudflareD1Output(config: Record<string, unknown>, bindings: Parameters<typeof writeManagedD1Bindings>[1]) {
   const modules = Array.isArray(config.modules) ? [...config.modules] : []
   modules.push((nitro: {
     hooks: { hook: (name: "compiled", callback: () => Promise<void>) => void }
     options: { output: { serverDir: string } }
   }) => {
-    nitro.hooks.hook("compiled", () => collapseGeneratedWranglerD1Bindings(nitro.options.output.serverDir))
+    nitro.hooks.hook("compiled", async () => {
+      const { serverDir } = nitro.options.output
+      await collapseGeneratedWranglerD1Bindings(serverDir)
+      await writeManagedD1Bindings(serverDir, bindings)
+    })
   })
   config.modules = modules
 }
@@ -951,6 +943,8 @@ function mergeNitroCloudflareConfig(config: Record<string, unknown>, d1: Resolve
   const flags = Array.isArray(wrangler.compatibility_flags) ? [...wrangler.compatibility_flags] : []
   if (!flags.includes("nodejs_als")) flags.push("nodejs_als")
   wrangler.compatibility_flags = flags
+  const existing = findNitroConfigD1Binding(nitro, d1.bindingName)
+  if (!d1.d1Database.database_id && existing && existing.database_name !== d1.d1Database.database_name) return
   wrangler.d1_databases = mergeCloudflareD1Bindings(wrangler.d1_databases, [d1.d1Database])
 }
 

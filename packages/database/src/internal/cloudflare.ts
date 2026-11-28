@@ -92,6 +92,7 @@ interface CloudflareD1WranglerBinding {
   database_id?: string
   database_name: string
   migrations_dir?: string
+  migrations_pattern?: string
   migrations_table?: string
   preview_database_id?: string
 }
@@ -270,7 +271,15 @@ export function mergeCloudflareD1Bindings(
     const index = bindings.findIndex(item => item.binding === binding.binding)
     const current = bindings[index]
     if (!current) bindings.push(binding)
-    else bindings[index] = !binding.database_id && current.database_name === binding.database_name ? { ...binding, ...current } : { ...binding }
+    else if (!binding.database_id && current.database_name === binding.database_name) {
+      const merged = { ...binding, ...current }
+      if (binding.migrations_dir) {
+        merged.migrations_dir = current.migrations_dir || binding.migrations_dir
+        delete merged.migrations_pattern
+      }
+      bindings[index] = merged
+    }
+    else bindings[index] = { ...binding }
   }
 
   return bindings
