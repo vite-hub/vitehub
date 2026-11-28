@@ -79,14 +79,21 @@ const columns = computed<TableColumn<Record<string, string | null>>[]>(() =>
       if (index > 0) return text;
       return h("button", {
         type: "button",
-        class: "max-w-full truncate rounded-sm text-start",
+        class: "group/open inline-flex max-w-full items-center gap-1 rounded-sm text-start text-highlighted",
         "aria-label": value === null ? "View row" : `View row ${value}`,
         "data-focus-inset": "",
         onClick: (event: Event) => {
           event.stopPropagation();
           openRow.value = database.value?.rows[row.index];
         },
-      }, [text]);
+      }, [
+        h("span", { class: "truncate" }, [text]),
+        h(Icon, {
+          name: "i-lucide-panel-right-open",
+          class: "size-3.5 shrink-0 text-dimmed opacity-0 group-hover/row:opacity-100 group-focus-visible/open:opacity-100 pointer-coarse:opacity-100",
+          "aria-hidden": "true",
+        }),
+      ]);
     },
   })),
 );
@@ -151,6 +158,15 @@ const schemaSize = computed(() => {
     height: Math.max(640, ...tables.map((table) => table.position.y + consoleSchemaTableHeight(table) + consoleSchemaLayout.origin)),
     width: Math.max(1000, ...tables.map((table) => table.position.x + consoleSchemaLayout.cardWidth + consoleSchemaLayout.origin)),
   };
+});
+const schemaTables = computed(() => {
+  const references = new Map(
+    (database.value?.relationships ?? []).map((relationship) => [`${relationship.from.table}.${relationship.from.column}`, relationship.to]),
+  );
+  return (database.value?.tables ?? []).map((table) => ({
+    ...table,
+    columns: table.columns.map((column) => ({ ...column, reference: column.foreignKey ?? references.get(`${table.name}.${column.name}`) })),
+  }));
 });
 const schemaLines = computed(() => consoleSchemaLines(database.value?.tables ?? [], database.value?.relationships ?? []));
 const activeTable = ref<string>();
@@ -467,7 +483,7 @@ onBeforeUnmount(() => {
               thead: 'bg-default',
               th: 'whitespace-nowrap border-r border-default font-mono font-normal last:border-r-0',
               td: 'max-w-72 truncate whitespace-nowrap border-r border-default font-mono text-xs last:border-r-0',
-              tr: 'cursor-pointer border-b border-default hover:bg-elevated',
+              tr: 'group/row cursor-pointer border-b border-default hover:bg-elevated',
               empty: 'h-40 border-r-0 text-center text-muted',
             }"
           >
@@ -511,7 +527,7 @@ onBeforeUnmount(() => {
               </g>
             </svg>
             <section
-              v-for="table in database.tables"
+              v-for="table in schemaTables"
               :key="table.name"
               class="schema-table absolute w-[280px] rounded-lg border bg-default"
               :class="activeTable === table.name ? 'border-accented' : 'border-default'"
@@ -536,7 +552,7 @@ onBeforeUnmount(() => {
                 <li
                   v-for="column in table.columns"
                   :key="column.key"
-                  class="flex h-7 items-center gap-1.5 border-b border-muted px-2.5 last:border-b-0"
+                  class="flex items-center gap-x-1.5 border-b border-muted px-2.5 last:border-b-0 max-sm:min-h-7 max-sm:flex-wrap max-sm:py-1 sm:h-7"
                 >
                   <Icon
                     v-if="column.primary"
@@ -545,15 +561,18 @@ onBeforeUnmount(() => {
                     aria-label="Primary key"
                   />
                   <Icon
-                    v-else-if="column.foreignKey"
+                    v-else-if="column.reference"
                     name="i-lucide-link"
                     class="size-3 shrink-0 text-dimmed"
-                    :aria-label="`References ${column.foreignKey.table}.${column.foreignKey.column}`"
+                    aria-hidden="true"
                   />
                   <span v-else class="size-3 shrink-0" />
-                  <span class="min-w-0 flex-1 truncate font-mono text-xs text-toned">{{ column.name }}</span>
-                  <span v-if="column.foreignKey" class="min-w-0 truncate font-mono text-xs text-dimmed sm:hidden">→ {{ column.foreignKey.table }}.{{ column.foreignKey.column }}</span>
+                  <span class="min-w-0 flex-1 font-mono text-xs text-toned max-sm:break-all sm:truncate">{{ column.name }}</span>
                   <span class="font-mono text-xs text-dimmed">{{ column.type }}</span>
+                  <span
+                    v-if="column.reference"
+                    class="basis-full ps-[1.125rem] font-mono text-xs break-all text-dimmed sm:sr-only"
+                  >References {{ column.reference.table }}.{{ column.reference.column }}</span>
                 </li>
               </ul>
             </section>
