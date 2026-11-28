@@ -408,14 +408,14 @@ describe("contributed Schedule inspection", () => {
       expect(labels(name)).toContain("Cron")
       expect(labels(name)).not.toContain("Host cron (UTC)")
     }
-    expect(labels("computed")).toEqual(["Kind"])
+    expect(labels("computed")).toEqual(["Kind", "Manual"])
   })
 
   it("names manual runs with the word of the detail panel", async () => {
     const { root } = await createRoot({ file: false })
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "manual.ts"), "export default defineSchedule({ cron: '0 9 * * *', manual: true, handler: () => {} })\n", "utf8")
-    await writeFile(join(root, "server", "schedules", "hosted.ts"), "export default defineSchedule({ cron: '0 9 * * *', handler: () => {} })\n", "utf8")
+    await writeFile(join(root, "server", "schedules", "hosted.ts"), "export default defineSchedule({ cron: '0 9 * * *', manual: false, handler: () => {} })\n", "utf8")
 
     const records = await inspectScheduleConsoleRecords({ projectRoot: root, rootDir: root, serverRootDir: root })
     const record = (name: string) => records.find(entry => entry.id === `definition:${name}`)!
@@ -423,5 +423,14 @@ describe("contributed Schedule inspection", () => {
     expect(record("manual").cells.manual).toBe("Enabled")
     expect(record("manual").fields).toContainEqual({ label: "Manual", value: "Enabled" })
     expect(record("hosted").cells.manual).toBe("Disabled")
+  })
+
+  it("enables manual runs for a Definition with cron that does not set manual", async () => {
+    const { root } = await createRoot({ file: false })
+    await mkdir(join(root, "server", "schedules"), { recursive: true })
+    await writeFile(join(root, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 9 * * *', handler: () => {} })\n", "utf8")
+
+    const records = await inspectScheduleConsoleRecords({ projectRoot: root, rootDir: root, serverRootDir: root })
+    expect(records.find(entry => entry.id === "definition:daily")?.cells.manual).toBe("Enabled")
   })
 })

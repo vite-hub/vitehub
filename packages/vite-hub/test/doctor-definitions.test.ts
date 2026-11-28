@@ -264,20 +264,20 @@ describe("vitehub/valid-schedule-cron", () => {
 describe("vitehub/manual-schedule-run", () => {
   const schedules = {
     "server/schedules/report.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", handler: async () => {} })\n',
-    "server/schedules/backfill.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", manual: true, handler: async () => {} })\n',
+    "server/schedules/backfill.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", manual: false, handler: async () => {} })\n',
   }
 
-  it("reports a manual run of a Schedule without manual: true", async () => {
-    expect(await projectCodes(manualScheduleRun, {
-      ...schedules,
-      "server/api/run.post.ts": 'import { runSchedule } from "vite-hub/schedule"\nexport default defineEventHandler(() => runSchedule("report"))\n',
-    })).toEqual(["VHUB0022"])
-  })
-
-  it("accepts a manual run of a manual Schedule", async () => {
+  it("reports a manual run of a Schedule with manual: false", async () => {
     expect(await projectCodes(manualScheduleRun, {
       ...schedules,
       "server/api/run.post.ts": 'import { runSchedule } from "vite-hub/schedule"\nexport default defineEventHandler(() => runSchedule("backfill"))\n',
+    })).toEqual(["VHUB0022"])
+  })
+
+  it("accepts a manual run of a Schedule with cron that does not set manual", async () => {
+    expect(await projectCodes(manualScheduleRun, {
+      ...schedules,
+      "server/api/run.post.ts": 'import { runSchedule } from "vite-hub/schedule"\nexport default defineEventHandler(() => runSchedule("report"))\n',
     })).toEqual([])
   })
 })

@@ -147,7 +147,7 @@ See [Runtime and host support](https://vitehub.dev/docs/frameworks-hosts/support
 
 A Database Definition in `server/databases/` turns Database on when `database` is unset. `database: false` keeps it off. With Database off, importing `vite-hub/database` or `@vite-hub/database` fails the build, and `vitehub database` reports that Database is disabled. A directly composed `hubDatabase()` still provides Database when `database` is unset.
 
-If an enabled capability is not supported by the host, the build fails. You can instead configure an explicit Blob driver through `blob` or compose an owner package directly when the application provides its own portable implementation.
+If a build reports `INTERNAL_R0002`, the fix names the hosts that provide the capability and tells you how to turn it off or which import to remove. It also lists a driver option when one is available, such as `sandboxTask: { driver: "vercel" }` on Node or `blob: { driver: "s3", bucket: "my-bucket" }` on Deno.
 
 On the Deno host, `schedule: true` writes static Schedules as `Deno.cron` registrations. The generated `.output/main.ts` loads them before the Nitro server. Use the default Agent runtime for deployed routes. The host rejects `agent.runtime: "deno"` because it generates a separate server outside the deployed entrypoint. See the [Deno host guide](https://vitehub.dev/docs/frameworks-hosts/deno).
 
@@ -339,7 +339,7 @@ Add `authorize: "./server/console-authorize.ts"` to decide who may use the Conso
 
 Set `console.url` to the origin of a self-hosted Console, such as `https://console.example.com`. `/_vitehub`, `hostedConsoleUrl()`, the Site access sign-in, and the Console segment of the Comments pill then go there. It defaults to `https://console.vitehub.dev`. The build refuses a value that is not an `https://` origin without a path, or `http://localhost`. The MCP client section runs on the Console server, so the app needs nothing for it. See [Connect to MCP servers](https://vitehub.dev/docs/console/mcp-client).
 
-`invoke` defaults to `true` on the development server and `false` in a production build. Invocation also enables the Schedules page **Run now** button and the `schedule.run` operation (`vitehub schedule run <name>`) for Static Schedule Definitions that set `manual: true`; see [Run Schedules on demand](https://vitehub.dev/docs/cli/primitives#run-a-schedule-on-demand).
+`invoke` defaults to `true` on the development server and `false` in a production build. Invocation also enables the Schedules page **Run now** button and the `schedule.run` operation (`vitehub schedule run <name>`) for Static Schedule Definitions that do not set `manual: false`; see [Run Schedules on demand](https://vitehub.dev/docs/cli/primitives#run-a-schedule-on-demand).
 
 `impersonation: true` adds the `auth.impersonate` and `auth.stop-impersonating` operations. The Console calls one as the person, then opens the app's `/_vitehub/site` with an `impersonate` token that it signs for 60 seconds. The browser's app session must belong to the email of the signed Console person and have Better Auth's `impersonate` permission. It is off by default. It needs app Auth with Better Auth's admin plugin and `events.store`. The session lasts one hour by default and cannot create credentials.
 

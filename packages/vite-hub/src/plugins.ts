@@ -765,7 +765,7 @@ function normalizeDeploymentName(value: string | undefined): string | undefined 
     .replace(/^-|-$/g, "") || undefined
 }
 
-function cloudflareResourceScope(name: string): string {
+export function cloudflareResourceScope(name: string): string {
   return name.slice(0, 48).replace(/-+$/g, "")
 }
 
@@ -788,7 +788,7 @@ function packageName(root?: string): string | undefined {
   }
 }
 
-function resolveDeploymentIdentity(
+export function resolveDeploymentIdentity(
   root: string | undefined,
   configuredName: string | undefined,
   workersBuildsName?: string,
@@ -1180,7 +1180,7 @@ function deploymentPlugins(
         filter: { id: blobImports },
         handler(source) {
           if (!blobEnabled && (source === "vite-hub/blob" || source === frameworkProviderImportAliases["vite-hub/blob"])) {
-            assertHostService(plan, "blob")
+            assertHostService(plan, "blob", "vite-hub/blob")
             throw viteHubErrorDiagnostics.VITE_HUB_R0079({ message: "[vitehub] Blob is disabled but the application imports " + JSON.stringify(source) + "." })
           }
         },

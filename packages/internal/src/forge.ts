@@ -14,7 +14,7 @@ export interface ForgeEnvField {
 
 /** Server Env fields of each Forge. */
 export type ForgeEnv = {
-  github: Record<"appId" | "installationId" | "appOwner" | "appInstallations" | "privateKey" | "privateKeyPath" | "token" | "webhookSecret", ForgeEnvField>
+  github: Record<"appId" | "baseUrl" | "installationId" | "appOwner" | "appInstallations" | "privateKey" | "privateKeyPath" | "token" | "webhookSecret", ForgeEnvField>
   gitlab: Record<"baseUrl" | "token" | "webhookSecret", ForgeEnvField>
   forgejo: Record<"baseUrl" | "token" | "webhookSecret", ForgeEnvField>
   gitea: Record<"baseUrl" | "token" | "webhookSecret", ForgeEnvField>
@@ -29,6 +29,7 @@ export type ForgeEnv = {
 export const forgeEnv: ForgeEnv = {
   github: {
     appId: { names: ["VITEHUB_GITHUB_APP_ID", "FORGES_GITHUB_APP_ID"] },
+    baseUrl: { names: ["VITEHUB_GITHUB_BASE_URL", "FORGES_GITHUB_BASE_URL"] },
     installationId: { names: ["VITEHUB_GITHUB_INSTALLATION_ID", "FORGES_GITHUB_INSTALLATION_ID"] },
     appOwner: { names: ["VITEHUB_GITHUB_APP_OWNER"] },
     appInstallations: { names: ["VITEHUB_GITHUB_APP_INSTALLATIONS"] },
