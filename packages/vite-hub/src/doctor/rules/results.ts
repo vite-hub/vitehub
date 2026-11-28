@@ -46,9 +46,6 @@ function handleKind(r: Resolver, node: unknown, seen = new Set<unknown>()): Hand
     if (called && ["channels", "channels/server"].includes(called.module) && called.path.length === 0 && ["useChannel", "createChannel"].includes(called.name)) return "channel"
     if (called?.module === "gateways" && called.path.length === 0 && gatewayFactories.has(called.name)) return "gateway"
     if (called?.module === "i18n/server" && called.path.length === 0 && called.name === "useTranslations") return "translations"
-  }
-  if (isNodeType(target, "AwaitExpression")) {
-    const called = r.callee(target.argument)
     if (called?.module === "queue" && (called.name === "useQueue" && called.path.length === 0 || called.name === "dynamicQueue" && called.path.join(".") === "use")) return "queueClient"
   }
   // Follow `const store = kv.store("cache")` to its initializer.

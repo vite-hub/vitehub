@@ -497,7 +497,7 @@ describe("vitehub/destructure-result-tuples beyond KV and Blob", () => {
         '  const sent = await email.send({ to: "a@b.c" })',
         '  if (await sendQueue("welcome", {})) return',
         '  const delivery = await useChannel("alerts").send("hi", {})',
-        '  const queue = await useQueue("welcome")',
+        '  const queue = useQueue("welcome")',
         "  const receipt = await queue.send({})",
         '  const tool = await callMcpTool({ connection: "crm" }, "search", {})',
         '  const answer = await runAgent(support, { prompt: "hi" })',
@@ -578,7 +578,7 @@ describe("vitehub/destructure-result-tuples dropped results", () => {
         "}",
       ].join("\n"),
       // Doctor keeps one diagnostic per message in a file, so each other `send()` goes in its own file.
-      "server/utils/welcome.ts": 'import { useQueue } from "vite-hub/queue"\nexport async function welcome() {\n  const queue = await useQueue("welcome")\n  await queue.send({})\n}\n',
+      "server/utils/welcome.ts": 'import { useQueue } from "vite-hub/queue"\nexport async function welcome() {\n  const queue = useQueue("welcome")\n  await queue.send({})\n}\n',
       "server/utils/alert.ts": 'import { useChannel } from "vite-hub/channels/server"\nexport async function alert() {\n  await useChannel("alerts").send("hi", { connector: "log" })\n}\n',
     })).toEqual(Array(11).fill("VHUB0003"))
   })

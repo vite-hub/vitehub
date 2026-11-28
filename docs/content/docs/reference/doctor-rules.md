@@ -694,7 +694,7 @@ The rule accepts a `payload` field with no option keys, because that is app data
 
 **Dispatch jobs inside a request.** Rule `vitehub/no-module-scope-dispatch`.
 
-`sendQueue()`, `deferQueue()`, `useQueue()`, `startWorkflow()`, `deferWorkflow()`, `runSandboxTask()`, or `runBrowser()` runs at module scope, once, outside a request. ViteHub reads host bindings and `waitUntil` from the active request, so on Cloudflare and Vercel the call can fail or the job can be dropped. The examples enqueue this `warmup` Queue:
+`sendQueue()`, `deferQueue()`, `startWorkflow()`, `deferWorkflow()`, `runSandboxTask()`, or `runBrowser()` runs at module scope, once, outside a request. ViteHub reads host bindings and `waitUntil` from the active request, so on Cloudflare and Vercel the call can fail or the job can be dropped. The examples enqueue this `warmup` Queue:
 
 ```ts [server/queues/warmup.ts]
 import { defineQueue } from 'vite-hub/queue'
@@ -730,19 +730,16 @@ The rule does not check test files.
 
 **Do not destructure results that are not tuples.** Rule `vitehub/no-destructure-non-tuples`.
 
-Code destructures `[error, value]` from an API that returns no tuple:
-
-- `useQueue()` returns the client and throws on failure.
-- `deferWorkflow()` returns `void` and logs start failures.
+Code destructures `[error, value]` from `deferWorkflow()`. It returns `void` and logs start failures.
 
 ```ts [server/api/welcome.post.ts] fragment
-import { useQueue } from 'vite-hub/queue'
+import { deferWorkflow, startWorkflow } from 'vite-hub/workflow'
 
 // Invalid
-const [error, queue] = await useQueue('welcome-email')
+const [error] = await deferWorkflow('onboard-user', { email: 'ada@example.com' })
 
 // Valid
-const queue = await useQueue('welcome-email')
+const [startError] = await startWorkflow('onboard-user', { email: 'ada@example.com' })
 ```
 
 The rule skips the calls that return `[error, value]`, such as `startWorkflow()`, `runSchedule()`, `runBrowser()`, `runSandboxTask()`, `runAgent()`, and `streamAgent()`.

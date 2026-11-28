@@ -194,7 +194,7 @@ export const queuePayloadOptions: DoctorRule = createRule({
 })
 
 const dispatchCalls: readonly { modules: readonly string[], names: readonly string[] }[] = [
-  { modules: ["queue"], names: ["sendQueue", "deferQueue", "useQueue"] },
+  { modules: ["queue"], names: ["sendQueue", "deferQueue"] },
   { modules: ["workflow"], names: ["startWorkflow", "deferWorkflow"] },
   { modules: ["sandbox/task"], names: ["runSandboxTask"] },
   { modules: ["browser"], names: ["runBrowser"] },
@@ -229,8 +229,7 @@ export const noModuleScopeDispatch: DoctorRule = createRule({
 function nonTupleResult(r: Resolver, call: unknown): { name: string } | undefined {
   const reference = r.callee(call)
   if (!reference) return
-  if (isExport(reference, ["workflow"], "deferWorkflow")
-    || isExport(reference, ["queue"], "useQueue")) return { name: reference.name }
+  if (isExport(reference, ["workflow"], "deferWorkflow")) return { name: reference.name }
 }
 
 function arrayPatternTarget(awaited: unknown): AstNode | undefined {
