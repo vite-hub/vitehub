@@ -225,6 +225,7 @@ function createNuxt(dev = false, plugins: PluginOption[] = []) {
       alias: {
         "~": `${tmp}/vitehub-nuxt/app`,
       },
+      build: { transpile: [] as Array<string | RegExp> },
       buildDir: `${tmp}/vitehub-nuxt/.nuxt`,
       dev,
       devServerHandlers: undefined as Array<{
@@ -923,6 +924,7 @@ describe("ViteHub Nuxt integration", () => {
     runModulesDoneHook()
     const runtime = nuxt.options.plugins.filter(plugin => String(typeof plugin === "string" ? plugin : plugin.src).endsWith("/ui/dist/runtime/nuxt-plugin.js"))
     expect(runtime).toHaveLength(1)
+    expect(nuxt.options.build.transpile.filter(entry => entry === "@vite-hub/ui")).toEqual(["@vite-hub/ui"])
     // Two module calls still register each component once, from the package's styled entry.
     const components: Array<{ pascalName: string, filePath: string, export?: string }> = []
     for (const hook of componentsExtendHooks) await hook(components)
