@@ -92,14 +92,20 @@ export async function forgeConnection(
   input: { forge: ForgeKind, repository: string, baseUrl?: string, signal?: AbortSignal },
 ): Promise<{ forge: ForgeKind, baseUrl?: string, token: string }> {
   const { forge: kind, repository, baseUrl, signal } = input
+  const specs = forgeEnv[kind]
+  // Keep the capability context object: Server Env is cached by its identity for one Invocation.
+  const readEnv = async () => await abortable(signal, "Reading the Forge Server Env was aborted.", () => readBuiltInEnv(kind, specs, Object.keys(specs), context))
+  let env: Awaited<ReturnType<typeof readEnv>> | undefined
   const access = kind === "github" ? readForgeAccess(context.runtimeContext) : undefined
   if (access) {
     const result = await access(context, { repository, signal })
-    if (result && sameGitHubHost(baseUrl, result.baseUrl)) return { forge: kind, baseUrl: result.baseUrl ?? baseUrl, token: result.token }
+    if (result) {
+      if (!baseUrl) env = await readEnv()
+      const host = baseUrl ?? envString(env?.baseUrl)
+      if (sameGitHubHost(host, result.baseUrl)) return { forge: kind, baseUrl: result.baseUrl ?? host, token: result.token }
+    }
   }
-  const specs = forgeEnv[kind]
-  // Keep the capability context object: Server Env is cached by its identity for one Invocation.
-  const env = await abortable(signal, "Reading the Forge Server Env was aborted.", () => readBuiltInEnv(kind, specs, Object.keys(specs), context))
+  env ??= await readEnv()
   const resolvedBaseUrl = baseUrl ?? envString(env.baseUrl)
   const { useForge } = await loadForge()
   let forge
