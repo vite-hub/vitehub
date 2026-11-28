@@ -78,7 +78,7 @@ export default defineConfig({
 | `database.binding` | `string` | `DB` | D1 binding of the default database. Named databases get their own binding names. |
 | `database.databaseId` | `DatabaseConfigValue` | Provision State | Cloudflare D1 database id. |
 | `database.previewDatabaseId` | `DatabaseConfigValue` | none | Cloudflare D1 preview database id. |
-| `database.databaseName` | `DatabaseConfigValue` | none | Cloudflare D1 database name. |
+| `database.databaseName` | `DatabaseConfigValue` | none | Cloudflare D1 database name. A Nuxt app on Cloudflare with no Database Definition uses the deployment name, like the Worker. |
 | `database.migrationsTable` | `string` | provider default | Cloudflare D1 migrations table. |
 | `database.migrateOnStart` | `boolean` or `{ allowDataLoss?: boolean, backup?: boolean \| { keep?: number, dir?: string } }` | On for Postgres and local SQLite files in a Node build, and for local databases in development | Applies pending migrations when a Node server build or the development server starts. Unset, a Node build migrates Postgres and SQLite with a `file:` URL in the config. `true` also migrates D1 over HTTP and URLs from the environment. `false` turns it off. `backup` copies each SQLite file first. See [Migrate when the server starts](#migrate-when-the-server-starts). |
 | `database.migrateOnDeploy` | `boolean` | `false` | Applies the pending migrations of each Cloudflare D1 binding in the deploy command, before the Worker deploys. See [Migrate when you deploy](#migrate-when-you-deploy). |
