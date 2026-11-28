@@ -81,7 +81,7 @@ it.each([
         noEmit: true, skipLibCheck: true, strict: true, target: "ESNext", types: ["node"],
       },
       ...framework === "vite" ? { extends: "vite-hub/tsconfig" } : {},
-      include: ["consumer.mts", "src/**/*.ts", ...framework === "nuxt" ? [".vitehub/*.d.ts"] : []],
+      include: ["consumer.mts", "src/**/*.ts", framework === "nuxt" ? ".vitehub/*.d.ts" : ".vitehub/queue.d.ts"],
     }))
     const result = await exec(process.execPath, [require.resolve("typescript/lib/tsc.js"), "-p", join(root, "tsconfig.json")])
     expect(result.stdout).toBe("")
