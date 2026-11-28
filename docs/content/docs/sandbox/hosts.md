@@ -102,7 +102,7 @@ docker run --init -p 3000:3000 --env-file .env -v my-app-data:/app/.vitehub \
   -v /var/run/docker.sock:/var/run/docker.sock --group-add $(stat -c %g /var/run/docker.sock) my-app
 ```
 
-`--group-add` lets the `node` user of the image use the socket. With rootless Docker, mount `$XDG_RUNTIME_DIR/docker.sock` and add `--user root`. Root in a rootless container is your own host user, and the host group of the socket does not exist in the container. The socket gives the app root access to the Docker host, so use it only for your own app. To keep the daemon off the app host, do not mount the socket and set `DOCKER_HOST` to a remote daemon, such as `ssh://deploy@sandbox-host` or `tcp://sandbox-host:2376` with TLS. To use no daemon, set `sandboxTask: { driver: 'vercel' }` with Vercel credentials.
+`--group-add` lets the `node` user of the image use the socket. With rootless Docker, mount `$XDG_RUNTIME_DIR/docker.sock` and add `--user root`. Root in a rootless container is your own host user, and the host group of the socket does not exist in the container. The socket gives the app root access to the Docker host, so use it only for your own app. To keep the daemon off the app host, do not mount the socket and set `DOCKER_HOST` to a remote daemon, such as `tcp://sandbox-host:2376` with `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH` set to a mounted folder with the client certificates. The generated image has no `ssh` client, so `ssh://` hosts do not work there. To use no daemon, set `sandboxTask: { driver: 'vercel' }` with Vercel credentials.
 
 ### Size
 
@@ -149,7 +149,7 @@ On Cloudflare, `vitehub inspect resources` shows the instance type and the insta
 | `docker` | `'docker'` | Docker CLI command. Set `DOCKER_HOST` in the server env to use a remote daemon. |
 | `networkPolicy` | `'allow-all'` | Outbound traffic. See [Network policy](#network-policy). |
 
-`cpu` and `memory` set `docker run --cpus` and `--memory`. The container runs on the [caged container runtime](https://github.com/vite-hub/vitehub/tree/main/packages/sandbox#run-in-a-caged-container): an internal Docker network, no `NET_RAW`, a process limit, and a broker container as the only network exit.
+`cpu` and `memory` set `docker run --cpus` and `--memory`. The container runs on the [caged container runtime](https://github.com/vite-hub/vitehub/tree/main/packages/sandbox#run-in-a-caged-container): no `NET_RAW` and a process limit. With `'allow-all'`, the container is on its own bridge network with direct internet access. With `'deny-all'` or `{ allow }`, it is on an internal network, and a broker container is the only network exit.
 
 ### Cloudflare options
 
@@ -176,7 +176,7 @@ For a custom image, give your container a complete Dockerfile that copies `/usr/
 
 ## Network policy
 
-Every driver takes the same `networkPolicy`. The container driver, also in `vite dev`, turns it into the container egress: `'allow-all'` has no limit, `'deny-all'` has no network exit, and `{ allow }` lets the broker reach only those hosts. `'deny-all'` and `{ allow }` need rootful Docker Engine on native Linux. Docker Desktop, OrbStack, WSL, and rootless Docker have host routes outside the container network, so the driver rejects these policies there before it starts a container. The container driver rejects Vercel `subnets`. To develop with a restrictive policy on another Docker, use `remote: true` on Vercel or the Wrangler setup above on Cloudflare.
+Every driver takes the same `networkPolicy`. The container driver, also in `vite dev`, turns it into the container egress: `'allow-all'` has no limit for any protocol or port, `'deny-all'` has no network exit, and `{ allow }` lets the broker reach only those hosts. `'deny-all'` and `{ allow }` need rootful Docker Engine on native Linux. Docker Desktop, OrbStack, WSL, and rootless Docker have host routes outside the container network, so the driver rejects these policies there before it starts a container. The container driver rejects Vercel `subnets`. To develop with a restrictive policy on another Docker, use `remote: true` on Vercel or the Wrangler setup above on Cloudflare.
 
 ```ts [vite.config.ts]
 import { hubSandboxTask } from '@vite-hub/sandbox/task/vite'

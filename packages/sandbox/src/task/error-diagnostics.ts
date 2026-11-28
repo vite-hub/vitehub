@@ -144,7 +144,7 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SANDBOX_TASK_DOCKER_UNAVAILABLE: {
       why: ({ detail }: { detail: string }) => `[vitehub] Sandbox Tasks run in Docker containers here, but the Docker CLI cannot reach a daemon: ${detail}`,
-      fix: "Start Docker Engine or Docker Desktop, and check that `docker version` works for the user of the ViteHub process. In a Docker deploy, mount the daemon socket with `-v /var/run/docker.sock:/var/run/docker.sock --group-add $(stat -c %g /var/run/docker.sock)`, or set `DOCKER_HOST` to a remote daemon. Or set `sandboxTask: { driver: \"vercel\" }` to use Vercel Sandbox. In `vite dev` only, `unsafeHostProcess: true` runs trusted tasks on this machine without isolation.",
+      fix: "Start Docker Engine or Docker Desktop, and check that `docker version` works for the user of the ViteHub process. In a Docker deploy, mount the daemon socket with `-v /var/run/docker.sock:/var/run/docker.sock --group-add $(stat -c %g /var/run/docker.sock)`, or set `DOCKER_HOST` to a remote daemon over TLS (`tcp://host:2376` with `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH`). Or set `sandboxTask: { driver: \"vercel\" }` to use Vercel Sandbox. In `vite dev` only, `unsafeHostProcess: true` runs trusted tasks on this machine without isolation.",
     },
     SANDBOX_TASK_LOCAL_NETWORK_POLICY: {
       why: "`unsafeHostProcess: true` runs Sandbox Tasks on this machine and cannot enforce the configured `networkPolicy`.",

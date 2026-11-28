@@ -54,10 +54,10 @@ export async function resolveContainerTaskSandbox(options: { provider?: Containe
 
 function containerEgress(policy: SandboxNetworkPolicy | VercelSandboxNetworkPolicy | undefined): ContainerSandboxEgress {
   if (policy === undefined || policy === 'allow-all')
-    return 'open'
+    return 'direct'
   if (policy === 'deny-all')
     return 'none'
   if (typeof policy === 'object' && policy && !('subnets' in policy) && Array.isArray(policy.allow))
-    return policy.allow.includes('*') ? 'open' : policy.allow.length ? { allow: policy.allow } : 'none'
+    return policy.allow.includes('*') ? 'direct' : policy.allow.length ? { allow: policy.allow } : 'none'
   throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_CONTAINER_NETWORK_POLICY()
 }

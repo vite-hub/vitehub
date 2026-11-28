@@ -1,5 +1,6 @@
 import { spawn as spawnChildProcess, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
+import { hostname } from "node:os";
 import { posix } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
@@ -26,9 +27,10 @@ export interface ContainerSandboxCredential {
  * Egress for a container Sandbox.
  * - `"none"`: no network exit. This is the default.
  * - `{ allow }`: only the listed hosts and the credential hosts, through the broker.
- * - `"open"`: every host, through the broker.
+ * - `"open"`: every host over HTTP(S), through the broker. Other TCP and UDP traffic has no exit.
+ * - `"direct"`: every host and port, on a session bridge network with no broker. Credentials need the broker, so they are not supported.
  */
-export type ContainerSandboxEgress = "none" | "open" | { allow: readonly string[] };
+export type ContainerSandboxEgress = "none" | "open" | "direct" | { allow: readonly string[] };
 
 /** Requires rootful Docker Engine 28 or newer on native Linux, through a local or remote Docker context. */
 export interface ContainerSandboxOptions {
@@ -93,7 +95,7 @@ interface NormalizedContainerOptions {
   readonly cpus?: number;
   readonly credentials: readonly { readonly hosts: readonly string[]; readonly name: string; readonly value: ContainerSandboxCredential["value"] }[];
   readonly docker: string;
-  readonly egress: { readonly allow: readonly string[]; readonly policy: "allowlist" | "none" | "open" };
+  readonly egress: { readonly allow: readonly string[]; readonly policy: "allowlist" | "direct" | "none" | "open" };
   readonly image: string;
   readonly memoryBytes?: number;
   readonly pidsLimit: number;
@@ -132,7 +134,7 @@ function containerExecutionAuthority(options: NormalizedContainerOptions): Execu
     environment: "selected",
     filesystem: { access: "read-write", scope: "sandbox" },
     isolation: "container",
-    network: options.egress.policy === "none" ? "none" : options.egress.policy === "open" ? "unrestricted" : "restricted",
+    network: options.egress.policy === "none" ? "none" : options.egress.policy === "allowlist" ? "restricted" : "unrestricted",
     processes: "arbitrary",
   };
 }
@@ -160,6 +162,8 @@ function normalizeContainerOptions(options: ContainerSandboxOptions): Normalized
     throw invalid("Container Sandbox credentials must be an object keyed by environment variable name.");
   if (credentialEntries.length && egress.policy === "none")
     throw invalid("Container Sandbox credentials need egress. Set egress to { allow: [...] } or \"open\".");
+  if (credentialEntries.length && egress.policy === "direct")
+    throw invalid("Container Sandbox credentials need the broker, and egress \"direct\" has none. Set egress to { allow: [...] } or \"open\".");
   const credentials = credentialEntries.map(([name, credential]) => {
     if (!environmentName.test(name))
       throw invalid(`Invalid container Sandbox credential name: ${name}`);
@@ -188,8 +192,9 @@ function normalizeContainerOptions(options: ContainerSandboxOptions): Normalized
 function normalizeEgress(egress: ContainerSandboxEgress | undefined): NormalizedContainerOptions["egress"] {
   if (egress === undefined || egress === "none") return Object.freeze({ allow: Object.freeze([]), policy: "none" as const });
   if (egress === "open") return Object.freeze({ allow: Object.freeze([]), policy: "open" as const });
+  if (egress === "direct") return Object.freeze({ allow: Object.freeze([]), policy: "direct" as const });
   if (!egress || typeof egress !== "object" || !Array.isArray(egress.allow))
-    throw invalid("Container Sandbox egress must be \"none\", \"open\", or { allow: [...] }.");
+    throw invalid("Container Sandbox egress must be \"none\", \"open\", \"direct\", or { allow: [...] }.");
   return Object.freeze({
     allow: Object.freeze(egress.allow.map(host => normalizeHost(host, "egress host"))),
     policy: "allowlist" as const,
@@ -237,6 +242,7 @@ async function startContainer(
   const network = `${name}-net`;
   const broker = `${name}-broker`;
   const label = `dev.vitehub.sandbox=${name}`;
+  const owner = `${ownerLabel}=${sandboxOwner}`;
   const docker = (args: readonly string[], run: Omit<DockerRunOptions, "docker"> = {}) => dockerCommand({ docker: options.docker, ...run }, args);
   const created: { containers: string[]; network?: string } = { containers: [] };
   const cleanup = async () => {
@@ -258,7 +264,7 @@ async function startContainer(
     const major = /^v?(\d+)\./.exec(version.stdout.trim());
     if (!major || Number(major[1]) < 28)
       throw invalid("Container Sandbox requires Docker Engine 28 or newer for isolated bridge gateway mode.");
-    if (options.egress.policy !== "open") {
+    if (options.egress.policy === "none" || options.egress.policy === "allowlist") {
       const details = await required(docker(["info", "--format", "{{json .}}"], { signal }), "check the Docker daemon platform");
       const unsupportedPlatform = () => invalid("Container Sandbox with egress \"none\" or { allow } requires rootful Docker Engine on native Linux. Docker Desktop, OrbStack, WSL, and rootless Docker are not supported because their host routes bypass isolated bridge gateway mode. Set egress to \"open\" to run there without a network limit.");
       let platform: { OSType?: unknown; OperatingSystem?: unknown; KernelVersion?: unknown; SecurityOptions?: unknown };
@@ -276,15 +282,19 @@ async function startContainer(
         || platform.SecurityOptions.some(option => typeof option !== "string" || /rootless/i.test(option)))
         throw unsupportedPlatform();
     }
+    await sweepStaleSandboxes(options.docker, docker);
     await required(docker([
-      "network", "create", "--internal",
-      "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated",
-      "--opt", "com.docker.network.bridge.gateway_mode_ipv6=isolated",
-      "--label", label, network,
+      "network", "create",
+      ...(options.egress.policy === "direct" ? [] : [
+        "--internal",
+        "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated",
+        "--opt", "com.docker.network.bridge.gateway_mode_ipv6=isolated",
+      ]),
+      "--label", label, "--label", owner, network,
     ], { signal }), "create the Sandbox network");
     created.network = network;
 
-    if (options.egress.policy !== "none") {
+    if (options.egress.policy === "open" || options.egress.policy === "allowlist") {
       const secretEnvironment: Record<string, string> = {};
       const secrets: { hosts: readonly string[]; name: string; placeholder: string }[] = [];
       for (const [index, credential] of options.credentials.entries()) {
@@ -302,7 +312,7 @@ async function startContainer(
         ...secretEnvironment,
       };
       await required(docker([
-        "run", "-d", "--name", broker, "--label", label, "--network", "bridge",
+        "run", "-d", "--name", broker, "--label", label, "--label", owner, "--network", "bridge",
         "--user", "mitmproxy", "--security-opt", "no-new-privileges:true",
         ...Object.keys(brokerEnvironment).flatMap(key => ["-e", key]),
         "--entrypoint", "sh", options.brokerImage, "-c", containerBrokerEntrypoint,
@@ -328,11 +338,11 @@ async function startContainer(
         no_proxy: "localhost,127.0.0.1,::1",
       });
       created.containers.unshift(name);
-      await startSandboxContainer(options, docker, name, network, label, signal);
+      await startSandboxContainer(options, docker, name, network, [label, owner], signal);
       await writeContainerFile(options.docker, name, brokerCaTarget, ca, signal, "0");
     } else {
       created.containers.unshift(name);
-      await startSandboxContainer(options, docker, name, network, label, signal);
+      await startSandboxContainer(options, docker, name, network, [label, owner], signal);
     }
   } catch (error) {
     try {
@@ -346,16 +356,60 @@ async function startContainer(
   return createContainerSession({ cleanup, container: name, docker: options.docker, env, id });
 }
 
+const ownerLabel = "dev.vitehub.sandbox.owner";
+const ownerHost = hostname();
+const ownerStart = String(Math.round(performance.timeOrigin));
+const sandboxOwner = `${ownerHost}:${process.pid}:${ownerStart}`;
+const sweeps = new Map<string, Promise<void>>();
+
+function sweepStaleSandboxes(command: string, docker: (args: readonly string[]) => Promise<CommandResult>) {
+  let sweep = sweeps.get(command);
+  if (!sweep) {
+    sweep = removeStaleSandboxes(docker).catch(() => {});
+    sweeps.set(command, sweep);
+  }
+  return sweep;
+}
+
+async function removeStaleSandboxes(docker: (args: readonly string[]) => Promise<CommandResult>) {
+  const [containers, networks] = await Promise.all([
+    docker(["ps", "-a", "--filter", `label=${ownerLabel}`, "--format", `{{.Names}}\t{{.Label "${ownerLabel}"}}`]),
+    docker(["network", "ls", "--filter", `label=${ownerLabel}`, "--format", `{{.Name}}\t{{.Label "${ownerLabel}"}}`]),
+  ]);
+  const stale = (result: CommandResult) => result.exitCode !== 0 ? [] : result.stdout.split("\n").flatMap((line) => {
+    const [resource, owner] = line.trim().split("\t");
+    return resource && owner && isStaleOwner(owner) ? [resource] : [];
+  });
+  const staleContainers = stale(containers);
+  if (staleContainers.length) await docker(["rm", "-f", ...staleContainers]);
+  const staleNetworks = stale(networks);
+  if (staleNetworks.length) await docker(["network", "rm", ...staleNetworks]);
+}
+
+function isStaleOwner(owner: string) {
+  const parts = owner.split(":");
+  const start = parts.pop();
+  const pid = Number(parts.pop());
+  if (parts.join(":") !== ownerHost || !Number.isSafeInteger(pid) || pid <= 0) return false;
+  if (pid === process.pid) return start !== ownerStart;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
 async function startSandboxContainer(
   options: NormalizedContainerOptions,
   docker: (args: readonly string[], run?: Omit<DockerRunOptions, "docker">) => Promise<CommandResult>,
   name: string,
   network: string,
-  label: string,
+  labels: readonly string[],
   signal: AbortSignal | undefined,
 ) {
   await required(docker([
-    "run", "-d", "--name", name, "--label", label, "--network", network, "--init",
+    "run", "-d", "--name", name, ...labels.flatMap(label => ["--label", label]), "--network", network, "--init",
     "--security-opt", "no-new-privileges:true", "--cap-drop", "NET_RAW", "--pids-limit", String(options.pidsLimit),
     ...(options.cpus === undefined ? [] : ["--cpus", String(options.cpus)]),
     ...(options.memoryBytes === undefined ? [] : ["--memory", String(options.memoryBytes)]),

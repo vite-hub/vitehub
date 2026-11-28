@@ -1,7 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -14,7 +14,7 @@ afterEach(async () => {
   await Promise.all(temporary.splice(0).map(path => rm(path, { force: true, recursive: true })));
 });
 
-async function fakeDocker(options: { processes?: boolean; failSignals?: boolean; serverVersion?: string; serverInfo?: Record<string, unknown> } = {}) {
+async function fakeDocker(options: { processes?: boolean; failSignals?: boolean; serverVersion?: string; serverInfo?: Record<string, unknown>; ps?: string; networks?: string } = {}) {
   const root = await mkdtemp(join(tmpdir(), "vitehub-container-"));
   temporary.push(root);
   const log = join(root, "calls.jsonl");
@@ -30,6 +30,8 @@ mkdirSync(pidRoot, { recursive: true })
 const pidIndex = argv.findIndex(arg => arg.startsWith("/vitehub/.pids/"))
 const script = argv[argv.indexOf("-c") + 1] || ""
 const signal = script.includes("pid=$(cat")
+if (argv[0] === "ps") process.stdout.write(${JSON.stringify(options.ps ?? "")})
+if (argv[0] === "network" && argv[1] === "ls") process.stdout.write(${JSON.stringify(options.networks ?? "")})
 if (argv[0] === "version") process.stdout.write(${JSON.stringify(options.serverVersion ?? "29.1.3")})
 if (argv[0] === "info") process.stdout.write(${JSON.stringify(JSON.stringify(options.serverInfo ?? {
   KernelVersion: "6.8.0-51-generic",
@@ -191,6 +193,44 @@ describe("container Sandbox runtime", () => {
     }
   });
 
+  it("gives egress direct a bridge network with no broker and no proxy", async () => {
+    const fake = await fakeDocker({ serverInfo: { KernelVersion: "6.10.14-linuxkit", OSType: "linux", OperatingSystem: "Docker Desktop", SecurityOptions: [] } });
+    const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, egress: "direct", image: "node:24", kind: "container" } }, {});
+    expect(sandbox.plan.executionAuthority).toMatchObject({ isolation: "container", network: "unrestricted" });
+    const session = await sandbox.open();
+    await session.exec("true");
+    await session.close();
+    const calls = await fake.calls();
+    const network = calls.find(call => call.argv[0] === "network" && call.argv[1] === "create");
+    expect(network?.argv).not.toContain("--internal");
+    expect(network?.argv.join(" ")).not.toContain("gateway_mode");
+    expect(calls.some(call => call.argv.includes("mitmproxy/mitmproxy:12.2.3"))).toBe(false);
+    const command = calls.find(call => call.argv[0] === "exec" && call.argv.includes("true"));
+    expect(command?.argv.join(" ")).not.toMatch(/PROXY/);
+    await expect(resolveSandbox({ runtime: { credentials: { GH_TOKEN: { hosts: ["api.github.com"], value: "x" } }, egress: "direct", image: "node:24", kind: "container" } }, {}))
+      .rejects.toThrow(/egress "direct" has none/);
+  });
+
+  it("removes the containers and networks of dead processes before the first session", async () => {
+    const host = hostname();
+    const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout;
+    const fake = await fakeDocker({
+      networks: `vitehub-sandbox-a-net\t${host}:${dead}:1\nvitehub-sandbox-b-net\t${host}:${process.ppid}:1\nvitehub-sandbox-c-net\tother-host:${dead}:1\n`,
+      ps: `vitehub-sandbox-a\t${host}:${dead}:1\nvitehub-sandbox-a-broker\t${host}:${dead}:1\nvitehub-sandbox-b\t${host}:${process.ppid}:1\n`,
+    });
+    const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, egress: "open", image: "node:24", kind: "container" } }, {});
+    for (let index = 0; index < 2; index++) {
+      const session = await sandbox.open();
+      await session.close();
+    }
+    const calls = (await fake.calls()).map(call => call.argv);
+    expect(calls.filter(argv => argv[0] === "ps")).toHaveLength(1);
+    expect(calls).toContainEqual(["rm", "-f", "vitehub-sandbox-a", "vitehub-sandbox-a-broker"]);
+    expect(calls).toContainEqual(["network", "rm", "vitehub-sandbox-a-net"]);
+    const run = calls.find(argv => argv[0] === "run" && argv.includes("node:24"))!;
+    expect(run).toEqual(expect.arrayContaining(["--label", `dev.vitehub.sandbox.owner=${host}:${process.pid}:${Math.round(performance.timeOrigin)}`]));
+  });
+
   it("keeps credential values off the Docker command line and out of the Sandbox", async () => {
     const fake = await fakeDocker();
     const secret = "ghp_real_secret_value";
@@ -322,6 +362,22 @@ describe.skipIf(!dockerTests)("container Sandbox runtime with Docker", () => {
     } finally {
       await session?.close();
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("lets egress direct open raw TCP connections", { timeout: 120_000 }, async () => {
+    const session = await (await resolveSandbox({ runtime: { egress: "direct", image, kind: "container" } }, {})).open();
+    try {
+      const result = await session.exec("node", ["-e", `
+        const socket = require('node:net').connect(53, '1.1.1.1');
+        socket.on('connect', () => { process.stdout.write('connected'); socket.destroy() });
+        socket.on('error', error => { console.error(error.message); process.exit(1) });
+        socket.setTimeout(5000, () => process.exit(2));
+      `]);
+      expect(result.stdout).toBe("connected");
+      expect((await session.exec("sh", ["-c", "env | grep -ci proxy || true"])).stdout.trim()).toBe("0");
+    } finally {
+      await session.close();
     }
   });
 

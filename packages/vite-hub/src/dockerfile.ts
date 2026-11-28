@@ -139,7 +139,8 @@ export function renderDockerfile(dockerfile: Dockerfile): string {
       : [`#   docker run --init --stop-timeout ${stopTimeout} -p 3000:3000 --env-file .env ${volumes}${dockerfile.dockerSandbox ? ` ${dockerSocketMount}` : ""} ${dockerfile.imageName}`]),
     ...(dockerfile.dockerSandbox ? [
       "# Sandbox Tasks start Docker containers. The socket mount lets the app use the host daemon, which gives it root",
-      "# access to the host. To use another daemon, remove the mount and set DOCKER_HOST, such as ssh://user@sandbox-host.",
+      "# access to the host. To use another daemon, remove the mount and set DOCKER_HOST=tcp://sandbox-host:2376 with",
+      "# DOCKER_TLS_VERIFY=1 and DOCKER_CERT_PATH set to a mounted folder with the client certificates. The image has no ssh client.",
     ] : []),
     `# --init reaps child processes. The build-time default stop timeout is ${stopTimeout} seconds.`,
     "# If VITEHUB_SHUTDOWN_DRAIN_MS is set at runtime, use --stop-timeout = ceil(budget in seconds) + 30.",
