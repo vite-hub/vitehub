@@ -214,7 +214,7 @@ onBeforeUnmount(() => unsubscribe?.());
               <template #footer>Set as an environment variable of the app. Linking the app again makes a new key.</template>
             </ConsoleSettingsCard>
 
-            <ConsoleSettingsCard title="Hosted Comments">
+            <ConsoleSettingsCard title="Hosted Comments" description="Add this script to the page at the app's URL and to each page you want to review. The page at the URL completes sign-in.">
               <ConsoleHostedCommentsEmbed :project-id="link.id" />
               <template #footer>The Console serves the script at <code>/hosted-comments.js</code>.</template>
             </ConsoleSettingsCard>
