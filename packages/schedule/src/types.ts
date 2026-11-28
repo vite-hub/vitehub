@@ -22,7 +22,10 @@ export type ScheduleHandler<TResult = unknown> = {
 }["bivarianceHack"]
 
 export interface ScheduleDefinitionInput<TResult = unknown> {
-  /** Allows `runSchedule()`, the Console, and `vitehub schedule run` to start a Definition with `cron` outside its cron. */
+  /**
+   * Set `false` to stop `runSchedule()`, the Console, and `vitehub schedule run` from starting a Definition with `cron`
+   * outside its cron. Defaults to `true`.
+   */
   manual?: boolean
   /**
    * Five-field cron expression, evaluated in `timeZone`. Leave it out for a Schedule that runs only when code starts it
@@ -39,7 +42,10 @@ export interface ScheduleDefinitionInput<TResult = unknown> {
 }
 
 export interface ScheduleDefinitionOptions {
-  /** Allows `runSchedule()`, the Console, and `vitehub schedule run` to start a Definition with `cron` outside its cron. */
+  /**
+   * Set `false` to stop `runSchedule()`, the Console, and `vitehub schedule run` from starting a Definition with `cron`
+   * outside its cron. Defaults to `true`.
+   */
   manual?: boolean
   /** IANA time zone of the cron, such as `"Europe/Madrid"`. Defaults to `"UTC"`. */
   timeZone?: string
@@ -122,6 +128,7 @@ export interface ScheduleRunStore {
 }
 
 export interface DiscoveredScheduleDefinition {
+  /** False when the Definition sets `manual: false` or has no `cron`. Only these Definitions cannot run by name. */
   manual?: boolean
   /** True when the Definition declares no `cron`, so it runs only when code starts it with `startSchedule()`. */
   startable?: boolean

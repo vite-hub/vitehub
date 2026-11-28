@@ -24,7 +24,7 @@ export interface UseForgeOptions<TKind extends ForgeKind = "github"> {
   forge?: TKind
   /**
    * GitHub: the API base, for GitHub Enterprise Server. GitLab, Forgejo and Gitea: the instance root.
-   * Default for GitLab, Forgejo and Gitea: `VITEHUB_GITLAB_BASE_URL`, `VITEHUB_FORGEJO_BASE_URL` or `VITEHUB_GITEA_BASE_URL`.
+   * Default: `VITEHUB_GITHUB_BASE_URL`, `VITEHUB_GITLAB_BASE_URL`, `VITEHUB_FORGEJO_BASE_URL` or `VITEHUB_GITEA_BASE_URL`.
    */
   baseUrl?: string
   /** Default: the bindings of the active Cloudflare request, then `process.env`. */
@@ -154,7 +154,6 @@ export function useForge<TKind extends ForgeKind = "github">(options: UseForgeOp
   // SAFETY: Without `forge`, TKind is its "github" default.
   const kind = (options.forge ?? "github") as TKind
   const env = options.env ?? hostEnv
-  const fields: Record<ForgeKind, Record<string, ForgeEnvField>> = forgeEnv
   const githubApp = kind === "github" ? readGitHubApp(env) : undefined
   const configuredToken = githubApp ? undefined : readForgeEnv(forgeEnv[kind].token, env)
   const credential: { app: GitHubAppConfig } | { token: string } | undefined = githubApp
@@ -166,8 +165,7 @@ export function useForge<TKind extends ForgeKind = "github">(options: UseForgeOp
       : primaryName(forgeEnv[kind].token)
     throw forgeErrors.FORGE_MISSING_ENV({ forge: kind, names })
   }
-  const baseField = fields[kind].baseUrl
-  const baseUrl = options.baseUrl ?? (baseField ? readForgeEnv(baseField, env) : undefined)
+  const baseUrl = options.baseUrl ?? readForgeEnv(forgeEnv[kind].baseUrl, env)
   const webhookSecret = kind === "gitea" ? readForgeEnv(forgeEnv.gitea.webhookSecret, env) : undefined
   const userAgent = options.userAgent ?? "vitehub"
 
