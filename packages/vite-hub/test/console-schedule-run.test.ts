@@ -118,15 +118,20 @@ describe("Console Schedule runs", () => {
     expect(await readFile(join(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8")).toContain(`installConsoleSchedules(${JSON.stringify(root)}, { ["daily-report"]: () => import(${JSON.stringify(handler)}) })`)
   })
 
-  it("discovers manual Static Schedule Definitions for the Console", async () => {
+  it("discovers Static Schedule Definitions without manual: false for the Console", async () => {
     const root = await temporaryRoot("vitehub-console-schedule-catalog-")
     await mkdir(join(root, "server/schedules"), { recursive: true })
     await writeFile(join(root, "server/schedules/sync.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '*/5 * * * *', manual: true, handler() {} })\n")
-    await writeFile(join(root, "server/schedules/nightly.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 3 * * *', handler() {} })\n")
+    await writeFile(join(root, "server/schedules/daily.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 8 * * *', handler() {} })\n")
+    await writeFile(join(root, "server/schedules/nightly.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 3 * * *', manual: false, handler() {} })\n")
+    await writeFile(join(root, "server/schedules/reminder.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ handler() {} })\n")
 
     const catalog = await discoverConsoleBuildCatalog({ discoveryRoot: root, projectRoot: root, sections: ["schedules"] })
 
-    expect(catalog.manualSchedules).toEqual([{ handler: join(root, "server/schedules/sync.ts"), name: "sync" }])
+    expect(catalog.manualSchedules).toEqual([
+      { handler: join(root, "server/schedules/daily.ts"), name: "daily" },
+      { handler: join(root, "server/schedules/sync.ts"), name: "sync" },
+    ])
   })
 
   it("shows the time zone that the process runtime uses, when the source sets it with a constant", async () => {
@@ -208,7 +213,7 @@ describe("Console Schedule runs", () => {
     })
     expect(unavailable).toMatchObject({
       code: "SCHEDULE_DEFINITION_NOT_FOUND",
-      message: "Schedule run is not available. Set manual: true on the Schedule Definition and enable Console invocation.",
+      message: "The app has no Static Schedule Definition with this name, or the Console cannot run Schedules because `console.invoke` is off.",
       ok: false,
       status: 404,
     })

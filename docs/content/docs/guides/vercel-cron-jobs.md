@@ -63,8 +63,6 @@ import { defineSchedule } from 'vite-hub/schedule'
 // Runs every day at 08:00 UTC
 export default defineSchedule({
   cron: '0 8 * * *',
-  // Lets you start the schedule by hand to test it
-  manual: true,
   async handler({ scheduledAt }) {
     console.log('Daily report for', scheduledAt.toISOString())
   },
@@ -120,7 +118,7 @@ pnpm vitehub schedule run daily-report
 pnpm vitehub schedule runs list daily-report --limit 5
 ```
 
-`schedule run` needs `manual: true`. It runs the handler in the dev server, records a Schedule Run, and prints its status. `schedule runs list` lists recorded runs. See [Run and inspect Schedules during development](/docs/schedule/hosts#run-and-inspect-schedules-during-development).
+`schedule run` runs any Definition that does not set `manual: false`. It runs the handler in the dev server, records a Schedule Run, and prints its status. `schedule runs list` lists recorded runs. See [Run and inspect Schedules during development](/docs/schedule/hosts#run-and-inspect-schedules-during-development).
 
 To check the Vercel output, build and read the config:
 

@@ -791,15 +791,15 @@ export default defineSchedule({ cron: '0 8 * * 1', handler })
 
 ## VHUB0022
 
-**Run only manual Schedules by name.** Rule `vitehub/manual-schedule-run`.
+**Run by name only Schedules that allow manual runs.** Rule `vitehub/manual-schedule-run`.
 
-`runSchedule(name)` from `vite-hub/schedule/runtime` runs only a Schedule with `manual: true`. Others throw `SCHEDULE_MANUAL_RUN_DISABLED`.
+`runSchedule(name)` from `vite-hub/schedule/runtime` runs a Schedule unless it sets `manual: false`. A Schedule with `manual: false` throws `SCHEDULE_MANUAL_RUN_DISABLED`.
 
 ```ts [server/api/report.post.ts]
 import { defineEventHandler } from 'h3'
 import { runSchedule } from 'vite-hub/schedule'
 
-// Invalid: server/schedules/report.ts does not set manual: true.
+// Invalid: server/schedules/report.ts sets manual: false.
 export default defineEventHandler(async () => {
   const [error, run] = await runSchedule('report')
   if (error) throw error
@@ -811,7 +811,7 @@ export default defineEventHandler(async () => {
 // Valid
 import { defineSchedule } from 'vite-hub/schedule'
 
-export default defineSchedule({ cron: '0 8 * * *', manual: true, handler })
+export default defineSchedule({ cron: '0 8 * * *', handler })
 ```
 
 ## VHUB0023

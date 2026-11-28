@@ -18,8 +18,6 @@ import { defineSchedule } from 'vite-hub/schedule'
 // Runs every day at 08:00 UTC.
 export default defineSchedule({
   cron: '0 8 * * *',
-  // You can also start it by hand to test it
-  manual: true,
   handler({ scheduledAt }) {
     console.log('Report for', scheduledAt.toISOString())
   },
@@ -86,7 +84,7 @@ export default defineConfig({
   :::
 
   :::product-feature-item{title="Test without waiting" icon="i-lucide-play-circle" to="/docs/schedule/configure#schedule-definition-options"}
-  Set `manual: true` to start a schedule by hand at any time.
+  Start any schedule by hand with `vitehub schedule run` or from the Console.
   :::
 
   :::product-feature-item{title="Uses the cron your host has" icon="i-lucide-cloud-cog" to="/docs/schedule/hosts#provider-output"}

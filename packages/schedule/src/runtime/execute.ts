@@ -300,7 +300,7 @@ export async function resolveManualSchedule(registry: ScheduleDefinitionRegistry
   if (!definition) {
     throw createScheduleError("SCHEDULE_DEFINITION_NOT_FOUND")
   }
-  if (definition.options?.manual !== true) {
+  if (definition.options?.manual === false) {
     throw createScheduleError("SCHEDULE_MANUAL_RUN_DISABLED")
   }
   return definition
@@ -318,7 +318,7 @@ export function executeManualSchedule(definition: ScheduleDefinition, name: stri
   })
 }
 
-/** Runs a manually dispatchable static Schedule Definition of `registry` immediately. */
+/** Runs a Static Schedule Definition of `registry` immediately, unless it sets `manual: false`. */
 export async function runScheduleFrom(registry: ScheduleDefinitionRegistry, name: string, options: RunScheduleOptions = {}): Promise<ScheduleRunRecord> {
   const definition = await resolveManualSchedule(registry, name)
   return await executeManualSchedule(definition, name, parseScheduledAt(options.scheduledAt))
