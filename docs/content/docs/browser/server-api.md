@@ -50,9 +50,11 @@ const [error, html] = await runBrowserContent('https://example.com')
 if (error) throw error
 ```
 
-`runBrowserAction(action, input)` returns the raw `Response`. Provider failures return a non-2xx JSON `Response`. `runBrowserContent(input)` returns `[error, html]`. `html` is the page HTML, also when Browser Run answers with a JSON `{ success, result }` body. A failed request returns [`BROWSER_CONTENT_FAILED`](/docs/browser/diagnostics/browser_content_failed). Inspect `error.cause` on the server for the provider's JSON error body or an underlying error, such as a missing binding. Public error responses omit the cause. The input is a URL string or an object with `url` and provider options.
+`runBrowserAction(action, input)` returns the raw `Response`. Provider failures return a non-2xx JSON `Response`. `runBrowserContent(input)` returns `[error, html]`. `html` is the page HTML, also when Browser Run answers with a JSON `{ success, result }` body. A failed request returns [`BROWSER_CONTENT_FAILED`](/docs/browser/diagnostics/browser_content_failed). Inspect `error.cause` on the server for the provider's JSON error body or an underlying error, such as a missing binding. Public error responses omit the cause.
 
-Supported actions: `accessibilityTree`, `content`, `json`, `links`, `markdown`, `pdf`, `scrape`, `screenshot`, and `snapshot`.
+On Cloudflare Browser Run, pass a URL string or an object with `url` and provider options. Browser Run supports `accessibilityTree`, `content`, `json`, `links`, `markdown`, `pdf`, `scrape`, `screenshot`, and `snapshot`.
+
+On the local and remote CDP drivers, only `content` is available. Pass a URL string or `{ url, timeout }`. The optional navigation timeout is an integer from 1 to 300,000 milliseconds and defaults to 30,000. Other options, such as `waitForSelector`, and other actions fail with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN`. With `runBrowserContent()`, this diagnostic is in `error.cause`. Use `browser.open()` for steps such as waiting for a selector or taking a screenshot.
 
 In a Browser Definition, use `browser.content(input)` or `browser.run(action, input)` for the same actions. Definitions do not expose the provider method.
 
