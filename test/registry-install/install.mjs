@@ -505,14 +505,10 @@ describe("@vitehub registry install", { concurrency: false }, () => {
           await page.screenshot({ path: join(screenshots, `${name}.png`), fullPage: true });
         }
         assert.deepEqual(errors, [], "no console errors");
-      }
-      finally {
-        await context.close();
-      }
-      try {
         for (const theme of ["light", "dark"]) for (const width of [390, 1280]) await flows({ browser, url: server.url, app: name, theme, width });
       }
       finally {
+        await context.close();
         server.stop();
       }
     });

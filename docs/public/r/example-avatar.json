@@ -11,7 +11,7 @@
     {
       "path": "components/vitehub/example-avatar/AvatarExample.vue",
       "type": "registry:component",
-      "content": "<script setup lang=\"ts\">\nimport { Avatar, AvatarFallback, AvatarImage } from \"../avatar/index.ts\";\n</script>\n\n<template>\n  <div data-slot=\"example-avatar\" style=\"display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem\">\n    <Avatar src=\"https://github.com/vite-hub.png\" alt=\"ViteHub\" fallback=\"VH\" />\n    <Avatar size=\"sm\" fallback=\"AB\" />\n    <Avatar size=\"lg\">\n      <AvatarImage src=\"https://example.invalid/missing.png\" alt=\"Missing image\" />\n      <AvatarFallback>MI</AvatarFallback>\n    </Avatar>\n  </div>\n</template>\n"
+      "content": "<script setup lang=\"ts\">\nimport { Avatar, AvatarFallback, AvatarImage } from \"../avatar/index.ts\";\n</script>\n\n<template>\n  <div data-slot=\"example-avatar\" style=\"display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem\">\n    <Avatar src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23646cff'/%3E%3C/svg%3E\" alt=\"ViteHub\" fallback=\"VH\" />\n    <Avatar size=\"sm\" fallback=\"AB\" />\n    <Avatar size=\"lg\">\n      <AvatarImage src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2310b981'/%3E%3C/svg%3E\" alt=\"Team\" />\n      <AvatarFallback>TM</AvatarFallback>\n    </Avatar>\n  </div>\n</template>\n"
     }
   ]
 }
