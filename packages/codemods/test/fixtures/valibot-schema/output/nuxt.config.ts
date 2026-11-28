@@ -11,8 +11,8 @@ export default defineNuxtConfig({
     host: 'node',
     env: {
       public: {
-        apiBase: env({ default: 'https://api.example.com', mode: 'build', schema: publicApiBase, source: env.source('NUXT_PUBLIC_API_BASE') }),
-        sampleRate: env.number({ default: 0.5, mode: 'build', source: env.source('NUXT_PUBLIC_SAMPLE_RATE') }),
+        apiBase: env({ default: 'https://api.example.com', schema: publicApiBase, source: env.source('NUXT_PUBLIC_API_BASE') }),
+        sampleRate: env.number({ default: 0.5, source: env.source('NUXT_PUBLIC_SAMPLE_RATE') }),
       },
       server: {
         apiSecret: env({ schema: env.schemaFrom('./server/env.schema.ts', 'apiSecret'), secret: true, source: env.source('NUXT_API_SECRET') }),
