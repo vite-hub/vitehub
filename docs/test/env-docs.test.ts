@@ -11,7 +11,6 @@ import {
   isStringLiteralLike,
   type CallExpression,
   type Node,
-  type ObjectLiteralExpression,
   ScriptKind,
   ScriptTarget,
 } from "typescript";
@@ -82,25 +81,24 @@ function directEnvDeclarations(source: string) {
   return calls;
 }
 
-function optionsHaveBuildMode(options: ObjectLiteralExpression) {
-  let mode: string | undefined;
-  for (const property of options.properties) {
-    if (!isPropertyAssignment(property) || propertyName(property.name) !== "mode") continue;
-    mode = isStringLiteralLike(property.initializer) ? property.initializer.text : undefined;
-  }
-  return mode === "build";
+function optionsHaveMode(call: CallExpression) {
+  const options = call.arguments.at(-1);
+  return (
+    options !== undefined &&
+    isObjectLiteralExpression(options) &&
+    options.properties.some(
+      (property) => isPropertyAssignment(property) && propertyName(property.name) === "mode",
+    )
+  );
 }
 
-async function canonicalBuildDeclarations() {
-  const declarations: CallExpression[] = [];
+async function canonicalDeclarations() {
+  const declarations: { call: CallExpression; section: string | undefined }[] = [];
   for (const page of canonicalPages) {
     const markdown = frameworkView(await readFile(resolve(docsRoot, page), "utf8"), "Vite");
     for (const source of typescriptExamples(markdown)) {
       declarations.push(
-        ...directEnvDeclarations(source).filter((call) => {
-          const section = declarationSection(call);
-          return section === "public" || section === "define";
-        }),
+        ...directEnvDeclarations(source).map((call) => ({ call, section: declarationSection(call) })),
       );
     }
   }
@@ -108,39 +106,29 @@ async function canonicalBuildDeclarations() {
 }
 
 describe("canonical Env documentation", () => {
-  it("keeps every Public Env and Define Env declaration in build mode", async () => {
-    const declarations = await canonicalBuildDeclarations();
+  it("lets the section set the mode of every documented declaration", async () => {
+    const declarations = await canonicalDeclarations();
 
-    // The standalone hero code tree adds one Vite declaration to the canonical examples.
-    expect(declarations).toHaveLength(6);
-    for (const declaration of declarations) {
-      const options = declaration.arguments[0];
-      expect(isObjectLiteralExpression(options) && optionsHaveBuildMode(options)).toBe(true);
-    }
+    expect(
+      declarations.filter(({ section }) => section === "public" || section === "define"),
+    ).toHaveLength(6);
+    expect(declarations.filter(({ call }) => optionsHaveMode(call))).toEqual([]);
   });
 
-  it("recognizes only direct canonical build-backed declarations", () => {
+  it("finds the section of direct declarations and a mode option in them", () => {
     const source = `
       hubEnv({
         public: {
-          valid: env({ mode: "build" }),
-          invalid: env({ mode: "runtime" }),
-          server: env({ mode: "runtime" }),
+          plain: env(),
+          moded: env({ mode: "build" }),
         },
+        define: { target: env({ default: "preview" }) },
         server: { token: env({ mode: "runtime" }) },
       })
     `;
-    const declarations = directEnvDeclarations(source).filter((call) => {
-      const section = declarationSection(call);
-      return section === "public" || section === "define";
-    });
+    const declarations = directEnvDeclarations(source);
 
-    expect(declarations).toHaveLength(3);
-    expect(
-      declarations.map((declaration) => {
-        const options = declaration.arguments[0];
-        return isObjectLiteralExpression(options) && optionsHaveBuildMode(options);
-      }),
-    ).toEqual([true, false, false]);
+    expect(declarations.map(declarationSection)).toEqual(["public", "public", "define", "server"]);
+    expect(declarations.map(optionsHaveMode)).toEqual([false, true, false, true]);
   });
 });
