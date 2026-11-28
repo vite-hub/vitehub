@@ -5,7 +5,6 @@ import type { ResultError } from "@vite-hub/runtime"
 /** Codes that `runAgent()` and `streamAgent()` return in the `[error, data]` tuple. */
 export type AgentErrorCode = "AGENT_MODEL_GATEWAY_UNAUTHENTICATED" | "AGENT_RUN_CANCELLED" | "AGENT_RUN_FAILED"
 
-// Keep published codes stable. Each code has its own diagnostic page.
 const agentRunErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/agents/diagnostics",
   codes: {
@@ -52,7 +51,7 @@ export function findGatewayAuthenticationError(failure: unknown): object | undef
   }
 }
 
-export function gatewayAuthenticationRunError(cause: unknown) {
+export function gatewayAuthenticationRunError(cause: unknown): ResultError<"AGENT_MODEL_GATEWAY_UNAUTHENTICATED"> | undefined {
   if (findGatewayAuthenticationError(cause)) return agentRunErrors.AGENT_MODEL_GATEWAY_UNAUTHENTICATED({ cause })
 }
 
