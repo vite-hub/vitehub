@@ -20,7 +20,7 @@ export default defineNuxtConfig({
     rateLimit: true,
     env: {
       public: {
-        appName: env({ default: "Dashboard", mode: "build" }),
+        appName: env({ default: "Dashboard" }),
       },
       server: {
         feedbackWebhookUrl: env({ optional: true, source: env.source("FEEDBACK_WEBHOOK_URL") }),
