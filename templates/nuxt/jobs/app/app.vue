@@ -1,3 +1,21 @@
+<script setup lang="ts">
+import { Toaster } from "@/components/ui/toast"
+
+const theme = useTheme()
+
+useHead({
+  htmlAttrs: { class: () => theme.value === "system" ? undefined : theme.value },
+  link: [
+    { rel: "preconnect", href: "https://fonts.googleapis.com" },
+    { rel: "preconnect", href: "https://fonts.gstatic.com", crossorigin: "" },
+    { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Geist:wght@400..600&family=Geist+Mono&display=swap" },
+  ],
+})
+</script>
+
 <template>
-  <NuxtPage />
+  <NuxtLayout>
+    <NuxtPage />
+  </NuxtLayout>
+  <Toaster />
 </template>
