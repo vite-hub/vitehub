@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { mount } from "@vue/test-utils";
 import { renderToString } from "@vue/server-renderer";
-import { createSSRApp, h, nextTick, ref, type VNode } from "vue";
+import { createSSRApp, defineComponent, h, nextTick, ref, type VNode } from "vue";
 import { describe, expect, it } from "vitest";
 import {
   Attachment,
@@ -19,6 +19,7 @@ import {
   Marker,
   MarkerContent,
   MarkerIcon,
+  MarkerSeparator,
   Message,
   MessageContent,
   MessageFooter,
@@ -84,14 +85,20 @@ describe("shadcn/ui parts", () => {
 
   it("renders markers as separators or links and hides their icons", () => {
     const wrapper = mount(() => [
-      h(Marker, { variant: "separator" }, () => h(MarkerContent, () => "Today")),
-      h(Marker, { as: "a", href: "#latest" }, () => [h(MarkerIcon, () => "•"), h(MarkerContent, () => "Jump to latest")]),
+      h(MarkerSeparator, () => h(MarkerContent, () => "Today")),
+      h(Marker, { variant: "outline" }, () => h(MarkerContent, () => "Explored 4 files")),
+      h(Marker, { href: "#latest" }, {
+        render: ({ props, children }: { props: Record<string, unknown>; children: VNode }) => h("a", props, [children]),
+        default: () => [h(MarkerIcon, () => "•"), h(MarkerContent, () => "Jump to latest")],
+      }),
     ]);
 
-    const [separator, link] = wrapper.findAll("[data-slot=marker]");
-    expect(separator!.attributes("data-variant")).toBe("separator");
+    expect(wrapper.get("[data-slot=marker-separator]").text()).toBe("Today");
+    const [outline, link] = wrapper.findAll("[data-slot=marker]");
+    expect(outline!.attributes("data-variant")).toBe("outline");
     expect(link!.element.tagName).toBe("A");
-    expect(link!.attributes()).toMatchObject({ "data-variant": "default", href: "#latest" });
+    expect(link!.attributes()).toMatchObject({ "data-variant": "ghost", href: "#latest" });
+    expect(link!.text()).toBe("•Jump to latest");
     expect(wrapper.get("[data-slot=marker-icon]").attributes("aria-hidden")).toBe("true");
   });
 
@@ -191,9 +198,10 @@ describe("shadcn/ui parts", () => {
     const stylesheet = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
     expect(stylesheet.trimStart().split("\n")[1]).toBe("@layer theme, base, comark, components, utilities;");
     const parts = stylesheet.slice(stylesheet.indexOf("@layer components {"));
-    for (const slot of ["marker", "trace-line", "trace-collapsible-content-inner"])
+    for (const slot of ["trace-line", "trace-collapsible-content-inner"])
       expect(parts, slot).toContain(`[data-slot="${slot}"]`);
-    for (const [item, slot] of [["message", "message"], ["bubble", "bubble-content"], ["attachment", "attachment"], ["prompt-input", "prompt-input-submit"]]) {
+    // A registry item keeps its rules in its own stylesheet, in the same layer.
+    for (const [item, slot] of [["marker", "marker"], ["message", "message"], ["bubble", "bubble-content"], ["attachment", "attachment"], ["prompt-input", "prompt-input-submit"]]) {
       const css = readFileSync(resolve(import.meta.dirname, `../registry/${item}/${item}.css`), "utf8");
       expect(css.slice(css.indexOf("@layer components {")), item).toContain(`[data-slot="${slot}"]`);
     }

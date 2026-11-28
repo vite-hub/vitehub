@@ -37,7 +37,7 @@ const partFamilies = {
     "CommentToolbar",
   ],
   "connection-status": ["ConnectionStatus", "ConnectionStatusIndicator", "ConnectionStatusLabel"],
-  marker: ["Marker", "MarkerContent", "MarkerIcon"],
+  marker: ["Marker", "MarkerContent", "MarkerIcon", "MarkerSeparator"],
   status: ["Status", "StatusIndicator", "StatusLabel"],
   "prompt-input": [
     "PromptInput",

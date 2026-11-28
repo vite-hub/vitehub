@@ -1,0 +1,47 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "connection-status",
+  "type": "registry:component",
+  "title": "Connection status",
+  "description": "The state of a live connection, with a delay so a short drop does not flash.",
+  "registryDependencies": [
+    "@vitehub/core"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/connection-status/ConnectionStatus.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./connection-status.css\";\nimport { computed, onBeforeUnmount, provide, ref, watch } from \"vue\";\nimport ConnectionStatusIndicator from \"./ConnectionStatusIndicator.vue\";\nimport ConnectionStatusLabel from \"./ConnectionStatusLabel.vue\";\nimport { connectionStateKey } from \"./context.ts\";\nimport type { ConnectionStatusProps, ConnectionStatusSlots, ConnectionStatusState } from \"./types.ts\";\n\nconst { status, delay = 1_500 } = defineProps<ConnectionStatusProps>();\ndefineSlots<ConnectionStatusSlots>();\n\nconst joined = ref(status === \"connected\");\nconst lost = ref(false);\nlet timer: ReturnType<typeof setTimeout> | undefined;\n// A provider that retries alternates between \"disconnected\" and \"connecting\": time the drop from leaving \"connected\".\nwatch(() => status, (next, previous) => {\n  if (next === \"connected\") {\n    clearTimeout(timer);\n    joined.value = true;\n    lost.value = false;\n  }\n  else if (previous === \"connected\") {\n    timer = setTimeout(() => (lost.value = true), delay);\n  }\n});\nonBeforeUnmount(() => clearTimeout(timer));\nconst state = computed<ConnectionStatusState>(() => (!joined.value ? \"connecting\" : lost.value ? \"reconnecting\" : \"connected\"));\nprovide(connectionStateKey, state);\n</script>\n\n<template>\n  <div data-slot=\"connection-status\" :data-status=\"state\" role=\"status\">\n    <slot :state=\"state\">\n      <ConnectionStatusIndicator />\n      <ConnectionStatusLabel />\n    </slot>\n  </div>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/connection-status/ConnectionStatusIndicator.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { inject, ref } from \"vue\";\nimport { connectionStateKey } from \"./context.ts\";\nimport type { ConnectionStatusState } from \"./types.ts\";\n\nconst state = inject(connectionStateKey, ref<ConnectionStatusState>(\"connecting\"));\n</script>\n\n<template>\n  <span data-slot=\"connection-status-indicator\" :data-status=\"state\" aria-hidden=\"true\" />\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/connection-status/ConnectionStatusLabel.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { inject, ref } from \"vue\";\nimport { connectionStateKey } from \"./context.ts\";\nimport type { ConnectionStatusLabelSlots, ConnectionStatusState } from \"./types.ts\";\n\ndefineSlots<ConnectionStatusLabelSlots>();\nconst state = inject(connectionStateKey, ref<ConnectionStatusState>(\"connecting\"));\nconst labels: Record<ConnectionStatusState, string> = {\n  connected: \"Connected\",\n  connecting: \"Connecting\",\n  reconnecting: \"Reconnecting\",\n};\n</script>\n\n<template>\n  <span data-slot=\"connection-status-label\" :data-status=\"state\"><slot :state=\"state\">{{ labels[state] }}</slot></span>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/connection-status/connection-status.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  /* ConnectionStatus: a dot in the color of the connection, and a label. */\n  [data-slot=\"connection-status\"] {\n    align-items: center;\n    color: var(--vh-muted);\n    display: inline-flex;\n    font-size: 0.75rem;\n    gap: 0.375rem;\n    line-height: 1rem;\n    white-space: nowrap;\n  }\n\n  [data-slot=\"connection-status-indicator\"] {\n    background: var(--vh-dimmed);\n    border-radius: 9999px;\n    flex: none;\n    height: 0.5rem;\n    position: relative;\n    width: 0.5rem;\n  }\n\n  [data-slot=\"connection-status-indicator\"][data-status=\"connected\"] {\n    background: var(--vh-success);\n  }\n\n  [data-slot=\"connection-status-indicator\"][data-status=\"reconnecting\"] {\n    background: var(--vh-warning);\n  }\n\n  [data-slot=\"connection-status\"][data-status=\"reconnecting\"] {\n    color: var(--vh-highlighted);\n  }\n\n  /* A pending state pulses while it waits, as a running workspace step does. Work that runs fades, it does not travel\n     (docs/design/motion.md, \"Spinners and fades\"). */\n  [data-slot=\"connection-status-indicator\"]:not([data-status=\"connected\"]) {\n    animation: connection-status-pulse 1.5s ease-in-out infinite;\n  }\n\n  @keyframes connection-status-pulse {\n    50% {\n      opacity: 0.35;\n    }\n  }\n\n  @media (prefers-reduced-motion: reduce) {\n    [data-slot=\"connection-status-indicator\"] {\n      animation: none;\n    }\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/connection-status/context.ts",
+      "type": "registry:component",
+      "content": "import type { InjectionKey, Ref } from \"vue\";\nimport type { ConnectionStatusState } from \"./types.ts\";\n\n// SAFETY: the symbol is private to this item and always provides this ref type.\nexport const connectionStateKey: InjectionKey<Readonly<Ref<ConnectionStatusState>>> = Symbol(\"ConnectionStatus\");\n"
+    },
+    {
+      "path": "components/vitehub/connection-status/index.ts",
+      "type": "registry:component",
+      "content": "export { default as ConnectionStatus } from \"./ConnectionStatus.vue\";\nexport { default as ConnectionStatusIndicator } from \"./ConnectionStatusIndicator.vue\";\nexport { default as ConnectionStatusLabel } from \"./ConnectionStatusLabel.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/connection-status/types.ts",
+      "type": "registry:component",
+      "content": "// The parts split as Kibo UI's Status (`Status`, `StatusIndicator`, `StatusLabel`). `status` takes the values that\n// y-websocket, Hocuspocus, and y-partyserver emit, so a provider's status passes straight through.\n\n/** A realtime provider's connection status. */\nexport type ConnectionStatusValue = \"connecting\" | \"connected\" | \"disconnected\";\n/** What the parts show: the first connection, a live connection, or a lost one that is coming back. */\nexport type ConnectionStatusState = \"connecting\" | \"connected\" | \"reconnecting\";\n\nexport interface ConnectionStatusProps {\n  status: ConnectionStatusValue;\n  /** How long, in ms, a lost connection stays \"connected\" before it shows \"reconnecting\". Most drops are back sooner. */\n  delay?: number;\n}\n\nexport interface ConnectionStatusSlots {\n  /** Replaces the default composition: put `ConnectionStatusIndicator` and `ConnectionStatusLabel` in it. */\n  default?: (props: { state: ConnectionStatusState }) => unknown;\n}\n\nexport interface ConnectionStatusLabelSlots {\n  /** The text in place of the built-in label of the state. */\n  default?: (props: { state: ConnectionStatusState }) => unknown;\n}\n"
+    }
+  ]
+}

@@ -84,6 +84,8 @@ export function importsOf(content: string): string[] {
   return [...new Set(specifiers)];
 }
 
+const selfName = "@vite-hub/ui";
+
 /** The registry items and npm packages that a set of files imports. */
 export function dependenciesOf(item: string, contents: string[], versions: Record<string, string>): { registry: string[]; packages: string[] } {
   const registry = new Set<string>();
@@ -105,6 +107,8 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
       if (!version || !/^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(version)) throw invariantError(`The registry item "${item}" imports ${name}, which packages/ui/package.json does not pin to an exact version.`);
       packages.add(`${name}@${version}`);
     }
+    // An item that runs an engine of `@vite-hub/ui`, such as `@vite-hub/ui/motion`, needs a release that has it.
+    else if (name === selfName && versions[name]) packages.add(`${name}@${versions[name]}`);
     else packages.add(name);
   }
   return { registry: [...registry].sort(), packages: [...packages].sort() };
@@ -119,6 +123,8 @@ function packageVersions(read: RegistrySource["read"]): Record<string, string> {
     if (typeof entries !== "object" || entries === null) continue;
     for (const [name, version] of Object.entries(entries)) if (typeof version === "string") versions[name] = version;
   }
+  const version: unknown = Reflect.get(manifest, "version");
+  if (typeof version === "string") versions[selfName] = `^${version}`;
   return versions;
 }
 
