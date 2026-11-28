@@ -83,8 +83,12 @@ function renderRuntimeModule(file: string, runtimeConfig: ResolvedDBViteConfig, 
   })
 }
 
-/** Fails when a Cloudflare runtime module would hold a native D1 Database without a resolved resource. */
+/** Fails when a hosted runtime module would hold a Database that the host cannot reach: local SQLite on Vercel, or native D1 without a resolved resource. */
 export function assertHostedDatabaseRuntimeResources(runtimeConfig: ResolvedDBViteConfig, providers: readonly DBProvider[] = ["cloudflare", "vercel"]) {
+  if (providers.includes("vercel")) {
+    const localDatabases = getVercelUnsupportedDatabases(runtimeConfig)
+    if (localDatabases.length) throw databaseErrorDiagnostics.DATABASE_MISSING_HOSTED_CONNECTION({ databases: localDatabases })
+  }
   if (!providers.includes("cloudflare")) return
   const unprojectedNativeDatabases = runtimeConfig.databaseNames.filter((name) => {
     const database = runtimeConfig.databases[name]
