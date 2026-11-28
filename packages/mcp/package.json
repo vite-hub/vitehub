@@ -78,7 +78,7 @@
   },
   "peerDependencies": {
     "@ai-sdk/mcp": "^2.0.103",
-    "ai": "catalog:ai-compat",
+    "ai": "^7.0.179",
     "vite": "catalog:vite-compat"
   },
   "peerDependenciesMeta": {

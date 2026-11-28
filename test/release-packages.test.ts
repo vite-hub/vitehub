@@ -487,7 +487,7 @@ describe("release package artifacts", () => {
       .rejects.toThrow(`Packed ${section} specifier for @vite-hub/agent -> @t3tools/provider-runtime is ${specifier}`)
   })
 
-  it.each(["0.1.0-beta.14", "4.45.0", "=1.2.3"])("rejects an exact packed peer %s", async (specifier) => {
+  it.each(["0.1.0-beta.14", "4.45.0", "=1.2.3", "= 1.2.3"])("rejects an exact packed peer %s", async (specifier) => {
     const root = await temporaryDirectory("vitehub-release-exact-peer-")
     const content = JSON.stringify({ name: "@vite-hub/agent", peerDependencies: { "@ui-sdk/vue": specifier }, version: "1.2.3" })
     const { manifestPath } = await writeArtifact(root, [{ files: [{ content, path: "package/package.json" }], name: "@vite-hub/agent" }])

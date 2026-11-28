@@ -110,7 +110,7 @@ async function assertPathComponents(root, path, finalType) {
 
 const installedDependencySections = ["dependencies", "optionalDependencies", "peerDependencies"]
 const unpublishableSpecifierPattern = /^(?:https?:|git|file:)/i
-const exactVersionPattern = /^=?v?\d+\.\d+\.\d+(?:-[\da-z.-]+)?(?:\+[\da-z.-]+)?$/i
+const exactVersionPattern = /^(?:=\s*)?v?\d+\.\d+\.\d+(?:-[\da-z.-]+)?(?:\+[\da-z.-]+)?$/i
 
 function assertRegistryDependencies(manifest, name, publicNames) {
   for (const section of installedDependencySections) {
@@ -124,7 +124,7 @@ function assertRegistryDependencies(manifest, name, publicNames) {
   // published together, so their exact peers are checked against the release version instead.
   for (const [dependency, specifier] of Object.entries(manifest.peerDependencies || {})) {
     if (!publicNames.has(dependency) && isString(specifier) && exactVersionPattern.test(specifier.trim())) {
-      fail(`Packed peerDependencies specifier for ${name} -> ${dependency} is the exact version ${specifier}. Declare a range, such as ^${specifier.trim().replace(/^=?v?/, "")}.`)
+      fail(`Packed peerDependencies specifier for ${name} -> ${dependency} is the exact version ${specifier}. Declare a range, such as ^${specifier.trim().replace(/^(?:=\s*)?v?/, "")}.`)
     }
   }
 }

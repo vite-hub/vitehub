@@ -213,7 +213,8 @@ describe("package manifest contracts", () => {
       for (const [peer, specifier] of Object.entries(peers)) {
         if (specifier.startsWith("workspace:")) continue
         const range = catalogRange(peer, specifier)
-        if (semver.validRange(range) === null || semver.valid(range) !== null) exact.push(`${packageName} peer ${peer} (${specifier} = ${range})`)
+        const normalized = semver.validRange(range)
+        if (normalized === null || semver.valid(normalized) !== null) exact.push(`${packageName} peer ${peer} (${specifier} = ${range})`)
       }
     }
     expect(exact, "Declare each peer as a range, such as ^1.2.3 or ^0.1.0-beta.19").toEqual([])
