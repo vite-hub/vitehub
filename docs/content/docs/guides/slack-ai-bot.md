@@ -180,7 +180,7 @@ SLACK_SIGNING_SECRET=your-signing-secret
 AI_GATEWAY_API_KEY=your-ai-gateway-key
 ```
 
-Do not commit `.env`. Slack values are not declared in [Server Env](/docs/env), because your adapter code reads them, not `slack()`.
+Do not commit `.env`. ViteHub declares both Slack values in [Server Env](/docs/env) as optional secrets, so the Console and `vitehub env list` show them. They stay optional because your adapter code reads them, not `slack()`. To make `vitehub env check` and the Wrangler config require them, declare `env.server.slack.botToken` and `env.server.slack.signingSecret` without `optional: true`.
 
 ## Test the bot locally
 

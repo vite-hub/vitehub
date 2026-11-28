@@ -1046,6 +1046,26 @@ describe("built-in Channel discovery", () => {
     }
   })
 
+  it.each(["createSlackAdapter()", "() => createSlackAdapter()"])("declares the Slack Env that the adapter %s reads", async (adapter) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
+    try {
+      await mkdir(join(root, "server/agents"), { recursive: true })
+      await writeFile(join(root, "server/agents/support.ts"), `
+        import { createSlackAdapter } from "@chat-adapter/slack"
+        import { defineAgent } from "vite-hub/agent"
+        import { slack } from "vite-hub/channels/adapters"
+        export default defineAgent({ channels: { slack: slack({ adapter: ${adapter} }) } })
+      `)
+      expect(discoverAgentChannelEnv({ rootDir: root }).slack).toEqual({
+        botToken: { names: ["SLACK_BOT_TOKEN"], required: false, secret: true },
+        signingSecret: { names: ["SLACK_SIGNING_SECRET"], required: false, secret: true },
+      })
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
   it.each([
     { options: "{ userName: 'support' }", required: true },
     { options: "{ botToken: 'explicit-token' }", required: false },

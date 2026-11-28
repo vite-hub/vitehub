@@ -21,6 +21,7 @@ export type BuiltInChannelEnv = {
   github: ForgeEnv["github"]
   gitlab: ForgeEnv["gitlab"]
   forgejo: ForgeEnv["forgejo"]
+  slack: Record<"botToken" | "signingSecret", ChannelEnvField>
   teams: Record<"apiUrl" | "appId" | "appPassword" | "appTenantId", ChannelEnvField>
   telegram: Record<"apiBaseUrl" | "botToken" | "webhookSecret", ChannelEnvField>
 }
@@ -34,6 +35,10 @@ export const builtInChannelEnv: BuiltInChannelEnv = {
   github: forgeEnv.github,
   gitlab: forgeEnv.gitlab,
   forgejo: forgeEnv.forgejo,
+  slack: {
+    botToken: { names: ["SLACK_BOT_TOKEN"], secret: true },
+    signingSecret: { names: ["SLACK_SIGNING_SECRET"], secret: true },
+  },
   teams: {
     // The Teams SDK sends to the service URL of each conversation. TEAMS_API_URL only pins a gateway or an emulator.
     apiUrl: { names: ["TEAMS_API_URL"] },
