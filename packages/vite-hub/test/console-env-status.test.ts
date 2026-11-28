@@ -40,7 +40,7 @@ const providerError = { ...available, ok: false, entries: [...available.entries.
 interface EnvState {
   attentionOnly: boolean
   failed: unknown
-  fix: { title: string, description: string } | undefined
+  fix: { title: string, steps: Array<{ command?: string, text: string }> } | undefined
   refresh: () => Promise<void>
   rows: typeof declarations
   statuses: ReadonlyMap<unknown, { name?: string, status: string }> | undefined
@@ -88,7 +88,7 @@ describe("Env status view", () => {
     try {
       expect(state.fix).toEqual({
         title: "1 value blocks the app",
-        description: "`VITEHUB_STRIPE_KEY` is not set on the host. Run `vitehub env push --host cloudflare` to set it from `.env.<stage>`, then deploy again.",
+        steps: [{ command: "vitehub env push --host cloudflare", text: "`VITEHUB_STRIPE_KEY` is not set on the host. Run this command to set it from `.env.<stage>`, then deploy again." }],
       })
       state.attentionOnly = true
       expect(state.rows).toEqual([declarations[0]])
@@ -103,7 +103,7 @@ describe("Env status view", () => {
     mocks.operation.mockResolvedValue(providerError)
     const { state, unmount } = await mountEnv()
     try {
-      expect(state.fix?.description).toBe("`vault` did not answer. Check the provider and its credentials.")
+      expect(state.fix?.steps).toEqual([{ text: "`vault` did not answer. Check the provider and its credentials." }])
       expect([...state.statuses!.values()][2]?.status).toBe("error")
     }
     finally {
@@ -149,10 +149,10 @@ describe("Env status view", () => {
 describe("envStatusFix", () => {
   it("leaves out --host for an app whose host is not known", () => {
     expect(envPushCommand(undefined)).toBe("vitehub env push")
-    expect(envStatusFix({ ...missing, host: undefined })?.description).toContain("Run `vitehub env push` to set it")
+    expect(envStatusFix({ ...missing, host: undefined })?.steps).toEqual([{ command: "vitehub env push", text: "`VITEHUB_STRIPE_KEY` is not set on the host. Run this command to set it from `.env.<stage>`, then deploy again." }])
   })
 
   it("tells a Node server to set the value in its environment", () => {
-    expect(envStatusFix({ ...missing, host: "node" })?.description).toBe("`VITEHUB_STRIPE_KEY` is not set. Set it in the server environment, then restart the app.")
+    expect(envStatusFix({ ...missing, host: "node" })?.steps).toEqual([{ text: "`VITEHUB_STRIPE_KEY` is not set. Set it in the server environment, then restart the app." }])
   })
 })

@@ -62,27 +62,34 @@ export function envPushCommand(host: string | undefined): string {
   return host && host !== "node" ? `vitehub env push --host ${host}` : "vitehub env push"
 }
 
-/** What to do about the blocking values of an `env.inspect` answer, in Console hint text. Undefined when none block. */
-export function envStatusFix(result: ConsoleEnvInspect): { title: string, description: string } | undefined {
+/** One step of an Env fix: Console hint text, and the command to run when the step has one. */
+export interface ConsoleEnvFixStep {
+  text: string
+  command?: string | undefined
+}
+
+/** What to do about the blocking values of an `env.inspect` answer, one step per cause. Undefined when none block. */
+export function envStatusFix(result: ConsoleEnvInspect): { title: string, steps: ConsoleEnvFixStep[] } | undefined {
   const blocking = result.entries.filter(entry => entry.blocking)
   if (!blocking.length) return undefined
   const missing = blocking.filter(entry => entry.source === "env" && entry.status === "missing")
   const names = missing.map(entry => entry.names?.[0]).filter((name): name is string => Boolean(name))
-  const steps: string[] = []
+  const steps: ConsoleEnvFixStep[] = []
   if (missing.length) {
     const list = names.length ? `${names.map(name => `\`${name}\``).join(", ")} ${names.length === 1 ? "is" : "are"}` : `${missing.length} ${missing.length === 1 ? "value is" : "values are"}`
+    const them = missing.length === 1 ? "it" : "them"
     steps.push(result.host === "node"
-      ? `${list} not set. Set ${missing.length === 1 ? "it" : "them"} in the server environment, then restart the app.`
-      : `${list} not set on the host. Run \`${envPushCommand(result.host)}\` to set ${missing.length === 1 ? "it" : "them"} from \`.env.<stage>\`, then deploy again.`)
+      ? { text: `${list} not set. Set ${them} in the server environment, then restart the app.` }
+      : { text: `${list} not set on the host. Run this command to set ${them} from \`.env.<stage>\`, then deploy again.`, command: envPushCommand(result.host) })
   }
   const providers = [...new Set(blocking.filter(entry => entry.status === "error").map(entry => entry.provider ?? "the provider"))]
-  if (providers.length) steps.push(`${providers.map(provider => `\`${provider}\``).join(", ")} did not answer. Check the provider and its credentials.`)
+  if (providers.length) steps.push({ text: `${providers.map(provider => `\`${provider}\``).join(", ")} did not answer. Check the provider and its credentials.` })
   const invalid = blocking.filter(entry => entry.status === "invalid").length
-  if (invalid) steps.push(`${invalid} ${invalid === 1 ? "value does" : "values do"} not match the declared type. Fix the host value.`)
+  if (invalid) steps.push({ text: `${invalid} ${invalid === 1 ? "value does" : "values do"} not match the declared type. Fix the host value.` })
   const other = blocking.length - missing.length - blocking.filter(entry => entry.status === "error" || entry.status === "invalid").length
-  if (other > 0) steps.push(`${other} more ${other === 1 ? "value is" : "values are"} missing. Open a row to see its source.`)
+  if (other > 0) steps.push({ text: `${other} more ${other === 1 ? "value is" : "values are"} missing. Open a row to see its source.` })
   return {
     title: `${blocking.length} ${blocking.length === 1 ? "value blocks" : "values block"} the app`,
-    description: steps.join(" "),
+    steps,
   }
 }

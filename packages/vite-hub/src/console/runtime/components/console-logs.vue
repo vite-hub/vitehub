@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import * as v from "valibot";
-import { useVirtualList } from "@vueuse/core";
+import { CopyButton } from "@vite-hub/ui";
+import { createReusableTemplate, useMediaQuery, useVirtualList } from "@vueuse/core";
 import { logPageSchema, logSourceInfoSchema } from "../../../logs/source";
 import type { LogEntry, LogSourceInfo } from "../../../logs/source";
 import { requestConsole } from "../client/request";
@@ -51,6 +52,15 @@ const {
 const source = ref<LogSourceInfo>();
 // Without an open event in the URL, or when the open event left the list, the newest event shows.
 const selected = computed(() => entries.value.find((entry) => entry.id === selectedId.value) ?? entries.value[0]);
+const [DefineDetails, Details] = createReusableTemplate<{ heading: boolean }>();
+const phone = useMediaQuery("(max-width: 640px)");
+const detailOpen = computed({
+  get: () => phone.value && Boolean(selectedId.value) && selected.value?.id === selectedId.value,
+  set: (open: boolean) => {
+    if (!open) selectedId.value = undefined;
+  },
+});
+const structuredData = computed(() => JSON.stringify(selected.value?.data, null, 2));
 const cursor = ref<string>();
 // The first load starts on mount, so the page opens in its loading state instead of the empty state.
 const loading = ref(true);
@@ -67,7 +77,7 @@ const responseSchema = v.union([
 ]);
 const retention = computed(() =>
   source.value?.retention.kind === "memory"
-    ? `Temporary · this process · ${source.value.retention.maxEntries} events maximum`
+    ? `Temporary · up to ${source.value.retention.maxEntries} events per process`
     : source.value?.retention.description,
 );
 const levels = [
@@ -176,7 +186,10 @@ onBeforeUnmount(() => {
 <template>
     <ConsoleSearch :agents-base="`${apiBase}/agents`" :definitions-base="`${apiBase}/definitions`" :kv-base="`${apiBase}/kv`" :search-base="`${apiBase}/search`" :sections-base="sectionsBase" />
     <UDashboardPanel id="logs">
-      <ConsolePageHeader title="Logs" :description="source?.label" :toggle="false">
+      <ConsolePageHeader title="Logs" :toggle="false">
+        <template #tabs>
+          <UTabs v-model="mode" :items="modeItems" :content="false" aria-label="Log view" />
+        </template>
         <template #right>
           <UTooltip text="Refresh logs">
             <UButton
@@ -197,14 +210,11 @@ onBeforeUnmount(() => {
         </template>
       </ConsolePageHeader>
       <ConsolePageToolbar>
-        <template #tabs>
-          <UTabs v-model="mode" :items="modeItems" :content="false" aria-label="Log view" />
-        </template>
         <UInput
           v-model="text"
           icon="i-lucide-search"
           class="min-w-24 flex-1 max-w-80"
-          placeholder="Search structured events…"
+          placeholder="Search logs"
           aria-label="Search logs"
           :disabled="!!source && !source.filters.includes('text')"
         />
@@ -231,8 +241,7 @@ onBeforeUnmount(() => {
           <div
             class="sticky top-0 z-10 flex justify-between bg-default px-4 py-2 text-xs text-muted"
           >
-            <span class="tabular-nums">{{ entries.length === 1 ? "1 event" : `${entries.length} events` }}{{ following ? " · polling every 2s" : "" }}</span
-            ><span>Newest first</span>
+            <span class="tabular-nums">{{ entries.length === 1 ? "1 event" : `${entries.length} events` }}{{ following ? " · polling every 2s" : "" }}</span>
           </div>
           <p v-if="loading && !entries.length" role="status" class="p-6 text-sm text-muted">
             Loading events…
@@ -263,7 +272,7 @@ onBeforeUnmount(() => {
                   class="whitespace-nowrap font-mono text-xs text-muted tabular-nums"
                   :datetime="entry.timestamp"
                   :title="exactTitle(entry.timestamp)"
-                  ><span class="text-dimmed">{{ logDate(entry.timestamp) }}</span> {{ consoleClockTime(entry.timestamp) }}</time
+                  ><span class="log-date me-[1ch] text-dimmed">{{ logDate(entry.timestamp) }}</span>{{ consoleClockTime(entry.timestamp) }}</time
                 >
                 <span class="font-mono text-xs uppercase" :class="levelClass(entry.level)">{{
                   entry.level
@@ -281,16 +290,12 @@ onBeforeUnmount(() => {
             >
           </div>
         </section>
-        <aside
-          aria-label="Event details"
-          class="min-h-0 min-w-0 overflow-auto border-l border-default p-5"
-        >
-          <ConsoleSection v-if="selected" title="Event details" class="gap-5">
-            <template #actions>
-              <span class="font-mono text-xs uppercase" :class="levelClass(selected.level)">{{ selected.level }}</span>
-            </template>
-            <p class="break-words text-sm font-medium text-highlighted">{{ selected.message }}</p>
-            <!-- The exact timestamp, not a relative time: a log is read next to other logs. -->
+        <DefineDetails v-slot="{ heading }">
+          <div v-if="selected" class="grid gap-5">
+            <div v-if="heading" class="flex items-start justify-between gap-3">
+              <h2 class="min-w-0 break-words text-sm font-medium text-highlighted">{{ selected.message }}</h2>
+              <span class="shrink-0 font-mono text-xs uppercase leading-5" :class="levelClass(selected.level)">{{ selected.level }}</span>
+            </div>
             <ConsolePropertyList :items="selectedProperties">
               <template #value="{ item }">{{ item.value }}</template>
             </ConsolePropertyList>
@@ -318,12 +323,19 @@ onBeforeUnmount(() => {
               >
             </div>
             <ConsoleSection :level="3" title="Structured data">
-              <pre class="whitespace-pre-wrap break-all font-mono text-xs leading-6">{{
-                JSON.stringify(selected.data, null, 2)
-              }}</pre>
+              <template #actions>
+                <CopyButton :key="selected.id" :value="structuredData" size="xs" color="neutral" aria-label="Copy structured data" />
+              </template>
+              <pre class="whitespace-pre-wrap break-all font-mono text-xs leading-4.5">{{ structuredData }}</pre>
             </ConsoleSection>
-          </ConsoleSection>
+          </div>
           <UEmpty v-else variant="naked" size="sm" icon="i-lucide-mouse-pointer-click" title="No event selected" description="Select an event to inspect its data." />
+        </DefineDetails>
+        <aside
+          aria-label="Event details"
+          class="logs-details min-h-0 min-w-0 overflow-auto border-l border-default p-5"
+        >
+          <Details :heading="true" />
         </aside>
       </div>
       <footer
@@ -331,9 +343,20 @@ onBeforeUnmount(() => {
         class="flex flex-wrap justify-between gap-2 border-t border-default px-4 py-2 text-xs text-muted"
       >
         <span>{{ retention }}</span
-        ><span v-if="dropped">{{ dropped }} dropped or evicted</span><span>Read-only</span>
+        ><span v-if="dropped">{{ dropped }} dropped or evicted</span>
       </footer>
     </UDashboardPanel>
+    <USlideover
+      v-model:open="detailOpen"
+      :title="selected?.message ?? 'Event'"
+      description="Event details"
+      :ui="{ title: 'break-words text-sm', description: 'sr-only' }"
+    >
+      <template #actions>
+        <span v-if="selected" class="font-mono text-xs uppercase" :class="levelClass(selected.level)">{{ selected.level }}</span>
+      </template>
+      <template #body><Details :heading="false" /></template>
+    </USlideover>
 </template>
 
 <style scoped>
@@ -366,16 +389,14 @@ onBeforeUnmount(() => {
 @media (max-width: 640px) {
   .logs-workspace {
     grid-template-columns: minmax(0, 1fr);
-    overflow: auto;
   }
-  .logs-workspace > section {
-    min-height: 240px;
-    max-height: 40vh;
+  .logs-details,
+  .log-date {
+    display: none;
   }
-  .logs-workspace > aside {
-    border-left: 0;
-    border-top: 1px solid var(--border);
-    min-height: 280px;
+  .log-row.explorer,
+  .log-row.stream {
+    grid-template-columns: 92px 40px minmax(0, 1fr);
   }
 }
 </style>
