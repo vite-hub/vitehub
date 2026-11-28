@@ -286,13 +286,18 @@ onBeforeUnmount(() => {
             </li>
           </ul>
           <p v-else class="px-3 py-4 text-center text-sm text-pretty text-muted">
-            {{ group.id === "members" ? "No member browsers yet. Open the site, or link a phone." : "No guests yet. Invite someone to comment on the site." }}
+            <template v-if="group.id === 'members'">
+              No member browsers yet. Open the site<span class="pointer-coarse:hidden">, or link a phone</span>.
+            </template>
+            <template v-else>
+              No guests yet. Invite someone to comment on the site.
+            </template>
           </p>
         </section>
 
         <section v-if="invites.length" aria-labelledby="site-invites" class="grid gap-2">
           <h2 id="site-invites" class="flex items-baseline gap-2 text-[13px] font-semibold text-highlighted">
-            Open invites
+            Pending invites
             <span class="font-normal tabular-nums text-dimmed">{{ invites.length }}</span>
           </h2>
           <ul class="divide-y divide-default rounded-lg border border-default">
@@ -311,7 +316,7 @@ onBeforeUnmount(() => {
     </main>
   </UDashboardPanel>
 
-  <UModal v-model:open="inviteOpen" :title="invited ? `Invite for ${invited.name}` : 'Invite someone'" :description="invited ? undefined : 'They get the page tools you pick on the site. They never see the Console.'">
+  <UModal v-model:open="inviteOpen" :title="invited ? `Invite for ${invited.name}` : 'Invite'" :description="invited ? undefined : 'They get the page tools you pick on the site. They never see the Console.'">
     <template #body>
       <form v-if="!invited" id="site-invite" class="grid gap-5" @submit.prevent="invite">
         <ConsoleState v-if="inviteError" compact :error="inviteError" title="Couldn't create the invite" />
@@ -351,18 +356,18 @@ onBeforeUnmount(() => {
     <template #footer>
       <div class="flex w-full justify-end gap-2">
         <template v-if="!invited">
-          <UButton variant="ghost" label="Cancel" @click="inviteOpen = false" />
+          <UButton color="neutral" variant="outline" label="Cancel" @click="inviteOpen = false" />
           <UButton type="submit" form="site-invite" label="Create link" :loading="inviting" :disabled="!canInvite" />
         </template>
         <template v-else>
-          <UButton variant="ghost" label="Invite someone else" @click="startInvite" />
+          <UButton color="neutral" variant="outline" label="Invite another" @click="startInvite" />
           <UButton label="Done" @click="inviteOpen = false" />
         </template>
       </div>
     </template>
   </UModal>
 
-  <UModal v-model:open="phoneOpen" title="Link a phone" description="Scan the code with the phone's camera. The phone gets the page tools as you.">
+  <UModal v-model:open="phoneOpen" title="Link phone" description="Scan the code with the phone's camera. The phone gets the page tools as you.">
     <template #body>
       <div class="grid justify-items-center gap-3">
         <USkeleton v-if="phoneLoading || !phone" class="size-52" />
