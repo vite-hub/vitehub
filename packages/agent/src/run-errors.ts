@@ -25,6 +25,15 @@ const agentRunErrors = /*#__PURE__*/ defineErrors({
 })
 
 const gatewayAuthenticationMarker = Symbol.for("vercel.ai.gateway.error.GatewayAuthenticationError")
+const aiSdkErrorMarker = Symbol.for("vercel.ai.error")
+const aiRethrownDevErrorName = "GatewayAuthenticationError"
+const aiRethrownProductionErrorName = "GatewayError"
+
+function isGatewayAuthenticationError(error: object): boolean {
+  if (gatewayAuthenticationMarker in error) return true
+  const name: unknown = Reflect.get(error, "name")
+  return name === aiRethrownDevErrorName || name === aiRethrownProductionErrorName && aiSdkErrorMarker in error
+}
 
 /**
  * Finds the AI Gateway authentication error in a failure, through `cause` and the last error of an AI SDK retry.
@@ -34,7 +43,7 @@ export function findGatewayAuthenticationError(failure: unknown): object | undef
   try {
     let error = failure
     for (let depth = 0; depth < 8 && typeof error === "object" && error !== null; depth++) {
-      if (gatewayAuthenticationMarker in error) return error
+      if (isGatewayAuthenticationError(error)) return error
       error = Reflect.get(error, "name") === "AI_RetryError" ? Reflect.get(error, "lastError") : Reflect.get(error, "cause")
     }
   }

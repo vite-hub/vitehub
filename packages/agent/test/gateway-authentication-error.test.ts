@@ -42,10 +42,27 @@ describe("AI Gateway authentication failures", () => {
     expect(error?.code).toBe("AGENT_MODEL_GATEWAY_UNAUTHENTICATED")
   })
 
-  it("keeps AGENT_RUN_FAILED for an error that only has the name or the message", async () => {
-    const lookalike = Object.assign(new Error("AI Gateway authentication failed"), { name: "GatewayAuthenticationError" })
-    const [error] = await runAgent(defineAgent({ driver: { run() { throw lookalike } }, runtime: false }), {})
-    expect(error?.code).toBe("AGENT_RUN_FAILED")
+  it("finds the errors that ai rethrows in dev and in production", async () => {
+    const devError = Object.assign(new Error("\u001B[1m\u001B[31mUnauthenticated request to AI Gateway.\u001B[0m"), { name: "GatewayAuthenticationError" })
+    const productionError = Object.assign(new Error("Unauthenticated. Configure AI_GATEWAY_API_KEY or use a provider module."), {
+      name: "GatewayError",
+      [Symbol.for("vercel.ai.error")]: true,
+    })
+    for (const failure of [devError, productionError]) {
+      const [error] = await runAgent(defineAgent({ driver: { run() { throw failure } }, runtime: false }), {})
+      expect(error).toMatchObject({ code: "AGENT_MODEL_GATEWAY_UNAUTHENTICATED", cause: failure })
+    }
+  })
+
+  it("keeps AGENT_RUN_FAILED for other errors that mention the AI Gateway", async () => {
+    const failures = [
+      new Error("Unauthenticated. Configure AI_GATEWAY_API_KEY or use a provider module."),
+      Object.assign(new Error("Gateway timed out."), { name: "GatewayError" }),
+    ]
+    for (const failure of failures) {
+      const [error] = await runAgent(defineAgent({ driver: { run() { throw failure } }, runtime: false }), {})
+      expect(error?.code).toBe("AGENT_RUN_FAILED")
+    }
   })
 
   it("tells chat users that the AI provider rejected the credentials", () => {
