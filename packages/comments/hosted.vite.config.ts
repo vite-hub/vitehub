@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 import { browserTarget } from "@vite-hub/internal/package-exports"
 import { defineConfig } from "vite"
 
-import { overlayAliases, registryParts, standaloneStyles, standaloneUI } from "./overlay.aliases.ts"
+import { overlayAliases, standaloneStyles, standaloneUI } from "./overlay.aliases.ts"
 
 const root = import.meta.dirname
 
@@ -19,7 +19,7 @@ export default defineConfig({
     __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: "false",
     "process.env.NODE_ENV": JSON.stringify("production"),
   },
-  plugins: [standaloneUI(), standaloneStyles(), registryParts()],
+  plugins: [standaloneUI(), standaloneStyles()],
   resolve: { alias: overlayAliases, dedupe: ["vue"] },
   build: {
     emptyOutDir: true,
