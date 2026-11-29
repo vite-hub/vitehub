@@ -172,6 +172,8 @@ Each message that a chat Channel receives has a delivery record. `vitehub channe
 | `edit-without-mention`, `edit-already-mentioned`, `edit-in-direct-message` | An edit that does not add the first mention |
 | `unhandled` | Chat called no message handler, such as for an activity that is not a message |
 
+A webhook request with a delivery ID that ViteHub already has starts no work either. Its record stays `received` with the reason `duplicate`.
+
 ## Steer with other participants
 
 With `messages.concurrency: 'steer'`, a new message can redirect (steer) the active Invocation. Only the invoker (who started it) can steer by default. Others wait and start their own Invocation. To let others in the thread steer, set `messages.steerFromParticipants: true`:
@@ -573,7 +575,7 @@ Errors: `CHANNELS_EXPORT_TOO_LARGE` (413) over 35 MiB, `CHANNELS_ADAPTER_MISSING
 
 ### State
 
-The Console reads conversations with the State and the adapters that the webhook routes use. The generated webhook route module installs the reader when the server starts, for a libSQL State (the default in `vite dev`, or `VITEHUB_AGENT_STATE_URL` and `agent.providers.state`) and for a Cloudflare Durable Object State (`agent.providers.state.driver: 'cloudflare'`). On Cloudflare, the reader runs in a Worker that starts the webhook route module. A custom State that the generated code does not install makes the operations answer `CHANNELS_HOST_UNAVAILABLE` with the State options to use. A Channel with its own `history` collection has no per-thread conversation; use `channels history` and `channels replay` for it.
+The Console reads conversations with the State and the adapters that the webhook routes use. The generated webhook route module installs the reader when the server starts, for a libSQL State (the default in `vite dev` and in a Node build, or `VITEHUB_AGENT_STATE_URL` and `agent.providers.state`) and for a Cloudflare Durable Object State (`agent.providers.state.driver: 'cloudflare'`). On Cloudflare, the reader runs in a Worker that starts the webhook route module. A custom State that the generated code does not install makes the operations answer `CHANNELS_HOST_UNAVAILABLE` with the State options to use. A Channel with its own `history` collection has no per-thread conversation; use `channels history` and `channels replay` for it.
 
 ## Replay Channel history
 
@@ -1134,6 +1136,10 @@ const agent = useAgent('support')
 const { messages, status, sendMessage, stop } = useChat(agent)
 </script>
 ```
+
+`useAgent()` takes the name of a discovered Agent. ViteHub writes the names from `server/agents` and `*.agent.ts` files to `.vitehub/types/agents.d.ts` during `nuxt prepare`, `vitehub types prepare`, dev, and build, so `useAgent('suport')` fails the type check. Before the first of these runs, any name type checks.
+
+If the Agent name comes from runtime configuration rather than a literal, pass it directly to `useChat({ name })`.
 
 `useChat()` sends each message to the chat route of the Agent's `webChat()` Channel. When the Agent has no such Channel, the route answers 404 with a message that tells you to add `channels: { web: webChat() }`.
 

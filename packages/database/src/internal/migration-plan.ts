@@ -11,12 +11,13 @@ import { findMisplacedMigrations, findPostgresLedger, groupPostgresTargets, migr
 import { runsOnPglite } from "../runtime/postgres-env.ts"
 import { invariantError } from "@vite-hub/internal/invariant"
 
-import { applyD1Migrations, createD1Query, d1MigrationNamesFile, listD1Migrations, readD1Ledger } from "./d1-migrations.ts"
+import { applyD1Migrations, createD1Query, listD1Migrations, readD1Ledger } from "./d1-migrations.ts"
 import { readStartMigrations } from "./migrate-on-start.ts"
 import { migrationSqlFile, readMigrations, readPendingMigration } from "./migration-journal.ts"
-import { findRenumbered, hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchLedger, matchRecordedNames, matchRenamedRows, nameLedgerTables, toLedgerRow } from "./migration-ledger.ts"
+import { hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchLedger, matchRenamedRows, toLedgerRow } from "./migration-ledger.ts"
 import { addStatementBreakpoints, migrationParts, withoutNewTableDataLoss } from "./migration-sql.ts"
 import { postgresLedgerTable } from "./postgres-ledger.ts"
+import { matchSqliteRecordedHistory, quoteSqliteIdentifier, recordedLedgerTables, sqliteMigrationsTable } from "./sqlite-ledger.ts"
 
 import type postgres from "postgres"
 import type { Result } from "@vite-hub/runtime"
@@ -69,7 +70,6 @@ type MigrationTarget =
   | { kind: "pglite", path: string }
   | { kind: "postgres", url?: string }
 
-const sqliteMigrationsTable = "__drizzle_migrations"
 const createSqliteMigrationsTable = `CREATE TABLE IF NOT EXISTS ${sqliteMigrationsTable} (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric, name text, applied_at TEXT)`
 
 interface PostgresLedgerScope {
@@ -148,14 +148,6 @@ interface SqliteLedgers {
   recorded: Array<{ names: string[], table: string }>
 }
 
-function recordedLedgerTables(database: ResolvedDrizzleDatabaseConfig): string[] {
-  return [...new Set([...nameLedgerTables, ...database.cloudflare?.migrationsTable ? [database.cloudflare.migrationsTable] : []])]
-}
-
-function quoteSqliteIdentifier(name: string): string {
-  return `"${name.replaceAll("\"", "\"\"")}"`
-}
-
 async function withSqliteClient<T>(target: Extract<MigrationTarget, { kind: "libsql" | "local" }>, run: (client: ReturnType<typeof createClient>) => Promise<T>): Promise<T> {
   const client = createClient(target.kind === "local" ? { url: `file:${target.path}` } : { authToken: target.authToken, url: target.url })
   try {
@@ -206,23 +198,9 @@ function matchSqliteLedgers(ledgers: SqliteLedgers, entries: readonly MigrationE
   if (problem) return { problem }
   const { applied } = match
   const renamed = matchRenamedRows(rows, entries, applied)
-  const adopted = new Map([...renamed.keys()].map(tag => [tag, sqliteMigrationsTable]))
-  if (!ledgers.recorded.some(ledger => ledger.names.length)) return { adopted, applied, match, renamed }
-  const tags = new Set(entries.map(entry => entry.tag))
-  const files = listD1Migrations(migrationsDir).filter(file => tags.has(file.tag))
-  const unmatched = new Map<string, string>()
-  for (const { names, table } of ledgers.recorded) {
-    const recorded = matchRecordedNames(names, files)
-    for (const tag of recorded.applied.keys()) {
-      if (!applied.has(tag) && !adopted.has(tag)) adopted.set(tag, table)
-    }
-    for (const name of recorded.unmatched) unmatched.set(name, table)
-  }
-  const renumbered = findRenumbered([...unmatched.keys()], files, new Set([...applied, ...adopted.keys()]))
-  if (renumbered) {
-    const { moved, name } = renumbered
-    return { problem: `The migrations table ${unmatched.get(name)} lists ${name}, but that migration is now ${moved.name} (${moved.tag}), so ViteHub would apply it again. Restore ${d1MigrationNamesFile} next to the migrations, or set "${moved.tag}": "${name.replace(/\.sql$/, "")}.sql" in it.` }
-  }
+  const adopted = matchSqliteRecordedHistory(entries, new Set([...applied, ...renamed.keys()]), ledgers.recorded, () => listD1Migrations(migrationsDir))
+  if ("problem" in adopted) return adopted
+  for (const tag of renamed.keys()) adopted.set(tag, sqliteMigrationsTable)
   return { adopted, applied, match, renamed }
 }
 
@@ -420,7 +398,7 @@ export async function readMigrationPlan(
     }
     const ledgers = !entries.length || (target.kind === "local" && !existsSync(target.path))
       ? { recorded: [] }
-      : await withSqliteClient(target, client => readSqliteLedgers(client, recordedLedgerTables(database)))
+      : await withSqliteClient(target, client => readSqliteLedgers(client, recordedLedgerTables(database.cloudflare?.migrationsTable)))
     const match = matchSqliteLedgers(ledgers, entries, database.migrationsDir)
     if ("problem" in match) return [databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem: match.problem }), undefined]
     return [undefined, buildMigrationPlan(database, target, options, entries, match.applied, match.adopted)]
@@ -448,7 +426,7 @@ export async function adoptSqliteMigrations(
     const entries = readMigrations(database.migrationsDir, database.name)
     if (!entries.length) return
     await withSqliteClient(target, async (client) => {
-      const ledgers = await readSqliteLedgers(client, recordedLedgerTables(database))
+      const ledgers = await readSqliteLedgers(client, recordedLedgerTables(database.cloudflare?.migrationsTable))
       const match = matchSqliteLedgers(ledgers, entries, database.migrationsDir)
       if ("problem" in match) throw databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem: match.problem })
       if (!match.adopted.size) return
@@ -485,7 +463,7 @@ export async function migrateSplitSqlite(
   if (!scripts.some(script => script.needsSplit)) return
 
   return await withSqliteClient(target, async (client) => {
-    const ledgers = await readSqliteLedgers(client, recordedLedgerTables(database))
+    const ledgers = await readSqliteLedgers(client, recordedLedgerTables(database.cloudflare?.migrationsTable))
     const match = matchSqliteLedgers(ledgers, scripts, database.migrationsDir)
     if ("problem" in match) throw databaseErrorDiagnostics.DATABASE_MIGRATION_CHECK_FAILED({ database: database.name, problem: match.problem })
     const pending = scripts.filter(script => !match.applied.has(script.tag) && !match.adopted.has(script.tag))

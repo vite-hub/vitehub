@@ -139,12 +139,27 @@
         assert(Math.abs(gap - 8) < 1, `${edge} ${at}% ${label}: gap ${gap}`)
         return box
       }
+      // On the left and right edges the window starts 8px below the whole-page island, where the pill
+      // starts at its margin. Its point at `at` percent moves down by that difference, less toward the bottom end. The
+      // phone sheet keeps the whole height.
+      const below = vertical && innerWidth > 640 ? (Math.max(12, safe.top) + 40 - Math.max(collapsed ? 2 : 16, safe.top)) * (1 - at / 100) : 0
       const measure = (label) => {
         const box = panel.getBoundingClientRect()
         const pillPoint = vertical ? pillBox.top + pillBox.height * at / 100 : pillBox.left + pillBox.width * at / 100
         const windowPoint = vertical ? box.top + box.height * at / 100 : box.left + box.width * at / 100
-        assert(Math.abs(pillPoint - windowPoint) < 1, `${edge} ${at}% collapsed=${collapsed} safe=${JSON.stringify(safe)} ${label}: pill ${pillPoint}, window ${windowPoint}`)
+        assert(Math.abs(pillPoint + below - windowPoint) < 1, `${edge} ${at}% collapsed=${collapsed} safe=${JSON.stringify(safe)} ${label}: pill ${pillPoint}, window ${windowPoint}`)
         bounds(label)
+      }
+      // Below the top dock, the window clears the whole-page comments island at the top center (32px high, at
+      // max(12px, safe top)), also on a short screen and with a top inset. A tall screen keeps the window's full 640px
+      // height. The phone sheet takes the screen.
+      if (edge !== "top" && innerWidth > 640) {
+        const box = panel.getBoundingClientRect()
+        const island = new DOMRect(innerWidth / 2 - 100, Math.max(12, safe.top), 200, 32)
+        assert(box.top >= island.bottom + 8 - 1, `${edge} ${at}% collapsed=${collapsed} safe=${JSON.stringify(safe)}: the window top ${box.top} is 8px below the island bottom ${island.bottom}`)
+        if (safe.top === 60) assert(island.bottom === 92 && box.top >= 99, `${edge} ${at}% collapsed=${collapsed}: with a 60px top inset the island ends at 92 and the window starts at 100, got ${box.top}`)
+        assert(island.bottom <= box.top || box.right <= island.left || box.left >= island.right, `${edge} ${at}% collapsed=${collapsed}: the window covers the island`)
+        if (edge === "bottom" && innerHeight >= 760 && !safe.top && !safe.bottom) assert(Math.abs(box.height - 640) < 1, `${edge} ${at}%: the window keeps its 640px height, got ${box.height}`)
       }
       measure("default size")
       panel.style.width = "2000px"
@@ -200,7 +215,101 @@
       cases++
       await stop()
     }
-    result.textContent = `PASS: ${cases} dock states keep tabs reachable and windows aligned at default and oversized sizes, with zero, low and asymmetric safe areas; expanded windows stay within safe bounds; the hexagon fold keeps the bar size on every edge`
+    // A page with its own bar centered on the bottom edge, such as Drop's review toolbar, asks for the mark. The folded
+    // mark sits in the bottom corner, and the open pill goes up the side edge there, clear of the bar.
+    {
+      localStorage.removeItem(collapsedKey)
+      localStorage.removeItem(dockKey)
+      document.documentElement.setAttribute("data-vitehub-pill", "mark")
+      const pageBar = Object.assign(document.createElement("button"), { id: "page-bar", textContent: "Page controls" })
+      Object.assign(pageBar.style, { position: "fixed", left: "50%", bottom: "16px", width: "338px", height: "40px", translate: "-50% 0", background: "#333" })
+      document.body.append(pageBar)
+      try {
+        document.cookie = "vitehub-tools=1; Path=/"
+        await loadViteHubPageTools({ load: async () => ({ default(context) {
+          exit = context.exit
+          const [trigger, ...buttons] = ["Content", "Comments", "Console"].map(textContent => Object.assign(document.createElement("button"), { textContent }))
+          context.bar.append(trigger, ...buttons)
+          toolWindow = context.createWindow({ id: "mark-page", title: "Content", trigger })
+        } }) })
+        const pill = document.querySelector("vitehub-pill")
+        const toolbar = pill.shadowRoot.querySelector("div")
+        const mark = pill.shadowRoot.querySelector("button.mark")
+        const rest = async () => {
+          await new Promise(requestAnimationFrame)
+          while (toolbar.style.clipPath || pill.style.translate) await new Promise(requestAnimationFrame)
+          await new Promise(requestAnimationFrame)
+        }
+        const state = () => [pill.getAttribute("edge"), pill.style.getPropertyValue("--at"), pill.hasAttribute("collapsed")].join(" ")
+        await rest()
+        assert(state() === "bottom 100 true", `mark page: folded in the bottom corner, got ${state()}`)
+        const bar = pageBar.getBoundingClientRect()
+        const pageControlAtCenter = () => document.elementFromPoint(bar.x + bar.width / 2, bar.y + bar.height / 2)
+        const panel = () => document.querySelector("vitehub-window").shadowRoot.querySelector(".window").getBoundingClientRect()
+        const box = rect => `${rect.left}-${rect.right}, ${rect.top}-${rect.bottom}`
+        const meets = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+        const windowClear = when => {
+          const window = panel()
+          assert(!meets(window, pill.getBoundingClientRect()), `mark page: ${when}, the open window (${box(window)}) meets the pill (${box(pill.getBoundingClientRect())})`)
+          assert(!meets(window, bar), `mark page: ${when}, the open window (${box(window)}) covers the page's bar (${box(bar)})`)
+          const island = new DOMRect(innerWidth / 2 - 100, 12, 200, 32)
+          assert(window.top >= island.bottom + 8 - 1, `mark page: ${when}, the open window top ${window.top} is not 8px below the island`)
+          // A short landscape screen, such as a phone on its side, still leaves room to read a list below the 44px header.
+          assert(window.height - 45 >= 100, `mark page: ${when}, the open window is ${window.height}px high, which leaves less than 100px for its body`)
+        }
+        if (innerWidth >= 700) {
+          toolWindow.show()
+          await rest()
+          windowClear("with the folded mark")
+          assert(pageControlAtCenter() === pageBar, "mark page: the retained window starts clear of the page control")
+        }
+        mark.click()
+        await rest()
+        assert(state() === "right 100 false", `mark page: opens up the right edge, got ${state()}`)
+        const open = pill.getBoundingClientRect()
+        const overlaps = open.left < bar.right && open.right > bar.left && open.top < bar.bottom && open.bottom > bar.top
+        // Below about 670px wide the side pill still meets a bar this wide.
+        if (innerWidth >= 700) {
+          assert(!overlaps, `mark page: the open pill (${open.left}-${open.right}, ${open.top}-${open.bottom}) covers the page's bar (${bar.left}-${bar.right}, ${bar.top}-${bar.bottom})`)
+          windowClear("with the pill open up the side")
+          assert(pageControlAtCenter() === pageBar, "mark page: opening the pill keeps the page control clickable with a retained window")
+          const expand = document.querySelector("vitehub-window").shadowRoot.querySelector(".expand")
+          expand.click()
+          await rest()
+          assert(!meets(panel(), pill.getBoundingClientRect()), `mark page: the expanded window (${box(panel())}) meets the open pill (${box(pill.getBoundingClientRect())})`)
+          assert(!meets(panel(), bar), `mark page: the expanded window (${box(panel())}) covers the page's bar (${box(bar)})`)
+          expand.click()
+          await rest()
+        }
+        if (innerWidth <= 640) {
+          toolWindow.show()
+          await rest()
+          assert(!meets(panel(), pill.getBoundingClientRect()), `mark page: the phone sheet (${box(panel())}) meets the open pill (${box(pill.getBoundingClientRect())})`)
+          // Beside the pill or above it, the sheet keeps the 300px minimum width or the screen width, and room for a list.
+          assert(panel().width >= Math.min(300, innerWidth - 32) - 1, `mark page: the phone sheet is ${panel().width}px wide on a ${innerWidth}px screen`)
+          assert(panel().height - 45 >= 40, `mark page: the phone sheet is ${panel().height}px high on a ${innerHeight}px screen`)
+          // A window expanded on a wider screen stays expanded when the screen narrows, and the phone sheet hides Restore.
+          const sheet = document.querySelector("vitehub-window").shadowRoot.querySelector(".window")
+          sheet.classList.add("expanded")
+          await rest()
+          assert(!meets(panel(), pill.getBoundingClientRect()), `mark page: the expanded phone sheet (${box(panel())}) meets the open pill (${box(pill.getBoundingClientRect())})`)
+          sheet.classList.remove("expanded")
+          toolWindow.hide()
+        }
+        mark.click()
+        await rest()
+        await new Promise(resolve => setTimeout(resolve, 50))
+        assert(state() === "bottom 100 true", `mark page: folds back to the bottom corner, got ${state()}`)
+        assert([localStorage.getItem(dockKey), localStorage.getItem(collapsedKey)].every(value => value === null), "mark page: stores nothing")
+        cases++
+        await stop()
+      }
+      finally {
+        pageBar.remove()
+        document.documentElement.removeAttribute("data-vitehub-pill")
+      }
+    }
+    result.textContent = `PASS: ${cases} dock states keep tabs reachable and windows aligned at default and oversized sizes, with zero, low and asymmetric safe areas; expanded windows stay within safe bounds; the hexagon fold keeps the bar size on every edge; on a page that asks for the mark the open pill goes up the side edge, clear of its bar, and its window stands beside it`
   } catch (error) {
     result.textContent = `FAIL: ${error.stack}`
     throw error

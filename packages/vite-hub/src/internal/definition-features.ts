@@ -1,7 +1,7 @@
 import { relative, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { hasDefinitionFiles } from "@vite-hub/internal/definition-catalog"
+import { hasDefinitionFiles, hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
 import { features } from "@vite-hub/internal/features"
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
@@ -12,10 +12,10 @@ import type { Plugin } from "vite"
 
 /**
  * The features that a Definition file turns on when the app does not set their key, such as Auth with
- * `server/auth.ts` or Queue with `server/queues/`. `x: false` keeps a feature off, and `x: {…}` sets its options.
+ * `server/auth.ts`, Database with `server/databases/`, or Queue with `server/queues/`. `x: false` keeps a feature off, and `x: {…}` sets its options.
  * The feature catalog lists the files of each feature in `enabledByDiscovery`.
  */
-const definitionFeatureIds = ["agent", "auth", "browser", "channels", "connections", "queue", "realtime", "schedule", "workflow", "workspace"] as const
+const definitionFeatureIds = ["agent", "auth", "browser", "channels", "connections", "database", "queue", "realtime", "schedule", "workflow", "workspace"] as const
 
 type DefinitionFeature = (typeof definitionFeatureIds)[number]
 
@@ -29,14 +29,23 @@ interface DefinitionProject {
   serverDirs?: readonly string[]
 }
 
+export function findAuthDefinitionFile(project: DefinitionProject): string | undefined {
+  if (ownerModules.authVite) return ownerModules.authVite.discoverProjectAuthDefinition(project)?.definition.handler
+  const names = features.auth.enabledByDiscovery ?? []
+  return [project.viteRoot ?? project.projectRoot, project.projectRoot].flatMap(root => [
+    ...(project.serverDirs ?? [resolve(root, "server")]).flatMap(directory => names.map(name => resolve(directory, name))),
+    ...names.map(name => resolve(root, `server.${name}`)),
+  ]).find(hasDefinitionFiles)
+}
+
 /** The first Definition file or folder of each feature whose key is unset, relative to the project root. */
 function discoverDefinitionFeatures(options: DefinitionFeatureOptions, project: DefinitionProject): Map<DefinitionFeature, string> {
   const serverDirs = project.serverDirs ?? ["server"]
   const found = new Map<DefinitionFeature, string>()
   for (const id of definitionFeatureIds) {
     if (options[id] !== undefined) continue
-    const file = serverDirs.flatMap(directory => (features[id].enabledByDiscovery ?? []).map(name => resolve(project.projectRoot, directory, name)))
-      .find(candidate => hasDefinitionFiles(candidate))
+    const file = id === "auth" ? findAuthDefinitionFile(project) : serverDirs.flatMap(directory => (features[id].enabledByDiscovery ?? []).map(name => resolve(project.projectRoot, directory, name)))
+      .find(id === "database" ? hasServerDatabaseDefinitions : hasDefinitionFiles)
     if (file) found.set(id, relative(project.projectRoot, file))
   }
   // The Agent package serves the route of a Channel that receives webhooks, so that Channel file turns Agents on too.
@@ -63,6 +72,11 @@ function missingPackages(id: DefinitionFeature): string[] {
 export function resolveDefinitionFeatures<T extends DefinitionFeatureOptions>(options: T, project: DefinitionProject): T {
   const found = discoverDefinitionFeatures(options, project)
   if (!found.size) return options
+  checkDefinitionPackages(found)
+  return { ...options, ...Object.fromEntries([...found.keys()].map(id => [id, true])) }
+}
+
+export function checkDefinitionPackages(found: ReadonlyMap<DefinitionFeature, string>) {
   let missing = [...found.keys()].filter(id => missingPackages(id).length)
   if (missing.length) {
     // The app can install a package after an earlier check, such as after this error in a dev session. Check again.
@@ -78,7 +92,6 @@ export function resolveDefinitionFeatures<T extends DefinitionFeatureOptions>(op
       packages: packages.join(", "),
     })
   }
-  return { ...options, ...Object.fromEntries([...found.keys()].map(id => [id, true])) }
 }
 
 /**
