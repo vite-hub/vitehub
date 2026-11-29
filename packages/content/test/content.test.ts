@@ -1038,6 +1038,21 @@ describe("renderContentHtml", () => {
     expect(html).not.toMatch(/<(formula|typeset-styles)[\s>]/)
     expect(await renderContentHtml(guide, { components: { alert: () => "<aside>custom</aside>" } })).toContain("<aside>custom</aside>")
   })
+
+  it("renders the body, not the frontmatter, unless the author writes ::properties", async () => {
+    const content = defineContent({ route: false, source: { async items() {
+      return [
+        { key: "post", path: "post.md", content: "---\ntitle: Launch notes\nauthor: Ada\ndate: 2026-11-01\n---\n\n# Launch\n" },
+        { key: "review", path: "review.md", content: "---\nauthor: Ada\n---\n\n# Review\n\n::properties\n::\n" },
+      ]
+    } } })
+    const post = (await content.get("/post"))!
+    expect(post.nodes.some(node => Array.isArray(node) && node[0] === "properties")).toBe(false)
+    const html = await renderContentHtml(post)
+    expect(html).toContain("<h1 id=\"launch\">Launch</h1>")
+    expect(html).not.toContain("Ada")
+    expect(await renderContentHtml((await content.get("/review"))!)).toContain("Ada")
+  })
 })
 
 describe("defineContentHandler", () => {
