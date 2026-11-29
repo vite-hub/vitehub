@@ -58,6 +58,7 @@ Payloads, context, and results are JSON. Nested `Blob` and `Uint8Array` values t
 | `unsafeHostProcess` | Always available. |
 
 ```ts [server/api/review.post.ts]
+import { defineEventHandler } from 'h3'
 import { checkSandboxTask, runSandboxTask } from 'vite-hub/sandbox/task'
 
 export default defineEventHandler(async () => {
