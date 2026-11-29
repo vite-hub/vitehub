@@ -108,6 +108,7 @@ interface InternalScheduleNitroConfigOptions extends ScheduleNitroConfigOptions 
   memoryProcessStores?: boolean
   preliminary?: boolean
   hints?: ViteHubHintsConfig
+  resolvedNitroPreset?: string
 }
 
 interface InternalScheduleVitePluginOptions extends ScheduleOptions {
@@ -773,6 +774,9 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
   const cronOverrides = resolveCronOverrides(options.cron, (options as InternalScheduleNitroConfigOptions).preliminary ? undefined : definitions, options)
   const installNitroPlugin = shouldInstallNitroSchedulePlugin(definitions, options, startableDefinitions.length)
   const nitroPreset = readNitroPreset(options.nitro)
+  if (options.command === "build" && !internal.preliminary && keepsScheduleRunsInWorkerMemory(internal.resolvedNitroPreset ?? nitroPreset, Boolean(processRuntime), definitions.length + startableDefinitions.length)) {
+    reportViteHubHint(hints, scheduleErrorDiagnostics.SCHEDULE_RUNS_IN_WORKER_MEMORY())
+  }
   const standaloneProviderSource = selectStandaloneProviderSource(definitions, options)
   const vercelDefinitions = options.command === "build"
     && nitroPreset.startsWith("vercel")
@@ -790,9 +794,6 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
 
   if (processRuntime && options.command === "build" && !internal.preliminary && !internal.leaseDatabaseImport) {
     reportViteHubHint(hints, scheduleErrorDiagnostics.SCHEDULE_PROCESS_CLAIMS_IN_MEMORY())
-  }
-  if (options.command === "build" && !internal.preliminary && keepsScheduleRunsInWorkerMemory(nitroPreset, Boolean(processRuntime), definitions.length + startableDefinitions.length)) {
-    reportViteHubHint(hints, scheduleErrorDiagnostics.SCHEDULE_RUNS_IN_WORKER_MEMORY())
   }
   const nitroDefinitions = selectHostCronDefinitions(definitions, options)
   const nitroCrons = options.command === "build" ? await readDefinitionCrons(nitroDefinitions, cronOverrides) : new Map<string, string>()
@@ -957,6 +958,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
           nitroOwnsPaths: hasNitroConfigContext(config),
           ...storage,
           hints: config,
+          resolvedNitroPreset: nitroPreset,
           root: config.root,
           serverDirs,
         } as InternalScheduleNitroConfigOptions)

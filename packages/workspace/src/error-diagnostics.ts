@@ -155,7 +155,7 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Read `error.cause` for the first error. Make sure that the module of the Workspace loads without errors and exports its Definition: the default export of a file in `server/workspaces/`, or the export that the Vite plugin names in its Workspace contribution. Then restart the dev server or build again.",
     },
     WORKSPACE_STORE_IN_WORKER_MEMORY: {
-      why: "This Cloudflare build sets no Workspace `store`, so each Workspace without its own `store` keeps the files that the app writes in the memory of the Worker isolate. The files are lost when the isolate stops, and other isolates do not see them. Sources still read from the bundle.",
+      why: "At least one Workspace in this Cloudflare build uses the default Memory Store. It keeps the files that the app writes in the memory of the Worker isolate. The files are lost when the isolate stops, and other isolates do not see them. Sources still read from the bundle.",
       fix: "Set `workspace: { store: { driver: \"cloudflare\" } }` in `vitehub()` to keep the files in Cloudflare Artifacts, or use `{ driver: \"github\" }`. To keep the memory Store on purpose, set `store: { driver: \"memory\" }`, and the build does not print this notice.",
     },
 

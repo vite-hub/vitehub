@@ -1007,10 +1007,21 @@ describe("hubWorkspace", () => {
 
   it.each([
     { label: "warns when a Cloudflare build keeps written files in Worker memory", options: { hosting: "cloudflare-module" }, notice: true },
+    { label: "warns for Nitro's resolved Cloudflare preset", options: {}, preset: "cloudflare-module", notice: true },
+    { label: "uses Nitro's Node preset over the host fallback", options: { hosting: "cloudflare-module" }, preset: "node-server", notice: false },
+    { label: "warns for empty module Store options", options: { hosting: "cloudflare-module", store: {} }, notice: true },
+    { label: "warns for empty Definition Store options", options: { hosting: "cloudflare-module", store: { driver: "memory" } }, definition: "{ store: {} }", notice: true },
+    { label: "warns for a literal Definition that only Vite can load", options: { assets: false, hosting: "cloudflare-module" }, definition: "{ rootDir }", notice: true },
     { label: "does not warn when the app chose the memory Store", options: { hosting: "cloudflare-module", store: { driver: "memory" } }, notice: false },
     { label: "does not warn for a Node build", options: { hosting: "node-server" }, notice: false },
-  ])("$label", async ({ options, notice }) => {
+  ])("$label", async ({ definition, options, preset, notice }) => {
     const root = await createViteRoot()
+    if (definition) {
+      const imports = options.assets === false ? 'import rootDir from "virtual:root-dir"\n' : ""
+      await writeFile(join(root, "src/docs.workspace.ts"), `${imports}export default ${definition}\n`)
+    }
+    await mkdir(join(root, ".vitehub"), { recursive: true })
+    await writeFile(join(root, ".vitehub", "hints.json"), '{"hints":[{"code":"STALE"}]}')
     const { hubWorkspace } = await import("../src/vite.ts")
     const plugin = hubWorkspace(options as never)
     const config = mergedConfigHook(plugin.config) as (
@@ -1020,9 +1031,13 @@ describe("hubWorkspace", () => {
     const warn = vi.fn()
 
     await config({ nitro: {}, root }, { command: "build", mode: "production" })
+    if (preset) {
+      const nitro = { options: { preset, devServer: {} } }
+      plugin.nitro?.setup(nitro)
+    }
     await (plugin.configResolved as (config: Record<string, unknown>) => Promise<void>)({ command: "build", logger: { warn }, root })
 
-    const hints = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8").catch(() => "{\"hints\":[]}")) as { hints: Array<{ code: string }> }
+    const hints = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8")) as { hints: Array<{ code: string }> }
     if (notice) {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("keeps the files that the app writes in the memory of the Worker isolate"))
       expect(hints.hints).toEqual([expect.objectContaining({ code: "WORKSPACE_STORE_IN_WORKER_MEMORY" })])

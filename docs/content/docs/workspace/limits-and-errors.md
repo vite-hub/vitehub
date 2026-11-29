@@ -12,7 +12,7 @@ Each Workspace name has one definition.
 
 - `WORKSPACE_B0003`: a discovered file and a [contributed Workspace](/docs/workspace/configure#contribute-workspace-definitions-from-a-package) share a name, or two contributions share one.
 - `WORKSPACE_B0004`: a contribution is not `{ name, definition: { module, export? }, reason? }`, or its `definition.module` is relative.
-- [`WORKSPACE_STORE_IN_WORKER_MEMORY`](/docs/workspace/diagnostics/workspace_store_in_worker_memory): a notice, not an error. A Cloudflare build gives a Workspace without a `store` the Memory Store, which loses written files when the isolate stops. Select [Cloudflare Artifacts](/docs/workspace/hosts#cloudflare-artifacts) or GitHub, or set `store: { driver: 'memory' }` to keep Memory on purpose.
+- [`WORKSPACE_STORE_IN_WORKER_MEMORY`](/docs/workspace/diagnostics/workspace_store_in_worker_memory): a notice, not an error. A Workspace uses the default Memory Store on Cloudflare and loses written files when the isolate stops. Select [Cloudflare Artifacts](/docs/workspace/hosts#cloudflare-artifacts) or GitHub, or set `store: { driver: 'memory' }` to keep Memory on purpose.
 - `WORKSPACE_B0005`: the build cannot load a definition, and its source does not show a literal object with no `store` or with a literal store whose `driver` is not `cloudflare`. So the build cannot write the Artifacts binding that the store may need. Set the store in the `workspace` config.
 
 ## Paths and Sources
