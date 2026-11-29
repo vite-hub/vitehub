@@ -281,6 +281,13 @@
           expand.click()
           await rest()
         }
+        if (innerWidth <= 640) {
+          toolWindow.show()
+          await rest()
+          assert(!meets(panel(), pill.getBoundingClientRect()), `mark page: the phone sheet (${box(panel())}) meets the open pill (${box(pill.getBoundingClientRect())})`)
+          assert(panel().width >= innerWidth - 32 - 1, `mark page: the phone sheet is ${panel().width}px wide on a ${innerWidth}px screen`)
+          toolWindow.hide()
+        }
         mark.click()
         await rest()
         await new Promise(resolve => setTimeout(resolve, 50))

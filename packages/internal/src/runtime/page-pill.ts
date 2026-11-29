@@ -441,6 +441,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
       ? { edge: "bottom", at: next.at < 50 ? 0 : 100 }
       : undefined
   const vertical = () => shown.edge === "left" || shown.edge === "right"
+  const phoneSheet = matchMedia("(max-width: 640px)")
   const place = (next: ViteHubPageToolsDock) => {
     dock = next
     const collapsed = pill.hasAttribute("collapsed")
@@ -451,8 +452,8 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     pill.style.setProperty("--at", String(shown.at))
     const hexagon = viteHubPageHexagonSize(pill)
     const thickness = collapsed ? vertical() ? hexagon.width : hexagon.height : vertical() ? toolbar.offsetWidth : toolbar.offsetHeight
-    // Open in the corner, the window stands 8px beside the upright pill, which can wrap, at the default bar height.
-    const besidePill = corner && !collapsed ? { beside: toolbar.offsetWidth + 8 } : { thickness: toolbar.offsetHeight }
+    // Open in the corner, the window stands 8px beside the upright pill, which can wrap, at the default bar height. The phone sheet spans the screen, so it stands above the pill.
+    const besidePill = corner && !collapsed && !phoneSheet.matches ? { beside: toolbar.offsetWidth + 8 } : { thickness: toolbar.offsetHeight }
     options.onPlace?.(corner ? { ...corner, collapsed: false, ...besidePill } : { ...shown, collapsed, thickness })
     // Collapsed, the mark moves to the hexagon at the bar's center. It only translates, so the bar keeps its size and
     // the clip morph is not cut short by the resize animation below.
@@ -544,6 +545,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   // The initial placement callback can also end the owner's lifetime.
   if (!signal.aborted) {
     resized.observe(toolbar)
+    phoneSheet.addEventListener("change", () => place(dock), { signal })
     options.markOnly?.watch(() => {
       opened = false
       // A fold hides the focused button of a segment. The focus moves to the mark, which stays, and not to the page.
