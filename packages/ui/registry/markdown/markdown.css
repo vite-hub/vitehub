@@ -146,6 +146,11 @@
     font-size: inherit;
   }
 
+  [data-numbered] [data-slot="code-block-line"][data-line]::before {
+    content: attr(data-line);
+    content: attr(data-line) / "";
+  }
+
   [data-slot="dialog-trigger"][data-markdown-image] {
     align-items: center;
     appearance: none;
