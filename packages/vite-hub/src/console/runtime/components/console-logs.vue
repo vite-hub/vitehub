@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import * as v from "valibot";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/vue/dialog";
 import { CopyButton } from "@vite-hub/ui";
@@ -53,8 +53,16 @@ const {
   scrollTo,
 } = useVirtualList(entries, { itemHeight: () => (phone.value ? 52 : 32), overscan: 8 });
 const source = ref<LogSourceInfo>();
-// Without an open event in the URL, or when the open event left the list, the newest event shows.
-const selected = computed(() => entries.value.find((entry) => entry.id === selectedId.value) ?? entries.value[0]);
+const opened = shallowRef<LogEntry>();
+watch([entries, selectedId], () => {
+  const entry = entries.value.find((item) => item.id === selectedId.value);
+  if (entry || !selectedId.value) opened.value = entry;
+});
+const selected = computed(() =>
+  entries.value.find((entry) => entry.id === selectedId.value)
+  ?? (opened.value?.id === selectedId.value ? opened.value : undefined)
+  ?? entries.value[0],
+);
 function marked(entry: LogEntry): boolean {
   return phone.value ? selectedId.value === entry.id : selected.value?.id === entry.id;
 }
@@ -175,6 +183,7 @@ function schedule() {
 }
 watch(following, schedule);
 watch([text, level], () => {
+  opened.value = undefined;
   clearTimeout(debounce);
   request?.abort();
   debounce = setTimeout(() => load(), 250);
