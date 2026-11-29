@@ -192,7 +192,7 @@ class SandboxProcessRecord {
 
 /** The RPC methods of the generated Sandbox Durable Object, matching `CloudflareSandboxStub`. */
 export interface CloudflareSandboxDurableObject {
-  check(): Promise<void>;
+  check(includeStartFailure?: boolean): Promise<void>;
   configure(configuration: CloudflareSandboxConfiguration): Promise<void>;
   deleteFile(path: string): Promise<{ success: boolean }>;
   destroy(): Promise<void>;
@@ -311,9 +311,9 @@ export function createCloudflareSandboxDurableObject(
       if (this.#ctx.container?.running) await this.#ctx.container.destroy();
     }
 
-    async check() {
+    async check(includeStartFailure = true) {
       this.#container();
-      if (this.#startFailure && Date.now() < this.#startFailure.until) throw this.#startFailure.error;
+      if (includeStartFailure && this.#startFailure && Date.now() < this.#startFailure.until) throw this.#startFailure.error;
     }
 
     async cancelExec(id: string) {

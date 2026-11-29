@@ -464,7 +464,7 @@ The process prints:
 
 The Definition entrypoint does not import `@vite-hub/sandbox/task`. ViteHub calls its default function with `(payload, context)` and returns its awaited result.
 
-`checkSandboxTask(name)` checks that this host can run the task without running it, and returns `[error, { provider }]`. The error has the code that a run would get, such as `SANDBOX_TASK_DOCKER_UNAVAILABLE`, `SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING`, or `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`. The Cloudflare check does not start the Container.
+`checkSandboxTask(name)` checks provider prerequisites without opening a Sandbox or running the task. It returns `[undefined, { provider }]` or `[error, undefined]`. On Cloudflare it checks the binding and Container without starting it, and checks for a recent start failure only for a configured `sandboxId`. On Docker it checks the daemon version and any requirements for isolated egress. On Vercel it resolves credentials without verifying API access or prompting for login. A successful check does not guarantee a run will start.
 
 ### Provider and lifecycle limits
 

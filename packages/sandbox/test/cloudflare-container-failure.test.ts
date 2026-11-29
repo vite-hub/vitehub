@@ -161,5 +161,6 @@ it("check() answers without starting the Container, and reports a recent start f
 
   await expect(object.exec("echo hi")).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED" });
   await expect(object.check()).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED" });
-  await expect(sandboxObject(undefined).check()).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_CONTAINER_MISSING" });
+  await expect(object.check(false)).resolves.toBeUndefined();
+  await expect(sandboxObject(undefined).check(false)).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_CONTAINER_MISSING" });
 });

@@ -152,10 +152,14 @@ export function createCloudflareRuntime(options: CloudflareSandboxOptions): Sand
   });
 }
 
-export async function checkCloudflareSandbox(namespace: CloudflareDurableObjectNamespace, signal?: AbortSignal): Promise<void> {
+export async function checkCloudflareSandbox(namespace: CloudflareDurableObjectNamespace, options: { sandboxId?: string; normalizeId?: boolean; signal?: AbortSignal } = {}): Promise<void> {
+  const target = cloudflareSandboxTarget(namespace, options.sandboxId || "vitehub-check", options.normalizeId);
+  await withCloudflareRequest("check", { idempotent: true, signal: options.signal, timeout: cloudflareControlPlaneTimeout }, async () => await target.check(Boolean(options.sandboxId)));
+}
+
+function cloudflareSandboxTarget(namespace: CloudflareDurableObjectNamespace, id: string, normalizeId?: boolean) {
   // SAFETY: the namespace binds the generated class, whose RPC methods implement CloudflareSandboxDurableObject.
-  const target = namespace.get(namespace.idFromName("vitehub-check")) as CloudflareSandboxDurableObject;
-  await withCloudflareRequest("check", { idempotent: true, signal, timeout: cloudflareControlPlaneTimeout }, async () => await target.check());
+  return namespace.get(namespace.idFromName(normalizeId ? id.toLowerCase() : id)) as CloudflareSandboxDurableObject;
 }
 
 function getCloudflareSandbox(
@@ -164,8 +168,7 @@ function getCloudflareSandbox(
   options: CloudflareSandboxOptions["cloudflare"] = {},
   networkPolicy: NormalizedSandboxNetworkPolicy = "allow-all",
 ): CloudflareSandboxStub {
-  // SAFETY: the namespace binds the generated class, whose RPC methods implement CloudflareSandboxDurableObject.
-  const target = namespace.get(namespace.idFromName(options.normalizeId ? id.toLowerCase() : id)) as CloudflareSandboxDurableObject;
+  const target = cloudflareSandboxTarget(namespace, id, options.normalizeId);
   let configured: Promise<void> | undefined;
   const ready = async () => {
     configured ??= target.configure({ keepAlive: options.keepAlive, networkPolicy, sleepAfter: options.sleepAfter })

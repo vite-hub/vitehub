@@ -3655,6 +3655,9 @@ importers:
 
   packages/sandbox:
     dependencies:
+      '@vercel/oidc':
+        specifier: 4.0.0
+        version: 4.0.0
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime

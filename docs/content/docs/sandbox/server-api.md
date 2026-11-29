@@ -11,7 +11,7 @@ icon: i-lucide-code-2
 | Import | Use |
 | --- | --- |
 | `runSandboxTask` from `vite-hub/sandbox/task` | Run a task by name. Returns `[error, data]`. |
-| `checkSandboxTask` from `vite-hub/sandbox/task` | Check that the host can run a task, without running it. Returns `[error, { provider }]`. |
+| `checkSandboxTask` from `vite-hub/sandbox/task` | Check provider prerequisites without running a task. Returns `[undefined, { provider }]` or `[error, undefined]`. |
 | `defineSandboxTask` from `vite-hub/sandbox/task` | Declare a free-form `<path>.sandbox-task.ts` task. |
 | `resolveSandboxTaskRunner` from `vite-hub/sandbox/task` | Get a runner and read its `executionAuthority` before execution. |
 | `readRequestPayload`, `readValidatedPayload` from `vite-hub/sandbox/task` | Read the JSON body of a request event with [Standard Context](/docs/runtime/context#standard-context) properties, then validate it with a Standard Schema or a function. |
@@ -48,13 +48,13 @@ Payloads, context, and results are JSON. Nested `Blob` and `Uint8Array` values t
 
 ## Check the provider before a run
 
-`checkSandboxTask(name, { signal }?)` checks that this host can run the task, and runs no task. It returns `[undefined, { provider }]`, or `[error, undefined]` with the code that a run would get in `error.code`, and the fix in `error.cause`. The check is cheap:
+`checkSandboxTask(name, { signal }?)` checks provider prerequisites without opening a Sandbox or running the task. It returns `[undefined, { provider }]` or `[error, undefined]`. A successful check does not guarantee that a subsequent run can start.
 
 | Provider | Check |
 | --- | --- |
-| `container`, `vite dev` | `docker version` reaches a daemon, else `SANDBOX_TASK_DOCKER_UNAVAILABLE`. |
-| `cloudflare` | The binding exists and its Durable Object has a Container, else `SANDBOX_TASK_R0071` or `SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING`. A Container that failed to start in the last 30 seconds gives `SANDBOX_TASK_CLOUDFLARE_CONTAINER_START_FAILED`. The Container does not start. |
-| `vercel` | `@vercel/sandbox` loads, and credentials or the deployment OIDC token are set, else `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`. |
+| `container`, `vite dev` | Docker must reach a daemon, else `SANDBOX_TASK_DOCKER_UNAVAILABLE`. The check also requires Docker Engine 28 or newer and checks the daemon platform for isolated egress. |
+| `cloudflare` | The binding exists and its Durable Object has a Container, else `SANDBOX_TASK_R0071` or `SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING`. With a configured `sandboxId`, a start failure on that instance in the last 30 seconds gives `SANDBOX_TASK_CLOUDFLARE_CONTAINER_START_FAILED`. Without a configured ID, only the binding and Container are checked. The probe does not start a Container. |
+| `vercel` | `@vercel/sandbox` loads and static credentials are present or a Vercel OIDC token resolves from request context, a token file, or the environment. If credentials cannot be resolved, the check returns `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`. It does not verify Vercel API access or prompt for login. |
 | `unsafeHostProcess` | Always available. |
 
 ```ts [server/api/review.post.ts]

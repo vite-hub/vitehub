@@ -25,7 +25,11 @@ export async function resolveCloudflareTaskSandbox(options: SandboxTaskOptions) 
   }
 
   return {
-    check: async (signal?: AbortSignal) => await checkCloudflareSandbox(namespace as CloudflareSandboxOptions['namespace'], signal),
+    check: async (signal?: AbortSignal) => await checkCloudflareSandbox(namespace as CloudflareSandboxOptions['namespace'], {
+      sandboxId: options.provider.sandboxId,
+      normalizeId: options.provider.normalizeId,
+      signal,
+    }),
     provider: 'cloudflare' as const,
     sandboxId: options.provider.sandboxId,
     resolveSandbox: async (requirements: readonly string[]) => await resolveCloudflareSandbox(

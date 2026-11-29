@@ -1,6 +1,6 @@
 import type { Sandbox, SandboxNetworkPolicy, SandboxOpenOptions, VercelSandboxNetworkPolicy } from '../../../index.ts'
 import type { ContainerSandboxEgress } from '../../../internal/container.ts'
-import { assertDockerReachable, createContainerRuntime } from '../../../internal/container.ts'
+import { createContainerRuntime } from '../../../internal/container.ts'
 import { resolveRemoteSandboxRuntime } from '../../../internal/remote.ts'
 import { sandboxTaskErrorDiagnostics } from '../../error-diagnostics.ts'
 import { readSandboxTaskErrorMetadata } from '../error-normalization.ts'
@@ -35,7 +35,7 @@ export async function resolveContainerTaskSandbox(options: { provider?: Containe
   return {
     check: async (signal) => {
       try {
-        await assertDockerReachable({ docker, signal })
+        await runtime.check(signal)
       }
       catch (error) {
         throw dockerUnavailable(error)

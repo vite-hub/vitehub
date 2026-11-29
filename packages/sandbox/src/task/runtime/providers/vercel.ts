@@ -3,6 +3,7 @@ import { resolveVercelSandbox } from '../../../internal/vercel.ts'
 import { loadVercelSandbox, type VercelSandboxCreateOptions, type VercelSandboxInstance } from '../../../vercel.ts'
 import { resolveVercelSandboxTaskVcpus } from '../../size.ts'
 import { readEnv } from '@vite-hub/internal/env'
+import { getVercelOidcToken } from '@vercel/oidc'
 import { sandboxTaskErrorDiagnostics } from '../../error-diagnostics.ts'
 import { DEFAULT_SANDBOX_TASK_TIMEOUT_MS } from '../provider-resolution'
 import { vercelCredentialEnv } from '../../vercel-credentials.ts'
@@ -62,28 +63,31 @@ export async function resolveVercelTaskSandbox(options: SandboxTaskOptions) {
   return {
     check: async () => {
       await loadVercelSandbox()
-      if (!credentials && !canUseVercelOidc())
-        throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING()
+      if (!credentials) {
+        try {
+          await getVercelOidcToken()
+        }
+        catch (cause) {
+          throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING({ cause })
+        }
+      }
     },
     provider: 'vercel' as const,
     resolveSandbox: async (requirements: readonly string[]) => await resolveVercelSandbox(
-      { ...sandboxOptions, create: withPlanLimitError(await loadVercelSandbox()) },
+      { ...sandboxOptions, create: withVercelTaskErrors(await loadVercelSandbox()) },
       requirements,
     ),
   }
 }
 
-function canUseVercelOidc() {
-  const env = typeof process !== 'undefined' ? process.env : {}
-  return !!readEnv(env, 'VERCEL_OIDC_TOKEN') || env.VERCEL === '1'
-}
-
-function withPlanLimitError(create: (options: VercelSandboxCreateOptions) => Promise<VercelSandboxInstance>) {
+function withVercelTaskErrors(create: (options: VercelSandboxCreateOptions) => Promise<VercelSandboxInstance>) {
   return async (createOptions: VercelSandboxCreateOptions) => {
     try {
       return await create(createOptions)
     }
     catch (error) {
+      if (error instanceof Error && (error.name === 'LocalOidcContextError' || error.name === 'VercelOidcContextError'))
+        throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING({ cause: error })
       const limit = error instanceof Error ? vercelTimeoutLimit(error.message) : undefined
       if (limit && createOptions.timeout !== undefined)
         throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_TIMEOUT_LIMIT({ cause: error, limit, timeout: createOptions.timeout })
