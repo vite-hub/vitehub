@@ -152,17 +152,14 @@ describe("generated result error Nitro handler", () => {
     expect(await response?.json()).toEqual({ code: "EXAMPLE_BROKEN" })
   })
 
-  it("answers the ViteHub error that Nuxt wraps when a route of h3 throws it", async () => {
-    const thrown = errors.EXAMPLE_CONFLICT()
-    const scrubbed = Object.assign(new Error("Server Error"), { name: "HTTPError", status: 409, cause: thrown })
-    const response = await resultErrorHandler(false)(scrubbed, json())
-    expect(response?.status).toBe(409)
-    expect(await response?.json()).toEqual({ code: "EXAMPLE_CONFLICT" })
+  it("leaves an HTTPError that the app made from a ViteHub error to the next handler", async () => {
+    const explicit = Object.assign(new Error("Server Error"), { name: "HTTPError", status: 409, cause: errors.EXAMPLE_CONFLICT() })
+    expect(await resultErrorHandler(false)(explicit, json())).toBeUndefined()
   })
 
-  it("leaves an HTTPError that the app made from a ViteHub error to the next handler", async () => {
-    const explicit = Object.assign(new Error("Record is taken."), { name: "HTTPError", status: 422, cause: errors.EXAMPLE_CONFLICT() })
-    expect(await resultErrorHandler(false)(explicit, json())).toBeUndefined()
+  it("does not look through an arbitrary cause chain", async () => {
+    const cause = new Error("Provider failed", { cause: errors.EXAMPLE_FAILED() })
+    expect(await resultErrorHandler(false)(unhandled(cause), json())).toBeUndefined()
   })
 
   it("leaves a serialized ViteHubError to the next handler", async () => {
@@ -304,7 +301,8 @@ describe("generated result error Nitro handler", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-result-error-frameworks-"))
     onTestFinished(() => rm(root, { force: true, recursive: true }))
     const nuxtRequire = createRequire(createRequire(import.meta.url).resolve("nuxt/package.json"))
-    const legacyHandler = join(dirname(nuxtRequire.resolve("@nuxt/nitro-v3-server/package.json")), "dist/runtime/compat/legacy-handler.mjs")
+    const compatDir = join(dirname(nuxtRequire.resolve("@nuxt/nitro-v3-server/package.json")), "dist/runtime/compat")
+    const legacyHandler = join(compatDir, "legacy-handler.mjs")
     await writeFile(join(root, "entry.mjs"), `import { useNitroApp } from "nitro/app"; export const fetch = useNitroApp().fetch`)
     await writeFile(join(root, "read-note.mjs"), [
       `import { defineEventHandler } from "h3"`,
@@ -315,6 +313,17 @@ describe("generated result error Nitro handler", () => {
       `import { wrapLegacyHandler } from ${JSON.stringify(legacyHandler)}`,
       `import _handler from "./read-note.mjs"`,
       `export default wrapLegacyHandler(_handler)`,
+    ].join("\n"))
+    await writeFile(join(root, "nuxt-failed-note.mjs"), [
+      `import { wrapLegacyHandler } from ${JSON.stringify(legacyHandler)}`,
+      `import { kvErrorDiagnostics } from "@vite-hub/kv/error-diagnostics"`,
+      `export default wrapLegacyHandler(() => { throw kvErrorDiagnostics.KV_OPERATION_FAILED({ operation: "get", store: "notes" }) })`,
+    ].join("\n"))
+    await writeFile(join(root, "nuxt-explicit-error.mjs"), [
+      `import { wrapLegacyHandler } from ${JSON.stringify(legacyHandler)}`,
+      `import { createError } from ${JSON.stringify(join(compatDir, "error-shape.mjs"))}`,
+      `import { kvErrorDiagnostics } from "@vite-hub/kv/error-diagnostics"`,
+      `export default wrapLegacyHandler(() => { throw createError({ statusCode: 400, message: "Server Error", data: { retry: true }, cause: kvErrorDiagnostics.KV_INVALID_KEY({ key: "notes/../secrets" }) }) })`,
     ].join("\n"))
     const config: { root: string, nitro: Record<string, unknown> } = { root, nitro: {} }
     for (const plugin of [errorLogVitePlugin(), resultErrorVitePlugin()]) {
@@ -336,6 +345,8 @@ describe("generated result error Nitro handler", () => {
       handlers: [
         { route: "/api/nitro/note", handler: join(root, "read-note.mjs") },
         { route: "/api/nuxt/note", handler: join(root, "nuxt-read-note.mjs") },
+        { route: "/api/nuxt/failed", handler: join(root, "nuxt-failed-note.mjs") },
+        { route: "/api/nuxt/explicit", handler: join(root, "nuxt-explicit-error.mjs") },
       ],
     })
     onTestFinished(() => nitro.close())
@@ -363,6 +374,14 @@ describe("generated result error Nitro handler", () => {
       { framework: "nitro", status: 400, body },
       { framework: "nuxt", status: 400, body },
     ])
+    const failed = await app.fetch(json("https://app.test/api/nuxt/failed").req)
+    const explicit = await app.fetch(json("https://app.test/api/nuxt/explicit").req)
+    expect(failed.status).toBe(500)
+    expect(await failed.json()).toEqual(dev
+      ? { code: "KV_OPERATION_FAILED", why: 'kv.get() failed on the "notes" store.', fix: expect.stringContaining("error.cause") }
+      : { code: "KV_OPERATION_FAILED" })
+    expect(explicit.status).toBe(400)
+    expect(await explicit.json()).toMatchObject({ message: "Server Error", data: { retry: true } })
   }, 30_000)
 })
 

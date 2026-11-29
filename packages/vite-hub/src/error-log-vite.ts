@@ -30,12 +30,14 @@ export function renderErrorLogNitroPlugin(): string {
  * Render the Nitro error handler that answers a thrown ViteHub error, such as the `ResultError` of `[error] = await kv.get()`.
  * It answers the status and body of `toResponse(error)`: `{ code, why, fix }` in development and `{ code }` in production.
  * h3 keeps a status and a message only for an `HTTPError`, so without it the client gets a bare 500.
- * Nuxt wraps an error that a route of `h3` throws in an `HTTPError` with the message `Server Error`, the same status, and the error as its cause. The handler answers that cause.
  * A request that accepts HTML goes on to the framework's error page.
  */
 export function renderResultErrorNitroHandler(): string {
   return [
     `import { isRuntimeDiagnostic, isViteHubError, toResponse } from "vite-hub/runtime"`,
+    "",
+    `const nuxtLegacyError = Symbol.for("nuxt.compat.h3v1.error")`,
+    `const nuxtExplicitCause = Symbol.for("nuxt.compat.h3v1.cause")`,
     "",
     "function acceptsHtml(accept) {",
     String.raw`  return accept?.replace(/"(?:[^"\\]|\\.)*"/g, '""').split(",").some(range => {`,
@@ -52,9 +54,13 @@ export function renderResultErrorNitroHandler(): string {
     "}",
     "",
     "function thrownError(error) {",
-    "  if (error?.unhandled === true && error.cause !== undefined) return error.cause",
     "  const cause = error?.cause",
-    "  if (error?.message === \"Server Error\" && cause !== undefined && cause?.status === error.status) return cause",
+    "  if (error?.[nuxtExplicitCause]) return error",
+    "  if (error?.unhandled === true && cause !== undefined) {",
+    "    if (error.name === \"HTTPError\" && error.status === 500 && cause?.status === 500 && cause.unhandled === true) return cause.cause",
+    "    return cause",
+    "  }",
+    "  if (error?.[nuxtLegacyError] && error.message === \"Server Error\" && typeof cause?.status === \"number\" && cause.status === error.status) return cause",
     "  return error",
     "}",
     "",
