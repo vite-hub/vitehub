@@ -160,7 +160,7 @@ An ignored bot message is recorded as a `rejected` delivery with the reason `bot
 
 ### Why a message started no work
 
-Each message that a chat Channel receives has a delivery record. `vitehub channels deliveries <agent> <channel>` and the Console's Channels page list them. The webhook answer is `acknowledged`, because Chat handles the message after the answer. A message that starts no work ends `rejected` with a `reason`:
+Each message that a chat Channel receives has a delivery record. `vitehub channels deliveries [agent] <channel>` and the Console's Channels page list them. The webhook answer is `acknowledged`, because Chat handles the message after the answer. A message that starts no work ends `rejected` with a `reason`:
 
 | Reason | Message |
 | --- | --- |
@@ -546,12 +546,14 @@ operations({ include: ['channels.*', 'conversations.export'], conversations: 'pa
 
 | Operation | Input | Answer |
 | --- | --- | --- |
-| `channels.list` | none | Each Agent and Channel with its provider, retention, and `simulated`. A simulated Channel has its chat page path in `simulator`. |
-| `channels.threads` | `agent`, `channel`, `cursor?`, `limit?` | Journal threads, newest first, with title, people, last activity, and run count, but no message count. |
+| `channels.list` | none | Every Channel with its `agent`, provider, retention, and `simulated`. A Channel that runs without an Agent, such as a `webhook()` or a send-only Channel, has no `agent`. A Channel with no webhook, such as `webChat()`, has no retention. `deliveries` tells whether the Channel records received messages. A simulated Channel has its chat page path in `simulator`. |
+| `channels.threads` | `agent?`, `channel`, `cursor?`, `limit?` | Journal threads, newest first, with title, people, last activity, and run count, but no message count. |
 | `channels.conversation` | `agent`, `channel`, `thread`, `cursor?`, `limit?` | The messages in order, each with `role`, `author`, `text`, `attachments`, `at`, and `invocationId`, and the `messageCount`. |
 | `conversations.export` | `agent`, `channel`, `thread`, `format`, `media?` | `text` in `markdown` or `json`, and the attachment files when `media` is on. |
-| `channels.status` | `agent`, `channel` | Sync health of a cursor-reading Channel such as [Gmail](/docs/agents/gmail#failed-messages): `status`, `failures`, `error`, `syncedAt`, and `retrying` and `skipped` messages. Others answer `CHANNELS_NO_STATUS`. An Agent needs `conversations: 'all'`. |
-| `channels.deliveries` | `agent`, `channel`, `limit?` | The newest messages that the Channel received, each with `status`, `reason` or `error`, `events`, and the `invocationId` it started or steered. An Agent needs `conversations: 'all'`. |
+| `channels.status` | `agent?`, `channel` | Sync health of a cursor-reading Channel such as [Gmail](/docs/agents/gmail#failed-messages): `status`, `failures`, `error`, `syncedAt`, and `retrying` and `skipped` messages. Others answer `CHANNELS_NO_STATUS`. An Agent needs `conversations: 'all'`. |
+| `channels.deliveries` | `agent?`, `channel`, `limit?` | The newest messages that the Channel received, each with `status`, `reason` or `error`, `events`, and the `invocationId` it started or steered. An Agent needs `conversations: 'all'`. |
+
+`channels.threads`, `channels.status`, and `channels.deliveries` use the standalone webhook Channel if its name matches and you leave out `agent`. Otherwise, they find the Agent of the Channel. Pass the Agent to select its Channel with the same name or when more than one Agent hosts that name (`AGENT_CHANNELS_AGENT_REQUIRED`). `channels.conversation` and `conversations.export` need `agent`.
 
 A `cursor` names the previous page's last item by id and time, so pages stay stable when messages arrive or the window moves.
 
@@ -561,6 +563,7 @@ pnpm vitehub channels threads support telegram
 pnpm vitehub channels conversation support telegram telegram:456
 pnpm vitehub channels status labeller gmail
 pnpm vitehub channels deliveries support teams
+pnpm vitehub channels deliveries builds
 pnpm vitehub agent conversations export support telegram telegram:456 > chat.md
 pnpm vitehub agent conversations export support telegram telegram:456 --format json --output ./chat
 ```
