@@ -14,6 +14,7 @@ export const adminsVariable = "VITEHUB_ADMINS"
 export const adminsPluginId = "vitehub-admins"
 
 const removedVariable = "VITEHUB_ADMIN_EMAILS"
+const emailVerificationPaths = new Set(["/verify-email", "/email-otp/verify-email", "/email-otp/change-email"])
 
 /** A `VITEHUB_ADMINS` account entry: the `providerId` and `accountId` that Better Auth stores in the `account` table. */
 export interface AdminAccount {
@@ -46,7 +47,6 @@ function parseEntry(entry: string): AdminEntry {
     throw invalidEntry(entry, "Write an email without a prefix, such as `ada@example.com`.")
   }
   if (!providerId || !accountId) throw invalidEntry(entry, "It has no provider or no account id.")
-  // A GitHub login can change, and someone else can take the old one. The numeric id stays with the account.
   if (providerId === "github" && !/^\d+$/.test(accountId)) throw invalidEntry(entry, "A GitHub entry needs the numeric account id, not the login.")
   return { providerId, accountId }
 }
@@ -118,21 +118,24 @@ export function createAdminsPlugin(admins: readonly AdminEntry[], plugins: reado
   const verifiedListed = (user: { email?: unknown, emailVerified?: unknown } | null | undefined) =>
     Boolean(user && user.emailVerified === true && typeof user.email === "string" && emails.has(user.email.toLowerCase()))
   const linkedAdminContexts = new WeakSet<object>()
+  const verifiedUsers = new WeakMap<object, string>()
   return {
     id: adminsPluginId,
     options: { admins: admins.map(formatAdminEntry), role: grant.role },
     hooks: {
       after: [{
-        matcher: ctx => Boolean((ctx.context.newSession || linkedAdminContexts.has(ctx.context)) && ctx.context.options.session?.cookieCache?.enabled),
+        matcher: ctx => verifiedUsers.has(ctx.context) || Boolean((ctx.context.newSession || linkedAdminContexts.has(ctx.context)) && ctx.context.options.session?.cookieCache?.enabled),
         handler: createAuthMiddleware(async (ctx) => {
           const session = ctx.context.newSession ?? await getSessionFromCtx(ctx, { disableRefresh: true })
-          if (!session) return
+          if (session?.session.impersonatedBy) return
+          const verifiedUserId = verifiedUsers.get(ctx.context)
+          if (verifiedUserId && verifiedListed(await ctx.context.internalAdapter.findUserById(verifiedUserId))) {
+            await grantAdminRole(ctx.context, verifiedUserId, grant)
+          }
+          if (!session || !ctx.context.options.session?.cookieCache?.enabled) return
           const user = await ctx.context.internalAdapter.findUserById(session.user.id)
           if (!user || Reflect.get(user, "role") === Reflect.get(session.user, "role")) return
           Reflect.set(session.user, "role", Reflect.get(user, "role"))
-          // OAuth serializes the user loaded before the database hooks grant the role.
-          // Linking keeps the existing session, whose incoming cookie can also have the old role.
-          // Drop that cache so get-session reads the granted role, including old cookie chunks.
           const cookie = ctx.context.authCookies.sessionData
           expireCookie(ctx, cookie)
           const store = createSessionStore(cookie.name, cookie.attributes, ctx)
@@ -141,17 +144,15 @@ export function createAdminsPlugin(admins: readonly AdminEntry[], plugins: reado
       }],
     },
     init: (context: AuthContext) => {
-      // Better Auth replaces `internalAdapter` after the plugins' `init`, so read it when a hook runs
-      // (https://github.com/better-auth/better-auth/issues/12711).
       return {
         options: {
           databaseHooks: {
             user: {
               update: {
-                after: async (user, endpoint) => {
-                  if (!verifiedListed(user)) return
-                  await grantAdminRole(context, user.id, grant)
-                  if (endpoint) linkedAdminContexts.add(endpoint.context)
+                after: (user, endpoint) => {
+                  if (endpoint?.path && emailVerificationPaths.has(endpoint.path) && verifiedListed(user)) {
+                    verifiedUsers.set(endpoint.context, user.id)
+                  }
                 },
               },
             },
@@ -167,6 +168,7 @@ export function createAdminsPlugin(admins: readonly AdminEntry[], plugins: reado
             session: {
               create: {
                 after: async (session) => {
+                  if (session.impersonatedBy) return
                   if (emails.size && verifiedListed(await context.internalAdapter.findUserById(session.userId))) return void await grantAdminRole(context, session.userId, grant)
                   const accounts = await context.internalAdapter.findAccounts(session.userId)
                   if (accounts.some(listed)) await grantAdminRole(context, session.userId, grant)

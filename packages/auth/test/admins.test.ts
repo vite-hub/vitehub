@@ -17,7 +17,6 @@ afterEach(() => {
   resetAuth()
 })
 
-/** GitHub's token, user, and email endpoints, answering for one GitHub account. */
 function stubGitHub(account: { id: number, email: string }) {
   const realFetch = globalThis.fetch
   vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
@@ -31,17 +30,43 @@ function stubGitHub(account: { id: number, email: string }) {
 }
 
 async function signUp(auth: ReturnType<typeof createAuthForRequest>, email: string) {
-  const response = await auth.handler(new Request(`${origin}/api/auth/sign-up/email`, {
-    body: JSON.stringify({ email, name: email, password: "correct-horse-battery" }),
-    headers: { "content-type": "application/json", origin },
-    method: "POST",
-  }))
+  const response = await authPost(auth, "sign-up/email", { email, name: email, password: "correct-horse-battery" })
   expect(response.status).toBe(200)
   const body: unknown = await response.json()
   return (body as { user: { id: string, role?: string } }).user
 }
 
-/** Runs Better Auth's GitHub sign-in or linking flow with GitHub's answers stubbed. */
+function authPost(auth: ReturnType<typeof createAuthForRequest>, path: string, body: object, ...cookies: Response[]) {
+  return auth.handler(new Request(`${origin}/api/auth/${path}`, {
+    body: JSON.stringify(body),
+    headers: { "content-type": "application/json", origin, cookie: cookieHeader(...cookies) },
+    method: "POST",
+  }))
+}
+
+function signIn(auth: ReturnType<typeof createAuthForRequest>, email: string) {
+  return authPost(auth, "sign-in/email", { email, password: "correct-horse-battery" })
+}
+
+function memoryStorage() {
+  const values = new Map<string, string>()
+  return {
+    get: (key: string) => values.get(key) ?? null,
+    set: (key: string, value: string) => void values.set(key, value),
+    delete: (key: string) => void values.delete(key),
+    getAndDelete: (key: string) => {
+      const value = values.get(key) ?? null
+      values.delete(key)
+      return value
+    },
+    increment: (key: string) => {
+      const value = Number(values.get(key) ?? 0) + 1
+      values.set(key, String(value))
+      return value
+    },
+  }
+}
+
 async function githubOAuth(auth: ReturnType<typeof createAuthForRequest>, signedIn?: Response) {
   const previous = signedIn ? [signedIn] : []
   const start = await auth.handler(new Request(`${origin}/api/auth/${signedIn ? "link-social" : "sign-in/social"}`, {
@@ -60,7 +85,6 @@ async function githubOAuth(auth: ReturnType<typeof createAuthForRequest>, signed
 }
 
 function cookieHeader(...responses: Response[]) {
-  // Browsers keep the last value when a response writes a cookie more than once.
   const cookies = new Map<string, string>()
   for (const value of responses.flatMap(response => response.headers.getSetCookie())) {
     const pair = value.split(";")[0]!
@@ -180,15 +204,20 @@ describe("VITEHUB_ADMINS", () => {
   })
 
   describe("email entries", () => {
-    function emailAuth(sent: string[], options: { requireEmailVerification?: boolean } = {}) {
-      return createAuthForRequest(defineFixedAuth({
+    function emailDefinition(sent: string[], options: { requireEmailVerification?: boolean, secondaryStorage?: boolean, cookieCache?: boolean, autoSignIn?: boolean } = {}) {
+      return defineFixedAuth({
         database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
+        ...(options.secondaryStorage ? { secondaryStorage: memoryStorage() } : {}),
         emailAndPassword: { enabled: true, requireEmailVerification: options.requireEmailVerification ?? false },
-        emailVerification: { autoSignInAfterVerification: true, sendOnSignUp: true, sendVerificationEmail: async ({ url }) => void sent.push(url) },
-        session: { cookieCache: { enabled: true } },
+        emailVerification: { autoSignInAfterVerification: options.autoSignIn ?? true, sendOnSignUp: true, sendVerificationEmail: async ({ url }) => void sent.push(url) },
+        session: { cookieCache: { enabled: options.cookieCache ?? true } },
         socialProviders: { github },
         plugins: [admin()],
-      }), new Request(origin))
+      })
+    }
+
+    function emailAuth(sent: string[], options?: Parameters<typeof emailDefinition>[1]) {
+      return createAuthForRequest(emailDefinition(sent, options), new Request(origin))
     }
 
     async function verify(auth: ReturnType<typeof createAuthForRequest>, link: string, ...signedIn: Response[]) {
@@ -217,20 +246,55 @@ describe("VITEHUB_ADMINS", () => {
       expect((await sessionOf(auth, verified)).user.role).toBe("admin")
     })
 
-    it("gives the role when a signed-in user verifies the listed email", async () => {
+    it.each([
+      { secondaryStorage: false, cookieCache: true, autoSignIn: true },
+      { secondaryStorage: true, cookieCache: true, autoSignIn: true },
+      { secondaryStorage: true, cookieCache: false, autoSignIn: true },
+      { secondaryStorage: true, cookieCache: true, autoSignIn: false },
+    ])("updates the active session after verification (%j)", async (options) => {
       vi.stubEnv("VITEHUB_ADMINS", "owner@example.com")
       const sent: string[] = []
-      const auth = emailAuth(sent)
+      const auth = emailAuth(sent, options)
       await signUp(auth, "owner@example.com")
-      const signedIn = await auth.handler(new Request(`${origin}/api/auth/sign-in/email`, {
-        body: JSON.stringify({ email: "owner@example.com", password: "correct-horse-battery" }),
-        headers: { "content-type": "application/json", origin },
-        method: "POST",
-      }))
+      const signedIn = await signIn(auth, "owner@example.com")
       expect((await sessionOf(auth, signedIn)).user.role).toBe("user")
       const verified = await verify(auth, sent.at(-1)!, signedIn)
       expect(await roleOf(auth, "owner@example.com")).toBe("admin")
       expect((await sessionOf(auth, signedIn, verified)).user.role).toBe("admin")
+    })
+
+    it("does not grant the role when an operator starts an impersonation", async () => {
+      const sent: string[] = []
+      const definition = emailDefinition(sent)
+      const before = createAuthForRequest(definition, new Request(origin))
+      const target = await signUp(before, "owner@example.com")
+      await verify(before, sent.at(-1)!)
+      const operator = await signUp(before, "operator@example.com")
+      await (await before.$context).internalAdapter.updateUser(operator.id, { role: "admin" })
+
+      vi.stubEnv("VITEHUB_ADMINS", "owner@example.com")
+      const auth = createAuthForRequest(definition, new Request(origin))
+      const signedIn = await signIn(auth, "operator@example.com")
+      const impersonated = await authPost(auth, "admin/impersonate-user", { userId: target.id }, signedIn)
+      expect(impersonated.status).toBe(200)
+      expect(await roleOf(auth, "owner@example.com")).toBe("user")
+      expect((await sessionOf(auth, impersonated)).user.role).toBe("user")
+    })
+
+    it("keeps an explicit demotion until the listed user signs in again", async () => {
+      vi.stubEnv("VITEHUB_ADMINS", "owner@example.com,operator@example.com")
+      const sent: string[] = []
+      const auth = emailAuth(sent)
+      const owner = await signUp(auth, "owner@example.com")
+      await verify(auth, sent.at(-1)!)
+      await signUp(auth, "operator@example.com")
+      const operator = await verify(auth, sent.at(-1)!)
+
+      const demoted = await authPost(auth, "admin/set-role", { userId: owner.id, role: "user" }, operator)
+      expect(demoted.status).toBe(200)
+      expect(await roleOf(auth, "owner@example.com")).toBe("user")
+      const signedIn = await signIn(auth, "owner@example.com")
+      expect((await sessionOf(auth, signedIn)).user.role).toBe("admin")
     })
 
     it("gives the role to a social sign-in whose provider verified the listed email", async () => {
