@@ -568,7 +568,11 @@ await renderContentHtml(guide, {
 })
 ```
 
-An unknown component renders as an element with its tag name. Pass a document from `content.get()`, because list results have no `nodes`.
+An unknown component renders as an element with its tag name. Pass a document from `content.get(path)` or from a collection's `get(id)`, which returns the same `nodes` for the draft or the published version. `list()` items have no `nodes`, so `renderContentHtml()` throws `CONTENT_RENDER_NODES_MISSING` for them.
+
+Frontmatter is the document's data, not its body, so neither renderer draws it. To show the Comark UI properties box (`status`, `pr`, `author`, `date`, `tags`), write `::properties` where it goes.
+
+After upgrading from a version that inserted the box automatically, Content reparses documents instead of reusing entries from the old persistent cache. No manual refresh is needed.
 
 ### Migrate an existing Comark setup
 

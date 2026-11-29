@@ -1068,6 +1068,133 @@
     border-radius: var(--vh-bubble-radius) var(--vh-bubble-radius) 0.375rem;
   }
 
+  /* The whole-page island: a 32px capsule at the top center of the screen with the card's surface, so it follows the
+     page's theme. `data-state` is "none", "count", "hint", or "open"; with "none" it renders no card. The motion layer
+     moves it: the card comes down from the top edge (`data-motion-appear`, `data-side="bottom"`), the label morphs with
+     the width following, and the trigger squashes. Open, the card is wider at once. `--vh-comment-island-top` puts it
+     under a pill that docks to the top edge. A card that leaves goes up as a copy in the same grid cell, so a card
+     that shows again meanwhile stays centered. */
+  [data-slot="comment-layer"] > [data-slot="comment-page-island"] {
+    align-items: start;
+    display: grid;
+    justify-items: center;
+    left: 0;
+    pointer-events: none;
+    position: fixed;
+    right: 0;
+    top: var(--vh-comment-island-top, max(12px, env(safe-area-inset-top)));
+
+    & > * {
+      grid-area: 1 / 1;
+    }
+  }
+
+  [data-slot="comment-page-island-card"] {
+    background: var(--vh-bg);
+    border-radius: 1rem;
+    box-shadow: var(--vh-shadow-floating, 0 0 0 1px var(--vh-border));
+    color: var(--vh-text);
+    display: flex;
+    flex-direction: column;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    max-width: calc(100vw - 1.5rem);
+    pointer-events: auto;
+  }
+
+  [data-slot="comment-page-island-card"][data-open] {
+    width: min(21.25rem, 100vw - 1.5rem);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    [data-slot="comment-page-island-card"]:not([data-open]):hover {
+      background: var(--vh-bg-elevated);
+    }
+  }
+
+  /* The 18px faces sit 7px inside the 16px corner, so they are concentric with it. */
+  [data-slot="comment-page-island-trigger"] {
+    align-items: center;
+    background: none;
+    border: 0;
+    border-radius: 1rem;
+    color: inherit;
+    cursor: pointer;
+    display: flex;
+    flex: none;
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    gap: 0.375rem;
+    height: 2rem;
+    padding: 0 0.75rem 0 0.4375rem;
+    text-align: start;
+    white-space: nowrap;
+
+    & > svg,
+    & > [data-slot="icon"] {
+      flex: none;
+      height: 1rem;
+      margin-inline-start: 0.0625rem;
+      width: 1rem;
+    }
+  }
+
+  /* The label morph sets its width while the letters change, so it has no padding. */
+  [data-slot="comment-page-island-label"] {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  [data-slot="comment-page-island-faces"] {
+    display: flex;
+    flex: none;
+
+    & [data-slot="avatar-stack"] {
+      --vh-avatar-size: 1.125rem;
+    }
+  }
+
+  [data-slot="comment-page-island-content"] {
+    display: flex;
+    flex-direction: column;
+    max-height: min(26rem, 60dvh - 2rem);
+    min-height: 0;
+
+    & > * {
+      border-block-start: 1px solid var(--vh-border);
+    }
+
+    & > [data-slot="comment-thread"] {
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+
+    & > [data-slot="comment-thread"] [data-slot="comment-thread-messages"] {
+      flex: 1 1 auto;
+      max-height: none;
+      min-height: 0;
+    }
+  }
+
+  [data-slot="comment-page-island-items"] {
+    flex: 0 1 auto;
+    list-style: none;
+    margin: 0;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0;
+
+    & > li:last-child > [data-slot="comment-page-island-item"] {
+      border-block-end: 0;
+    }
+  }
+
+  [data-slot="comment-page-island-composer"] {
+    flex: none;
+  }
+
   [data-slot="comment-composer"] {
     align-items: flex-start;
     display: flex;
@@ -1550,11 +1677,6 @@
     position: absolute;
   }
 
-  /*
-   * The pictures of a comment box as one stack of cards beside the text. The top card sits in front, and up to two
-   * more peek out behind it. The count sits on its corner. Hover, focus, or a tap fans the cards out above the box,
-   * each 3.5rem square with its Remove badge, and the motion layer travels them between the two places.
-   */
   [data-slot="comment-image-stack"] {
     align-self: flex-end;
     flex: none;
@@ -1612,6 +1734,11 @@
 
     &[data-scrollable="true"] {
       overflow-x: auto;
+    }
+
+    &[data-below] {
+      bottom: auto;
+      top: 100%;
     }
   }
 
@@ -1750,7 +1877,7 @@
     padding: 0;
   }
 
-  [data-slot="comment-panel-item"] {
+  :is([data-slot="comment-panel-item"], [data-slot="comment-page-island-item"]) {
     align-items: flex-start;
     background: none;
     border: 0;
@@ -1765,7 +1892,7 @@
     width: 100%;
   }
 
-  [data-slot="comment-panel-item"]:hover {
+  :is([data-slot="comment-panel-item"], [data-slot="comment-page-island-item"]):hover {
     background: var(--vh-bg-elevated);
   }
 

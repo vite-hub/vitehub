@@ -241,7 +241,7 @@ async function run(operation: WorkflowOperationName, input: WorkflowOperationInp
     const [record] = recorded
     if (record) return await inspectRecordedRun(record)
   }
-  return await inspectRuntimeRun(operation, runId, named)
+  return await inspectRuntimeRun(operation, runId, named, false)
 }
 
 function inlineRunMatches(runId: string, name: string | undefined): WorkflowDevRunRecord[] {
@@ -272,13 +272,13 @@ async function inspectOpenWorkflowRun(config: ResolvedWorkflowOptions, operation
     if (operation === "get") return await inspectRecordedRun(record)
     throw failure(workflowErrorDiagnostics.WORKFLOW_OPERATION_UNSUPPORTED({ operation: "cancellation", provider: "openworkflow" }))
   }
-  return await inspectRuntimeRun(operation, runId, name)
+  return await inspectRuntimeRun(operation, runId, name, true)
 }
 
-async function inspectRuntimeRun(operation: "get" | "cancel", runId: string, name: string | undefined): Promise<WorkflowRunResult> {
+async function inspectRuntimeRun(operation: "get" | "cancel", runId: string, name: string | undefined, stored: boolean): Promise<WorkflowRunResult> {
   const workflow = name ?? startedRuns.get(runId)
   if (!workflow) {
-    throw failure(workflowErrorDiagnostics.WORKFLOW_RUN_UNKNOWN({ runId }))
+    throw failure(workflowErrorDiagnostics.WORKFLOW_RUN_UNKNOWN({ operation, runId, stored }))
   }
   const [error, found] = operation === "get" ? await getWorkflowRun(workflow, runId) : await cancelWorkflow(workflow, runId)
   if (error) throw error

@@ -194,7 +194,7 @@ export const queuePayloadOptions: DoctorRule = createRule({
 })
 
 const dispatchCalls: readonly { modules: readonly string[], names: readonly string[] }[] = [
-  { modules: ["queue"], names: ["sendQueue", "deferQueue", "useQueue"] },
+  { modules: ["queue"], names: ["sendQueue", "deferQueue"] },
   { modules: ["workflow"], names: ["startWorkflow", "deferWorkflow"] },
   { modules: ["sandbox/task"], names: ["runSandboxTask"] },
   { modules: ["browser"], names: ["runBrowser"] },
@@ -226,15 +226,26 @@ export const noModuleScopeDispatch: DoctorRule = createRule({
 })
 
 /** A non-tuple result of a call, or `undefined` when the call is not one of these APIs. */
-function nonTupleResult(r: Resolver, call: unknown): { name: string } | undefined {
+function nonTupleResult(r: Resolver, call: unknown): { why: string, fix: string } | undefined {
   const reference = r.callee(call)
   if (!reference) return
-  if (isExport(reference, ["workflow"], "deferWorkflow")
-    || isExport(reference, ["queue"], "useQueue")) return { name: reference.name }
+  if (isExport(reference, ["workflow"], "deferWorkflow")) {
+    return {
+      why: "`deferWorkflow()` returns its value and throws on failure. It does not return an `[error, value]` tuple, so this destructuring throws or reads the wrong values.",
+      fix: "Assign the result directly: `const value = await deferWorkflow(...)`. Use `try`/`catch` to handle failures.",
+    }
+  }
+  const name = isExport(reference, ["queue"], "useQueue") ? "useQueue" : reference.module === "queue" && reference.name === "dynamicQueue" && reference.path.join(".") === "use" ? "dynamicQueue.use" : undefined
+  if (name) {
+    return {
+      why: `\`${name}()\` returns a Queue client, not an \`[error, value]\` tuple, so this destructuring throws.`,
+      fix: `Assign the client: \`const queue = ${name}(...)\`. Then destructure the result of \`queue.send()\`.`,
+    }
+  }
 }
 
-function arrayPatternTarget(awaited: unknown): AstNode | undefined {
-  const { parent, child } = semanticParent(awaited)
+function arrayPatternTarget(value: unknown): AstNode | undefined {
+  const { parent, child } = semanticParent(value)
   if (isNodeType(parent, "VariableDeclarator") && parent.init === child && isNodeType(parent.id, "ArrayPattern")) return parent.id
   if (isNodeType(parent, "AssignmentExpression") && parent.right === child && isNodeType(parent.left, "ArrayPattern")) return parent.left
 }
@@ -249,15 +260,18 @@ export const noDestructureNonTuples: DoctorRule = createRule({
   },
   create(ctx) {
     const r = resolver(ctx)
+    function check(call: unknown, value: unknown): void {
+      const result = nonTupleResult(r, unwrap(call))
+      const pattern = result && arrayPatternTarget(value)
+      if (!result || !pattern) return
+      ctx.report(diagnostics.VHUB0018(result), { range: ctx.range(pattern) })
+    }
     return {
       AwaitExpression(node) {
-        const result = nonTupleResult(r, unwrap(node.argument))
-        const pattern = result && arrayPatternTarget(node)
-        if (!result || !pattern) return
-        ctx.report(diagnostics.VHUB0018({
-          why: `\`${result.name}()\` returns its value and throws on failure. It does not return an \`[error, value]\` tuple, so this destructuring throws or reads the wrong values.`,
-          fix: `Assign the result directly: \`const value = await ${result.name}(...)\`. Use \`try\`/\`catch\` to handle failures.`,
-        }), { range: ctx.range(pattern) })
+        check(node.argument, node)
+      },
+      CallExpression(node) {
+        check(node, node)
       },
     }
   },
@@ -436,7 +450,7 @@ export const validScheduleCron: DoctorRule = createRule({
 export const manualScheduleRun: DoctorRule = createRule({
   meta: {
     id: "vitehub/manual-schedule-run",
-    title: "Run only manual Schedules by name",
+    title: "Run by name only Schedules that allow manual runs",
     category: "correctness",
     severity: "error",
     requires: { script: true },
@@ -451,10 +465,10 @@ export const manualScheduleRun: DoctorRule = createRule({
         const argument = callArguments(node)[0]
         const name = stringValue(argument)
         const schedule = schedules.find(definition => definition.name === name)
-        if (!schedule || schedule.manual === true) return
+        if (!schedule || schedule.manual !== false) return
         ctx.report(diagnostics.VHUB0022({
-          why: `\`runSchedule("${schedule.name}")\` runs a Schedule that does not set \`manual: true\`. It throws \`SCHEDULE_MANUAL_RUN_DISABLED\` when it runs.`,
-          fix: `Add \`manual: true\` to \`defineSchedule()\` in \`${schedule.file}\`.`,
+          why: `\`runSchedule("${schedule.name}")\` runs a Schedule that sets \`manual: false\`. It throws \`SCHEDULE_MANUAL_RUN_DISABLED\` when it runs.`,
+          fix: `Remove \`manual: false\` from \`defineSchedule()\` in \`${schedule.file}\`, or do not call \`runSchedule("${schedule.name}")\`.`,
         }), { range: ctx.range(argument) })
       },
     }

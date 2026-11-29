@@ -71,8 +71,12 @@ describe("hosted Database runtime", () => {
     expect(supportsHostedDatabaseRuntime("vercel", runtimeConfig, {})).toBe(true)
   })
 
-  it("does not support a local-only database on a host", () => {
-    const runtimeConfig = createRuntimeConfig("/tmp/vitehub-db-local", {})
+  it("does not support a local-only database on a host", async () => {
+    const rootDir = await createTempDir("vitehub-db-local-")
+    const runtimeConfig = createRuntimeConfig(rootDir, {})
+    const handler = runtimeConfig.definitions[0]!.handler
+    await mkdir(dirname(handler), { recursive: true })
+    await writeFile(handler, "export default defineDatabase({ schema: {} })\n")
 
     expect(supportsHostedDatabaseRuntime("cloudflare", runtimeConfig, {})).toBe(false)
     expect(supportsHostedDatabaseRuntime("vercel", runtimeConfig, {})).toBe(false)
@@ -138,7 +142,6 @@ describe("hosted Database runtime", () => {
       ],
     },
     {
-      // postgres.js reads the PG* variables of the Vercel Function when the Definition has no URL.
       name: "a Postgres Database without a URL",
       source: [
         "import { pgTable, text } from 'drizzle-orm/pg-core'",
