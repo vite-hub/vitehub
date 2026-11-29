@@ -2,12 +2,13 @@ import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { applyD1MigrationFiles, readD1LedgerOf } from "../internal/d1-ledger.ts"
-import { hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchHubMigrations, matchLedger, numberMigrationFolders, toLedgerRow } from "../internal/migration-ledger.ts"
+import { hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchHubMigrations, matchLedger, matchRenamedRows, numberMigrationFolders, toLedgerRow } from "../internal/migration-ledger.ts"
 import { withoutNewTableDataLoss } from "../internal/migration-sql.ts"
 import { createPostgresLedger, defaultLedgerSchema, postgresLedgerTable, quotePostgresName, sqlString } from "../internal/postgres-ledger.ts"
+import { matchSqliteRecordedHistory, quoteSqliteIdentifier, recordedLedgerTables, sqliteMigrationsTable as migrationsTable } from "../internal/sqlite-ledger.ts"
 
 import type { D1Ledger } from "../internal/d1-ledger.ts"
-import type { LedgerMatch, LedgerMigration, LedgerRow } from "../internal/migration-ledger.ts"
+import type { LedgerMatch, LedgerMigration, LedgerRow, NamedMigration } from "../internal/migration-ledger.ts"
 import type { DataLossStatement } from "../internal/migration-sql.ts"
 import type { PostgresLedgerEntry } from "../internal/postgres-ledger.ts"
 import type { D1HttpClient } from "./d1-http.ts"
@@ -42,6 +43,7 @@ export interface StartMigrationDatabase {
   /** Postgres only: the schema of Drizzle's ledger. ViteHub creates it only on PGlite. */
   migrationsSchema?: string
   name: string
+  sqliteHistory?: { files: NamedMigration[], table?: string }
 }
 
 /** `migrateOnStart.backup` as the build resolves it. */
@@ -76,9 +78,6 @@ interface StartMigrationPlan {
   pending: Array<{ migration: StartMigration, name: string }>
 }
 
-// Drizzle's ledger, created and upgraded with the same statements as `drizzle-orm/libsql/migrator` 1.0, so
-// `vitehub database migrate` and the server agree on what is applied.
-const migrationsTable = "__drizzle_migrations"
 const createMigrationsTable = `CREATE TABLE IF NOT EXISTS "${migrationsTable}" (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric, name text, applied_at TEXT)`
 
 function isD1HttpClient(value: unknown): value is D1HttpClient {
@@ -96,20 +95,50 @@ function isLibsqlClient(value: unknown): value is LibsqlMigrationClient {
  * Reads the ledger and matches it to the migrations of every database on the file. A ledger of Drizzle Kit 0.x has no
  * `name` column; `upgrade` adds it and writes the name of each row, as Drizzle 1.0 does before it migrates.
  */
-async function readLedger(client: LibsqlMigrationClient, databases: readonly StartMigrationDatabase[]): Promise<LedgerMatch & { hashes: Map<string, Set<string>>, upgrade: LibsqlStatement[] }> {
-  const migrations = databases.flatMap(database => database.migrations.map(migration => ({ hash: migration.hash, tag: migration.name, when: migration.when })))
-  const table = await client.execute({ args: [migrationsTable], sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?" })
-  if (!table.rows.length) return { ...matchLedger([], migrations), hashes: new Map(), upgrade: [] }
-  const columns = await client.execute(`PRAGMA table_info("${migrationsTable}")`)
-  const named = Array.from(columns.rows).some(column => column.name === "name")
-  const result = await client.execute(`SELECT * FROM "${migrationsTable}"`)
-  const rows = Array.from(result.rows).map(row => toLedgerRow({ ...row }))
+async function readLedger(client: LibsqlMigrationClient, databases: readonly StartMigrationDatabase[]) {
+  const entries = databases.map(database => database.migrations.map(migration => ({ hash: migration.hash, tag: migration.name, when: migration.when })))
+  const migrations = entries.flat()
+  const tablesByDatabase = databases.map(database => recordedLedgerTables(database.sqliteHistory?.table))
+  const candidates = [migrationsTable, ...new Set(tablesByDatabase.flat())]
+  const existing = await client.execute({ args: candidates, sql: `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${candidates.map(() => "?").join(", ")})` })
+  const tables = new Set(Array.from(existing.rows, row => String(row.name)))
+  const rows = tables.has(migrationsTable) ? Array.from((await client.execute(`SELECT * FROM "${migrationsTable}"`)).rows, row => toLedgerRow({ ...row })) : []
+  const named = !tables.has(migrationsTable) || Array.from((await client.execute(`PRAGMA table_info("${migrationsTable}")`)).rows).some(column => column.name === "name")
   const match = matchLedger(rows, migrations)
   const problem = ledgerUpgradeProblem(match)
   if (problem) throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: databases[0]!.name, problem })
   const hashes = ledgerHashes(rows, match.backfill)
-  if (named) return { ...match, hashes, upgrade: [] }
-  return { ...match, hashes, upgrade: ledgerUpgradeStatements(migrationsTable, match) }
+  const upgrade: LibsqlStatement[] = named ? [] : ledgerUpgradeStatements(migrationsTable, match)
+  if (!named && match.unmatched.length) {
+    throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({
+      database: databases[0]!.name,
+      problem: `Its Drizzle Kit 0.x ledger has ${match.unmatched.length} applied migration(s) that match no migration folder, so Drizzle 1.0 cannot upgrade it. Restore the missing migration folders.`,
+    })
+  }
+  const recorded = new Map<string, string[]>()
+  for (const table of candidates.slice(1)) {
+    if (!tables.has(table)) continue
+    const result = await client.execute(`SELECT name FROM ${quoteSqliteIdentifier(table)}`)
+    recorded.set(table, Array.from(result.rows, row => String(row.name)))
+  }
+  const renamed = matchRenamedRows(rows, migrations, match.applied)
+  const known = new Set([...match.applied, ...renamed.keys()])
+  const applied = new Set(known)
+  for (const [index, database] of databases.entries()) {
+    const adopted = matchSqliteRecordedHistory(entries[index]!, known, tablesByDatabase[index]!.map(table => ({ names: recorded.get(table) ?? [], table })), () => database.sqliteHistory?.files ?? numberMigrationFolders(database.migrations.map(migration => migration.name)))
+    if ("problem" in adopted) throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: adopted.problem })
+    for (const name of adopted.keys()) applied.add(name)
+  }
+  const written = new Set(match.applied)
+  for (const { hash, tag, when } of migrations) {
+    if (!applied.has(tag) || written.has(tag)) continue
+    const previous = renamed.get(tag)
+    upgrade.push(previous === undefined
+      ? sqliteLedgerInsert(hash, when, tag)
+      : { args: [tag, when, previous], sql: `UPDATE "${migrationsTable}" SET "name" = ?, "created_at" = ? WHERE "name" = ?` })
+    written.add(tag)
+  }
+  return { applied, hashes, upgrade }
 }
 
 type PendingEntry = { migration: StartMigration, name: string }
@@ -218,7 +247,7 @@ export async function migrateOnStart(databases: StartMigrationDatabase[], option
     const value: unknown = Reflect.get(Object(database.db), "$client")
     if (isPostgresClient(value)) return { client: value, database }
     if (isNodePostgresPool(value)) return { client: toPostgresMigrationClient(value), database }
-    if (isPgliteClient(value)) return { client: toPgliteMigrationClient(value), database, key: pgliteKey(value) }
+    if (isPgliteClient(value)) return { client: toPgliteMigrationClient(value), createSchema: true, database, key: pgliteKey(value) }
     throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: "Its client is not postgres.js, a node-postgres Pool, or PGlite." })
   })
   // The SQLite files change only after every Postgres database passed its check under the lock.
@@ -300,7 +329,7 @@ export interface ShippedMigrations {
   allowDataLoss: boolean
   backup?: MigrationBackup
   /** A Database without migrations is not listed. `problem` says why the build could not read its migrations. */
-  databases: Record<string, Pick<StartMigrationDatabase, "d1" | "dialect" | "migrations" | "migrationsSchema"> | { problem: string }>
+  databases: Record<string, Pick<StartMigrationDatabase, "d1" | "dialect" | "migrations" | "migrationsSchema" | "sqliteHistory"> | { fix?: string, problem: string }>
   /** Why this build cannot apply migrations in the server process. */
   unsupported?: string
 }
@@ -343,7 +372,7 @@ export function ensureDatabaseMigrations(context: EnsureMigrationsContext, names
         const database = Object.hasOwn(shipped.databases, name) ? shipped.databases[name] : undefined
         if (database && "problem" in database) throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: name, problem: database.problem })
         if (!(database?.migrations.length || database?.d1?.files.length) || (test && database.dialect === "sqlite")) return []
-        return [{ ...database.d1 && { d1: database.d1 }, db: context.databases[name]!.db, dialect: database.dialect, migrations: database.migrations, ...database.migrationsSchema !== undefined && { migrationsSchema: database.migrationsSchema }, name }]
+        return [{ ...database, db: context.databases[name]!.db, name }]
       }), { allowDataLoss, backup: shipped.backup }, d1Owners)
     })
     for (const name of missing) runs.set(name, run)
@@ -352,6 +381,45 @@ export function ensureDatabaseMigrations(context: EnsureMigrationsContext, names
     })
   }
   return Promise.all(selected.map(name => runs.get(name))).then(() => undefined)
+}
+
+function isLocalClient(client: unknown) {
+  return (isLibsqlClient(client) && client.protocol === "file") || (!isPostgresClient(client) && !isNodePostgresPool(client) && isPgliteClient(client))
+}
+
+/**
+ * Applies the pending migrations of `names` when the development server starts. It migrates only the databases on this
+ * machine, a SQLite file or PGlite, and skips D1 over HTTP, remote libSQL, and Postgres servers. It copies no backup.
+ * A failure, such as a migration that loses data, is logged, and the development server keeps running.
+ */
+export async function ensureLocalDatabaseMigrations(context: EnsureMigrationsContext, names: readonly string[], log: (message: string) => void = message => console.warn(message)): Promise<void> {
+  const warn = (problem: string, fix?: string) => log(`[vitehub] The development server did not apply the pending migrations: ${problem}\n${fix ?? "Run `vitehub database migrate` to apply them."}`)
+  const warnError = (error: unknown) => {
+    const fix: unknown = Reflect.get(Object(error), "fix")
+    warn(error instanceof Error ? error.message : String(error), typeof fix === "string" ? fix : undefined)
+  }
+  try {
+    const { allowDataLoss, databases, unsupported } = await context.load()
+    const local = names.filter((name) => {
+      if (!Object.hasOwn(context.databases, name) || !Object.hasOwn(databases, name)) return false
+      const database = databases[name]!
+      if ("problem" in database) {
+        warn(database.problem, database.fix)
+        return false
+      }
+      try {
+        return isLocalClient(Reflect.get(Object(context.databases[name]!.db), "$client"))
+      }
+      catch (error) {
+        warnError(error)
+        return false
+      }
+    })
+    if (local.length) await ensureDatabaseMigrations({ databases: context.databases, load: async () => ({ allowDataLoss, databases, unsupported }) }, local)
+  }
+  catch (error) {
+    warnError(error)
+  }
 }
 
 async function planSqlite(databases: StartMigrationDatabase[], options: MigrateOnStartOptions): Promise<StartMigrationPlan[]> {
@@ -375,17 +443,15 @@ async function planSqlite(databases: StartMigrationDatabase[], options: MigrateO
     plans.set(target, plan)
   }
   for (const plan of plans.values()) {
-    const { applied, hashes, unmatched, upgrade } = await readLedger(plan.client, plan.databases)
-    if (upgrade.length && unmatched.length) {
-      throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({
-        database: plan.databases[0]!.name,
-        problem: `Its Drizzle Kit 0.x ledger has ${unmatched.length} applied migration(s) that match no migration folder, so Drizzle 1.0 cannot upgrade it. Restore the missing migration folders.`,
-      })
-    }
+    const { applied, hashes, upgrade } = await readLedger(plan.client, plan.databases)
     plan.upgrade = upgrade
     plan.pending = planByName(plan.databases, { applied, hashes }, { allowDataLoss: options.allowDataLoss, dialect: "sqlite", place: "SQLite file" })
   }
   return [...plans.values()]
+}
+
+function sqliteLedgerInsert(hash: string, when: number, name: string): LibsqlStatement {
+  return { args: [hash, when, name, new Date().toISOString()], sql: `INSERT INTO "${migrationsTable}" ("hash", "created_at", "name", "applied_at") VALUES (?, ?, ?, ?)` }
 }
 
 async function applySqlite(plans: StartMigrationPlan[], backup: MigrationBackup | undefined, log: (message: string) => void) {
@@ -398,7 +464,7 @@ async function applySqlite(plans: StartMigrationPlan[], backup: MigrationBackup 
       ...upgrade,
       ...pending.flatMap(({ migration }) => [
         ...migration.statements,
-        { args: [migration.hash, migration.when, migration.name, new Date().toISOString()], sql: `INSERT INTO "${migrationsTable}" ("hash", "created_at", "name", "applied_at") VALUES (?, ?, ?, ?)` },
+        sqliteLedgerInsert(migration.hash, migration.when, migration.name),
       ]),
     ])
     for (const { migration, name } of pending) log(`[vitehub] Database "${name}": applied ${migration.name}.`)

@@ -12,7 +12,7 @@ import { getCloudflareQueueBindingName } from "../src/integrations/cloudflare.ts
 import { getCloudflareQueueName } from "../src/internal/cloudflare-resource-name.ts"
 import { createVercelQueueClient } from "../src/providers/vercel.ts"
 import { handleHostedVercelQueueCallback, hostedVercelWaitUntil } from "../src/runtime/hosted.ts"
-import { dynamicQueue } from "../src/runtime/client.ts"
+import { dynamicQueue, loadQueueClient } from "../src/runtime/client.ts"
 import { createQueueCloudflareWorker } from "../src/internal/runtime/cloudflare-vite.ts"
 import { createCloudflareQueueRuntimeClient } from "../src/internal/runtime/cloudflare-client.ts"
 import { createQueueClient } from "../src/runtime/create-client.ts"
@@ -209,6 +209,13 @@ describe("cloudflare queue runtime", () => {
       code: "QUEUE_DEFINITION_NOT_FOUND",
       fix: expect.stringContaining("The generated server output loads the Queue Definitions"),
     })
+  })
+
+  it("names no provider before the generated runtime installs the Queue config", () => {
+    const queue = dynamicQueue.use("welcome")
+    expect(() => queue.provider).toThrow(expect.objectContaining({ code: "QUEUE_RUNTIME_NOT_INSTALLED" }))
+    setQueueRuntimeConfig({ driver: "cloudflare" })
+    expect(queue.provider).toBe("cloudflare")
   })
 
   it("reports a disabled Queue before looking up the definition", async () => {
@@ -1453,8 +1460,8 @@ it("does not cache regions inferred from Vercel requests", async () => {
     process.env.VERCEL_REGION = runtime;
     setQueueRuntimeConfig({ driver: "vercel", region: explicit }, createVercelQueueRuntimeClient);
     setQueueRuntimeRegistry({ welcome: async () => ({ handler: async () => {} }) });
-    const first = await runWithQueueRuntimeEvent({ request: new Request("https://example.com", { headers: { "ce-vqsregion": "ams1" } }) }, () => dynamicQueue.use("welcome"));
-    const second = await runWithQueueRuntimeEvent({ req: { headers: { "x-vercel-id": "hnd1::request" } } }, () => dynamicQueue.use("welcome"));
+    const first = await runWithQueueRuntimeEvent({ request: new Request("https://example.com", { headers: { "ce-vqsregion": "ams1" } }) }, () => loadQueueClient("welcome"));
+    const second = await runWithQueueRuntimeEvent({ req: { headers: { "x-vercel-id": "hnd1::request" } } }, () => loadQueueClient("welcome"));
     expect(first).toBe(second);
     expect(vercelQueueMock.options).toEqual({ region: expected });
   });
@@ -1462,9 +1469,9 @@ it("does not cache regions inferred from Vercel requests", async () => {
   it("prefers the queue-region header while keeping request-selected clients separate", async () => {
     setQueueRuntimeConfig({ driver: "vercel" }, createVercelQueueRuntimeClient);
     setQueueRuntimeRegistry({ welcome: async () => ({ handler: async () => {} }) });
-    const first = await runWithQueueRuntimeEvent({ request: new Request("https://example.com", { headers: { "ce-vqsregion": "fra1", "x-vercel-id": "iad1::request" } }) }, () => dynamicQueue.use("welcome"));
+    const first = await runWithQueueRuntimeEvent({ request: new Request("https://example.com", { headers: { "ce-vqsregion": "fra1", "x-vercel-id": "iad1::request" } }) }, () => loadQueueClient("welcome"));
     expect(vercelQueueMock.options).toEqual({ region: "fra1" });
-    const second = await runWithQueueRuntimeEvent({ req: { headers: new Headers({ "ce-vqsregion": "hnd1" }) } }, () => dynamicQueue.use("welcome"));
+    const second = await runWithQueueRuntimeEvent({ req: { headers: new Headers({ "ce-vqsregion": "hnd1" }) } }, () => loadQueueClient("welcome"));
     expect(first).not.toBe(second);
     expect(vercelQueueMock.options).toEqual({ region: "hnd1" });
   });

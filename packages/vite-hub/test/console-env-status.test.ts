@@ -125,19 +125,21 @@ describe("Env status view", () => {
   })
 
   it("keeps the declarations when the app has no env.inspect or the check fails", async () => {
-    mocks.request.mockResolvedValue({ entries: declarations })
+    const describedKey = { ...declarations[0], description: "Authenticates billing requests" }
+    const entries = [describedKey, ...declarations.slice(1)]
+    mocks.request.mockResolvedValue({ entries })
     mocks.operation.mockRejectedValueOnce(new ConsoleRequestError(404, "Console operation not found.")).mockResolvedValueOnce(missing).mockRejectedValueOnce(new ConsoleRequestError(503, "Unavailable."))
     const { state, unmount } = await mountEnv()
     try {
       expect(state.statusUnavailable).toBe(true)
-      expect(state.rows).toEqual(declarations)
+      expect(state.rows).toEqual(entries)
       await state.refresh()
       state.attentionOnly = true
-      expect(state.rows).toEqual([declarations[0]])
+      expect(state.rows).toEqual([describedKey])
       await state.refresh()
       expect(state.statusFailed).toBe(true)
       expect(state.statuses).toBeUndefined()
-      expect(state.rows).toEqual(declarations)
+      expect(state.rows).toEqual(entries)
       expect(state.attentionOnly).toBe(false)
     }
     finally {

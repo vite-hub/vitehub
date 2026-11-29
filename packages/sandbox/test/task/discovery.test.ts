@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { createRuntimeRegistryContents } from "@vite-hub/internal/definition-catalog"
 import { discoverSandboxTaskDefinitions, discoverServerSandboxTaskDefinitions } from "../../src/task/discovery.ts"
+import { inspectSandboxTaskDefinitions } from "../../src/task/inspect.ts"
 import { resolveSandboxTaskProject } from "../../src/task/project.ts"
 
 const tempDirs: string[] = []
@@ -18,6 +19,28 @@ async function createTempDir(prefix: string) {
 
 afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(root => rm(root, { recursive: true, force: true })))
+})
+
+describe("inspectSandboxTaskDefinitions", () => {
+  it("shows the run timeout of each Sandbox Task, and the default when none is set", async () => {
+    const rootDir = await createTempDir("vitehub-sandbox-task-inspect-timeout-")
+    await mkdir(join(rootDir, "server", "sandbox-tasks", "optimizer"), { recursive: true })
+    await mkdir(join(rootDir, "server", "sandbox-tasks", "plain"), { recursive: true })
+    await mkdir(join(rootDir, "src"), { recursive: true })
+    await writeFile(join(rootDir, "server", "sandbox-tasks", "optimizer", "package.json"), JSON.stringify({ private: true, vitehub: { sandboxTask: { timeout: 30000 } } }), "utf8")
+    await writeFile(join(rootDir, "server", "sandbox-tasks", "optimizer", "index.ts"), "export default () => null\n", "utf8")
+    await writeFile(join(rootDir, "server", "sandbox-tasks", "plain", "package.json"), JSON.stringify({ private: true }), "utf8")
+    await writeFile(join(rootDir, "server", "sandbox-tasks", "plain", "index.ts"), "export default () => null\n", "utf8")
+    await writeFile(join(rootDir, "src", "resize.sandbox-task.ts"), "import { defineSandboxTask } from 'vite-hub/sandbox/task'\nexport default defineSandboxTask({ timeout: 1500, handler: () => null })\n", "utf8")
+
+    const summaries = await inspectSandboxTaskDefinitions({ projectRoot: rootDir, rootDir })
+
+    expect(summaries.map(summary => [summary.name, summary.fields.find(field => field.label === "Timeout")?.value])).toEqual([
+      ["optimizer", "30 s"],
+      ["plain", "300 s (default)"],
+      ["resize", "1500 ms"],
+    ])
+  })
 })
 
 describe("discoverServerSandboxTaskDefinitions", () => {

@@ -1,9 +1,13 @@
+import { readRealtimeRedisUrl } from "./redis-env.ts"
+
 import type { Durability, DurabilityContext } from "@vite-hub/runtime/durability"
 
 /** What the build passes to `realtimeDurability()`: the Realtime driver that the build resolved. */
 export interface RealtimeDurabilityInput {
   /** `cloudflare`, `memory`, `postgres`, `redis`, or `auto` / `node` when the server picks it at boot. */
   driver: string
+  /** Whether the generated handler can borrow the Default Database's postgres.js client. */
+  postgresDatabase?: boolean
 }
 
 const shared: Record<string, string> = {
@@ -14,9 +18,10 @@ const shared: Record<string, string> = {
 
 function resolveDriver(input: RealtimeDurabilityInput, context: DurabilityContext): { driver: string, source?: string } {
   if (input.driver !== "auto" && input.driver !== "node") return { driver: input.driver }
-  if (context.env.REDIS_URL?.trim()) return { driver: "redis", source: "REDIS_URL" }
+  const redis = readRealtimeRedisUrl(context.env)
+  if (redis) return { driver: "redis", source: redis.source }
   if (context.env.REALTIME_POSTGRES_URL?.trim()) return { driver: "postgres", source: "REALTIME_POSTGRES_URL" }
-  if (context.find("database")?.store === "postgres") return { driver: "postgres", source: "the Default Database" }
+  if (input.postgresDatabase) return { driver: "postgres", source: "the Default Database" }
   return { driver: "memory" }
 }
 
@@ -30,6 +35,6 @@ export function realtimeDurability(input: RealtimeDurabilityInput, context: Dura
     store: "memory",
     scope: "process",
     reason: "Rooms live in the memory of this process. Clients on other instances do not see each other.",
-    fix: "Set REDIS_URL, or use a Postgres Default Database, so instances share rooms. Or send every Realtime connection to one instance.",
+    fix: "Set REDIS_URL or REALTIME_POSTGRES_URL so instances share rooms. Or send every Realtime connection to one instance.",
   }]
 }

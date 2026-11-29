@@ -51,7 +51,6 @@ import content from '../content'
 
 export default defineSchedule({
   cron: '* * * * *',
-  manual: true,
   handler: () => content.publishDue(),
 })
 ```
@@ -100,7 +99,7 @@ If Schedule is off, or no definition calls `publishDue()`, the Console turns off
 | Vercel | A Vercel Cron Job. Hobby projects run cron jobs once a day, so use a daily cron there. | Within a minute on Pro. At the next daily run on Hobby. |
 | Netlify | A Scheduled Function. | Within a minute of `at`. |
 | Node or Docker | The Schedule [Process Runtime](/docs/schedule/hosts) in each server. With a Postgres or remote libSQL Default Database, servers [use leases to claim occurrences](/docs/schedule/configure#run-on-more-than-one-server). A run can repeat if its lease expires. Without a shared lease store, run one long-lived replica. | Within its scan interval, at most a minute. |
-| Development | `pnpm vitehub schedule run content-publish` on Vite + Nitro, because the definition sets `manual: true`, or the Process Runtime. | When you run it. |
+| Development | `pnpm vitehub schedule run content-publish` on Vite + Nitro, or the Process Runtime. | When you run it. |
 
 Runs can overlap, for example from two replicas. Each publish checks the digests, so each schedule settles once. On another error, such as a store that is down, the schedule stays pending and the Schedule Run records the error.
 
