@@ -119,4 +119,31 @@ describe("Server Env declaration inventory", () => {
       { masked: false, name: "CHANNEL_TOKEN", names: ["CHANNEL_TOKEN"], path: "env.server.channel", required: true, source: "env", status: "available" },
     ])
   })
+
+  it("returns each declaration's description from description and inspection", async () => {
+    const { inspectServerEnv } = await import("../src/server.ts")
+    const registry = createRuntimeRegistry({
+      slack: {
+        botToken: env({ secret: true, description: "Posts replies in Slack", source: env.source("SLACK_BOT_TOKEN", { canonical: false }) }),
+        enabled: env.boolean({ description: "Turns on the Slack bot", default: false }),
+        signingSecret: env({ secret: true, description: "Signs Slack requests", source: env.provider("vault", "slack/signing") }),
+      },
+      region: env({ default: "eu" }),
+    })
+    const built = JSON.parse(JSON.stringify(registry))
+    expect(describeServerEnv(built).entries.map(entry => [entry.path, entry.description])).toEqual([
+      ["env.server.slack.botToken", "Posts replies in Slack"],
+      ["env.server.slack.enabled", "Turns on the Slack bot"],
+      ["env.server.slack.signingSecret", "Signs Slack requests"],
+      ["env.server.region", undefined],
+    ])
+    const inspection = await inspectServerEnv(built, cloudflareRequest({ SLACK_BOT_TOKEN: "xoxb-1" }), { providers: { vault: { read: () => ({}) } } })
+    expect(inspection.entries.map(entry => [entry.path, entry.description, entry.status])).toEqual([
+      ["env.server.slack.botToken", "Posts replies in Slack", "available"],
+      ["env.server.slack.enabled", "Turns on the Slack bot", "defaulted"],
+      ["env.server.slack.signingSecret", "Signs Slack requests", expect.any(String)],
+      ["env.server.region", undefined, "defaulted"],
+    ])
+    expect(inspection.entries[3]).not.toHaveProperty("description")
+  })
 })
