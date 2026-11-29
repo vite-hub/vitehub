@@ -1674,6 +1674,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     addNuxtVueImports(nuxt, "vite-hub/realtime", ["defineRealtime"])
     addNuxtVueImports(nuxt, "vite-hub/realtime/vue", ["useRealtimeTiptap"])
     prebundleNuxtClientModule(nuxt.options.vite, "vite-hub/realtime/vue")
+    prebundleNuxtClientModule(nuxt.options.vite, "@vite-hub/realtime > yjs")
   }
   if (consoleOptions) {
     generatedConsoleAppPath = await installConsole({
