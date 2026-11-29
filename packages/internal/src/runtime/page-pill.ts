@@ -181,10 +181,12 @@ function placeAlong(center: number, size: number, start: number, end: number, le
   return at < 2 ? 0 : at > 98 ? 100 : Math.abs(at - 50) < 3 ? 50 : Math.round(at * 10) / 10
 }
 
-/** The pill's anchor for tool windows, which stays at the bottom corner during a temporary side placement. */
+/**
+ * The pill's anchor for tool windows, which stays at the bottom corner during a temporary side placement. There it
+ * gives `beside` instead of `thickness`.
+ */
 export interface ViteHubPagePillPlace extends ViteHubPageToolsDock {
   collapsed: boolean
-  thickness: number
 }
 
 export interface ViteHubPagePillOptions {
