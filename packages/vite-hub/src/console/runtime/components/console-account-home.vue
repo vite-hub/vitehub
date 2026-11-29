@@ -535,6 +535,12 @@ a.vitehub-account-list__row:hover {
   vertical-align: middle;
 }
 
+@media (max-width: 639px) {
+  .vitehub-apps td {
+    padding-block: 0.5rem;
+  }
+}
+
 .vitehub-apps tbody tr {
   position: relative;
 }
