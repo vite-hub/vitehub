@@ -365,7 +365,7 @@ Provisioned 1 resource on cloudflare. Ids are in .vitehub/provision.json.
 ### Check Env before a deploy
 
 ::copy-prompt
-Build this app and run `vitehub env diff`, then set each missing name in a git-ignored env file, asking me for secret values. Follow https://vitehub.dev/docs/cli/project#check-env-before-a-deploy
+Identify the deploy host and stage, build the app, and list local values the deploy rules require, including existing Cloudflare Worker secrets; use `vitehub env diff` only for linked targets and ask me to enter secrets locally, not in chat. Follow https://vitehub.dev/docs/cli/project#check-env-before-a-deploy
 ::
 
 After provisioning and the build, before migrations, env writes, or publishing code, deploy checks the env names that the build wrote to `deployment.json`. The stage picks the local values and the host environment:

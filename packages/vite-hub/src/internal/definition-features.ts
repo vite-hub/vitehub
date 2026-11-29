@@ -29,13 +29,22 @@ interface DefinitionProject {
   serverDirs?: readonly string[]
 }
 
+export function findAuthDefinitionFile(project: DefinitionProject): string | undefined {
+  if (ownerModules.authVite) return ownerModules.authVite.discoverProjectAuthDefinition(project)?.definition.handler
+  const names = features.auth.enabledByDiscovery ?? []
+  return [project.viteRoot ?? project.projectRoot, project.projectRoot].flatMap(root => [
+    ...(project.serverDirs ?? [resolve(root, "server")]).flatMap(directory => names.map(name => resolve(directory, name))),
+    ...names.map(name => resolve(root, `server.${name}`)),
+  ]).find(hasDefinitionFiles)
+}
+
 /** The first Definition file or folder of each feature whose key is unset, relative to the project root. */
 function discoverDefinitionFeatures(options: DefinitionFeatureOptions, project: DefinitionProject): Map<DefinitionFeature, string> {
   const serverDirs = project.serverDirs ?? ["server"]
   const found = new Map<DefinitionFeature, string>()
   for (const id of definitionFeatureIds) {
     if (options[id] !== undefined) continue
-    const file = serverDirs.flatMap(directory => (features[id].enabledByDiscovery ?? []).map(name => resolve(project.projectRoot, directory, name)))
+    const file = id === "auth" ? findAuthDefinitionFile(project) : serverDirs.flatMap(directory => (features[id].enabledByDiscovery ?? []).map(name => resolve(project.projectRoot, directory, name)))
       .find(id === "database" ? hasServerDatabaseDefinitions : hasDefinitionFiles)
     if (file) found.set(id, relative(project.projectRoot, file))
   }
@@ -43,11 +52,16 @@ function discoverDefinitionFeatures(options: DefinitionFeatureOptions, project: 
   const channels = found.has("channels") || (options.channels !== undefined && options.channels !== false)
   if (channels && options.agent === undefined && !found.has("agent")) {
     const channelRoot = typeof options.channels === "object" ? options.channels.projectRoot : undefined
-    const inbound = ownerModules.channelsVite?.findWebhookChannel({
+    const discovery = {
       projectRoot: channelRoot ? resolve(project.viteRoot ?? project.projectRoot, channelRoot) : project.projectRoot,
       serverDirs: channelRoot ? undefined : project.serverDirs?.map(directory => resolve(project.projectRoot, directory)),
-    })
+    }
+    const inbound = ownerModules.channelsVite?.findWebhookChannel(discovery)
     if (inbound) found.set("agent", relative(project.projectRoot, inbound.handler))
+    else if (ownerModules.agentVite) {
+      const channel = ownerModules.channelsVite?.discoverChannelDefinitions?.({ rootDir: discovery.projectRoot, serverDirs: discovery.serverDirs })[0]
+      if (channel) found.set("agent", relative(project.projectRoot, channel.handler))
+    }
   }
   return found
 }
