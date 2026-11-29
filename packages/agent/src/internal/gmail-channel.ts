@@ -6,16 +6,18 @@ import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { acquireChannelStateLock } from "./channel-state.ts"
 import { redactCredentialText } from "./credential-redaction.ts"
+import type { agentEnvIdentity } from "./env-identity.ts"
 import { decodeText } from "./windows-1252.ts"
 import { isRuntimeRecord } from "./runtime-type.ts"
 
 import type { AgentConnectionClient } from "../capabilities/connection.ts"
 import type { ReplayChannelResult } from "../channel-replay.ts"
-import type { AgentChannelHistoryCollection, AgentChannelHistoryQuery, AgentChannelStateBinding } from "../types.ts"
+import type { AgentCallbackContext, AgentChannelHistoryCollection, AgentChannelHistoryQuery, AgentChannelStateBinding, AgentHostIdentity } from "../types.ts"
 import type { AgentChannelSkippedMessage, AgentChannelStatus } from "./channel-status.ts"
 import type { AgentChannelSyncPlan, AgentChannelSyncProvider } from "./channel-sync.ts"
 
 const gmailApiBaseUrl = "https://gmail.googleapis.com/gmail/v1/users/me/"
+export const gmailConnectionHistory = new WeakMap<AgentChannelHistoryCollection, (context: AgentCallbackContext & { [agentEnvIdentity]: AgentHostIdentity }) => AgentChannelHistoryCollection<GmailMessage>>()
 const googleTokenUrl = "https://oauth2.googleapis.com/token"
 const googleCertsUrl = "https://www.googleapis.com/oauth2/v3/certs"
 const googleIssuers = new Set(["https://accounts.google.com", "accounts.google.com"])

@@ -111,6 +111,7 @@ import {
   getGmailThread,
   gmailClientFromSettings,
   gmailDefaultBodyLimit,
+  gmailConnectionHistory,
   gmailHistoryCollection,
   gmailMessagePrompt,
   gmailMessageSchema,
@@ -5002,21 +5003,16 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
   let verifiedMailbox: { address: string, key: string } | undefined
   // The last cursor that a sync in this process saw, so a push that it already covers sends no State request.
   const cursors = new Map<string, string>()
-  /**
-   * What the verified mailbox belongs to: the Connection, or the OAuth credentials. A custom `client` can rotate
-   * credentials, so with `client`, nothing is cached. `mailboxProfile` reads the address, and the history ID when it
-   * reads the profile. `fresh` reads it even when it is cached.
-   */
   const mailboxKey = (settings: GmailSettings): string | undefined => {
-    if (options.client) return undefined
-    return connection ? `connection:${connection}` : JSON.stringify([settings.clientId, settings.clientSecret, settings.refreshToken])
+    if (options.client || connection) return undefined
+    return JSON.stringify([settings.clientId, settings.clientSecret, settings.refreshToken])
   }
   const cachedMailbox = (settings: GmailSettings): string | undefined => {
     const key = mailboxKey(settings)
     return key !== undefined && verifiedMailbox?.key === key ? verifiedMailbox.address : undefined
   }
-  const mailboxProfile = async (settings: GmailSettings, client: GmailClient, fresh = false): Promise<{ address: string, historyId?: string }> => {
-    const cached = fresh ? undefined : cachedMailbox(settings)
+  const mailboxProfile = async (settings: GmailSettings, client: GmailClient): Promise<{ address: string, historyId?: string }> => {
+    const cached = cachedMailbox(settings)
     if (cached) return { address: cached }
     const profile = await gmailMailboxProfile(client)
     const key = mailboxKey(settings)
@@ -5041,11 +5037,13 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
       messages.map(message => ({ input: message, key: message.id })),
       { trigger: "received", ...(options.dryRun ? { dryRun: true } : {}) },
     )
+  const history = gmailHistoryCollection(() => resolveClient(), bodyLimit)
+  if (connection) gmailConnectionHistory.set(history, context => gmailHistoryCollection(() => gmailConnectionClient(connection, resolveClient, context), bodyLimit))
   const channel = channelAdapter("gmail", {
     ...(options.capabilities ? { capabilities: options.capabilities } : {}),
     ...(options.instructions !== undefined ? { instructions: options.instructions } : {}),
     history: {
-      collection: gmailHistoryCollection(() => resolveClient(), bodyLimit),
+      collection: history,
       key: message => message.id,
       trigger: "received",
     },
@@ -5087,15 +5085,13 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
           catch (error) {
             return Response.json({ accepted: false, reason: error instanceof Error ? error.message : String(error) }, { status: 503 })
           }
-          let verified = cachedMailbox(settings)
+          const verified = cachedMailbox(settings)
           const notifiedMailbox = push.emailAddress.trim().toLowerCase()
           if (verified && notifiedMailbox !== verified.trim().toLowerCase()) {
-            if (!connection) return Response.json({ accepted: false, reason: "Gmail notification belongs to another mailbox." }, { status: 400 })
-            verifiedMailbox = undefined
-            verified = undefined
+            return Response.json({ accepted: false, reason: "Gmail notification belongs to another mailbox." }, { status: 400 })
           }
           // A notification that a sync of this mailbox already covered needs no work, so it skips the profile read.
-          if (isGmailNotificationCovered(cursors, state, notifiedMailbox, push.historyId)) return new Response(null, { status: 204 })
+          if (!connection && isGmailNotificationCovered(cursors, state, notifiedMailbox, push.historyId)) return new Response(null, { status: 204 })
           // The sync runs before the answer. Pub/Sub sends a notification again, with backoff, until a sync covers it:
           // after a failure, after the time budget, and while another sync holds the mailbox (it also reads once more).
           try {
@@ -5103,6 +5099,7 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
             if (notifiedMailbox !== mailbox) {
               return Response.json({ accepted: false, reason: "Gmail notification belongs to another mailbox." }, { status: 400 })
             }
+            if (connection && isGmailNotificationCovered(cursors, state, mailbox, push.historyId)) return new Response(null, { status: 204 })
             const result = await syncGmailMailbox({
               bodyLimit,
               client,
@@ -5137,7 +5134,7 @@ export function gmail<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
         async invoke(context) {
           const settings = await gmailChannelSettings(context)
           const client = await settingsClient(settings, context)
-          const profile = await mailboxProfile(settings, client, connection !== undefined)
+          const profile = await mailboxProfile(settings, client)
           await syncGmailMailbox({
             bodyLimit,
             client,

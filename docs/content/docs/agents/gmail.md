@@ -388,7 +388,7 @@ A poll runs steps 3 to 5 from a Schedule, without a notification.
 ### Mailbox identity
 
 - The first notification reads the credentials' mailbox before cursor or message changes. Later ones reuse it while credentials stay the same. A custom `client` can rotate credentials, so with `client`, every notification checks.
-- With `connection`, later notifications reuse the mailbox until one names another mailbox. That one reads the profile again, because the Connection may now hold another account. Each poll reads the profile.
+- With `connection`, each push and poll reads the current mailbox profile. A push for an old mailbox is rejected even when its history ID was already covered.
 - A notification for another mailbox is rejected with HTTP 400 before any change.
 
 ### State requirements
@@ -425,7 +425,7 @@ import { gmail } from 'vite-hub/channels/adapters'
 gmail({ maxAttempts: 3 })
 ```
 
-During retries, the sync stops at a failed fetch, and the cursor stays at a failed Invocation. OAuth token refresh failures and HTTP 401, 403, and 429 errors are account problems, not message attempts. A failed Invocation is terminal: the next sync does not rerun it, and the Console shows it.
+During retries, the sync stops at a failed fetch, and the cursor stays at a failed Invocation. OAuth token refresh failures and HTTP 401, 403, and 429 errors are account problems, not message attempts. A failed Invocation is normally terminal: the next sync does not rerun it, and the Console shows it. If a Connection error fails an inline Invocation, the next sync retries that Invocation, including its Driver and hooks, without charging a message attempt.
 
 `vitehub channels status` shows sync health and messages:
 

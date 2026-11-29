@@ -8,7 +8,7 @@ import * as v from "valibot"
 
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
-import { createTraceEventLog } from "@vite-hub/runtime"
+import { createRuntimeContext, createTraceEventLog } from "@vite-hub/runtime"
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { gmail, gmailChannelStatus, gmailClient, gmailLabelPalette, pollGmailChannel, syncGmailChannel } from "../src/channels.ts"
 import { installChannelsConsoleHost } from "../src/channels-console-host.ts"
@@ -2817,7 +2817,7 @@ describe("gmail() Channel", () => {
   })
 })
 
-async function createGmailConnection(fake: Awaited<ReturnType<typeof createGoogle>>, access: Record<string, { approve?: boolean, read?: boolean, write?: readonly string[] }>) {
+async function createGmailConnection(gmailFetch: typeof globalThis.fetch, access: Record<string, { approve?: boolean, read?: boolean, write?: readonly string[] }>) {
   const database = createClient({ url: ":memory:" })
   const store = createDatabaseConnectionStore({ db: drizzle({ client: database }), encryptionKeys: [new Uint8Array(32).fill(3)] })
   const scope = "https://www.googleapis.com/auth/gmail.modify"
@@ -2826,15 +2826,19 @@ async function createGmailConnection(fake: Awaited<ReturnType<typeof createGoogl
     if (url === "https://oauth2.googleapis.com/token") {
       return Response.json({ access_token: "access-token", expires_in: 3600, refresh_token: "connection-refresh", scope, token_type: "Bearer" })
     }
-    return await fake.fetch(url, init)
+    if (url === "https://oauth2.googleapis.com/revoke") return new Response(null, { status: 200 })
+    return await gmailFetch(url, init)
   }
   // SAFETY: Each test passes access rules in the shape that defineConnection() validates.
   const definition = defineConnection({ access: access as never, provider: googleProvider({ clientId: "connection-client", clientSecret: "connection-secret" }), scopes: [scope] })
   // SAFETY: The test registers one Definition under the name that the Channel uses.
   const runtime = createConnectionsRuntime({ definitions: { google: definition } as never, fetch, store })
-  const { state } = await runtime.authorize({ actor: "user:owner", name: "google", redirectUri: "http://localhost/callback" })
-  await runtime.complete({ actor: "user:owner", code: "fake-code", state })
-  return { capabilities: { connections: { runtime: () => runtime } }, close: () => database.close(), runtime }
+  async function connect() {
+    const { state } = await runtime.authorize({ actor: "user:owner", name: "google", redirectUri: "http://localhost/callback" })
+    await runtime.complete({ actor: "user:owner", code: "fake-code", state })
+  }
+  await connect()
+  return { capabilities: { connections: { runtime: () => runtime } }, close: () => database.close(), connect, runtime }
 }
 
 function stubGmailPubSubEnv() {
@@ -2851,10 +2855,10 @@ describe("gmail({ connection })", () => {
     Reflect.deleteProperty(globalThis, Symbol.for("vitehub.agent.channels-console"))
   })
 
-  it("syncs pushes through the Connection as the Agent, and reads the profile once for two pushes", async () => {
+  it("syncs pushes through the Connection as the Agent and verifies each push", async () => {
     stubGmailPubSubEnv()
     const fake = await createGoogle()
-    const connection = await createGmailConnection(fake, agentAccess)
+    const connection = await createGmailConnection(fake.fetch, agentAccess)
     try {
       const driver = vi.fn(() => "Work")
       const agent = defineAgent({
@@ -2875,7 +2879,7 @@ describe("gmail({ connection })", () => {
       expect(await push(100)).toBe(204)
       fake.history.set("100", { historyId: "105", ids: ["m1"] })
       expect(await push(105)).toBe(204)
-      expect(fake.calls.filter(call => call.path === "profile")).toHaveLength(1)
+      expect(fake.calls.filter(call => call.path === "profile")).toHaveLength(2)
       expect(driver).toHaveBeenCalledOnce()
       expect(fake.writes()).toEqual(["POST watch", "POST messages/m1/modify"])
       const requests = (await connection.runtime.activity({ name: "google" })).filter(entry => entry.actor.kind !== "user")
@@ -2884,10 +2888,95 @@ describe("gmail({ connection })", () => {
     finally { connection.close() }
   })
 
+  it("rejects a delayed push for the previous mailbox after reconnect", async () => {
+    stubGmailPubSubEnv()
+    const first = await createGoogle()
+    const second = await createGoogle({ emailAddress: "other@example.com" })
+    let current = first
+    const connection = await createGmailConnection((input, init) => current.fetch(input, init), agentAccess)
+    try {
+      const driver = vi.fn(() => "ok")
+      const agent = defineAgent({ channels: { gmail: gmail({ connection: "google", fetch: first.fetch }) }, driver: { run: driver }, name: "labeller" })
+      const handler = await createDurableGmailWebhookHandler(agent)
+      const push = async (emailAddress: string, historyId: number, messageId: string) => (await handler(new Request(audience, {
+        body: JSON.stringify({ message: { data: base64Url(JSON.stringify({ emailAddress, historyId })), messageId }, subscription }),
+        headers: { authorization: `Bearer ${await first.token()}`, "content-type": "application/json" }, method: "POST",
+      }), "gmail", { agentName: "labeller", capabilities: connection.capabilities, waitUntil: vi.fn() })).status
+      expect(await push("max@example.com", 100, "previous-initial")).toBe(204)
+      await connection.runtime.revoke({ actor: "user:owner", name: "google" })
+      current = second
+      await connection.connect()
+      second.expiredHistory.add("100")
+      expect(await push("max@example.com", 105, "previous-delayed")).toBe(400)
+      expect(await push("max@example.com", 100, "previous-covered")).toBe(400)
+      expect(second.calls.map(call => call.path)).toEqual(["profile", "profile"])
+      expect(driver).not.toHaveBeenCalled()
+      expect(await push("other@example.com", 110, "new-initial")).toBe(204)
+      expect(second.calls.filter(call => call.path === "history")).toEqual([])
+    }
+    finally { connection.close() }
+  })
+
+  it("reopens the same Invocation after a Connection recovers from a denied finish hook", async () => {
+    stubGmailPubSubEnv()
+    const fake = await createGoogle()
+    const connection = await createGmailConnection(fake.fetch, { "agent:labeller": { approve: false, read: true } })
+    const repaired = await createGmailConnection(fake.fetch, agentAccess)
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const driver = vi.fn(() => "Work")
+      const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore(), redactError: () => undefined })
+      const agent = defineAgent({
+        channels: { gmail: gmail({ connection: "google", fetch: fake.fetch, maxAttempts: 1 }) },
+        driver: { run: driver },
+        hooks: {
+          async "agent:finish"(event) {
+            if (event.message?.channel === "gmail") await event.message.label("Work")
+          },
+        },
+        invocations,
+        name: "labeller",
+      })
+      const handler = await createDurableGmailWebhookHandler(agent)
+      const push = async (historyId: number, capabilities: typeof connection.capabilities, messageId: string) => (await handler(new Request(audience, {
+        body: JSON.stringify({ message: { data: base64Url(JSON.stringify({ emailAddress: "max@example.com", historyId })), messageId }, subscription }),
+        headers: { authorization: `Bearer ${await fake.token()}`, "content-type": "application/json" }, method: "POST",
+      }), "gmail", { agentName: "labeller", capabilities, waitUntil: vi.fn() })).status
+      expect(await push(100, repaired.capabilities, "hook-initial")).toBe(204)
+      fake.history.set("100", { historyId: "105", ids: ["m1"] })
+      expect(await push(105, connection.capabilities, "hook-retry")).toBe(503)
+      const runId = channelMessageRunId("gmail", "m1")
+      await expect(invocations.getByRunId(runId, "labeller")).resolves.toMatchObject({ status: "failed", retryPending: true })
+      const recovered = await push(105, repaired.capabilities, "hook-retry")
+      expect(recovered, JSON.stringify(errors.mock.calls)).toBe(204)
+      await expect(invocations.getByRunId(runId, "labeller")).resolves.toMatchObject({ status: "completed" })
+      expect(driver).toHaveBeenCalledTimes(2)
+      expect(fake.writes()).toEqual(["POST watch", "POST messages/m1/modify"])
+    }
+    finally { errors.mockRestore(); connection.close(); repaired.close() }
+  }, 15_000)
+
+  it("reads replay history as the selected Agent when two Agents share a Channel", async () => {
+    const fake = await createGoogle()
+    const connection = await createGmailConnection(fake.fetch, agentAccess)
+    try {
+      const channel = gmail({ connection: "google" })
+      const labeller = defineAgent({ channels: { gmail: channel }, driver: { run: () => "ok" }, name: "labeller" })
+      const other = defineAgent({ channels: { gmail: channel }, driver: { run: () => "ok" }, name: "other" })
+      installChannelsConsoleHost({ agents: { labeller, other }, handlers: {}, options: () => ({ capabilities: connection.capabilities }) })
+      const runtime: AgentRuntimeContext = { ...createRuntimeContext({ runtime: "unknown" }), agentIdentity: { name: "labeller" }, capabilities: connection.capabilities, runtime: "unknown" }
+      const options = { force: true, query: { ids: ["m1"] }, runtime }
+      await expect(replayChannel(labeller, "gmail", options)).resolves.toMatchObject({ processed: 1 })
+      await expect(replayChannel(other, "gmail", options)).rejects.toMatchObject({ code: "AGENT_GMAIL_CONNECTION_FAILED" })
+      await expect(gmailClient(channel)).rejects.toMatchObject({ code: "AGENT_GMAIL_CONNECTION_AGENT_UNRESOLVED" })
+    }
+    finally { connection.close() }
+  })
+
   it("answers 503 without a Gmail request or an Invocation when the Connection denies the Agent", async () => {
     stubGmailPubSubEnv()
     const fake = await createGoogle()
-    const connection = await createGmailConnection(fake, { "agent:other": agentAccess["agent:labeller"] })
+    const connection = await createGmailConnection(fake.fetch, { "agent:other": agentAccess["agent:labeller"] })
     const errors = vi.spyOn(console, "error").mockImplementation(() => {})
     try {
       const driver = vi.fn(() => "ok")
@@ -2949,7 +3038,7 @@ describe("gmail({ connection })", () => {
   it("acts as the one Agent of the app that uses the Channel when a call has no Agent context", async () => {
     stubGmailPubSubEnv()
     const fake = await createGoogle()
-    const connection = await createGmailConnection(fake, agentAccess)
+    const connection = await createGmailConnection(fake.fetch, agentAccess)
     try {
       const channel = gmail({ connection: "google", labels: { Receipts: {} } })
       await expect(gmailClient(channel)).rejects.toMatchObject({ code: "AGENT_GMAIL_CONNECTION_HOST_MISSING" })
