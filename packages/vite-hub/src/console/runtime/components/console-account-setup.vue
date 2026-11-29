@@ -4,7 +4,7 @@ import { computed, ref } from "vue";
 
 import type { ConsoleAccountAppStatus, ConsoleAccountProject } from "../client/account";
 import { checkConsoleAccountProject } from "../client/account";
-import { consoleLinkPrompt } from "../client/prompts/connect";
+import { consoleKeyPrompt } from "../client/prompts/connect";
 import { openAccountProject } from "../client/project-session";
 import { consoleProjectHost } from "../client/projects";
 import { hostedCommentsInstallInstructions } from "../client/site-access";
@@ -23,7 +23,7 @@ const unlinking = ref(false);
 const host = computed(() => consoleProjectHost(props.project));
 const name = computed(() => props.project.label || host.value);
 const line = computed(() => `${props.project.keyVariable}=${props.project.publicKey}`);
-const prompt = computed(() => consoleLinkPrompt(props.project.keyVariable));
+const prompt = computed(() => consoleKeyPrompt(props.project.keyVariable));
 
 async function check(): Promise<void> {
   if (busy.value) return;
@@ -85,7 +85,7 @@ async function check(): Promise<void> {
 
     <div class="grid gap-2">
       <div class="flex flex-wrap gap-2">
-        <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" label="Check connection" :loading="busy" @click="check" />
+        <UButton icon="i-lucide-refresh-cw" label="Check connection" :loading="busy" @click="check" />
         <UButton color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${name}`" @click="unlinking = true" />
       </div>
       <p role="status" class="text-[13px] leading-5 text-muted">{{ result }}</p>
