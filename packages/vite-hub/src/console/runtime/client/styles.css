@@ -230,7 +230,7 @@ body {
     min-width: 2.75rem;
   }
 
-  :is(button, a[href]):has(> [data-slot="leadingIcon"]:only-child):not([data-touch-exact], [data-touch-exact] *) {
+  :is(button, a[href]):is([data-slot$="copy-button"], :has(> [data-slot="leadingIcon"]):not(:has(> [data-slot="label"]:not(.hidden)))):not([data-touch-exact], [data-touch-exact] *) {
     justify-content: center;
   }
 
