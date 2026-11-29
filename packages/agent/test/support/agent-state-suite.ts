@@ -196,6 +196,27 @@ export function describeAgentStateBehavior(store: AgentStateStore): void {
       await queue.disconnect()
     })
 
+    it("orders a resent failed delivery after the deliveries that arrived since it failed", async () => {
+      fakeClock()
+      vi.setSystemTime(new Date("2026-08-04T09:00:00.000Z"))
+      const { state: queue } = await store.create()
+      await queue.connect()
+      const scope = "webhook:review:github:"
+
+      await queue.enqueueWebhookDelivery(webhookDelivery("a", undefined, "pr"))
+      const a = await queue.claimWebhookDelivery(scope)
+      await queue.markWebhookDeliveryFailure(scope, "a", a!.leaseToken, { attempts: 1, error: "GitHub is unavailable." })
+      await queue.completeWebhookDelivery(scope, "a", a!.leaseToken)
+      await queue.enqueueWebhookDelivery(webhookDelivery("b", undefined, "pr"))
+      await expect(queue.claimWebhookDelivery(scope)).resolves.toMatchObject({ deliveryId: "b" })
+      await expect(queue.enqueueWebhookDelivery(webhookDelivery("a", undefined, "pr"))).resolves.toBe(true)
+
+      vi.advanceTimersByTime(1_001)
+      await expect(queue.claimWebhookDelivery(scope)).resolves.toMatchObject({ deliveryId: "a" })
+      await expect(queue.claimWebhookDelivery(scope)).resolves.toBeNull()
+      await queue.disconnect()
+    })
+
     it("removes expired rows before applying the queue limit", async () => {
       fakeClock()
       vi.setSystemTime(new Date("2026-08-04T09:00:00.000Z"))

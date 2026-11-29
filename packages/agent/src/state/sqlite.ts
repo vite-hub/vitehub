@@ -307,7 +307,6 @@ async function migrateSqliteTables({ execute: driver, tables, transaction }: Par
   })
 }
 
-/** The value of a completed webhook delivery whose run failed. Its ID can be queued again. */
 const failedWebhookDeliveryValue = `{"failed":true}`
 
 /** SQLite and libSQL. The clock is `julianday('now')`. */
@@ -550,7 +549,6 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
     return inserted.length > 0
   }
 
-  /** Completes a leased delivery. A failed delivery keeps a `failed` mark, so a resend of its ID queues it again. */
   async completeWebhookDelivery(scope: string, deliveryId: string, leaseToken: string): Promise<boolean> {
     const completed = await retrySqliteBusy(async () => {
       await this.cleanupExpiredStateIfDue()
@@ -752,18 +750,17 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
       )
     }
     const availableAt = delivery.availableAt ?? delivery.enqueuedAt
+    await this.sql(
+      tx,
+      `DELETE FROM ${this.tables.webhookQueue} WHERE scope = ? AND delivery_id = ? AND status = 'completed' AND value = ?`,
+      [delivery.scope, delivery.deliveryId, failedWebhookDeliveryValue],
+    )
     const inserted = await this.sql(
       tx,
       `INSERT INTO ${this.tables.webhookQueue} (
         scope, delivery_id, value, concurrency_group, concurrency_key, concurrency_limit,
         lease_ttl_ms, status, enqueued_at, available_at, attempts
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ${absoluteAvailableAt ? "?" : this.dialect.time}, 0)
-      ON CONFLICT (scope, delivery_id) DO UPDATE SET
-        value = excluded.value, concurrency_group = excluded.concurrency_group, concurrency_key = excluded.concurrency_key,
-        concurrency_limit = excluded.concurrency_limit, lease_ttl_ms = excluded.lease_ttl_ms, status = 'queued',
-        enqueued_at = excluded.enqueued_at, available_at = excluded.available_at, attempts = 0, lease_token = NULL, lease_expires_at = NULL
-      WHERE ${this.tables.webhookQueue}.status = 'completed' AND ${this.tables.webhookQueue}.value = ?
-      RETURNING delivery_id`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ${absoluteAvailableAt ? "?" : this.dialect.time}, 0) ON CONFLICT DO NOTHING RETURNING delivery_id`,
       [
         delivery.scope,
         delivery.deliveryId,
@@ -774,7 +771,6 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
         delivery.leaseTtlMs,
         delivery.enqueuedAt,
         absoluteAvailableAt ? availableAt : untilHostTime(availableAt),
-        failedWebhookDeliveryValue,
       ],
     )
     return inserted.length > 0
