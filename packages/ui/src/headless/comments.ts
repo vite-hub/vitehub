@@ -17,7 +17,11 @@ import {
   type ShallowRef,
 } from "vue";
 import {
+  commentsGuestUser,
   createAnchor,
+  createCommentsClient,
+  createCommentsRestRequest,
+  readCommentsGuest,
   resolveAnchor,
   type AnchorPoint,
   type AnchorPosition,
@@ -87,7 +91,11 @@ export function defaultCommentCan(user: CommentUser | undefined): CommentCan {
 }
 
 export interface UseCommentsOptions {
-  client: CommentsClient;
+  /**
+   * Default: a client for the Comments API of this app. The user is the one that the server signed in, or the guest
+   * that `saveCommentsGuest()` saved in this browser.
+   */
+  client?: CommentsClient;
   /** What the threads of this page are about. For a page, `{ kind: "page", id: location.pathname }`. */
   subject: MaybeRefOrGetter<CommentSubject>;
   /** The signed-in user. Defaults to `client.user`. */
@@ -260,12 +268,13 @@ function describeError(error: unknown): string {
 
 /** The comment state of one page. The styled parts, `CommentLayer` and the others, are built on it. */
 export function useComments(options: UseCommentsOptions): CommentsState {
-  const { client } = options;
+  const client = options.client ?? createCommentsClient();
+  const sessionUser = shallowRef<CommentUser>();
   const param = options.param ?? "comment";
   const hotkey = options.hotkey === undefined ? "c" : options.hotkey === false ? false : options.hotkey.toLowerCase();
   const ignore = options.ignore ?? defaultIgnore;
   const subject = computed(() => toValue(options.subject));
-  const user = computed(() => toValue(options.user) ?? client.user);
+  const user = computed(() => toValue(options.user) ?? client.user ?? sessionUser.value);
   const active = ref(false);
   const scopeValue = ref<CommentScope>("page");
   const scope = computed({
@@ -539,6 +548,16 @@ export function useComments(options: UseCommentsOptions): CommentsState {
     toggle();
   }
 
+  function loadSessionUser(): void {
+    const guest = readCommentsGuest();
+    const query = new URLSearchParams({ subjectKind: subject.value.kind, subjectId: subject.value.id });
+    createCommentsRestRequest({ guest })<{ user: CommentUser | null }>(`/session?${query}`)
+      .then(({ data }) => data.user ?? undefined, () => undefined)
+      .then((signedIn) => {
+        sessionUser.value = signedIn ?? (guest ? commentsGuestUser(guest) : undefined);
+      });
+  }
+
   function start(): () => void {
     const stops: Array<() => void> = [];
     client.query = scope.value === "page" ? { subject: subject.value } : {};
@@ -550,6 +569,7 @@ export function useComments(options: UseCommentsOptions): CommentsState {
     status.value = client.status;
     threads.value = client.threads;
     stops.push(client.start());
+    if (!options.client && !toValue(options.user)) loadSessionUser();
     document.addEventListener("keydown", onKeydown);
     stops.push(() => document.removeEventListener("keydown", onKeydown));
 

@@ -12,7 +12,8 @@ import { anchorRange, createCommentsClient } from "../client.ts"
 import { commentsAgentPrompt, commentsPagePrompt, commentsT3CodeLink } from "../agent-prompt.ts"
 import { createCommentSend } from "../client-send.ts"
 import { commentNoticeRoom, commentRoom, commentsApiRoute, commentsNoticeDefinition, commentsRealtimeDefinition, commentsRoute, normalizeCommentPage } from "../page.ts"
-import { api, createOverlaySendTransport, createOverlayTransport, overlayOutboxNamespace, readGuest, saveGuest } from "./api.ts"
+import { readCommentsGuest, saveCommentsGuest } from "../guest.ts"
+import { api, createOverlaySendTransport, createOverlayTransport, overlayOutboxNamespace } from "./api.ts"
 import { captureContext } from "./context.ts"
 import { createInlineEdit } from "./edit.ts"
 import { usePillClearance } from "./island-top.ts"
@@ -312,7 +313,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
   const naming = ref(false)
   const namedMode = ref<"comment" | "mark">("comment")
   let namedQuote: Range | undefined
-  const guest = ref(readGuest())
+  const guest = ref(readCommentsGuest())
   const tick = ref(0)
   const known = shallowRef<readonly CommentUser[]>([])
   const panelStatus = ref<CommentStatus>("open")
@@ -688,7 +689,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
   }
 
   async function nameGuest(name: string) {
-    guest.value = saveGuest(name)
+    guest.value = saveCommentsGuest(name)
     naming.value = false
     void joinRoom(true)
     const next = namedMode.value

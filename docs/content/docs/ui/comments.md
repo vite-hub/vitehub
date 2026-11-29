@@ -36,6 +36,16 @@ import { CommentLayer } from "vite-hub/ui";
 
 ## Usage
 
+In an app with [Comments](/docs/comments) on, give the layer a subject. It reads and writes through the Comments API of the app, as the signed-in user, or as the guest that `saveCommentsGuest(name)` from `vite-hub/comments/client` saved in this browser:
+
+```vue
+<template>
+  <CommentLayer :subject="{ kind: 'page', id: '/pricing' }" />
+</template>
+```
+
+Pass a `client` for another transport, such as the memory transport of tests and examples:
+
 ```ts
 import { createCommentsClient } from "vite-hub/comments/client";
 import { createMemoryTransport } from "vite-hub/comments/testing";
@@ -127,7 +137,7 @@ Without the layer, call `useComments()` from `vite-hub/ui/headless`. It needs no
 ```ts fragment
 import { useComments } from "vite-hub/ui/headless";
 
-const comments = useComments({ client, subject: { kind: "page", id: "/pricing" } });
+const comments = useComments({ subject: { kind: "page", id: "/pricing" } });
 comments.pageThreads.value; // The threads of this page, after the filters.
 comments.toggle(); // Comment mode.
 comments.startDraft({ x: 120, y: 80 }); // Start a comment on a point.
@@ -138,7 +148,7 @@ comments.people.value; // The people that the state knows, for mention names.
 
 | Option | Description |
 | --- | --- |
-| `client` | The `CommentsClient`. Required. |
+| `client` | The `CommentsClient`. Default: `createCommentsClient()`, the Comments API of this app. Its user is the one that the server signed in, else the guest that `saveCommentsGuest()` saved. |
 | `subject` | What the threads are about. A value, ref, or getter. Required. |
 | `user` | The signed-in user. Defaults to `client.user`. |
 | `root` | Where to look up anchors. Defaults to the document. |
@@ -547,7 +557,7 @@ The page overlay. Renders a `div` with `data-slot="comment-layer"`. Give it a `c
 
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
-| `client` | `CommentsClient` | | The client. Needed without `comments`. |
+| `client` | `CommentsClient` | `createCommentsClient()` | The client. Defaults to the Comments API of this app. |
 | `subject` | `CommentSubject` | | What the threads are about. Needed without `comments`. |
 | `user` | `CommentUser` | | The signed-in user. Defaults to the client's user. |
 | `comments` | `CommentsState` | | A state from `useComments()`, instead of `client` and `subject`. |
