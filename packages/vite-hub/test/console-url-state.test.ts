@@ -252,7 +252,7 @@ describe("Operation views such as Comments", async () => {
   })
 })
 
-describe("Rate Limits", async () => {
+describe("Rate limits", async () => {
   const RateLimit = (await import("../src/console/runtime/components/console-rate-limit.vue")).default
   const routes = [{ component: {}, name: "vitehub-console-rate-limits", path: "/rate-limits" }]
 
@@ -269,7 +269,7 @@ describe("Rate Limits", async () => {
       render(_ctx: unknown, _cache: unknown, _props: unknown, state: { selectedDefinition?: { name: string } }) {
         return state.selectedDefinition ? h(Counter, { base: "/rate-limit", name: state.selectedDefinition.name }) : null
       },
-    }, { ...bases, details: { id: "rate-limits", label: "Rate Limits", view: { kind: "definition-catalog" } } })
+    }, { ...bases, details: { id: "rate-limits", label: "Rate limits", view: { kind: "definition-catalog" } } })
     app.use(router)
     app.provide(ssrContextKey, {})
     const instance = app.mount({})
@@ -364,7 +364,7 @@ describe("Definition catalogs", async () => {
   it("clears the counter key for a new Rate Limit selection and preserves it in Back history", async () => {
     mocks.request.mockResolvedValue({ definitions: ["login", "signup"].map(name => ({ file: `server/rate-limits/${name}.ts`, name, source: "server/rate-limits" })), kind: "definition-catalog", section: "rate-limits" })
     const { router, state } = await mountPage<{ selectDefinition: (name: string) => void, selectedName?: string }>(
-      Definitions, { ...bases, details: { ...details, id: "rate-limits", label: "Rate Limits" } }, "/rate-limits?definition=login&key=alice", [{ component: {}, name: "vitehub-console-rate-limits", path: "/rate-limits" }],
+      Definitions, { ...bases, details: { ...details, id: "rate-limits", label: "Rate limits" } }, "/rate-limits?definition=login&key=alice", [{ component: {}, name: "vitehub-console-rate-limits", path: "/rate-limits" }],
     )
     await vi.waitFor(() => expect(state.selectedName).toBe("login"))
     state.selectDefinition("signup")
