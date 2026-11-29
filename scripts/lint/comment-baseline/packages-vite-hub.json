@@ -444,7 +444,6 @@
   "packages/vite-hub/test/content-types-workerd.test.ts": 1,
   "packages/vite-hub/test/database-disabled.test.ts": 1,
   "packages/vite-hub/test/definition-features.test.ts": 1,
-  "packages/vite-hub/test/deployment-integration.test.ts": 17,
   "packages/vite-hub/test/dev-defines.test.ts": 2,
   "packages/vite-hub/test/dispatch-registry.test.ts": 1,
   "packages/vite-hub/test/dockerfile.test.ts": 3,
