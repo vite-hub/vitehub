@@ -181,10 +181,12 @@ function placeAlong(center: number, size: number, start: number, end: number, le
   return at < 2 ? 0 : at > 98 ? 100 : Math.abs(at - 50) < 3 ? 50 : Math.round(at * 10) / 10
 }
 
-/** The pill's anchor for tool windows, which stays at the bottom corner during a temporary side placement. */
+/**
+ * The pill's anchor for tool windows, which stays at the bottom corner during a temporary side placement. There it
+ * gives `beside` instead of `thickness`.
+ */
 export interface ViteHubPagePillPlace extends ViteHubPageToolsDock {
   collapsed: boolean
-  thickness: number
 }
 
 export interface ViteHubPagePillOptions {
@@ -439,6 +441,8 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
       ? { edge: "bottom", at: next.at < 50 ? 0 : 100 }
       : undefined
   const vertical = () => shown.edge === "left" || shown.edge === "right"
+  const coarse = matchMedia("(any-pointer: coarse)")
+  const room = (width: number, height: number) => Math.min(width / 300, height / 240, 1)
   const place = (next: ViteHubPageToolsDock) => {
     dock = next
     const collapsed = pill.hasAttribute("collapsed")
@@ -449,7 +453,12 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     pill.style.setProperty("--at", String(shown.at))
     const hexagon = viteHubPageHexagonSize(pill)
     const thickness = collapsed ? vertical() ? hexagon.width : hexagon.height : vertical() ? toolbar.offsetWidth : toolbar.offsetHeight
-    options.onPlace?.(corner ? { ...corner, collapsed: false, thickness: toolbar.offsetHeight } : { ...shown, collapsed, thickness })
+    // Open in the corner, the window stands 8px beside the upright pill, which can wrap, at the default bar height, unless above the pill comes closer to its 300x240px minimum, as on a phone.
+    const beside = toolbar.offsetWidth + 8
+    const free = { width: innerWidth - 32, height: innerHeight - 24 }
+    const besideRoom = room(free.width - beside, free.height - (coarse.matches ? 54 : 38))
+    const besidePill = corner && !collapsed && besideRoom >= room(free.width, free.height - toolbar.offsetHeight) ? { beside } : { thickness: toolbar.offsetHeight }
+    options.onPlace?.(corner ? { ...corner, collapsed: false, ...besidePill } : { ...shown, collapsed, thickness })
     // Collapsed, the mark moves to the hexagon at the bar's center. It only translates, so the bar keeps its size and
     // the clip morph is not cut short by the resize animation below.
     mark.style.setProperty("--vitehub-mark-x", `${toolbar.clientWidth / 2 - mark.offsetLeft - mark.offsetWidth / 2}px`)
@@ -540,6 +549,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   // The initial placement callback can also end the owner's lifetime.
   if (!signal.aborted) {
     resized.observe(toolbar)
+    addEventListener("resize", () => place(dock), { signal })
     options.markOnly?.watch(() => {
       opened = false
       // A fold hides the focused button of a segment. The focus moves to the mark, which stays, and not to the page.

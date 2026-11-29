@@ -73,6 +73,14 @@ describe("Browser Run actions", () => {
     await expect(runBrowserContent("https://example.com")).resolves.toEqual([undefined, "<html><title>ok</title></html>"])
   })
 
+  it("reads a page as Markdown with the markdown quick action", async () => {
+    const quickAction = vi.fn(async () => Response.json({ success: true, result: "# Example Domain\n\nThis domain is for examples." }))
+    runtime.__env__ = { BROWSER: { quickAction } }
+
+    await expect(runBrowserContent("https://example.com", { format: "markdown" })).resolves.toEqual([undefined, "# Example Domain\n\nThis domain is for examples."])
+    expect(quickAction).toHaveBeenCalledWith("markdown", { url: "https://example.com" })
+  })
+
   it("keeps Browser Run diagnostics out of public errors", async () => {
     const url = "https://example.invalid?token=synthetic-secret"
     const diagnostics = { success: false, errors: [{ code: 5005, message: "DNS resolution failed", detail: `net::ERR_NAME_NOT_RESOLVED at ${url}` }] }
