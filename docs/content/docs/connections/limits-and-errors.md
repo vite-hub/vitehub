@@ -166,7 +166,7 @@ The grant lacks plan scopes. Connect again and allow plan usage. ViteHub does no
 
 ### CONNECTIONS_CHATGPT_CLIENT
 
-App code cannot use a ChatGPT grant with `useConnection().fetch()` or `.call()`. Set the Codex Driver gateway to `chatgpt()` from `vite-hub/gateways`.
+App code cannot use a ChatGPT grant with `useConnection().fetch()` or a Connection method. Set the Codex Driver gateway to `chatgpt()` from `vite-hub/gateways`.
 
 ### CONNECTIONS_CHATGPT_TRANSFER
 

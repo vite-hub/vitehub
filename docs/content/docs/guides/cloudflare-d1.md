@@ -21,6 +21,12 @@ creates the database before it builds. Without a name, the build stops with
 [`DATABASE_MISSING_D1_RESOURCE`](/docs/database/limits-and-errors#database_missing_d1_resource).
 Development does not need the database.
 
+A CI build that never deploys needs no ID. Do not upload such a build with
+`wrangler deploy`. Without the ID, Wrangler can bind an existing database with
+the same name in your Cloudflare account or create one. `vitehub deploy`
+stops with `SETUP_DEPLOY_D1_DATABASE_ID_MISSING` when a D1 binding that
+ViteHub manages has no ID.
+
 Create a new database with Wrangler, and note the name and the `database_id`
 in the output:
 
