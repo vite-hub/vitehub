@@ -18,6 +18,7 @@ import type { CloudflarePlaywrightDriver } from "./internal/cloudflare-provider.
 import type {
   BrowserAction,
   BrowserActionInput,
+  BrowserContentOptions,
   BrowserClient,
   BrowserControl,
   BrowserController,
@@ -112,8 +113,8 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
 
   constructor(private readonly options: BrowserDefinitionRuntimeOptions) {}
 
-  async content(input: BrowserActionInput): Promise<string> {
-    const [error, content] = await runBrowserContent(input)
+  async content(input: BrowserActionInput, options?: BrowserContentOptions): Promise<string> {
+    const [error, content] = await runBrowserContent(input, options)
     if (error) throw error
     return content
   }

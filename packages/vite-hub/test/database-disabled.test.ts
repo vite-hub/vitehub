@@ -33,6 +33,10 @@ const databaseDefinition = [
   "",
 ].join("\n")
 
+const authDefinition = `import { defineAuth } from "vite-hub/auth"
+import { authDatabase } from "vite-hub/auth/database"
+export default defineAuth({ database: authDatabase() })`
+
 function serverBuild(root: string, plugins: PluginOption[]): InlineConfig {
   return {
     appType: "custom",
@@ -50,10 +54,13 @@ async function runDb(root: string, plugins: PluginOption[], args: string[]) {
   const exitCode = await runViteHubCli({
     args,
     cwd: root,
-    loadConfig: async (directory, command) => ({
-      ...await resolveConfig(serverBuild(directory, plugins), command),
-      vitehubConfigResolved: true,
-    }),
+    loadConfig: async (directory, command) => {
+      const config = await resolveConfig(serverBuild(directory, plugins), command)
+      const database = config.plugins.find(plugin => plugin.name === "@vite-hub/database/vite")
+      const api = database?.api as ReturnType<typeof hubDatabase>["api"] | undefined
+      await api?.refresh()
+      return { ...config, vitehubConfigResolved: true }
+    },
     stderr: { write: chunk => (stderr += String(chunk), true) },
     stdout: { write: chunk => (stdout += String(chunk), true) },
   })
@@ -100,6 +107,28 @@ describe("vitehub() and the database option", () => {
     expect(api?.getConfig()?.definitions).toContainEqual(expect.objectContaining({ handler: join(app, "server/databases/default.ts"), tableNames: ["notes"] }))
   })
 
+  it.each([
+    ["app/server/auth.ts", false, "app"],
+    ["app/server/auth.ts", true, "app"],
+    ["server.auth.ts", false, "."],
+  ])("uses %s for Auth activation, Database tables, and the disabled diagnostic (parent Auth: %s)", async (file, parentAuth, viteRoot) => {
+    const root = await createProject({
+      "package.json": "{}",
+      ...parentAuth ? { "server/auth.ts": `import { defineAuth } from "vite-hub/auth"
+export default defineAuth({ database: "memory" })` } : {},
+      [file]: authDefinition,
+    })
+    vi.spyOn(process, "cwd").mockReturnValue(root)
+    const app = join(root, viteRoot)
+    const options = { host: "node", env: false } as const
+    const config = await resolveConfig(serverBuild(app, vitehub(options)), "build")
+    const database = config.plugins.find(plugin => plugin.name === "@vite-hub/database/vite")
+    const api = database?.api as ReturnType<typeof hubDatabase>["api"] | undefined
+    expect(api?.getConfig()?.tableContributionsByDatabase.default).toContainEqual(expect.objectContaining({ name: "auth" }))
+    await expect(resolveConfig(serverBuild(app, vitehub({ ...options, database: false })), "build"))
+      .rejects.toMatchObject({ code: "AUTH_DATABASE_DISABLED" })
+  })
+
   it("keeps Database off with `database: false` and a Database Definition", async () => {
     const root = await createProject({
       "package.json": "{}\n",
@@ -126,6 +155,7 @@ describe("vitehub() and the database option", () => {
     { description: "no Database Definition", files: {}, options: {} },
     { description: "`database: false`", files: {}, options: { database: false } },
     { description: "`database: true`", files: {}, options: { database: true } },
+    { description: "an Auth Definition", files: { "server/auth.ts": authDefinition }, options: {} },
   ])("fails when hubDatabase() runs next to vitehub() with $description", async ({ files, options }) => {
     const root = await createProject({ "package.json": "{}\n", ...files })
     vi.spyOn(process, "cwd").mockReturnValue(root)

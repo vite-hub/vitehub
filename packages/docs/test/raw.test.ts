@@ -178,6 +178,16 @@ describe("toRawMarkdown", () => {
     expect(raw).toBe("| Option | Default |\n| --- | --- |\n| `driver` | `memory` |\n")
   })
 
+  it("keeps a Copy prompt block as its plain prompt", () => {
+    const raw = convert([
+      "::copy-prompt",
+      "Set `console: true` in this app and deploy it. Follow https://vitehub.dev/docs/console/get-started#link-a-deployed-app",
+      "::",
+    ].join("\n"))
+
+    expect(raw).toBe("Set `console: true` in this app and deploy it. Follow https://vitehub.dev/docs/console/get-started#link-a-deployed-app\n")
+  })
+
   it("gives agents every MCP client's steps under its name", () => {
     const raw = convert([
       "::mcp-install",

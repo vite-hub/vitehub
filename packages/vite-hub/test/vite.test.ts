@@ -97,8 +97,10 @@ vi.mock("@vite-hub/internal/build/deployment-plan-output", async importOriginal 
   finalizeDeploymentPlanOutput: integrationMocks.finalizeDeploymentPlanOutput,
 }))
 vi.mock("@vite-hub/auth/vite", () => ({
+  discoverProjectAuthDefinition: () => undefined,
   hubAuth: integrationMocks.hubAuth,
   resolveAuthViteConfig: integrationMocks.resolveAuthViteConfig,
+  usesAuthDatabase: () => false,
 }))
 vi.mock("@vite-hub/blob/vite", async () => ({
   hasS3BlobEnv: (await vi.importActual<typeof import("../../blob/src/config.ts")>("../../blob/src/config.ts")).hasS3BlobEnv,
@@ -645,7 +647,7 @@ describe("vitehub", () => {
   })
 
   it("adds no Auth owner for the Console alone", () => {
-    expect(pluginNames(vitehub({ console: true, host: "node" }))).not.toContain("@vite-hub/auth/vite")
+    expect(appliedPluginNames(vitehub({ console: true, host: "node" }))).not.toContain("@vite-hub/auth/vite")
   })
 
   it("omits implicitly disabled Netlify Workflow from the standalone Console", async () => {
@@ -863,6 +865,7 @@ describe("vitehub", () => {
     })
 
     expect(integrationMocks.hubAuth).toHaveBeenLastCalledWith(undefined, {
+      databaseDisabled: false,
       importBase: "vite-hub/auth",
     })
     expect(integrationMocks.hubAgent).toHaveBeenLastCalledWith({
@@ -1205,11 +1208,10 @@ describe("vitehub", () => {
   })
 
   it("treats auth: false and email: false as omitted", () => {
-    integrationMocks.hubAuth.mockClear()
     integrationMocks.hubEmail.mockClear()
 
-    expect(pluginNames(vitehub({ auth: false, email: false, host: "node" }))).toEqual(pluginNames(vitehub({ host: "node" })))
-    expect(integrationMocks.hubAuth).not.toHaveBeenCalled()
+    expect(appliedPluginNames(vitehub({ auth: false, email: false, host: "node" }))).toEqual(appliedPluginNames(vitehub({ host: "node" })))
+    expect(appliedPluginNames(vitehub({ auth: false, host: "node" }))).not.toContain("@vite-hub/auth/vite")
     expect(integrationMocks.hubEmail).not.toHaveBeenCalled()
   })
 
@@ -2178,12 +2180,9 @@ describe("vitehub", () => {
   })
 
   it("keeps Blob disabled until requested and rejects unsupported presets", () => {
-    integrationMocks.hubBlob.mockClear()
     expect(appliedPluginNames(vitehub({ host: "node" }))).not.toContain("@vite-hub/blob/vite")
     expect(pluginNames(vitehub({ host: "node", blob: false }))).not.toContain("@vite-hub/blob/vite")
     expect(pluginNames(vitehub({ host: "deno" }))).not.toContain("@vite-hub/blob/vite")
-    // Only the `cms` preset case of the default list builds Blob, once without and once with KV for `github()` Sources.
-    expect(integrationMocks.hubBlob).toHaveBeenCalledTimes(2)
     // SAFETY: The explicit Deno preset installs the named deployment plugin.
     const deployment = vitehub({ host: "deno", blob: true }).find(candidate => (candidate as Plugin).name === "vite-hub/deployment-host") as Plugin
     expect(() => callHook(deployment.resolveId, ["vite-hub/blob", "/app/server/api.ts"])).toThrow("cannot provide `blob`")
