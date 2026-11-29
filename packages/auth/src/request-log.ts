@@ -153,20 +153,16 @@ function scrub(text: string): string {
 
 type BetterAuthLogger = NonNullable<BetterAuthOptions["logger"]>
 
-const missingBaseUrlWarning = "[better-auth] Base URL is not set."
-
 /**
  * Better Auth's `logger` that also writes warnings and errors to the request's wide event. The app's own `log`, or
  * Better Auth's console output, still gets every message. Only the message goes on the event: the other arguments can
- * hold provider responses. On a development server, it drops Better Auth's warning about a missing base URL: Auth reads the
- * base URL of each request from its origin there.
+ * hold provider responses.
  */
-export function withRequestLogger(logger: BetterAuthLogger | undefined, { developmentServer = false } = {}): BetterAuthLogger {
+export function withRequestLogger(logger: BetterAuthLogger | undefined): BetterAuthLogger {
   let fallback: ReturnType<typeof createLogger> | undefined
   return {
     ...logger,
     log(level, message, ...args) {
-      if (developmentServer && level === "warn" && message.startsWith(missingBaseUrlWarning)) return
       const log = level === "warn" || level === "error" ? authRequestLog() : undefined
       if (log) {
         const text = `[Better Auth] ${scrub(message)}`
