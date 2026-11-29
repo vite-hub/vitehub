@@ -40,6 +40,10 @@ The app refuses a token for another app, for another browser, an expired token, 
 | --- | --- |
 | `site.access` | Returns the Site access of the caller: `write`, which follows write access to the `site` section, and `roles`, the page tool roles that the caller gets and may give guests. The Console calls it before it signs a token. |
 
+### Use HTTPS or a localhost name
+
+Site access needs HTTPS or a localhost name. The browser keeps the `Secure` cookies only on an `https://` origin, or on `http://localhost`, `http://<name>.localhost`, `http://127.0.0.1`, and `http://[::1]`. On another plain `http://` origin, such as `http://192.168.0.43:3000` on a LAN, `/_vitehub/site` refuses the visit with `403` and `CONSOLE_SITE_ORIGIN_INSECURE` and sets no cookie. To open the app from a phone or another computer, serve it over HTTPS, for example through a tunnel, and set `vitehub({ publicUrl })` to that URL.
+
 ## Impersonation and Content preview
 
 A draft preview needs your app's origin to render, and impersonation needs it to set the session cookie, but the Console runs on another origin. So they use the route and the token of [Site access](#how-the-app-checks-a-visit), with the kind `preview` or `impersonate`. The app keeps no state and needs no store for them, and an app without Comments takes them too.

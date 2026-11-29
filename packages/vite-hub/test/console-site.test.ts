@@ -115,6 +115,20 @@ describe("GET /_vitehub/site?return=", () => {
     expect((await siteAccessRoute.fetch(new Request(`${app}/_vitehub/site?issuer=${encodeURIComponent(issuer)}`))).status).toBe(400)
   })
 
+  it("refuses Site access on plain http beyond loopback, where the browser drops its Secure cookies", async () => {
+    const lan = "http://192.168.0.43:4749"
+    for (const query of ["return=/docs", "token=vst1.x", "intent=preview&return=/docs"]) {
+      const response = await siteAccessRoute.fetch(new Request(`${lan}/_vitehub/site?${query}`))
+      expect(response.status).toBe(403)
+      expect(response.headers.getSetCookie()).toEqual([])
+      const page = await response.text()
+      expect(page).toContain("CONSOLE_SITE_ORIGIN_INSECURE")
+      expect(page).toContain("HTTPS")
+    }
+    expect((await siteAccessRoute.fetch(new Request("https://192.168.0.43:4749/_vitehub/site?return=/docs"))).status).toBe(303)
+    expect((await siteAccessRoute.fetch(new Request("http://127.0.0.1:4749/_vitehub/site?return=/docs"))).status).toBe(303)
+  })
+
   it("keeps a state in a cookie and sends the browser to the Console visit URL with the hash of the state", async () => {
     const { response, state, location } = await startVisit("/docs?tab=1")
     expect(response.status).toBe(303)
