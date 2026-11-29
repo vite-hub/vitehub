@@ -348,6 +348,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
   }
 
   let configPlugins: unknown
+  let cliDiscovery = false
 
   async function writeDevRegistry(rootDir: string, workflow: false | ResolvedWorkflowOptions | undefined, vercel?: WorkflowVercelNitroRegistry) {
     return await writeWorkflowDevRegistryFiles({
@@ -359,6 +360,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
       importBase: internalOptions.importBase,
       projectRoot: rootDir,
       pluginPath: devStartupPlugin,
+      keepExisting: cliDiscovery,
       vercel,
       workflow,
     })
@@ -402,6 +404,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         const buildConfig = config as typeof config & { __vitehubWorkflowServerDirs?: string[] }
         buildConfig.__vitehubWorkflowServerDirs = serverDirs
         startupBuild = env.command === "build"
+        cliDiscovery = Reflect.get(config, "vitehubCliDiscovery") === true
         configPlugins = config.plugins
         if (startupBuild && internalOptions.hosting) resolveWorkflow(workflow)
         devWorkflow = resolveDevWorkflow()

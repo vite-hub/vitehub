@@ -127,6 +127,23 @@ describe("Workflow dev registry", () => {
     expect(registry).toContain("server/workflows/welcome.ts")
   })
 
+  it("leaves the registry that the dev server wrote unchanged when a CLI command loads the project", async () => {
+    const projectRoot = await createApp()
+    const directory = join(projectRoot, workflowDevGeneratedDir)
+    await mkdir(directory, { recursive: true })
+    const registry = join(directory, "dev-registry.mjs")
+    const plugin = join(directory, "dev-plugin.mjs")
+    await writeFile(registry, "export default 'from the dev server'\n")
+    await writeFile(plugin, "export default () => {}\n")
+    const config: Record<string, unknown> = { nitro: {}, root: projectRoot, vitehubCliDiscovery: true }
+
+    await configHook({ driver: "openworkflow" })(config, { command: "serve", mode: "development" })
+
+    expect(config.nitro).toMatchObject({ plugins: [plugin] })
+    expect(await readFile(registry, "utf8")).toBe("export default 'from the dev server'\n")
+    expect(await readFile(plugin, "utf8")).toBe("export default () => {}\n")
+  })
+
   it("discovers Workflows from the resolved project root for a nested Vite root", async () => {
     const projectRoot = await createApp()
     const appRoot = join(projectRoot, "app")

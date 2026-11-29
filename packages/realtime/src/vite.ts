@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir } from "node:fs/promises"
 import { basename, dirname, relative, resolve } from "node:path"
 
-import { createRuntimeRegistryContents } from "@vite-hub/internal/definition-catalog"
+import { createRuntimeRegistryContents, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
 import { VITEHUB_SERVER_DIRS, isProductionBuild, resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
@@ -213,7 +213,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
 
   async function writeHandlerFiles(files: NonNullable<typeof handlerFiles>) {
     const contents = renderNodeFiles({ ...files, database: files.postgres ? databaseImport : undefined })
-    await Promise.all(contents.map(([file, source]) => writeFile(file, source)))
+    await Promise.all(contents.map(([file, source]) => writeFileIfChanged(file, source)))
   }
 
   async function updateNodeHandler(shared: boolean) {
@@ -323,7 +323,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       handlerFiles = { busPlugin, handlerFile, importBase, namespace, nodeDriver, postgres, registryFile, shared: false }
       await mkdir(directory, { recursive: true })
       await Promise.all([
-        writeFile(registryFile, createRuntimeRegistryContents(registryFile, definitions)),
+        writeFileIfChanged(registryFile, createRuntimeRegistryContents(registryFile, definitions)),
         writeHandlerFiles(handlerFiles),
       ])
 
@@ -335,7 +335,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
         inspectionDriver = "cloudflare"
         configureCloudflareRealtime(nitro)
         durablePlugin = resolve(directory, "durable-object.mjs")
-        await writeFile(durablePlugin, [
+        await writeFileIfChanged(durablePlugin, [
           "export default (nitroApp) => {",
           "  nitroApp.hooks.hook(\"cloudflare:durable:init\", (_durable, { state }) => {",
           "    // Answer the clients' keepalive without waking the Durable Object from hibernation.",
