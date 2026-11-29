@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createSSRApp, h } from "vue"
+import { createSSRApp, defineComponent, h } from "vue"
 import { renderToString } from "vue/server-renderer"
 
 import { consoleProject, isRemoteProject, setConsoleProject } from "../src/console/runtime/client/project.ts"
@@ -581,7 +581,7 @@ describe("account Console", () => {
     if (gate.kind !== "setup") throw new Error("Expected linked app setup")
     const { default: ConsoleAccountSetup } = await import("../src/console/runtime/components/console-account-setup.vue")
     const app = createSSRApp(ConsoleAccountSetup, { project: gate.project, problem: gate.problem })
-    app.component("UButton", { props: { label: String }, setup: props => () => h("button", props.label) })
+    app.component("UButton", defineComponent({ props: { label: String }, setup: props => () => h("button", props.label) }))
     app.component("UModal", { render: () => null })
     const html = await renderToString(app)
     const prompt = /data-slot="copy-prompt-text">([^<]*)<\/p>/.exec(html)?.[1]
