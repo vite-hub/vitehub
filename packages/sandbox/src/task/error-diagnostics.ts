@@ -155,6 +155,10 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ detail }: { detail: string }) => `[vitehub] Sandbox Tasks run in Docker containers here, but the Docker CLI cannot reach a daemon: ${detail}`,
       fix: "Start Docker Engine or Docker Desktop, and check that `docker version` works for the user of the ViteHub process. In a Docker deploy, mount the daemon socket with `-v /var/run/docker.sock:/var/run/docker.sock --group-add $(stat -c %g /var/run/docker.sock)`, or set `DOCKER_HOST` to a remote daemon over TLS (`tcp://host:2376` with `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH`). Or set `sandboxTask: { driver: \"vercel\" }` to use Vercel Sandbox. In `vite dev` only, `unsafeHostProcess: true` runs trusted tasks on this machine without isolation.",
     },
+    SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING: {
+      why: "[vitehub] Sandbox Tasks run in Vercel Sandbox here, but no Vercel credentials are set and this is not a Vercel deployment.",
+      fix: "Set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID` (or `VITE_SANDBOX_TOKEN`, `VITE_SANDBOX_TEAM_ID`, and `VITE_SANDBOX_PROJECT_ID`), or set `token`, `teamId`, and `projectId` in `sandboxTask`. On Vercel, the deployment OIDC token is used. Locally, `vercel env pull` writes `VERCEL_OIDC_TOKEN`.",
+    },
     SANDBOX_TASK_LOCAL_NETWORK_POLICY: {
       why: "`unsafeHostProcess: true` runs Sandbox Tasks on this machine and cannot enforce the configured `networkPolicy`.",
       fix: "Remove `unsafeHostProcess` so that `vite dev` uses a Docker container, or set `remote: true` to keep the policy on the host's Sandbox.",

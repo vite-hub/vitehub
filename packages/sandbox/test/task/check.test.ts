@@ -1,0 +1,103 @@
+import { chmod, mkdtemp, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { unknownExecutionAuthority } from "@vite-hub/runtime"
+
+const providerMocks = vi.hoisted(() => ({ check: vi.fn(), open: vi.fn() }))
+
+vi.mock("#vitehub-sandbox-task-provider-loader", () => ({
+  loadSandboxTaskRuntimeProvider: async () => ({
+    resolveTaskSandbox: async ({ provider }: { provider: { driver: "cloudflare" | "vercel" } }) => ({
+      check: providerMocks.check,
+      provider: provider.driver,
+      resolveSandbox: async () => ({ plan: { executionAuthority: unknownExecutionAuthority }, open: providerMocks.open }),
+    }),
+  }),
+}))
+
+import { sandboxErrorDiagnostics } from "../../src/error-diagnostics.ts"
+import { checkSandboxTask } from "../../src/task/index.ts"
+import { resolveContainerTaskSandbox } from "../../src/task/runtime/providers/container.ts"
+import { resolveLocalTaskSandbox } from "../../src/task/runtime/providers/local.ts"
+import { resolveVercelTaskSandbox } from "../../src/task/runtime/providers/vercel.ts"
+import { toSandboxTaskError } from "../../src/task/runtime/error-normalization.ts"
+import { resetSandboxTaskRuntimeState, setSandboxTaskRuntimeConfig, setSandboxTaskRuntimeRegistry } from "../../src/task/runtime/state.ts"
+
+const vercelEnv = ["VERCEL", "VERCEL_OIDC_TOKEN", "VERCEL_TOKEN", "VERCEL_TEAM_ID", "VERCEL_PROJECT_ID", "VITE_SANDBOX_TOKEN", "VITE_SANDBOX_TEAM_ID", "VITE_SANDBOX_PROJECT_ID"]
+
+beforeEach(() => {
+  providerMocks.check.mockReset()
+  providerMocks.open.mockReset()
+  setSandboxTaskRuntimeConfig({ driver: "cloudflare" })
+  setSandboxTaskRuntimeRegistry({ review: { bundle: { entry: "index.mjs", modules: { "index.mjs": "export default async () => 1" } } } })
+})
+
+afterEach(() => {
+  resetSandboxTaskRuntimeState()
+  vi.unstubAllEnvs()
+})
+
+describe("checkSandboxTask", () => {
+  it("returns the provider when it is configured, and opens no Sandbox", async () => {
+    expect(await checkSandboxTask("review")).toEqual([undefined, { provider: "cloudflare" }])
+    expect(providerMocks.check).toHaveBeenCalledOnce()
+    expect(providerMocks.open).not.toHaveBeenCalled()
+  })
+
+  it("returns the code that a run would get when the provider is not configured", async () => {
+    providerMocks.check.mockRejectedValue(sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_CONTAINER_MISSING())
+    const [error, data] = await checkSandboxTask("review")
+    expect(data).toBeUndefined()
+    expect(error).toMatchObject({ code: "SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING" })
+    expect(providerMocks.open).not.toHaveBeenCalled()
+  })
+
+  it("returns an error for an unknown task", async () => {
+    const [error] = await checkSandboxTask("missing")
+    expect(error).toMatchObject({ code: "SANDBOX_TASK_R0053" })
+  })
+
+  it("throws the abort reason when the signal is aborted", async () => {
+    const controller = new AbortController()
+    controller.abort(new Error("stop"))
+    await expect(checkSandboxTask("review", { signal: controller.signal })).rejects.toThrow("stop")
+  })
+})
+
+describe("provider checks", () => {
+  it("container: fails with SANDBOX_TASK_DOCKER_UNAVAILABLE when the Docker CLI cannot reach a daemon", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vitehub-docker-check-"))
+    const down = join(dir, "docker-down")
+    const up = join(dir, "docker-up")
+    await writeFile(down, "#!/bin/sh\necho 'Cannot connect to the Docker daemon' >&2\nexit 1\n")
+    await writeFile(up, "#!/bin/sh\necho 27.0.0\n")
+    await chmod(down, 0o755)
+    await chmod(up, 0o755)
+
+    const missing = await resolveContainerTaskSandbox({ provider: { driver: "container", docker: join(dir, "absent") } })
+    await expect(missing.check!()).rejects.toMatchObject({ code: "SANDBOX_TASK_DOCKER_UNAVAILABLE", message: expect.stringContaining("not installed") })
+    const stopped = await resolveContainerTaskSandbox({ provider: { driver: "container", docker: down } })
+    await expect(stopped.check!()).rejects.toMatchObject({ code: "SANDBOX_TASK_DOCKER_UNAVAILABLE", message: expect.stringContaining("Cannot connect") })
+    const running = await resolveContainerTaskSandbox({ provider: { driver: "container", docker: up } })
+    await expect(running.check!()).resolves.toBeUndefined()
+  })
+
+  it("local host process: is always available", async () => {
+    if (process.platform === "win32") return
+    await expect((await resolveLocalTaskSandbox({ unsafeHostProcess: true })).check!()).resolves.toBeUndefined()
+  })
+
+  it("vercel: needs credentials or the deployment OIDC token", async () => {
+    for (const name of vercelEnv) vi.stubEnv(name, "")
+    const without = await resolveVercelTaskSandbox({ local: {}, provider: { driver: "vercel" } })
+    const error = await without.check!().catch((value: unknown) => value)
+    expect(error).toMatchObject({ code: "SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING", fix: expect.stringContaining("VERCEL_TOKEN") })
+    expect(toSandboxTaskError(error)).toMatchObject({ code: "SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING" })
+
+    await expect((await resolveVercelTaskSandbox({ local: {}, provider: { driver: "vercel", token: "t", teamId: "team", projectId: "project" } })).check!()).resolves.toBeUndefined()
+    vi.stubEnv("VERCEL_OIDC_TOKEN", "oidc")
+    await expect((await resolveVercelTaskSandbox({ local: {}, provider: { driver: "vercel" } })).check!()).resolves.toBeUndefined()
+  }, 60_000)
+})

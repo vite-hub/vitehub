@@ -464,6 +464,8 @@ The process prints:
 
 The Definition entrypoint does not import `@vite-hub/sandbox/task`. ViteHub calls its default function with `(payload, context)` and returns its awaited result.
 
+`checkSandboxTask(name)` checks that this host can run the task without running it, and returns `[error, { provider }]`. The error has the code that a run would get, such as `SANDBOX_TASK_DOCKER_UNAVAILABLE`, `SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING`, or `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`. The Cloudflare check does not start the Container.
+
 ### Provider and lifecycle limits
 
 - Set `cpu` (vCPUs) and `memory` (MiB) next to `driver`, such as `hubSandboxTask({ driver: "cloudflare", cpu: 1, memory: 4096 })`. They are minimums, and ViteHub picks the smallest driver size that fits both. Vercel gets `resources.vcpus`: 1 or an even number up to 32, with 2048 MiB for each vCPU. Cloudflare gets the smallest instance type from `lite` to `standard-4`, and the default is `standard-1` (1/2 vCPU, 4096 MiB). On Cloudflare the size belongs to the Container class, so it applies to every task of the app. ViteHub keeps the `instance_type` of your own `containers` entry and fails the build when it is smaller than `cpu` or `memory`. `maxInstances` sets the Cloudflare Container limit (default 12).

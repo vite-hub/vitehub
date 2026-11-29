@@ -60,12 +60,22 @@ export async function resolveVercelTaskSandbox(options: SandboxTaskOptions) {
     ...credentials,
   }
   return {
+    check: async () => {
+      await loadVercelSandbox()
+      if (!credentials && !canUseVercelOidc())
+        throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING()
+    },
     provider: 'vercel' as const,
     resolveSandbox: async (requirements: readonly string[]) => await resolveVercelSandbox(
       { ...sandboxOptions, create: withPlanLimitError(await loadVercelSandbox()) },
       requirements,
     ),
   }
+}
+
+function canUseVercelOidc() {
+  const env = typeof process !== 'undefined' ? process.env : {}
+  return !!readEnv(env, 'VERCEL_OIDC_TOKEN') || env.VERCEL === '1'
 }
 
 function withPlanLimitError(create: (options: VercelSandboxCreateOptions) => Promise<VercelSandboxInstance>) {

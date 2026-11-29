@@ -152,6 +152,12 @@ export function createCloudflareRuntime(options: CloudflareSandboxOptions): Sand
   });
 }
 
+export async function checkCloudflareSandbox(namespace: CloudflareDurableObjectNamespace, signal?: AbortSignal): Promise<void> {
+  // SAFETY: the namespace binds the generated class, whose RPC methods implement CloudflareSandboxDurableObject.
+  const target = namespace.get(namespace.idFromName("vitehub-check")) as CloudflareSandboxDurableObject;
+  await withCloudflareRequest("check", { idempotent: true, signal, timeout: cloudflareControlPlaneTimeout }, async () => await target.check());
+}
+
 function getCloudflareSandbox(
   namespace: CloudflareDurableObjectNamespace,
   id: string,

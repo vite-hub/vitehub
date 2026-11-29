@@ -456,6 +456,10 @@ interface CommandResult {
   stdout: string;
 }
 
+export async function assertDockerReachable(options: { docker?: string; signal?: AbortSignal } = {}) {
+  await dockerReachable(dockerCommand({ docker: options.docker ?? "docker", signal: options.signal }, ["version", "--format", "{{.Server.Version}}"]));
+}
+
 async function dockerReachable(result: Promise<CommandResult>) {
   let value: CommandResult;
   try {
