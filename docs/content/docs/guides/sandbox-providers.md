@@ -44,7 +44,7 @@ Startup and limit values are vendor claims, not our measurements. Sources: [Verc
 
 | Feature | Runtimes |
 | --- | --- |
-| [Sandbox Tasks](/docs/sandbox) with `runSandboxTask()` | Vercel Sandbox and Cloudflare Sandbox. |
+| [Sandbox Tasks](/docs/sandbox) with `runSandboxTask()` | Vercel Sandbox, Cloudflare Sandbox, and `container` on the `node` host and in `vite dev`. |
 | [Agent Sandboxes](/docs/agents/sandboxes) for Codex and Claude Code | `container`, `trusted-host`, Crabbox, or a custom runtime that forwards process input. |
 | `resolveSandbox()` from `vite-hub/sandbox` | All five, or a custom runtime. |
 
