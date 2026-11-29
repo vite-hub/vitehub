@@ -222,7 +222,7 @@ describe("loadViteHubPageTools", () => {
     expect([element.hasAttribute("collapsed"), element.getAttribute("edge"), element.style.getPropertyValue("--at")]).toEqual([true, "bottom", "100"])
 
     mark.click()
-    expect([element.hasAttribute("collapsed"), element.style.getPropertyValue("--at")]).toEqual([false, "100"])
+    expect([element.hasAttribute("collapsed"), element.getAttribute("edge"), element.style.getPropertyValue("--at")]).toEqual([false, "right", "100"])
     expect([localStorage.getItem("vitehub-tools-collapsed"), localStorage.getItem("vitehub-tools-dock")]).toEqual([null, null])
 
     document.documentElement.removeAttribute("data-vitehub-pill")
