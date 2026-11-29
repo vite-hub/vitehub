@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises"
 import { dirname, relative, resolve } from "node:path"
 
-import { createNoExternalAddition, generatedViteHubWatchIgnoredAddition, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, generatedViteHubWatchIgnoredAddition, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
@@ -32,6 +32,7 @@ import type {
 } from "./types.ts"
 
 export { resolveAuthViteConfig, usesAuthDatabase }
+export { discoverProjectAuthDefinition } from "./discovery.ts"
 
 export const AUTH_ABILITIES_ID = "#vitehub/auth/abilities"
 export const AUTH_CLIENT_ID = "#vitehub/auth/client"
@@ -416,10 +417,18 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
   let serverDirs: string[] | undefined
   let serverEnv = false
 
+  function readViteAuthConfig(config: UserConfig & { [VITEHUB_PROJECT_ROOT]?: string }) {
+    const root = resolve(config.root ?? process.cwd())
+    const projectRoot = config[VITEHUB_PROJECT_ROOT]
+    return resolveAuthViteConfig(options, root, {
+      projectRoot: projectRoot ? resolve(projectRoot) : resolveViteHubProjectRoot(root),
+      serverDirs,
+    })
+  }
+
   function refreshRuntimeConfig(): ResolvedAuthViteConfig | undefined {
     if (!resolved) return
-    runtimeConfig = resolveAuthViteConfig(options, resolved.root, { serverDirs })
-    runtimeConfig ??= resolveAuthViteConfig(options, resolveViteHubProjectRoot(resolved.root), { serverDirs })
+    runtimeConfig = readViteAuthConfig(resolved)
     resetAuth()
     return runtimeConfig
   }
@@ -437,9 +446,10 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       async databases(context) {
         const authOptions = options
         if (authOptions === false) return []
-        const root = context.projectRoot ?? context.root
-        const discovery = { serverDirs: context.serverDirs?.slice() ?? serverDirs }
-        const config = resolveAuthViteConfig(authOptions, root, discovery) ?? resolveAuthViteConfig(authOptions, resolveViteHubProjectRoot(root), discovery)
+        const config = resolveAuthViteConfig(authOptions, context.root, {
+          projectRoot: context.projectRoot ?? resolveViteHubProjectRoot(context.root),
+          serverDirs: context.serverDirs ?? serverDirs,
+        })
         if (!config?.tables) return []
         const { database, schema } = config.tables
         const schemaModule = resolve(config.rootDir, generatedAuthSchema)
@@ -478,8 +488,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
     config(config, env) {
       const configRoot = config.root || process.cwd()
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
-      const authConfig = resolveAuthViteConfig(options, configRoot, { serverDirs })
-        ?? resolveAuthViteConfig(options, resolveViteHubProjectRoot(configRoot), { serverDirs })
+      const authConfig = readViteAuthConfig(config)
       if (authConfig?.tables && internalOptions.databaseDisabled) {
         throw authErrorDiagnostics.AUTH_DATABASE_DISABLED({ definition: relative(configRoot, authConfig.definition.handler) })
       }

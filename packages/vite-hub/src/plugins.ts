@@ -32,7 +32,7 @@ import { assertEmailBuildDriver, assertFeatureSupported, assertHostService, defa
 import type { HostSelectedService } from "./internal/feature-support.ts"
 import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, isPackageInstalled, isPackageInstalledInApp, optionalFeaturePackages, requireOptionalOwner } from "./internal/optional-owners.ts"
 import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
-import { featureOptionsResolved, withCmsPresetPlugins } from "./internal/cms-preset-features.ts"
+import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsPresetPlugins } from "./internal/cms-preset-features.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
 import { assertViteHubOptionKeys } from "./removed-options.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
@@ -2160,13 +2160,17 @@ export function viteHubPlugins(options: ViteHubOptions, reportVersionError = tru
   if (featureOptionsResolved(options)) return create(options)
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }
   const earlyOptions = { ...options, database: false as const }
-  const rootPlugin = (validate?: () => void) => withPrintedDiagnostics(definitionFeaturesRootPlugin(earlyOptions, project, validate))
+  const rootPlugin = (rootOptions = earlyOptions, validate?: () => void) => withPrintedDiagnostics(definitionFeaturesRootPlugin(rootOptions, project, validate))
+  let resolved: ViteHubOptions
   try {
-    const resolved = resolveDefinitionFeatures(earlyOptions, project)
-    if (resolved !== earlyOptions) return [...create({ ...resolved, database: options.database }), rootPlugin()]
+    resolved = resolveDefinitionFeatures(earlyOptions, project)
   }
   catch (error) {
-    return [rootPlugin(() => { throw error })]
+    return [rootPlugin(earlyOptions, () => { throw error })]
   }
-  return [...create(options), rootPlugin()]
+  const configured = { ...resolved, database: options.database }
+  if (resolved.auth === undefined) {
+    return [...withAuthDefinitionPlugins(configured, create), rootPlugin({ ...earlyOptions, auth: false })]
+  }
+  return [...create(configured), rootPlugin()]
 }
