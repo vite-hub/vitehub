@@ -38,7 +38,7 @@ A failed request returns JSON with a stable `code`, a `message`, a `fix` and a `
 | `CONSOLE_ORIGIN_REJECTED` | `403` | Call from the app origin, or send `x-vitehub-console: 1` with no `Origin`. |
 | `CONSOLE_SIGNATURE_MISSING` | `401` | Open the app from the ViteHub Console, or set `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` for the CLI. See [Signed requests](/docs/console/signed-requests). |
 | `CONSOLE_SIGNATURE_STALE` | `401` | Sync the clock of the machine that signs. |
-| `CONSOLE_SIGNATURE_ORIGIN` | `401` | Link the app with the URL that serves it. Behind a proxy that ends TLS, set `vitehub({ publicUrl })`. |
+| `CONSOLE_SIGNATURE_ORIGIN` | `401` | Link the app with the URL that serves it. Behind a proxy that ends TLS, set `VITEHUB_PUBLIC_URL` on the server or `vitehub({ publicUrl })` in the build. |
 | `CONSOLE_SIGNATURE_INVALID` | `401` | Sign with the private key whose public key is in the `VITEHUB_CONSOLE_KEY_<NAME>` that the signature names. |
 | `CONSOLE_SIGNATURE_BODY` | `401` | Send the body that the signature covers, through a proxy that does not change it. |
 | `CONSOLE_KEY_UNKNOWN` | `401` | Set the `VITEHUB_CONSOLE_KEY_<NAME>` line from the Console setup page or `vitehub secret console-key`, then restart or deploy. |

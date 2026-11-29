@@ -59,6 +59,7 @@ import type { DatabaseNuxtIntegrationOptions } from "@vite-hub/database"
 import type { CommentsVitePlugin } from "@vite-hub/comments/vite"
 import type { EnvDeclarations } from "@vite-hub/env"
 import type { resolveKVViteConfig } from "@vite-hub/kv/vite"
+import type { WorkflowVitePlugin } from "@vite-hub/workflow/vite"
 import type { ConfigEnv, HookHandler, Plugin, PluginOption, ResolvedConfig, UserConfig } from "vite"
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 import { assertViteHubOptionKeys } from "./removed-options.ts"
@@ -850,6 +851,10 @@ async function applyNitroConfig(
   await finalizeNitroReplayPlugins(plugins, config, environment.command, !nuxt.options.experimental?.nitroViteEnvironment)
 
   if (!nuxt.options.dev && !nuxt.options._prepare) {
+    if (!nuxt.options.experimental?.nitroViteEnvironment) {
+      const workflow = plugins.find(plugin => plugin.name === "@vite-hub/workflow/vite") as WorkflowVitePlugin | undefined
+      workflow?.vitehub?.workflow?.prepareSeparateNitroBuild?.(asReplayResolvedConfig(config))
+    }
     const rateLimit = plugins.find(plugin => plugin.name === "@vite-hub/rate-limit/vite")
     // SAFETY: The canonical Rate Limit owner exposes validation for Nitro-only builds.
     const api = rateLimit?.api as { validateNitroBuild?: (config: ResolvedConfig) => Promise<void> } | undefined
@@ -1634,10 +1639,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   })
   if (options.agent) {
     addNuxtVueImports(nuxt, "vite-hub/agent/vue", agentVueComposables)
-    // Nuxt disables dependency discovery; prebundle the AI SDK's CommonJS browser dependencies.
-    const optimizeDeps = (nuxt.options.vite.optimizeDeps ??= {})
-    const include = (optimizeDeps.include ??= [])
-    if (!include.includes("vite-hub/agent/vue")) include.push("vite-hub/agent/vue")
+    prebundleNuxtClientModule(nuxt.options.vite, "vite-hub/agent/vue")
   }
   addNuxtVueImports(nuxt, "vite-hub/source/client", ["useCollection"])
   if (options.observability && options.observability !== true && options.observability.browserErrors) await installBrowserErrorsNuxt(nuxt, projectRoot)
@@ -1690,6 +1692,8 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   if (options.realtime) {
     addNuxtVueImports(nuxt, "vite-hub/realtime", ["defineRealtime"])
     addNuxtVueImports(nuxt, "vite-hub/realtime/vue", ["useRealtimeTiptap"])
+    prebundleNuxtClientModule(nuxt.options.vite, "vite-hub/realtime/vue")
+    prebundleNuxtClientModule(nuxt.options.vite, "@vite-hub/realtime > yjs")
   }
   if (consoleOptions) {
     generatedConsoleAppPath = await installConsole({
@@ -1781,4 +1785,9 @@ function discoverNuxtDatabaseDefinitions(rootDir: string, serverDirs: string[] |
     found: definitions.length > 0,
     onlyPostgres: definitions.length > 0 && definitions.every(definition => readDatabaseDefinitionDialect(definition.handler) === "postgresql"),
   }
+}
+
+function prebundleNuxtClientModule(vite: { optimizeDeps?: { include?: string[] } }, id: string): void {
+  const include = ((vite.optimizeDeps ??= {}).include ??= [])
+  if (!include.includes(id)) include.push(id)
 }
