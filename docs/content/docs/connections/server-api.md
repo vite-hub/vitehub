@@ -62,32 +62,32 @@ Behind a proxy that ends TLS, the server can see `http://` while the browser sen
 | Member | Returns |
 | --- | --- |
 | `<api>.<method>(input, { signal })` | `[error, data]`. Each method that `api` lists in the definition, such as `gmail.users.labels.list({ userId: 'me' })`. `data` is the provider response body. A provider error status is an `error` with `CONNECTIONS_PROVIDER_FAILED`. |
-| `fetch(url, init)` | `[error, response]`. Sends a request with the access token. `response` is a Web `Response`, and a provider error status is in `response.status`, not in `error`. `GET` and `HEAD` are reads with the id `fetch.get` or `fetch.head`. Other methods are writes. |
+| `fetch(url, init)` | `[error, response]`. Sends an authenticated request to the provider API. An HTTP error from that API is in `response.status`, not in `error`. Token refresh failures are handled separately. `GET`, `HEAD`, and `OPTIONS` are reads. Other methods are writes. The Operation ID is `fetch` for all methods. |
 | `status()` | The status, such as `'connected'`. An unknown name, or a store without `VITEHUB_CONNECTIONS_KEY` or the ViteHub Database, returns `'disconnected'`. Other failures, such as a database that cannot open, reject. |
 | `name` | The Connection name. |
 
-The methods and `fetch()` do not throw when the call fails at run time. They return the error as the first item of the tuple. The error has one of these codes: `CONNECTIONS_APPROVAL_REQUIRED`, `CONNECTIONS_DENIED`, `CONNECTIONS_INVALID_INPUT`, `CONNECTIONS_NEEDS_RECONNECT`, `CONNECTIONS_NOT_CONNECTED`, `CONNECTIONS_ORIGIN_NOT_ALLOWED`, `CONNECTIONS_PROVIDER_FAILED`, or `CONNECTIONS_UNAVAILABLE`. A configuration error, such as an unknown name or a missing `VITEHUB_CONNECTIONS_KEY`, throws. `isConnectionError(error, codes)` from `vite-hub/connections/server` checks the code.
+Methods and `fetch()` return errors in the first item of the tuple only for these codes: `CONNECTIONS_APPROVAL_REQUIRED`, `CONNECTIONS_DENIED`, `CONNECTIONS_INVALID_INPUT`, `CONNECTIONS_NEEDS_RECONNECT`, `CONNECTIONS_NOT_CONNECTED`, `CONNECTIONS_ORIGIN_NOT_ALLOWED`, `CONNECTIONS_PROVIDER_FAILED`, or `CONNECTIONS_UNAVAILABLE`. Other failures can reject the call, such as cancellation, network errors, or configuration errors like a missing `VITEHUB_CONNECTIONS_KEY`. `isConnectionError(error, codes)` from `vite-hub/connections/server` checks the code.
 
-```ts [server/api/messages/[id].get.ts] fragment
-import { defineEventHandler, getRouterParam } from 'h3'
+This server-only helper uses the `server` actor. If you call it from an HTTP route, first check that the caller is allowed to read the connected mailbox.
+
+```ts [server/utils/read-message.ts] fragment
 import { isConnectionError, useConnection } from 'vite-hub/connections/server'
 
-export default defineEventHandler(async (event) => {
-  const id = getRouterParam(event, 'id')
-  const [error, response] = await useConnection('google').fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}`)
+export async function readMessage(id: string) {
+  const [error, response] = await useConnection('google').fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}`)
   if (isConnectionError(error, ['CONNECTIONS_NOT_CONNECTED', 'CONNECTIONS_NEEDS_RECONNECT'])) return { connected: false }
   if (error) throw error
   if (response.status === 404) return { found: false }
   if (!response.ok) throw new Error(`Gmail returned ${response.status}`)
   return await response.json()
-})
+}
 ```
 
 - The Connection failure, such as an account that is not connected, comes back in `error`.
 - The Gmail failure, such as `404` for a deleted message, comes back in `response`. Read `response.status` before the body.
 - A typed method, such as `gmail.users.messages.get()`, returns the same Gmail `404` in `error`, with `CONNECTIONS_PROVIDER_FAILED`.
 
-Each call checks access, gets a valid token, and sends the request. ViteHub refreshes the token 60 seconds before it expires. On a `401`, it refreshes and retries once. If the provider rejects the refresh token, the status becomes `reauth_required` and calls return `CONNECTIONS_NEEDS_RECONNECT`.
+Each call checks access before it sends the request. For OAuth, ViteHub refreshes the access token when it is about to expire. If the API returns `401`, ViteHub refreshes the token and retries the request once. API key Connections do not refresh or retry on `401`. If the token endpoint returns `invalid_grant`, the Connection changes to `reauth_required` and the call returns `CONNECTIONS_NEEDS_RECONNECT` in the tuple. A temporary token endpoint error, such as `503`, returns `CONNECTIONS_PROVIDER_FAILED` in the tuple and leaves the Connection `connected`.
 
 | Option | Default | Description |
 | --- | --- | --- |
