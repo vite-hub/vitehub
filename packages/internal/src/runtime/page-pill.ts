@@ -449,9 +449,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     pill.style.setProperty("--at", String(shown.at))
     const hexagon = viteHubPageHexagonSize(pill)
     const thickness = collapsed ? vertical() ? hexagon.width : hexagon.height : vertical() ? toolbar.offsetWidth : toolbar.offsetHeight
-    // In the corner, the window keeps a bar's height above the bottom, which clears a page bar centered on that edge.
-    // While the pill stands upright on the side, the window stands 8px beside it, not above it: on a short screen the
-    // upright pill is taller than the room left, and it wraps into a second column, so neither of its sizes applies.
+    // Open in the corner, the window stands 8px beside the upright pill, which can wrap, at the default bar height.
     const besidePill = corner && !collapsed ? { beside: toolbar.offsetWidth + 8 } : { thickness: toolbar.offsetHeight }
     options.onPlace?.(corner ? { ...corner, collapsed: false, ...besidePill } : { ...shown, collapsed, thickness })
     // Collapsed, the mark moves to the hexagon at the bar's center. It only translates, so the bar keeps its size and
