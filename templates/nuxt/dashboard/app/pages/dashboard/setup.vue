@@ -25,7 +25,7 @@ const { locale } = useLocale()
           <CircleCheckIcon v-if="key.status === 'available'" class="mt-0.5 size-4 shrink-0 text-vh-text-success" aria-hidden="true" />
           <CircleDashedIcon v-else class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-            <code class="truncate font-mono text-sm">{{ key.name }}</code>
+            <code class="font-mono text-sm break-all">{{ key.name }}</code>
             <p v-if="key.description" class="text-sm text-pretty text-muted-foreground">{{ key.description }}</p>
           </div>
           <Badge v-if="key.secret" variant="outline">{{ t`secret` }}</Badge>

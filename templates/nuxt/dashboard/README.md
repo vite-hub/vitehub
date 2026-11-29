@@ -37,11 +37,11 @@ To set up the team:
 2. Open the app, create an account, and enter the code on the Team access page. Your account gets the `admin` role.
 3. Give your teammates the `team` role in the ViteHub Console (Auth, Users, Change role). Other accounts see the Team access page.
 
-The Setup page lists every key below, what it turns on, and whether it is set.
+The Setup page lists the optional keys, what each key turns on, and whether it is set.
 
 ## Environment
 
-The descriptions come from `env()` in `nuxt.config.ts`, from `server/databases/default`, and from the ViteHub packages, such as the webhook in `server/webhooks/feedback.ts`. The Setup page reads the same text.
+The descriptions come from `env()` in `nuxt.config.ts`, from `server/databases/default`, and from the ViteHub packages, such as the webhook in `server/webhooks/feedback.ts`. The Setup page reads the same text. It does not list `VITEHUB_SECRET`, `VITEHUB_ADMIN_CLAIM`, and the Turso keys, because the app needs them before it starts.
 
 | Name | What it unlocks | Required |
 | --- | --- | --- |
@@ -51,7 +51,7 @@ The descriptions come from `env()` in `nuxt.config.ts`, from `server/databases/d
 | `TURSO_AUTH_TOKEN` | The token of the Turso database. | With Turso |
 | `AI_GATEWAY_API_KEY` | Real answers from the inbox assistant, through the Vercel AI Gateway. | No |
 | `TYPESAFE_API_KEY` | TypeSafe API key for Jev questions, such as the ask() of an Agent. "Filter in words" on the inbox uses it. | No |
-| `TYPESAFE_DEFAULT_MODEL` | Jev model that answers ask(). | No |
+| `TYPESAFE_DEFAULT_MODEL` | Jev model that answers ask(), jev-latest when it is not set. | No |
 | `FEEDBACK_WEBHOOK_URL` | The receiver URL of the feedback webhook. | No |
 | `FEEDBACK_WEBHOOK_SECRET` | Signs the feedback webhook. The receiver checks the signature with it. | No |
 | `POSTHOG_API_KEY` | Sends the app events to PostHog. Without it, events go to the server log. | No |
