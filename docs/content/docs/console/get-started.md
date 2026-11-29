@@ -29,10 +29,10 @@ The Console calls each app from its own server, so it cannot reach a `vite dev` 
 ## Link a deployed app
 
 ::copy-prompt
-Turn on the ViteHub Console in this app with `console: true`, then deploy it with `vitehub deploy`. Follow https://vitehub.dev/docs/console/get-started#link-a-deployed-app
+Set `console: true` only if the Console is off; keep existing options, configure the linked origin on Node, and deploy with `vitehub deploy`. Follow https://vitehub.dev/docs/console/get-started#link-a-deployed-app
 ::
 
-Set `console: true` in your app:
+If the Console is off, set `console: true` in your app. If it is already on, keep its options, including `authorize`:
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -73,6 +73,8 @@ export default defineConfig({
 ```
 :::
 ::
+
+On Node, signed requests need the public origin of the app. Use the scheme, host, and port of the URL you link, without its base path. For example, use `https://app.example.com` for `https://app.example.com/portal`. Keep an existing `publicUrl` or `VITEHUB_PUBLIC_URL` setting that already matches. Otherwise, set `publicUrl` in the ViteHub config, or set `VITEHUB_PUBLIC_URL` on the host if the build does not set `publicUrl`.
 
 Then sign in once and deploy:
 

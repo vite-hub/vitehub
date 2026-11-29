@@ -7,7 +7,7 @@ import { checkConsoleAccountProject } from "../client/account";
 import type { ConsoleProjectProblem } from "../client/project-link";
 import { canManageConsoleProjects, openAccountProject, useConsoleProjects } from "../client/project-session";
 import { consoleProjectHost } from "../client/projects";
-import { consoleKeyPrompt } from "../client/prompts/connect";
+import { consoleKeyPrompt, consoleLinkDocs } from "../client/prompts/connect";
 import { consoleProjectProblemPrompt } from "../client/prompts/problem";
 import { hostedCommentsInstallInstructions } from "../client/site-access";
 import { useConsoleToast } from "../client/toast";
@@ -28,7 +28,8 @@ const manage = computed(() => projects.account.value ? canManageConsoleProjects(
 const host = computed(() => consoleProjectHost(props.project));
 const name = computed(() => props.project.label || host.value);
 const line = computed(() => `${props.project.keyVariable}=${props.project.publicKey}`);
-const prompt = computed(() => (props.problem && consoleProjectProblemPrompt(props.problem, true)) || consoleKeyPrompt(props.project.keyVariable));
+const origin = computed(() => new URL(props.project.url).origin);
+const prompt = computed(() => (props.problem && consoleProjectProblemPrompt(props.problem, props.project.keyVariable)) || consoleKeyPrompt(props.project.keyVariable));
 
 async function check(): Promise<void> {
   if (busy.value) return;
@@ -67,10 +68,12 @@ async function check(): Promise<void> {
   <div v-else class="grid max-w-2xl gap-6">
     <ConsoleCopyPrompt :prompt="prompt">
       <p class="text-sm text-pretty text-muted">
-        <template v-if="!problem || problem.kind === 'missing'">
-          {{ host }} needs <code class="rounded-sm bg-elevated px-1 py-px font-mono text-[0.9em] whitespace-nowrap text-highlighted">console: true</code> in its config.
-        </template>
-        Set this environment variable on the app's host, then restart or redeploy the app and check the connection.
+        Set <code>console: true</code> in the app's ViteHub config only if the Console is off. Keep existing Console options, including <code>authorize</code>.
+        Set this environment variable on the app's host.
+      </p>
+      <p class="text-sm text-pretty text-muted">
+        On Node, the public origin must be <code>{{ origin }}</code>. Keep a matching <code>publicUrl</code> or <code>VITEHUB_PUBLIC_URL</code> setting.
+        If neither matches, set <code>publicUrl</code> in the ViteHub config to this origin. Restart or redeploy the app and check the connection.
       </p>
 
       <CodeBlock size="sm">
@@ -87,7 +90,7 @@ async function check(): Promise<void> {
         </CodeBlockHeader>
         <CodeBlockContent wrap class="break-all text-[13px] text-highlighted">{{ line }}</CodeBlockContent>
       </CodeBlock>
-      <ConsoleDocsButton v-if="problem" :href="problem.docs" />
+      <ConsoleDocsButton :href="problem?.docs ?? consoleLinkDocs" />
     </ConsoleCopyPrompt>
 
     <div class="grid gap-2">

@@ -88,7 +88,6 @@
   "packages/vite-hub/src/console/runtime/components/console-auth-action.vue": 3,
   "packages/vite-hub/src/console/runtime/components/console-auth-activity.vue": 3,
   "packages/vite-hub/src/console/runtime/components/console-auth-detail.vue": 3,
-  "packages/vite-hub/src/console/runtime/components/console-auth-event-setup.vue": 2,
   "packages/vite-hub/src/console/runtime/components/console-auth.vue": 5,
   "packages/vite-hub/src/console/runtime/components/console-blob-detail.vue": 3,
   "packages/vite-hub/src/console/runtime/components/console-blob.vue": 8,

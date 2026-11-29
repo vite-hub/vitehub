@@ -1,10 +1,13 @@
 import { agentPrompt } from "@vite-hub/ui"
 
+export const consoleLinkDocs = "https://vitehub.dev/docs/console/get-started#link-a-deployed-app"
+export const consoleAuthEventsDocs = "https://vitehub.dev/docs/auth/console#enable-events"
+
 export function consoleKeyPrompt(keyVariable: string | null): string {
   const variable = keyVariable ?? "VITEHUB_CONSOLE_KEY_<NAME>"
   return agentPrompt({
-    task: `Set \`console: true\` in this app, ask me for the value of \`${variable}\`, the public key from the ViteHub Console, set it on the host, and redeploy.`,
-    docs: "https://vitehub.dev/docs/console/get-started#link-a-deployed-app",
+    task: `Set \`console: true\` only if off and keep existing options including \`authorize\`; ask me for the Console public key for \`${variable}\`, set it on the host, configure the linked origin on Node, and redeploy.`,
+    docs: consoleLinkDocs,
   })
 }
 
@@ -18,7 +21,7 @@ export function consoleHostedCommentsPrompt(): string {
 export function consoleAuthEventsPrompt(): string {
   return agentPrompt({
     task: "Add `events.store` with `createDatabaseAuthEventStore()` to `defineAuth()` in this app, so the ViteHub Console shows sign-ins and activity.",
-    docs: "https://vitehub.dev/docs/auth/console#enable-events",
+    docs: consoleAuthEventsDocs,
   })
 }
 
