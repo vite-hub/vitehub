@@ -8,6 +8,8 @@ import { requestConsole } from "../client/request";
 import { queryChoice, querySelection, queryText, useConsoleQuery } from "../client/route-query";
 import { consoleClockTime, exactTimestamps } from "../client/format";
 import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
+import { consoleFixPrompt } from "../client/prompts/problem";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
@@ -101,6 +103,7 @@ const docs = computed(() => {
     return undefined;
   }
 });
+const fixPrompt = computed(() => diagnostic.value ? consoleFixPrompt({ code: diagnostic.value.code, fix: diagnostic.value.fix, docs: docs.value }) : undefined);
 function exactTitle(value: string): string | undefined {
   const exact = exactTimestamps(value);
   return exact && `${exact.local}\n${exact.utc}`;
@@ -309,17 +312,23 @@ onBeforeUnmount(() => {
                 {{ field(diagnostic.code ?? diagnostic.name) }}
               </p>
               <p v-if="diagnostic.why">{{ field(diagnostic.why) }}</p>
-              <p v-if="diagnostic.fix">
-                <span class="text-muted">Fix </span>{{ field(diagnostic.fix) }}
-              </p>
-              <a
-                v-if="docs"
-                :href="docs"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="text-primary underline"
-                >Documentation</a
-              >
+              <ConsoleCopyPrompt v-if="fixPrompt" :prompt="fixPrompt">
+                <p><span class="text-muted">Fix </span>{{ field(diagnostic.fix) }}</p>
+                <a :href="docs" target="_blank" rel="noopener noreferrer" class="text-primary underline">Documentation</a>
+              </ConsoleCopyPrompt>
+              <template v-else>
+                <p v-if="diagnostic.fix">
+                  <span class="text-muted">Fix </span>{{ field(diagnostic.fix) }}
+                </p>
+                <a
+                  v-if="docs"
+                  :href="docs"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="text-primary underline"
+                  >Documentation</a
+                >
+              </template>
             </div>
             <ConsoleSection :level="3" title="Structured data">
               <pre class="whitespace-pre-wrap break-all font-mono text-xs leading-6">{{

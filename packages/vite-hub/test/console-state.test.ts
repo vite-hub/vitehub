@@ -129,6 +129,30 @@ describe("Console state", () => {
     finally { app.unmount() }
   })
 
+  it("builds a Copy prompt from the code, fix, and docs of another server problem", () => {
+    const docs = "https://vitehub.dev/docs/content/diagnostics/content_r0021"
+    const error = new ConsoleRequestError(500, { code: "CONTENT_R0021", message: "The app has no KV store.", fix: "Remove `kv: false` from `vitehub()`. Content keeps the head in KV.", docs })
+    const { app, root } = render({ error, title: "Could not load Content" })
+    try {
+      expect(root.querySelector("[data-slot=copy-prompt-text]")?.textContent).toBe(`Fix \`CONTENT_R0021\` in this app: Remove \`kv: false\` from \`vitehub()\`. Follow ${docs}`)
+      expect(root.querySelector("[data-slot=copy-prompt-by-hand]")?.textContent).toContain("Content keeps the head in KV.")
+    }
+    finally { app.unmount() }
+  })
+
+  it.each([
+    { name: "without a docs link", docs: undefined },
+    { name: "with a docs link on another site", docs: "https://example.com/docs/fix" },
+  ])("shows the fix of another server problem without a prompt $name", ({ docs }) => {
+    const error = new ConsoleRequestError(500, { code: "OWNER_FAILED", message: "The owner failed.", fix: "Restart the owner.", ...(docs ? { docs } : {}) })
+    const { app, root } = render({ error, title: "Could not load it" })
+    try {
+      expect(root.querySelector("[data-slot=copy-prompt-text]")).toBeNull()
+      expect(root.textContent).toContain("Restart the owner.")
+    }
+    finally { app.unmount() }
+  })
+
   it("puts the setup guide of an empty state under Do it by hand when it has a prompt", () => {
     const prompt = "Add ViteHub KV to this app. Follow https://vitehub.dev/docs/kv/get-started"
     const { app, root } = render({ description: "Add a KV store.", prompt, section: "kv", title: "No keys yet" })
@@ -147,6 +171,8 @@ describe("Console problem prompts", () => {
     const others: ConsoleDiagnosticCode[] = ["CONSOLE_SIGN_IN_REQUIRED", "CONSOLE_ACCESS_DENIED", "CONSOLE_UNAVAILABLE", "CONSOLE_REQUEST_FAILED", "CONSOLE_NOT_FOUND", "CONSOLE_SIGNATURE_STALE", "CONSOLE_MCP_UNREACHABLE"]
     for (const code of others) expect(consoleProblemPrompt({ code, docs: consoleDiagnostic(code).docs }), code).toBeUndefined()
     expect(consoleProblemPrompt({ code: "OWNER_FAILED", docs: "https://vitehub.dev/docs/kv" })).toBeUndefined()
+    expect(consoleProblemPrompt({ code: "CONSOLE_UNAVAILABLE", fix: "Try again.", docs: "https://vitehub.dev/docs/console" })).toBeUndefined()
+    expect(consoleProblemPrompt({ code: "OWNER_FAILED", fix: `Set ${"a very long option ".repeat(20)}.`, docs: "https://vitehub.dev/docs/kv" })).toBeUndefined()
   })
 
   it("has a prompt for a project that must change, and none for one that is down or refused access", () => {

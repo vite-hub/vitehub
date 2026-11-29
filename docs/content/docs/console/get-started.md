@@ -87,13 +87,17 @@ VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC=<public key>
 
 The Console names each app by the **Name** that you give it when you link it. Without one, it uses the name that the app reports, from its `package.json`. Owners and admins can rename an app from the menu of its row on Home.
 
-The Console keeps the private key of each link encrypted and [signs](/docs/console/signed-requests) every call with it. Your app and the browser never see it. Each link has its own variable, so the app can keep other keys beside it, such as the key of the CLI. To unlink, unlink the app in the Console and remove its variable.
+The Console keeps the private key of each link encrypted and [signs](/docs/console/signed-requests) every call with it. Your app and the browser never see it. Each link has its own variable, so the app can keep other keys beside it, such as the key of the CLI.
 
 When your app uses a base path from Nuxt `app.baseURL` or a root-relative Vite `base`, every Console route moves under it. With `base: '/portal/'`, the endpoint is `/portal/_vitehub/rpc` and you link `https://app.example.com/portal`.
 
 ::note
 The Console does not turn on [Comments](/docs/comments). Add `server/comments.ts` or set `comments: true` to get the Comments section. To limit who can use each section, see [Console access](/docs/console/access).
 ::
+
+### Unlink an app
+
+Unlink the app under **Danger zone** in its Console settings, or run `vitehub apps unlink <id> --delete-hosted-comments`. The key of the link stops working and the hosted comments of the app are deleted. The site keeps running. Then remove the `VITEHUB_CONSOLE_KEY_*` variable of the link from the host and deploy again.
 
 ## Teams and members
 

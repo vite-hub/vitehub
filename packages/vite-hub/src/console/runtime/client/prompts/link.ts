@@ -9,6 +9,14 @@ export function consoleLinkPrompt(): string {
   })
 }
 
+export function consoleUnlinkPrompt(variable: string): string {
+  return agentPrompt({
+    task: `Remove the \`${variable}\` variable from the host of this app and deploy it.`,
+    docs: "https://vitehub.dev/docs/console/get-started#unlink-an-app",
+  })
+}
+
 export const promptSamples: Record<string, readonly (readonly unknown[])[]> = {
   consoleLinkPrompt: [[]] satisfies Parameters<typeof consoleLinkPrompt>[],
+  consoleUnlinkPrompt: [["VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC"]] satisfies Parameters<typeof consoleUnlinkPrompt>[],
 }

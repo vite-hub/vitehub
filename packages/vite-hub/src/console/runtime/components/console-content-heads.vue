@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { Status } from "@vite-hub/ui";
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
 import { contentHeadStatus, contentWebhookResult, readContentHeads, shortCommit } from "../client/content-heads";
+import { consoleFixPrompt } from "../client/prompts/problem";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSection from "./console-section.vue";
 import ConsoleState from "./console-state.vue";
@@ -18,6 +20,7 @@ const heads = ref<ConsoleContentHead[]>();
 const error = ref<unknown>();
 const loading = ref(false);
 let controller: AbortController | undefined;
+const items = computed(() => heads.value?.map(head => ({ head, prompt: head.diagnostic ? consoleFixPrompt(head.diagnostic) : undefined })));
 
 async function load(): Promise<void> {
   controller?.abort();
@@ -44,7 +47,7 @@ onBeforeUnmount(() => controller?.abort());
   <ConsoleSection v-if="error || heads?.length" title="Sources" :count="heads && heads.length > 1 ? heads.length : undefined">
     <ConsoleState v-if="error" compact :error="error" title="Couldn't load the Source heads" :retry="load" />
     <ul v-else class="grid gap-4" :aria-busy="loading">
-      <li v-for="head in heads" :key="head.source" class="grid gap-1" :aria-label="`Source ${head.source}`">
+      <li v-for="{ head, prompt } in items" :key="head.source" class="grid gap-1" :aria-label="`Source ${head.source}`">
         <div class="flex min-w-0 items-center gap-2">
           <span class="min-w-0 flex-1 truncate text-sm font-medium text-highlighted">{{ head.source }}</span>
           <Status :tone="contentHeadStatus(head).tone" :label="contentHeadStatus(head).label" />
@@ -63,9 +66,13 @@ onBeforeUnmount(() => controller?.abort());
           </template>
           <span v-else class="text-dimmed">No push webhook yet</span>
         </p>
-        <p v-if="head.diagnostic" class="text-xs text-muted">
-          <span class="text-default">{{ head.diagnostic.message }}</span> {{ head.diagnostic.fix }}
-        </p>
+        <template v-if="head.diagnostic">
+          <p class="text-xs text-default">{{ head.diagnostic.message }}</p>
+          <ConsoleCopyPrompt v-if="prompt" :prompt="prompt" class="mt-1">
+            <p class="text-xs text-pretty text-muted">{{ head.diagnostic.fix }}</p>
+          </ConsoleCopyPrompt>
+          <p v-else class="text-xs text-pretty text-muted">{{ head.diagnostic.fix }}</p>
+        </template>
       </li>
     </ul>
   </ConsoleSection>

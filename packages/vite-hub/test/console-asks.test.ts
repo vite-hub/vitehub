@@ -13,6 +13,7 @@ interface TemplateNode {
   props?: Array<{
     type: number;
     name: string;
+    arg?: { content?: string };
     value?: { content: string };
     exp?: { content?: string };
   }>;
@@ -35,6 +36,8 @@ const runtimeDir = new URL("../src/console/runtime/", import.meta.url);
 const promptName = "ConsoleCopyPrompt";
 const askTags = new Set(["CodeBlock", "pre"]);
 const cliCommand = /(?:^|[\s`"'(>])((?:vitehub|npx|pnpm)(?: [a-z][\w:-]*){1,2})/;
+const fixValue = /[\w$]+(?:\??\.[\w$]+)*\??\.fix\b/;
+const shownProps = new Set(["bind", "text", "html"]);
 
 const parts: Record<string, string> = {
   "components/console-account-snippet.vue":
@@ -84,12 +87,6 @@ const notAsks: NotAsk[] = [
     file: "components/console-setup.vue",
     ask: "<pre>",
     reason: "Setup Apply: install output of a change the Console makes.",
-  },
-  {
-    file: "components/console-setup.vue",
-    ask: "vitehub status",
-    reason:
-      "Setup Apply: the Console makes the change. The footer shows the same CLI command for reference.",
   },
   {
     file: "components/console-usage.vue",
@@ -151,16 +148,55 @@ function cli(text: string): string | undefined {
   return cliCommand.exec(text)?.[1];
 }
 
+function shownFix(node: TemplateNode): string | undefined {
+  const shown =
+    node.type === 5 && typeof node.content === "object"
+      ? [node.content.content as string]
+      : (node.props ?? []).flatMap((prop) =>
+          prop.type === 7 && shownProps.has(prop.name) ? [prop.exp?.content ?? ""] : [],
+        );
+  return shown.map((text) => fixValue.exec(text)?.[0]).find(Boolean);
+}
+
+function walk(node: TemplateNode, visit: (node: TemplateNode) => void): void {
+  visit(node);
+  for (const child of node.children ?? []) walk(child, visit);
+}
+
+function promptValues(root: TemplateNode): string[] {
+  const values: string[] = [];
+  walk(root, (node) => {
+    if (node.type !== 1 || !node.tag || tagName(node.tag) !== promptName) return;
+    for (const prop of node.props ?? []) {
+      if (prop.type === 7 && prop.name === "bind" && prop.arg?.content === "prompt" && prop.exp?.content) {
+        values.push(prop.exp.content.trim());
+      }
+    }
+  });
+  return values;
+}
+
+function withoutPrompt(node: TemplateNode, prompts: string[]): boolean {
+  return (node.props ?? []).some(
+    (prop) =>
+      prop.type === 7 &&
+      (prop.name === "if" || prop.name === "else-if") &&
+      prompts.some((prompt) => prop.exp?.content?.includes(`!${prompt}`)),
+  );
+}
+
 function templateAsks(file: string, root: TemplateNode, tags: Set<string>): Ask[] {
   const asks: Ask[] = [];
+  const prompts = promptValues(root);
   const visit = (node: TemplateNode, covered: boolean): void => {
     const tag = node.type === 1 && node.tag ? tagName(node.tag) : undefined;
+    if (!covered && withoutPrompt(node, prompts)) covered = true;
     if (tag && (askTags.has(tag) || tags.has(tag))) {
       if (!covered) asks.push({ file, line: node.loc.start.line, ask: `<${tag}>` });
       return;
     }
     if (!covered) {
-      const command = nodeTexts(node).map(cli).find(Boolean);
+      const command = nodeTexts(node).map(cli).find(Boolean) ?? shownFix(node);
       if (command) asks.push({ file, line: node.loc.start.line, ask: command });
     }
     let prompted = covered || tag === promptName;
@@ -216,6 +252,9 @@ function exempt(ask: Ask): NotAsk | undefined {
 }
 
 function instruction(ask: Ask): string {
+  if (fixValue.test(ask.ask)) {
+    return `${ask.file}:${ask.line} shows the fix ${ask.ask} without a Copy prompt. Build the prompt with consoleFixPrompt() from client/prompts/problem.ts, show the fix inside <ConsoleCopyPrompt :prompt="...">, and show it alone only when there is no prompt: in the v-else of the Copy prompt, or under v-if="!<prompt>". If the fix is not a step for the app, add { file: "${ask.file}", ask: "${ask.ask}", reason } to notAsks in packages/vite-hub/test/console-asks.test.ts.`;
+  }
   return `${ask.file}:${ask.line} shows ${ask.ask} without a Copy prompt. If the user must run or paste it, add a prompt to the right client/prompts/<group>.ts with a sample in promptSamples that links the exact docs heading, then wrap the ask in <ConsoleCopyPrompt :prompt="..."> or render the ConsoleCopyPrompt before it in the same container. If it is not an ask (a value viewer, or a step the Console does itself), add { file: "${ask.file}", ask: "${ask.ask}", reason } to notAsks in packages/vite-hub/test/console-asks.test.ts.`;
 }
 
@@ -233,7 +272,7 @@ describe("Console asks", () => {
     );
   });
 
-  it("leads every code or command the user must run with a Copy prompt", () => {
+  it("leads every code, command, or fix the user must apply with a Copy prompt", () => {
     expect(asks.filter((ask) => !exempt(ask)).map(instruction)).toEqual([]);
   });
 
@@ -277,6 +316,30 @@ describe("ask detection", () => {
     expect(check(`<div><ConsoleCopyPrompt prompt="x" /></div><code>vitehub deploy</code>`)).toEqual(
       ["vitehub deploy"],
     );
+  });
+
+  it("finds a fix that a template shows, but not a fix in a condition", () => {
+    expect(
+      check(
+        `<p>{{ head.diagnostic.fix }}</p><UAlert :description="[error.why, error?.fix].join(' ')" /><ConsoleCodeText v-if="problem.fix" :text="why" />`,
+      ),
+    ).toEqual(["head.diagnostic.fix", "error?.fix"]);
+  });
+
+  it("accepts a fix inside the Copy prompt, or in a branch without it", () => {
+    expect(
+      check(
+        `<div><p v-if="problem.fix && !fixPrompt">{{ problem.fix }}</p></div><ConsoleCopyPrompt v-if="fixPrompt" :prompt="fixPrompt"><p>{{ problem.fix }}</p></ConsoleCopyPrompt><p v-else>{{ problem.fix }}</p>`,
+      ),
+    ).toEqual([]);
+  });
+
+  it("rejects a fix beside a Copy prompt that does not hide it", () => {
+    expect(
+      check(
+        `<div><p v-if="problem.fix">{{ problem.fix }}</p></div><ConsoleCopyPrompt :prompt="fixPrompt" />`,
+      ),
+    ).toEqual(["problem.fix"]);
   });
 
   it("ignores prose that names ViteHub", () => {

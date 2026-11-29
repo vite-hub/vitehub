@@ -5,9 +5,12 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { ConsoleRequestError } from "../client/request";
 import { loadConsoleNavigation } from "../client/sections";
 import { connectSetup, setupCommand, waitForSetupRestart } from "../client/setup";
+import { consoleHostPrompt } from "../client/prompts/add";
+import { consoleFixPrompt } from "../client/prompts/problem";
 import { rememberConsoleSection } from "../sections";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
 
@@ -37,6 +40,8 @@ const plan = ref<SetupPlanDocument>();
 const planning = ref(false);
 const result = ref<SetupPlanDocument>();
 const failure = ref<SetupPlanDocument>();
+const failurePrompt = computed(() => failure.value?.error && !failure.value.missing?.length ? consoleFixPrompt(failure.value.error) : undefined);
+const failureWhy = computed(() => failure.value?.error && failure.value.error.why !== failure.value.error.message ? failure.value.error.why : "");
 const logs = ref("");
 const values = ref<Record<string, string>>({});
 const restartFailed = ref(false);
@@ -47,7 +52,7 @@ const appliedKey = "vitehub:setup:applied";
 const hostName = computed(() => status.value?.host.name ?? "node");
 const states = computed(() => new Map((status.value?.features ?? []).map(feature => [feature.id, feature])));
 const frameworkLabel = computed(() => ({ none: "None found", nuxt: "Nuxt", vite: "Vite" })[status.value?.framework ?? "none"]);
-const hostSource = computed(() => ({ config: "from preset in vitehub()", default: "the default", env: "from the environment" })[status.value?.host.source ?? "default"]);
+const hostSource = computed(() => ({ config: "from host in vitehub()", default: "the default", env: "from the environment" })[status.value?.host.source ?? "default"]);
 
 function support(feature: SetupCatalogFeature): { level: SetupLevel, detail: string, display?: string, option?: string } {
   return states.value.get(feature.id)?.support ?? feature.hosts[hostName.value] ?? { detail: "", level: "unknown" };
@@ -358,13 +363,25 @@ onBeforeUnmount(() => events?.abort());
                   :color="failure.missing?.length ? 'warning' : 'error'"
                   variant="subtle"
                   :title="failure.error.message"
-                  :description="[failure.error.why === failure.error.message ? '' : failure.error.why, failure.error.fix].filter(Boolean).join(' ')"
-                />
+                >
+                  <template v-if="failureWhy || failure.error.fix" #description>
+                    {{ failureWhy }}
+                    <template v-if="!failurePrompt">{{ failure.error.fix }}</template>
+                  </template>
+                </UAlert>
+                <ConsoleCopyPrompt v-if="failurePrompt" :prompt="failurePrompt">
+                  <p class="text-sm text-pretty text-muted">{{ failure?.error?.fix }}</p>
+                </ConsoleCopyPrompt>
                 <div class="flex gap-2">
                   <UButton type="submit" :label="action === 'add' ? 'Show the changes' : 'Show what goes'" :icon="action === 'add' ? 'i-lucide-plus' : 'i-lucide-minus'" :loading="planning" />
                 </div>
               </form>
-              <p v-else class="text-sm text-muted">{{ selected.title }} does not run on {{ hostName }}. Set another preset in vitehub() to use it.</p>
+              <div v-else class="grid gap-3">
+                <p class="text-sm text-muted">{{ selected.title }} does not run on {{ hostName }}.</p>
+                <ConsoleCopyPrompt :prompt="consoleHostPrompt(selected.title)">
+                  <p class="text-sm text-muted">Set another <code>host</code> in <code>vitehub()</code>.</p>
+                </ConsoleCopyPrompt>
+              </div>
             </template>
 
             <!-- Plan and apply: the diff, the packages, and the Apply button. -->
@@ -388,7 +405,15 @@ onBeforeUnmount(() => events?.abort());
                 <p v-if="plan?.restart" class="text-xs text-muted">The config changes, so the dev server restarts after Apply.</p>
                 <p v-else-if="plan?.restartRequired" class="text-xs text-muted">Restart the dev server after Apply to load the new feature configuration.</p>
               </template>
-              <UAlert v-if="failure?.error" color="error" variant="subtle" :title="failure.error.message" :description="[failure.error.why === failure.error.message ? '' : failure.error.why, failure.error.fix].filter(Boolean).join(' ')" />
+              <UAlert v-if="failure?.error" color="error" variant="subtle" :title="failure.error.message">
+                <template v-if="failureWhy || failure.error.fix" #description>
+                  {{ failureWhy }}
+                  <template v-if="!failurePrompt">{{ failure.error.fix }}</template>
+                </template>
+              </UAlert>
+              <ConsoleCopyPrompt v-if="failurePrompt" :prompt="failurePrompt">
+                <p class="text-sm text-pretty text-muted">{{ failure?.error?.fix }}</p>
+              </ConsoleCopyPrompt>
               <pre v-if="logs" class="max-h-56 overflow-auto rounded-md border border-default bg-elevated/50 p-3 font-mono text-xs leading-5 text-toned" aria-label="Install output" aria-live="polite">{{ logs }}</pre>
               <div class="flex gap-2">
                 <UButton v-if="plan?.planId && !readOnly" label="Apply" icon="i-lucide-check" :loading="step === 'apply'" @click="apply" />

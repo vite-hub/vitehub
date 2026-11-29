@@ -19,7 +19,7 @@ export interface ConsoleContentHead {
   pinned: boolean
   rejected: { sha: string, at: string, reason: string } | null
   webhook: ConsoleContentWebhook | null
-  diagnostic: { code: string, message: string, fix: string } | null
+  diagnostic: { code: string, message: string, fix: string, docs?: string } | null
 }
 
 type Tone = "error" | "neutral" | "success" | "warning"
