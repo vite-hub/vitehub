@@ -156,7 +156,7 @@ const schemaSize = computed(() => {
   const tables = database.value?.tables ?? [];
   return {
     height: Math.max(640, ...tables.map((table) => table.position.y + consoleSchemaTableHeight(table) + consoleSchemaLayout.origin)),
-    width: Math.max(1000, ...tables.map((table) => table.position.x + consoleSchemaLayout.cardWidth + consoleSchemaLayout.origin)),
+    width: Math.max(0, ...tables.map((table) => table.position.x + consoleSchemaLayout.cardWidth + consoleSchemaLayout.gap)),
   };
 });
 const schemaTables = computed(() => {
@@ -513,7 +513,7 @@ onBeforeUnmount(() => {
         <div class="schema-scroll min-h-0 flex-1 overflow-auto bg-elevated/20">
           <div
             class="schema-canvas relative"
-            :style="{ height: `${schemaSize.height}px`, width: `${schemaSize.width}px` }"
+            :style="{ '--schema-card-width': `${consoleSchemaLayout.cardWidth}px`, height: `${schemaSize.height}px`, width: `${schemaSize.width}px` }"
           >
             <svg class="schema-lines pointer-events-none absolute inset-0 size-full" aria-hidden="true">
               <g
@@ -529,7 +529,7 @@ onBeforeUnmount(() => {
             <section
               v-for="table in schemaTables"
               :key="table.name"
-              class="schema-table absolute w-[280px] rounded-lg border bg-default"
+              class="schema-table absolute w-(--schema-card-width) rounded-lg border bg-default"
               :class="activeTable === table.name ? 'border-accented' : 'border-default'"
               :style="{ left: `${table.position.x}px`, top: `${table.position.y}px` }"
               @pointerenter="activeTable = table.name"
@@ -542,6 +542,7 @@ onBeforeUnmount(() => {
                 type="button"
                 :aria-label="`Open ${table.name} rows`"
                 data-focus-inset
+                data-touch-exact
                 @click="openTable(table.name)"
               >
                 <Icon name="i-lucide-table" class="size-3.5 shrink-0 text-dimmed" />

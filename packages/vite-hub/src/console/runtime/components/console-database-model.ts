@@ -141,7 +141,7 @@ function parseCell(value: unknown): ConsoleDatabaseCell | undefined {
 }
 
 /** The sizes of the schema diagram, in px. A card is a 40px header and one 28px row per column, inside a 1px border. */
-export const consoleSchemaLayout = { cardWidth: 280, columnStep: 320, gap: 24, header: 41, origin: 48, row: 28 } as const;
+export const consoleSchemaLayout = { cardWidth: 264, columnStep: 304, gap: 24, header: 41, origin: 48, row: 28 } as const;
 
 /** The height of a table card in the schema diagram. */
 export function consoleSchemaTableHeight(table: Pick<ConsoleDatabaseTable, "columns">): number {
