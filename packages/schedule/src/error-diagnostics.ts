@@ -161,6 +161,10 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "The Process Runtime claims each Schedule occurrence in memory, because the app has no Database. With several server processes, each one runs every occurrence.",
       fix: "Run one server only, or add a Postgres Database so that more than one server runs each occurrence once.",
     },
+    SCHEDULE_RUNS_IN_WORKER_MEMORY: {
+      why: "Cloudflare runs Schedules from cron triggers, and the Worker keeps the run history in the memory of the isolate that ran them. `vitehub schedule runs` and the Console show only the runs of the isolate that answers, and the history is lost when the isolate stops. The Schedules still run at each cron time.",
+      fix: "Read past runs in the Worker logs with `wrangler tail` or Workers Logs. Write what a run must keep, such as its result, to a Database or KV from its handler.",
+    },
     SCHEDULE_RUNTIME_CATCH_UP_INVALID: {
       why: "Schedule Process Runtime catchUpMs must be a non-negative number.",
       fix: "Set `runtime.catchUpMs` in `hubSchedule()` or in `vitehub({ schedule })` to a number of 0 or more, or remove it to use one hour (`3600000`).",

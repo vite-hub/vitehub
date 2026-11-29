@@ -7,6 +7,7 @@ import { ownModule } from "@vite-hub/internal/build/paths"
 import { createNativePackageLoading, createNoExternalAddition, isProductionBuild, isServerEnvironment, generatedViteHubWatchIgnoredAddition, publishViteHubDevServer, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { registerViteHubDevEndpoint, setViteHubDevResponseHeaders } from "@vite-hub/internal/dev-endpoint"
 import { createNitroServerKit, mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
+import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS } from "@vite-hub/internal/hints"
 import { getHostingProvider, resolveHostPreset } from "@vite-hub/internal/hosting"
 
 import { createWorkspaceDefinitionLoader, loadDiscoveredWorkspaceDefinition, resolveWorkspaceDefinitionModule } from "../../build/assets.ts"
@@ -300,6 +301,19 @@ async function resolveDefinitionCloudflareArtifactsConfigs(
  */
 function definitionsToLoad(definitions: DiscoveredWorkspaceDefinition[], command: string | undefined, hosting: string | undefined): DiscoveredWorkspaceDefinition[] {
   return command !== "serve" || getHostingProvider(hosting) === "cloudflare" ? definitions : []
+}
+
+function keepsWorkspaceFilesInWorkerMemory(input: {
+  command: string | undefined
+  configuredStore: unknown
+  definitions: number
+  hosting: string | undefined
+  store: ResolvedWorkspaceModuleOptions["store"]
+  storeUsage: WorkspaceDefinitionStoreUsage | undefined
+}): boolean {
+  if (input.command !== "build" || getHostingProvider(input.hosting) !== "cloudflare") return false
+  if (input.configuredStore !== undefined || input.store.driver !== "memory") return false
+  return input.definitions === 0 || Boolean(input.storeUsage?.has("default"))
 }
 
 async function resolveCloudflareArtifactsConfigs(
@@ -952,6 +966,7 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
   let serverDirs: string[] | undefined
   let contributions: CollectedWorkspaceContribution[] = []
   let hasArtifacts = false
+  let workerMemoryNotice = false
 
   async function refreshManifest(roots: WorkspacePluginRoots) {
     const definitions = discoverDefinitions(roots, serverDirs, contributions)
@@ -990,6 +1005,7 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
     },
     async config(config, env) {
       hasArtifacts = false
+      workerMemoryNotice = false
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
       const workspaceOptions = publicOptions
       const roots = resolveWorkspacePluginRoots(config.root || process.cwd(), workspaceOptions)
@@ -1033,6 +1049,17 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
         })
         if (normalized.store.driver !== "github" && storeUsage?.has("github")) assertGitHubStoreAvailable?.()
         hasArtifacts = artifacts.length > 0
+        workerMemoryNotice = keepsWorkspaceFilesInWorkerMemory({
+          command: env?.command,
+          configuredStore: workspaceOptions ? workspaceOptions.store : undefined,
+          definitions: definitions.length,
+          hosting: resolvedHosting,
+          store: normalized.store,
+          storeUsage,
+        })
+        if (workerMemoryNotice && typeof Reflect.get(config, VITEHUB_NUXT_HINTS) === "function") {
+          reportViteHubHint({ ...config, command: "build", root: roots.viteRoot }, workspaceErrorDiagnostics.WORKSPACE_STORE_IN_WORKER_MEMORY())
+        }
         const usesCloudflareRuntime = hasArtifacts || getHostingProvider(resolvedHosting) === "cloudflare"
         await writeNitroWorkspacePlugin(roots.projectRoot, runtimeConfig, runtimeOptions, definitions, usesCloudflareRuntime, definitionOverrides, storeUsage)
         const nitro = mergeNitroWorkspaceConfig((config as ViteConfigWithWorkspaceNitro).nitro, roots.projectRoot, env?.command === "serve")
@@ -1083,6 +1110,10 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
         rootDir: roots.projectRoot,
       })
       if (resolvedOptions) contributions = await collectPluginWorkspaceContributions(config.plugins, roots, serverDirs)
+      if (workerMemoryNotice && config.command === "build" && !Reflect.get(config, VITEHUB_NUXT_HINTS)) {
+        startViteHubHints(config)
+        reportViteHubHint(config, workspaceErrorDiagnostics.WORKSPACE_STORE_IN_WORKER_MEMORY())
+      }
       assetsRegistryFile = resolve(roots.projectRoot, workspaceAssetsRegistryPath)
       await initializeWorkspaceAssetRegistry(assetsRegistryFile)
       await refreshManifest(roots)

@@ -1005,6 +1005,49 @@ describe("hubWorkspace", () => {
     expect(pluginSource).toContain('"driver": "memory"')
   })
 
+  it.each([
+    { label: "warns when a Cloudflare build keeps written files in Worker memory", options: { hosting: "cloudflare-module" }, notice: true },
+    { label: "does not warn when the app chose the memory Store", options: { hosting: "cloudflare-module", store: { driver: "memory" } }, notice: false },
+    { label: "does not warn for a Node build", options: { hosting: "node-server" }, notice: false },
+  ])("$label", async ({ options, notice }) => {
+    const root = await createViteRoot()
+    const { hubWorkspace } = await import("../src/vite.ts")
+    const plugin = hubWorkspace(options as never)
+    const config = mergedConfigHook(plugin.config) as (
+      config: { nitro?: Record<string, unknown>, root: string },
+      env: { command: "build", mode: string },
+    ) => Promise<unknown>
+    const warn = vi.fn()
+
+    await config({ nitro: {}, root }, { command: "build", mode: "production" })
+    await (plugin.configResolved as (config: Record<string, unknown>) => Promise<void>)({ command: "build", logger: { warn }, root })
+
+    const hints = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8").catch(() => "{\"hints\":[]}")) as { hints: Array<{ code: string }> }
+    if (notice) {
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("keeps the files that the app writes in the memory of the Worker isolate"))
+      expect(hints.hints).toEqual([expect.objectContaining({ code: "WORKSPACE_STORE_IN_WORKER_MEMORY" })])
+    }
+    else {
+      expect(warn).not.toHaveBeenCalled()
+      expect(hints.hints).toEqual([])
+    }
+  })
+
+  it("defers the Worker memory notice to Nuxt during its Nitro config replay", async () => {
+    const root = await createViteRoot()
+    const { hubWorkspace } = await import("../src/vite.ts")
+    const plugin = hubWorkspace({ hosting: "cloudflare-module" } as never)
+    const config = mergedConfigHook(plugin.config) as (
+      config: Record<string, unknown>,
+      env: { command: "build", mode: string },
+    ) => Promise<unknown>
+    const deferHint = vi.fn()
+
+    await config({ __vitehubNuxtHints: deferHint, nitro: {}, root }, { command: "build", mode: "production" })
+
+    expect(deferHint).toHaveBeenCalledWith(expect.objectContaining({ code: "WORKSPACE_STORE_IN_WORKER_MEMORY" }))
+  })
+
   it.each(["netlify", "node-server"])("keeps the inferred local store implicit for %s hosting", async (hosting) => {
     const root = await createViteRoot()
     const { hubWorkspace } = await import("../src/vite.ts")

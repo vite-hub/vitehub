@@ -739,6 +739,16 @@ function shouldEmitStandaloneProviderOutput(definitions: DiscoveredScheduleDefin
   return definitions.length > 0
 }
 
+function readNitroPreset(nitro: unknown): string {
+  return isRecord(nitro) && typeof nitro.preset === "string"
+    ? nitro.preset
+    : process.env.NITRO_PRESET || process.env.SERVER_PRESET || process.env.VITEHUB_HOST || ""
+}
+
+function keepsScheduleRunsInWorkerMemory(nitroPreset: string, processRuntime: boolean, schedules: number): boolean {
+  return !processRuntime && schedules > 0 && nitroPreset.startsWith("cloudflare")
+}
+
 export async function createScheduleNitroConfig(options: ScheduleNitroConfigOptions = {}): Promise<NitroConfig | null> {
   const processRuntime = resolveProcessRuntimeOptions(options.runtime)
   const roots = resolveSchedulePluginRoots(options.root || process.cwd(), options)
@@ -762,9 +772,7 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
   })
   const cronOverrides = resolveCronOverrides(options.cron, (options as InternalScheduleNitroConfigOptions).preliminary ? undefined : definitions, options)
   const installNitroPlugin = shouldInstallNitroSchedulePlugin(definitions, options, startableDefinitions.length)
-  const nitroPreset = isRecord(options.nitro) && typeof options.nitro.preset === "string"
-    ? options.nitro.preset
-    : process.env.NITRO_PRESET || process.env.SERVER_PRESET || process.env.VITEHUB_HOST || ""
+  const nitroPreset = readNitroPreset(options.nitro)
   const standaloneProviderSource = selectStandaloneProviderSource(definitions, options)
   const vercelDefinitions = options.command === "build"
     && nitroPreset.startsWith("vercel")
@@ -782,6 +790,9 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
 
   if (processRuntime && options.command === "build" && !internal.preliminary && !internal.leaseDatabaseImport) {
     reportViteHubHint(hints, scheduleErrorDiagnostics.SCHEDULE_PROCESS_CLAIMS_IN_MEMORY())
+  }
+  if (options.command === "build" && !internal.preliminary && keepsScheduleRunsInWorkerMemory(nitroPreset, Boolean(processRuntime), definitions.length + startableDefinitions.length)) {
+    reportViteHubHint(hints, scheduleErrorDiagnostics.SCHEDULE_RUNS_IN_WORKER_MEMORY())
   }
   const nitroDefinitions = selectHostCronDefinitions(definitions, options)
   const nitroCrons = options.command === "build" ? await readDefinitionCrons(nitroDefinitions, cronOverrides) : new Map<string, string>()
@@ -954,8 +965,12 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
           const configWithNitro = config as Omit<ResolvedConfig, "nitro"> & { nitro?: NitroConfig }
           configWithNitro.nitro = nitro
         }
-      } else if (command === "build" && typeof Reflect.get(config, VITEHUB_NUXT_HINTS) === "function" && options.runtime && !storage.leaseDatabaseImport) {
-        reportViteHubHint({ ...config, command }, scheduleErrorDiagnostics.SCHEDULE_PROCESS_CLAIMS_IN_MEMORY())
+      } else if (command === "build" && typeof Reflect.get(config, VITEHUB_NUXT_HINTS) === "function") {
+        if (options.runtime && !storage.leaseDatabaseImport) reportViteHubHint({ ...config, command }, scheduleErrorDiagnostics.SCHEDULE_PROCESS_CLAIMS_IN_MEMORY())
+        const startable = discoverStartableScheduleDefinitions({ contributions, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot })
+        if (keepsScheduleRunsInWorkerMemory(readNitroPreset((config as ResolvedConfig & { nitro?: unknown }).nitro), Boolean(resolveProcessRuntimeOptions(options.runtime)), definitions.length + startable.length)) {
+          reportViteHubHint({ ...config, command }, scheduleErrorDiagnostics.SCHEDULE_RUNS_IN_WORKER_MEMORY())
+        }
       }
     },
     configEnvironment(name, config) {
