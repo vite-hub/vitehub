@@ -24,7 +24,7 @@ export const browserRunErrors: ErrorCatalog<BrowserRunErrorCodes> = /*#__PURE__*
     },
     BROWSER_RUN_FAILED: {
       why: ({ name }: { name: string }) => `Browser Definition ${JSON.stringify(name)} failed.`,
-      fix: "Read `error.cause` for the error of the handler or of Browser Run. A provider error or a timeout of a page step has the code `BROWSER_PROVIDER_ERROR`, a browser that does not connect has `BROWSER_ATTACH_TIMEOUT`, and a missing binding has `BROWSER_BINDING_MISSING`.",
+      fix: "Read `error.cause` for the handler or Browser Run error. A provider error or page step timeout has the code `BROWSER_PROVIDER_ERROR`. If the browser controller exceeds its attachment deadline, the code is `BROWSER_ATTACH_TIMEOUT`. A missing binding has the code `BROWSER_BINDING_MISSING`.",
     },
   },
 })

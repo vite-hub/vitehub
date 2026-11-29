@@ -139,14 +139,16 @@ ViteHub finds Browser Definitions in `server/browsers/` and in files that end in
 
 ## Develop locally
 
-`vite dev` and `nuxt dev` run on Node.js, so they have no Browser Run binding. A Browser Definition or action there fails with `BROWSER_BINDING_MISSING`. To run Browser on your machine, build the app and start it with Wrangler:
+When `vite dev` or `nuxt dev` runs on Node.js, there is no native Browser Run binding. If a Browser Definition or action needs that binding, it fails with `BROWSER_BINDING_MISSING`. To preview the Worker locally, build the app and start Wrangler from the app root:
 
 ```bash [Terminal]
-pnpm vite build
-pnpm wrangler dev --config .output/server/wrangler.json
+pnpm build
+pnpm wrangler dev
 ```
 
-Local `wrangler dev` runs a local Chrome for both engines. The first session waits while Wrangler downloads Chrome and prints `Downloading browser...`. When the download takes more than 30 seconds, `browser.open()` fails with `BROWSER_ATTACH_TIMEOUT`. Send the request again after Wrangler prints `downloaded browser`.
+Use your app's build command (`pnpm nuxt build` for Nuxt if there is no build script). Wrangler follows Nitro's generated config redirect and reads `.dev.vars` or `.env` from the app root.
+
+By default, `wrangler dev` uses local Chrome for both engines. On the first session, Wrangler may need to download Chrome and print `Downloading browser...`. With the default `kitesurf` engine, that download can outlast the 30-second attachment deadline and cause `BROWSER_ATTACH_TIMEOUT`. If so, send the request again after Wrangler prints `downloaded browser`. With `engine: 'chromium'`, the download happens during session acquisition, before the attachment timer starts.
 
 ## Develop against hosted Browser Run
 

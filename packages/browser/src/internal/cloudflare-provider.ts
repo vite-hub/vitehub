@@ -45,7 +45,7 @@ export function createCloudflareBrowser(
       const binding = typeof bindingOption === "string"
         ? await options.resolveBinding?.(bindingOption) ?? await runtimeBinding(bindingOption)
         : bindingOption
-      if (!binding) {
+      if (typeof (binding as { fetch?: unknown } | null | undefined)?.fetch !== "function") {
         throw browserErrorDiagnostics.BROWSER_BINDING_MISSING({ binding: String(bindingOption) })
       }
       if (engine === "kitesurf") {

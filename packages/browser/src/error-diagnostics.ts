@@ -23,11 +23,11 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     // Named errors.
     BROWSER_ATTACH_TIMEOUT: {
       why: ({ timeoutMs }: { timeoutMs: number }) => `The browser did not accept a Chrome DevTools Protocol connection within ${timeoutMs / 1000} seconds.`,
-      fix: "In local `wrangler dev`, the first session waits while Wrangler downloads Chrome and prints `Downloading browser...`. Send the request again after `downloaded browser`, or set `browser: { remote: true }` to use hosted Browser Run. On a deployed Worker, check that your account has a free Browser Run session.",
+      fix: "With the default `kitesurf` engine in local `wrangler dev`, the first Chrome download can outlast this deadline. If Wrangler prints `Downloading browser...`, retry after `downloaded browser`, or set `browser: { remote: true }` to use hosted Browser Run. On a deployed Worker, check that your account has a free Browser Run session.",
     },
     BROWSER_BINDING_MISSING: {
       why: ({ binding }: { binding: string }) => `This runtime has no Browser Run binding named ${JSON.stringify(binding)}.`,
-      fix: "`vite dev` and `nuxt dev` run on Node.js and have no Browser Run binding. Build the app, then run `wrangler dev` from `.output` to use a local Chrome, or deploy it. In a Worker, check that the Wrangler config has the `browser` binding that `vitehub()` writes.",
+      fix: "When `vite dev` or `nuxt dev` runs on Node.js, there is no native Browser Run binding. Use your app's build command, then run `wrangler dev` from the app root to preview the Worker locally, or deploy it. In a Worker, check that the Wrangler config has the `browser` binding that `vitehub()` writes.",
     },
     BROWSER_RENAMED_PROVIDER_KEY: {
       why: "`createBrowser()` got a `provider` option. ViteHub renamed this option to `driver`, and it does not read `provider`.",
