@@ -125,7 +125,7 @@ import type { AgentCapabilityRegistries, AgentFinishDeliveryReminder, Capability
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 import { readProviderStatusError } from "./internal/provider-status-error.ts"
 import { isResponse } from "./internal/response.ts"
-import { cancellableAsyncIterableSource, createAgentUIMessageStreamResponse, finalizeUiMessageStreamOutput, isUIMessageStreamResponse, isUIMessageStreamResult, normalizeUiMessageStream, normalizeUIMessageStreamResponse, uiMessageStreamFromResponse, uiMessageTextDelta, withReadableStreamCleanup } from "./stream-output.ts"
+import { cancellableAsyncIterableSource, createAgentUIMessageStreamResponse, finalizeUiMessageStreamOutput, isUIMessageStreamResponse, isUIMessageStreamResult, normalizeUiMessageStream, normalizeUIMessageStreamResponse, trackUIMessageStreamFinish, uiMessageStreamFromResponse, uiMessageTextDelta, withReadableStreamCleanup } from "./stream-output.ts"
 import {
   applyAgentToolPolicies,
   withAgentToolStepReporting,
@@ -3596,36 +3596,35 @@ export async function streamAgentTrigger<
   options: StreamAgentTriggerOptions<TRuntimeConfig, CALL_OPTIONS> & Omit<StreamAgentTriggerUIMessageStreamOptions<TRuntimeConfig, CALL_OPTIONS>, "output"> = {},
 ): Promise<Response | AsyncIterable<StreamEvent>> {
   const output = options.output ?? "ui-message-stream"
-  const result = await streamAgentTriggerWith<TRuntimeConfig, TInput, CALL_OPTIONS>(
-    streamAgentInlineWithContext,
+  return await streamAgentTriggerWith<TRuntimeConfig, TInput, CALL_OPTIONS, Response | AsyncIterable<StreamEvent>>(
+    async (executionAgent, executionContext, runInput, runOptions) => {
+      const result = await streamAgentInlineWithContext(executionAgent, executionContext, runInput, runOptions)
+      if (output === "events") return isResponse(result) ? result : toAgentEventStream(result)
+      if (options.onFinish) {
+        const response = isResponse(result) ? result : undefined
+        const stream = isUIMessageStreamResponse(response) ? uiMessageStreamFromResponse(response)
+          : result instanceof ReadableStream ? result
+            : isAsyncIterable(result) ? ReadableStream.from(result) : undefined
+        if (stream) {
+          const headers = new Headers(response?.headers)
+          headers.delete("content-length")
+          headers.delete("content-encoding")
+          return createAgentUIMessageStreamResponse({
+            headers,
+            status: response?.status,
+            statusText: response?.statusText,
+            stream: await trackUIMessageStreamFinish(stream, options.originalMessages, options.onFinish, runInput.abortSignal),
+          })
+        }
+      }
+      return toUIMessageStreamResponse(result)
+    },
     agent,
     createResolvedRuntimeContext(await withAgentHostCapabilities(context)),
     triggerId,
     input,
     { onInvocation: options.onInvocation, output },
   )
-  if (isResponse(result) && !isUIMessageStreamResponse(result)) return result
-  if (output === "events") return isResponse(result) ? result : toAgentEventStream(result)
-  if (!options.onFinish) return toUIMessageStreamResponse(result)
-  return await uiMessageStreamResponseWithFinish(result, options.originalMessages, options.onFinish)
-}
-
-async function uiMessageStreamResponseWithFinish<TMessage extends UIMessage>(
-  output: unknown,
-  originalMessages: TMessage[] | undefined,
-  onFinish: UIMessageStreamOnEndCallback<TMessage>,
-): Promise<Response> {
-  const { createUIMessageStream } = await import("ai")
-  const response = toUIMessageStreamResponse(output)
-  const stream = createUIMessageStream<TMessage>({
-    execute: ({ writer }) => {
-      // SAFETY: The Agent UI message stream Response carries AI SDK UI message chunks.
-      writer.merge(uiMessageStreamFromResponse(response as Response & { body: ReadableStream<Uint8Array> }) as ReadableStream<never>)
-    },
-    onEnd: onFinish,
-    ...(originalMessages ? { originalMessages } : {}),
-  })
-  return createAgentUIMessageStreamResponse({ headers: response.headers, status: response.status, statusText: response.statusText, stream })
 }
 
 async function withAgentHostCapabilities<TRuntimeConfig extends AgentRuntimeConfig>(context: AgentRuntimeContext<TRuntimeConfig>): Promise<AgentRuntimeContext<TRuntimeConfig>> {

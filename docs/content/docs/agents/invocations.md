@@ -204,13 +204,15 @@ To save the chat when the reply ends, pass `onFinish`. Give `originalMessages` t
 ```ts [server/api/support-chat.post.ts] fragment
 return streamAgentTrigger(support, getRuntimeContext(event), 'chat.message', { messages }, {
   originalMessages: messages,
-  onFinish: async ({ messages }) => {
-    await saveChat(chatId, messages)
+  onFinish: async ({ messages, outcome }) => {
+    if (outcome.status === 'completed') await saveChat(chatId, messages)
   },
 })
 ```
 
-`onFinish` receives the AI SDK finish event: `messages`, `responseMessage`, and `isAborted`. Read [Triggers](/docs/agents/triggers) for when to use this path instead of direct invocation.
+`onFinish` receives the AI SDK finish event. Check `outcome.status` before saving: a failed or aborted turn can contain partial messages. `isCancelled` marks a client disconnect before the outcome is known. If the last original message is from the assistant, the stream extends it and keeps its ID. A Response returned by a trigger before the Agent runs passes through without calling `onFinish`.
+
+Read [Triggers](/docs/agents/triggers) for when to use this path instead of direct invocation.
 
 ## Validate input
 
