@@ -1037,6 +1037,9 @@ describe("renderContentHtml", () => {
     expect(html).toMatch(/<math>.*<mi>x<\/mi>/)
     expect(html).not.toMatch(/<(formula|typeset-styles)[\s>]/)
     expect(await renderContentHtml(guide, { components: { alert: () => "<aside>custom</aside>" } })).toContain("<aside>custom</aside>")
+    expect(await renderContentHtml(guide, { transformNode: ({ node, renderData }) => {
+      if (node[0] === "h1") return { props: { "data-source": renderData.meta.source } }
+    } })).toContain('data-source="default"')
   })
 
   it("renders the body, not the frontmatter, unless the author writes ::properties", async () => {
