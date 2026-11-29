@@ -18,7 +18,7 @@ import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { file as blobFile, image as blobImage } from "@vite-hub/blob"
 import { documents, optional, singleton } from "../src/collections.ts"
-import { defineContent, file, image, seo } from "../src/index.ts"
+import { defineContent, file, image, renderContentHtml, seo } from "../src/index.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { ContentAuthorize, ContentDocument } from "../src/index.ts"
@@ -82,6 +82,20 @@ async function rejection(promise: Promise<unknown>): Promise<any> {
 }
 
 describe("document collections", { timeout: 30_000 }, () => {
+  it("get() returns the parsed nodes that renderContentHtml() renders, on draft and published", async () => {
+    const { content, posts } = await setup()
+    await posts.save("hello", hello)
+    const draft = (await posts.get("hello", { ref: "draft" }))!
+    expect(draft.nodes).toEqual(expect.arrayContaining([expect.arrayContaining(["h1"])]))
+    expect(await renderContentHtml(draft)).toContain("<p>First post.</p>")
+    await content.publish()
+    const published = (await posts.get("hello"))!
+    expect(await renderContentHtml(published)).toContain(">Hello</h1>")
+    const page = await posts.list()
+    expect(page.items[0]).not.toHaveProperty("nodes")
+    await expect(renderContentHtml(page.items[0]!)).rejects.toMatchObject({ code: "CONTENT_RENDER_NODES_MISSING" })
+  })
+
   it("saves validated documents to the draft ref and reads them back", async () => {
     const { posts } = await setup()
     const saved = await posts.save("hello", hello, { ifDigest: null })
@@ -94,7 +108,7 @@ describe("document collections", { timeout: 30_000 }, () => {
       digest: expect.stringMatching(/^[a-f0-9]{64}$/),
     })
     expect(await posts.get("hello")).toBeNull()
-    expect(await posts.get("hello", { ref: "draft" })).toEqual(saved)
+    expect(await posts.get("hello", { ref: "draft" })).toEqual({ ...saved, nodes: expect.any(Array) })
     expect(await posts.status("hello")).toEqual({ collection: "posts", id: "hello", state: "draft", draft: saved.digest, published: null })
   })
 

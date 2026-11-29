@@ -1,5 +1,6 @@
 import { renderHtmlFromDocument } from "@comark/html"
 import comarkUi from "comark-ui/html"
+import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import type { MarkdownDocument, RendererOptions } from "comark"
 import type { PresetOptions } from "comark-ui/html"
 
@@ -9,11 +10,13 @@ export const contentMarkdownPreset: PresetOptions = { annotate: false, diff: fal
 let presetComponents: RendererOptions["components"] | undefined
 
 /**
- * Render a parsed Content document, such as one from `content.get()`, to HTML without a framework. It draws the
- * Comark UI components that Content parses, such as math formulas. `components` adds or replaces
- * renderers by tag.
+ * Render a parsed Content document, such as one from `content.get(path)` or `content.collection(name).get(id)`, to HTML
+ * without a framework. It draws the Comark UI components that Content parses, such as math formulas. `components` adds
+ * or replaces renderers by tag. A document without `nodes`, such as a `list()` item, throws `CONTENT_RENDER_NODES_MISSING`.
  */
-export async function renderContentHtml(document: { nodes: MarkdownDocument["nodes"] }, options: RendererOptions = {}): Promise<string> {
+export async function renderContentHtml(document: { nodes?: MarkdownDocument["nodes"] }, options: RendererOptions = {}): Promise<string> {
+  const { nodes } = document
+  if (!nodes) throw contentErrorDiagnostics.CONTENT_RENDER_NODES_MISSING()
   presetComponents ??= comarkUi(contentMarkdownPreset).components
-  return await renderHtmlFromDocument(document, { ...options, components: { ...presetComponents, ...options.components } })
+  return await renderHtmlFromDocument({ nodes }, { ...options, components: { ...presetComponents, ...options.components } })
 }

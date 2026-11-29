@@ -35,6 +35,7 @@ import { publishBranchPrefix } from "./source-access.ts"
 import type { ViteHubErrorDetails } from "@vite-hub/runtime"
 import type { ArrayCollectionQuery, Collection, CollectionFacets } from "@vite-hub/source"
 import type { WorkspaceRetainedHistory, WorkspaceRevision, WorkspaceRevisionView, WorkspaceWriteCommit, WorkspaceWriteInput } from "@vite-hub/workspace/files"
+import type { MarkdownDocument } from "comark"
 import type { JsonSchema, Source as ComarkContentSource } from "comark-content"
 import type {
   CompiledDocumentsPath,
@@ -124,6 +125,11 @@ export interface ContentDocument<TData = Record<string, unknown>> {
    * comes first. `get()` sets it in a collection with `locales` and `url`. `contentHead()` turns it into `hreflang` links.
    */
   alternates?: ContentAlternate[]
+  /**
+   * The parsed Markdown of the file, as `content.get(path)` returns it, for `renderContentHtml()` or the Vue renderer.
+   * `get()` sets it in a Markdown collection. Absent on `list()` items and in JSON and YAML collections.
+   */
+  nodes?: MarkdownDocument["nodes"]
 }
 
 /** The page of a document in one locale. */
@@ -674,6 +680,8 @@ export interface ContentCollectionsOptions {
   live?: "auto" | false
   /** `pr` publishes through a pull request on a Store that has them. Defaults to `commit`. */
   publish?: "commit" | "pr"
+  /** Parses a Markdown file with the app's Comark options, so `get()` returns `nodes`. */
+  parseMarkdown?: (text: string) => Promise<MarkdownDocument["nodes"]>
 }
 
 export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime, "documentSchedules"> {
@@ -836,6 +844,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   const workspaceName = options.workspace
   const defaultRef = options.defaultRef ?? (() => "published" as const)
   const previewFrame = options.previewFrame ?? (() => undefined)
+  const parseMarkdown = options.parseMarkdown
   const texts = new BoundedCache<string>(32 * 1024 * 1024, text => text.length * 2)
   const lineages = new BoundedCache<Promise<{ digest: string, derivedFrom?: ContentDerivedFrom }>>(10_000)
   const revisions = new BoundedCache<Promise<OpenedRevision>>(16)
@@ -1695,6 +1704,18 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return await withLocales(source && fallbackOf(source, locale), opened)
     }
 
+    let parsed: { digest: string, body: string, data: Record<string, unknown>, nodes: MarkdownDocument["nodes"] } | undefined
+    async function getWithNodes(id: string, options: ContentReadOptions = {}): Promise<IndexedDocument | null> {
+      const document = await get(id, options)
+      if (!document || !parseMarkdown || format !== "markdown") return document
+      if (parsed?.digest !== document.digest || parsed.body !== document.body || parsed.data !== document.data) {
+        const nodes = await parseMarkdown(renderDocumentFile(document.data, document.body, format))
+        parsed = { digest: document.digest, body: document.body, data: document.data, nodes }
+      }
+      document.nodes = parsed.nodes
+      return document
+    }
+
     /**
      * Adds the source locale version of the document, and the page of the document in each locale that has its own
      * version, on the same revision.
@@ -2083,7 +2104,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         path: single.path,
         paths: [single.path],
         id,
-        get: ((first?: string | ContentReadOptions, second?: ContentReadOptions) => isId(first) ? get(first, second) : get(id, first)) as ContentSingleton["get"],
+        get: ((first?: string | ContentReadOptions, second?: ContentReadOptions) => isId(first) ? getWithNodes(first, second) : getWithNodes(id, first)) as ContentSingleton["get"],
         raw: ((first?: string | ContentReadOptions, second?: ContentReadOptions) => isId(first) ? raw(first, second) : raw(id, first)) as ContentSingleton["raw"],
         save: ((first: string | ContentSaveInput, second?: ContentSaveInput | ContentWriteOptions, third?: ContentWriteOptions) =>
           // SAFETY: The id form passes (id, input, options); the short form passes (input, options).
@@ -2098,7 +2119,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     else {
       const components = (definition.kind === "documents" ? definition.components : undefined) ?? {}
       const singularLabel = definition.kind === "documents" ? definition.singularLabel : undefined
-      collection = { ...shared, kind: "documents", path: definition.path, paths: definition.paths, components, ...(singularLabel ? { singularLabel } : {}), ...(locales ? { locales } : {}), get, raw, save, remove, restore, status }
+      collection = { ...shared, kind: "documents", path: definition.path, paths: definition.paths, components, ...(singularLabel ? { singularLabel } : {}), ...(locales ? { locales } : {}), get: getWithNodes, raw, save, remove, restore, status }
     }
 
     let warnedUrl = false

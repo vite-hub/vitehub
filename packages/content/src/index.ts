@@ -3,6 +3,8 @@ import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { warnDiagnostic } from "./diagnostic-log.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { buildArtifact, contentHub } from "comark-content"
+import { createMarkdownParser } from "comark"
+import type { MarkdownDocument } from "comark"
 import comarkUi from "comark-ui/html"
 import json from "comark-content/plugins/json"
 import yaml from "comark-content/plugins/yaml"
@@ -683,6 +685,7 @@ export function defineContent<
         previewFrame: () => preview.frame(),
         live,
         ...(presetDefaults.publish ? { publish: presetDefaults.publish } : {}),
+        parseMarkdown: markdownNodes(sharedOptions.markdown),
       })
     : undefined
   const collectionInstances: Array<{ instance: ComarkContent, source: ContentHistorySource }> = []
@@ -1460,4 +1463,12 @@ async function rewriteJsonLinks(response: Response, prefix: string, query: strin
   headers.delete("content-length")
   headers.delete("etag")
   return new Response(JSON.stringify(rewriteContentLinks(await response.json(), prefix, query)), { status: response.status, statusText: response.statusText, headers })
+}
+
+function markdownNodes(options: ContentOptions["markdown"]): (text: string) => Promise<MarkdownDocument["nodes"]> {
+  let parse: ReturnType<typeof createMarkdownParser> | undefined
+  return async (text) => {
+    parse ??= createMarkdownParser(options)
+    return (await parse(text)).nodes
+  }
 }

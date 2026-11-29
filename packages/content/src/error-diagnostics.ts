@@ -422,6 +422,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass `ref` or `revision` to the read, not both.",
       why: ({ method }: { method: string }) => `[vitehub] Content ${method}() takes ref or revision, not both.`,
     },
+    CONTENT_RENDER_NODES_MISSING: {
+      fix: "Pass a document from `get()`: `renderContentHtml(await content.get(path))` or `renderContentHtml(await content.collection(name).get(id))`. `list()` items and JSON or YAML documents have no Markdown to render.",
+      why: "[vitehub] renderContentHtml() got a document without `nodes`.",
+    },
     CONTENT_REF_INVALID: {
       fix: "Pass `ref: \"draft\"` or `ref: \"published\"`, or omit `ref`.",
       why: ({ ref }: { ref: unknown }) => `[vitehub] Content ref must be "draft" or "published", received ${JSON.stringify(ref)}.`,
