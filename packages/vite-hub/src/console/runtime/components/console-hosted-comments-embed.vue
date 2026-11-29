@@ -7,6 +7,7 @@ import { consoleHostedCommentsPrompt } from "../client/prompts/connect";
 import { grantSummary, inviteHostedCommentsGuest, readHostedCommentsAccess, revokeHostedCommentsAccess } from "../client/site-access";
 import { useConsoleToast } from "../client/toast";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import Icon from "./console-icon.vue";
 
 const props = defineProps<{ projectId: string }>();
 const { account, pageOrigin } = useConsoleProjects();
@@ -72,8 +73,11 @@ function opened(event: Event): void {
         <CodeBlockContent wrap class="break-all text-[13px] text-highlighted">{{ code }}</CodeBlockContent>
       </CodeBlock>
     </ConsoleCopyPrompt>
-    <details class="grid gap-3" @toggle="opened">
-      <summary class="cursor-pointer text-sm font-medium text-highlighted">Guest access</summary>
+    <details class="vitehub-guest-access group grid gap-3" @toggle="opened">
+      <summary class="inline-flex cursor-pointer items-center gap-1 rounded-sm text-sm font-medium text-highlighted">
+        <Icon name="i-lucide-chevron-right" class="size-4 shrink-0 transition-transform duration-150 ease-out group-open:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
+        Guest access
+      </summary>
       <p v-if="!manage" class="mt-3 text-sm text-muted">Owners and admins of the team invite and remove guests.</p>
       <form v-else class="mt-3 grid gap-3" @submit.prevent="invite">
         <div class="flex flex-wrap items-end gap-2">
@@ -109,3 +113,13 @@ function opened(event: Event): void {
     </details>
   </div>
 </template>
+
+<style>
+.vitehub-guest-access > summary {
+  list-style: none;
+}
+
+.vitehub-guest-access > summary::-webkit-details-marker {
+  display: none;
+}
+</style>
