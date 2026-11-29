@@ -18,6 +18,7 @@ describe("public URL", () => {
   })
 
   it("falls back to the request origin when no public URL is configured", () => {
+    vi.stubEnv("VERCEL_ENV", undefined)
     expect(resolvePublicUrl({ agentName: "bot" })).toBeUndefined()
     expect(resolvePublicUrl({ agentName: "bot", request: { url: "http://localhost:3000/api" } })).toBe("http://localhost:3000")
   })
@@ -31,13 +32,24 @@ describe("public URL", () => {
     expect(resolvePublicUrl({ request: { url: "https://shop-alias.vercel.app/api" } })).toBe("https://shop-alias.vercel.app")
     expect(resolvePublicUrl({ configuredOnly: true })).toBeUndefined()
     vi.stubEnv("VERCEL_ENV", "production")
-    expect(resolvePublicUrl()).toBe("https://shop.example.com")
+    vi.stubEnv("VERCEL_URL", "shop-new-acme.vercel.app")
+    expect(resolvePublicUrl()).toBe("https://shop-new-acme.vercel.app")
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { url: "https://www.shop.example.com" })
     expect(resolvePublicUrl()).toBe("https://www.shop.example.com")
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { bot: "https://agent.example.com" } })
     expect(resolvePublicUrl({ agentName: "other" })).toBeUndefined()
     vi.unstubAllGlobals()
     vi.stubEnv("VERCEL_ENV", "development")
+    expect(resolvePublicUrl()).toBeUndefined()
+  })
+
+  it("does not use the production alias when deployment variables are missing", () => {
+    vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "shop.example.com")
+    vi.stubEnv("VERCEL_ENV", "production")
+    vi.stubEnv("VERCEL_URL", undefined)
+    expect(resolvePublicUrl()).toBeUndefined()
+    vi.stubEnv("VERCEL_URL", "shop-new-acme.vercel.app")
+    vi.stubEnv("VERCEL_ENV", undefined)
     expect(resolvePublicUrl()).toBeUndefined()
   })
 

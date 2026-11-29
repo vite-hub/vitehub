@@ -245,7 +245,7 @@ Standalone provider bundles get the origin and app base from their own build con
 - It must be an `http(s)` origin without a path. ViteHub adds the app base path.
 - It applies to `vite build` only. In `vite dev`, Console links and Auth inside a request use the request origin.
 - GitHub activity and evlog session links have no request-origin fallback. In development, set `activity.publicUrl` on the GitHub Channel or the evlog `sessionUrl` callback.
-- Without `publicUrl`, links and Auth inside a request use the request origin. Links made outside a request use the Vercel deployment URL on Vercel, and are left out on other hosts. Then the host or proxy in front of the app must send only requests for your own domains to it, because the `Host` header selects the origin. Set `publicUrl` for production builds.
+- Without `publicUrl`, links and Auth inside a request use the request origin. The host or proxy must send only requests for your own domains, because the `Host` header selects the origin. Outside a request, `resolvePublicUrl()` can fall back to the Vercel deployment URL when Vercel exposes the required system environment variables. Set `publicUrl` for a stable production origin.
 - A configured origin always wins over the request Host. With the function form, request-bound code uses the origin of the Agent, else the configured origin whose host matches the request host, else the only configured origin. When the function gives several origins and the request host is none of them, Auth fails with `AUTH_R0022`, Connections returns `403` with `CONNECTIONS_ORIGIN_REJECTED`, and the Console's `/_vitehub/site` returns `403`.
 
 ### Read the public URL in server code
@@ -264,11 +264,11 @@ Without `publicUrl` and without a request, the result depends on the host:
 
 | Host | Result |
 | --- | --- |
-| Vercel production | `https://` and `VERCEL_PROJECT_PRODUCTION_URL`, your shortest production domain |
-| Vercel preview | `https://` and `VERCEL_URL`, the URL of this deployment |
-| Cloudflare, Netlify, Deno Deploy, Node and Docker, `vite dev` | `undefined`. The host does not give the running code its URL, so set `publicUrl`. |
+| Vercel production or preview | `https://` and `VERCEL_URL`, the URL of the running deployment, when Vercel exposes `VERCEL_ENV` and `VERCEL_URL`. Otherwise `undefined`. |
+| Netlify | `undefined`. ViteHub does not use Netlify's `URL`, which points to the main site, not the running deployment. |
+| Cloudflare, Deno Deploy, Node and Docker, `vite dev` | `undefined`. Set `publicUrl` if you need an origin outside a request. |
 
-`publicUrl` can come from a variable of the build, such as `publicUrl: process.env.APP_URL`. Pass `{ configuredOnly: true }` to ignore the Vercel URL.
+Vercel Deployment Protection can restrict access to deployment URLs. Set `publicUrl` to use a stable production domain instead. It can come from a build environment variable, such as `publicUrl: process.env.APP_URL`. Pass `{ configuredOnly: true }` to ignore the Vercel URL.
 
 ### Register webhooks at the public URL
 

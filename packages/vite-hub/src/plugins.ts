@@ -540,7 +540,8 @@ export interface ViteHubOptions {
    * Public origin of the deployed application, such as `https://agents.example.com`.
    * Console links, GitHub activity links, telemetry session links, the Auth base URL, and Connections OAuth callbacks use it.
    * A function receives each discovered Agent name. Builds only; `vite dev` uses the request origin.
-   * Server code reads it with `resolvePublicUrl()` from `vite-hub/runtime`, which falls back to the Vercel deployment URL. A string is also the default `--url` of
+   * Server code reads it with `resolvePublicUrl()` from `vite-hub/runtime`. Outside a request, it can fall back to
+   * `VERCEL_URL` in production and preview deployments. A string is also the default `--url` of
    * `vitehub channels sync` and `channels history`, and on the `cloudflare` host it adds the custom-domain route
    * unless the app configures Worker routing.
    */

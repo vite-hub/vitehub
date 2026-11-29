@@ -46,8 +46,8 @@ export function configuredPublicOrigins(): string[] {
 
 function vercelDeploymentUrl(): string | undefined {
   const env = globalThis.process?.env ?? {}
-  const vercel = env.VERCEL_ENV === "production" ? env.VERCEL_PROJECT_PRODUCTION_URL || env.VERCEL_URL : env.VERCEL_ENV === "preview" ? env.VERCEL_URL : undefined
-  return vercel ? new URL(`https://${vercel}`).origin : undefined
+  if (env.VERCEL_ENV !== "production" && env.VERCEL_ENV !== "preview") return undefined
+  return env.VERCEL_URL ? new URL(`https://${env.VERCEL_URL}`).origin : undefined
 }
 
 function configuredAgentUrl(config: PublicUrlConfig, name: string): string | undefined {
@@ -61,8 +61,8 @@ function configuredAgentUrl(config: PublicUrlConfig, name: string): string | und
  * the Agent, then, for a request, the configured origin with the same host as the request or the only configured origin. When
  * `publicUrl` configures several origins and none of them fits, the result is `undefined`: the request Host cannot
  * name a new origin. Only when nothing is configured, such as in `vite dev`, the request origin is the result.
- * Without a request and a configured origin, such as in a Schedule, the result is the URL that the host gives the
- * deployment, on Vercel only. Set `configuredOnly` when the request or the host must not supply it.
+ * When no origins are configured and there is no request, use `VERCEL_URL` if Vercel exposes it in production or preview.
+ * Set `configuredOnly` when the request or the host must not supply the origin.
  */
 export function resolvePublicUrl(options: { agentName?: string, request?: Pick<Request, "url">, configuredOnly?: boolean } = {}): string | undefined {
   const config = publicUrlConfig()
