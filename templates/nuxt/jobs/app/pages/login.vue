@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 
 definePageMeta({ layout: false })
-useSeoMeta({ title: "Sign in" })
+useSeoMeta({ title: "Jobs", description: "Sign in to Jobs." })
 
 const route = useRoute()
 const { signIn, signUp } = useUserSession()
