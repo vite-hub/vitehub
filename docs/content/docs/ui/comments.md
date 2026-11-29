@@ -252,7 +252,7 @@ const comments = useComments({
 });
 ```
 
-`CommentLayer`, `CommentPanel`, and `CommentThread` also take a `can` prop, which wins over the state. `readOnly` hides every control. Set `canComment` to `false` on `CommentLayer` to hide the new whole-page draft without changing what a reader can do in an existing thread.
+`CommentLayer`, `CommentPanel`, and `CommentThread` also take a `can` prop, which wins over the state. `readOnly` hides every built-in control. What you put in a slot such as `footer` or `actions` still shows, so check `readOnly` or `can` yourself before rendering actions there. Set `canComment` to `false` on `CommentLayer` to hide the new whole-page draft without changing what a reader can do in an existing thread.
 
 > [!WARNING]
 > These rules only hide controls. The server must still check each request.
