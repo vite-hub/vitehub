@@ -13,14 +13,14 @@ icon: i-lucide-messages-square
 
 Build a chat app that keeps conversations after a refresh or restart, with sign-in, streaming, saved chats, Stop, and delete. Nuxt serves the app, a ViteHub Agent writes each reply, and `@vite-hub/ui` shows the messages and prompt. Your app owns sign-in, transport, and the SQLite database.
 
-You start with an offline Driver, the part of the Agent that makes a fixed reply, so you can test without a model. `Hello` gets `Offline reply 1: Hello`, word by word. After a restart, `Still here?` gets `Offline reply 2: Still here?`. Then one setting switches to a real model through AI Gateway.
+You start with an offline Driver, the part of the Agent that makes a fixed reply, so you can test without a model. `Hello` gets `Offline reply 1: Hello`, word by word. After a restart, `Still here?` gets `Offline reply 2: Still here?`. Then try model mode with the AI emulator before you connect a real model through AI Gateway.
 
-The [complete source](https://github.com/vite-hub/vitehub/tree/main/fixtures/tutorials/chat-app) has the app, a sample environment, and tests. It follows the finished app of the [Nuxt UI chat tutorial](https://ui.nuxt.com/blog/how-to-build-an-ai-chat) with the [ViteHub chat components](/docs/ui/blocks/chat-app).
+The [complete source](https://github.com/vite-hub/vitehub/tree/main/fixtures/tutorials/chat-app) has the app, a sample environment, and tests. The repository runs it on Nuxt 5 with its own packages; the app files are the same. It follows the finished app of the [Nuxt UI chat tutorial](https://ui.nuxt.com/blog/how-to-build-an-ai-chat) with the [ViteHub chat components](/docs/ui/blocks/chat-app).
 
-You need Node.js 24.15 or newer on 24.x, or 26 or newer, Git, Corepack, and a writable directory. The first install and build take some time. Offline mode needs no account, key, or paid request. Model mode needs a Vercel AI Gateway account and key, a network, and a model the account can use.
+You need Node.js 24.15 or newer on 24.x, or 26 or newer, pnpm, and the Nuxt app from [Installation](/docs/getting-started/installation): Nuxt 4.7 with the `nitro` package, or Nuxt 5. The first install and build take some time. Offline mode and the AI emulator need no provider account or key. Only the real-model step needs a Vercel AI Gateway account and key, a network connection, and a model the account can use.
 
 ::warning
-Provider calls can cost money. Check model prices and set a provider budget before you use model mode.
+Provider calls can cost money. Check model prices and set a provider budget before you connect a real model.
 ::
 
 This is a text-only app for one owner on one Node process, without public registration, attachments, tools, or resumable replies. A completed turn saves the user message and answer together. A failed, stopped, or interrupted turn is not saved.
@@ -28,55 +28,32 @@ This is a text-only app for one owner on one Node process, without public regist
 ::tutorial-step{title="Set up the project"}
 ## Set up the project
 
-This tutorial uses Nuxt 5, Nitro 3, and H3 2. Use the repository checkout so the fixture and ViteHub packages come from the same revision. The root lockfile pins the full dependency graph. Do not replace `workspace:*` with the package version printed in the manifest; it may describe an older published contract.
+Start in the Nuxt app from Installation. The chat components need a Nuxt rendering fix that is not in the npm release used by Installation. Use the same tested ViteHub preview for all three ViteHub packages.
 
-```sh [commands/checkout]
-git clone https://github.com/vite-hub/vitehub.git
-cd vitehub
-corepack pnpm install --frozen-lockfile
-corepack pnpm exec vp run --cache --filter vite-hub... --filter @vite-hub/ui... build
-cd fixtures/tutorials/chat-app
+Before installing, add these settings to `pnpm-workspace.yaml` in your app root. Create the file if it does not exist. If you already have an `allowBuilds` section, add `vue-demi` to it and keep your other entries.
+
+```yaml [commands/pnpm-workspace]
+blockExoticSubdeps: false
+allowBuilds:
+  vue-demi: false
 ```
 
-The checkout has the finished files to read and edit. Paths start from `fixtures/tutorials/chat-app`. The code panel shows each full file.
+The preview packages depend on other ViteHub packages by URL, so pnpm must allow those dependencies in this app. Nuxt UI pulls in `vue-demi`, but the app does not need its build script.
 
-```json [package.json]
-{
-  "name": "vitehub-chat-tutorial",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "setup": "node scripts/setup.mjs",
-    "dev": "nuxt dev --host 127.0.0.1 --port 4318",
-    "build": "nuxt build",
-    "start": "node --env-file=.env .output/server/index.mjs",
-    "typecheck": "nuxt typecheck",
-    "test": "node --test test/store.test.ts",
-    "test:journey": "node --test test/journey.test.mjs"
-  },
-  "dependencies": {
-    "@ai-sdk/vue": "4.0.179",
-    "@iconify-json/lucide": "1.2.158",
-    "@iconify-json/ph": "1.2.2",
-    "@nuxt/ui": "4.13.0",
-    "@vite-hub/agent": "workspace:*",
-    "@vite-hub/ui": "workspace:*",
-    "ai": "7.0.179",
-    "h3": "2.0.8",
-    "nuxt": "npm:nuxt-nightly@5.0.0-2611222336-0ed8910",
-    "tailwindcss": "4.3.5",
-    "vite-hub": "workspace:*",
-    "vue": "3.5.46",
-    "zod": "4.6.7"
-  },
-  "devDependencies": {
-    "@types/node": "24.19.2",
-    "typescript": "6.0.3",
-    "vue-tsc": "3.3.14"
-  },
-  "engines": { "node": "^24.15.0 || >=26.0.0" }
-}
+Run these commands to replace the ViteHub version from Installation and add the Agent, chat components, and their dependencies. The app and ViteHub use the same versions of `ai` and `zod`.
+
+```sh [commands/install]
+pnpm add https://pkg.pr.new/vite-hub@7a2a4cb https://pkg.pr.new/@vite-hub/agent@7a2a4cb https://pkg.pr.new/@vite-hub/ui@7a2a4cb @nuxt/ui@4.13.0 @ai-sdk/vue@4.0.179 ai@7.0.179 zod@4.6.7 h3@2.0.8 tailwindcss@4.3.5 @iconify-json/lucide@1.2.158 @iconify-json/ph@1.2.2
+pnpm add -D typescript@6.0.3 vue-tsc@3.3.14 @types/node@24.19.2
 ```
+
+Add the scripts that the steps use. `dev` and `start` use the host and port that `CHAT_ORIGIN` names.
+
+```sh [commands/scripts]
+pnpm pkg set scripts.setup="node scripts/setup.mjs" scripts.dev="nuxt dev --host 127.0.0.1 --port 4318" scripts.build="nuxt build" scripts.start="node --env-file=.env .output/server/index.mjs" scripts.typecheck="nuxt typecheck"
+```
+
+Paths start from the app root. The code panel shows each full file.
 
 The ViteHub Nuxt module discovers Agent Definitions in `server/agents`. Register Nuxt UI before ViteHub so Nuxt installs its Icon and color-mode dependencies. ViteHub then gives the chat components their Nuxt runtime, and `main.css` loads their styles. Disable font downloads so the offline app does not need a font service.
 
@@ -153,7 +130,7 @@ console.log("Created .env. Open it to read your owner password. Existing .env fi
 ```
 
 ```sh [commands/local-setup]
-corepack pnpm run setup
+pnpm run setup
 ```
 
 Checkpoint: `.env` exists, only you can read it, and both secrets are random. Read the owner password there. Never paste it or a model key into source. Keep host and origin at `127.0.0.1:4318` for local steps.
@@ -254,11 +231,15 @@ export function chatStore() {
 export const activeChats = new Set<string>();
 ```
 
+Download the store test from the complete source and run it with Node:
+
 ```sh [commands/check-store]
-corepack pnpm test
+mkdir -p test
+curl -fsSLo test/store.test.ts https://raw.githubusercontent.com/vite-hub/vitehub/main/fixtures/tutorials/chat-app/test/store.test.ts
+node --test test/store.test.ts
 ```
 
-Checkpoint: the store test passes. It saves a turn, reopens the database, checks that another owner cannot read or delete it, rejects an old revision, and deletes the chat. See the [store test source](https://github.com/vite-hub/vitehub/blob/main/fixtures/tutorials/chat-app/test/store.test.ts).
+Checkpoint: the store test passes. It saves a turn, reopens the database, checks that another owner cannot read or delete it, rejects an old revision, and deletes the chat.
 ::
 
 ::tutorial-step{title="Require the owner to sign in"}
@@ -360,10 +341,10 @@ export default defineEventHandler(async (event) => {
 });
 ```
 
-Start the app from the fixture directory:
+Start the app:
 
 ```sh [commands/start-dev]
-corepack pnpm dev
+pnpm dev
 ```
 
 In another terminal, send a request without signing in:
@@ -505,7 +486,7 @@ export default defineEventHandler(async (event) => {
   if (activeChats.size >= 2 || ++requests > 20) throw new HTTPError({ status: 429, message: "Wait before sending another message." });
   const mode = process.env.CHAT_MODE || "offline";
   if (!["offline", "model"].includes(mode)) throw new HTTPError({ status: 503, message: "Invalid CHAT_MODE." });
-  if (mode === "model" && !process.env.AI_GATEWAY_API_KEY) {
+  if (mode === "model" && !process.env.AI_GATEWAY_API_KEY && process.env.VITEHUB_MODELS !== "emulate") {
     throw new HTTPError({ status: 503, message: "Set AI_GATEWAY_API_KEY on the server." });
   }
 
@@ -790,21 +771,50 @@ Checkpoint: two chats with different prompts each keep their own history. Tab re
 
 Send `Hello` in a new chat and wait for the prompt to be ready. Refresh. The two messages come back from SQLite, without running the Agent again.
 
-Stop the dev server with Ctrl+C and run `corepack pnpm dev` again, keeping `.env` and `.data`. Open that chat and send `Still here?`. The reply is exactly `Offline reply 2: Still here?`: the count comes from saved history passed to a new Invocation.
+Stop the dev server with Ctrl+C and run `pnpm dev` again, keeping `.env` and `.data`. Open that chat and send `Still here?`. The reply is exactly `Offline reply 2: Still here?`: the count comes from saved history passed to a new Invocation.
 
 Send a long sentence, press Stop while words appear, and select Reload saved history. The partial turn disappears because it never completed. If Stop races with completion, the reload can show the completed turn: the database is the truth. A response lost after a save recovers the same way.
 
 Stop the dev server, then run the production check:
 
 ```sh [commands/check-journey]
-corepack pnpm typecheck
-corepack pnpm build
-corepack pnpm test:journey
+curl -fsSLo test/journey.test.mjs https://raw.githubusercontent.com/vite-hub/vitehub/main/fixtures/tutorials/chat-app/test/journey.test.mjs
+pnpm typecheck
+pnpm build
+node --test test/journey.test.mjs
 ```
 
-The [journey test](https://github.com/vite-hub/vitehub/blob/main/fixtures/tutorials/chat-app/test/journey.test.mjs) runs the built server twice on `127.0.0.1:4319` in offline mode, with temporary credentials and database. It checks rejected unauthenticated and cross-origin requests, blocked generated routes, streaming, history after a real restart, a second turn, cancel, and delete. Then it stops the server and removes its data.
+The journey test runs the built server twice on `127.0.0.1:4319` in offline mode, with temporary credentials and database. It checks rejected unauthenticated and cross-origin requests, blocked generated routes, streaming, history after a real restart, a second turn, cancel, and delete. Then it stops the server and removes its data.
 
 Checkpoint: all checks pass, port 4319 is free, and your browser chat still exists, because the test uses its own database. HTTP tests cover the server; your browser checks cover layout and interaction.
+::
+
+::tutorial-step{title="Try model mode with no key"}
+## Try model mode with no key
+
+Stop the server. The [AI emulator](/docs/agents/no-ai-key) answers model requests from rules that you write. It runs only in `nuxt dev` and sends no request to a provider. Install its packages, and `@ai-sdk/openai` for the `openai/*` model ID:
+
+```sh [commands/install-emulator]
+pnpm add -D @emulators/core@0.14.0 @emulators/ai@0.14.0
+pnpm add @ai-sdk/openai
+```
+
+In `nuxt.config.ts`, replace `agent: true` with one emulator rule:
+
+```diff
+-    agent: true,
++    agent: {
++      models: {
++        emulate: {
++          rules: [{ id: "hello", match: { textContains: "Hello" }, reply: [{ type: "text", text: "Hello from the emulator." }] }],
++        },
++      },
++    },
+```
+
+In `.env`, set `CHAT_MODE` to `model` and keep `AI_GATEWAY_API_KEY` empty. Run `pnpm dev`. The log shows the emulator URL. The chat route accepts the request with no key, because the emulator sets `VITEHUB_MODELS=emulate`.
+
+Checkpoint: in a new chat, `Hello` gets the reply `Hello from the emulator.` While `emulate` is set, the emulator answers every model request in dev, also when a key is set. Remove it before you connect a real model.
 ::
 
 ::tutorial-step{title="Connect a real model"}
@@ -817,7 +827,7 @@ Never put the key in `runtimeConfig.public`, Vue code, or a `VITE_` variable. Se
 ::
 
 ```sh [commands/start-model]
-corepack pnpm dev
+pnpm dev
 ```
 
 Checkpoint: the sidebar says requests may cost money. A question in a new chat streams and saves as before, with varying text. If it fails, check the model ID, account, key, quota, and network, then reload saved history before retrying. The automated tests never call a live provider.
@@ -831,8 +841,8 @@ Set `CHAT_MODE` back to `offline` and restart to get the fixed reply again.
 Deploy to a self-hosted Node.js server with one process and a persistent local disk. Set no `host` and no Nitro preset, so ViteHub builds for Node.
 
 ```sh [commands/build-node]
-corepack pnpm build
-corepack pnpm start
+pnpm build
+pnpm start
 ```
 
 The start script reads `.env`, which a built Nitro server does not load. Keep `NITRO_HOST=127.0.0.1` and reach the app through an SSH tunnel. Behind an HTTPS reverse proxy, set `CHAT_ORIGIN` to the exact public origin, keep the Origin header, turn off buffering for `/api/chat`, and cap bodies at 16 KiB. Restart after environment changes.
@@ -851,7 +861,7 @@ The app keeps at most 100 chats and 20 completed turns per chat, with up to 2,00
 
 Use one Node process: active-chat locks and request limits live in memory. Multiple replicas, network-mounted SQLite, serverless filesystems, and ephemeral container disks are not supported. A crash stops the running reply. Completed turns stay; unfinished ones are not replayed.
 
-To clean up, stop the server and delete chats in the UI. For a full reset, remove the fixture's `.data`, `.output`, `.nuxt`, and `.vitehub`, and `.env` only to discard the credentials. Clean up a custom `CHAT_DB_PATH` separately. Revoke the gateway key when you no longer need it.
+To clean up, stop the server and delete chats in the UI. For a full reset, remove the app's `.data`, `.output`, `.nuxt`, and `.vitehub`, and `.env` only to discard the credentials. Clean up a custom `CHAT_DB_PATH` separately. Revoke the gateway key when you no longer need it.
 
 Continue with [Agent Drivers](/docs/agents/agent-drivers), [Auth](/docs/auth), and [Node hosting](/docs/frameworks-hosts/node-self-hosted).
 ::
