@@ -185,7 +185,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_R0136: {
       ...dynamicError,
-      fix: "Run the `pnpm add` command that the message shows in your app, then start the build again.",
+      fix: "Run the `pnpm add` command that the message shows in your app, then restart the dev server or start the build again.",
     },
     VITE_HUB_R0137: {
       ...dynamicError,
@@ -473,7 +473,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_B0009: {
       ...dynamicError,
-      fix: "Remove `nitro.preset` or `vitehub.host` from nuxt.config.ts, or make them name the same host. Without `vitehub.host`, ViteHub takes the host from `nitro.preset`.",
+      fix: "Check where the preset is set: `nitro.preset` in `nuxt.config.ts`, the Nuxt CLI `--preset` or `--target` flag, or the `NITRO_PRESET` or `SERVER_PRESET` environment variable. Change or remove that preset setting, or set `vitehub.host` in `nuxt.config.ts` to the host that matches the preset.",
     },
     VITE_HUB_B0011: {
       ...dynamicError,

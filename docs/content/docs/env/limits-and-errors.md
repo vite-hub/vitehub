@@ -63,3 +63,5 @@ Built client code can see Public Env and Vite define values. Put secrets only in
 
 > [!WARNING]
 > Secret Env adds type friction and hides values by default, but it does not stop every leak. Unseal late. Never return a secret in responses, logs, traces, or Agent output.
+
+A built server checks Server Env when it starts. When a required value has no value and no default, the server logs one [`ENV_SERVER_VALUES_MISSING`](/docs/env/diagnostics/env_server_values_missing) warning that names each value and its variables, and still serves. On Cloudflare, the first request of each isolate checks, because a Worker gets its bindings with each request. Run `vitehub env check --stage production` before you deploy to find the same values.

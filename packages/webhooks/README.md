@@ -27,18 +27,25 @@ The build declares each variable in Server Env as `env.server.webhooks.<name>.ur
 
 To change a description or make a variable required, override only that field in `env.server`. Other fields stay in Server Env. For `feedback.ts`, this `env.server` config makes the signing secret required. Use the same variable name as `defineWebhook()` because the override replaces the whole field, not the name that delivery reads.
 
-```ts
-{
-  webhooks: {
-    feedback: {
-      secret: env({
-        secret: true,
-        source: env.source("FEEDBACK_WEBHOOK_SECRET", { canonical: false }),
-        description: "Signs feedback sent to the receiver.",
-      }),
+```ts [vite.config.ts]
+import { env, hubEnv } from "@vite-hub/env/vite"
+import { defineConfig } from "vite"
+
+export default defineConfig({
+  plugins: [hubEnv({
+    server: {
+      webhooks: {
+        feedback: {
+          secret: env({
+            secret: true,
+            source: env.source("FEEDBACK_WEBHOOK_SECRET", { canonical: false }),
+            description: "Signs feedback sent to the receiver.",
+          }),
+        },
+      },
     },
-  },
-}
+  })],
+})
 ```
 
 The file name is the webhook name: lowercase letters, digits, and dashes. The app needs `queue` and `database` in `vitehub()`, with a SQLite Default Database such as libSQL or D1. Without them, the build fails with `WEBHOOKS_QUEUE_OFF` or `WEBHOOKS_DATABASE_OFF`. Run `vitehub database generate` and `vitehub database migrate` to add the table.

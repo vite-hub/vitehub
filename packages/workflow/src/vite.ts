@@ -726,8 +726,8 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         }, retainedServerDirs, internalOptions?.includeUserAppEntry, transformRegistry, retainedDefinitionRoot, resolve(artifactDir, "output"), retainedAgentInstructions, Boolean(outputs.vercel && outputs.vercel.driver === "vercel"))
         stagedArtifactDirs.set(environment, artifactDir)
         contributeProviderDeploymentOutput(buildProviderOutput, {
-          discard: async () => {
-            await removeProviderOutputArtifactDir(artifactDir)
+          discard: async (failure) => {
+            await removeProviderOutputArtifactDir(artifactDir, failure)
             if (stagedArtifactDirs.get(environment) === artifactDir) stagedArtifactDirs.delete(environment)
           },
           owner: "workflow",
@@ -761,7 +761,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         }, generation)
       }
       catch (error) {
-        await removeProviderOutputArtifactDir(artifactDir)
+        await removeProviderOutputArtifactDir(artifactDir, error)
         if (stagedArtifactDirs.get(environment) === artifactDir) stagedArtifactDirs.delete(environment)
         await providerOutputGenerations.reset(this, buildProviderOutput, error)
         throw error
@@ -774,7 +774,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
       await providerOutputGenerations.reset(this, build?.providerOutput ?? providerOutput, error)
       const artifactDir = stagedArtifactDirs.get(environment)
       if (artifactDir) {
-        await removeProviderOutputArtifactDir(artifactDir)
+        await removeProviderOutputArtifactDir(artifactDir, error)
         if (stagedArtifactDirs.get(environment) === artifactDir) stagedArtifactDirs.delete(environment)
       }
     },

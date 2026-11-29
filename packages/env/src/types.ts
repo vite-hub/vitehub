@@ -260,19 +260,10 @@ export type DeepReadonly<T> = T extends SecretEnv<unknown>
 
 export type ServerEnvInspectionStatus = "available" | "defaulted" | "error" | "invalid" | "missing"
 
-export interface ServerEnvInspectionEntry {
-  /** The declaration is secret. Inspection never returns values. */
-  masked: boolean
-  description?: string
-  /** The host variable names of an env declaration, in read order. See `ServerEnvDescriptionEntry.names`. */
-  names?: readonly string[]
+/** A `ServerEnvDescriptionEntry` with the host status of the declaration. Inspection never returns values. */
+export interface ServerEnvInspectionEntry extends ServerEnvDescriptionEntry {
   /** The host variable name that supplied the value, one of `names`. Omitted when no name is set. */
   name?: string
-  path?: string
-  /** Provider alias for provider-backed declarations. */
-  provider?: string
-  required: boolean
-  source: "env" | "literal" | "provider"
   status: ServerEnvInspectionStatus
   /** Which kind of variable name supplied an env value: the canonical `VITEHUB_<PATH>` name, or a conventional name. */
   via?: "canonical" | "conventional"

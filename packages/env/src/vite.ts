@@ -677,6 +677,22 @@ function createPublicEnvModuleTypes(publicTypes: Record<string, string>): string
   ].join("\n")
 }
 
+/** Keep only the source metadata that a server startup presence check needs. */
+export function serverEnvStartCheckRegistry(registry: EnvRuntimeRegistry): EnvRuntimeRegistry {
+  const entries: [string, EnvRuntimeRegistryValue][] = []
+  for (const [key, entry] of Object.entries(registry)) {
+    if (isEnvEntry(entry)) {
+      if (entry.required && entry.default === undefined) {
+        entries.push([key, { required: true, secret: entry.secret, source: { ...entry.source, serializable: true } }])
+      }
+    } else if (!isProviderEntry(entry) && !isLiteralEntry(entry)) {
+      const nested = serverEnvStartCheckRegistry(entry as EnvRuntimeRegistry)
+      if (Object.keys(nested).length) entries.push([key, nested])
+    }
+  }
+  return Object.fromEntries(entries)
+}
+
 function createServerEnvModule(
   serverRegistry: EnvRuntimeRegistry,
   runtimeImports: Required<EnvRuntimeImportSpecifiers>,
@@ -844,15 +860,8 @@ function createServerEnvInspectionTypes(indent: number): string[] {
     `${prefix}export interface ServerEnvDescriptionEntry { path?: string; description?: string; names?: readonly string[]; source: "env" | "literal" | "provider"; provider?: string; secret: boolean; required: boolean; hasDefault: boolean; type?: string }`,
     `${prefix}export interface ServerEnvDescription { entries: readonly ServerEnvDescriptionEntry[] }`,
     `${prefix}export function describeServerEnv(): ServerEnvDescription`,
-    `${prefix}export interface ServerEnvInspectionEntry {`,
-    `${prefix}  masked: boolean`,
-    `${prefix}  description?: string`,
-    `${prefix}  names?: readonly string[]`,
+    `${prefix}export interface ServerEnvInspectionEntry extends ServerEnvDescriptionEntry {`,
     `${prefix}  name?: string`,
-    `${prefix}  path?: string`,
-    `${prefix}  provider?: string`,
-    `${prefix}  required: boolean`,
-    `${prefix}  source: "env" | "literal" | "provider"`,
     `${prefix}  status: "available" | "defaulted" | "error" | "invalid" | "missing"`,
     `${prefix}  via?: "canonical" | "conventional"`,
     `${prefix}  conflict?: true`,
