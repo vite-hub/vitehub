@@ -13,8 +13,8 @@ export interface UIMigration {
 export const uiMigrations: readonly UIMigration[] = [
   { component: "CopyButton", from: "icon", fromKind: "prop", to: "icon", kind: "slot", note: "Put the icon component in the `#icon` slot." },
   { component: "CopyButton", from: "ariaLabel", fromKind: "prop", to: "aria-label", kind: "prop", note: "Set `aria-label` as an attribute. It falls through to the button." },
-  { component: "CopyButton", from: "variant", fromKind: "prop", to: "variant", kind: "prop", note: "`variant=\"subtle\"` becomes `variant=\"soft\"`." },
-  { component: "CopyButton", from: "size", fromKind: "prop", to: "size", kind: "prop", note: "`size=\"xl\"` becomes `size=\"lg\"`." },
+  { component: "CopyButton", from: "variant", fromKind: "prop", to: "variant", kind: "prop", note: "Use `outline` in place of `soft` or `subtle`, and `ghost` in place of `link`." },
+  { component: "CopyButton", from: "size", fromKind: "prop", to: "size", kind: "prop", note: "Use `md` in place of `lg` or `xl`." },
   { component: "PromptInput", from: "attachments", fromKind: "prop", to: null, kind: "removed", note: "Leave out `PromptInputAttach` in the composition to turn off files." },
   { component: "PromptInput", from: "attachVariant", fromKind: "prop", to: "variant", kind: "prop", note: "Set `variant` on `PromptInputAttach`." },
   { component: "PromptInput", from: "multiple", fromKind: "prop", to: "single", kind: "prop", note: "`:multiple=\"false\"` becomes `single`." },

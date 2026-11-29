@@ -44,6 +44,22 @@ describe("api.json", () => {
     expect(component("ChatSession").slots).toContain("markdown")
     expect(component("AgentSession").slots).toContain("surface-*")
   })
+
+  it("reports public registry components from their Vue sources", () => {
+    const status = component("Status")
+    expect(status.source).toBe("registry/status/Status.vue")
+    expect(status.props.find((prop) => prop.name === "size")).toMatchObject({ default: '"sm"', values: ["md", "sm"] })
+    expect(status.dataAttributes).toContain("data-pulse")
+    expect(component("StatusIndicator").rootDataSlots).toEqual(["status-indicator"])
+    expect(component("StatusLabel").slots).toEqual(["default"])
+
+    const copy = component("CopyButton")
+    expect(copy.props.find((prop) => prop.name === "value")?.required).toBe(true)
+    expect(copy.events.map((event) => event.name)).toEqual(["copy", "error"])
+    expect(copy.slots).toEqual(["copied-icon", "default", "icon"])
+    expect(copy.dataSlots).toContain("copy-button-icon")
+    expect(copy.rootDataSlots).toEqual(["copy-button"])
+  })
 })
 
 describe("the props contract", () => {

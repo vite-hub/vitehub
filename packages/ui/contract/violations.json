@@ -375,6 +375,10 @@
     "rule": "props-type"
   },
   {
+    "component": "CodeBlockCopyButton",
+    "rule": "root-data-slot"
+  },
+  {
     "component": "CodeBlockFooter",
     "rule": "props-type"
   },
@@ -476,6 +480,11 @@
   },
   {
     "component": "CommentLayer",
+    "rule": "boolean-default-true",
+    "prop": "canComment"
+  },
+  {
+    "component": "CommentLayer",
     "rule": "props-type"
   },
   {
@@ -493,6 +502,16 @@
   {
     "component": "CommentList",
     "rule": "slots-type"
+  },
+  {
+    "component": "CommentPanel",
+    "rule": "boolean-default-true",
+    "prop": "composer"
+  },
+  {
+    "component": "CommentPanel",
+    "rule": "boolean-default-true",
+    "prop": "heading"
   },
   {
     "component": "CommentPanel",
@@ -618,33 +637,6 @@
   {
     "component": "ConnectionStatusLabel",
     "rule": "slots-type"
-  },
-  {
-    "component": "CopyButton",
-    "rule": "emits-type"
-  },
-  {
-    "component": "CopyButton",
-    "rule": "icon-string",
-    "prop": "icon"
-  },
-  {
-    "component": "CopyButton",
-    "rule": "props-type"
-  },
-  {
-    "component": "CopyButton",
-    "rule": "size-values",
-    "prop": "size"
-  },
-  {
-    "component": "CopyButton",
-    "rule": "slots-type"
-  },
-  {
-    "component": "CopyButton",
-    "rule": "variant-values",
-    "prop": "variant"
   },
   {
     "component": "DeviceFrame",
@@ -1035,11 +1027,15 @@
     "rule": "props-type"
   },
   {
-    "component": "Status",
+    "component": "StatusIndicator",
     "rule": "props-type"
   },
   {
-    "component": "Status",
+    "component": "StatusLabel",
+    "rule": "props-type"
+  },
+  {
+    "component": "StatusLabel",
     "rule": "slots-type"
   },
   {

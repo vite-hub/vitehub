@@ -2,14 +2,14 @@
 
 One row for each component family of `api.json`: the API today, the API after its plan unit applies `CONTRACT.md`, and what breaks. The unit column names the plan unit that owns the change. Each break is also a row in `migrations.ts`, so `vitehub migrate` can rewrite it. `test/contract.test.ts` fails when a component of `api.json` is missing from this file.
 
-U3 builds the base items (button, icon, input, field, tooltip, skeleton, empty, alert, badge, card, kbd, sidebar). They are not in `api.json` yet, because `@vite-hub/ui` does not export them today. U2 converts the three pilots (`Status`, `CopyButton`, `PromptInput`) first. Their target is the same as the rows below.
+The registry ships the base items (button, icon, input, field, tooltip, skeleton, empty, alert, badge, card, kbd, sidebar) separately. The report covers package exports, including the registry-backed Status family and CopyButton. PromptInput is still a pilot for the contract.
 
 ## U4: small parts
 
 | Family | Today | Redesigned | Breaks | Unit |
 | --- | --- | --- | --- | --- |
-| `Status` | `tone`, `size: "sm" \| "md"`, `colored`, `pulse`, `label`; parts `status-indicator`, `status-label` are not exported | `StatusProps { tone, size: "sm" \| "md", colored, pulse, label }`, parts `StatusIndicator`, `StatusLabel`, `#default` slot | none, adds exported types and parts | U2 pilot |
-| `CopyButton` | `value`, `label`, `copiedLabel`, `ariaLabel`, `icon: string`, `variant: ... \| "subtle"`, `size: ... \| "xl"`, `duration`, `preload`; emits `copy`, `error` | `value`, `label`, `copiedLabel`, `variant` (vocabulary), `size: "xs" \| "sm" \| "md" \| "lg"`, `duration`, `preload`; `#icon` slot with a `@lucide/vue` default; `aria-label` falls through as an attribute; emits `copy: [{ value }]`, `error: [{ error }]` | `icon` to `#icon`, `ariaLabel` to `aria-label`, `variant="subtle"` to `"soft"`, `size="xl"` to `"lg"` | U2 pilot |
+| `Status`, `StatusIndicator`, `StatusLabel` | `StatusProps { tone, size: "sm" \| "md", colored, pulse, label }`; `#default` on Status and StatusLabel | Export props types for both parts and a slots type for StatusLabel | none | U2 pilot |
+| `CopyButton` | `value`, `label`, `copyLabel`, `copiedLabel`, `failedLabel`, `variant: "ghost" \| "outline" \| "solid"`, `size: "xs" \| "sm" \| "md"`, `duration`, `preload`, `disabled`; slots `#default`, `#icon`, `#copied-icon`; emits `copy`, `error` | Keep the shipped registry API | From the old button: `icon` to `#icon`, `ariaLabel` to `aria-label`, `variant="subtle"` to `"outline"`, `size="xl"` to `"md"` | U2 pilot |
 | `SyncStatus`, `SyncStatusIndicator`, `SyncStatusLabel` | `status` on the root, parts read it from context; no exported types | Same shape with `SyncStatusProps`, `SyncStatusSlots`, and the types of each part | none | U4 |
 | `ConnectionStatus`, `ConnectionStatusIndicator`, `ConnectionStatusLabel` | `status`, `delay`; parts read the status from context; no exported types | Same shape with exported `<Name>Props` and `<Name>Slots` | none | U4 |
 | `DropField` | `accept`, `multiple`, `disabled`, `label`, `description`; emits `files`; `DropFieldSlots` | Same props; emits `select: [{ files }]` | event `files` to `select` | U4 |

@@ -1210,12 +1210,8 @@
       ],
       "events": [],
       "slots": [],
-      "dataSlots": [
-        "code-block-copy-button"
-      ],
-      "rootDataSlots": [
-        "code-block-copy-button"
-      ],
+      "dataSlots": [],
+      "rootDataSlots": [],
       "dataAttributes": [],
       "types": []
     },
@@ -1591,6 +1587,12 @@
           "required": false
         },
         {
+          "name": "canComment",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "true"
+        },
+        {
           "name": "client",
           "type": "CommentsClient | undefined",
           "required": false
@@ -1798,9 +1800,21 @@
           "required": false
         },
         {
+          "name": "composer",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "true"
+        },
+        {
           "name": "group",
           "type": "CommentGroup | undefined",
           "required": false
+        },
+        {
+          "name": "heading",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "true"
         },
         {
           "name": "people",
@@ -2609,18 +2623,25 @@
       "entries": [
         "."
       ],
-      "source": "src/components/copy-button.ts",
+      "source": "registry/copy-button/CopyButton.vue",
       "props": [
-        {
-          "name": "ariaLabel",
-          "type": "string | undefined",
-          "required": false
-        },
         {
           "name": "copiedLabel",
           "type": "string | undefined",
           "required": false,
           "default": "\"Copied\""
+        },
+        {
+          "name": "copyLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Copy\""
+        },
+        {
+          "name": "disabled",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
         },
         {
           "name": "duration",
@@ -2629,9 +2650,10 @@
           "default": "2000"
         },
         {
-          "name": "icon",
+          "name": "failedLabel",
           "type": "string | undefined",
-          "required": false
+          "required": false,
+          "default": "\"Copy failed\""
         },
         {
           "name": "label",
@@ -2649,12 +2671,11 @@
           "type": "CopyButtonSize | undefined",
           "required": false,
           "values": [
-            "lg",
             "md",
             "sm",
-            "xl",
             "xs"
-          ]
+          ],
+          "default": "\"sm\""
         },
         {
           "name": "value",
@@ -2667,11 +2688,8 @@
           "required": false,
           "values": [
             "ghost",
-            "link",
             "outline",
-            "soft",
-            "solid",
-            "subtle"
+            "solid"
           ],
           "default": "\"ghost\""
         }
@@ -2687,18 +2705,29 @@
         }
       ],
       "slots": [
-        "default"
+        "copied-icon",
+        "default",
+        "icon"
       ],
       "dataSlots": [
-        "copy-button"
+        "copy-button",
+        "copy-button-icon",
+        "copy-button-label"
       ],
       "rootDataSlots": [
         "copy-button"
       ],
       "dataAttributes": [
-        "data-copied"
+        "data-copied",
+        "data-loading",
+        "data-size",
+        "data-variant"
       ],
-      "types": []
+      "types": [
+        "CopyButtonProps",
+        "CopyButtonEmits",
+        "CopyButtonSlots"
+      ]
     },
     {
       "name": "DeviceFrame",
@@ -4077,7 +4106,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/status.ts",
+      "source": "registry/status/Status.vue",
       "props": [
         {
           "name": "colored",
@@ -4125,9 +4154,7 @@
         "default"
       ],
       "dataSlots": [
-        "status",
-        "status-indicator",
-        "status-label"
+        "status"
       ],
       "rootDataSlots": [
         "status"
@@ -4138,6 +4165,47 @@
         "data-size",
         "data-tone"
       ],
+      "types": [
+        "StatusProps",
+        "StatusSlots"
+      ]
+    },
+    {
+      "name": "StatusIndicator",
+      "entries": [
+        "."
+      ],
+      "source": "registry/status/StatusIndicator.vue",
+      "props": [],
+      "events": [],
+      "slots": [],
+      "dataSlots": [
+        "status-indicator"
+      ],
+      "rootDataSlots": [
+        "status-indicator"
+      ],
+      "dataAttributes": [],
+      "types": []
+    },
+    {
+      "name": "StatusLabel",
+      "entries": [
+        "."
+      ],
+      "source": "registry/status/StatusLabel.vue",
+      "props": [],
+      "events": [],
+      "slots": [
+        "default"
+      ],
+      "dataSlots": [
+        "status-label"
+      ],
+      "rootDataSlots": [
+        "status-label"
+      ],
+      "dataAttributes": [],
       "types": []
     },
     {

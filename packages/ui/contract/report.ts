@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs"
 import { relative } from "node:path"
 import ts from "typescript"
+import { parse } from "vue/compiler-sfc"
 import { createChecker } from "vue-component-meta"
 import type { PropertyMeta } from "vue-component-meta"
 
@@ -62,7 +64,7 @@ export function buildReport(packageRoot: string): ApiReport {
   const typeChecker = program.getTypeChecker()
   const repoRoot = `${packageRoot.replace(/\/packages\/ui\/?$/, "")}/`
 
-  interface Found { name: string; declaration: ts.VariableDeclaration; entries: Set<string> }
+  interface Found { name: string; declaration: ts.VariableDeclaration | ts.ExportAssignment; entries: Set<string> }
   const found = new Map<string, Found>()
   const exportedNames = new Set<string>()
 
@@ -74,10 +76,13 @@ export function buildReport(packageRoot: string): ApiReport {
       exportedNames.add(exported.getName())
       const symbol = exported.flags & ts.SymbolFlags.Alias ? typeChecker.getAliasedSymbol(exported) : exported
       const declaration = symbol.valueDeclaration
-      if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) continue
+      if (!declaration) continue
+      const fileName = declaration.getSourceFile().fileName
+      if (!(ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name))
+        && !(fileName.endsWith(".vue") && ts.isExportAssignment(declaration))) continue
       const type = typeChecker.getTypeOfSymbolAtLocation(symbol, declaration)
       if (!type.getConstructSignatures().some((signature) => signature.getReturnType().getProperty("$props"))) continue
-      const key = `${declaration.getSourceFile().fileName}#${declaration.name.text}#${exported.getName()}`
+      const key = `${fileName}#${symbol.getName()}#${exported.getName()}`
       const item = found.get(key) ?? { name: exported.getName(), declaration, entries: new Set<string>() }
       item.entries.add(entry)
       found.set(key, item)
@@ -86,11 +91,12 @@ export function buildReport(packageRoot: string): ApiReport {
 
   const components = [...found.values()].map(({ name, declaration, entries }): ApiComponent => {
     const file = declaration.getSourceFile()
-    const localName = (declaration.name as ts.Identifier).text
+    const variable = ts.isVariableDeclaration(declaration) ? declaration : undefined
+    const localName = variable && ts.isIdentifier(variable.name) ? variable.name.text : "default"
     const meta = checker.getComponentMeta(file.fileName, localName)
-    const scan = scanSource(file, declaration)
+    const scan = variable ? scanSource(file, variable) : scanTemplate(file.fileName)
     const props: ApiProp[] = []
-    const print = (type: ts.Type | undefined, fallback: string) => clean(type ? typeChecker.typeToString(type, declaration, typeFormat) : fallback, repoRoot)
+    const print = (type: ts.Type | undefined, fallback: string) => clean(variable && type ? typeChecker.typeToString(type, variable, typeFormat) : fallback, repoRoot)
     const events = new Map<string, ApiEvent>(meta.events.map((event) => [event.name, { name: event.name, type: print(event.getTypeObject(), event.type) }]))
     for (const prop of meta.props) {
       if (prop.global) continue
@@ -107,7 +113,7 @@ export function buildReport(packageRoot: string): ApiReport {
       source: relative(packageRoot, file.fileName),
       props: props.sort(byName),
       events: [...events.values()].sort(byName),
-      slots: sorted([...meta.slots.map((slot) => slot.name), ...forwardedSlots(declaration, typeChecker, scan)]),
+      slots: sorted([...meta.slots.map((slot) => slot.name), ...(variable ? forwardedSlots(variable, typeChecker, scan) : scan.slots)]),
       dataSlots: sorted(scan.dataSlots),
       rootDataSlots: sorted(scan.rootDataSlots),
       dataAttributes: sorted(scan.dataAttributes),
@@ -153,6 +159,43 @@ interface SourceScan {
   slotAccesses: ts.ElementAccessExpression[]
   renders: ts.CallExpression[]
   emits: string[]
+}
+
+const templateNode = { element: 1, attribute: 6, directive: 7, expression: 4 } as const
+
+function scanTemplate(filename: string): SourceScan {
+  const { descriptor, errors } = parse(readFileSync(filename, "utf8"), { filename })
+  if (errors.length) throw new Error(`Cannot scan ${filename}: ${errors.map(String).join("; ")}`)
+  const scan: SourceScan = {
+    dataSlots: new Set<string>(), rootDataSlots: new Set<string>(), dataAttributes: new Set<string>(),
+    slots: new Set<string>(), slotAccesses: [], renders: [], emits: [],
+  }
+  const children = descriptor.template?.ast?.children
+  if (!children) return scan
+  const visit = (nodes: typeof children, root: boolean) => {
+    for (const node of nodes) {
+      if (node.type !== templateNode.element) continue
+      if (node.tag === "slot") {
+        const name = node.props.find((prop) => prop.type === templateNode.attribute && prop.name === "name")
+        const boundName = node.props.some((prop) => prop.type === templateNode.directive && prop.name === "bind"
+          && prop.arg?.type === templateNode.expression && prop.arg.content === "name")
+        scan.slots.add(name?.type === templateNode.attribute ? name.value?.content ?? "default" : boundName ? "*" : "default")
+      }
+      for (const prop of node.props) {
+        const key = prop.type === templateNode.attribute ? prop.name
+          : prop.name === "bind" && prop.arg?.type === templateNode.expression && prop.arg.isStatic ? prop.arg.content : undefined
+        if (!key?.startsWith("data-")) continue
+        if (key !== "data-slot") scan.dataAttributes.add(key)
+        else if (prop.type === templateNode.attribute && prop.value) {
+          scan.dataSlots.add(prop.value.content)
+          if (root) scan.rootDataSlots.add(prop.value.content)
+        }
+      }
+      visit(node.children, false)
+    }
+  }
+  visit(children, true)
+  return scan
 }
 
 export function scanSource(file: ts.SourceFile, declaration: ts.VariableDeclaration): SourceScan {

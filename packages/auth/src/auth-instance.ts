@@ -1,6 +1,6 @@
 import discoveredDefinition from "#vitehub/auth/definition"
-import { betterAuth } from "better-auth"
-import { resolveAuthOptions, trustsProxyHeaders } from "./runtime-options.ts"
+import { betterAuth, getBaseURL } from "better-auth"
+import { isDevelopmentServer, resolveAuthOptions, trustsProxyHeaders } from "./runtime-options.ts"
 import { throwAuthenticationProviderError } from "./errors.ts"
 import { getAuthRuntimeState } from "./runtime-state.ts"
 import { withSessionMarker } from "./session-marker.ts"
@@ -122,7 +122,7 @@ export function authForRequest(
   event?: ViteHubContext,
   definition: AuthDefinition = resolveDefaultDefinition(),
 ): RegisteredAuth {
-  if (!hasRequestRuntimeOptions(definition) && !hasConfiguredPublicUrl()) {
+  if (!hasRequestRuntimeOptions(definition) && !hasConfiguredPublicUrl() && (!isDevelopmentServer() || getBaseURL())) {
     return getAuthForDefinition(definition) as RegisteredAuth
   }
   return requestProvider(definition, resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })) as RegisteredAuth
