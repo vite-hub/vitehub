@@ -28,6 +28,10 @@ The Console calls each app from its own server, so it cannot reach a `vite dev` 
 
 ## Link a deployed app
 
+::copy-prompt
+Turn on the ViteHub Console in this app with `console: true`, then deploy it with `vitehub deploy`. Follow https://vitehub.dev/docs/console/get-started#link-a-deployed-app
+::
+
 Set `console: true` in your app:
 
 ::tabs{sync="framework"}

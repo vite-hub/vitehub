@@ -8,6 +8,7 @@ import { consoleProjectHost, consoleProjectName } from "../client/projects";
 import { consoleProjectProblemPrompt } from "../client/prompts/problem";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleDocsButton from "./console-docs-button.vue";
 import ConsoleMark from "./console-mark.vue";
 import Icon from "./console-icon.vue";
 
@@ -122,18 +123,18 @@ onMounted(() => {
         </div>
         <ConsoleCopyPrompt v-if="problemPrompt" :prompt="problemPrompt">
           <p v-if="gate.problem.fix" class="vitehub-project-gate__fix"><ConsoleCodeText :text="gate.problem.fix" /></p>
-          <UButton color="neutral" variant="outline" size="sm" class="justify-self-start" label="Read the docs" trailing-icon="i-lucide-arrow-up-right" :to="gate.problem.docs" target="_blank" />
+          <ConsoleDocsButton :href="gate.problem.docs" />
         </ConsoleCopyPrompt>
         <div class="flex flex-wrap gap-2">
           <UButton
-            :color="problemPrompt ? 'neutral' : 'primary'"
-            :variant="problemPrompt ? 'outline' : 'solid'"
+            color="primary"
+            variant="solid"
             :icon="gate.home ? 'i-lucide-arrow-left' : 'i-lucide-refresh-cw'"
             :label="gate.home ? 'Back to the Console' : 'Try again'"
             :loading="busy"
             @click="retry"
           />
-          <UButton v-if="!problemPrompt" color="neutral" variant="ghost" label="Read the docs" trailing-icon="i-lucide-arrow-up-right" :to="gate.problem.docs" target="_blank" />
+          <ConsoleDocsButton v-if="!problemPrompt" :href="gate.problem.docs" variant="ghost" size="md" />
         </div>
       </template>
 

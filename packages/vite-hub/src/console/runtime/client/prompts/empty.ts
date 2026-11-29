@@ -23,7 +23,7 @@ export type ConsoleEmptyState = keyof typeof consoleEmptyAsks
 const definitionAsks: Partial<Record<string, ConsoleAsk>> = {
   queues: ask("Add a ViteHub Queue to this app: create `server/queues/<name>.ts` that default-exports `defineQueue()`.", "queue/get-started#define-the-job"),
   "rate-limits": ask("Protect a route of this app with `requireRateLimit()` from ViteHub Rate Limit.", "rate-limit/get-started#protect-one-route"),
-  workflows: ask("Add a ViteHub Workflow to this app: create `server/workflows/<name>/index.ts` and one numbered file for each step.", "workflows/get-started#define-the-workflow-steps"),
+  workflows: ask("Add a ViteHub Workflow to this app: create a folder under `server/workflows` with one numbered file per step and no index file.", "workflows/get-started#define-the-workflow-steps"),
   workspaces: ask("Add a ViteHub Workspace to this app: create `server/workspaces/<name>.ts` that default-exports `defineWorkspace()`.", "workspace/get-started#define-the-workspace"),
   schedules: ask("Add a ViteHub Schedule to this app: create `server/schedules/<name>.ts` that default-exports `defineSchedule({ cron, handler })`.", "schedule/get-started#write-the-schedule"),
   "sandbox-tasks": ask("Add a ViteHub Sandbox Task to this app: create the package project `server/sandbox-tasks/<name>`.", "sandbox/get-started#create-the-package-project"),
@@ -67,18 +67,22 @@ export function consoleLoginPrompt(origin: string): string {
   })
 }
 
-export function consoleEnvPullCommand(stage: string): string {
-  return stage === "production" ? "vitehub env pull --from console" : `vitehub env pull --from console --stage ${stage}`
+function shellArgument(value: string): string {
+  return /^[\w:/.-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`
 }
 
-export function consoleEnvPullPrompt(stage: string): string {
-  const prompt = agentPrompt({ task: `Write the ${stage} env values of this app from my ViteHub Console to \`.env.${stage}\` with \`${consoleEnvPullCommand(stage)}\`.`, docs: pullDocs })
-  if (!agentPromptProblems(prompt).length) return prompt
-  return agentPrompt({ task: "Write the env values of this app from my ViteHub Console to `.env.<stage>` with `vitehub env pull --from console --stage <stage>`.", docs: pullDocs })
+export function consoleEnvPullCommand(project: string, stage: string, origin: string): string {
+  return `vitehub env pull --from console --project=${shellArgument(project)} --stage=${shellArgument(stage)} --console=${shellArgument(origin)}`
+}
+
+export function consoleEnvPullPrompt(): string {
+  return agentPrompt({ task: "Ask me for the project ID, stage and Console URL from the manual command, then run `vitehub env pull --from console --project <id> --stage <stage> --console <url>` in the app folder to write `.env.<stage>`.", docs: pullDocs })
 }
 
 export function consoleEnvPushPrompt(command: string): string {
-  return agentPrompt({ task: `Set the missing env values of this app on its host with \`${command}\`, then deploy it again with \`vitehub deploy\`.`, docs: pushDocs })
+  const prompt = agentPrompt({ task: `Confirm the inspected app's deployment stage with me, then run \`${command}\` with that stage to set only the missing env values.`, docs: pushDocs })
+  if (!agentPromptProblems(prompt).length) return prompt
+  return agentPrompt({ task: "Ask me for the scoped Env push command and confirm the inspected app's deployment stage before running it with that stage and only the listed missing names.", docs: pushDocs })
 }
 
 export function consoleUpdatePrompt(): string {
@@ -89,7 +93,7 @@ export const promptSamples: Record<string, readonly (readonly unknown[])[]> = {
   consoleEmptyPrompt: (Object.keys(consoleEmptyAsks) as ConsoleEmptyState[]).map(state => [state]) satisfies Parameters<typeof consoleEmptyPrompt>[],
   consoleDefinitionsPrompt: consoleDefinitionSections.map(section => [section]) satisfies Parameters<typeof consoleDefinitionsPrompt>[],
   consoleLoginPrompt: [[hostedConsoleOrigin], ["https://console.example.com"]] satisfies Parameters<typeof consoleLoginPrompt>[],
-  consoleEnvPullPrompt: [["production"], ["preview"], ["a stage name that is far too long to fit in one prompt ".repeat(6)]] satisfies Parameters<typeof consoleEnvPullPrompt>[],
-  consoleEnvPushPrompt: [["vitehub env push --host cloudflare"], ["vitehub env push"]] satisfies Parameters<typeof consoleEnvPushPrompt>[],
+  consoleEnvPullPrompt: [[]] satisfies Parameters<typeof consoleEnvPullPrompt>[],
+  consoleEnvPushPrompt: [["vitehub env push --host cloudflare --stage <stage> --only APP_KEY"], [`vitehub env push --host vercel --stage <stage> ${"--only APP_KEY ".repeat(20)}`]] satisfies Parameters<typeof consoleEnvPushPrompt>[],
   consoleUpdatePrompt: [[]] satisfies Parameters<typeof consoleUpdatePrompt>[],
 }
