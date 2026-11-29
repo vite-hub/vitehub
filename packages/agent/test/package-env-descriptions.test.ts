@@ -15,7 +15,6 @@ function fields(table: Readonly<Record<string, Readonly<Record<string, { descrip
   return Object.entries(table).flatMap(([group, entries]) => Object.entries(entries).map(([field, { description }]) => [`${group}.${field}`, description] as const))
 }
 
-// One plain sentence: Setup pages and the Console show it next to the variable names.
 function isOneSentence(description: string | undefined) {
   return typeof description === "string" && /^[A-Z].*\.$/.test(description) && !/\.\s/.test(description) && !description.includes("—") && description.length <= 100
 }

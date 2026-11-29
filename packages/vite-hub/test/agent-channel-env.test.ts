@@ -42,7 +42,6 @@ it("adds canonical sources for discovered gateway and Channel fields", async () 
     const { describeServerEnv } = await import(join(root, ".vitehub", "env", "description.mjs")) as { describeServerEnv: () => { entries: { path?: string, description?: string }[] } }
     const entries = describeServerEnv().entries
     expect(entries.length).toBeGreaterThan(0)
-    // Setup pages and the Console show the description of each value that ViteHub declares.
     expect(entries.filter(entry => !entry.description).map(entry => entry.path)).toEqual([])
     const server = await readFile(join(root, ".vitehub", "env", "server.mjs"), "utf8")
     expect(server).toContain("VITEHUB_CLIPROXY_API_KEY")
