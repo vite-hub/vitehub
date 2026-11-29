@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { createDocsParser, toRawMarkdown } from "@vite-hub/docs/server";
 import { agentPromptProblems } from "@vite-hub/ui";
 import { describe, expect, it } from "vitest";
+import { consolePrimitives } from "../../packages/vite-hub/src/console/runtime/sections";
 
 type Node = Awaited<ReturnType<ReturnType<typeof createDocsParser>>>["nodes"][number];
 
@@ -60,13 +61,11 @@ async function consoleSetupPages(): Promise<string[]> {
     return Object.entries(module.promptSamples).flatMap(([name, samples]) => {
       const build = module[name];
       if (typeof build !== "function") throw new TypeError(`${file} has samples for ${name}, which it does not export as a function.`);
-      return samples.map(input => new URL(String(build(...input)).split(" ").at(-1)!).pathname);
+      return samples.map(input => String(build(...input)).split(" ").at(-1)!);
     });
   }));
-  const webhooks = readFileSync(resolve(consoleRuntime, "components/console-webhooks.vue"), "utf8");
-  const webhooksSetup = webhooks.match(/:docs="`\$\{consoleDocsBase\}(\/[\w/-]+)/)?.[1];
-  expect(webhooksSetup, "Webhooks empty-state setup link").toBeDefined();
-  return [...new Set([...prompts.flat(), `/docs${webhooksSetup}`].map(page => page.replace(/\/$/, "")))].sort();
+  const links = [...consolePrimitives.map(({ setup }) => setup), ...prompts.flat()];
+  return [...new Set(links.map(link => new URL(link).pathname.replace(/\/$/, "")))].sort();
 }
 
 const files = globSync("**/*.md", { cwd: docsRoot, exclude: ["**/diagnostics/**"] })
