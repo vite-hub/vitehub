@@ -9,6 +9,7 @@ declare module "#vitehub/env/server" {
   export function describeServerEnv(): import("@vite-hub/env").ServerEnvDescription
   export interface ServerEnvInspectionEntry {
     masked: boolean
+    description?: string
     path?: string
     provider?: string
     required: boolean

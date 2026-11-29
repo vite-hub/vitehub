@@ -132,6 +132,7 @@ The section tells when ViteHub reads the value: `env.public` and `env.define` at
 | --- | --- | --- | --- |
 | `source` | `EnvSource` or `EnvSourceResolver` | Section key lookup | Where the value comes from. |
 | `default` | `unknown` | None | Value to use when the source has none. Cannot be combined with `optional: true`. |
+| `description` | `string` | None | Tells people what the value is for. `describeServerEnv()`, `inspectServerEnv()`, and `vitehub env list --json` return it, so a setup page can explain each value. |
 | `optional` | `boolean` | `false` | Lets the value be missing. Without it, a missing value throws `ENV_REQUIRED_MISSING`. Server Env checks all values at once, so one missing value fails every read. |
 | `schema` | Standard Schema-compatible parser, or `env.schemaFrom()` | string parser | Parses `env.public` and `env.define` values. `env.server` accepts the built-in parsers below, or a schema from a module through [`env.schemaFrom()`](#validate-server-env-with-your-own-schema). |
 | `secret` | `boolean` | `false` | Wraps runtime values in `SecretEnv`. |
