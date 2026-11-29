@@ -2907,7 +2907,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         // inherit the top-level vars. When the inline config does not define that environment, the runner reads its top level.
         const environment = cloudflare.wranglerEnv ?? process.env.CLOUDFLARE_ENV
         const scope = (environment && wrangler.env?.[environment]) || wrangler
-        scope.vars = { ...scope.vars, ...(fallback ? {} : { VITEHUB_MODELS: "emulate" }), VITEHUB_EMULATE_URL: url }
+        scope.vars = { ...scope.vars, ...(fallback ? { VITEHUB_DEV_MODEL_FALLBACK_URL: url } : { VITEHUB_MODELS: "emulate", VITEHUB_EMULATE_URL: url }) }
       }
       return url
     }

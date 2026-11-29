@@ -16,10 +16,11 @@ Without a key and without the emulator, a model Driver returns [`AGENT_MODEL_GAT
 
 When the emulator packages are installed and `AI_GATEWAY_API_KEY` is not set, `vite dev` starts the emulator with its default answers. You set no option and no condition in your config or Agent files:
 
-- A model ID without a key answers from the emulator. Set `AI_GATEWAY_API_KEY`, and the same Agent calls the AI Gateway after a restart.
-- Only `VITEHUB_EMULATE_URL` is set, not `VITEHUB_MODELS=emulate`. A model with its own `apiKey`, or a Vercel OIDC token, calls its gateway.
+- A model ID without a key answers from the emulator. Install the adapter for your model ID: `@ai-sdk/openai` for `openai/*`, `@ai-sdk/anthropic` for `anthropic/*`, or `@ai-sdk/openai-compatible` for other IDs.
+- Fallback does not set `VITEHUB_MODELS=emulate`. A model with its own `apiKey`, a Cloudflare key binding, or a Vercel OIDC token calls its gateway. Set `AI_GATEWAY_API_KEY` and restart dev to use the AI Gateway.
 - A production build never falls back. A model without a key returns `AGENT_MODEL_GATEWAY_UNAUTHENTICATED` with the fix.
 - `agent.models.emulate: false` turns the fallback off. Set `agent.models.emulate` to write your own rules, as below.
+- Run `pnpm vitehub agent emulator` from another terminal in the project to view the emulator URL, rules, and calls.
 
 ## Turn it on in dev
 

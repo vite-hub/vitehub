@@ -74,7 +74,8 @@ export async function materializeAgentModel<TRuntimeConfig extends AgentRuntimeC
   // `ai` re-exports the gateway it depends on. A separate @ai-sdk/gateway import can resolve a second copy.
   const { createGateway } = await import("ai")
   const apiKey = gatewayApiKey(descriptor.apiKey, context)
-  if (!apiKey && missingKeyEmulatorUrl(context)) return await emulatedLanguageModel(id, emulatedModelApi(id), context)
+  const fallbackUrl = !apiKey && missingKeyEmulatorUrl(context)
+  if (fallbackUrl) return await emulatedLanguageModel(id, emulatedModelApi(id), context, fallbackUrl)
   return (apiKey ? createGateway({ apiKey }) : createGateway())(id)
 }
 

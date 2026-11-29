@@ -8,13 +8,15 @@ import { createServer, createServerHotChannel, DevEnvironment, resolveConfig } f
 import { afterEach, beforeEach, expect, expectTypeOf, it, vi } from "vitest"
 
 import { defineAgent, runAgent } from "../src/index.ts"
+import { runAgentEmulatorCli } from "../src/internal/agent-emulator-cli.ts"
+import { devModelFallbackUrlEnv } from "../src/internal/agent-emulation.ts"
 import { hubAgent } from "../src/vite.ts"
 
 import type { InlineConfig, ViteDevServer, WebSocketServer } from "vite"
 import type { EmulatedModelSeed } from "../src/test/emulate-models.ts"
 import type { AgentModelsEmulateSeed, AgentModelsOptions, AgentOptions } from "../src/types.ts"
 
-const names = ["VITEHUB_MODELS", "VITEHUB_EMULATE_URL"] as const
+const names = ["VITEHUB_MODELS", "VITEHUB_EMULATE_URL", devModelFallbackUrlEnv] as const
 const roots: string[] = []
 const servers: ViteDevServer[] = []
 
@@ -51,7 +53,7 @@ async function workerEnv(root: string, wrangler: Wrangler, wranglerEnv?: string)
   // SAFETY: env-runner is a dependency of Nitro, not of this package, so its types are not in scope here.
   const { MiniflareEnvRunner } = await import(pathToFileURL(nitroRequire.resolve("env-runner/runners/miniflare")).href) as { MiniflareEnvRunner: MiniflareRunnerClass }
   const entry = join(root, "worker.mjs")
-  await writeFile(entry, "export default { fetch: (request, env) => Response.json({ VITEHUB_MODELS: env.VITEHUB_MODELS, VITEHUB_EMULATE_URL: env.VITEHUB_EMULATE_URL, TOP: env.TOP, LOCAL: env.LOCAL }) }\n")
+  await writeFile(entry, "export default { fetch: (request, env) => Response.json({ VITEHUB_MODELS: env.VITEHUB_MODELS, VITEHUB_EMULATE_URL: env.VITEHUB_EMULATE_URL, VITEHUB_DEV_MODEL_FALLBACK_URL: env.VITEHUB_DEV_MODEL_FALLBACK_URL, TOP: env.TOP, LOCAL: env.LOCAL }) }\n")
   const runner = new MiniflareEnvRunner({ name: "model-emulation", data: { entry }, miniflare: await import("miniflare"), wrangler, wranglerEnv, wranglerModule: "wrangler" })
   try {
     await runner.waitForReady(30_000)
@@ -249,28 +251,67 @@ it("does not start the emulator for an environment that a CLI creates from a dis
 
 it("answers models without AI_GATEWAY_API_KEY from the emulator when the option is not set", async () => {
   const { info, close } = await devServer(undefined)
-  const url = process.env.VITEHUB_EMULATE_URL!
+  const url = process.env[devModelFallbackUrlEnv]!
   expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
   expect(process.env.VITEHUB_MODELS).toBeUndefined()
+  expect(process.env.VITEHUB_EMULATE_URL).toBeUndefined()
   expect(info.mock.calls.filter(([message]) => message.includes(url) && message.includes("AI_GATEWAY_API_KEY"))).toHaveLength(1)
   expect(await invoke("hello there")).toEqual(expect.any(String))
   const calls = await (await fetch(`${url}/_ai/calls`)).json() as unknown[]
   expect(calls).toHaveLength(1)
 
   await close()
-  expect(process.env.VITEHUB_EMULATE_URL).toBeUndefined()
+  expect(process.env[devModelFallbackUrlEnv]).toBeUndefined()
+}, 30_000)
+
+it.each([false, hello])("rejects incompatible settings without changing a running fallback", async (emulate) => {
+  await devServer(undefined)
+  const url = process.env[devModelFallbackUrlEnv]
+  await expect(devServer(emulate)).rejects.toMatchObject({ code: "AGENT_EMULATOR_DEV_APPS_CONFLICT" })
+  expect(process.env[devModelFallbackUrlEnv]).toBe(url)
+  expect(process.env.VITEHUB_MODELS).toBeUndefined()
+  expect(await invoke("hello there")).toEqual(expect.any(String))
+}, 30_000)
+
+it("gives a miniflare dev Worker fallback without the force switch", async () => {
+  const plugin = hubAgent({ models: {} })
+  const wrangler: Wrangler = { env: { local: { vars: { LOCAL: "1" } } } }
+  const nitro: Nitro = { options: { dev: true, devServer: { runner: "miniflare" }, cloudflare: { wranglerEnv: "local", wrangler } } }
+  plugin.nitro!.setup(nitro as never)
+  const root = await app()
+  servers.push(await createServer(inline(root, plugin)))
+  const env = await workerEnv(root, wrangler, "local")
+  expect(env).toEqual({ LOCAL: "1", [devModelFallbackUrlEnv]: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/) })
+}, 60_000)
+
+it("lets the CLI find fallback through Dev Loop discovery without host variables", async () => {
+  const root = await app()
+  const config = inline(root, hubAgent({ models: {} }))
+  const server = await createServer({ ...config, server: { host: "127.0.0.1", port: 0, watch: null } })
+  servers.push(server)
+  await server.listen()
+  const appUrl = server.resolvedUrls!.local[0]!
+  const stdout = { write: vi.fn() }
+  const stderr = { write: vi.fn() }
+  expect(await runAgentEmulatorCli(["--url", appUrl], { env: {}, rootDir: root, stderr, stdout })).toBe(0)
+  expect(stderr.write).not.toHaveBeenCalled()
+  expect(stdout.write).toHaveBeenCalledWith(expect.stringContaining(`AI emulator: ${process.env[devModelFallbackUrlEnv]}`))
+  expect(process.env.VITEHUB_MODELS).toBeUndefined()
 }, 30_000)
 
 it("keeps the AI Gateway when AI_GATEWAY_API_KEY is set", async () => {
   vi.stubEnv("AI_GATEWAY_API_KEY", "test-key")
   await devServer(undefined)
+  expect(process.env[devModelFallbackUrlEnv]).toBeUndefined()
   expect(process.env.VITEHUB_EMULATE_URL).toBeUndefined()
   expect(process.env.VITEHUB_MODELS).toBeUndefined()
 }, 30_000)
 
 it("does not start the emulator when the option is false", async () => {
+  vi.stubEnv("VITEHUB_EMULATE_URL", "http://127.0.0.1:4014")
   await devServer(false)
-  expect(process.env.VITEHUB_EMULATE_URL).toBeUndefined()
+  expect(process.env.VITEHUB_EMULATE_URL).toBe("http://127.0.0.1:4014")
+  expect(process.env[devModelFallbackUrlEnv]).toBeUndefined()
   expect(process.env.VITEHUB_MODELS).toBeUndefined()
 }, 30_000)
 
@@ -281,7 +322,7 @@ it("skips the fallback when the optional packages are missing", async () => {
   })
   const { hubAgent: freshHubAgent } = await import("../src/vite.ts")
   servers.push(await createServer(inline(await app(), freshHubAgent({ models: {} }))))
-  expect(process.env.VITEHUB_EMULATE_URL).toBeUndefined()
+  expect(process.env[devModelFallbackUrlEnv]).toBeUndefined()
 }, 30_000)
 
 it("names the missing optional packages", async () => {
