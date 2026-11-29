@@ -50,7 +50,8 @@ The descriptions come from `env()` in `nuxt.config.ts`, from `server/databases/d
 | `TURSO_DATABASE_URL` | Stores the users, customers, and feedback in Turso. Without it, the app uses a SQLite file. | Vercel |
 | `TURSO_AUTH_TOKEN` | The token of the Turso database. | With Turso |
 | `AI_GATEWAY_API_KEY` | Real answers from the inbox assistant, through the Vercel AI Gateway. | No |
-| `TYPESAFE_API_KEY` | "Filter in words" on the inbox. | No |
+| `TYPESAFE_API_KEY` | TypeSafe API key for Jev questions, such as the ask() of an Agent. "Filter in words" on the inbox uses it. | No |
+| `TYPESAFE_DEFAULT_MODEL` | Jev model that answers ask(). | No |
 | `FEEDBACK_WEBHOOK_URL` | The receiver URL of the feedback webhook. | No |
 | `FEEDBACK_WEBHOOK_SECRET` | Signs the feedback webhook. The receiver checks the signature with it. | No |
 | `POSTHOG_API_KEY` | Sends the app events to PostHog. Without it, events go to the server log. | No |

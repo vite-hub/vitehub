@@ -165,6 +165,7 @@ export const dashboard: Record<string, Flow> = {
     expect(keys.map(key => key.name)).toEqual(expect.arrayContaining(["FEEDBACK_WEBHOOK_URL", "FEEDBACK_WEBHOOK_SECRET", "POSTHOG_API_KEY", "TYPESAFE_API_KEY"]))
     expect(keys.find(key => key.name === "POSTHOG_API_KEY")).toMatchObject({ secret: true, status: "missing" })
     expect(keys.find(key => key.name === "AI_GATEWAY_API_KEY")?.description).toContain("AI Gateway")
+    expect(keys.find(key => key.name === "FEEDBACK_WEBHOOK_SECRET")).toMatchObject({ secret: true, description: expect.stringContaining("feedback webhook") })
     expect((await app.fetch("/api/dashboard/setup")).status).toBe(401)
   },
 
@@ -338,7 +339,9 @@ export const dashboard: Record<string, Flow> = {
     await json(await write(digest, true))
     const posts = await json<{ id: string, title: string }[]>(await app.fetch("/api/blog"))
     expect(posts.find(post => post.id === id)).toMatchObject({ title: "Smoke post" })
-    expect((await json(await app.fetch(`/api/blog/${id}`))).html).toContain("shipped dark mode")
+    const { html } = await json<{ html: string }>(await app.fetch(`/api/blog/${id}`))
+    expect(html).toContain("shipped dark mode")
+    expect(html).not.toContain("Written by the smoke test.")
     expect(await (await app.fetch(`/blog/${id}`)).text()).toContain("Smoke post")
   },
 
