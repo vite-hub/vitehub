@@ -26,7 +26,7 @@ import {
 } from './output-recovery'
 import type { TaskSandbox } from './task-sandbox'
 
-import type { SandboxTaskDefinitionOptions } from '../module-types'
+import type { SandboxTaskDefinitionOptions, SandboxTaskOutputLine } from '../module-types'
 
 const SANDBOX_CLEANUP_GRACE_MS = 1_000
 
@@ -34,6 +34,7 @@ export interface SandboxTaskDefinitionExecutionLifecycle {
   onExecution?: (execution: Promise<unknown>) => void
   /** Called before a command that must not run twice: the package install, the project publish, and the handler. */
   onCommandStart?: () => void
+  onOutput?: (line: SandboxTaskOutputLine) => void
 }
 
 function toJson(value: unknown, label: string, maxInputBytes: number) {
@@ -134,6 +135,7 @@ async function executeSandboxTaskDefinitionOnce<TPayload>(
       execution = await sandbox.exec('node', execArgs, {
         cwd: prepared.cwd,
         env,
+        onOutput: lifecycle?.onOutput,
         signal,
         timeout: definitionOptions?.timeout,
       })

@@ -42,6 +42,21 @@ export default defineEventHandler(async () => {
 | `context` | `Record<string, unknown>` | Second argument of the entry point. Defaults to `{}` when omitted. |
 | `signal` | `AbortSignal` | Cancel the run. Keeps your abort reason and stops provider work that can stop. |
 | `sandboxId` | `string` | Cloudflare only. Reuse a named Sandbox instead of a new one per run. |
+| `onOutput` | `(line: { stream: 'stdout' \| 'stderr', text: string }) => void` | Called with each output line of the handler while it runs. See [Stream output](#stream-output). |
+
+## Stream output
+
+`onOutput` gets each line that the handler writes to stdout or stderr while it runs. The result and the errors do not change. Use it to show progress, for example in a Workflow step log or a Realtime channel:
+
+```ts [server/workflows/review/02.checks.ts]
+import { runSandboxTask } from 'vite-hub/sandbox/task'
+
+const [error, result] = await runSandboxTask('review', payload, {
+  onOutput: line => console.log(`[${line.stream}] ${line.text}`),
+})
+```
+
+If `onOutput` throws, the run stops and returns that error. Package install output is not streamed.
 
 Payloads, context, and results are JSON. Nested `Blob` and `Uint8Array` values travel as files in the Sandbox, so you do not convert them to base64. Node.js `Buffer` values stay `Buffer`. Each run has limits on the size and depth of these values, see [Transfer limits](/docs/sandbox/configure#transfer-limits).
 
