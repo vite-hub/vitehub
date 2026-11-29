@@ -37,7 +37,7 @@ function usesSync(project: { projectRoot: string, serverDirs?: readonly string[]
   return ownerModules.syncVite?.usesSync(project) ?? false
 }
 
-function usesAuthDatabase(auth: unknown, project: ReturnType<typeof projectOf>) {
+function usesAuthDatabase(auth: unknown, project: { projectRoot: string, viteRoot?: string, serverDirs?: readonly string[] }) {
   return auth !== false && (ownerModules.authVite?.usesAuthDatabase(project) ?? false)
 }
 

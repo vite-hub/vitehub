@@ -417,7 +417,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
   let serverDirs: string[] | undefined
   let serverEnv = false
 
-  function readViteAuthConfig(config: UserConfig & { [VITEHUB_PROJECT_ROOT]?: string }) {
+  function readViteAuthConfig(config: Pick<UserConfig, "root"> & { [VITEHUB_PROJECT_ROOT]?: string }) {
     const root = resolve(config.root ?? process.cwd())
     const projectRoot = config[VITEHUB_PROJECT_ROOT]
     return resolveAuthViteConfig(options, root, {

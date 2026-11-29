@@ -2161,16 +2161,15 @@ export function viteHubPlugins(options: ViteHubOptions, reportVersionError = tru
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }
   const earlyOptions = { ...options, database: false as const }
   const rootPlugin = (rootOptions = earlyOptions, validate?: () => void) => withPrintedDiagnostics(definitionFeaturesRootPlugin(rootOptions, project, validate))
-  let resolved: ViteHubOptions
+  const build = (configured: ViteHubOptions) => configured.auth === undefined
+    ? [...withAuthDefinitionPlugins(configured, create), rootPlugin({ ...earlyOptions, auth: false })]
+    : [...create(configured), rootPlugin()]
   try {
-    resolved = resolveDefinitionFeatures(earlyOptions, project)
+    const resolved = resolveDefinitionFeatures(earlyOptions, project)
+    if (resolved !== earlyOptions) return build({ ...resolved, database: options.database })
   }
   catch (error) {
     return [rootPlugin(earlyOptions, () => { throw error })]
   }
-  const configured = { ...resolved, database: options.database }
-  if (resolved.auth === undefined) {
-    return [...withAuthDefinitionPlugins(configured, create), rootPlugin({ ...earlyOptions, auth: false })]
-  }
-  return [...create(configured), rootPlugin()]
+  return build(options)
 }
