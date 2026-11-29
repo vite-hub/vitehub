@@ -3,6 +3,7 @@ import { workflowRuntimeModule } from "./runtime-modules.ts"
 import { dirname, relative, resolve } from "node:path"
 
 import { createImportPath } from "@vite-hub/internal/build/paths"
+import { viteHubGeneratedCodeRoot } from "@vite-hub/internal/build/vite"
 
 import { discoverWorkflowDefinitions } from "../discovery.ts"
 import { createWorkflowRegistryContents, installedAgentWorkflowModules, withAgentInvocationRecoveryDefinitions } from "./vite-build.ts"
@@ -11,9 +12,14 @@ import { defaultOpenWorkflowSqlitePath } from "./openworkflow-defaults.ts"
 
 import type { DiscoveredWorkflowDefinition, ResolvedWorkflowOptions } from "../types.ts"
 import type { AgentWorkflowModules } from "./vite-build.ts"
+import type { ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 
 export const workflowDevGeneratedDir = ".vitehub/nitro/workflow"
 export const workflowTestSetupFile = "test-setup.mjs"
+
+export function workflowDevGeneratedDirectory(projectRoot: string, owner?: ViteHubGeneratedOwner): string {
+  return resolve(viteHubGeneratedCodeRoot(projectRoot, owner), "nitro", "workflow")
+}
 const generatedFilesSeparatePerCommand = {
   build: { plugin: "build-plugin.mjs", registry: "build-registry.mjs" },
   dev: { plugin: "dev-plugin.mjs", registry: "dev-registry.mjs" },
@@ -106,9 +112,9 @@ function localDevWorkflowOptions(workflow: ResolvedWorkflowOptions): ResolvedWor
   return { ...workflow, sqlite: { ...workflow.sqlite, path: defaultOpenWorkflowSqlitePath } }
 }
 
-async function writeIfChanged(file: string, contents: string, keepExisting: boolean): Promise<boolean> {
+async function writeIfChanged(file: string, contents: string): Promise<boolean> {
   const current = await readFile(file, "utf8").catch(() => undefined)
-  if (current === contents || (keepExisting && current !== undefined)) return false
+  if (current === contents) return false
   await writeFile(file, contents, "utf8")
   return true
 }
@@ -127,8 +133,8 @@ export interface WorkflowDevRegistryFilesOptions {
   projectRoot: string
   /** Retain the startup path Nitro read before final Vite configuration. */
   pluginPath?: string
-  /** A CLI command loads the project while its dev server may run, so files that exist stay as the dev server wrote them. */
-  keepExisting?: boolean
+  /** The process that owns the generated directory. A CLI command and the Node test runner write their own. */
+  owner?: ViteHubGeneratedOwner
   /** Undefined reserves an inert bootstrap until the final build configuration is known. */
   workflow: false | ResolvedWorkflowOptions | undefined
   /** A Nitro build for Vercel installs this registry. */
@@ -148,7 +154,7 @@ export interface WorkflowDevRegistryFiles {
  * not change are not written again.
  */
 export async function writeWorkflowDevRegistryFiles(options: WorkflowDevRegistryFilesOptions): Promise<WorkflowDevRegistryFiles> {
-  const directory = resolve(options.projectRoot, workflowDevGeneratedDir)
+  const directory = workflowDevGeneratedDirectory(options.projectRoot, options.owner)
   await mkdir(directory, { recursive: true })
   const names = generatedFilesSeparatePerCommand[options.dev ? "dev" : "build"]
   const registry = resolve(directory, names.registry)
@@ -181,7 +187,7 @@ export async function writeWorkflowDevRegistryFiles(options: WorkflowDevRegistry
   }
   const changed: string[] = []
   for (const [file, contents] of files) {
-    if (await writeIfChanged(file, contents, options.keepExisting === true)) changed.push(file)
+    if (await writeIfChanged(file, contents)) changed.push(file)
   }
   return { changed, plugin: options.pluginPath ?? plugin }
 }

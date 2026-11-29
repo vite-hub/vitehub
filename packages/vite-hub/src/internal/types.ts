@@ -5,6 +5,7 @@ import {
   resolveViteHubProjectRoot,
   VITEHUB_NITRO_CONFIG_CONTEXT,
   VITEHUB_SERVER_DIRS,
+  viteHubNestedGeneratedOwners,
 } from "@vite-hub/internal/build/vite"
 import { prepareSourceGeneration } from "@vite-hub/source/vite"
 
@@ -53,6 +54,10 @@ function isUnresolvableDirectory(error: unknown): boolean {
   return ["ELOOP", "ENOENT"].includes(errorCode(error) ?? "")
 }
 
+function isSharedOrOwnedDirectory(name: string): boolean {
+  return name === "data" || viteHubNestedGeneratedOwners.some(owner => owner === name)
+}
+
 async function collectGeneratedTypeFiles(
   directory: string,
   root = directory,
@@ -81,7 +86,7 @@ async function collectGeneratedTypeFiles(
       if (isUnresolvableDirectory(error)) return false
       throw error
     }))
-    if (isDirectory && !(directory === root && entry.name === "data") && !isRetainedSourceDirectory(entry.name)) {
+    if (isDirectory && !(directory === root && isSharedOrOwnedDirectory(entry.name)) && !isRetainedSourceDirectory(entry.name)) {
       for (const file of await collectGeneratedTypeFiles(path, root, visitedDirectories)) files.push(file)
     }
     else if (entry.isFile() && entry.name.endsWith(".d.ts")) {

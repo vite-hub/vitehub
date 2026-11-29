@@ -438,24 +438,55 @@ export function installsPackage(root: string, name: string): boolean {
   }
 }
 
+/**
+ * The process that owns a generated-code directory: the dev server or build of the app, a CLI command that loads the
+ * project, or the Node test runner of `vite-hub/test/register`. Each one writes only its own directory, so a CLI
+ * command or a test run never rewrites the files that a running dev server reads.
+ */
+export type ViteHubGeneratedOwner = "app" | (typeof viteHubNestedGeneratedOwners)[number]
+
+/** The owners whose generated code sits in a folder of the same name inside `.vitehub`. */
+export const viteHubNestedGeneratedOwners = ["cli", "node-test"] as const
+
+/** The owner of the generated code that a Vite or Nuxt config writes, from the CLI discovery and Node test markers. */
+export function viteHubGeneratedOwner(config: object): ViteHubGeneratedOwner {
+  if (Reflect.get(config, "vitehubNodeTest") === true) return "node-test"
+  return Reflect.get(config, "vitehubCliDiscovery") === true ? "cli" : "app"
+}
+
+/**
+ * The generated-code folder of an owner, relative to the project root: `.vitehub` for the app, `.vitehub/cli` and
+ * `.vitehub/node-test` for the others. State that the processes share, such as the Email outbox or the Env secret,
+ * stays in `.vitehub`, and so do the declaration files that TypeScript reads, because their contents follow only the
+ * Definitions.
+ */
+export function viteHubGeneratedCodeDir(owner: ViteHubGeneratedOwner = "app"): string {
+  return owner === "app" ? ".vitehub" : `.vitehub/${owner}`
+}
+
+/** The absolute generated-code folder of an owner. See {@link viteHubGeneratedCodeDir}. */
+export function viteHubGeneratedCodeRoot(projectRoot: string, owner: ViteHubGeneratedOwner = "app"): string {
+  return resolve(projectRoot, viteHubGeneratedCodeDir(owner))
+}
+
 export function viteHubEnvAmbientTypesPath(root: string): string {
   return resolve(root, ".vitehub", "types", "env.d.ts")
 }
 
-export function viteHubEnvPublicModulePath(root: string): string {
-  return resolve(root, ".vitehub", "env", "public.mjs")
+export function viteHubEnvPublicModulePath(root: string, owner?: ViteHubGeneratedOwner): string {
+  return resolve(viteHubGeneratedCodeRoot(root, owner), "env", "public.mjs")
 }
 
 export function viteHubEnvPublicModuleTypesPath(root: string): string {
   return resolve(root, ".vitehub", "env", "public.d.ts")
 }
 
-export function viteHubEnvServerModulePath(root: string): string {
-  return resolve(root, ".vitehub", "env", "server.mjs")
+export function viteHubEnvServerModulePath(root: string, owner?: ViteHubGeneratedOwner): string {
+  return resolve(viteHubGeneratedCodeRoot(root, owner), "env", "server.mjs")
 }
 
-export function viteHubEnvDescriptionModulePath(root: string): string {
-  return resolve(root, ".vitehub", "env", "description.mjs")
+export function viteHubEnvDescriptionModulePath(root: string, owner?: ViteHubGeneratedOwner): string {
+  return resolve(viteHubGeneratedCodeRoot(root, owner), "env", "description.mjs")
 }
 
 export function viteHubEnvServerModuleTypesPath(root: string): string {

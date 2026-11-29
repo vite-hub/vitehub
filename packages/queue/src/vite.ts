@@ -1,7 +1,8 @@
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { composeNitroCloudflareProviderOutput, contributeCloudflareProviderOutput, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
-import { createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, hasNitroConfigContext, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, hasNitroConfigContext, isServerEnvironment, resolveViteHubProjectRoot, viteHubGeneratedOwner, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import type { ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit, mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
 import { getHostingProvider, resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
 import { cloneRecord as cloneNitroConfig } from "@vite-hub/internal/object"
@@ -11,7 +12,7 @@ import { normalizeQueueOptions } from "./config.ts"
 import { collectQueueContributions } from "./contributions.ts"
 import { queueDeploymentEnv } from "./deployment-env.ts"
 import { discoverQueueDefinitions } from "./discovery.ts"
-import { createCloudflareQueueBindings, createVercelQueueConsumerRoutes, generatedQueueNitroMiddleware, generatedQueueNitroPlugin, generatedQueueNitroVercelConsumerDir, generatedQueueTestSetup, queuePackageName, writeQueueNitroIntegration } from "./internal/vite-build.ts"
+import { createCloudflareQueueBindings, createVercelQueueConsumerRoutes, queueGeneratedPaths, queuePackageName, writeQueueNitroIntegration } from "./internal/vite-build.ts"
 import type { NormalizedQueueOptions } from "./internal/vite-build.ts"
 import { inspectQueueDefinitions, inspectQueueResources } from "./inspect.ts"
 import { createQueueProvisionStep } from "./provision.ts"
@@ -150,8 +151,8 @@ function isGeneratedNitroRegistration(value: unknown, generatedPath: string): bo
     && (value === generatedPath || value.replaceAll("\\", "/").endsWith(`/${generatedPath}`))
 }
 
-function isGeneratedVercelConsumer(value: unknown): boolean {
-  return typeof value === "string" && value.replaceAll("\\", "/").includes(`${generatedQueueNitroVercelConsumerDir}/`)
+function isGeneratedVercelConsumer(value: unknown, vercelConsumerDir: string): boolean {
+  return typeof value === "string" && value.replaceAll("\\", "/").includes(`${vercelConsumerDir}/`)
 }
 
 function hostsVercelQueueConsumers(nitro: Record<string, unknown>): boolean {
@@ -159,10 +160,10 @@ function hostsVercelQueueConsumers(nitro: Record<string, unknown>): boolean {
   return hosting === "vercel" || (hosting === undefined && Boolean(process.env.VERCEL))
 }
 
-function addVercelQueueConsumers(kit: ReturnType<typeof createNitroServerKit>, definitions: DiscoveredQueueDefinition[], root: string | undefined) {
+function addVercelQueueConsumers(kit: ReturnType<typeof createNitroServerKit>, definitions: DiscoveredQueueDefinition[], root: string | undefined, owner: ViteHubGeneratedOwner) {
   const vercel = cloneNitroConfig(kit.config.vercel)
   const functionRules = cloneNitroConfig(vercel.functionRules)
-  for (const consumer of createVercelQueueConsumerRoutes(definitions)) {
+  for (const consumer of createVercelQueueConsumerRoutes(definitions, owner)) {
     kit.addHandler({ handler: root ? resolve(root, consumer.handler) : consumer.handler, route: consumer.route })
     functionRules[consumer.route] = {
       ...cloneNitroConfig(functionRules[consumer.route]),
@@ -180,13 +181,15 @@ async function mergeNitroConfig(config: object, value: unknown, queue: QueueOpti
   const providerMismatch = queue !== false && nitroHosting && queue && normalizedQueue === undefined
   const runtimeEnabled = queue !== false && !providerMismatch
   const nitroOwnsPaths = hasNitroConfigContext(config)
-  const plugin = nitroOwnsPaths ? resolve(root, generatedQueueNitroPlugin) : generatedQueueNitroPlugin
-  const middleware = nitroOwnsPaths ? resolve(root, generatedQueueNitroMiddleware) : generatedQueueNitroMiddleware
+  const owner = viteHubGeneratedOwner(config)
+  const paths = queueGeneratedPaths(owner)
+  const plugin = nitroOwnsPaths ? resolve(root, paths.plugin) : paths.plugin
+  const middleware = nitroOwnsPaths ? resolve(root, paths.middleware) : paths.middleware
   nitro.plugins = Array.isArray(nitro.plugins)
-    ? nitro.plugins.filter(entry => !isGeneratedNitroRegistration(entry, generatedQueueNitroPlugin))
+    ? nitro.plugins.filter(entry => !isGeneratedNitroRegistration(entry, paths.plugin))
     : []
   nitro.handlers = Array.isArray(nitro.handlers)
-    ? nitro.handlers.filter(handler => !isGeneratedNitroRegistration(handler?.handler, generatedQueueNitroMiddleware) && !isGeneratedVercelConsumer(handler?.handler))
+    ? nitro.handlers.filter(handler => !isGeneratedNitroRegistration(handler?.handler, paths.middleware) && !isGeneratedVercelConsumer(handler?.handler, paths.vercelConsumerDir))
     : []
   const kit = createNitroServerKit(nitro)
   if (!runtimeEnabled) {
@@ -198,7 +201,7 @@ async function mergeNitroConfig(config: object, value: unknown, queue: QueueOpti
   const queueHosting = resolveQueueHosting(queue, resolveQueueHost(config, nitro))
   const resolvedVercelQueue = queueHosting === "vercel" ? normalizeQueueOptions(queue, { hosting: queueHosting }) : undefined
   if (resolvedVercelQueue && resolvedVercelQueue.driver === "vercel" && hostsVercelQueueConsumers(nitro)) {
-    addVercelQueueConsumers(kit, definitions, nitroOwnsPaths ? root : undefined)
+    addVercelQueueConsumers(kit, definitions, nitroOwnsPaths ? root : undefined, owner)
   }
   if (queueHosting !== "cloudflare") {
     contributeCloudflareProviderOutput(providerOutput, { owner: "queue" })
@@ -287,17 +290,19 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
   let databasePlugin: DatabaseVitePlugin | undefined
   let postgresDatabase = false
   const database = () => ({ import: internalOptions.databaseImport, postgres: postgresDatabase })
+  let generatedOwner: ViteHubGeneratedOwner = "app"
   const nodeWrites = new Map<string, {
     cloudflareQueues: boolean
     definitions: DiscoveredQueueDefinition[] | undefined
     development: boolean
     nitroQueue: QueueOptions | undefined
+    owner: ViteHubGeneratedOwner
     postgres: boolean
     queue: QueueOptions | undefined
   }>()
   function recordNodeWrite(rootDir: string, queue: QueueOptions | undefined, host: ViteHubHost | undefined, definitions: DiscoveredQueueDefinition[] | undefined) {
     if (host !== "node") return
-    nodeWrites.set(rootDir, { cloudflareQueues, definitions, development: localDevelopment, nitroQueue, postgres: postgresDatabase, queue })
+    nodeWrites.set(rootDir, { cloudflareQueues, definitions, development: localDevelopment, nitroQueue, owner: generatedOwner, postgres: postgresDatabase, queue })
   }
 
   return {
@@ -346,6 +351,7 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
       queue: {
         async createNitroConfig({ development = false, nitro, projectRoot, root, serverDirs, viteConfig }) {
           const config = viteConfig ?? { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, nitro }
+          if (viteConfig) generatedOwner = viteHubGeneratedOwner(viteConfig)
           const resolvedConfig = resolvedConfigs.get(root)
           const state = resolvedConfig ? buildStates.get(resolvedConfig) : undefined
           const projectQueue = viteConfig
@@ -372,7 +378,7 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
           const nuxtState = { nuxtConfiguredDefinitions, nuxtProjectRoot, resolveNuxtDefinitions }
           nuxtStates.set(root, nuxtState)
           if (state) Object.assign(state, nuxtState)
-          writtenQueue = await writeQueueNitroIntegration(projectRoot, nitroQueue, hosting, cloudflareQueues, definitions, localDevelopment, internalOptions.importBase, database())
+          writtenQueue = await writeQueueNitroIntegration(projectRoot, nitroQueue, hosting, cloudflareQueues, definitions, localDevelopment, internalOptions.importBase, database(), generatedOwner)
           recordNodeWrite(projectRoot, projectQueue, host, definitions)
           return configuredNitro
         },
@@ -380,6 +386,7 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
     },
     async config(config, env) {
       preview = env?.isPreview === true
+      generatedOwner = viteHubGeneratedOwner(config)
       queue = getResolvedFeatureOptions<QueueOptions>(config, "queue") ?? options
       queueOptions.set(resolve(config.root || process.cwd()), queue)
       // SAFETY: Vite preserves this ViteHub server directory field on config, while UserConfig omits framework extensions.
@@ -392,13 +399,14 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
       ;(config as { nitro?: unknown }).nitro = await mergeNitroConfig(config, nitro, queue, outputRoot, discoverViteQueueDefinitions(root, outputRoot, contributions))
       if (process.env.VITEST) {
         const testConfig: UserConfig & { test: { setupFiles: string[] } } = {
-          test: { setupFiles: [resolve(outputRoot, generatedQueueTestSetup)] },
+          test: { setupFiles: [resolve(outputRoot, queueGeneratedPaths(generatedOwner).testSetup)] },
         }
         return testConfig
       }
     },
     async configResolved(config) {
       resolved = config
+      generatedOwner = viteHubGeneratedOwner(config)
       const configuredRoot = frameworkProjectRoot(config)
       const nuxtState = nuxtStates.get(config.root) ?? (configuredRoot ? nuxtStates.get(configuredRoot) : undefined)
       nuxtConfiguredDefinitions = nuxtState?.nuxtConfiguredDefinitions
@@ -425,7 +433,7 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
       nitroQueue = resolvedQueue?.driver && nitroHosting && resolvedQueue.driver !== nitroHosting ? false : queue
       validatesNitroDefinitions = hasNitroConfigContext(config) && nitroQueue !== false
       localDevelopment = config.command === "serve" && !preview
-      writtenQueue = await writeQueueNitroIntegration(outputRoot, nitroQueue, hosting, cloudflareQueues, configuredDefinitions, localDevelopment, internalOptions.importBase, database())
+      writtenQueue = await writeQueueNitroIntegration(outputRoot, nitroQueue, hosting, cloudflareQueues, configuredDefinitions, localDevelopment, internalOptions.importBase, database(), generatedOwner)
       recordNodeWrite(outputRoot, queue, host, configuredDefinitions)
       buildStates.set(config, {
         configuredDefinitions,
@@ -454,7 +462,7 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
       resolved = context.server.config
       const outputRoot = nuxtProjectRoot || frameworkProjectRoot(resolved) || resolve(resolved.root)
       const definitions = resolveNuxtDefinitions?.() ?? discoverViteQueueDefinitions(resolved.root, outputRoot, contributions)
-      writtenQueue = await writeQueueNitroIntegration(outputRoot, nitroQueue, hosting, cloudflareQueues, definitions, localDevelopment, internalOptions.importBase, database())
+      writtenQueue = await writeQueueNitroIntegration(outputRoot, nitroQueue, hosting, cloudflareQueues, definitions, localDevelopment, internalOptions.importBase, database(), generatedOwner)
     },
     async buildStart() {
       const databaseConfig = databasePlugin?.api?.getConfig?.()
@@ -464,7 +472,7 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
         if (write.postgres === postgresDatabase) continue
         write.postgres = postgresDatabase
         hosting = resolveQueueHosting(write.queue, "node", postgresDatabase)
-        writtenQueue = await writeQueueNitroIntegration(rootDir, write.nitroQueue, hosting, write.cloudflareQueues, write.definitions, write.development, internalOptions.importBase, database())
+        writtenQueue = await writeQueueNitroIntegration(rootDir, write.nitroQueue, hosting, write.cloudflareQueues, write.definitions, write.development, internalOptions.importBase, database(), write.owner)
       }
     },
     buildEnd(error) {

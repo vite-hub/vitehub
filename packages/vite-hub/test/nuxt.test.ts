@@ -4615,7 +4615,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(steps).toEqual(["env", "types"])
   })
 
-  it("leaves the Env files that the dev server wrote alone during CLI discovery", async () => {
+  it("writes the Env files of CLI discovery into the CLI root", async () => {
     const prepareEnvTypes = vi.fn()
     const githubToken = { source: "GITHUB_TOKEN" }
     mocks.vitehub.mockReturnValue([
@@ -4630,7 +4630,8 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     // SAFETY: The test exercises runtime support for an Env option not present in the Nuxt schema yet.
     await viteHubNuxtModule({ env: { server: { githubToken } }, host: "node" } as never, nuxt)
 
-    expect(prepareEnvTypes).not.toHaveBeenCalled()
+    expect(prepareEnvTypes).toHaveBeenCalled()
+    expect(prepareEnvTypes.mock.calls.every(call => call[2] === "cli")).toBe(true)
   })
 
   it("removes disabled Email types before collecting generated declarations", async () => {

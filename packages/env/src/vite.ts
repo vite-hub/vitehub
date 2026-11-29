@@ -22,7 +22,9 @@ import {
   viteHubEnvPublicModuleTypesPath,
   viteHubEnvServerModulePath,
   viteHubEnvServerModuleTypesPath,
+  viteHubGeneratedOwner,
 } from "@vite-hub/internal/build/vite"
+import type { ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import MagicString from "magic-string"
 import { loadEnv } from "vite"
 
@@ -84,7 +86,7 @@ export interface EnvVitePluginAPI {
   getPublicEnv: () => Record<string, unknown>
   getServerEnvRegistry: () => EnvRuntimeRegistry
   onServerEnvRegistry: (handler: (registry: EnvRuntimeRegistry, config: UserConfig) => void) => void
-  prepareTypes: (declarations: EnvDeclarations | undefined, viteRoot: string) => Promise<void>
+  prepareTypes: (declarations: EnvDeclarations | undefined, viteRoot: string, owner?: ViteHubGeneratedOwner) => Promise<void>
   /** The declarations of this plugin's options, with the Server Env that ViteHub features add to this Vite config. */
   resolveDeclarations: (config: object) => EnvDeclarations | undefined
   resolveProjectRoot: (viteRoot: string) => string
@@ -182,12 +184,12 @@ export function hubEnv(options: EnvOptions = {}): EnvVitePlugin {
   const createServerEnvRegistry = (declarations: EnvRuntimeConfigOptions | undefined) => createRuntimeRegistry(declarations, { prefix: options.prefix, schemaModules: true })
   const resolveProjectRoot = (viteRoot: string) => resolveViteHubProjectRoot(resolve(viteRoot), { projectRoot: options.projectRoot })
   const runtimeImports = resolveRuntimeImports(options.runtimeImports)
-  const prepareTypes = async (declarations: EnvDeclarations | undefined, viteRoot: string) => {
+  const prepareTypes = async (declarations: EnvDeclarations | undefined, viteRoot: string, owner: ViteHubGeneratedOwner = "app") => {
     const root = resolveProjectRoot(viteRoot)
     const packageRoot = await resolvePackageRoot(viteRoot, root)
     const registry = createServerEnvRegistry(declarations?.server)
     assertConfiguredProviders(registry, resolveProviderModules(options.providers, root))
-    await prepareEnvGeneratedTypes(root, packageRoot, declarations?.public, registry, runtimeImports, resolveSchemaModules(registry, root))
+    await prepareEnvGeneratedTypes(root, packageRoot, declarations?.public, registry, runtimeImports, resolveSchemaModules(registry, root), owner)
   }
   const resolveState = async (config: UserConfig, mode: string, developmentSecret?: string, developmentSecretGenerated?: boolean, developmentSecretEnvKey?: string) => {
     const envConfig = resolveDeclarations(options, config)
@@ -337,7 +339,7 @@ export function hubEnv(options: EnvOptions = {}): EnvVitePlugin {
       const previousGeneratedStateWrite = generatedStateWrites.get(projectRoot) ?? Promise.resolve()
       const generatedStateWrite = previousGeneratedStateWrite.catch(() => undefined).then(async () => {
         const packageRoot = await resolvePackageRoot(config.root, projectRoot)
-        await refreshEnvGeneratedFiles(projectRoot, packageRoot, state.publicConfig, state.publicTypes, state.serverRegistry, runtimeImports, state.providerModules, state.schemaModules, state.developmentSecretEnvKey, state.developmentSecretGenerated)
+        await refreshEnvGeneratedFiles(projectRoot, packageRoot, state.publicConfig, state.publicTypes, state.serverRegistry, runtimeImports, state.providerModules, state.schemaModules, viteHubGeneratedOwner(config), state.developmentSecretEnvKey, state.developmentSecretGenerated)
       })
       generatedStateWrites.set(projectRoot, generatedStateWrite)
       try {
@@ -409,6 +411,7 @@ async function prepareEnvGeneratedTypes(
   serverRegistry: EnvRuntimeRegistry,
   runtimeImports: Required<EnvRuntimeImportSpecifiers>,
   schemaModules: Record<string, string>,
+  owner: ViteHubGeneratedOwner,
 ): Promise<void> {
   const publicTypes = createPublicTypeEntries(publicConfig)
   await Promise.all([
@@ -422,7 +425,7 @@ async function prepareEnvGeneratedTypes(
     writeFileIfChanged(viteHubEnvAmbientTypesPath(root), createViteTypes(publicTypes, serverRegistry, runtimeImports, schemaModules, viteHubEnvAmbientTypesPath(root))),
     writeFileIfChanged(envAccessorTypesPath(root), createEnvAccessorTypes(publicTypes, serverRegistry, runtimeImports, schemaModules, envAccessorTypesPath(root))),
     writeFileIfChanged(viteHubEnvPublicModuleTypesPath(root), createPublicEnvModuleTypes(publicTypes)),
-    writeFileIfChanged(viteHubEnvDescriptionModulePath(root), createServerEnvDescriptionModule(serverRegistry)),
+    writeFileIfChanged(viteHubEnvDescriptionModulePath(root, owner), createServerEnvDescriptionModule(serverRegistry)),
     writeFileIfChanged(viteHubEnvServerModuleTypesPath(root), createServerEnvModuleTypes(serverRegistry, runtimeImports, schemaModules, viteHubEnvServerModuleTypesPath(root))),
   ])
 }
@@ -573,13 +576,14 @@ async function refreshEnvGeneratedFiles(
   runtimeImports: Required<EnvRuntimeImportSpecifiers>,
   providerModules: Record<string, string>,
   schemaModules: Record<string, string>,
+  owner: ViteHubGeneratedOwner,
   developmentSecretEnvKey?: string,
   developmentSecretGenerated?: boolean,
 ): Promise<void> {
   await Promise.all([
     ...(packageRoot && packageRoot !== root
       ? [
-          ...packageEnvModuleWrites(packageRoot, publicConfig, publicTypes, serverRegistry, runtimeImports, providerModules, schemaModules, developmentSecretEnvKey, developmentSecretGenerated),
+          ...packageEnvModuleWrites(packageRoot, publicConfig, publicTypes, serverRegistry, runtimeImports, providerModules, schemaModules, owner, developmentSecretEnvKey, developmentSecretGenerated),
           writeFileIfChanged(
             viteHubEnvAmbientTypesPath(packageRoot),
             createAmbientTypesReference(packageRoot, root),
@@ -588,12 +592,12 @@ async function refreshEnvGeneratedFiles(
       : []),
     writeFileIfChanged(viteHubEnvAmbientTypesPath(root), createViteTypes(publicTypes, serverRegistry, runtimeImports, schemaModules, viteHubEnvAmbientTypesPath(root))),
     writeFileIfChanged(envAccessorTypesPath(root), createEnvAccessorTypes(publicTypes, serverRegistry, runtimeImports, schemaModules, envAccessorTypesPath(root))),
-    writeFileIfChanged(viteHubEnvPublicModulePath(root), createPublicEnvModule(publicConfig)),
+    writeFileIfChanged(viteHubEnvPublicModulePath(root, owner), createPublicEnvModule(publicConfig)),
     writeFileIfChanged(viteHubEnvPublicModuleTypesPath(root), createPublicEnvModuleTypes(publicTypes)),
-    writeFileIfChanged(viteHubEnvDescriptionModulePath(root), createServerEnvDescriptionModule(serverRegistry)),
+    writeFileIfChanged(viteHubEnvDescriptionModulePath(root, owner), createServerEnvDescriptionModule(serverRegistry)),
     writeFileIfChanged(
-      viteHubEnvServerModulePath(root),
-      createServerEnvModule(serverRegistry, runtimeImports, providerModules, schemaModules, viteHubEnvServerModulePath(root), developmentSecretEnvKey, developmentSecretGenerated),
+      viteHubEnvServerModulePath(root, owner),
+      createServerEnvModule(serverRegistry, runtimeImports, providerModules, schemaModules, viteHubEnvServerModulePath(root, owner), developmentSecretEnvKey, developmentSecretGenerated),
     ),
     writeFileIfChanged(viteHubEnvServerModuleTypesPath(root), createServerEnvModuleTypes(serverRegistry, runtimeImports, schemaModules, viteHubEnvServerModuleTypesPath(root))),
   ])
@@ -613,15 +617,16 @@ function packageEnvModuleWrites(
   runtimeImports: Required<EnvRuntimeImportSpecifiers>,
   providerModules: Record<string, string>,
   schemaModules: Record<string, string>,
+  owner: ViteHubGeneratedOwner,
   developmentSecretEnvKey?: string,
   developmentSecretGenerated?: boolean,
 ): Promise<void>[] {
   return [
-    writeFileIfChanged(viteHubEnvPublicModulePath(root), createPublicEnvModule(publicConfig)),
+    writeFileIfChanged(viteHubEnvPublicModulePath(root, owner), createPublicEnvModule(publicConfig)),
     writeFileIfChanged(viteHubEnvPublicModuleTypesPath(root), createPublicEnvModuleTypes(publicTypes)),
     writeFileIfChanged(
-      viteHubEnvServerModulePath(root),
-      createServerEnvModule(serverRegistry, runtimeImports, providerModules, schemaModules, viteHubEnvServerModulePath(root), developmentSecretEnvKey, developmentSecretGenerated),
+      viteHubEnvServerModulePath(root, owner),
+      createServerEnvModule(serverRegistry, runtimeImports, providerModules, schemaModules, viteHubEnvServerModulePath(root, owner), developmentSecretEnvKey, developmentSecretGenerated),
     ),
     writeFileIfChanged(viteHubEnvServerModuleTypesPath(root), createServerEnvModuleTypes(serverRegistry, runtimeImports, schemaModules, viteHubEnvServerModuleTypesPath(root))),
   ]

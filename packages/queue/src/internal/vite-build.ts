@@ -4,7 +4,9 @@ import { mkdir, readdir, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, resolve } from "node:path"
 
-import { computePackageDir, createImportPath, ensureGeneratedDir, resolveRuntimeModule as resolveRuntimeFromPkg } from "@vite-hub/internal/build/paths"
+import { computePackageDir, createImportPath, resolveRuntimeModule as resolveRuntimeFromPkg } from "@vite-hub/internal/build/paths"
+import { viteHubGeneratedCodeDir } from "@vite-hub/internal/build/vite"
+import type { ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import { createRuntimeRegistryContents, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 
 import { defaultLocalQueueBase, normalizeQueueOptions } from "../config.ts"
@@ -22,10 +24,18 @@ export const queuePackageName = "@vite-hub/queue"
 const productName = "queue"
 
 const generatedRegistryFileName = "registry.mjs"
-export const generatedQueueTestSetup = ".vitehub/queue/test-setup.mjs"
-export const generatedQueueNitroPlugin = ".vitehub/nitro/queue/plugin.ts"
-export const generatedQueueNitroMiddleware = ".vitehub/nitro/queue/middleware.ts"
-export const generatedQueueNitroVercelConsumerDir = ".vitehub/nitro/queue/vercel"
+/** The generated Queue files of an owner, relative to the project root. */
+export function queueGeneratedPaths(owner: ViteHubGeneratedOwner = "app") {
+  const dir = viteHubGeneratedCodeDir(owner)
+  return {
+    middleware: `${dir}/nitro/queue/middleware.ts`,
+    plugin: `${dir}/nitro/queue/plugin.ts`,
+    registryDir: `${dir}/${productName}`,
+    testSetup: `${dir}/${productName}/test-setup.mjs`,
+    vercelConsumerDir: `${dir}/nitro/queue/vercel`,
+  }
+}
+
 const vercelQueueConsumerRoutePrefix = "/api/vitehub/queues/vercel"
 const packageDir = computePackageDir(import.meta.url)
 const packageRequire = createRequire(resolve(packageDir, "package.json"))
@@ -217,12 +227,13 @@ function renderNitroMiddleware(middlewareFile: string, queueConfig: NormalizedQu
 }
 
 /** Writes the generated Queue integration and returns the Queue config that its Nitro plugin uses. */
-export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOptions | undefined, hosting: string, cloudflareQueues = true, definitions: DiscoveredQueueDefinition[] = discoverQueueDefinitions({ rootDir }), development = false, importBase: string = queuePackageName, database: QueueDatabaseIntegration = {}): Promise<NormalizedQueueOptions> {
+export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOptions | undefined, hosting: string, cloudflareQueues = true, definitions: DiscoveredQueueDefinition[] = discoverQueueDefinitions({ rootDir }), development = false, importBase: string = queuePackageName, database: QueueDatabaseIntegration = {}, owner: ViteHubGeneratedOwner = "app"): Promise<NormalizedQueueOptions> {
+  const paths = queueGeneratedPaths(owner)
   await writeQueueTypes(rootDir, definitions, importBase)
-  const generatedDir = ensureGeneratedDir(rootDir, productName)
+  const generatedDir = resolve(rootDir, paths.registryDir)
   const registryFile = resolve(generatedDir, generatedRegistryFileName)
-  const pluginFile = resolve(rootDir, generatedQueueNitroPlugin)
-  const middlewareFile = resolve(rootDir, generatedQueueNitroMiddleware)
+  const pluginFile = resolve(rootDir, paths.plugin)
+  const middlewareFile = resolve(rootDir, paths.middleware)
   const queueConfig = resolveOutputQueueConfig(typeof queue === "undefined" ? {} : queue, hosting, database.postgres === true)
   const queueDefinitions = cloudflareQueues && queueConfig !== false && queueConfig.driver === "cloudflare"
     ? createCloudflareQueueDefinitionNames(definitions, queueConfig.namePrefix)
@@ -232,8 +243,8 @@ export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOp
     mkdir(dirname(pluginFile), { recursive: true }),
     mkdir(generatedDir, { recursive: true }),
   ])
-  const vercelConsumerDir = resolve(rootDir, generatedQueueNitroVercelConsumerDir)
-  const vercelConsumers = queueConfig !== false && queueConfig.driver === "vercel" ? createVercelQueueConsumerRoutes(definitions) : []
+  const vercelConsumerDir = resolve(rootDir, paths.vercelConsumerDir)
+  const vercelConsumers = queueConfig !== false && queueConfig.driver === "vercel" ? createVercelQueueConsumerRoutes(definitions, owner) : []
   const vercelConsumerFiles = new Set(vercelConsumers.map((consumer) => resolve(rootDir, consumer.handler)))
   const staleVercelConsumerFiles = (await readdir(vercelConsumerDir).catch(() => []))
     .map((name) => resolve(vercelConsumerDir, name))
@@ -247,8 +258,8 @@ export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOp
       const file = resolve(rootDir, consumer.handler)
       await writeFileIfChanged(file, renderVercelQueueConsumerHandler(file, consumer.name))
     }),
-    ...(process.env.VITEST ? [writeFileIfChanged(resolve(rootDir, generatedQueueTestSetup), [
-      `import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(resolve(rootDir, generatedQueueTestSetup), resolveRuntimeModule("internal/runtime/state")))}`,
+    ...(process.env.VITEST ? [writeFileIfChanged(resolve(rootDir, paths.testSetup), [
+      `import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(resolve(rootDir, paths.testSetup), resolveRuntimeModule("internal/runtime/state")))}`,
       `import registry from "./${generatedRegistryFileName}"`,
       `setQueueRuntimeConfig(${JSON.stringify(queueConfig)})`,
       "setQueueRuntimeRegistry(registry)",
@@ -280,7 +291,8 @@ function sanitizeVercelConsumerName(functionPath: string) {
  * Maps each Queue Definition to a Nitro route with a Vercel queue trigger.
  * The consumer name keeps the function path of earlier ViteHub releases, so a redeploy keeps the Vercel consumer group.
  */
-export function createVercelQueueConsumerRoutes(definitions: DiscoveredQueueDefinition[]): VercelQueueConsumerRoute[] {
+export function createVercelQueueConsumerRoutes(definitions: DiscoveredQueueDefinition[], owner: ViteHubGeneratedOwner = "app"): VercelQueueConsumerRoute[] {
+  const { vercelConsumerDir } = queueGeneratedPaths(owner)
   const routes = new Map<string, DiscoveredQueueDefinition>()
   return definitions.map((definition) => {
     const segments = definition.name.replace(/[^a-z0-9/_-]+/gi, "_").split("/")
@@ -293,7 +305,7 @@ export function createVercelQueueConsumerRoutes(definitions: DiscoveredQueueDefi
     const consumer = sanitizeVercelConsumerName(`${route.slice(1)}.func`)
     return {
       consumer,
-      handler: `${generatedQueueNitroVercelConsumerDir}/${consumer}.mjs`,
+      handler: `${vercelConsumerDir}/${consumer}.mjs`,
       name: definition.name,
       route,
       topic: getVercelQueueTopicName(definition.name),

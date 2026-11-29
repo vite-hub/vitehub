@@ -4,7 +4,9 @@ import { join, resolve } from "node:path"
 
 import { afterEach, expect, it } from "vitest"
 
-import { generatedQueueNitroMiddleware, generatedQueueNitroPlugin, generatedQueueNitroVercelConsumerDir, writeQueueNitroIntegration } from "../src/internal/vite-build.ts"
+import { queueGeneratedPaths, writeQueueNitroIntegration } from "../src/internal/vite-build.ts"
+
+const paths = queueGeneratedPaths()
 
 const roots: string[] = []
 
@@ -23,12 +25,12 @@ it("keeps generated Queue files untouched when their contents do not change", as
   await writeFile(handler, "export default { handler: async () => undefined }\n")
   const definitions = [{ handler, name: "welcome" }]
   await writeQueueNitroIntegration(root, { driver: "vercel" }, "vercel", true, definitions)
-  const consumerDir = resolve(root, generatedQueueNitroVercelConsumerDir)
+  const consumerDir = resolve(root, paths.vercelConsumerDir)
   const files = [
     resolve(root, ".vitehub/queue.d.ts"),
     resolve(root, ".vitehub/queue/registry.mjs"),
-    resolve(root, generatedQueueNitroPlugin),
-    resolve(root, generatedQueueNitroMiddleware),
+    resolve(root, paths.plugin),
+    resolve(root, paths.middleware),
     ...(await readdir(consumerDir)).map(name => resolve(consumerDir, name)),
   ]
   const past = new Date(Date.now() - 60_000)

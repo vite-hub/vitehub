@@ -4,7 +4,7 @@ import { basename, dirname, relative, resolve } from "node:path"
 
 import { createRuntimeRegistryContents, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
-import { VITEHUB_SERVER_DIRS, isProductionBuild, resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
+import { VITEHUB_SERVER_DIRS, isProductionBuild, resolveViteHubProjectRoot, viteHubGeneratedCodeRoot, viteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
@@ -269,7 +269,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       const host = resolveHost({ nitro })
       const provider = getHostingProvider(host)
       const driver = options.driver || "auto"
-      const directory = resolve(root, ".vitehub/nitro/realtime")
+      const directory = resolve(viteHubGeneratedCodeRoot(root, viteHubGeneratedOwner(config)), "nitro", "realtime")
       const build = isProductionBuild(config, environment)
       const shared = host === "vercel"
       const node = !host || host === "node" || shared

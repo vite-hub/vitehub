@@ -27,10 +27,10 @@ async function startVite(): Promise<ViteDevServer> {
   let created: ViteDevServer | undefined
   // The `vite.config.ts` of the app, or the Vite options of its `nuxt.config.ts`, in the `test` mode of Vitest.
   await loadViteHubCliConfig(root, "serve", "test", {
+    nodeTest: true,
     async resolveViteConfig(inlineConfig, _command, mode) {
-      const runtimeConfig = { ...inlineConfig, vitehubNodeTest: true }
       created = await createServer({
-        ...runtimeConfig,
+        ...inlineConfig,
         appType: "custom",
         mode,
         logLevel: inlineConfig.logLevel ?? "warn",
