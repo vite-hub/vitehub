@@ -96,6 +96,50 @@ describe("document collections", { timeout: 30_000 }, () => {
     await expect(renderContentHtml(page.items[0]!)).rejects.toMatchObject({ code: "CONTENT_RENDER_NODES_MISSING" })
   })
 
+  it("parses the selected file like a path read and reuses nodes for its digest", async () => {
+    const workspace = await historyWorkspace()
+    const post = vi.fn()
+    const content = defineContent({
+      workspace,
+      collections: { posts: documents({ path: "posts/**/*.md", fields }) },
+      logger: false,
+      markdown: {
+        preset: false,
+        plugins: [{
+          name: "subtitle",
+          post(state) {
+            post()
+            if (typeof state.tree.frontmatter.subtitle === "string") state.tree.nodes.unshift(["p", {}, state.tree.frontmatter.subtitle])
+          },
+        }],
+      },
+      hooks: { "file:parsed": ({ file }) => {
+        if (file && !file.meta.partial) file.nodes.push(["p", {}, "Edited by the team"])
+      } },
+    })
+    cleanup.push(() => content.dispose())
+    const posts = content.collection("posts")
+    const history = useWorkspace(workspace as never, { mode: "write" }).history
+    const text = "---\ntitle: Hello\ndate: 2026-10-14\nsubtitle: From the file\n---\n\n[link](https://example.test"
+    const revision = await history.commit({ ref: "draft", ifHead: null, changes: { put: { "posts/hello.md": text } } })
+    await content.publish()
+    const path = await content.get("/posts/hello")
+    expect(path?.nodes).toContainEqual(["p", {}, "From the file"])
+    expect(path?.nodes).toContainEqual(["p", {}, "Edited by the team"])
+    post.mockClear()
+    const document = await posts.get("hello")
+    expect(document?.data).not.toHaveProperty("subtitle")
+    expect(document?.nodes).toEqual(path?.nodes)
+    expect((await posts.get("hello"))?.nodes).toEqual(path?.nodes)
+    expect(post).toHaveBeenCalledTimes(1)
+
+    await posts.save("hello", { ...hello, body: "New draft" })
+    const draft = (await posts.get("hello", { ref: "draft" }))!
+    expect(await renderContentHtml(draft)).toContain("<p>New draft</p>")
+    expect((await posts.get("hello", { revision: revision.id }))?.nodes).toEqual(path?.nodes)
+    expect(post).toHaveBeenCalledTimes(2)
+  })
+
   it("saves validated documents to the draft ref and reads them back", async () => {
     const { posts } = await setup()
     const saved = await posts.save("hello", hello, { ifDigest: null })

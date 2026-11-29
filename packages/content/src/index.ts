@@ -3,8 +3,6 @@ import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { warnDiagnostic } from "./diagnostic-log.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { buildArtifact, contentHub } from "comark-content"
-import { createMarkdownParser } from "comark"
-import type { MarkdownDocument } from "comark"
 import comarkUi from "comark-ui/html"
 import json from "comark-content/plugins/json"
 import yaml from "comark-content/plugins/yaml"
@@ -88,6 +86,7 @@ import type {
 import type { ContentPageMarkdown, ContentPageSummary, ContentPagesOptions } from "./mcp.ts"
 import type { ContentDocumentCopyRenderer, ContentRoutedPage, ContentSitemapEntry, ContentSitemapOptions, DefineContentSeoOptions } from "./sitemap.ts"
 import type { ContentCollectionsRuntime, ContentHistorySource } from "./collections-types.ts"
+import type { ContentCollectionsOptions } from "./collections-runtime.ts"
 import type { ContentSessions } from "./sessions.ts"
 export { contentSource } from "./content-source.ts"
 export { contentCheckLimits, contentCheckRules } from "./check.ts"
@@ -685,8 +684,17 @@ export function defineContent<
         previewFrame: () => preview.frame(),
         live,
         ...(presetDefaults.publish ? { publish: presetDefaults.publish } : {}),
-        parseMarkdown: markdownNodes(sharedOptions.markdown),
-      })
+        async parseMarkdown(name, path, text, schema) {
+          const source: ComarkContentSource = { schema, keys: () => [path], getItem: () => text, getItemRaw: () => text }
+          const instance = createContentInstance(name, source, { ...sharedOptions, cache: false, basePath: "/api/content" })
+          try {
+            return (await instance.get(`${name}/${path}`))?.nodes ?? []
+          }
+          finally {
+            await instance.dispose()
+          }
+        },
+      } satisfies ContentCollectionsOptions)
     : undefined
   const collectionInstances: Array<{ instance: ComarkContent, source: ContentHistorySource }> = []
   for (const [name, definition] of collectionEntries) {
@@ -1463,12 +1471,4 @@ async function rewriteJsonLinks(response: Response, prefix: string, query: strin
   headers.delete("content-length")
   headers.delete("etag")
   return new Response(JSON.stringify(rewriteContentLinks(await response.json(), prefix, query)), { status: response.status, statusText: response.statusText, headers })
-}
-
-function markdownNodes(options: ContentOptions["markdown"]): (text: string) => Promise<MarkdownDocument["nodes"]> {
-  let parse: ReturnType<typeof createMarkdownParser> | undefined
-  return async (text) => {
-    parse ??= createMarkdownParser(options)
-    return (await parse(text)).nodes
-  }
 }
