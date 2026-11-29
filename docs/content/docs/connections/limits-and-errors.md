@@ -126,7 +126,7 @@ The provider rejected the request.
 
 ### CONNECTIONS_REQUEST_FAILED
 
-Read the server logs.
+The request failed with an error that is not a ViteHub error. The server log identifies the route, failure stage, and action when known. It leaves out exception details that may contain credentials. A ViteHub error from the app, such as `ENV_REQUIRED_MISSING` for a missing `GOOGLE_CLIENT_ID`, shows its own code and message instead.
 
 ### CONNECTIONS_ROUTE_NOT_FOUND
 
@@ -166,7 +166,7 @@ The grant lacks plan scopes. Connect again and allow plan usage. ViteHub does no
 
 ### CONNECTIONS_CHATGPT_CLIENT
 
-App code cannot use a ChatGPT grant with `useConnection().fetch()` or `.call()`. Set the Codex Driver gateway to `chatgpt()` from `vite-hub/gateways`.
+App code cannot use a ChatGPT grant with `useConnection().fetch()` or a Connection method. Set the Codex Driver gateway to `chatgpt()` from `vite-hub/gateways`.
 
 ### CONNECTIONS_CHATGPT_TRANSFER
 

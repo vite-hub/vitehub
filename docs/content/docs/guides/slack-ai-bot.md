@@ -180,7 +180,80 @@ SLACK_SIGNING_SECRET=your-signing-secret
 AI_GATEWAY_API_KEY=your-ai-gateway-key
 ```
 
-Do not commit `.env`. Slack values are not declared in [Server Env](/docs/env), because your adapter code reads them, not `slack()`.
+Do not commit `.env`. ViteHub declares both Slack values in [Server Env](/docs/env) as optional secrets, so the Console and `vitehub env list` show them. They stay optional because your adapter code reads them, not `slack()`. The adapter reads only `SLACK_BOT_TOKEN` and `SLACK_SIGNING_SECRET`, so these declarations have no `VITEHUB_` name. To make `vitehub env check` and the Wrangler config require them, declare them with the same names:
+
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+import { env } from 'vite-hub/env'
+
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    agent: true,
+    env: {
+      server: {
+        slack: {
+          botToken: env({ secret: true, source: env.source('SLACK_BOT_TOKEN', { canonical: false }) }),
+          signingSecret: env({ secret: true, source: env.source('SLACK_SIGNING_SECRET', { canonical: false }) }),
+        },
+      },
+    },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Nitro"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { nitro } from 'nitro/vite'
+import { vitehub } from 'vite-hub'
+import { env } from 'vite-hub/env'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      agent: true,
+      env: {
+        server: {
+          slack: {
+            botToken: env({ secret: true, source: env.source('SLACK_BOT_TOKEN', { canonical: false }) }),
+            signingSecret: env({ secret: true, source: env.source('SLACK_SIGNING_SECRET', { canonical: false }) }),
+          },
+        },
+      },
+    }),
+    nitro(),
+  ],
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+import { env } from 'vite-hub/env'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      agent: true,
+      env: {
+        server: {
+          slack: {
+            botToken: env({ secret: true, source: env.source('SLACK_BOT_TOKEN', { canonical: false }) }),
+            signingSecret: env({ secret: true, source: env.source('SLACK_SIGNING_SECRET', { canonical: false }) }),
+          },
+        },
+      },
+    }),
+  ],
+})
+```
+:::
+::
 
 ## Test the bot locally
 

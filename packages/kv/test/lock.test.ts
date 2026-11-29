@@ -75,6 +75,13 @@ const targets: Target[] = [
       })
     },
   },
+  {
+    name: "fs-lite",
+    stores(count) {
+      const store: ResolvedKVStoreConfig = { driver: "fs-lite", base: join(root, randomUUID()) }
+      return Array.from({ length: count }, () => track(createHostedKVStorage({ store })))
+    },
+  },
   ...postgresUrl
     ? [{
         name: "database on Postgres",
@@ -125,19 +132,19 @@ describe("kv.lock()", () => {
       store: { driver: "database", database: "default", namespace: `test-${randomUUID()}` },
       stores: {
         default: { driver: "database", database: "default", namespace: `test-${randomUUID()}` },
-        files: { driver: "fs-lite", base: join(root, randomUUID()) },
+        edge: { driver: "cloudflare", binding: "KV" },
       },
     }
     fixture.loadDatabases = libsqlDatabases()
     const callback = vi.fn()
 
-    const [error, data] = await kv.store("files").lock("cron:daily", { ttl: 30 }).run(callback)
+    const [error, data] = await kv.store("edge").lock("cron:daily", { ttl: 30 }).run(callback)
 
     expect(data).toBeUndefined()
     expect(error).toMatchObject({ code: "KV_UNSUPPORTED_OPERATION" })
     expect(error?.fix).toContain("`redis`, `database`, or `upstash`")
     expect(callback).not.toHaveBeenCalled()
-    expect((await kv.store("files").lock("cron:daily", { ttl: 30 }).acquire())[0]).toMatchObject({ code: "KV_UNSUPPORTED_OPERATION" })
+    expect((await kv.store("edge").lock("cron:daily", { ttl: 30 }).acquire())[0]).toMatchObject({ code: "KV_UNSUPPORTED_OPERATION" })
   })
 
   it("rejects an invalid ttl or wait before it touches the store", async () => {

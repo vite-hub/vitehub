@@ -1,5 +1,5 @@
 import type { CommentDelivery, CommentMessage, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
-import { type Component, computed, defineComponent, h, nextTick, type PropType, provide, ref, type Ref, type SlotsType, type VNode } from "vue";
+import { type Component, computed, defineComponent, h, inject, nextTick, type PropType, provide, ref, type Ref, type SlotsType, type VNode } from "vue";
 import { RollNumber } from "./motion.ts";
 import {
   commentThreadPortals,
@@ -11,7 +11,7 @@ import {
 } from "../internal/comment-outside.ts";
 import { mentionPlugin, mentionTag } from "../internal/comment-mentions.ts";
 import { displayName, writerName, writerPerson } from "../internal/comment-person.ts";
-import { commentTitle, deliveryAttributes, messagesSinceResolved } from "../internal/comment-status.ts";
+import { commentHeading, commentTitle, deliveryAttributes, messagesSinceResolved } from "../internal/comment-status.ts";
 import { injectComments } from "../internal/comments-context.ts";
 import { type CommentCan, type CommentThreadAction, defaultCommentCan } from "../headless/comments.ts";
 import { ImageGallery } from "../internal/image-gallery.ts";
@@ -41,7 +41,7 @@ export interface CommentAttachmentLink {
  */
 export type CommentAttachmentUrl = (key: string) => string | CommentAttachmentLink | undefined;
 
-/** The scope of the `body` and `attachments` slots of `CommentReply`. */
+/** The scope of the `body`, `attachments`, and `footer` slots of `CommentReply`. */
 export interface CommentReplySlotScope {
   message: CommentMessage;
 }
@@ -64,6 +64,8 @@ export type CommentReplySlots = {
   body?: (scope: CommentReplySlotScope) => VNode[];
   /** The attachments of the message. Replaces the default thumbnails. */
   attachments?: (scope: CommentReplySlotScope) => VNode[];
+  /** Below the text and attachments of the message, such as actions on it. Hidden while it is edited and in previews. */
+  footer?: (scope: CommentReplySlotScope) => VNode[];
   /**
    * Below a message that has not reached the server, such as "Waiting to send" or a refusal with Retry and Discard.
    * Nothing shows without it. The message also gets `data-pending` or `data-failed`.
@@ -306,6 +308,7 @@ export const CommentReply = defineComponent({
                   value: message.body,
                 })),
             editing.value || props.compact ? null : (slots.attachments?.({ message }) ?? attachmentList(message, props.attachmentUrl, UIcon, icons.value.file)),
+            editing.value || props.compact || !slots.footer ? null : h("div", { "data-slot": "comment-reply-footer" }, slots.footer({ message })),
             !editing.value && message.delivery ? statusOf(message, message.delivery) : null,
             confirming.value
               ? h("div", { "aria-label": "Confirm delete", "data-slot": "comment-reply-confirm", role: "group" }, [
@@ -409,7 +412,7 @@ export const CommentThread = defineComponent({
     const sending = ref(false);
     const failure = ref<string | undefined>();
     const composer = ref<{ focus: () => void } | null>(null);
-    const portals = new Set<Ref<HTMLElement | undefined>>();
+    const portals = inject(commentThreadPortals, undefined) ?? new Set<Ref<HTMLElement | undefined>>();
     provide(commentThreadPortals, portals);
 
     const user = computed(() => props.user ?? comments?.user.value);
@@ -482,6 +485,7 @@ export const CommentThread = defineComponent({
     const replySlots = () => ({
       ...(slots.body ? { body: slots.body } : {}),
       ...(slots.attachments ? { attachments: slots.attachments } : {}),
+      ...(slots.footer ? { footer: slots.footer } : {}),
       ...(slots.status ? { status: slots.status } : {}),
       ...(slots["mention-item"] ? { "mention-item": slots["mention-item"] } : {}),
       ...(slots["mention-empty"] ? { "mention-empty": slots["mention-empty"] } : {}),
@@ -522,7 +526,7 @@ export const CommentThread = defineComponent({
         [
           h("header", { "data-slot": "comment-thread-header" }, [
             back ? h(UButton, { "aria-label": "Back to comments", color: "neutral", icon: icons.value.arrowLeft, onClick: close, size: "xs", variant: "ghost" }) : null,
-            h("span", { "data-slot": "comment-thread-title" }, commentTitle(thread)),
+            h("span", { "data-slot": "comment-thread-title" }, commentHeading(thread)),
             h("span", { "data-slot": "comment-thread-spacer" }),
             slots.actions ? h("div", { "data-slot": "comment-thread-actions" }, slots.actions({ thread })) : null,
             !allowed("resolve") ? null : h(UButton, {
