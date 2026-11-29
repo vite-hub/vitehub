@@ -7,7 +7,7 @@ import { computed, useAttrs } from "vue";
 import { Tooltip } from "../tooltip/index.ts";
 import type { RelativeTimeProps } from "./types.ts";
 
-defineOptions({ name: "RelativeTime", inheritAttrs: false });
+defineOptions({ inheritAttrs: false });
 const { at, threshold = "3w", format = "long", locale = "en", plain = false } = defineProps<RelativeTimeProps>();
 const attrs = useAttrs();
 const { time, tip } = useRelativeTime(() => ({ at, threshold, format, locale }));

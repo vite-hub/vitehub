@@ -43,6 +43,6 @@ const choices = {
 <template>
   <div data-slot="example-filter-search" style="display: flex; flex-direction: column; gap: 0.75rem; max-width: 28rem">
     <FilterSearch :choices="choices" label="Filter suppliers" placeholder="Try: suppliers except vak" />
-    <p style="margin: 0; font-size: 0.875rem">{{ shown.join(", ") }}</p>
+    <output data-slot="example-filter-search-shown" style="font-size: 0.875rem">{{ shown.join(", ") }}</output>
   </div>
 </template>

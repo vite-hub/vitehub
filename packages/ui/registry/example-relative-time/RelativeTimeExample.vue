@@ -14,7 +14,7 @@ const deploys = [
 
 <template>
   <ul data-slot="example-relative-time" style="display: flex; flex-direction: column; gap: 0.5rem; max-width: 24rem; font-size: 0.875rem">
-    <li v-for="deploy in deploys" :key="deploy.id" style="display: flex; justify-content: space-between; gap: 1rem">
+    <li v-for="deploy in deploys" :key="deploy.id" data-slot="example-relative-time-row" style="display: flex; justify-content: space-between; gap: 1rem">
       <span style="font-family: var(--font-mono, monospace)">{{ deploy.branch }}</span>
       <RelativeTime :at="deploy.at" format="short" />
     </li>

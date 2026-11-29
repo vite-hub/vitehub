@@ -6,7 +6,6 @@ import { ChoicesInput, ChoicesInputClear, ChoicesInputError, ChoicesInputField, 
 import { computed, useSlots } from "vue";
 import type { FilterSearchProps, FilterSearchSlots } from "./types.ts";
 
-defineOptions({ name: "FilterSearch" });
 const { choices, label = "Search", clearLabel = "Clear", placeholder, size = "md" } = defineProps<FilterSearchProps>();
 defineSlots<FilterSearchSlots>();
 const slots = useSlots();

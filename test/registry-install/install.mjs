@@ -597,7 +597,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await search.fill("suppliers except vak");
         await search.press("Enter");
         await page.locator("[data-slot=filter-search-spinner]").waitFor();
-        await page.locator("[data-slot=example-filter-search] p", { hasText: "Acme, Nordic Parts" }).waitFor();
+        await page.locator("[data-slot=example-filter-search-shown]", { hasText: "Acme, Nordic Parts" }).waitFor();
         await page.locator("[data-slot=example-filter-search]").getByRole("button", { name: "Clear" }).click();
         assert.equal(await search.inputValue(), "");
 

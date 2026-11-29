@@ -13,6 +13,6 @@ const size = ref<DeviceFrameSize>({ on: true, id: "iphone", width: 393, height: 
         <p style="margin: 0">This page gets exactly that many CSS pixels, so its media queries see the device.</p>
       </div>
     </DeviceFrame>
-    <button v-if="!size.on" style="align-self: flex-start; margin: 0.75rem" type="button" @click="size = { ...size, on: true }">Device mode</button>
+    <button v-if="!size.on" data-slot="example-device-frame-on" style="align-self: flex-start; margin: 0.75rem" type="button" @click="size = { ...size, on: true }">Device mode</button>
   </div>
 </template>
