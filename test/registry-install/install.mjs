@@ -588,7 +588,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await page.locator("time[data-slot=relative-time][data-mode=relative]").nth(2).waitFor();
         assert.equal(await page.locator("time[data-slot=relative-time][data-mode=relative]").count(), 3);
         await time.first().hover();
-        await page.locator("[data-slot=tooltip-content][role=tooltip]").first().waitFor();
+        await page.getByRole("tooltip").filter({ hasText: /\d{4}/ }).waitFor();
         await page.mouse.move(0, 0);
 
         const search = page.getByRole("textbox", { name: "Filter suppliers" });
