@@ -24,7 +24,12 @@ A CI build that never deploys can set the all-zero ID,
 `00000000-0000-0000-0000-000000000000`. The build check accepts it, and
 ViteHub leaves it out of the generated `wrangler.json`, as
 [Try the Cloudflare build](/docs/database/hosts#try-the-cloudflare-build-with-wrangler-dev)
-explains. If you deploy that build, Wrangler provisions a new database.
+explains.
+
+Do not deploy a build that uses the placeholder. Without the ID, Wrangler
+can bind an existing database with the same name in your Cloudflare account
+or create one. Before deploying, rebuild with the ID of the database you
+intend to use.
 
 Create a new database with Wrangler, and note the name and the `database_id`
 in the output:
