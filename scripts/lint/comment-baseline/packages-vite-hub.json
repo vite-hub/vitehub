@@ -328,7 +328,6 @@
   "packages/vite-hub/test/console-comment-thread-dismissal.test.ts": 1,
   "packages/vite-hub/test/console-content.browser.mjs": 2,
   "packages/vite-hub/test/console-contributed-refresh.test.ts": 2,
-  "packages/vite-hub/test/console-contributions.test.ts": 4,
   "packages/vite-hub/test/console-d1-journal.test.ts": 4,
   "packages/vite-hub/test/console-database-selection.test.ts": 1,
   "packages/vite-hub/test/console-database-sticky-header.test.ts": 2,
