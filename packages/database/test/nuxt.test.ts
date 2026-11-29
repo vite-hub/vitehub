@@ -2308,6 +2308,50 @@ describe("Database Nuxt integration", () => {
   })
 })
 
+it.each([
+  { name: "explicit preset", preset: "vercel", code: "DATABASE_MISSING_HOSTED_CONNECTION" },
+  { name: "Nitro config file", configFile: true, code: "DATABASE_MISSING_HOSTED_CONNECTION" },
+  { name: "native-only D1", preset: "vercel", nativeD1: true, code: "DATABASE_MISSING_HOSTED_CONNECTION" },
+  { name: "libSQL", configFile: true, options: "connection: { url: 'libsql://database.example.com' }," },
+  { name: "deployment Env", preset: "vercel", options: "connection: { url: env({ source: env.source('VITEHUB_TEST_DEPLOYMENT_URL') }) }," },
+  { name: "computed URL", preset: "vercel", options: "connection: { url: ['libsql:', '//database.example.com'].join('') }," },
+  { name: "provisioned D1 HTTP", preset: "vercel", options: "cloudflare: { http: true },", provisioned: true },
+  { name: "inherited D1 HTTP", preset: "vercel", nativeD1: true, options: "cloudflare: { http: true }," },
+  { name: "prepare", configFile: true, prepare: true },
+  { name: "CLI discovery", configFile: true, discovery: true },
+  { name: "explicit migrateOnStart", configFile: true, options: "connection: { url: 'libsql://database.example.com' },", migrateOnStart: true, code: "DATABASE_MIGRATE_ON_START_UNSUPPORTED" },
+])("checks Vercel connections after Nitro resolves its preset: $name", async ({ preset, configFile, nativeD1, options, provisioned, prepare, discovery, migrateOnStart, code }) => {
+  const rootDir = await mkdtemp(join(process.cwd(), ".vitest-nuxt-vercel-connection-"))
+  try {
+    await mkdir(join(rootDir, "server/databases"), { recursive: true })
+    await writeFile(join(rootDir, "server/databases/default.ts"), `import { defineDatabase } from "@vite-hub/database"\nimport { env } from "@vite-hub/env"\nexport default defineDatabase({ ${options ?? ""} schema: {} })\n`)
+    if (provisioned) {
+      await mkdir(join(rootDir, ".vitehub"), { recursive: true })
+      await writeFile(join(rootDir, ".vitehub/provision.json"), JSON.stringify({ cloudflare: { d1: { default: "provisioned-id" } } }))
+    }
+    if (configFile) await writeFile(join(rootDir, "nitro.config.ts"), "export default { preset: 'vercel' }\n")
+    const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: {}, _prepare: prepare, vitehubCliDiscovery: discovery })
+    await hubDatabase({ ...(nativeD1 ? { projectRoot: ".", driver: "cloudflare", databaseId: "native-id", databaseName: "native-db" } : { projectRoot: "." }), ...(migrateOnStart ? { migrateOnStart } : {}) })(undefined, nuxt)
+    const { createNitro } = await import("nitro/builder")
+    const config = { rootDir, preset, alias: {} }
+    const result = callHook(hooks, "nitro:config", config).then(() => createNitro(config))
+    if (code) await expect(result).rejects.toMatchObject({ code })
+    else {
+      const nitro = await result
+      try {
+        expect(nitro.options.alias["@vite-hub/database/runtime/registry"]).toBe(join(rootDir, ".vitehub/database/vercel-runtime.mjs"))
+        await expect(readFile(nitro.options.alias["@vite-hub/database/runtime/registry"]!, "utf8")).resolves.toContain("createHostedDrizzleDb")
+      }
+      finally {
+        await nitro.close()
+      }
+    }
+  }
+  finally {
+    await rm(rootDir, { force: true, recursive: true })
+  }
+})
+
 it("builds a production named D1 resource without an id before provisioning and with the id after", async () => {
   const rootDir = await mkdtemp(join(tmp, "discovery-"))
   const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: {}, vitehubCliDiscovery: true })
