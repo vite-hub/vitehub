@@ -40,12 +40,13 @@ describe("chat project tutorial", () => {
   it("installs every fixture dependency and script in a fresh Nuxt app", async () => {
     const source = await readFile(tutorial, "utf8");
     const install = source.match(/^```sh \[commands\/install\]\n([\s\S]*?)^```$/m)?.[1] ?? "";
+    const installArgs = install.replaceAll(/https:\/\/pkg\.pr\.new\/([^\s]+)@[a-f0-9]{7,40}\b/g, "$1").split(/\s+/);
     const scripts = source.match(/^```sh \[commands\/scripts\]\n([\s\S]*?)^```$/m)?.[1] ?? "";
     const manifest = JSON.parse(await readFile(resolve(fixture, "package.json"), "utf8"));
     const packages = { ...manifest.dependencies, ...manifest.devDependencies } as Record<string, string>;
     for (const [name, version] of Object.entries(packages)) {
       if (name === "nuxt" || name === "vue") continue;
-      expect(install, name).toContain(version.startsWith("workspace:") ? ` ${name}` : ` ${name}@${version}`);
+      expect(installArgs, name).toContain(version.startsWith("workspace:") ? name : `${name}@${version}`);
     }
     for (const [name, command] of Object.entries(manifest.scripts as Record<string, string>)) {
       if (name === "test" || name === "test:journey") continue;

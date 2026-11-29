@@ -13,14 +13,14 @@ icon: i-lucide-messages-square
 
 Build a chat app that keeps conversations after a refresh or restart, with sign-in, streaming, saved chats, Stop, and delete. Nuxt serves the app, a ViteHub Agent writes each reply, and `@vite-hub/ui` shows the messages and prompt. Your app owns sign-in, transport, and the SQLite database.
 
-You start with an offline Driver, the part of the Agent that makes a fixed reply, so you can test without a model. `Hello` gets `Offline reply 1: Hello`, word by word. After a restart, `Still here?` gets `Offline reply 2: Still here?`. Then one setting switches to a real model through AI Gateway.
+You start with an offline Driver, the part of the Agent that makes a fixed reply, so you can test without a model. `Hello` gets `Offline reply 1: Hello`, word by word. After a restart, `Still here?` gets `Offline reply 2: Still here?`. Then try model mode with the AI emulator before you connect a real model through AI Gateway.
 
 The [complete source](https://github.com/vite-hub/vitehub/tree/main/fixtures/tutorials/chat-app) has the app, a sample environment, and tests. The repository runs it on Nuxt 5 with its own packages; the app files are the same. It follows the finished app of the [Nuxt UI chat tutorial](https://ui.nuxt.com/blog/how-to-build-an-ai-chat) with the [ViteHub chat components](/docs/ui/blocks/chat-app).
 
-You need Node.js 24.15 or newer on 24.x, or 26 or newer, pnpm, and the Nuxt app from [Installation](/docs/getting-started/installation): Nuxt 4.7 with the `nitro` package, or Nuxt 5. The first install and build take some time. Offline mode needs no account, key, or paid request. Model mode needs a Vercel AI Gateway account and key, a network, and a model the account can use.
+You need Node.js 24.15 or newer on 24.x, or 26 or newer, pnpm, and the Nuxt app from [Installation](/docs/getting-started/installation): Nuxt 4.7 with the `nitro` package, or Nuxt 5. The first install and build take some time. Offline mode and the AI emulator need no provider account or key. Only the real-model step needs a Vercel AI Gateway account and key, a network connection, and a model the account can use.
 
 ::warning
-Provider calls can cost money. Check model prices and set a provider budget before you use model mode.
+Provider calls can cost money. Check model prices and set a provider budget before you connect a real model.
 ::
 
 This is a text-only app for one owner on one Node process, without public registration, attachments, tools, or resumable replies. A completed turn saves the user message and answer together. A failed, stopped, or interrupted turn is not saved.
@@ -28,10 +28,10 @@ This is a text-only app for one owner on one Node process, without public regist
 ::tutorial-step{title="Set up the project"}
 ## Set up the project
 
-Start in the Nuxt app from Installation. Add the Agent, chat components, Nuxt UI, the AI SDK, and Zod. The versions are the ones this tutorial is tested with, so the app and ViteHub share one copy of `ai` and `zod`.
+Start in the Nuxt app from Installation. Use the ViteHub preview below until the Nuxt chat UI fix ships to npm. It replaces the `vite-hub` package from Installation and adds matching Agent and UI packages. The app and ViteHub use the same versions of `ai` and `zod`.
 
 ```sh [commands/install]
-pnpm add vite-hub @vite-hub/agent @vite-hub/ui @nuxt/ui@4.13.0 @ai-sdk/vue@4.0.179 ai@7.0.179 zod@4.6.7 h3@2.0.8 tailwindcss@4.3.5 @iconify-json/lucide@1.2.158 @iconify-json/ph@1.2.2
+pnpm add https://pkg.pr.new/vite-hub@7a2a4cb https://pkg.pr.new/@vite-hub/agent@7a2a4cb https://pkg.pr.new/@vite-hub/ui@7a2a4cb @nuxt/ui@4.13.0 @ai-sdk/vue@4.0.179 ai@7.0.179 zod@4.6.7 h3@2.0.8 tailwindcss@4.3.5 @iconify-json/lucide@1.2.158 @iconify-json/ph@1.2.2
 pnpm add -D typescript@6.0.3 vue-tsc@3.3.14 @types/node@24.19.2
 ```
 
