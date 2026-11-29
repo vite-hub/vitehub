@@ -259,5 +259,5 @@ export default defineRealtime({
 ## Inspect definitions
 
 `vitehub inspect definitions` lists each Realtime Definition with its document
-adapter, editor codec, identity, authorization, persistence, history, and room
+adapter, editor codec, identity, access, persistence, history, and room
 driver. It reads the files without running them.
