@@ -6,17 +6,33 @@ navigation.order: 4
 icon: i-lucide-code-2
 ---
 
-Import `useForge()` from `vite-hub/forge`. It re-exports `@vite-hub/forge`.
+Import `useForge()` and `checkForge()` from `vite-hub/forge`. It re-exports `@vite-hub/forge`.
 
 | Call | Returns |
 | --- | --- |
 | `useForge({ forge, baseUrl, env, fetch, userAgent, conditionalRequests })` | The Forge of this deployment. `forge` defaults to `"github"`. `env` defaults to the active Cloudflare bindings, then `process.env`. `userAgent` defaults to `vitehub` on every host. On Cloudflare Workers, the `forges` library sends no `User-Agent` of its own, and GitHub refuses a request without one. Throws `FORGE_MISSING_ENV` or `FORGE_INVALID_ENV` when the env cannot work. |
+| `checkForge({ forge, baseUrl, env })` | Checks the same env and sends no request. Returns `[undefined, { kind, auth }]` when local configuration is valid, else `[error, undefined]` with `FORGE_MISSING_ENV` or `FORGE_INVALID_ENV`. It checks the base URL and verifies that the inline or file-based GitHub App private key can sign. It does not check that the forge accepts the credentials. |
 | `forge.kind`, `forge.auth`, `forge.baseUrl` | The Forge, `"app"` or `"token"`, and the API base. |
 | `forge.token({ repository, installation, refresh, minLifetime, signal })` | `[error, { token, expiresAt }]`. With a GitHub App, an installation token for `installation`, such as `installation.id` of a webhook delivery, else for the owner of `repository` (see [Installations](/docs/forge/configure#installations)), or for `VITEHUB_GITHUB_INSTALLATION_ID` without `repository`. |
 | `forge.provider({ repository, installation, refresh, minLifetime, signal })` | `[error, provider]`, a `forges` provider that sends `token()`. A GitHub provider has `graphql()`. |
 | `forge.app({ signal })` | `[error, { id, slug, login, email }]` of the GitHub App. Throws `FORGE_NOT_APP` with a token. |
 
 `baseUrl` is the API base for GitHub Enterprise Server, or the instance root for GitLab, Forgejo, and Gitea. A cancelled call rejects with the abort reason.
+
+## Check the setup
+
+Use `checkForge()` on a Setup page or before a job, so a missing key shows its fix instead of a thrown error.
+
+```ts [server/api/setup.get.ts]
+import { defineEventHandler } from 'h3'
+import { checkForge } from 'vite-hub/forge'
+
+export default defineEventHandler(async () => {
+  const [error, forge] = await checkForge()
+  if (error) return { forge: { configured: false, fix: error.fix } }
+  return { forge: { configured: true, auth: forge.auth } }
+})
+```
 
 ## Call the API as the App
 
@@ -112,7 +128,7 @@ The tag is a claim from the page. Check it against the Forge before you act on i
 
 ## Public imports
 
-`useForge()` is the app API. The other exports are the building blocks that ViteHub packages use.
+`useForge()` and `checkForge()` are the app API. The other exports are the building blocks that ViteHub packages use.
 
 | Import | Use |
 | --- | --- |

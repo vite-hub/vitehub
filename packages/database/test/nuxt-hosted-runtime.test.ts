@@ -21,8 +21,8 @@ describe("Nuxt hosted Database module preparation", () => {
     const hooks: Array<(config: Record<string, unknown>) => void | Promise<void>> = []
     try {
       await mkdir(dirname(definition), { recursive: true })
-      // Cloudflare needs a D1 resource for each Definition. Without one, the Vite build removes the hosted runtime.
-      const cloudflare = provider === "cloudflare" ? `cloudflare: { databaseId: "db-id", databaseName: "db" },` : ""
+      // Cloudflare needs a D1 resource and Vercel a hosted connection for each Definition. Without one, the Vite build removes the hosted runtime.
+      const cloudflare = provider === "cloudflare" ? `cloudflare: { databaseId: "db-id", databaseName: "db" },` : `connection: { url: "libsql://db.example" },`
       await writeFile(definition, `export default defineDatabase({ ${name === "default" ? "" : `name: ${JSON.stringify(name)},`} ${cloudflare} schema: {} })\n`)
       await hubDatabase({ projectRoot: "service" })(undefined, {
         hook: (event: string, callback: (config: Record<string, unknown>) => void | Promise<void>) => {
@@ -36,7 +36,7 @@ describe("Nuxt hosted Database module preparation", () => {
       expect(runtimeFile).toBe(join(projectRoot, `.vitehub/database/${provider}-runtime.mjs`))
       const runtime = await readFile(runtimeFile, "utf8")
       expect(runtime).toContain("createHostedDrizzleDb(")
-      expect(runtime).toMatch(/runtime\/d1\.(?:js|ts)"/)
+      if (provider === "cloudflare") expect(runtime).toMatch(/runtime\/d1\.(?:js|ts)"/)
       expect(runtime).toContain(`[${JSON.stringify(name)}]: {`)
       // Generated schema imports must exist when Nitro first resolves the alias.
       const schemaImport = /import schema_0, \{ relations as relations_0 \} from "([^"]+)"/.exec(runtime)?.[1]
@@ -51,7 +51,7 @@ describe("Nuxt hosted Database module preparation", () => {
       expect(explicit.alias).toEqual({
         "@vite-hub/database/runtime/registry": "/custom/database.mjs",
         "#vitehub/database/definition-defaults": "/custom/defaults.mjs",
-        "#vitehub/database/definition-runtime": expect.stringMatching(/\/runtime\/d1\.(?:js|ts)$/),
+        ...provider === "cloudflare" ? { "#vitehub/database/definition-runtime": expect.stringMatching(/\/runtime\/d1\.(?:js|ts)$/) } : {},
       })
     }
     finally {

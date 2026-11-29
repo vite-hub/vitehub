@@ -1,4 +1,5 @@
 import { getViteHubErrorShape, ViteHubError } from "@vite-hub/runtime"
+import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 
 export function browserSessionStateError(action: string, state: string): ViteHubError {
   return new ViteHubError("BROWSER_SESSION_STATE", `[vitehub:browser] Cannot ${action} a Browser Session while it is ${state}.`, {
@@ -48,7 +49,12 @@ function errorMessage(error: unknown): string | undefined {
   return value == null ? undefined : readQuietly(() => String(value))
 }
 
+const setupErrors = [browserErrorDiagnostics.BROWSER_ATTACH_TIMEOUT, browserErrorDiagnostics.BROWSER_BINDING_MISSING]
+
 export function toBrowserError(error: unknown): ViteHubError<`BROWSER_${string}`> {
+  for (const setupError of setupErrors) {
+    if (setupError.is(error)) return new ViteHubError(error.code, error.message, { cause: error, details: { fix: error.fix } })
+  }
   if (isBrowserError(error)) return error
   const message = errorMessage(error) ?? readQuietly(() => String(error)) ?? ""
   return new ViteHubError(

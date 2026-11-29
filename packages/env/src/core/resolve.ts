@@ -8,7 +8,9 @@ import { runtimeValueSchema, schemaModuleReference } from "./declarations.ts"
 import { envValueTypeName, parseEnvValue, schemaContainsEnum } from "./values.ts"
 import { isViteHubError } from "@vite-hub/runtime"
 import { Diagnostic } from "nostics"
-import { envSourceFailed, invalidEnvDeclaration, isAbortError, missingRequiredEnv } from "./errors.ts"
+import { envSourceFailed, envVariableClash, invalidEnvDeclaration, isAbortError, missingRequiredEnv } from "./errors.ts"
+
+import type { EnvVariableClaim } from "./errors.ts"
 
 import type {
   EnvBuildConfigOptions,
@@ -46,10 +48,6 @@ export function validateEnvConfigShape(config: EnvOptions | undefined, _target: 
 
   for (const [key, declaration] of Object.entries(viteConfig.public || {})) {
     assertEnvVariableDeclaration(`env.public.${key}`, declaration)
-    if (declaration.mode !== "build") {
-      const path = `env.public.${key}`
-      throw invalidEnvDeclaration(path, `${path} must use mode: "build" in Vite config.`)
-    }
     if (declaration.secret) {
       const path = `env.public.${key}`
       throw invalidEnvDeclaration(path, `${path} cannot be marked secret.`)
@@ -156,7 +154,7 @@ export async function resolveEnvEntries(
       exposed: declaration.secret ? `${input.exposure}, masked` : input.exposure,
       key: `${input.section}.${key}`,
       masked: declaration.secret,
-      mode: declaration.mode,
+      mode: input.section === "env.server" ? "runtime" : "build",
       source: result.status === "defaulted" ? "default" : result.source,
       status: result.status,
       timing: input.timing,
@@ -189,21 +187,45 @@ export function createRuntimeRegistry(declarations: EnvRuntimeConfigOptions | un
 
 const canonicalKey = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 
-function claimCanonicalName(owners: Map<string, string>, canonical: string | undefined, path: string): void {
+const builtInDeclarations = new WeakSet<object>()
+const builtInRegistryEntries = new WeakSet<object>()
+
+/**
+ * Mark the Server Env declarations that ViteHub features add, such as gateway preset values. A clash between an app
+ * key and one of them then names the built-in path, so the developer can remove the app key and read that path.
+ */
+export function markBuiltInServerEnv(declarations: unknown, seen: WeakSet<object> = new WeakSet()): void {
+  if (isEnvVariableDeclaration(declarations)) {
+    builtInDeclarations.add(declarations)
+    return
+  }
+  if (!isPlainRecord(declarations) || seen.has(declarations)) return
+  seen.add(declarations)
+  for (const value of Object.values(declarations)) markBuiltInServerEnv(value, seen)
+}
+
+function declarationDescription(declaration: EnvVariableDeclaration): { description?: string } {
+  return declaration.description === undefined ? {} : { description: declaration.description }
+}
+
+function registryEntry<TEntry extends object>(declaration: EnvVariableDeclaration, entry: TEntry): TEntry {
+  if (builtInDeclarations.has(declaration)) builtInRegistryEntries.add(entry)
+  return entry
+}
+
+function claimCanonicalName(owners: Map<string, EnvVariableClaim>, root: string, canonical: string | undefined, claim: EnvVariableClaim): void {
   if (canonical === undefined) return
   const owner = owners.get(canonical)
-  if (owner !== undefined) {
-    throw invalidEnvDeclaration(path, `${path} and ${owner} share the canonical variable name ${canonical}. Rename one, or set hubEnv({ prefix: false }).`)
-  }
-  owners.set(canonical, path)
+  if (owner !== undefined) throw envVariableClash(root, canonical, owner, claim)
+  owners.set(canonical, claim)
 }
 
 function assertUniqueBuildCanonicalNames(declarations: unknown, path: string, prefix?: string | false): void {
-  const owners = new Map<string, string>()
+  const owners = new Map<string, EnvVariableClaim>()
   const visit = (value: unknown, valuePath: string, valuePrefix?: string | false): void => {
     if (isEnvVariableDeclaration(value)) {
       const source = resolveEnvSource(value, valuePath, valuePrefix)
-      if (source.kind === "env" && source.canonical !== false) claimCanonicalName(owners, source.canonical, valuePath)
+      if (source.kind === "env" && source.canonical !== false) claimCanonicalName(owners, path, source.canonical, { builtIn: false, path: valuePath })
       return
     }
     if (!isPlainRecord(value)) return
@@ -215,13 +237,13 @@ function assertUniqueBuildCanonicalNames(declarations: unknown, path: string, pr
 }
 
 function assertUniqueCanonicalNames(registry: EnvRuntimeRegistry, path: string): void {
-  const owners = new Map<string, string>()
+  const owners = new Map<string, EnvVariableClaim>()
   const visit = (value: unknown, valuePath: string): void => {
     if (!isPlainRecord(value)) return
     const source = value.source
     if (isPlainRecord(source) && source.kind === "env") {
       if (typeof source.canonical !== "string") return
-      claimCanonicalName(owners, source.canonical, valuePath)
+      claimCanonicalName(owners, path, source.canonical, { builtIn: builtInRegistryEntries.has(value), path: valuePath })
       return
     }
     if (value.kind === "literal" || isPlainRecord(source)) return
@@ -247,7 +269,7 @@ async function resolveBuildConfigValue(
         exposed: input.exposure,
         key: path,
         masked: false,
-        mode: declaration.mode,
+        mode: "build",
         source: result.status === "defaulted" ? "default" : result.source,
         status: result.status,
         timing: input.timing,
@@ -328,9 +350,6 @@ function buildRegistry(declarations: EnvRuntimeConfigOptions | undefined, path: 
       }
       return [key, buildRegistry(value as EnvRuntimeConfigOptions, valuePath, canonicalKey.test(key) ? prefix : false, schemaModules)]
     }
-    if (value.mode !== "runtime") {
-      throw invalidEnvDeclaration(valuePath, `Runtime declaration ${valuePath} must use mode: "runtime".`)
-    }
     const source = resolveEnvSource(value, valuePath, canonicalKey.test(key) ? prefix : false)
     if (source.kind !== "env" && source.kind !== "provider") {
       throw invalidEnvDeclaration(valuePath, `Runtime declaration ${valuePath} must use env.source() or env.provider().`)
@@ -343,13 +362,14 @@ function buildRegistry(declarations: EnvRuntimeConfigOptions | undefined, path: 
       if (value.type) {
         throw invalidEnvDeclaration(valuePath, `Runtime declaration ${valuePath} uses env.schemaFrom(), so its type comes from the schema. Remove the type option.`)
       }
-      return [key, {
+      return [key, registryEntry(value, {
         default: value.default,
+        ...declarationDescription(value),
         required: value.required,
         schemaModule,
         secret: value.secret,
         source,
-      }]
+      })]
     }
     const schema = runtimeValueSchema(value)
     if (!schema) {
@@ -362,15 +382,16 @@ function buildRegistry(declarations: EnvRuntimeConfigOptions | undefined, path: 
     if (value.type && value.type !== type) {
       throw invalidEnvDeclaration(valuePath, `Runtime declaration ${valuePath} uses type ${JSON.stringify(value.type)}, but its parser produces ${type}. Use env.boolean(), env.number(), env.enum(), env.list(), or env.json() to parse other types.`)
     }
-    return [key, {
+    return [key, registryEntry(value, {
       default: typeof value.default === "undefined"
         ? undefined
         : parseRuntimeDefault(schema, value.default, valuePath),
+      ...declarationDescription(value),
       required: value.required,
       schema,
       secret: value.secret,
       source,
-    }]
+    })]
     }))
   }
   catch (error) {
@@ -493,9 +514,6 @@ function validateBuildDeclarations(
     for (const [key, declaration] of Object.entries(declarations)) {
       const valuePath = `${path}.${key}`
       if (isEnvVariableDeclaration(declaration)) {
-        if (declaration.mode !== "build") {
-          throw invalidEnvDeclaration(valuePath, `${valuePath} must use mode: "build".`)
-        }
         if (declaration.secret) {
           throw invalidEnvDeclaration(valuePath, `${valuePath} cannot be marked secret because Vite define values are bundled.`)
         }
