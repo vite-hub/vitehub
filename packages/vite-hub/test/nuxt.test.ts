@@ -587,25 +587,20 @@ describe("ViteHub Nuxt integration", () => {
     expect(extension).toMatchObject({ name: "vite-hub" })
   })
 
-  it.each(["NITRO_PRESET", "SERVER_PRESET"] as const)("names %s when it is the preset that conflicts with the host", async (variable) => {
-    vi.stubEnv(variable, "node_server")
-    onTestFinished(() => { vi.unstubAllEnvs() })
-    const { nuxt } = createNuxt()
-    nuxt.options.nitro = { preset: "node-server" }
-    await expect(viteHubNuxtModule({ console: false, env: false, host: "cloudflare" }, nuxt)).rejects.toMatchObject({
-      code: "VITE_HUB_R0082",
-      message: `[vitehub] vitehub host "cloudflare" conflicts with ${variable}="node_server".`,
-    })
-  })
-
-  it("names nitro.preset when no preset variable set it", async () => {
-    vi.stubEnv("NITRO_PRESET", "vercel")
+  it.each([
+    { name: "a config preset matches an env value", nitroEnv: "node-server", serverEnv: undefined },
+    { name: "a CLI preset matches a shadowed env value", nitroEnv: "cloudflare-module", serverEnv: "node-server" },
+    { name: "no env value matches", nitroEnv: "vercel", serverEnv: undefined },
+  ])("reports the effective Nitro preset and possible sources when $name", async ({ nitroEnv, serverEnv }) => {
+    vi.stubEnv("NITRO_PRESET", nitroEnv)
+    vi.stubEnv("SERVER_PRESET", serverEnv)
     onTestFinished(() => { vi.unstubAllEnvs() })
     const { nuxt } = createNuxt()
     nuxt.options.nitro = { preset: "node-server" }
     await expect(viteHubNuxtModule({ console: false, env: false, host: "cloudflare" }, nuxt)).rejects.toMatchObject({
       code: "VITE_HUB_B0009",
-      message: "[vitehub] vitehub host \"cloudflare\" conflicts with nitro.preset \"node-server\".",
+      message: '[vitehub] vitehub host "cloudflare" conflicts with the effective Nitro preset "node-server".',
+      fix: expect.stringContaining("Check where the preset is set: `nitro.preset` in `nuxt.config.ts`, the Nuxt CLI `--preset` or `--target` flag, or the `NITRO_PRESET` or `SERVER_PRESET` environment variable."),
     })
   })
 
