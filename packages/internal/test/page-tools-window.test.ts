@@ -141,15 +141,16 @@ describe("page tool window", () => {
   })
 
   it.each([
-    ["bottom", "--far", "max(52px,0px)"],
-    ["left", "--start", "max(52px,0px)"],
-    ["right", "--start", "max(52px,0px)"],
+    ["bottom", "--far", "calc(max(12px,60px) + 40px)"],
+    ["left", "--start", "calc(max(12px,60px) + 40px)"],
+    ["right", "--start", "calc(max(12px,60px) + 40px)"],
     ["top", "--far", "max(16px,0px)"],
   ] as const)("keeps the window below the whole-page island at the top when docked %s", (edge, property, value) => {
     dockViteHubPageWindows({ edge, at: 50 })
     const window = createViteHubPageWindow({ id: "content", title: "Content", trigger: document.createElement("button"), signal: new AbortController().signal })
     const host = document.querySelector<HTMLElement>("vitehub-window")!
-    for (const side of ["top", "right", "bottom", "left"]) host.style.setProperty(`--safe-${side}`, "0px")
+    for (const side of ["right", "bottom", "left"]) host.style.setProperty(`--safe-${side}`, "0px")
+    host.style.setProperty("--safe-top", "60px")
     expect(getComputedStyle(host).getPropertyValue(property)).toBe(value)
     window.destroy()
   })
