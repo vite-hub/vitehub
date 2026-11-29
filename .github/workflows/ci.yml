@@ -895,6 +895,11 @@ jobs:
           name: vitehub-docs-output
           path: docs/.output
 
+      - name: Build registry code examples with published npm dependencies
+        env:
+          REGISTRY_PUBLISHED: "1"
+        run: node --test --test-timeout=600000 test/registry-install/install.mjs
+
       - name: Deploy vitehub.dev
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
