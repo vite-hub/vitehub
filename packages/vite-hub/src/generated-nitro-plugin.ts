@@ -29,14 +29,14 @@ function projectRootOf(config: ViteHubUserConfig): string {
     : resolveViteHubProjectRoot(config.root || process.cwd())
 }
 
-function registerErrorHandler(config: Record<string, unknown>, file: string, position: "first" | "before-default"): void {
+function registerDevErrorHandlerBeforeDefault(config: Record<string, unknown>, file: string): void {
   const handler = sep === "\\" ? file.replaceAll("\\", "/") : file
   const modules = Array.isArray(config.modules) ? config.modules : []
   config.modules = [...modules, (nitro: Nitro) => {
     nitro.hooks.hook("build:before", () => {
-      if (position === "before-default" && !nitro.options.dev) return
+      if (!nitro.options.dev) return
       const handlers = [nitro.options.errorHandler].flat().filter(entry => entry !== handler)
-      handlers.splice(position === "first" ? 0 : -1, 0, handler)
+      handlers.splice(-1, 0, handler)
       nitro.options.errorHandler = handlers
     })
   }]
@@ -59,24 +59,9 @@ export function generatedNitroPlugin(name: string, file: string, render: () => s
       if (options.errorHandler) {
         const handler = plugin.replace(/\.mjs$/, "-handler.mjs")
         await writeIfChanged(handler, options.errorHandler())
-        registerErrorHandler(kit.config, handler, "before-default")
+        registerDevErrorHandlerBeforeDefault(kit.config, handler)
       }
       options.configure?.(kit.config, env)
-      viteConfig.nitro = kit.config
-    },
-  }
-}
-
-export function generatedNitroErrorHandler(name: string, file: string, render: () => string): Plugin {
-  return {
-    name,
-    async config(config) {
-      // SAFETY: ViteHub and Nitro extend Vite's user config with these documented top-level keys.
-      const viteConfig = config as ViteHubUserConfig
-      const handler = resolve(projectRootOf(viteConfig), ".vitehub/nitro", file)
-      await writeIfChanged(handler, render())
-      const kit = createNitroServerKit(viteConfig.nitro)
-      registerErrorHandler(kit.config, handler, "first")
       viteConfig.nitro = kit.config
     },
   }
