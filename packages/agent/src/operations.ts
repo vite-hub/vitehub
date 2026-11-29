@@ -298,9 +298,13 @@ export interface ChannelDeliveryView {
   status: AgentChannelDeliveryStatus
 }
 
+function duplicateReason(delivery: AgentChannelDeliveryInspection): "duplicate" | undefined {
+  return delivery.status === "received" && delivery.events.some(event => event.type === "duplicate") ? "duplicate" : undefined
+}
+
 function deliveryView(delivery: AgentChannelDeliveryInspection): ChannelDeliveryView {
   const failure = delivery.status === "failed" ? delivery.events.findLast(event => event.type === "failed" && event.error)?.error : undefined
-  const reason = delivery.events.findLast(event => event.reason)?.reason
+  const reason = delivery.events.findLast(event => event.reason)?.reason ?? duplicateReason(delivery)
   return {
     ...(failure ? { error: failure } : {}),
     events: delivery.events.map(event => ({

@@ -11,7 +11,7 @@ export interface KVDriverAtomicOperations {
   "cloudflare": never
   "database": "deleteIfEquals" | "getAndDelete" | "increment" | "setIfAbsent"
   "deno-kv": "setIfAbsent"
-  "fs-lite": "setIfAbsent"
+  "fs-lite": "deleteIfEquals" | "getAndDelete" | "increment" | "setIfAbsent"
   "redis": "deleteIfEquals" | "getAndDelete" | "increment" | "setIfAbsent"
   "upstash": "deleteIfEquals" | "getAndDelete" | "increment" | "setIfAbsent"
 }

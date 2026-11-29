@@ -146,7 +146,7 @@ describe("local queue delivery", () => {
   it("waits for delay", async () => {
     const handler = vi.fn(async () => {})
     install({ welcome: { handler } })
-    const queue = await dynamicQueue.use("welcome")
+    const queue = dynamicQueue.use("welcome")
 
     const started = Date.now()
     await queue.send({}, { delay: "300ms" })
