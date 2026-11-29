@@ -215,7 +215,7 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
 
   const warnAboutMemory = (): void => {
     if (!resolved || warnedAboutMemory || resolved.command !== "build" || declarations.length === 0 || effectiveDriver(driver, resolved) !== "memory") return
-    reportViteHubHint(resolved, rateLimitErrorDiagnostics.RATE_LIMIT_MEMORY_PER_PROCESS())
+    reportViteHubHint(resolved, rateLimitErrorDiagnostics.RATE_LIMIT_MEMORY_PER_PROCESS({ store: driver === "kv" ? kvStoreDriver(resolved) : undefined }))
     warnedAboutMemory = true
   }
 
@@ -252,7 +252,7 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
       operations: [{ export: "rateLimitOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).rateLimitOperations, module: operationsModule }],
       cli: async () => {
         const { createRateLimitCliContributor } = await import(/* @vite-ignore */ "./cli.js")
-        return createRateLimitCliContributor()
+        return createRateLimitCliContributor({}, inspectionRoot())
       },
       inspect: () => ({
         definitions: [{

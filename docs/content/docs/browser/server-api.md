@@ -28,7 +28,7 @@ Libraries and custom Vite setups import the same APIs from `@vite-hub/browser` a
 | API | Description |
 | --- | --- |
 | `defineBrowser(handler)` | Defines one browser task. The handler gets `(input, { browser })`. |
-| `browser.content(input)` | Returns the rendered HTML as text. |
+| `browser.content(input, options?)` | Returns the rendered HTML as text, or Markdown with `{ format: 'markdown' }`. |
 | `browser.run(action, input)` | Runs a Browser action and returns its `Response`. |
 | `browser.open(options?)` | Opens a page session for this run. ViteHub closes it for you. |
 | `session.page.goto(url, options?)` | Goes to a URL and waits for the page to load. |
@@ -49,7 +49,16 @@ const [error, html] = await runBrowserContent('https://example.com')
 if (error) throw error
 ```
 
-`runBrowserAction(action, input)` returns the raw `Response`. Provider failures return a non-2xx JSON `Response`. `runBrowserContent(input)` returns `[error, html]`. A failed request returns [`BROWSER_CONTENT_FAILED`](/docs/browser/diagnostics/browser_content_failed). The input is a URL string or an object with `url` and provider options.
+To give a page to a model or a search index, read it as Markdown. ViteHub runs the Browser Run `markdown` action:
+
+```ts [server/read-page.ts]
+import { runBrowserContent } from 'vite-hub/browser'
+
+const [error, markdown] = await runBrowserContent('https://example.com', { format: 'markdown' })
+if (error) throw error
+```
+
+`runBrowserAction(action, input)` returns the raw `Response`. Provider failures return a non-2xx JSON `Response`. `runBrowserContent(input, options?)` returns `[error, html]`. `options.format` is `'html'`, the default, or `'markdown'`. `html` is the page HTML, or its Markdown, also when Browser Run answers with a JSON `{ success, result }` body. A failed request returns [`BROWSER_CONTENT_FAILED`](/docs/browser/diagnostics/browser_content_failed). Inspect `error.cause` on the server for the provider's JSON error body or an underlying error, such as a missing binding. Public error responses omit the cause. The input is a URL string or an object with `url` and provider options.
 
 Supported actions: `accessibilityTree`, `content`, `json`, `links`, `markdown`, `pdf`, `scrape`, `screenshot`, and `snapshot`.
 

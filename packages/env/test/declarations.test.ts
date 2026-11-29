@@ -28,7 +28,6 @@ describe("env declarations", () => {
           const result = await resolveDeclarations({
             value: env({
               ...(scenario.fallback === undefined ? { optional: true as const } : { default: scenario.fallback }),
-              mode: "build",
               schema: z.coerce.number(),
               secret,
               source: env.source(scenario.names, { canonical: false }),
@@ -62,7 +61,6 @@ describe("env declarations", () => {
     it("awaits each source once in declaration order", async () => {
       const calls: string[] = []
       const declaration = (name: string) => env({
-        mode: "build",
         source: env.custom(name, async () => {
           calls.push(`start:${name}`)
           await Promise.resolve()
@@ -79,7 +77,6 @@ describe("env declarations", () => {
       const reads: string[] = []
       let typeReads = 0
       const declaration = env({
-        mode: "build",
         optional: true,
         schema: { parse: (value: unknown) => {
           reads.push("parse")
@@ -91,16 +88,15 @@ describe("env declarations", () => {
         }),
       })
       Object.defineProperties(declaration, {
-        mode: { get: () => { reads.push("mode"); return "build" } },
         secret: { get: () => { reads.push("secret"); return true } },
         type: { get: () => { reads.push("type"); return `type-${++typeReads}` } },
       })
       const result = await resolveDeclarations({ value: declaration })
       expect(reads).toEqual(section === "public"
         ? missing
-          ? ["resolve", "secret", "type", "secret", "secret", "mode", "type"]
-          : ["resolve", "parse", "type", "secret", "secret", "secret", "mode"]
-        : missing ? ["resolve", "mode", "type"] : ["resolve", "parse", "type", "mode"])
+          ? ["resolve", "secret", "type", "secret", "secret", "type"]
+          : ["resolve", "parse", "type", "secret", "secret", "secret"]
+        : missing ? ["resolve", "type"] : ["resolve", "parse", "type"])
       expect(result.diagnostics[0]?.type).toBe(section === "public" && missing ? "type-2" : "type-1")
     })
   })
@@ -112,15 +108,15 @@ describe("env declarations", () => {
     }
     const calls: string[] = []
     const declarations = {
-      first: env({ mode: "build", source: () => { calls.push("first"); return "value" } }),
-      apiKey: env({ mode: "build" }),
-      api_key: env({ mode: "build" }),
+      first: env({ source: () => { calls.push("first"); return "value" } }),
+      apiKey: env(),
+      api_key: env(),
     }
     await expect(resolveEnvEntries(declarations, { ...input, exposure: "build public", section: "env.public" }))
       .rejects.toMatchObject({ code: "ENV_DECLARATION_INVALID" })
     await expect(resolveBuildConfig({ nested: declarations }, { ...input, exposure: "compile-time replacement", section: "env.define" }))
       .rejects.toMatchObject({ code: "ENV_DECLARATION_INVALID" })
-    await expect(resolveBuildConfig({ nestedApiKey: env({ mode: "build" }), nested: { apiKey: env({ mode: "build" }) } }, {
+    await expect(resolveBuildConfig({ nestedApiKey: env(), nested: { apiKey: env() } }, {
       ...input, exposure: "compile-time replacement", section: "env.define", prefix: "APP_",
     })).rejects.toMatchObject({ code: "ENV_DECLARATION_INVALID" })
     expect(calls).toEqual([])
@@ -135,13 +131,13 @@ describe("env declarations", () => {
       }, mode: "build", rootDir: process.cwd() }),
       timing: "test",
     }
-    const result = await resolveEnvEntries({ "api-key": env({ mode: "build" }) }, {
+    const result = await resolveEnvEntries({ "api-key": env() }, {
       ...input, exposure: "build public", section: "env.public",
     })
     expect(result.entries[0]?.value).toBe("conventional")
     const defined = await resolveBuildConfig({
-      "nested.token": env({ mode: "build" }),
-      "api-key": { token: env({ mode: "build" }) },
+      "nested.token": env(),
+      "api-key": { token: env() },
     }, { ...input, exposure: "compile-time replacement", section: "env.define" })
     expect(defined.values).toEqual({ "nested.token": "conventional", "api-key": { token: "conventional" } })
   })
@@ -151,7 +147,7 @@ describe("env declarations", () => {
       context: createSourceContext({ env: { VITEHUB_PUBLIC_NAME: "", PUBLIC_NAME: "Acme" }, mode: "build", rootDir: process.cwd() }),
       timing: "test",
     }
-    const result = await resolveEnvEntries({ name: env({ mode: "build" }) }, { ...input, exposure: "build public", section: "env.public" })
+    const result = await resolveEnvEntries({ name: env() }, { ...input, exposure: "build public", section: "env.public" })
     expect(result.entries[0]?.value).toBe("Acme")
   })
 
@@ -176,7 +172,7 @@ describe("env declarations", () => {
       prefix: false as const,
       timing: "test",
     }
-    const declarations = { apiKey: env({ mode: "build" }), api_key: env({ mode: "build" }) }
+    const declarations = { apiKey: env(), api_key: env() }
     const result = await resolveEnvEntries(declarations, { ...input, exposure: "build public", section: "env.public" })
     expect(result.entries.map(entry => entry.value)).toEqual(["public", "public"])
     const defined = await resolveBuildConfig(declarations, { ...input, exposure: "compile-time replacement", section: "env.define" })
@@ -185,10 +181,10 @@ describe("env declarations", () => {
 
   it("preserves prototype-named build declaration keys", async () => {
     const declarations = {
-      ...Object.fromEntries([["__proto__", env({ mode: "build", source: env.source("PROTO_VALUE") })]]),
+      ...Object.fromEntries([["__proto__", env({ source: env.source("PROTO_VALUE") })]]),
       nested: Object.fromEntries([
-        ["constructor", env({ mode: "build", source: env.source("CONSTRUCTOR_VALUE") })],
-        ["__proto__", env({ mode: "build", source: env.source("NESTED_PROTO_VALUE") })],
+        ["constructor", env({ source: env.source("CONSTRUCTOR_VALUE") })],
+        ["__proto__", env({ source: env.source("NESTED_PROTO_VALUE") })],
       ]),
     }
     const result = await resolveBuildConfig(declarations, {
@@ -230,7 +226,6 @@ describe("env declarations", () => {
   it("defaults env variable declarations to required runtime strings", () => {
     expect(env()).toMatchObject({
       kind: "env-variable",
-      mode: "runtime",
       required: true,
       secret: false,
     })
@@ -256,7 +251,7 @@ describe("env declarations", () => {
   })
 
   it("reports the declaration diagnostic when any option read throws", () => {
-    for (const property of ["optional", "required", "schema", "default", "source", "mode", "secret", "type"]) {
+    for (const property of ["optional", "required", "schema", "default", "source", "secret", "type"]) {
       const options = new Proxy({}, {
         ownKeys: () => [property],
         getOwnPropertyDescriptor: () => ({ configurable: true, enumerable: true }),
@@ -307,8 +302,16 @@ describe("env declarations", () => {
   })
 
   it("rejects options that env() does not know", () => {
-    expect(() => env({ secret: true, description: "API token" } as never)).toThrow("env() does not accept description.")
+    expect(() => env({ secret: true, hint: "API token" } as never)).toThrow("env() does not accept hint. Use default, description, optional, schema, secret, source, or type.")
     expect(() => env.number({ min: 1 } as never)).toThrow("env() does not accept min.")
+  })
+
+  it("accepts a description and rejects an empty one", () => {
+    expect(env({ description: "Signs Slack requests" })).toMatchObject({ description: "Signs Slack requests" })
+    expect(env.boolean({ description: "Turns on the Slack bot", default: false })).toMatchObject({ description: "Turns on the Slack bot" })
+    expect(env()).not.toHaveProperty("description")
+    expect(() => env({ description: " " })).toThrow("env() description must be a non-empty string.")
+    expect(() => env({ description: 1 } as never)).toThrow("env() description must be a non-empty string.")
   })
 
   it("keeps non-enumerable declaration options", () => {
@@ -510,7 +513,7 @@ describe("env declarations", () => {
     expect(() => createRuntimeRegistry({
       apiKey: env(),
       api_key: env(),
-    })).toThrow("[vitehub] Env declaration is invalid.")
+    })).toThrow("[vitehub] env.api_key and env.apiKey both read VITEHUB_API_KEY. Rename one, or set hubEnv({ prefix: false }).")
     const registry = createRuntimeRegistry({ "nested.token": env(), nested: { token: env() } })
     expect(registry).toMatchObject({ nested: { token: { source: { canonical: "VITEHUB_NESTED_TOKEN" } } } })
     expect((registry as Record<string, { source: Record<string, unknown> }>)["nested.token"]!.source).not.toHaveProperty("canonical")
@@ -639,7 +642,7 @@ describe("env declarations", () => {
   })
 
   it("declares typed runtime values with serializable parsers and typed defaults", () => {
-    expect(env.boolean({ default: false })).toMatchObject({ default: false, kind: "env-variable", mode: "runtime", required: true, type: "boolean" })
+    expect(env.boolean({ default: false })).toMatchObject({ default: false, kind: "env-variable", required: true, type: "boolean" })
     expect(env.number({ optional: true })).toMatchObject({ required: false, type: "number" })
     expect(env.enum(["draft", "send"], { default: "draft" })).toMatchObject({ default: "draft", type: "\"draft\" | \"send\"" })
 
@@ -684,15 +687,28 @@ describe("env declarations", () => {
   })
 
   it("parses typed values for build and public declarations", () => {
-    expect(parseSchema(env.boolean({ mode: "build" }).schema, " TRUE ", "env.public.debug")).toBe(true)
-    expect(parseSchema(env.number({ mode: "build" }).schema, "3000", "env.public.port")).toBe(3000)
-    expect(() => parseSchema(env.number({ mode: "build" }).schema, "", "env.public.port")).toThrow("Invalid env.public.port: Expected a finite number.")
+    expect(parseSchema(env.boolean().schema, " TRUE ", "env.public.debug")).toBe(true)
+    expect(parseSchema(env.number().schema, "3000", "env.public.port")).toBe(3000)
+    expect(() => parseSchema(env.number().schema, "", "env.public.port")).toThrow("Invalid env.public.port: Expected a finite number.")
   })
 
-  it("rejects build-mode runtime registry declarations", () => {
-    expect(() => createRuntimeRegistry({
-      appName: env({ mode: "build" }),
-    })).toThrow("[vitehub] Env declaration is invalid.")
+  it("takes the mode from the section, not from the declaration", async () => {
+    const appName = env({ default: "Acme" })
+    expect(appName).not.toHaveProperty("mode")
+    expect(createRuntimeRegistry({ appName })).toMatchObject({ appName: { default: "Acme", required: true } })
+    const result = await resolveEnvEntries({ appName }, {
+      context: createSourceContext({ env: {}, mode: "build", rootDir: process.cwd() }),
+      exposure: "build public",
+      section: "env.public",
+      timing: "test",
+    })
+    expect(result.entries).toMatchObject([{ key: "appName", value: "Acme" }])
+    expect(result.diagnostics).toMatchObject([{ mode: "build" }])
+  })
+
+  it("rejects a mode option and says the section sets it", () => {
+    expect(() => env({ default: "Acme", mode: "build" } as never)).toThrow("env() does not accept mode. The section sets it")
+    expect(() => env.boolean({ mode: "runtime" } as never)).toThrow("env() does not accept mode. The section sets it")
   })
 
   it("rejects invalid runtime registry values", () => {
@@ -706,7 +722,6 @@ describe("env declarations", () => {
   it("rejects custom runtime registry sources", () => {
     expect(() => createRuntimeRegistry({
       commit: env({
-        mode: "runtime",
         source: env.gitCommit(),
       }),
     })).toThrow("[vitehub] Env declaration is invalid.")

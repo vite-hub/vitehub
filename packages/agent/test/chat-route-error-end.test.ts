@@ -64,6 +64,25 @@ describe("Agent chat route errors", () => {
     expect(await response.text()).toContain('"errorText":"AGENT_R1016: The ChatGPT Connection cannot provide plan access (sign-in)."')
   })
 
+  it("reports missing AI Gateway credentials in the Web Chat response body", async () => {
+    vi.stubEnv("AI_GATEWAY_API_KEY", undefined)
+    vi.stubEnv("VERCEL_OIDC_TOKEN", undefined)
+    try {
+      const handler = createChannelChatRouteHandler(
+        defineAgent({ capabilities: [defineChatCapability()], driver: { model: "openai/gpt-5.1-mini" } }) as never,
+      )
+      const body = JSON.stringify({ id: "gateway-chat", messages: [{ id: "gateway-message", parts: [{ text: "hello", type: "text" }], role: "user" }] })
+      const response = await handler(new Request("https://example.com/_vitehub/agents/support/chat", { body, headers: { "content-type": "application/json" }, method: "POST" }), { agentName: "support" } as never)
+      expect(response.status).toBe(200)
+      const text = await response.text()
+      expect(text).toContain('"errorText":"PROVIDER_AUTHENTICATION_FAILED: AI provider credentials were rejected."')
+      expect(text.endsWith("data: [DONE]\n\n")).toBe(true)
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it("names the ChatGPT gateway diagnostic when it fails before the stream starts", async () => {
     const handler = createChannelChatRouteHandler(
       // SAFETY: The minimal Agent definition exercises only the route's error response.

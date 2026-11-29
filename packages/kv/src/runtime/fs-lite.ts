@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { link, lstat, mkdir, mkdtemp, opendir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
+import { link, lstat, mkdir, mkdtemp, opendir, readFile, readdir, rename, rm, stat, unlink, writeFile } from "node:fs/promises"
 import { basename, join, relative, resolve, sep } from "node:path"
 
 import createDriver from "unstorage/drivers/fs-lite"
@@ -15,6 +15,7 @@ const layoutRecord = /^\.unstorage-tmp-vitehub-layout-v1(?:-\d+)?$/
 const layoutRecordName = ".unstorage-tmp-vitehub-layout-v1"
 const layoutMarkerName = ".unstorage-tmp-vitehub-record"
 const keyPrefix = "key-"
+const canonicalInteger = /^(?:0|-?[1-9]\d{0,15})$/
 
 function fileName(key: string): string {
   return keyPrefix + key.replace(/[%:]/g, encodeURIComponent)
@@ -256,6 +257,47 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     }
   }
 
+  async function readLiveText(key: string): Promise<string | null> {
+    if (!await live(key)) return null
+    const value: unknown = await getItem(fileName(key), {})
+    if (value instanceof Error) throw value
+    return typeof value === "string" ? value : null
+  }
+  async function deleteKey(key: string): Promise<void> {
+    await unlink(join(root, fileName(key)))
+    await rm(expiryPath(key), { force: true })
+  }
+  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This implements the caller-typed driver read, like getItem().
+  driver.getAndDeleteItem = async <T = unknown>(key: string): Promise<T | null> => {
+    const text = await readLiveText(key)
+    if (text === null) return null
+    await deleteKey(key)
+    // SAFETY: The KV runtime decodes the stored text into the caller's type, as it does for getItem().
+    return text as T
+  }
+  driver.incrementItem = async (key, ttl) => {
+    const expiresAt = Date.now() + ttlMilliseconds(ttl)
+    const text = await readLiveText(key)
+    const counter = text === null ? 0 : canonicalInteger.test(text) ? Number(text) : Number.NaN
+    if (!(counter >= Number.MIN_SAFE_INTEGER - 1 && counter < Number.MAX_SAFE_INTEGER)) throw kvErrorDiagnostics.KV_INVALID_COUNTER()
+    const next = counter + 1
+    const temporary = join(root, `.unstorage-tmp-${randomUUID()}`)
+    try {
+      await writeFile(temporary, String(next))
+      if (text === null) await writeExpiry(key, expiresAt)
+      await rename(temporary, join(root, fileName(key)))
+    }
+    finally {
+      await rm(temporary, { force: true })
+    }
+    return next
+  }
+  driver.deleteIfEqualsItem = async (key, expected) => {
+    if (await readLiveText(key) !== expected) return false
+    await deleteKey(key)
+    return true
+  }
+
   async function* walk(): AsyncGenerator<string | undefined> {
     let entries
     try {
@@ -303,7 +345,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     }
     return { keys, cursor: await continuations.retain(iterator) }
   }
-  for (const name of ["getItem", "getItemRaw", "getMeta", "hasItem", "setItem", "setItemRaw", "removeItem", "clear", "setIfAbsentItem"] as const) {
+  for (const name of ["getItem", "getItemRaw", "getMeta", "hasItem", "setItem", "setItemRaw", "removeItem", "clear", "setIfAbsentItem", "getAndDeleteItem", "incrementItem", "deleteIfEqualsItem"] as const) {
     const operation = driver[name]
     if (operation) {
       // SAFETY: Each wrapper preserves the original method's arguments and result.
