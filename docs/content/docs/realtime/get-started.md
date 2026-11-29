@@ -13,7 +13,7 @@ Realtime lets many people edit the same document at the same time, like a shared
 In this tutorial, you open the same document in two browser tabs, type in one, and watch it sync to the other.
 
 > [!NOTE] Before you start
-> Start with the app from [Installation](/docs/getting-started/installation). A Nuxt app needs nothing more. A Vite app needs Vue: `@vitejs/plugin-vue`, an `index.html`, and a `src/main.ts` that mounts `src/App.vue`. Run every command from the app root. You need no account. This tutorial keeps everything in memory, so restarting the server clears your documents. The room is also public, so anyone who can reach your server can join. Turn on [Auth](/docs/auth) before you use Realtime for private documents.
+> Start with the app from [Installation](/docs/getting-started/installation). For Nuxt, use ViteHub 0.7.0 or newer. A Vite app needs Vue: `@vitejs/plugin-vue`, an `index.html`, and a `src/main.ts` that mounts `src/App.vue`. Run every command from the app root. You need no account. This tutorial keeps everything in memory, so restarting the server clears your documents. The room is also public, so anyone who can reach your server can join. Turn on [Auth](/docs/auth) before you use Realtime for private documents.
 
 ::tutorial-step{title="Define Realtime"}
 ## Define Realtime
@@ -76,6 +76,12 @@ Create a composable that connects a TipTap editor to the room.
 
 ::tabs
 :::tabs-item{label="Nuxt"}
+This example needs ViteHub 0.7.0 or newer to run under `pnpm dev`. If Installation gave you an older version, upgrade it:
+
+```bash pm [commands/upgrade-nuxt]
+pnpm add vite-hub@^0.7.0
+```
+
 ```ts [app/composables/useDocumentEditor.ts]
 import { useEditor } from '@tiptap/vue-3'
 import { useRealtimeTiptap } from 'vite-hub/realtime/vue'
