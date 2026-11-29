@@ -1,5 +1,5 @@
 import definitionDefaults from "#vitehub/database/definition-defaults"
-import { resolveDevRemoteConfig, resolveRuntimeCloudflareConfig } from "../internal/cloudflare.ts"
+import { resolveDevRemoteConfig, resolveRuntimeCloudflareConfig } from "../internal/cloudflare-config.ts"
 
 import type { CloudflareD1Projection, DatabaseDefinition, RuntimeDrizzleDatabaseConfig } from "../types.ts"
 

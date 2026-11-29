@@ -5,7 +5,7 @@ import { dirname, join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { contributeProviderDeploymentOutput, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, getProviderRuntimeModule, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 
-import { resolveRuntimeCloudflareConfig } from "../src/internal/cloudflare.ts"
+import { resolveRuntimeCloudflareConfig } from "../src/internal/cloudflare-config.ts"
 import { renderDatabaseConfigExpression } from "../src/internal/runtime-config-expression.ts"
 import { supportsHostedDatabaseRuntime, writeHostedDatabaseRuntimeModules } from "../src/internal/vite-build.ts"
 import { hubDatabase } from "../src/vite.ts"

@@ -8,7 +8,7 @@ import type { LibsqlClientFactory } from "./drizzle-adapter.ts"
 import type { ResolvedDrizzleDatabaseConfig, RuntimeDrizzleDatabase } from "../types.ts"
 
 export type { RuntimeDrizzleDatabase }
-export { resolveRuntimeCloudflareConfig } from "../internal/cloudflare.ts"
+export { resolveRuntimeCloudflareConfig } from "../internal/cloudflare-config.ts"
 
 /**
  * The libSQL factory for a remote libSQL URL. It loads `@libsql/client/http` on the first query, so a D1 app never loads it.

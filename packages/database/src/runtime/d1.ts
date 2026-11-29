@@ -4,7 +4,7 @@ import { runtimeConfig } from "./definition-config.ts"
 import type { AnyRelations } from "drizzle-orm"
 import type { DatabaseDefinition, RuntimeDrizzleDatabaseConfig } from "../types.ts"
 
-export { resolveDevRemoteConfig, resolveRuntimeCloudflareConfig } from "../internal/cloudflare.ts"
+export { resolveDevRemoteConfig, resolveRuntimeCloudflareConfig } from "../internal/cloudflare-config.ts"
 
 const options = {
   missingConnection: "a Cloudflare D1 binding or `cloudflare.http`",
