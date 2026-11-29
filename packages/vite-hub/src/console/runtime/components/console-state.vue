@@ -29,6 +29,8 @@ const props = withDefaults(
     /** A docs link for an empty state. Defaults to the setup guide of `section`. */
     docs?: string;
     error?: unknown;
+    /** What to change by hand for an empty state with `prompt`. It waits under "Do it by hand" with the docs link. */
+    fix?: string;
     icon?: string;
     prompt?: string;
     retry?: () => unknown;
@@ -36,7 +38,7 @@ const props = withDefaults(
     section?: string;
     title: string;
   }>(),
-  { actions: undefined, compact: false, description: undefined, docs: undefined, error: undefined, icon: undefined, prompt: undefined, retry: undefined, section: undefined },
+  { actions: undefined, compact: false, description: undefined, docs: undefined, error: undefined, fix: undefined, icon: undefined, prompt: undefined, retry: undefined, section: undefined },
 );
 
 const problem = computed(() => consoleProblem(props.error));
@@ -66,7 +68,7 @@ const docsAction = computed<ButtonProps | undefined>(() =>
   docsURL.value
     ? {
         // A compact state sits in a narrow sidebar, so its docs link stays short enough to share a row.
-        label: problem.value ? (props.compact ? "Docs" : "Read the docs") : "Get started",
+        label: problem.value || prompt.value ? (props.compact ? "Docs" : "Read the docs") : "Get started",
         to: docsURL.value,
         target: "_blank",
         trailingIcon: "i-lucide-arrow-up-right",
@@ -95,7 +97,7 @@ const stateActions = computed<ButtonProps[]>(() => {
 
 // A fix that only names the main button, such as "Sign in again.", says the same thing twice. The button says it once.
 const fix = computed(() => {
-  const text = problem.value?.fix;
+  const text = problem.value ? problem.value.fix : props.fix;
   return text && text.replace(/\.$/, "") === stateActions.value[0]?.label ? undefined : text;
 });
 

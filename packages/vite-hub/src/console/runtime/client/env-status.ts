@@ -62,6 +62,12 @@ export function envPushCommand(host: string | undefined): string {
   return host && host !== "node" ? `vitehub env push --host ${host}` : "vitehub env push"
 }
 
+/** The push command that sets the blocking values that the host lacks, or undefined when none is missing there. */
+export function envPushNeeded(result: ConsoleEnvInspect): string | undefined {
+  if (result.host === "node") return undefined
+  return result.entries.some(entry => entry.blocking && entry.source === "env" && entry.status === "missing") ? envPushCommand(result.host) : undefined
+}
+
 /** What to do about the blocking values of an `env.inspect` answer, in Console hint text. Undefined when none block. */
 export function envStatusFix(result: ConsoleEnvInspect): { title: string, description: string } | undefined {
   const blocking = result.entries.filter(entry => entry.blocking)

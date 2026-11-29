@@ -10,6 +10,7 @@ import { useRoute, useRouter } from "vue-router";
 import { requestConsole } from "../client/request";
 import { queryText, useConsoleQuery } from "../client/route-query";
 import { consoleMountBase, consoleMountPath, encodeAgentRouteParam } from "../console-route";
+import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import { rememberConsoleSection } from "../sections";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
@@ -435,7 +436,7 @@ onBeforeUnmount(() => {
           <template v-if="channelsLoading && !channels.length">
             <USkeleton v-for="index in 4" :key="index" class="my-0.5 h-10 rounded-md" />
           </template>
-          <UEmpty v-else-if="!channels.length" variant="naked" size="xs" icon="i-lucide-message-square" title="No Channels yet" description="Add a Channel to an Agent, such as Slack or Teams, to see its threads here." />
+          <UEmpty v-else-if="!channels.length" variant="naked" size="xs" icon="i-lucide-message-square" title="No Channels yet" />
           <template v-else>
             <div
               v-for="entry in channels"
@@ -542,6 +543,15 @@ onBeforeUnmount(() => {
               </li>
             </ol>
           </section>
+          <ConsoleState
+            v-else-if="!channelsLoading && !channels.length"
+            icon="i-vitehub-channels"
+            title="No Channels yet"
+            description="An Agent with a Channel, such as Slack or Teams, shows its threads here."
+            :prompt="consoleEmptyPrompt('channels')"
+            fix="Define a Channel in `server/channels` with an adapter from `vite-hub/channels/adapters`, and list its name in the Agent."
+            :docs="consoleEmptyDocs('channels')"
+          />
           <UEmpty
             v-else-if="!selectedThread && !selected?.simulator"
             variant="naked"
