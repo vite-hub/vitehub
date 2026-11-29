@@ -57,9 +57,20 @@ describe("Add a primitive", () => {
       expect(argument.replaceAll("-", "")).toBe(entry.feature!.toLowerCase())
     }
 
-    expect(consoleAddPrompt(rateLimits)).toBe("Add ViteHub Rate Limits to this app with `npx vite-hub add rate-limit --yes`. Follow https://vitehub.dev/docs/rate-limit/get-started")
+    expect(consoleAddPrompt(rateLimits)).toBe("Add ViteHub Rate Limits to this app with `npx vite-hub add rate-limit --yes` without changing its host or Console settings or deploying. Follow https://vitehub.dev/docs/rate-limit/get-started")
     const content = consolePrimitives.find(entry => entry.id === "content")!
     expect(consoleAddCommand(content)).toBeUndefined()
-    expect(consoleAddPrompt(content)).toBe("Add ViteHub Content to this app. Follow https://vitehub.dev/docs/content/get-started")
+    expect(consoleAddPrompt(content)).toBe("Add ViteHub Content to this app without changing its host or Console settings or deploying. Follow https://vitehub.dev/docs/content/get-started")
+  })
+
+  it.each([
+    ["logs", "logs/configure#read-an-existing-backend"],
+    ["sandbox-tasks", "sandbox/get-started#create-the-package-project"],
+    ["queues", "queue/configure#define-a-queue"],
+    ["schedules", "schedule/get-started#write-the-schedule"],
+  ])("points %s setup at steps for an existing app", (id, path) => {
+    const primitive = consolePrimitives.find(entry => entry.id === id)!
+    expect(primitive.setup).toBe(`https://vitehub.dev/docs/${path}`)
+    expect(consoleAddPrompt(primitive)).toContain(`without changing its host or Console settings or deploying. Follow ${primitive.setup}`)
   })
 })

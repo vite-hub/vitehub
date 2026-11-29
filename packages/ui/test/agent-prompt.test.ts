@@ -52,6 +52,15 @@ describe("agentPromptProblems", () => {
     }
   });
 
+  it("counts HTTP(S) links case-insensitively and checks their normalized destination", () => {
+    expect(agentPromptProblems(`Read HTTPS://example.org/guide. Follow ${docs}`)).toContain("The prompt has 2 URLs. Give exactly one docs link.");
+    for (const url of ["https://vitehub.dev/docs/../status", "https://vitehub.dev/docs/%2e%2e/status", "https://vitehub.dev/docs/kv/..", "https://user@vitehub.dev/docs/kv"]) {
+      expect(agentPromptProblems(`Follow ${url}`)).toContain(`Link a page under https://vitehub.dev/docs/, not ${url}.`);
+    }
+    expect(agentPromptProblems("Follow HTTPS://VITEHUB.DEV/docs/kv#heading")).toEqual([]);
+    expect(agentPromptProblems("Follow https://vitehub.dev/docs/kv?")).toEqual(["Link the docs page without a query string."]);
+  });
+
   it("rejects an em dash, please, and secrets", () => {
     expect(agentPromptProblems(`Add KV — then deploy. Follow ${docs}`)).toEqual(["Remove the em dash."]);
     expect(agentPromptProblems(`Add KV, please. Follow ${docs}`)).toEqual(["Remove \"please\"."]);
