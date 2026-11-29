@@ -202,7 +202,8 @@ export async function trackUIMessageStreamFinish<TMessage extends UIMessage>(
 ): Promise<ReadableStream<UIMessageChunk>> {
   const { createUIMessageStream } = await import("ai")
   const source = stream.getReader()
-  const done = Promise.withResolvers<void>()
+  let resolveDone!: () => void
+  const done = new Promise<void>(resolve => resolveDone = resolve)
   const lastMessage = originalMessages?.at(-1)
   let writer: UIMessageStreamWriterWithOutcome<TMessage>
   let outcome: UIMessageStreamOutcome = { status: "unknown" }
@@ -212,7 +213,7 @@ export async function trackUIMessageStreamFinish<TMessage extends UIMessage>(
     originalMessages,
     execute(context) {
       writer = context.writer
-      return done.promise
+      return done
     },
     async onEnd(event) {
       try {
@@ -232,7 +233,7 @@ export async function trackUIMessageStreamFinish<TMessage extends UIMessage>(
     signal?.removeEventListener("abort", abort)
     source.releaseLock()
     writer.setOutcome(outcome)
-    done.resolve()
+    resolveDone()
   }
 
   return new ReadableStream<UIMessageChunk>({
