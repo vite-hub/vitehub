@@ -15,7 +15,7 @@ import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
 import { computePackageDir, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 
 import { createRuntimeEnvConfigValue, resolveConfigValue, withConfigValueFallback } from "./config-value.ts"
-import { cloudflareOptions, mergeCloudflareConfig, resolveCloudflareD1Binding, resolveCloudflareD1BindingName, resolveCloudflareHyperdriveBindingName } from "./internal/cloudflare.ts"
+import { cloudflareOptions, isRemoteLibsqlUrl, mergeCloudflareConfig, resolveCloudflareD1Binding, resolveCloudflareD1BindingName, resolveCloudflareHyperdriveBindingName } from "./internal/cloudflare.ts"
 
 import type {
   CloudflareD1BindingConfig,
@@ -24,7 +24,7 @@ import type {
   DatabaseConfigValue,
   DatabaseConnectionConfig,
   DatabaseDialect,
-  DatabaseOptions,
+  DatabaseBuildOptions,
   DiscoveredDatabaseDefinition,
   PostgresDatabaseDriver,
   ResolvedCloudflareD1BindingConfig,
@@ -969,7 +969,7 @@ export function assertDatabaseOptionsDriver(options: { driver?: unknown } | fals
 }
 
 export function resolveDBViteConfig(
-  options?: DatabaseOptions,
+  options?: DatabaseBuildOptions,
   rootDir = process.cwd(),
   context: {
     /** Tables that Vite plugins contribute. See `collectDatabaseContributions()`. */
@@ -1033,16 +1033,41 @@ export function resolveDBViteConfig(
       ...(definitionCloudflare.readReplication ? { readReplication: definitionCloudflare.readReplication } : {}),
     }
     cloudflareProjections[definition.name] = projection
-    const cloudflare = normalizeCloudflareConfig(mergeCloudflareConfig(cloudflareOptions(options), definitionCloudflare.value), definition.name, migrationsDir)
+    const connection = resolveDefinitionConnection(definition.handler, definition.name, options?.connection)
+    const defaults = cloudflareOptions(options)
+    const effective = mergeCloudflareConfig(defaults, definitionCloudflare.value)
+    const defaultD1 = options?.defaultD1
+    const binding = resolveCloudflareD1BindingName(definition.name, definitionCloudflare.value?.binding ?? (definition.name === "default" ? defaults?.binding : undefined))
+    let cloudflare = normalizeCloudflareConfig(effective, definition.name, migrationsDir)
+    if (defaultD1 && definitionCloudflare.resource === "inherited" && !effective?.http) {
+      const remoteLibsql = isRemoteLibsqlUrl(connection?.url)
+      if (defaultD1.externalBindings.includes(binding) && (!remoteLibsql || effective?.binding)) {
+        projection.binding = binding
+        projection.externalBinding = true
+        cloudflare = normalizeCloudflareConfig({ ...effective, binding }, definition.name, migrationsDir)
+      }
+      else if (!remoteLibsql) {
+        projection.defaultDatabaseName = defaultD1.name
+        const migrationsTable = definition.name === "default" ? effective?.migrationsTable
+          : definitionCloudflare.value?.migrationsTable ?? `${defaults?.migrationsTable ?? "d1_migrations"}_${Buffer.from(definition.name).toString("hex")}`
+        cloudflare = normalizeCloudflareConfig({
+          ...effective,
+          binding,
+          databaseName: defaultD1.name,
+          migrationsTable,
+        }, definition.name, migrationsDir)
+      }
+      else cloudflare = undefined
+    }
     if (cloudflare) {
       if (definitionCloudflare.resource !== "opaque" && definition.name !== "default" && !definitionCloudflare.value?.binding) {
         cloudflare.binding = resolveCloudflareD1BindingName(definition.name, undefined)
       }
-      projection.provisionedId = provisionState.cloudflare?.d1?.[definition.name]
+      if (!projection.externalBinding) projection.provisionedId = provisionState.cloudflare?.d1?.[definition.name]
       // HTTP-backed D1 Definitions are served through the HTTP runtime and do
       // not emit native Wrangler `d1_databases` entries. Keep them out of the
       // native projection so their binding names may be reused safely.
-      if (definitionCloudflare.resource !== "opaque" && !cloudflare.http) {
+      if (definitionCloudflare.resource !== "opaque" && !cloudflare.http && !projection.externalBinding) {
         cloudflare.databaseId = withConfigValueFallback(cloudflare.databaseId, projection.provisionedId)
         const native = resolveCloudflareD1Binding({ ...cloudflare, database: definition.name }, { provisionState })
         if (native.d1Database) projection.binding = native.bindingName
@@ -1050,7 +1075,7 @@ export function resolveDBViteConfig(
     }
     databases[definition.name] = {
       cloudflare,
-      connection: resolveDefinitionConnection(definition.handler, definition.name, options?.connection),
+      connection,
       dialect: "sqlite",
       generatedSchemaFile,
       migrationsDir,
@@ -1066,7 +1091,7 @@ export function resolveDBViteConfig(
   const usesByDatabase = resolveDatabaseContributionTargets(definitions.map(definition => definition.name), context.contributions?.uses ?? [], dialects)
   const migrationContributionsByDatabase = selectMigrationContributions(tableContributionsByDatabase, usesByDatabase)
   const definitionDefaults: ResolvedDBViteConfig["definitionDefaults"] = { cloudflareProjections }
-  if (options && options.driver === "cloudflare") definitionDefaults.cloudflare = cloudflareOptions(options) ?? {}
+  if (options && options.driver === "cloudflare") definitionDefaults.cloudflare = cloudflareOptions(options) ?? (options.defaultD1 ? undefined : {})
   if (options && options.connection) definitionDefaults.connection = options.connection
   const bindingOwners = new Map<string, string>()
   for (const definition of definitions) {

@@ -308,6 +308,8 @@ export interface RuntimeDrizzleDatabaseConfig {
 
 export interface CloudflareD1Projection {
   binding?: string
+  defaultDatabaseName?: string
+  externalBinding?: true
   provisionedId?: string
   /** A non-literal Definition value may enable read replication at runtime. */
   readReplication?: "opaque"
@@ -356,6 +358,10 @@ export interface ResolvedDBViteConfig {
 export type DatabaseOptions = false | DatabaseIntegrationOptions & Partial<DatabaseRuntimeD1Options> & {
   connection?: DatabaseConnectionConfig
 }
+
+export type DatabaseBuildOptions = DatabaseOptions & (false | {
+  defaultD1?: { name: string, externalBindings: string[] }
+})
 
 /** Options that only the Database Nuxt bridge sets on the Vite integration. */
 export interface NuxtDatabaseViteOptions {

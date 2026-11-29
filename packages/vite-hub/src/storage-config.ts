@@ -1,6 +1,7 @@
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { cloudflareResourceScope } from "@vite-hub/internal/build/vite"
+import { isRecord } from "@vite-hub/internal/object"
 import type { BlobStoreConfig } from "@vite-hub/blob"
 import type { DatabaseOptions } from "@vite-hub/database"
 import type { KVStoreConfig } from "@vite-hub/kv"
@@ -79,37 +80,40 @@ export function usesOnlyPostgresDatabases(rootDir: string, serverDirs: string[] 
   return definitions.length > 0 && definitions.every(definition => readDatabaseDefinitionDialect(definition.handler) === "postgresql")
 }
 
-/**
- * True when the app has SQLite Database Definitions and none of them takes its D1 database from the options: each one
- * names its own, or sets it in code that the build cannot read. The Nuxt module then adds no default D1 name.
- */
-export function databaseDefinitionsNameTheirD1(rootDir: string, serverDirs: string[] | undefined): boolean {
-  const { resolveDBViteConfig } = requireOptionalOwner(ownerModules.databaseConfig, "database")
-  const projections = Object.values(resolveDBViteConfig({ driver: "cloudflare" }, rootDir, { serverDirs })?.definitionDefaults.cloudflareProjections ?? {})
-  return projections.length > 0 && projections.every(projection => projection.resource !== "inherited")
+type CloudflareDatabaseOptions = Exclude<DatabaseOptions, false> & { defaultD1?: { name: string, externalBindings: string[] } }
+
+export function explicitWranglerD1Bindings(nitro: unknown, projectWrangler: unknown): string[] {
+  const cloudflare = isRecord(nitro) && isRecord(nitro.cloudflare) ? nitro.cloudflare : undefined
+  const inline = cloudflare?.wrangler
+  return [inline, projectWrangler].flatMap((wrangler) => {
+    const entries = isRecord(wrangler) ? wrangler.d1_databases : undefined
+    return Array.isArray(entries) ? entries.flatMap((entry: unknown) => isRecord(entry)
+      && typeof entry.binding === "string"
+      && typeof entry.database_name === "string" && entry.database_name.trim() ? [entry.binding] : []) : []
+  })
 }
 
-/**
- * The Database options of a Cloudflare app. SQLite Databases use D1 unless the options select another driver or a
- * connection. When the options name no D1 database, the app gets `<deployment name>-db`, so provisioning, the build
- * and the generated wrangler config use the same database.
- */
 export function withCloudflareD1Default(
-  database: Exclude<DatabaseOptions, false>,
+  database: CloudflareDatabaseOptions,
   deploymentName: string,
   onlyPostgres: () => boolean,
-  { keepD1 = false }: {
-    /** The host config already binds a complete D1 database, so the app gets no default name. */
-    keepD1?: boolean
-  } = {},
-): Exclude<DatabaseOptions, false> {
+  externalBindings: string[],
+  nuxtHostResource = false,
+): CloudflareDatabaseOptions {
   if (database.driver !== undefined && database.driver !== "cloudflare") return database
   if (database.driver === undefined && (database.connection !== undefined || onlyPostgres())) return database
-  const named = keepD1 || database.databaseId !== undefined || database.databaseName !== undefined || database.cloudflare?.http !== undefined
+  const named = database.databaseId !== undefined || database.databaseName !== undefined || database.cloudflare?.http !== undefined
+  if (named || database.defaultD1) return { ...database, driver: "cloudflare" }
+  const name = `${cloudflareResourceScope(deploymentName) || "app"}-db`
+  if (nuxtHostResource) return {
+    ...database,
+    driver: "cloudflare",
+    ...(externalBindings.includes(database.binding?.trim() || "DB") ? { binding: database.binding ?? "DB" } : { databaseName: name }),
+  }
   return {
     ...database,
     driver: "cloudflare",
-    ...named ? {} : { databaseName: `${cloudflareResourceScope(deploymentName) || "app"}-db` },
+    defaultD1: { name, externalBindings },
   }
 }
 
@@ -119,7 +123,7 @@ export function withCloudflareD1Default(
  */
 export function defaultDatabaseD1Binding(
   host: string,
-  database: ViteHubOptions["database"],
+  database: boolean | CloudflareDatabaseOptions | undefined,
   definitions?: {
     /** Use the implicit default Database when the app has no Database Definition, as the Vite Database plugin does. */
     implicitDefault?: boolean
@@ -138,6 +142,7 @@ export function defaultDatabaseD1Binding(
   if (target.status !== "resolved") return
   // The implicit default Database has no Definition binding, so use it only when its D1 database resolves.
   const definition = config?.definitions.find(item => item.name === target.name)
+  if (options?.defaultD1) return config?.definitionDefaults.cloudflareProjections[target.name]?.binding
   if (definition && isImplicitDefaultDatabase(definition)) return config?.definitionDefaults.cloudflareProjections[target.name]?.binding
   return config?.databases[target.name]?.cloudflare?.binding
     ?? (options?.driver === "cloudflare" ? options.binding?.trim() || "DB" : undefined)

@@ -1,4 +1,5 @@
-import { agentJournalStateUrl, defaultDatabaseD1Binding, usesOnlyPostgresDatabases, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
+import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
+import { readLinkedProjectName } from "./internal/linked-project.ts"
 import { applyCacheStorage, resolveCacheStorage, type CacheOptions } from "./cache-storage.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { invariant } from "@vite-hub/internal/invariant"
@@ -817,6 +818,11 @@ export function resolveDeploymentIdentity(
   }
 }
 
+export function resolveResourceScope(identity: DeploymentIdentity, projectRoot: string, host: ViteHubHost): string {
+  if (identity.source === "WRANGLER_CI_OVERRIDE_NAME") return identity.name
+  return normalizeDeploymentName(readLinkedProjectName(projectRoot, host)) ?? identity.name
+}
+
 function requiredCloudflareSecretNames(registry: EnvRuntimeRegistry): string[] {
   const names = new Set<string>()
   const visit = (value: unknown): void => {
@@ -1209,7 +1215,11 @@ function deploymentPlugins(
           if (plan.host === "cloudflare" && options.database && !nuxtHostBinding) {
             const database = resolvedDatabase ?? (options.database === true ? {} : options.database)
             const databaseRoot = resolve(config.root ?? process.cwd(), database.projectRoot ?? ".")
-            setResolvedFeatureOptions(config, "database", withCloudflareD1Default(database, name, () => usesOnlyPostgresDatabases(databaseRoot, resolvedDatabase?.nuxtServerDirs)))
+            const root = resolve(config.root ?? process.cwd())
+            const projectRoot: unknown = Reflect.get(config, VITEHUB_PROJECT_ROOT)
+            const scope = resolveResourceScope(identity, typeof projectRoot === "string" ? projectRoot : resolveViteHubProjectRoot(root), plan.host)
+            const externalBindings = explicitWranglerD1Bindings(Reflect.get(config, "nitro"), readProjectWranglerConfig(root))
+            setResolvedFeatureOptions(config, "database", withCloudflareD1Default(database, scope, () => usesOnlyPostgresDatabases(databaseRoot, resolvedDatabase?.nuxtServerDirs), externalBindings))
           }
           const configuredQueue = queueConfigObject(options.queue)
           if (requestedServices.includes("queue") && plan.services.queue.supported && (options.queue === true || configuredQueue)) {
@@ -1865,13 +1875,13 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     // The generated plugin installs the journal, with the Console on or off, so the Console only reads it.
     const { invocations: _invocations, ...agentOptions } = options.agent === true ? {} : options.agent
     if (defaultInvocations !== false || options.database) {
-      plugins.push(agentInvocationsVitePlugin({
+      plugins.push(afterApplicationConfig(agentInvocationsVitePlugin({
         database: Boolean(options.database),
         default: defaultInvocations,
         host: plan.host,
-        resolveD1Binding: (root, serverDirs) => defaultDatabaseD1Binding(plan.host, options.database, { implicitDefault: true, root, serverDirs }),
+        resolveD1Binding: (config, root, serverDirs) => defaultDatabaseD1Binding(plan.host, getResolvedFeatureOptions(config, "database") ?? options.database, { implicitDefault: true, root, serverDirs }),
         stateUrl: agentJournalStateUrl(options),
-      }))
+      })))
     }
     plugins.push(requireOptionalOwner(ownerModules.agentVite, "agent").hubAgent({
       ...agentOptions,

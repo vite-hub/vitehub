@@ -158,6 +158,7 @@ function getCloudflareUnsupportedDatabases(runtimeConfig: ResolvedDBViteConfig, 
   return runtimeConfig.databaseNames.filter((name) => {
     const database = runtimeConfig.databases[name]
     if (database?.dialect === "postgresql") return !hasCloudflarePostgresConnection(database)
+    if (runtimeConfig.definitionDefaults.cloudflareProjections[name]?.externalBinding) return false
     const hasD1Binding = hasConfigValue(resolveDatabaseId(runtimeConfig, name, provisionState)) || hasConfigValue(database?.cloudflare?.databaseName)
     return !hasD1Binding && !isRemoteLibsqlConnectionUrl(database?.connection?.url)
   })
@@ -167,6 +168,7 @@ function getCloudflareDatabasesMissingNames(runtimeConfig: ResolvedDBViteConfig,
   return runtimeConfig.databaseNames.filter((name) => {
     const database = runtimeConfig.databases[name]
     if (database?.dialect === "postgresql") return false
+    if (runtimeConfig.definitionDefaults.cloudflareProjections[name]?.externalBinding) return false
     const cloudflare = runtimeConfig.databases[name]?.cloudflare
     return hasConfigValue(resolveDatabaseId(runtimeConfig, name, provisionState))
       && !hasConfigValue(resolveConfigValue(cloudflare?.databaseName))

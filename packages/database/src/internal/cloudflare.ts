@@ -56,7 +56,9 @@ export function resolveRuntimeCloudflareConfig(
   options: Partial<CloudflareD1Projection> & { migrationsDir?: string, name: string },
 ) {
   const inheritsResource = options.resource !== "configured" && definition?.databaseId === undefined && definition?.databaseName === undefined
-  const value = mergeCloudflareConfig(defaults, definition, !inheritsResource)
+  const value = mergeCloudflareConfig(inheritsResource && (options.defaultDatabaseName || options.externalBinding)
+    ? { ...defaults, databaseName: options.defaultDatabaseName }
+    : defaults, definition, !inheritsResource)
   if (!value) return
   const inheritedBinding = options.name === "default" ? defaults?.binding : undefined
   const binding = options.resource === "opaque" && !inheritsResource
@@ -217,7 +219,7 @@ export function resolveCloudflareD1Bindings(
 
   for (const name of config.databaseNames) {
     const database = config.databases[name]?.cloudflare
-    if (!database) continue
+    if (!database || config.definitionDefaults.cloudflareProjections[name]?.externalBinding) continue
     // HTTP-backed D1 Definitions use the HTTP runtime and are not emitted as
     // native Wrangler d1_databases bindings.
     if (database.http) continue
@@ -246,7 +248,7 @@ export function resolveCloudflareD1Bindings(
   return { d1Databases, unresolved }
 }
 
-function isRemoteLibsqlUrl(value: DatabaseConfigValue | undefined) {
+export function isRemoteLibsqlUrl(value: DatabaseConfigValue | undefined) {
   const url = resolveConfigValue(value)
   return typeof url === "string" && /^(?:libsql:|https?:\/\/|wss?:\/\/)/i.test(url)
 }

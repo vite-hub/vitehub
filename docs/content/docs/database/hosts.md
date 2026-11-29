@@ -242,6 +242,8 @@ A Vite app with the Nitro Vite plugin and a Cloudflare host gets each Definition
 
 Cloudflare Nuxt output also copies D1 migration SQL next to the Wrangler config, so `.output/server` can apply migrations without the sources.
 
+Definitions that inherit the same default D1 database use separate migration tables. Apply migrations for each binding, even if two files have the same name. The `default` Definition keeps Wrangler's `d1_migrations` table unless configured otherwise.
+
 ### Try the Cloudflare build with `wrangler dev`
 
 Wrangler's local D1 database is empty at first. `vitehub database migrate` does not change it. From the app root, apply the migrations and start the Worker in local mode:

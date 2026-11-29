@@ -64,7 +64,7 @@ export interface AgentInvocationsPluginOptions {
   /** The deployment host. A production build for a host without a persistent filesystem warns about the local file. */
   host?: string
   /** The D1 binding of the default Database Definition on Cloudflare. A production build stores the default journal there. */
-  resolveD1Binding?: (root: string, serverDirs: string[] | undefined) => string | undefined
+  resolveD1Binding?: (config: object, root: string, serverDirs: string[] | undefined) => string | undefined
   /** The `file:` Agent State URL that the default journal goes next to. See `agentJournalStateUrl()`. */
   stateUrl?: string
 }
@@ -250,7 +250,7 @@ export function agentInvocationsVitePlugin(options: AgentInvocationsPluginOption
         const hostStore = viteConfig[VITEHUB_AGENT_JOURNAL_STORE]
         const build = environment?.command === "build" && !setting?.databaseUrl
         const serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
-        d1Binding = build ? hostStore ? hostStore.d1 : options.resolveD1Binding?.(root, serverDirs) : undefined
+        d1Binding = build ? hostStore ? hostStore.d1 : options.resolveD1Binding?.(config, root, serverDirs) : undefined
         if (build && options.database && options.host === "node") postgresJournalRoot = projectRoot
         if (!postgresJournalRoot) assertAgentInvocationsRetention(setting?.retention, { d1: d1Binding }, setting?.databaseUrl)
         libsql = defaultJournalNeedsLibsql({ build: environment?.command === "build", databaseUrl: setting?.databaseUrl, host: options.host })

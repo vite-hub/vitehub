@@ -35,11 +35,11 @@ import { isAbsolute } from "pathe"
 
 import type { CollectedDatabaseContribution, CollectedDatabaseContributions } from "./contributions.ts"
 import type { DatabaseBundleStartupRule } from "./internal/bundle-startup.ts"
-import type { DatabaseNuxtIntegrationOptions, DatabaseOptions, NuxtDatabaseViteOptions, ResolvedDBViteConfig } from "./types.ts"
+import type { DatabaseBuildOptions, DatabaseNuxtIntegrationOptions, DatabaseOptions, NuxtDatabaseViteOptions, ResolvedDBViteConfig } from "./types.ts"
 import type { Plugin } from "vite"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 
-type ResolvedDatabaseNuxtIntegrationOptions = Exclude<DatabaseNuxtIntegrationOptions, false>
+type ResolvedDatabaseNuxtIntegrationOptions = Exclude<DatabaseNuxtIntegrationOptions & DatabaseBuildOptions, false>
 const generatedNitroDatabaseMiddleware = ".vitehub/nitro/database/middleware.ts"
 const generatedNitroRequestStatsMiddleware = ".vitehub/nitro/database/request-stats.ts"
 const generatedNitroContentDatabasePlugin = ".vitehub/nitro/database/content-database.ts"
@@ -648,7 +648,7 @@ function resolveNuxtContentModuleDependencies(options: DatabaseNuxtIntegrationOp
 
 function usesDefinitionResources(options: ResolvedDatabaseNuxtIntegrationOptions, config: ResolvedDBViteConfig | undefined) {
   // An inferred D1 driver does not declare an extra host resource beside discovered Definitions.
-  return Boolean(config && options.binding === undefined && options.databaseId === undefined && options.databaseName === undefined)
+  return Boolean(config && (options.defaultD1 || options.binding === undefined && options.databaseId === undefined && options.databaseName === undefined))
 }
 
 /** `vite-hub/nuxt` passes the Database options from its `vitehub` key. A top-level Nuxt `database` key is not read. */
@@ -668,7 +668,8 @@ function resolveDatabaseNuxtOptions(
 }
 
 function resolveDatabaseViteOptions(options: ResolvedDatabaseNuxtIntegrationOptions, serverDirs?: string[]): DatabaseOptions | undefined {
-  const viteOptions: Exclude<DatabaseOptions, false> & NuxtDatabaseViteOptions = { nuxtHostResource: true }
+  const viteOptions: Exclude<DatabaseBuildOptions, false> & NuxtDatabaseViteOptions = { nuxtHostResource: true }
+  if (options.defaultD1) viteOptions.defaultD1 = options.defaultD1
   if (options.projectRoot) {
     viteOptions.projectRoot = options.projectRoot
   }
