@@ -48,6 +48,7 @@ describe("ViteHub UI Nuxt module", () => {
           ),
         ),
       ).toBe(true);
+      expect(nuxt.options.build.transpile).toContain("@vite-hub/ui");
 
       // Nitro's server build cannot bundle the raw `onig.wasm` that Shiki's `unwasm` condition gives `shiki/wasm`.
       expect(nuxt.options.vite.resolve?.alias).toEqual(

@@ -4,6 +4,8 @@ import { join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 
+import { redactInspectionValue } from "@vite-hub/internal/inspect"
+
 import { hubRealtime, inspectRealtimeDefinitions } from "../src/vite.ts"
 
 const roots: string[] = []
@@ -46,7 +48,7 @@ export default defineRealtime({
 
     expect(fields.docs).toEqual({
       Driver: "memory: one Node process, rooms lost on restart",
-      Authorization: "every identified user",
+      Access: "every identified user",
       Document: "Workspace \"docs\" (Markdown file per path)",
       Editor: "built-in Markdown kit",
       History: "history.checkpoint() enabled",
@@ -55,7 +57,7 @@ export default defineRealtime({
     })
     expect(fields.content).toEqual({
       Driver: "memory: one Node process, rooms lost on restart",
-      Authorization: "authorize() per document and mode",
+      Access: "authorize() per document and mode",
       Document: "custom adapter (contentDocument())",
       Editor: "custom codec (contentEditor)",
       History: "none",
@@ -75,7 +77,7 @@ export default defineRealtime({ authorize: () => true, document: false })
 
     expect(Object.fromEntries(summary!.fields.map(field => [field.label, field.value]))).toEqual({
       Driver: "memory: one Node process, rooms lost on restart",
-      Authorization: "authorize() per room, read only",
+      Access: "authorize() per room, read only",
       Document: "none: presence only, nothing stored",
       Identity: "ViteHub Auth session when signed in",
     })
@@ -90,12 +92,13 @@ export default defineRealtime({ access: "public", document: { workspace: "docs" 
     })
 
     const summaries = await inspectRealtimeDefinitions({ driver: "memory", projectRoot: root })
-    const authorization = Object.fromEntries(summaries.map(summary => [summary.name, summary.fields.find(field => field.label === "Authorization")?.value]))
+    const access = Object.fromEntries(summaries.map(summary => [summary.name, summary.fields.find(field => field.label === "Access")?.value]))
 
-    expect(authorization).toEqual({
+    expect(access).toEqual({
       open: "public: anyone may read and write",
       unset: "missing: the server rejects this definition",
     })
+    for (const field of summaries.flatMap(summary => summary.fields)) expect(redactInspectionValue(field.value, field.label)).toBe(field.value)
   })
 
   it("reports the resolved Durable Object driver through the plugin inspector", async () => {
