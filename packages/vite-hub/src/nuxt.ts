@@ -1411,6 +1411,13 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     })
   }
   if (nuxt.options.dev && !nuxt.options.vitehubCliDiscovery) publishNuxtDevServer(nuxt)
+  if (options.agent) {
+    await requireOptionalOwner(ownerModules.agentVite, "agent").writeAgentNameTypes({
+      projectRoot,
+      rootDir: viteRoot,
+      serverDirs: discoveryProject.serverDirs,
+    })
+  }
   typesPlugin?.api?.setPrepareSources?.(sourcePlugin?.api?.prepareSources)
   await typesPlugin?.api?.prepareTypes?.({ projectRoot })
 

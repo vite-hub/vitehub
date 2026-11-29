@@ -210,12 +210,12 @@ Use it when the host has `waitUntil` and the response must not wait for the prov
 
 ### `useQueue(name)`
 
-Returns the provider's QueueClient for a queue. It throws config errors. `send()` and `sendBatch()` return `[error, result]`.
+Returns the client of a queue at once. `send()` and `sendBatch()` load the provider on the first call and return `[error, result]`. Config errors, such as an unknown queue name, reject that call. `client.provider` names the provider. You can create the client at module scope, but read `provider` and send only after the server starts, such as in a request handler. Before that, they throw [`QUEUE_RUNTIME_NOT_INSTALLED`](/docs/queue/limits-and-errors#queue_runtime_not_installed). For the provider's own object, such as the Cloudflare binding, use [`createQueueClient()`](#createqueueclientoptions).
 
 ```ts [examples/use-queue.ts]
 import { useQueue } from 'vite-hub/queue'
 
-const queue = await useQueue('welcome-email')
+const queue = useQueue('welcome-email')
 const [error] = await queue.send({ email: 'ava@example.com' })
 if (error) throw error
 ```
@@ -269,7 +269,7 @@ import { sendQueue, useQueue } from 'vite-hub/queue'
 
 const [error] = await sendQueue('welcome-email', { email: 'ada@example.com' }, { delay: '1m' })
 if (error) throw error
-const queue = await useQueue('welcome-email')
+const queue = useQueue('welcome-email')
 const [sendError] = await queue.send({ email: 'ada@example.com' })
 if (sendError) throw sendError
 ```
