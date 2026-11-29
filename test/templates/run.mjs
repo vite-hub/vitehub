@@ -20,7 +20,7 @@ const mode = values.url ? "url" : values.mode
 if (mode === "url" && !values.template) throw new Error("--url needs --template, because one deployment serves one template.")
 
 const vp = resolve(root, "node_modules/.bin/vp")
-const testJobs = mode !== "url" && mode !== "vercel" && (!values.template || values.template.split(",").includes("jobs"))
+const testJobs = mode !== "url" && (!values.template || values.template.split(",").includes("jobs"))
 if (mode !== "url") {
   for (const target of ["vite-hub#build", "@vite-hub/kit#build"]) {
     const build = spawnSync(vp, ["run", "--cache", "-t", target], { cwd: root, stdio: "inherit" })

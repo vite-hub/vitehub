@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { array, object, parse, picklist, string } from "valibot"
@@ -31,10 +32,7 @@ for (const name of requested) {
   if (!templates.some(template => template.name === name)) throw new Error(`Unknown template "${name}". Use one of: ${templates.map(template => template.name).join(", ")}.`)
 }
 export const selectedMode: Mode = parse(picklist(modes), process.env.VITEHUB_TEMPLATE_MODE || "dev")
-if (selectedMode === "vercel" && requested.includes("jobs")) {
-  throw new Error("Jobs does not support Vercel yet: it requires shared Realtime and an online Queue.")
-}
-export const selectedTemplates = templates.filter(template => (requested.length === 0 || requested.includes(template.name)) && (selectedMode !== "vercel" || template.name !== "jobs"))
+export const selectedTemplates = templates.filter(template => (requested.length === 0 || requested.includes(template.name)))
 
 export const templateEnv: Record<string, Record<string, string>> = {}
 
@@ -130,6 +128,52 @@ async function waitForOrigin(origin: string, server: { exited: () => boolean, lo
   throw new Error(`${origin} did not answer in 5 minutes.\n${server.logs()}`)
 }
 
+const redisImage = "redis:8-alpine"
+const upstashRestImage = "hiett/serverless-redis-http@sha256:65128347949bca511e448fd7238780d624573d74c22b79155a7563db19e9b678"
+
+async function publishedPort(container: string, port: number) {
+  const { stdout } = await run("docker", ["port", container, String(port)], repoRoot)
+  return Number(stdout.trim().split("\n")[0].split(":").at(-1))
+}
+
+async function startVercelServices(template: Template, port: number, origin: string) {
+  const name = `vitehub-template-${template.name}-${port}`
+  const token = "local-upstash-token"
+  const workflowDataDir = mkdtempSync(join(tmpdir(), `vitehub-${template.name}-workflow-`))
+  const stop = async () => {
+    await run("docker", ["rm", "--force", `${name}-redis`, `${name}-upstash`], repoRoot).catch(() => undefined)
+    await run("docker", ["network", "rm", name], repoRoot).catch(() => undefined)
+    rmSync(workflowDataDir, { force: true, recursive: true })
+  }
+  await stop()
+  try {
+    await run("docker", ["network", "create", name], repoRoot)
+    await run("docker", ["run", "--detach", "--rm", "--name", `${name}-redis`, "--network", name, "--publish", "127.0.0.1::6379", redisImage], repoRoot)
+    await run("docker", ["run", "--detach", "--rm", "--name", `${name}-upstash`, "--network", name, "--publish", "127.0.0.1::80", "--env", "SRH_MODE=env", "--env", `SRH_TOKEN=${token}`, "--env", `SRH_CONNECTION_STRING=redis://${name}-redis:6379`, upstashRestImage], repoRoot)
+    const kvUrl = `http://127.0.0.1:${await publishedPort(`${name}-upstash`, 80)}`
+    const deadline = Date.now() + 60_000
+    while ((await fetch(kvUrl, { body: "[\"PING\"]", headers: { "authorization": `Bearer ${token}`, "content-type": "application/json" }, method: "POST" }).catch(() => undefined))?.ok !== true) {
+      if (Date.now() > deadline) throw new Error(`The local Upstash REST endpoint ${kvUrl} did not answer in 60 seconds.`)
+      await new Promise(resolve => setTimeout(resolve, 500))
+    }
+    return {
+      env: {
+        KV_REST_API_TOKEN: token,
+        KV_REST_API_URL: kvUrl,
+        REDIS_URL: `redis://127.0.0.1:${await publishedPort(`${name}-redis`, 6379)}`,
+        WORKFLOW_LOCAL_BASE_URL: origin,
+        WORKFLOW_LOCAL_DATA_DIR: workflowDataDir,
+        WORKFLOW_TARGET_WORLD: "local",
+      },
+      stop,
+    }
+  }
+  catch (error) {
+    await stop()
+    throw error
+  }
+}
+
 export interface TemplateServer {
   logs: () => string
   origin: string
@@ -153,9 +197,13 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
   if (mode === "vercel") {
     await nuxt(template, ["build"], "vercel")
     if (hasDatabase(template)) await vitehub(template, ["database", "migrate"])
-    Object.assign(process.env, productionEnv)
+    const services = await startVercelServices(template, port, origin)
+    Object.assign(process.env, productionEnv, services.env)
     const bridge = await createVercelBridge({ outputDir: join(template.dir, ".vercel/output"), port })
-    return { logs: () => "", origin, stop: () => bridge.close() }
+    return { logs: () => "", origin, stop: async () => {
+      await bridge.close()
+      await services.stop()
+    } }
   }
 
   let server: ReturnType<typeof spawnServer>

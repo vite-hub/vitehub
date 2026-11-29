@@ -10,7 +10,7 @@ Starter apps that developers copy. Each template is a full Nuxt app on ViteHub.
 
 `template.json` in each template lists the primitives that it claims, with the package ids of this repository (`rate-limit`, `markdown-template`).
 
-Jobs supports dev, Node with Docker, and Cloudflare. It keeps repositories, runs and digests in the default Database (SQLite, D1, or Turso), and only its owner can use it. See [jobs/README.md](nuxt/jobs/README.md). Jobs does not support Vercel yet: it needs a shared Realtime driver, and the Vercel Queue cannot run in the offline bridge.
+Jobs supports dev, Node with Docker, Cloudflare, and Vercel. It keeps repositories, runs and digests in the default Database (SQLite, D1, or Turso), and only its owner can use it. See [jobs/README.md](nuxt/jobs/README.md).
 
 ## Stack
 
