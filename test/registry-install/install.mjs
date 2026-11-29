@@ -28,7 +28,11 @@ const versions = {
 
 const index = JSON.parse(readFileSync(join(published, "registry.json"), "utf8"));
 const publishedOnly = process.env.REGISTRY_PUBLISHED === "1";
-const items = publishedOnly ? ["example-code-block", "example-code-view", "example-file-tree", "example-markdown", "example-markdown-editor"] : index.items.map((item) => item.name);
+const stableOnly = process.env.REGISTRY_PUBLISHED === "stable";
+const npmOnly = publishedOnly || stableOnly;
+const engineExamples = ["example-code-block", "example-code-view", "example-file-tree", "example-markdown", "example-markdown-editor"];
+const engineItems = new Set([...engineExamples, "code-view", "file-tree", "markdown", "markdown-editor"]);
+const items = publishedOnly ? engineExamples : index.items.map((item) => item.name).filter((name) => !stableOnly || !engineItems.has(name));
 const examples = items.filter((name) => name.startsWith("example-"));
 
 function exampleImports() {
@@ -194,7 +198,7 @@ const apps = {
   },
 };
 
-const selected = publishedOnly ? ["vite-vue"] : process.env.REGISTRY_APPS ? process.env.REGISTRY_APPS.split(",") : Object.keys(apps);
+const selected = npmOnly ? ["vite-vue"] : process.env.REGISTRY_APPS ? process.env.REGISTRY_APPS.split(",") : Object.keys(apps);
 const screenshots = process.env.REGISTRY_SCREENSHOTS ? resolve(process.env.REGISTRY_SCREENSHOTS) : undefined;
 
 async function exec(command, args, cwd, env = {}) {
@@ -453,7 +457,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
   before(async () => {
     base = process.env.REGISTRY_INSTALL_DIR ? resolve(process.env.REGISTRY_INSTALL_DIR) : await mkdtemp(join(tmpdir(), "vitehub-registry-install-"));
     await mkdir(base, { recursive: true });
-    if (publishedOnly) registry = await serveRegistry();
+    if (npmOnly) registry = await serveRegistry();
     else {
       const pack = join(base, "pack");
       await rm(pack, { force: true, recursive: true });
@@ -473,7 +477,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
     const app = apps[name];
     if (!app) throw new Error(`REGISTRY_APPS names an unknown app: ${name}`);
 
-    it(publishedOnly ? `${name}: builds the code examples against published npm packages` : `${name}: installs every item, builds, and renders every example`, { timeout: 15 * 60_000 }, async () => {
+    it(npmOnly ? `${name}: builds the ${stableOnly ? "stable registry" : "code"} examples against published npm packages` : `${name}: installs every item, builds, and renders every example`, { timeout: 15 * 60_000 }, async () => {
       const url = `http://127.0.0.1:${registry.address().port}/r/{name}.json`;
       const cwd = join(base, name);
       await rm(cwd, { force: true, recursive: true });
@@ -505,7 +509,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
       assert.doesNotMatch(await readFile(join(cwd, app.css), "utf8"), /@layer\s+ui-sdk/, `${app.css} declares no ui-sdk layer`);
 
       await exec("npm", ["run", "build"], cwd);
-      if (publishedOnly) return;
+      if (npmOnly) return;
       if (app.serve === "nitro") {
         const css = filesUnder(join(cwd, ".output/public/_nuxt")).filter((file) => file.endsWith(".css"));
         const sources = await Promise.all(css.map(async (file) => ({ file, content: await readFile(file, "utf8") })));

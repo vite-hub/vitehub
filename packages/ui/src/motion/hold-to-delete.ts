@@ -34,8 +34,8 @@ export interface HoldToDeleteOptions {
   onState?: (state: HoldToDeleteState) => void;
   /** The item that leaves toward the trash, such as the row of the button. */
   item?: () => Element | null | undefined;
-  /** The icon in place of the drawn trash can. Its `[data-part="lid"]` element lifts while the button is held. */
-  icon?: HTMLElement | SVGElement | null;
+  /** Existing button parts. The caller owns the icon container and its contents. */
+  parts?: { fill: HTMLElement; content: HTMLElement; icon: HTMLElement; text: HTMLElement };
   /** The label before the hold. Defaults to "Hold to delete". An empty label shows only the trash can. */
   label?: string;
   /** The label of the Undo window. Defaults to "Undo". */
@@ -66,21 +66,14 @@ function svg<K extends keyof SVGElementTagNameMap>(tag: K, attributes: Record<st
   return element;
 }
 
-function trashCan(icon?: HTMLElement | SVGElement | null): { can: HTMLElement | SVGElement; lid: HTMLElement | SVGElement | null } {
-  if (icon) {
-    const lid = icon.querySelector<HTMLElement | SVGElement>('[data-part="lid"]');
-    icon.setAttribute("aria-hidden", "true");
-    Object.assign(icon.style, { flex: "none", overflow: "visible" });
-    if (lid) Object.assign(lid.style, { transformBox: "fill-box", transformOrigin: "0% 100%" });
-    return { can: icon, lid };
-  }
+function trashCan(): SVGElement {
   const can = svg("svg", { "aria-hidden": "true", "data-part": "can", fill: "none", height: "16", stroke: "currentColor", "stroke-linecap": "round", "stroke-linejoin": "round", "stroke-width": "2", viewBox: "0 0 24 24", width: "16" });
   const lid = svg("g", { "data-part": "lid" });
   lid.append(svg("path", { d: "M3 6h18" }), svg("path", { d: "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" }));
   can.append(lid, svg("path", { d: "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" }));
   Object.assign(can.style, { flex: "none", overflow: "visible" });
-  Object.assign(lid.style, { transformBox: "fill-box", transformOrigin: "0% 100%" });
-  return { can, lid };
+  Object.assign(lid.style, { rotate: "var(--vh-hold-lid, none)", transformBox: "fill-box", transformOrigin: "0% 100%" });
+  return can;
 }
 
 const center = (rect: DOMRect) => ({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
@@ -100,7 +93,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
   const label = options.label ?? "Hold to delete";
   const undoLabel = options.undoLabel ?? "Undo";
   const undoFor = options.undoFor ?? 5000;
-  const fill = document.createElement("span");
+  const fill = options.parts?.fill ?? document.createElement("span");
   fill.dataset.part = "fill";
   fill.setAttribute("aria-hidden", "true");
   Object.assign(fill.style, {
@@ -111,20 +104,22 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     pointerEvents: "none",
     position: "absolute",
   });
-  const content = document.createElement("span");
+  const content = options.parts?.content ?? document.createElement("span");
   content.dataset.part = "label";
   Object.assign(content.style, { alignItems: "center", display: "inline-flex", gap: "inherit", position: "relative" });
-  const { can, lid } = trashCan(options.icon);
-  const text = document.createElement("span");
+  const can = options.parts?.icon ?? trashCan();
+  const text = options.parts?.text ?? document.createElement("span");
   text.dataset.part = "text";
   Object.assign(text.style, { whiteSpace: "pre" });
-  content.append(can, text);
   if (getComputedStyle(button).position === "static") button.style.position = "relative";
   button.style.userSelect = "none";
   button.style.setProperty("-webkit-user-select", "none");
   button.style.whiteSpace = "nowrap";
   button.dataset.slot ??= "hold-to-delete";
-  button.replaceChildren(fill, content);
+  if (!options.parts) {
+    content.append(can, text);
+    button.replaceChildren(fill, content);
+  }
 
   let state: HoldToDeleteState = "idle";
   let hold = 0;
@@ -144,6 +139,11 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     state = next;
     button.dataset.state = next;
     options.onState?.(next);
+  }
+
+  function setLid(angle?: number): void {
+    if (angle === undefined) can.style.removeProperty("--vh-hold-lid");
+    else can.style.setProperty("--vh-hold-lid", `${angle.toFixed(2)}deg`);
   }
 
   function natural(): number {
@@ -191,7 +191,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
       letter.style.color = rect.left + rect.width / 2 < edge ? "var(--vh-error, var(--ui-error, currentColor))" : "";
     }
     can.style.color = hold > 0 ? `color-mix(in oklch, var(--vh-error, var(--ui-error, currentColor)) ${Math.min(100, hold * 600).toFixed(1)}%, currentColor)` : "";
-    if (lid) writeMotionStyle(lid, { rotate: !still() && hold > 0 ? `${(lidHold * hold).toFixed(2)}deg` : null });
+    setLid(!still() && hold > 0 ? lidHold * hold : undefined);
   }
 
   function run(next: number): void {
@@ -281,14 +281,14 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     if (state !== "leaving") return;
     if (still()) return toUndo();
     const open = playTween(0.22, (p) => {
-      if (lid) writeMotionStyle(lid, { rotate: `${(lidHold + (lidOpen - lidHold) * p).toFixed(2)}deg` });
+      setLid(lidHold + (lidOpen - lidHold) * p);
     }, lidOpenEasing);
     stopTweens.push(open.stop);
     await Promise.all([lettersLeave(), leaving]);
     if (state !== "leaving") return;
     const shut = playTween(0.3, (p) => {
       const angle = p <= 0.65 ? lidOpen + (5 - lidOpen) * (p / 0.65) : 5 - 5 * ((p - 0.65) / 0.35);
-      if (lid) writeMotionStyle(lid, { rotate: p < 1 ? `${angle.toFixed(2)}deg` : null });
+      setLid(p < 1 ? angle : undefined);
     }, easeIn);
     stopTweens.push(shut.stop);
     await new Promise(resolve => setTimeout(resolve, 340 * getMotionSlowFactor()));
@@ -329,7 +329,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     can.style.color = "";
     text.style.opacity = "";
     button.style.setProperty("--vh-hold", "0");
-    if (lid) writeMotionStyle(lid, { rotate: null });
+    setLid();
     for (const letter of text.children) if (letter instanceof HTMLElement) letter.style.color = "";
   }
 
