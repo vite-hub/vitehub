@@ -18,6 +18,10 @@ In this tutorial, you create a `notes` table, add a note from one API route, and
 ::tutorial-step{title="Install Database"}
 ## Install Database
 
+:::copy-prompt
+Add ViteHub Database to this app with a Drizzle table and its first migration. Follow https://vitehub.dev/docs/database/get-started#install-database
+:::
+
 Database is a separate package. Install it with [Drizzle](https://orm.drizzle.team) to write your tables, and Drizzle Kit to make migrations:
 
 ```bash pm [commands/install]

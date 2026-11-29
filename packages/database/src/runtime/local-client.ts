@@ -2,6 +2,7 @@ import { isWebContainer } from "@vite-hub/web-container/env"
 
 import { deferLibsqlClient } from "./deferred-libsql-client.ts"
 import { createLibsqlDrizzle } from "./libsql-drizzle.ts"
+import { markFileBackedWasmSqliteClient } from "./wasm-sqlite-files.ts"
 
 import type { Client, Config } from "@libsql/client"
 import type { LibsqlClientFactory } from "./drizzle-adapter.ts"
@@ -31,15 +32,19 @@ const localSqliteBusyTimeoutMs = 5_000
  */
 export function createLocalSqliteClient(config: Config): Client {
   const protocol = libsqlProtocol(config.url)
-  return deferLibsqlClient(protocol, async () => {
+  const client = deferLibsqlClient(protocol, async () => {
     if (isWebContainer()) {
       const { createWasmSqliteClient, localSqliteFilePath } = await import("@vite-hub/internal/runtime/sqlite-wasm")
-      // SAFETY: The SQLite WASM client implements the libSQL `Client` methods that Drizzle and ViteHub call.
-      if (localSqliteFilePath(config.url)) return createWasmSqliteClient({ intMode: config.intMode, url: config.url }) as unknown as Client
+      if (localSqliteFilePath(config.url)) {
+        markFileBackedWasmSqliteClient(client)
+        // SAFETY: The SQLite WASM client implements the libSQL `Client` methods that Drizzle and ViteHub call.
+        return createWasmSqliteClient({ intMode: config.intMode, url: config.url }) as unknown as Client
+      }
     }
     const { createClient } = await import("@libsql/client")
     return createClient(protocol === "file" ? { ...config, timeout: config.timeout ?? localSqliteBusyTimeoutMs } : config)
   })
+  return client
 }
 
 /** The libSQL factory for `createDrizzleSqliteAdapter()` on a local SQLite database. */
