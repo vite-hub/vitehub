@@ -1,18 +1,15 @@
+import { desc, eq, getColumns } from "drizzle-orm"
 import { defineEventHandler, getQuery } from "h3"
-import { kv } from "vite-hub/kv"
+import { useDatabase } from "vite-hub/database"
 
-import type { Run } from "#shared/jobs"
-
-import { requireAdmin } from "../../utils/admin"
+import { runs } from "../../databases/default"
 
 export default defineEventHandler(async (event) => {
-  await requireAdmin(event)
   const { repository } = getQuery(event)
-  const [listError, page] = await kv.list({ prefix: "runs:" })
-  if (listError) throw listError
-  const [error, runs] = await kv.getMany<Run>(page.keys.sort().reverse().slice(0, 50))
-  if (error) throw error
-  return runs
-    .filter((run): run is Run => run !== null && (!repository || run.repositoryId === repository))
-    .map(({ log: _log, report: _report, ...run }) => run)
+  const { db } = useDatabase()
+  const { report: _report, ...summary } = getColumns(runs)
+  return await db.select(summary).from(runs)
+    .where(typeof repository === "string" ? eq(runs.repositoryId, repository) : undefined)
+    .orderBy(desc(runs.createdAt))
+    .limit(50)
 })

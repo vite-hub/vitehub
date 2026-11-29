@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { connectRealtimeRoom } from "vite-hub/realtime/client"
+import { isRunNotice } from "#shared/jobs"
 import { FolderGitIcon, MoonStarIcon, PlayIcon, Trash2Icon } from "@lucide/vue"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
+import { AlertDialog, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Input } from "@/components/ui/input"
 import { toast } from "@/components/ui/toast"
 
@@ -12,6 +15,16 @@ const { data: runs, refresh: refreshRuns } = await useFetch("/api/runs", { defau
 const source = ref("")
 const busy = ref(false)
 
+onMounted(() => watch(() => error.value ? "" : repositories.value.map(repository => repository.id).join(), (_ids, _old, onCleanup) => {
+  if (error.value) return
+  const rooms = repositories.value.map(repository => connectRealtimeRoom("repositories", repository.id))
+  const stops = rooms.map(room => room.onNotice(notice => isRunNotice(notice) && notice.type === "step" && refreshRuns()))
+  onCleanup(() => {
+    for (const stop of stops) stop()
+    for (const room of rooms) room.destroy()
+  })
+}, { immediate: true }))
+
 const lastRun = (repositoryId: string) => runs.value.find(run => run.repositoryId === repositoryId)
 
 async function add() {
@@ -21,8 +34,8 @@ async function add() {
     source.value = ""
     await refresh()
   }
-  catch {
-    toast.error("Use owner/name for GitHub, or a git URL.")
+  catch (error) {
+    toast.error((error as { data?: { message?: string } }).data?.message ?? "Jobs could not add this repository.")
   }
   finally {
     busy.value = false
@@ -39,10 +52,12 @@ async function runNow(id: string) {
   await navigateTo(`/runs/${run.id}`)
 }
 
+const nightly = ref(false)
+
 async function runNightly() {
-  await $fetch("/api/nightly", { method: "POST" })
+  nightly.value = true
+  await $fetch("/api/nightly", { method: "POST" }).finally(() => nightly.value = false)
   toast.success("The nightly review started for every repository.")
-  setTimeout(refreshRuns, 1500)
 }
 </script>
 
@@ -57,26 +72,18 @@ async function runNightly() {
           Every night at 03:00 UTC, Jobs clones each repository, runs its test and lint scripts in a Sandbox, and emails a digest.
         </p>
       </div>
-      <Button variant="outline" :disabled="!repositories.length" @click="runNightly">
+      <Button variant="outline" :disabled="!repositories.length || nightly" :aria-busy="nightly || undefined" @click="runNightly">
         <MoonStarIcon aria-hidden="true" />
         Run nightly now
       </Button>
     </header>
 
-    <Empty v-if="error?.statusCode === 401" class="border">
-      <EmptyHeader>
-        <EmptyTitle>Sign in first</EmptyTitle>
-        <EmptyDescription>This app has an admin token. Enter it on the Setup page.</EmptyDescription>
-      </EmptyHeader>
-      <NuxtLink to="/setup" :class="buttonVariants({ variant: 'outline', size: 'sm' })">
-        Open Setup
-      </NuxtLink>
-    </Empty>
+    <ClaimOwner v-if="error?.statusCode === 403" @claimed="refreshNuxtData()" />
 
     <template v-else>
       <form class="flex gap-2" @submit.prevent="add">
         <label for="source" class="sr-only">Repository</label>
-        <Input id="source" v-model="source" placeholder="owner/name or a git URL" autocomplete="off" spellcheck="false" required />
+        <Input id="source" v-model="source" placeholder="owner/name or https://github.com/owner/name" autocomplete="off" spellcheck="false" required />
         <Button type="submit" :disabled="busy || !source.trim()">
           Add
         </Button>
@@ -107,9 +114,23 @@ async function runNightly() {
               <PlayIcon aria-hidden="true" />
               Run now
             </Button>
-            <Button variant="ghost" size="icon-sm" :aria-label="`Remove ${repository.source}`" @click="remove(repository.id)">
-              <Trash2Icon aria-hidden="true" />
-            </Button>
+            <AlertDialog>
+              <AlertDialogTrigger :class="buttonVariants({ variant: 'ghost', size: 'icon-sm' })" :aria-label="`Remove ${repository.source}`">
+                <Trash2Icon aria-hidden="true" />
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogTitle>Remove {{ repository.source }}?</AlertDialogTitle>
+                <AlertDialogDescription>Jobs stops the nightly review of this repository. Its past runs stay.</AlertDialogDescription>
+                <AlertDialogFooter>
+                  <AlertDialogClose :class="buttonVariants({ variant: 'outline' })">
+                    Cancel
+                  </AlertDialogClose>
+                  <AlertDialogClose :class="buttonVariants({ variant: 'destructive' })" @click="remove(repository.id)">
+                    Remove
+                  </AlertDialogClose>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           </div>
         </li>
       </ul>

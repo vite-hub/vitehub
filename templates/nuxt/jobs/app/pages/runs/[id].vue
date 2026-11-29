@@ -2,7 +2,7 @@
 import { Markdown } from "@comark/vue"
 import { ArrowLeftIcon } from "@lucide/vue"
 import { connectRealtimeRoom } from "vite-hub/realtime/client"
-import type { RunNotice } from "#shared/jobs"
+import { isRunNotice } from "#shared/jobs"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 
 const route = useRoute()
@@ -11,10 +11,6 @@ const { data: run, refresh } = await useFetch(`/api/runs/${id}`)
 useSeoMeta({ title: () => run.value ? `${run.value.source} run` : "Run" })
 
 const logBox = useTemplateRef("logBox")
-
-function isRunNotice(body: unknown): body is RunNotice {
-  return typeof body === "object" && body !== null && "runId" in body && "type" in body
-}
 
 onMounted(() => {
   if (!run.value) return

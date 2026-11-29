@@ -1,11 +1,11 @@
+import { eq } from "drizzle-orm"
 import { defineEventHandler, getRouterParam } from "h3"
-import { kv } from "vite-hub/kv"
+import { useDatabase } from "vite-hub/database"
 
-import { requireAdmin } from "../../../utils/admin"
+import { repositories } from "../../../databases/default"
 
 export default defineEventHandler(async (event) => {
-  await requireAdmin(event)
-  const [error] = await kv.delete(`repos:${getRouterParam(event, "id")}`)
-  if (error) throw error
+  const { db } = useDatabase()
+  await db.delete(repositories).where(eq(repositories.id, getRouterParam(event, "id")!))
   return new Response(null, { status: 204 })
 })

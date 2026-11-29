@@ -1,9 +1,9 @@
 import { defineEventHandler } from "h3"
+import { useDatabase } from "vite-hub/database"
 
-import { requireAdmin } from "../../utils/admin"
-import { listRepositories } from "../../utils/runs"
+import { repositories } from "../../databases/default"
 
-export default defineEventHandler(async (event) => {
-  await requireAdmin(event)
-  return await listRepositories()
+export default defineEventHandler(async () => {
+  const { db } = useDatabase()
+  return await db.select().from(repositories).orderBy(repositories.addedAt)
 })

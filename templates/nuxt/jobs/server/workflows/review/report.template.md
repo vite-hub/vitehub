@@ -9,4 +9,6 @@ The checks did not run: {{ data.sandbox }}
 ::
 ::
 
+::if{:condition="data.url"}
 [Open the run](){:href="data.url"}
+::

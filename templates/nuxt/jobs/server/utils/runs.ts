@@ -1,8 +1,13 @@
-import { kv } from "vite-hub/kv"
+import { and, eq } from "drizzle-orm"
+import { useDatabase } from "vite-hub/database"
 import { notifyRealtimeRoom } from "vite-hub/realtime/server"
 import { getWorkflowRun, startWorkflow } from "vite-hub/workflow"
 
 import { stepNames, type Repository, type Run, type RunNotice, type RunStep, type StepName } from "#shared/jobs"
+
+import { runLogs, runs } from "../databases/default"
+
+type StoredRun = Omit<Run, "log">
 
 export async function startReview(runId: string): Promise<void> {
   const id = `jobs-${runId}`
@@ -12,57 +17,59 @@ export async function startReview(runId: string): Promise<void> {
   if (readError || existing.status === "unknown") throw error
 }
 
-export async function listRepositories(): Promise<Repository[]> {
-  const [listError, page] = await kv.list({ prefix: "repos:" })
-  if (listError) throw listError
-  const [readError, repositories] = await kv.getMany<Repository>(page.keys)
-  if (readError) throw readError
-  return repositories.filter(repository => repository !== null).sort((a, b) => a.addedAt.localeCompare(b.addedAt))
-}
-
-export async function createRun(repository: Repository, trigger: Run["trigger"], batch?: string): Promise<Run> {
-  const run: Run = {
+export async function createRun(repository: Repository, trigger: Run["trigger"], batch?: string): Promise<StoredRun> {
+  const { db } = useDatabase()
+  const run: StoredRun = {
     id: `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`,
     repositoryId: repository.id,
     source: repository.source,
     branch: repository.branch,
     trigger,
-    ...(batch ? { batch } : {}),
+    batch: batch ?? null,
     status: "queued",
     createdAt: new Date().toISOString(),
+    finishedAt: null,
+    commit: null,
     steps: stepNames.map(name => ({ name, status: "pending" })),
-    log: [],
     checks: [],
+    sandbox: null,
+    forge: null,
+    report: null,
   }
-  await saveRun(run)
-  return run
+  const [created] = await db.insert(runs).values(run).onConflictDoNothing().returning()
+  if (created) return created
+  const [existing] = await db.select().from(runs).where(and(eq(runs.batch, run.batch!), eq(runs.repositoryId, run.repositoryId)))
+  return existing!
 }
 
-export async function readRun(id: string): Promise<Run> {
-  const [error, run] = await kv.get<Run>(`runs:${id}`)
-  if (error) throw error
+export async function readRun(id: string): Promise<StoredRun> {
+  const { db } = useDatabase()
+  const [run] = await db.select().from(runs).where(eq(runs.id, id))
   if (!run) throw new Error(`Run ${id} does not exist.`)
   return run
 }
 
-export async function saveRun(run: Run): Promise<void> {
-  const [error] = await kv.set(`runs:${run.id}`, run)
-  if (error) throw error
+export async function saveRun(run: StoredRun, patch: Partial<StoredRun>): Promise<void> {
+  Object.assign(run, patch)
+  const { db } = useDatabase()
+  await db.update(runs).set(patch).where(eq(runs.id, run.id))
 }
 
-export async function setStep(run: Run, name: StepName, patch: Omit<Partial<RunStep>, "name">): Promise<void> {
+export async function setStep(run: StoredRun, name: StepName, patch: Omit<Partial<RunStep>, "name">): Promise<void> {
   const step = run.steps.find(item => item.name === name)!
   Object.assign(step, patch)
   if (patch.status === "running") step.startedAt ??= new Date().toISOString()
   if (patch.status === "passed" || patch.status === "failed" || patch.status === "skipped") step.finishedAt = new Date().toISOString()
-  if (run.status === "queued") run.status = "running"
-  await saveRun(run)
+  await saveRun(run, { steps: run.steps, status: run.status === "queued" ? "running" : run.status })
   await notifyRealtimeRoom("repositories", run.repositoryId, { type: "step", runId: run.id, step, status: run.status } satisfies RunNotice)
 }
 
-export async function log(run: Run, step: StepName, ...lines: string[]): Promise<void> {
-  const added = lines.map(text => ({ at: new Date().toISOString(), step, text }))
-  run.log.push(...added)
-  await saveRun(run)
-  for (const line of added) await notifyRealtimeRoom("repositories", run.repositoryId, { type: "log", runId: run.id, line } satisfies RunNotice)
+const linesPerD1Insert = 20
+
+export async function log(run: StoredRun, step: StepName, ...lines: string[]): Promise<void> {
+  if (!lines.length) return
+  const { db } = useDatabase()
+  const added = lines.map(text => ({ runId: run.id, at: new Date().toISOString(), step, text }))
+  for (let start = 0; start < added.length; start += linesPerD1Insert) await db.insert(runLogs).values(added.slice(start, start + linesPerD1Insert))
+  for (const { runId: _runId, ...line } of added) await notifyRealtimeRoom("repositories", run.repositoryId, { type: "log", runId: run.id, line } satisfies RunNotice)
 }

@@ -1,0 +1,100 @@
+# Jobs
+
+A nightly repository reviewer: every night it clones each repository, runs its test and lint scripts in a Sandbox, posts a GitHub commit status, and emails a digest.
+
+![Jobs](./.github/screenshot.png)
+
+## Features
+
+- **Schedule**: `server/schedules/nightly-review.ts` starts the review every day at 03:00 UTC. "Run nightly now" starts it by hand.
+- **Queue**: `server/queues/review.ts` starts one run per repository, four at a time.
+- **Workflow**: `server/workflows/review/` checks out, runs the checks, writes the report, and sends the digest. Each step retries on its own.
+- **Sandbox**: `server/sandbox-tasks/review/` installs and runs `npm test` and `npm run lint` in an isolated container.
+- **Forge**: clones the repository at its branch and posts the `jobs/nightly-review` commit status.
+- **Markdown Template**: `report.template.md` and `server/emails/digest.md` render the run report and the digest.
+- **Email**: sends the digest to `DIGEST_TO`.
+- **Realtime**: run steps and log lines appear live in the browser.
+- **Database**: `server/databases/default/` keeps repositories, runs, log lines, and digests.
+- **Auth**: only the owner can open the app and its API.
+
+## Setup
+
+```bash
+pnpm dlx giget@latest gh:vite-hub/vitehub/templates/nuxt/jobs jobs
+cd jobs
+pnpm install
+pnpm exec nuxt prepare
+pnpm db:migrate
+pnpm dev
+```
+
+Open the app and create an account. In dev, every signed-in account is the owner. The Sandbox runs in Docker in dev, so start Docker first.
+
+To make yourself the owner of a deployed app:
+
+1. Run `pnpm exec vitehub auth claim`. Keep the printed code private.
+2. Set `VITEHUB_ADMIN_CLAIM` to the printed hash, and set `VITEHUB_SECRET` (`pnpm exec vitehub secret generate`).
+3. Deploy, create an account, and enter the code. Other accounts see only the claim form.
+
+## Environment variables
+
+Jobs runs without any key. The Setup page lists each key and shows if it is set. The descriptions come from the `env` declarations in `nuxt.config.ts`.
+
+| Name | What it unlocks | Required |
+| --- | --- | --- |
+| `VITEHUB_SECRET` | Signs sessions. Generate it with `vitehub secret generate`. | In production |
+| `VITEHUB_ADMIN_CLAIM` | The hash from `vitehub auth claim`. The account that enters the code becomes the owner. | In production |
+| `APP_URL` | The public URL of this app, such as `https://jobs.example.com`. Links in the digest and in GitHub commit statuses use it. | No |
+| `DIGEST_TO` | Where the nightly digest goes. Without it, the digest is saved but not sent. | No |
+| `DIGEST_FROM` | The sender of the digest. Defaults to `Jobs <jobs@example.com>`. | No |
+| `RESEND_API_KEY` | Real email through Resend. Set it at build time. Without it, each digest is printed to the server log (dev keeps an outbox). | No |
+| `VITEHUB_GITHUB_TOKEN` | Private repository archives and GitHub commit statuses. Public repositories clone without credentials. | No |
+| `VITEHUB_GITHUB_APP_ID` | The same as a token, but through a GitHub App installation. | No |
+| `VITEHUB_GITHUB_PRIVATE_KEY` | The GitHub App private key, together with the app id. | No |
+| `VITEHUB_GITHUB_BASE_URL` | GitHub Enterprise Server. Set it to the API URL, such as `https://github.example.com/api/v3`. | No |
+| `VERCEL_TOKEN` | The Sandbox on Vercel outside a Vercel deployment. A Vercel deployment uses OIDC. | No |
+| `REDIS_URL` | Realtime across server instances on Node or Vercel. One instance needs no key. | No |
+| `TURSO_DATABASE_URL` | A libSQL or Turso database URL. Without it, Node keeps a SQLite file in .vitehub/data, and Cloudflare uses D1. | No |
+| `TURSO_AUTH_TOKEN` | The Turso token for TURSO_DATABASE_URL. | No |
+
+For private repositories, the server downloads a source archive (up to 64 MiB) at the branch's commit and passes only the archive and the SHA to the Sandbox. Archive checkouts have no Git history. Use Resend for delivery retries: its idempotency key protects real mail if a send succeeds but saving the receipt fails. The log driver and the dev outbox are for diagnosis only.
+
+## Deploy
+
+### Docker
+
+```bash
+pnpm exec nuxt build
+docker build -t jobs .
+mkdir -p .vitehub/data && pnpm db:migrate
+docker run -p 3000:3000 \
+  -v "$PWD/.vitehub/data:/app/.vitehub/data" \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -e VITEHUB_SECRET=... -e VITEHUB_ADMIN_CLAIM=... -e APP_URL=https://jobs.example.com \
+  jobs
+```
+
+Each Sandbox Task runs in a Docker container next to the app, so the app needs a Docker daemon.
+
+> [!WARNING]
+> A mounted `/var/run/docker.sock` gives the container root access to the host. A repository's test script cannot reach the socket, because it runs in its own container, but anyone who controls the Jobs process controls the host. Run Jobs on its own VM, or set `DOCKER_HOST` to a socket proxy or a remote daemon that only runs Sandbox containers.
+
+Run `pnpm db:migrate` against the mounted `.vitehub/data` before the first start and after each update. Jobs does not migrate SQLite on start.
+
+### Cloudflare
+
+```bash
+pnpm exec vitehub deploy --host cloudflare
+```
+
+The deploy creates the `jobs` D1 database and stops if a migration is pending. Apply it with `pnpm exec wrangler d1 migrations apply jobs --remote --config .output/server/wrangler.json`, then deploy again. Set `VITEHUB_SECRET` and `VITEHUB_ADMIN_CLAIM` as Worker secrets, or pass `--push-env`. The Sandbox uses Cloudflare Containers, which need the Workers Paid plan. Without them, runs record that the checks did not run.
+
+### Vercel
+
+Jobs does not run on Vercel yet. It needs a shared Realtime driver and the Vercel Queue, which ViteHub does not support for this template yet. When it does, the deploy is:
+
+```bash
+pnpm exec vitehub deploy --host vercel
+```
+
+with `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `REDIS_URL` set, and `pnpm db:migrate` run with the same variables.

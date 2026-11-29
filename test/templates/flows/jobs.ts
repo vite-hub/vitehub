@@ -8,9 +8,8 @@ import { promisify } from "node:util"
 import { afterAll, expect } from "vitest"
 
 import type { Flow, TemplateApp } from "../flows.ts"
-import { selectedMode, selectedTemplates, templateEnv } from "../templates.ts"
+import { jobsClaimCode, selectedMode, selectedTemplates, templateEnv } from "../templates.ts"
 
-const token = "jobs-flow-token"
 const sandboxRuns = selectedMode === "dev" || selectedMode === "docker"
 const requests: { method: string, url: string, authorization?: string, body?: unknown }[] = []
 let commit = ""
@@ -99,7 +98,7 @@ if (selectedMode !== "url" && selectedTemplates.some(template => template.name =
 
   templateEnv.jobs = {
     DIGEST_TO: "team@example.com",
-    JOBS_ADMIN_TOKEN: token,
+    APP_URL: `http://127.0.0.1:${process.env.VITEHUB_TEMPLATE_PORT || 29643}`,
     VITEHUB_GITHUB_BASE_URL: `http://${lan.address}:${address.port}/api/v3`,
     VITEHUB_GITHUB_TOKEN: "fake-github-token",
   }
@@ -126,8 +125,30 @@ interface Run {
 }
 type Notice = { type: "step", runId: string, step: Step } | { type: "log", runId: string, line: { text: string } }
 
-function api(app: TemplateApp, path: string, init: RequestInit = {}) {
-  return app.fetch(path, { ...init, headers: { "authorization": `Bearer ${token}`, "content-type": "application/json", ...init.headers } })
+async function signUp(app: TemplateApp, name: string) {
+  const response = await app.fetch("/api/auth/sign-up/email", {
+    method: "POST",
+    headers: { "content-type": "application/json", "origin": app.origin },
+    body: JSON.stringify({ name, email: `${name}-${Date.now()}@example.com`, password: "jobs-flow-password" }),
+  })
+  expect(response.status, await response.clone().text()).toBe(200)
+  return response.headers.getSetCookie().map(cookie => cookie.split(";", 1)[0]).join("; ")
+}
+
+let owner: Promise<string> | undefined
+
+function ownerCookie(app: TemplateApp) {
+  owner ??= (async () => {
+    const cookie = await signUp(app, "owner")
+    const claim = await app.fetch("/api/auth/vitehub/admin-claim", { method: "POST", headers: { "content-type": "application/json", "cookie": cookie, "origin": app.origin }, body: JSON.stringify({ code: jobsClaimCode }) })
+    expect(claim.status, await claim.text()).toBeLessThan(300)
+    return cookie
+  })()
+  return owner
+}
+
+async function api(app: TemplateApp, path: string, init: RequestInit = {}) {
+  return app.fetch(path, { ...init, headers: { "content-type": "application/json", "cookie": await ownerCookie(app), "origin": app.origin, ...init.headers } })
 }
 
 async function json<T>(response: Response): Promise<T> {
@@ -137,10 +158,11 @@ async function json<T>(response: Response): Promise<T> {
 }
 
 async function listen(app: TemplateApp, room: string) {
+  const cookie = await ownerCookie(app)
   const notices: Notice[] = []
   const url = `${app.origin.replace(/^http/, "ws")}/_vitehub/realtime/repositories/${encodeURIComponent(room)}?clientId=${Date.now() % 1_000_000}`
   // SAFETY: Node's WebSocket accepts `headers`, which the DOM type does not declare.
-  const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[])
+  const socket = new WebSocket(url, { headers: { cookie } } as unknown as string[])
   socket.binaryType = "arraybuffer"
   socket.addEventListener("message", (event) => {
     const bytes = new Uint8Array(event.data as ArrayBuffer)
@@ -198,6 +220,34 @@ function nightlyRun(app: TemplateApp) {
 const step = (run: Run, name: string) => run.steps.find(item => item.name === name)
 
 export const jobs: Record<string, Flow> = {
+  auth: async (app) => {
+    const anonymous = await app.fetch("/api/repositories")
+    const page = await app.fetch("/", { redirect: "manual" })
+
+    expect(anonymous.status).toBe(401)
+    expect(page.status).toBe(302)
+    expect(page.headers.get("location")).toMatch(/^\/login/)
+    if (selectedMode !== "dev") {
+      const visitor = await app.fetch("/api/repositories", { headers: { cookie: await signUp(app, "visitor") } })
+      expect(visitor.status).toBe(403)
+    }
+    for (const source of ["file:///etc", "https://gitlab.com/acme/fixture", "../acme"]) {
+      const response = await api(app, "/api/repositories", { method: "POST", body: JSON.stringify({ source }) })
+      expect(response.status, source).toBe(400)
+    }
+  },
+  database: async (app) => {
+    const { run } = await nightlyRun(app)
+    const watched = await json<{ source: string, branch: string }[]>(await api(app, "/api/repositories"))
+    const again = await api(app, "/api/repositories", { method: "POST", body: JSON.stringify({ source: "https://github.com/acme/fixture.git", branch: "release" }) })
+    const main = await json<{ id: string, source: string, branch: string }>(await api(app, "/api/repositories", { method: "POST", body: JSON.stringify({ source: "acme/fixture" }) }))
+
+    expect(watched.map(item => [item.source, item.branch])).toEqual([["acme/fixture", "release"], ["acme/inaccessible", ""]])
+    expect(again.status).toBe(409)
+    expect([main.source, main.branch]).toEqual(["acme/fixture", ""])
+    expect(run.log.length).toBeGreaterThan(3)
+    await json(await api(app, `/api/repositories/${main.id}`, { method: "DELETE" }))
+  },
   schedule: async (app) => {
     const { run } = await nightlyRun(app)
 

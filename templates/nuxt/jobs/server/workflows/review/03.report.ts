@@ -1,7 +1,8 @@
+import { useServerEnv } from "vite-hub/env"
 import { repoRef } from "vite-hub/forge"
 
-import { configuredForge, isGitHubSource } from "../../utils/forge"
-import { readRun, saveRun, setStep } from "../../utils/runs"
+import { configuredForge } from "../../utils/forge"
+import { log, readRun, saveRun, setStep } from "../../utils/runs"
 import renderReport from "./report.template.md"
 
 export default async function report(input: { runId: string }) {
@@ -9,8 +10,10 @@ export default async function report(input: { runId: string }) {
   await setStep(run, "report", { status: "running" })
   const failed = run.checks.filter(check => check.exitCode !== 0)
   const passed = run.sandbox?.status === "ran" && failed.length === 0
+  const { appUrl } = useServerEnv()
+  const url = appUrl ? `${appUrl}/runs/${run.id}` : undefined
 
-  run.report = await renderReport({
+  const report = await renderReport({
     source: run.source,
     ran: run.sandbox?.status === "ran",
     commit: run.commit ?? "unknown",
@@ -19,10 +22,11 @@ export default async function report(input: { runId: string }) {
       ? ["| Check | Command | Result | Time |", "| --- | --- | --- | --- |", ...run.checks.map(check => `| ${check.name} | \`${check.command}\` | ${check.exitCode === 0 ? "passed" : `exit ${check.exitCode}`} | ${(check.durationMs / 1000).toFixed(1)} s |`)].join("\n")
       : "",
     sandbox: run.sandbox && run.sandbox.status !== "ran" ? run.sandbox.message : "unknown",
-    url: `/runs/${run.id}`,
+    url: url ?? "",
   })
 
-  const forge = isGitHubSource(run.source) && run.commit ? configuredForge() : undefined
+  const forge = configuredForge()
+  let result: { status: "posted" | "skipped", detail: string } = { status: "skipped", detail: forge ? "No commit to report on." : "No forge key." }
   if (forge && run.commit) {
     try {
       const [error, provider] = await forge.provider({ repository: run.source })
@@ -31,17 +35,16 @@ export default async function report(input: { runId: string }) {
         name: "jobs/nightly-review",
         state: passed ? "success" : "failure",
         description: passed ? "All checks passed." : "The nightly review found problems.",
+        url,
       })
-      run.forge = { status: "posted", detail: `Commit status on ${run.commit.slice(0, 7)}.` }
+      result = { status: "posted", detail: `Commit status on ${run.commit.slice(0, 7)}.` }
     }
-    catch {
-      run.forge = { status: "skipped", detail: "Could not post a commit status. Check Forge permissions." }
+    catch (error) {
+      await log(run, "report", `Commit status failed: ${error instanceof Error ? error.message : String(error)}`)
+      result = { status: "skipped", detail: "Could not post a commit status. Check Forge permissions." }
     }
   }
-  else {
-    run.forge = { status: "skipped", detail: forge ? "No commit to report on." : "No forge key or not a GitHub repository." }
-  }
-  await saveRun(run)
-  await setStep(run, "report", { status: "passed", detail: run.forge.detail })
+  await saveRun(run, { report, forge: result })
+  await setStep(run, "report", { status: "passed", detail: result.detail })
   return { runId: run.id }
 }

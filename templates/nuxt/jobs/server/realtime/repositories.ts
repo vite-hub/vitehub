@@ -1,8 +1,8 @@
 import { defineRealtime } from "vite-hub/realtime"
 
-import { isAdmin } from "../utils/admin"
+import { isOwner } from "#shared/jobs"
 
 export default defineRealtime({
   document: false,
-  authorize: ({ event }) => isAdmin(event),
+  authorize: ({ user }) => isOwner(user),
 })

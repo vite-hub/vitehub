@@ -1,5 +1,4 @@
 import { forgeArchive, repoRef } from "vite-hub/forge"
-import { kv } from "vite-hub/kv"
 import { runSandboxTask } from "vite-hub/sandbox/task"
 import type { WorkflowStepContext } from "vite-hub/workflow"
 
@@ -47,20 +46,14 @@ export default async function checks(input: { runId: string, cloneUrl: string, r
     const code = typeof error.data?.code === "string" ? error.data.code : error.code
     const message = error.cause instanceof Error ? error.cause.message : error.message
     const hostHasNoSandbox = /NOT_CONFIGURED|UNAVAILABLE|MISSING|CREDENTIAL|DOCKER/i.test(code) || /\bSANDBOX_\w*(?:NOT_CONFIGURED|UNAVAILABLE|MISSING|CREDENTIAL)\b/.test(message)
-    run.sandbox = { status: hostHasNoSandbox ? "not-configured" : "failed", code, message } satisfies SandboxResult
-    const [writeError] = await kv.set("sandbox:last", { ...run.sandbox, at: new Date().toISOString() })
-    if (writeError) throw writeError
-    await log(run, "checks", `Sandbox ${run.sandbox.status}: ${message}`)
+    const sandbox: SandboxResult = { status: hostHasNoSandbox ? "not-configured" : "failed", code, message }
+    await saveRun(run, { sandbox })
+    await log(run, "checks", `Sandbox ${sandbox.status}: ${message}`)
     await setStep(run, "checks", { status: hostHasNoSandbox ? "skipped" : "failed", detail: hostHasNoSandbox ? "Sandbox not configured. See Setup." : message })
     return { runId: run.id }
   }
 
-  run.sandbox = { status: "ran" }
-  const [writeError] = await kv.set("sandbox:last", { ...run.sandbox, at: new Date().toISOString() })
-  if (writeError) throw writeError
-  run.commit = result.commit
-  run.checks = result.checks
-  await saveRun(run)
+  await saveRun(run, { sandbox: { status: "ran" }, commit: result.commit, checks: result.checks })
   await log(run, "checks", ...result.log)
   const failed = result.checks.filter(check => check.exitCode !== 0)
   await setStep(run, "checks", {

@@ -1,27 +1,10 @@
 <script setup lang="ts">
-import { Badge } from "../components/ui/badge"
-import { Button } from "../components/ui/button"
-import { Input } from "../components/ui/input"
-import { toast } from "../components/ui/toast"
+import { Badge } from "@/components/ui/badge"
 
 useSeoMeta({ title: "Setup" })
 
-const { data: setup, refresh } = await useFetch("/api/setup")
-const missing = computed(() => setup.value?.keys.filter(key => !key.set).length ?? 0)
-const token = ref("")
-
-async function signIn() {
-  try {
-    await $fetch("/api/session", { method: "POST", body: { token: token.value } })
-    token.value = ""
-    await refresh()
-    toast.success("Signed in.")
-  }
-  catch {
-    toast.error("Wrong token.")
-  }
-}
-
+const { data: setup, error, refresh } = await useFetch("/api/setup")
+const missing = computed(() => setup.value?.keys.filter(key => key.status === "missing").length ?? 0)
 const sandbox = computed(() => {
   const last = setup.value?.sandbox
   if (!last) return { badge: "default" as const, label: "Unknown", text: "No run has used the Sandbox yet. Start a run to check it." }
@@ -32,7 +15,8 @@ const sandbox = computed(() => {
 </script>
 
 <template>
-  <div v-if="setup" class="flex flex-col gap-10">
+  <ClaimOwner v-if="error?.statusCode === 403" @claimed="refresh()" />
+  <div v-else-if="setup" class="flex flex-col gap-10">
     <header class="flex flex-col gap-1.5">
       <h1 class="text-2xl font-semibold">
         Setup
@@ -41,19 +25,6 @@ const sandbox = computed(() => {
         Jobs runs without any key. Each key below turns on one more thing. Set it as an environment variable, then restart or redeploy.
       </p>
     </header>
-
-    <section v-if="!setup.admin" class="flex flex-col gap-3" aria-labelledby="sign-in">
-      <h2 id="sign-in" class="text-sm font-medium">
-        Sign in
-      </h2>
-      <form class="flex gap-2" @submit.prevent="signIn">
-        <label for="token" class="sr-only">Admin token</label>
-        <Input id="token" v-model="token" type="password" placeholder="JOBS_ADMIN_TOKEN" autocomplete="current-password" required />
-        <Button type="submit" :disabled="!token">
-          Sign in
-        </Button>
-      </form>
-    </section>
 
     <section class="flex flex-col gap-3" aria-labelledby="status">
       <h2 id="status" class="text-sm font-medium">
@@ -88,8 +59,8 @@ const sandbox = computed(() => {
         <li v-for="key in setup.keys" :key="key.name" class="flex flex-col gap-1 px-4 py-3">
           <div class="flex items-center gap-3">
             <code class="min-w-0 flex-1 truncate font-mono text-[0.8125rem]">{{ key.name }}</code>
-            <Badge :variant="key.set ? 'success' : 'default'">
-              {{ key.set ? "Set" : "Missing" }}
+            <Badge :variant="key.status === 'available' ? 'success' : key.status === 'missing' ? 'default' : key.status === 'defaulted' ? 'outline' : 'error'">
+              {{ { available: "Set", defaulted: "Default", missing: "Missing", invalid: "Invalid", error: "Error" }[key.status] }}
             </Badge>
           </div>
           <p class="m-0 text-sm text-muted-foreground text-pretty">

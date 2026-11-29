@@ -1,25 +1,23 @@
-import { kv } from "vite-hub/kv"
+import { useDatabase } from "vite-hub/database"
 import { sendQueue } from "vite-hub/queue"
 import { defineSchedule } from "vite-hub/schedule"
 
-import { createRun, listRepositories } from "../utils/runs"
-import digest from "../workflows/review/04.digest"
+import { batches, repositories } from "../databases/default"
+import { digest } from "../utils/digest"
+import { createRun } from "../utils/runs"
 
 export default defineSchedule({
   cron: "0 3 * * *",
   manual: true,
   async handler({ scheduledAt }) {
-    const repositories = await listRepositories()
+    const { db } = useDatabase()
     const batch = scheduledAt.toISOString()
-    const runIds = await Promise.all(repositories.map(async repository => (await createRun(repository, "schedule", batch)).id))
-    const [error] = await kv.set(`batches:${batch}`, { batch, runIds })
-    if (error) throw error
-    const rejected: { runId: string, detail: string }[] = []
-    for (const runId of runIds) {
-      const [queueError] = await sendQueue("review", { runId })
-      if (queueError) rejected.push({ runId, detail: queueError.message })
+    const list = await db.select().from(repositories).orderBy(repositories.addedAt)
+    await db.insert(batches).values({ id: batch, total: list.length }).onConflictDoNothing()
+    for (const repository of list) {
+      const [error] = await sendQueue("review", { batch, repository })
+      if (error) await digest({ runId: (await createRun(repository, "schedule", batch)).id, failure: { step: "checkout", detail: error.message } })
     }
-    for (const { runId, detail } of rejected) await digest({ runId, failure: { step: "checkout", detail } })
-    return { batch, runs: runIds.length }
+    return { batch, repositories: list.length }
   },
 })

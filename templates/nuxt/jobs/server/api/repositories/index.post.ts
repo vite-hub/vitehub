@@ -1,29 +1,22 @@
-import { defineEventHandler, HTTPError, readBody } from "h3"
-import { kv } from "vite-hub/kv"
+import { defineEventHandler, HTTPError, readValidatedBody } from "h3"
+import { useDatabase } from "vite-hub/database"
 
-import type { Repository } from "#shared/jobs"
-
-import { requireAdmin } from "../../utils/admin"
-import { isGitHubSource } from "../../utils/forge"
+import { repositories } from "../../databases/default"
 
 export default defineEventHandler(async (event) => {
-  await requireAdmin(event)
-  const body = await readBody<{ source?: string, branch?: string }>(event)
-  const source = body?.source?.trim().replace(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/, "$1") ?? ""
-  if (!isGitHubSource(source) && !/^(?:https?|git|file):\/\/\S+$/.test(source)) {
-    throw new HTTPError({ status: 400, message: "Use owner/name for GitHub, or a git URL." })
-  }
-  if (!isGitHubSource(source)) {
-    const url = URL.parse(source)
-    if (!url || url.username || url.password) throw new HTTPError({ status: 400, message: "Use a Git URL without credentials." })
-  }
-  const repository: Repository = {
-    id: crypto.randomUUID().slice(0, 8),
-    source,
-    ...(body?.branch?.trim() ? { branch: body.branch.trim() } : {}),
-    addedAt: new Date().toISOString(),
-  }
-  const [error] = await kv.set(`repos:${repository.id}`, repository)
-  if (error) throw error
+  const { source, branch } = await readValidatedBody(event, (body: unknown) => {
+    if (typeof body !== "object" || body === null) throw new HTTPError({ status: 400, message: "Send { source, branch }." })
+    const source = "source" in body && typeof body.source === "string" ? body.source.trim().replace(/^https:\/\/github\.com\/([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/, "$1") : ""
+    const branch = "branch" in body && typeof body.branch === "string" ? body.branch.trim() : ""
+    if (!/^[a-z\d-]+\/(?!\.\.?$)[\w.-]+$/i.test(source)) throw new HTTPError({ status: 400, message: "Use owner/name or https://github.com/owner/name." })
+    if (branch && !/^(?![-/.])(?!.*\.\.)[\w./-]+$/.test(branch)) throw new HTTPError({ status: 400, message: "Use a valid branch name." })
+    return { source, branch }
+  })
+  const { db } = useDatabase()
+  const [repository] = await db.insert(repositories)
+    .values({ id: crypto.randomUUID().slice(0, 8), source, branch, addedAt: new Date().toISOString() })
+    .onConflictDoNothing()
+    .returning()
+  if (!repository) throw new HTTPError({ status: 409, message: `Jobs already watches ${source}${branch ? ` on ${branch}` : ""}.` })
   return repository
 })

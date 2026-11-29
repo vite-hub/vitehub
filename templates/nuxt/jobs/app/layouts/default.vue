@@ -1,5 +1,6 @@
 <script setup lang="ts">
 const route = useRoute()
+const { loggedIn, signOut } = useUserSession()
 const links = [
   { to: "/", label: "Repositories" },
   { to: "/setup", label: "Setup" },
@@ -22,7 +23,10 @@ const links = [
         >
           {{ link.label }}
         </NuxtLink>
-        <div class="ms-auto">
+        <div class="ms-auto flex items-center gap-1">
+          <button v-if="loggedIn" type="button" class="cursor-pointer rounded-md px-2 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2" @click="signOut({ redirectTo: '/login' })">
+            Sign out
+          </button>
           <ThemeMenu />
         </div>
       </nav>

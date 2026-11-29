@@ -9,32 +9,31 @@ import { expect, it, vi } from "vitest"
 import review from "../../templates/nuxt/jobs/server/sandbox-tasks/review/index.ts"
 import nightly from "../../templates/nuxt/jobs/server/schedules/nightly-review.ts"
 
-const { set, sendQueue, createRun, listRepositories } = vi.hoisted(() => ({
-  set: vi.fn(),
-  sendQueue: vi.fn(),
-  createRun: vi.fn(),
-  listRepositories: vi.fn(),
-}))
+const { sendQueue, writes } = vi.hoisted(() => ({ sendQueue: vi.fn(), writes: [] as unknown[] }))
 
-vi.mock("vite-hub/kv", () => ({ kv: { set } }))
+vi.mock("vite-hub/database", () => ({
+  useDatabase: () => ({
+    db: {
+      select: () => ({ from: () => ({ orderBy: async () => [{ id: "early" }, { id: "late" }] }) }),
+      insert: () => ({ values: (value: unknown) => ({ onConflictDoNothing: async () => { writes.push(value) } }) }),
+    },
+  }),
+}))
 vi.mock("vite-hub/queue", () => ({ sendQueue }))
 vi.mock("vite-hub/schedule", () => ({ defineSchedule: (definition: unknown) => definition }))
-vi.mock("../../templates/nuxt/jobs/server/utils/runs", () => ({ createRun, listRepositories }))
-vi.mock("../../templates/nuxt/jobs/server/workflows/review/04.digest", () => ({ default: vi.fn() }))
+vi.mock("../../templates/nuxt/jobs/server/databases/default", () => ({ batches: {}, repositories: {} }))
+vi.mock("../../templates/nuxt/jobs/server/utils/runs", () => ({ createRun: vi.fn() }))
+vi.mock("../../templates/nuxt/jobs/server/utils/digest", () => ({ digest: vi.fn() }))
 
-it("stores complete membership before the first queue delivery", async () => {
+it("stores the batch size before the first queue delivery", async () => {
   const scheduledAt = new Date("2026-11-29T03:00:00Z")
   const batch = scheduledAt.toISOString()
-  const store = new Map<string, unknown>()
-  listRepositories.mockResolvedValue([{ id: "early" }, { id: "late" }])
-  createRun.mockImplementation(async (repository: { id: string }) => ({ id: repository.id }))
-  set.mockImplementation(async (key: string, value: unknown) => { store.set(key, value); return [] })
   sendQueue.mockImplementation(async () => {
-    expect(store.get(`batches:${batch}`)).toEqual({ batch, runIds: ["early", "late"] })
+    expect(writes).toEqual([{ id: batch, total: 2 }])
     return []
   })
-  await expect(nightly.handler({ scheduledAt, id: "nightly-review", idempotencyKey: `schedule:nightly-review:${batch}`, waitUntil: vi.fn() })).resolves.toEqual({ batch, runs: 2 })
-  expect(sendQueue.mock.calls).toEqual([["review", { runId: "early" }], ["review", { runId: "late" }]])
+  await expect(nightly.handler({ scheduledAt, id: "nightly-review", idempotencyKey: `schedule:nightly-review:${batch}`, waitUntil: vi.fn() })).resolves.toEqual({ batch, repositories: 2 })
+  expect(sendQueue.mock.calls).toEqual([["review", { batch, repository: { id: "early" } }], ["review", { batch, repository: { id: "late" } }]])
 })
 
 it("reports a failed install without running repository scripts", async () => {

@@ -1,5 +1,4 @@
 import tailwindcss from "@tailwindcss/vite"
-import { detectHost } from "vite-hub"
 import { env } from "vite-hub/env"
 
 const resend = {
@@ -14,36 +13,29 @@ export default defineNuxtConfig({
   app: { head: { title: "Jobs", htmlAttrs: { lang: "en" } } },
   vite: { plugins: [tailwindcss()] },
   vitehub: {
-    kv: detectHost() === "cloudflare" ? { driver: "upstash" } : true,
     sandboxTask: true,
     email: process.env.RESEND_API_KEY ? resend : { driver: "log" },
     env: {
       server: {
-        admin: {
-          token: env({ optional: true, secret: true, source: env.source("JOBS_ADMIN_TOKEN") }),
-        },
+        appUrl: env({ optional: true, description: "The public URL of this app, such as https://jobs.example.com. Links in the digest and in GitHub commit statuses use it.", source: env.source("APP_URL") }),
         digest: {
-          to: env({ optional: true, source: env.source("DIGEST_TO") }),
-          from: env({ default: "Jobs <jobs@example.com>", source: env.source("DIGEST_FROM") }),
+          to: env({ optional: true, description: "Where the nightly digest goes. Without it, the digest is saved but not sent.", source: env.source("DIGEST_TO") }),
+          from: env({ default: "Jobs <jobs@example.com>", description: "The sender of the digest.", source: env.source("DIGEST_FROM") }),
         },
         resend: {
-          key: env({ optional: true, secret: true, source: env.source("RESEND_API_KEY") }),
+          key: env({ optional: true, secret: true, description: "Real email through Resend. Set it at build time. Without it, each digest is printed to the server log (dev keeps an outbox).", source: env.source("RESEND_API_KEY") }),
         },
         github: {
-          token: env({ optional: true, secret: true, source: env.source("VITEHUB_GITHUB_TOKEN") }),
-          appId: env({ optional: true, source: env.source("VITEHUB_GITHUB_APP_ID") }),
-          privateKey: env({ optional: true, secret: true, source: env.source("VITEHUB_GITHUB_PRIVATE_KEY") }),
-          apiUrl: env({ optional: true, source: env.source("VITEHUB_GITHUB_BASE_URL") }),
+          token: env({ optional: true, secret: true, description: "Private repository archives and GitHub commit statuses. Public repositories clone without credentials.", source: env.source("VITEHUB_GITHUB_TOKEN") }),
+          appId: env({ optional: true, description: "The same as a token, but through a GitHub App installation.", source: env.source("VITEHUB_GITHUB_APP_ID") }),
+          privateKey: env({ optional: true, secret: true, description: "The GitHub App private key, together with the app id.", source: env.source("VITEHUB_GITHUB_PRIVATE_KEY") }),
+          apiUrl: env({ optional: true, description: "GitHub Enterprise Server. Set it to the API URL, such as https://github.example.com/api/v3.", source: env.source("VITEHUB_GITHUB_BASE_URL") }),
         },
         sandbox: {
-          vercelToken: env({ optional: true, secret: true, source: env.source("VERCEL_TOKEN") }),
+          vercelToken: env({ optional: true, secret: true, description: "The Sandbox on Vercel outside a Vercel deployment. A Vercel deployment uses OIDC.", source: env.source("VERCEL_TOKEN") }),
         },
         realtime: {
-          redisUrl: env({ optional: true, secret: true, source: env.source("REDIS_URL") }),
-        },
-        storage: {
-          url: env({ optional: true, source: env.source("UPSTASH_REDIS_REST_URL") }),
-          token: env({ optional: true, secret: true, source: env.source("UPSTASH_REDIS_REST_TOKEN") }),
+          redisUrl: env({ optional: true, secret: true, description: "Realtime across server instances on Node or Vercel. One instance needs no key.", source: env.source("REDIS_URL") }),
         },
       },
     },

@@ -1,9 +1,13 @@
 import { defineQueue } from "vite-hub/queue"
 
-import { startReview } from "../utils/runs"
+import type { Repository } from "#shared/jobs"
 
-export default defineQueue<{ runId: string }>({
+import { createRun, startReview } from "../utils/runs"
+
+export default defineQueue<{ batch: string, repository: Repository }>({
+  concurrency: 4,
   handler: async ({ payload }) => {
-    await startReview(payload.runId)
+    const run = await createRun(payload.repository, "schedule", payload.batch)
+    await startReview(run.id)
   },
 })

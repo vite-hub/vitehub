@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process"
-import { readdirSync, readFileSync } from "node:fs"
+import { createHash, randomBytes } from "node:crypto"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { join } from "node:path"
 
@@ -64,6 +66,38 @@ export function nuxt(template: Template, args: string[], preset?: string) {
   })
 }
 
+function vitehub(template: Template, args: string[]) {
+  return run(join(template.dir, "node_modules/.bin/vitehub"), args, template.dir)
+}
+
+const hasDatabase = (template: Template) => existsSync(join(template.dir, "server/databases"))
+
+const placeholderD1Id = "00000000-0000-0000-0000-000000000000"
+
+const placeholderKVId = "00000000000000000000000000000000"
+
+const productionSecret = "vitehub-template-smoke-test-secret-0123456789"
+export const jobsClaimCode = process.env.VITEHUB_TEMPLATE_JOBS_CLAIM_CODE ?? randomBytes(16).toString("hex")
+const jobsClaim = `sha256:${createHash("sha256").update(jobsClaimCode.toUpperCase()).digest("hex")}`
+
+async function writePlaceholderProvisionState(template: Template) {
+  const viteRoot = existsSync(join(template.dir, "app")) ? join(template.dir, "app") : template.dir
+  const file = join(viteRoot, ".vitehub/provision.json")
+  if (existsSync(file)) return
+  const d1 = Object.fromEntries(readdirSync(join(template.dir, "server/databases"))
+    .map(entry => entry.replace(/\.ts$/, ""))
+    .map(name => [name, placeholderD1Id]))
+  await mkdir(join(viteRoot, ".vitehub"), { recursive: true })
+  await writeFile(file, `${JSON.stringify({ cloudflare: { d1, kv: { default: placeholderKVId } } }, null, 2)}\n`)
+}
+
+async function applyLocalD1Migrations(template: Template) {
+  const config = JSON.parse(await readFile(join(template.dir, ".output/server/wrangler.json"), "utf8")) as { d1_databases?: { binding: string }[] }
+  for (const { binding } of config.d1_databases ?? []) {
+    await run(join(repoRoot, "node_modules/.bin/wrangler"), ["d1", "migrations", "apply", binding, "--local", "--config", ".output/server/wrangler.json", "--persist-to", ".wrangler/state"], template.dir, { ...process.env, CI: "1" })
+  }
+}
+
 function spawnServer(command: string, args: string[], cwd: string, env: Record<string, string> = {}) {
   const child = spawn(command, args, {
     cwd,
@@ -112,32 +146,43 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
   const port = Number(process.env.VITEHUB_TEMPLATE_PORT) || ports[template.name] || 29644
   await waitForFreePort(port)
   const origin = `http://127.0.0.1:${port}`
-  const env = templateEnv[template.name] ?? {}
+  const claim = template.name === "jobs" ? { VITEHUB_ADMIN_CLAIM: jobsClaim } : {}
+  const env = { ...templateEnv[template.name], ...claim }
+  const productionEnv = { ...env, VITEHUB_SECRET: productionSecret }
 
   if (mode === "vercel") {
     await nuxt(template, ["build"], "vercel")
-    Object.assign(process.env, env)
+    if (hasDatabase(template)) await vitehub(template, ["database", "migrate"])
+    Object.assign(process.env, productionEnv)
     const bridge = await createVercelBridge({ outputDir: join(template.dir, ".vercel/output"), port })
     return { logs: () => "", origin, stop: () => bridge.close() }
   }
 
   let server: ReturnType<typeof spawnServer>
   if (mode === "dev") {
+    if (hasDatabase(template)) {
+      await nuxt(template, ["prepare"])
+      await vitehub(template, ["database", "migrate"])
+    }
     server = spawnServer(join(template.dir, "node_modules/.bin/nuxt"), ["dev", "--no-fork", "--host", "127.0.0.1", "--port", String(port)], template.dir, env)
   }
   else if (mode === "cloudflare") {
+    if (hasDatabase(template)) await writePlaceholderProvisionState(template)
     await nuxt(template, ["build"], "cloudflare_module")
-    server = spawnServer(join(repoRoot, "node_modules/.bin/wrangler"), ["dev", "--config", ".output/server/wrangler.json", "--persist-to", ".wrangler/state", "--ip", "127.0.0.1", "--port", String(port), "--local", "--show-interactive-dev-session=false", "--enable-containers=false", ...Object.entries(env).map(([name, value]) => `--var=${name}:${value}`)], template.dir)
+    if (hasDatabase(template)) await applyLocalD1Migrations(template)
+    server = spawnServer(join(repoRoot, "node_modules/.bin/wrangler"), ["dev", "--config", ".output/server/wrangler.json", "--persist-to", ".wrangler/state", "--ip", "127.0.0.1", "--port", String(port), "--local", "--show-interactive-dev-session=false", "--enable-containers=false", ...Object.entries(productionEnv).map(([name, value]) => `--var=${name}:${value}`)], template.dir)
   }
   else {
     const image = `vitehub-template-${template.name}:test`
     const container = `vitehub-template-${template.name}-${port}`
     await nuxt(template, ["build"], "node-server")
     await run("docker", ["build", "--tag", image, template.dir], template.dir)
+    const volume = hasDatabase(template) ? ["--volume", `${join(template.dir, ".vitehub/data")}:/app/.vitehub/data`] : []
+    if (hasDatabase(template)) await vitehub(template, ["database", "migrate"])
     const hostSocket = process.env.DOCKER_HOST?.startsWith("unix://") ? process.env.DOCKER_HOST.slice("unix://".length) : "/var/run/docker.sock"
     const rootlessDockerNeedsRoot = hostSocket === "/var/run/docker.sock" ? [] : ["--user", "root"]
     const sandboxContainersThroughHostDocker = template.primitives.includes("sandbox") ? ["--volume", `${hostSocket}:/var/run/docker.sock`, ...rootlessDockerNeedsRoot] : []
-    const docker = spawnServer("docker", ["run", "--rm", "--name", container, "--network", "host", ...sandboxContainersThroughHostDocker, "--env", "HOST=127.0.0.1", "--env", `PORT=${port}`, ...Object.entries(env).flatMap(([name, value]) => ["--env", `${name}=${value}`]), image], template.dir)
+    const docker = spawnServer("docker", ["run", "--rm", "--name", container, "--network", "host", ...sandboxContainersThroughHostDocker, "--env", "HOST=127.0.0.1", "--env", `PORT=${port}`, ...Object.entries(productionEnv).flatMap(([name, value]) => ["--env", `${name}=${value}`]), ...volume, image], template.dir)
     server = { ...docker, stop: async () => {
       await run("docker", ["rm", "--force", container], template.dir).catch(() => undefined)
       await docker.stop()

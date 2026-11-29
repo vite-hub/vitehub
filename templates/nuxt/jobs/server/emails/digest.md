@@ -8,4 +8,6 @@ Started {{ data.batch }}.
 
 :insert{:markdown="data.rows"}
 
+::if{:condition="data.url"}
 [Open Jobs](){:href="data.url"}
+::
