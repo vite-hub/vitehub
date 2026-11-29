@@ -280,7 +280,7 @@ onBeforeUnmount(() => events?.abort());
     <ConsoleState v-if="loadError" :error="loadError" title="Could not open Setup" :retry="load" />
     <div v-else class="flex min-h-0 flex-1 flex-col md:flex-row">
       <nav class="flex max-h-[45vh] min-h-0 shrink-0 flex-col overflow-y-auto border-b border-default md:max-h-none md:w-80 md:border-r md:border-b-0" aria-label="Features">
-        <dl class="vitehub-setup__project grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 border-b border-default px-4 py-3 text-xs">
+        <dl class="vitehub-setup__project grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 px-4 py-3 text-xs">
           <dt class="text-muted">Framework</dt>
           <dd class="min-w-0 truncate text-highlighted">
             <USkeleton v-if="loading && !status" class="h-3.5 w-16" />

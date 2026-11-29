@@ -183,6 +183,10 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ problem }: { problem: string }) => `[vitehub] The \`transfer\` option of the Sandbox Task Definition ${problem}.`,
       fix: "Set `transfer` in `defineSandboxTask()` or `vitehub.sandboxTask.transfer` in `package.json` to an object that uses only `maxInputBytes`, `maxOutputBytes`, `maxDepth`, `maxSidecars`, and `maxSidecarBytes`. Set each one to a whole number from 1 to 1073741824, or remove it.",
     },
+    SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING: {
+      why: "[vitehub] Sandbox Tasks run in Vercel Sandbox here, but neither static credentials nor a Vercel OIDC token could be resolved.",
+      fix: "Set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID` (or `VITE_SANDBOX_TOKEN`, `VITE_SANDBOX_TEAM_ID`, and `VITE_SANDBOX_PROJECT_ID`), or set `token`, `teamId`, and `projectId` in `sandboxTask`. Enable OIDC on Vercel, run `vercel env pull` locally and load `VERCEL_OIDC_TOKEN`, or set `VERCEL_OIDC_TOKEN_FILE` to a readable token file.",
+    },
     SANDBOX_TASK_VERCEL_TIMEOUT_LIMIT: {
       why: ({ limit, timeout }: { limit: string; timeout: number }) => `Vercel rejected the Sandbox session timeout of ${timeout}ms: ${limit}.`,
       fix: "Set a lower Sandbox Task `timeout`. Vercel allows up to 45 minutes on Hobby and 24 hours on Pro. The Vercel session gets the task timeout plus 30 seconds.",

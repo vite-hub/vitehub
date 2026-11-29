@@ -28,7 +28,7 @@ defineSlots<{
 
 <template>
   <component :is="title ? ConsoleSection : 'div'" v-bind="title ? { title, level, count: count ? items.length : undefined } : {}">
-    <dl v-if="items.length" class="divide-y divide-default border-y border-default">
+    <dl v-if="items.length" class="divide-y divide-default">
       <div v-for="(item, index) in items" :key="`${index}:${item.label}`" class="grid gap-1 py-2.5 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)] sm:gap-4">
         <dt class="truncate text-[13px] text-muted" :title="item.label">{{ item.label }}</dt>
         <dd class="min-w-0 whitespace-pre-wrap break-words text-highlighted" :class="item.mono ? 'font-mono text-xs leading-5' : 'text-[13px]'">

@@ -193,7 +193,7 @@ export const consolePrimitives: readonly ConsolePrimitive[] = [
   primitive("env", "Env", consoleSectionDetails.env.icon, "env", "Declare public, build-time, server runtime, and secret values behind typed accessors.", { feature: "env" }),
   primitive("agents", "Agents", consoleSectionDetails.agents.icon, "agents", "Define a server-side Agent, choose how it runs, and connect it to your application.", { feature: "agent", setup: "getting-started/first-agent" }),
   primitive("skills", "Skills", consoleSectionDetails.skills.icon, "agents/capabilities/skills", "Inspect the bundled Skill files that each Agent receives.", { setup: "agents/capabilities/skills" }),
-  primitive("logs", "Logs", consoleSectionDetails.logs.icon, "logs", "Read structured logs and diagnostic guidance from your existing pipeline.", { setup: "logs/configure#read-an-existing-backend" }),
+  primitive("logs", "Logs", consoleSectionDetails.logs.icon, "logs", "Read structured logs from local capture or an existing backend.", { setup: "logs/configure" }),
   primitive("usage", "Usage", consoleSectionDetails.usage.icon, "console/agents", "Review the token use and cost that Agent Invocations record.", { setup: "agents" }),
   primitive("channels", "Channels", consoleSectionDetails.channels.icon, "agents/channels", "Read and export the conversations that Agents have in Telegram, Slack, and other Channels.", { setup: "agents/channels" }),
   primitive("mcp-client", "MCP client", consoleSectionDetails["mcp-client"].icon, "console/mcp-client", "Connect to MCP servers as one or more accounts, and call their tools, resources, and prompts.", { setup: "console/mcp-client" }),
@@ -360,7 +360,6 @@ export function resolveConsoleSectionIds(options: {
     ...(options.env ? ["env"] : []),
     ...(options.agent ? ["agents", "skills", "usage", "channels"] : []),
     ...(options.blob ? ["blob"] : []),
-    // Without the option, `server/comments.ts` turns the section on through discovery.
     ...(options.comments ? ["comments"] : []),
     ...(options.connections ? ["connections"] : []),
     ...(options.database ? ["databases"] : []),
@@ -404,7 +403,5 @@ export function rememberConsoleSection(
     const target = storage ?? globalThis.localStorage
     target?.setItem(lastConsoleSectionStorageKey, section)
   }
-  catch {
-    // Browser privacy settings can disable local storage. Navigation must still work.
-  }
+  catch {}
 }
