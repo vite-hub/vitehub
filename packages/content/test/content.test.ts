@@ -1,4 +1,4 @@
-import { comarkContent, type ContentPlugin } from "comark-content"
+import { comarkContent, memory, type ContentPlugin } from "comark-content"
 import sqlite from "comark-content/database/sqlite-node"
 import json from "comark-content/plugins/json"
 import media from "comark-content/plugins/media"
@@ -1052,6 +1052,29 @@ describe("renderContentHtml", () => {
     expect(html).toContain("<h1 id=\"launch\">Launch</h1>")
     expect(html).not.toContain("Ada")
     expect(await renderContentHtml((await content.get("/review"))!)).toContain("Ada")
+  })
+
+  it("reparses documents cached before the properties box became opt-in", async () => {
+    const driver = memory()
+    const source = { async items() {
+      return [
+        { key: "post.md", content: "---\nauthor: Ada\n---\n\n# Launch\n" },
+        { key: "review.md", content: "---\nauthor: Ada\n---\n\n# Review\n\n::properties\n::\n" },
+      ]
+    } }
+    const legacy = comarkContent("default", { cache: { driver }, source: contentSource(source), markdown: { plugins: comarkUi().plugins } })
+    await legacy.refresh()
+    const cached = await legacy.cache.get<{ nodes: unknown[] }>("default:post.md")
+    expect(cached?.nodes).toContainEqual(expect.arrayContaining(["properties"]))
+    await legacy.dispose()
+
+    const content = defineContent({ route: false, cache: { driver }, source })
+    const post = (await content.get("/post"))!
+    expect(post.data.author).toBe("Ada")
+    expect(post.nodes).not.toContainEqual(expect.arrayContaining(["properties"]))
+    expect(await renderContentHtml(post)).not.toContain("Ada")
+    expect(await renderContentHtml((await content.get("/review"))!)).toContain("Ada")
+    await content.dispose()
   })
 })
 

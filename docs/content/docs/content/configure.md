@@ -572,6 +572,8 @@ An unknown component renders as an element with its tag name. Pass a document fr
 
 Frontmatter is the document's data, not its body, so neither renderer draws it. To show the Comark UI properties box (`status`, `pr`, `author`, `date`, `tags`), write `::properties` where it goes.
 
+After upgrading from a version that inserted the box automatically, Content reparses documents instead of reusing entries from the old persistent cache. No manual refresh is needed.
+
 ### Migrate an existing Comark setup
 
 Replace the app's Comark renderer, component map, and stylesheet imports with `Markdown` from `vite-hub/ui`. Pass the parsed page as `value`. Keep only app-specific overrides in `components`.
