@@ -325,6 +325,8 @@ function renderConfiguredEmailDefinitionModule(
 ): string {
   const outbox = dev?.outbox
   const remote = dev?.remote === true
+  const checkProvider = definition.driver !== "log" && (!outbox || remote)
+  const checkOptions = isDriverModulePath(definition.driver) ? "resolveOptions()" : "createProviderDriver()"
   const remoteDriver = remote && definition.driver !== "log"
     ? [
         "let remoteNoticeShown = false",
@@ -338,15 +340,17 @@ function renderConfiguredEmailDefinitionModule(
   return [
     `import createDriver from ${JSON.stringify(driverImport)}`,
     `import { resolveServerEnv${cloudflare ? ", runWithCloudflareEnv" : ""} } from ${JSON.stringify(runtimeEnvImport)}`,
+    ...(checkProvider ? [`import { getViteHubTestMode } from ${JSON.stringify(resolvePackageImport("@vite-hub/runtime/internal/test-mode"))}`] : []),
     `export { emailPreview, renderEmailTemplate } from ${JSON.stringify(previewImport)}`,
     ...(outbox ? [`import { createEmailDevOutboxDriver } from ${JSON.stringify(outbox.import)}`] : []),
     ...(cloudflare ? ["import { env as vitehubEmailEnv } from \"cloudflare:workers\""] : []),
     ...(cloudflareEmail ? ["import { EmailMessage } from \"cloudflare:email\""] : []),
     "",
     `const registry = JSON.parse(${JSON.stringify(JSON.stringify(definition.options))})`,
+    `const resolveOptions = () => ${cloudflare ? "runWithCloudflareEnv(vitehubEmailEnv, () => resolveServerEnv(registry))" : "resolveServerEnv(registry)"}`,
     "const createProviderDriver = () => {",
     "  let options",
-    `  try { options = ${cloudflare ? "runWithCloudflareEnv(vitehubEmailEnv, () => resolveServerEnv(registry))" : "resolveServerEnv(registry)"} }`,
+    "  try { options = resolveOptions() }",
     `  catch (cause) { throw Object.assign(new Error(String(cause?.message ?? cause), { cause }), { code: "NOT_CONFIGURED", driver: ${JSON.stringify(definition.driver)}, name: "EmailProviderError" }) }`,
     `  return createDriver(${cloudflareEmail
       ? `{ ...${renderResolvedOptions(definition.options, "options")}, binding: vitehubEmailEnv.EMAIL, EmailMessage }`
@@ -359,7 +363,9 @@ function renderConfiguredEmailDefinitionModule(
     outbox
       ? `  driver: () => createEmailDevOutboxDriver({ deliver: ${remote}, driver: ${devDriver}, limit: ${outbox.limit}, provider: ${JSON.stringify(definition.driver)}, runtimeId: ${JSON.stringify(outbox.runtimeId)} }),`
       : `  driver: ${devDriver},`,
-    `  canSend: ${definition.driver !== "log"},`,
+    checkProvider
+      ? `  get canSend() { if (getViteHubTestMode()) return true; try { ${checkOptions}; return true } catch { return false } },`
+      : `  canSend: ${definition.driver !== "log"},`,
     "}",
     "export default definition",
     "",
@@ -677,7 +683,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       updateTemplateRoots(resolveEmailProjectRoot(config))
       nuxtReplay = Reflect.get(config, VITEHUB_NITRO_CONFIG_CONTEXT) === true
       if (!nuxtReplay) viteVue = { alias: config.resolve?.alias, pluginOptions: hostVuePluginOptions(config.plugins ?? []) }
-      const discovery = Reflect.get(config, "vitehubCliDiscovery") === true
+      const discovery = Reflect.get(config, "vitehubCliDiscovery") === true && Reflect.get(config, "vitehubNodeTest") !== true
       await prepareTypes({ materialize: nuxtReplay || discovery ? false : materializationRequested || cloudflare || vercel ? !materialized : undefined, projectRoot, serverDirs })
       definition = {
         ...configured,
@@ -685,6 +691,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       }
       const entry = definition.handler.replace(/\.mjs$/, ".entry.mjs")
       if (command === "serve" && !outbox && !remote && configured.driver !== "log") throw emailErrorDiagnostics.EMAIL_REMOTE_REQUIRED()
+      if (discovery) return
       const dev = command === "serve"
         ? { outbox: outbox && { ...outbox, import: resolveOutboxImport(), runtimeId: outboxRuntimeId }, remote }
         : undefined

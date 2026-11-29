@@ -177,7 +177,7 @@ Dev does not emulate these parts of the host:
 - It does not call `onError` or `callbackOptions`. A failed handler retries by the rules above, and a Queue error that a retry cannot fix makes the job dead at once.
 - It keeps a dead job for inspection. Cloudflare deletes it, or moves it to a dead-letter queue, and Vercel deletes an expired job.
 - The payload is a JSON copy. Cloudflare `contentType: "v8"` can send values that JSON cannot, such as a `Map`. The payload size is the JSON size, not the provider encoding.
-- `idempotencyKey` deduplicates only while a job is pending or running. Vercel deduplicates for the retention, up to 24 hours. `useQueue()` returns the local client.
+- `idempotencyKey` deduplicates only while a job is pending or running. Vercel deduplicates for the retention, up to 24 hours. A `useQueue()` client has `provider: "local"`.
 
 List, inspect, run again, and remove the stored jobs with the CLI. The commands call the `queue.jobs-list`, `queue.jobs-show`, `queue.jobs-retry`, and `queue.jobs-clear` operations of the running dev server, or of a deployed app with `--url`. The Console and agents run the same operations.
 
@@ -263,7 +263,7 @@ The Vite Integration writes `.vitehub/queue.d.ts`. Include that file in your Typ
 import { sendQueue, useQueue } from "@vite-hub/queue"
 
 const [error] = await sendQueue("welcome-email", { email: "ada@example.com" }, { delay: "1m" })
-const queue = await useQueue("welcome-email")
+const queue = useQueue("welcome-email")
 const [sendError] = await queue.send({ email: "ada@example.com" })
 ```
 

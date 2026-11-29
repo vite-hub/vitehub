@@ -98,6 +98,19 @@ Copy the whole `.output` directory to the server. With a built-in coding
 provider, build on the server's operating system and CPU type, because the
 build packages only the build machine's native binaries.
 
+Node.js builds the request URL from the caller's `Host` header, so signed
+Console calls need the public URL of the server. Connections callbacks, Auth,
+and links use it too. Set `vitehub({ publicUrl })` in the build, or set
+`VITEHUB_PUBLIC_URL` when the server starts, so one build, such as a Docker
+image, runs on any URL:
+
+```bash [Terminal]
+VITEHUB_PUBLIC_URL=https://shop.example.com PORT=3000 node .output/server/index.mjs
+```
+
+The value must be an `http` or `https` origin without a path. A `publicUrl` in
+the build wins over it.
+
 ## Run behind a reverse proxy
 
 A reverse proxy, such as Caddy or nginx, often ends HTTPS and sends plain HTTP
@@ -410,7 +423,7 @@ one disk, so they do not work across several instances.
 | Realtime | `auto`: Redis with `REDIS_URL`, else Postgres on the Default Database when it is on Postgres, else memory | With Redis or Postgres, each instance holds its rooms in memory and shares them with the other instances. Unsaved edits survive while an instance keeps the room open, except for a reset after an [interrupted normalizing save](/docs/realtime/server-api#interrupted-normalizing-saves). With memory, one process. See [Share rooms across Node instances](/docs/realtime/configure#share-rooms-across-node-instances). |
 | Schedule | The Process Runtime runs Schedules in the server process. Set `providerOutput: false` to wake Schedules yourself. | Yes with a Postgres or remote libSQL Default Database. Servers claim occurrences in `vitehub_leases`. A run can repeat if its lease expires. With a local SQLite file or no Database, run one instance. See [Run on more than one server](/docs/schedule/configure#run-on-more-than-one-server). |
 | Workflow | OpenWorkflow. It picks storage in this order: `workflow.sqlite.path` or `workflow.postgres.url`, then `OPENWORKFLOW_SQLITE_PATH`, `OPENWORKFLOW_POSTGRES_URL`, a Postgres Default Database, and last `.vitehub/data/openworkflow.sqlite.db`. A Postgres `DATABASE_URL` alone fails with `WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED` instead of using the SQLite file. See [Select OpenWorkflow storage](/docs/workflows/hosts#select-openworkflow-storage). | Yes with Postgres. Each server starts the OpenWorkflow worker, and the workers share the runs. `workflow: { worker: false }` turns the worker off. The SQLite file keeps runs on one host. See [Workflow hosts](/docs/workflows/hosts#run-workflows-on-node). |
-| Agent State | The `vitehub_agent_state_*` tables in a Postgres Default Database. `VITEHUB_AGENT_STATE_URL`, an explicit State URL, or a non-`auto` State driver overrides that default. Setting `dataDir` supplies a local `agent-state.sqlite` unless you configure another State store. | Yes with Postgres or a remote libSQL URL, such as Turso or `sqld`. Every instance then shares Chat History, locks, the Chat queue, and queued webhook deliveries. Expiry uses the database clock, so host clock differences do not change when an entry expires. |
+| Agent State | The `vitehub_agent_state_*` tables in a Postgres Default Database, else the SQLite file `.vitehub/data/agent-state.sqlite` relative to the server's working directory. `VITEHUB_AGENT_STATE_URL`, an explicit State URL, or a non-`auto` State driver overrides that default. Setting `dataDir` supplies a local `agent-state.sqlite` unless you configure another State store. | Yes with Postgres or a remote libSQL URL, such as Turso or `sqld`. Every instance then shares Chat History, locks, the Chat queue, and queued webhook deliveries. Expiry uses the database clock, so host clock differences do not change when an entry expires. |
 | Sandbox | A Docker container per Sandbox Task, started through the `docker` CLI on the local daemon or `DOCKER_HOST`. In a Docker deploy, mount `/var/run/docker.sock`; see [Node and Docker deploys](/docs/sandbox/hosts#node-and-docker-deploys). `sandboxTask: { driver: 'vercel' }` uses Vercel Sandbox with Vercel credentials. | Yes. Each run uses its own container. Instances that share one daemon share its capacity. |
 
 Schedule needs one instance unless the Default Database is Postgres or remote libSQL.
