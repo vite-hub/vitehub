@@ -111,11 +111,11 @@ The provider failed. `error.why` names the operation and the store. `error.cause
 
 `setIfAbsent()` works on `redis`, `database`, `upstash`, `deno-kv`, and `fs-lite`. Cloudflare KV returns this code, because Workers KV is eventually consistent and cannot write a key only when it is missing. On Cloudflare, add a store with the `database` driver, which runs on D1, and use it for single-use tokens and locks:
 
-```ts [vite.config.ts]
+```ts [vite.config.ts] fragment
 vitehub({ kv: { stores: { default: { driver: 'cloudflare' }, claims: { driver: 'database' } } } })
 ```
 
-```ts
+```ts [server/api/digest.post.ts] fragment
 const [error, claimed] = await kv.store('claims').setIfAbsent(`digest:${batch}`, runId, { ttl: '1d' })
 ```
 
