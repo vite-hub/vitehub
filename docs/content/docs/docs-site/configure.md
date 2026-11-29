@@ -615,9 +615,9 @@ The site renders nothing for `::agent-only`, and search skips it. The Markdown c
 
 ### Prompts for coding agents
 
-```md [content/docs/guide/ci.md]
+```md [content/docs/cli/project.md]
 ::copy-prompt
-Add the Lumen check to the CI of this project. Follow https://lumen.dev/docs/guide/ci#check-images
+Update every ViteHub package in this workspace with `vitehub update`, then run the build and tests. Follow https://vitehub.dev/docs/cli/project#update-vitehub-packages
 ::
 ```
 

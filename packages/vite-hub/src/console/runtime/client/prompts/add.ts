@@ -7,7 +7,7 @@ import { consolePrimitives } from "../../sections"
 export function consoleAddPrompt(primitive: Pick<ConsolePrimitive, "feature" | "label" | "setup">): string {
   const command = consoleAddCommand(primitive)
   return agentPrompt({
-    task: command ? `Add ViteHub ${primitive.label} to this app with \`${command} --yes\`.` : `Add ViteHub ${primitive.label} to this app.`,
+    task: `Add ViteHub ${primitive.label} to this app${command ? ` with \`${command} --yes\`` : ""} without changing its host or Console settings or deploying.`,
     docs: primitive.setup,
   })
 }
