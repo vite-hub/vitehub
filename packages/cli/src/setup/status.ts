@@ -122,19 +122,23 @@ export function missingProviderOption(project: SetupProject, option: string, val
   if (!isRecord(options) || !(key in options)) return option
 }
 
-/**
- * The packages of feature `id`. On Vercel, Rate Limit counts in the default KV store, so it also needs the KV packages
- * unless the app sets another driver or `kv: false`. `add`, `remove` and `status` all read this list.
- */
+export function rateLimitUsesVercelKV(host: ViteHubHost | "unknown", value: JsonValue | undefined): boolean {
+  const driver = isRecord(value) ? value.driver : undefined
+  return host === "vercel" && (driver === undefined || driver === "auto" || driver === "kv")
+}
+
+function vercelKVPackages(value: JsonValue | undefined): string[] {
+  const options = isRecord(value) && (value.driver !== undefined || value.stores !== undefined) ? value : { driver: "upstash" }
+  return featurePackages("kv", options, "vercel")
+}
+
 export function setupFeaturePackages(id: FeatureId, valueOf: (id: FeatureId) => JsonValue | undefined, host: ViteHubHost | "unknown", enabled: readonly FeatureId[]): string[] {
-  const packages = featurePackages(id, valueOf(id), host, enabled)
-  if (id !== "rateLimit" || host !== "vercel") return packages
-  const rateLimit = valueOf("rateLimit")
-  const driver = isRecord(rateLimit) ? rateLimit.driver : undefined
+  const value = valueOf(id)
+  if (id === "kv" && host === "vercel" && value !== false) return vercelKVPackages(value)
+  const packages = featurePackages(id, value, host, enabled)
+  if (id !== "rateLimit" || !rateLimitUsesVercelKV(host, value)) return packages
   const kv = valueOf("kv")
-  if (kv === false || (driver !== undefined && driver !== "auto" && driver !== "kv")) return packages
-  const kvOptions = isRecord(kv) && (kv.driver !== undefined || kv.stores !== undefined) ? kv : { driver: "upstash" }
-  return [...new Set([...packages, ...featurePackages("kv", kvOptions, host)])]
+  return kv === false ? packages : [...new Set([...packages, ...vercelKVPackages(kv)])]
 }
 
 function featureFix(project: SetupProject, id: FeatureId, support: SetupFeatureStatus["support"], host: SetupStatus["host"]["name"], missing: { dev: string[], prod: string[] }, providerChosen: boolean): string | undefined {

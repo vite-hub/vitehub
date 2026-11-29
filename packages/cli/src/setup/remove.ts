@@ -9,9 +9,9 @@ import { dirname, join, relative } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { confirmSetupChange, isRecord, readFeatureId, setupDiff } from "./add.ts"
-import { setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
+import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { readSetupProject } from "./project.ts"
-import { setupFeaturePackages, setupStatus, uninstallArgs } from "./status.ts"
+import { rateLimitUsesVercelKV, setupFeaturePackages, setupStatus, uninstallArgs } from "./status.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { ConfigEdit, JsonValue } from "@vite-hub/internal/config-edit"
@@ -213,6 +213,9 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   const valueOf = (source: typeof project.config, id: FeatureId): JsonValue | undefined => {
     const key = source?.ok ? source.site.keys[id] : undefined
     return key?.kind === "literal" ? key.value : undefined
+  }
+  if (args.features.includes("kv") && remaining.includes("rateLimit") && valueOf(project.config, "kv") !== false && rateLimitUsesVercelKV(host, valueOf(afterKeys, "rateLimit"))) {
+    throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_REQUIRED({ by: "rateLimit", feature: "kv" }), setupExitCodes.conflict, { data: { impliedBy: ["rateLimit"] } })
   }
   for (const id of turnedOff) {
     const by = remaining.filter(dependent => optionPrerequisites(dependent, valueOf(afterKeys, dependent), enabled(after.status, dependent).enabled === "unknown" && enabled(after.status, dependent).reason === "config").includes(id))

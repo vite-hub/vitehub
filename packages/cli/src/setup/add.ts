@@ -12,7 +12,7 @@ import { dirname, join, relative, resolve } from "pathe"
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { readSetupProject } from "./project.ts"
-import { formatInstallCommand, installArgs, installCommand, missingProviderOption, setupFeaturePackages, setupStatus, shellQuote } from "./status.ts"
+import { formatInstallCommand, installArgs, installCommand, missingProviderOption, rateLimitUsesVercelKV, setupFeaturePackages, setupStatus, shellQuote } from "./status.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { ConfigEdit, JsonValue } from "@vite-hub/internal/config-edit"
@@ -435,6 +435,11 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
       rerunnable = false
     }
   }
+  if (inputFeatures.includes("rateLimit") && keep.includes("kv") && !requires.includes("kv") && site?.keys.rateLimit?.kind !== "expression" && rateLimitUsesVercelKV(host, valueFor("rateLimit"))) {
+    missing.push({ field: "kv" })
+    inputFixes.push("Add `kv` to the command for shared counts, or pass `--option rateLimit.driver=memory` for counts in one function instance.")
+    rerunnable = false
+  }
   if (missing.length) {
     const fields = missing.map(item => `\`${item.field}\``).join(", ")
     const fix = inputFixes.length ? inputFixes.join(" ") : undefined
@@ -506,7 +511,9 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   const implied = impliedFeatures([...new Set([...alreadyOn, ...addedFeatures])], keep.filter(id => !requires.includes(id))).filter(id => !addedFeatures.includes(id))
   const enabled = new Set([...alreadyOn, ...addedFeatures, ...implied])
   const packageFeatures = [...new Set([...addedFeatures, ...implied, ...inputFeatures, ...(enabled.has("console") ? ["console" as const] : [])])]
-  const packages = packageFeatures.flatMap(id => setupFeaturePackages(id, valueFor, host, [...enabled]))
+  const plannedKV = edits.find(edit => edit.key === "kv")
+  const packageValue = (id: FeatureId) => id === "kv" && plannedKV?.op === "set" ? plannedKV.value : valueFor(id)
+  const packages = packageFeatures.flatMap(id => setupFeaturePackages(id, packageValue, host, [...enabled]))
   const install: SetupAddPlanned["install"] = {
     dev: [...new Set(packageFeatures.flatMap(id => features[id].devPackages))].filter(name => !project.declared(name, true)),
     prod: [...new Set(packages)].filter(name => !project.declared(name, false)),
