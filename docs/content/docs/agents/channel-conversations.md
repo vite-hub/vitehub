@@ -79,12 +79,14 @@ An Agent's `conversations.export` always waits for approval, unless `approve` is
 
 | Operation | Input | Answer |
 | --- | --- | --- |
-| `channels.list` | none | Each Agent and Channel with its provider, retention, and `simulated`. A simulated Channel has its chat page path in `simulator`. |
-| `channels.threads` | `agent`, `channel`, `cursor?`, `limit?` | Journal threads, newest first, with title, people, last activity, and run count. No message count. |
+| `channels.list` | none | Every Channel with its `agent`, provider, retention, and `simulated`. A Channel that runs without an Agent, such as a `webhook()` or a send-only Channel, has no `agent`. A Channel with no webhook, such as `webChat()`, has no retention. `deliveries` tells whether the Channel records received messages. A simulated Channel has its chat page path in `simulator`. |
+| `channels.threads` | `agent?`, `channel`, `cursor?`, `limit?` | Journal threads, newest first, with title, people, last activity, and run count. No message count. |
 | `channels.conversation` | `agent`, `channel`, `thread`, `cursor?`, `limit?` | The messages in order, each with `role`, `author`, `text`, `attachments`, `at`, and `invocationId`, and the `messageCount`. |
 | `conversations.export` | `agent`, `channel`, `thread`, `format`, `media?` | `text` in `markdown` or `json`, and the attachment files when `media` is on. |
-| `channels.status` | `agent`, `channel` | Sync health of a cursor-reading Channel such as [Gmail](/docs/agents/gmail#failed-messages): `status`, `failures`, `error`, `syncedAt`, and the `retrying` and `skipped` messages. Other Channels answer `AGENT_CHANNELS_NO_STATUS`. An Agent needs `conversations: 'all'`. |
-| `channels.deliveries` | `agent`, `channel`, `limit?` | The newest messages that the Channel received, each with `status`, `reason` or `error`, `events`, and the `invocationId` it started or steered. An Agent needs `conversations: 'all'`. |
+| `channels.status` | `agent?`, `channel` | Sync health of a cursor-reading Channel such as [Gmail](/docs/agents/gmail#failed-messages): `status`, `failures`, `error`, `syncedAt`, and the `retrying` and `skipped` messages. Other Channels answer `AGENT_CHANNELS_NO_STATUS`. An Agent needs `conversations: 'all'`. |
+| `channels.deliveries` | `agent?`, `channel`, `limit?` | The newest messages that the Channel received, each with `status`, `reason` or `error`, `events`, and the `invocationId` it started or steered. An Agent needs `conversations: 'all'`. |
+
+`channels.threads`, `channels.status`, and `channels.deliveries` use the standalone webhook Channel if its name matches and you leave out `agent`. Otherwise, they find the Agent of the Channel. Pass the Agent to select its Channel with the same name or when more than one Agent hosts that name (`AGENT_CHANNELS_AGENT_REQUIRED`). `channels.conversation` and `conversations.export` need `agent`.
 
 A `cursor` names the last item of the previous page by id and time. Pages stay stable when messages arrive or the window moves.
 
@@ -94,6 +96,7 @@ pnpm vitehub channels threads support telegram
 pnpm vitehub channels conversation support telegram telegram:456
 pnpm vitehub channels status labeller gmail
 pnpm vitehub channels deliveries support teams
+pnpm vitehub channels deliveries builds
 pnpm vitehub agent conversations export support telegram telegram:456 > chat.md
 pnpm vitehub agent conversations export support telegram telegram:456 --format json --output ./chat
 ```

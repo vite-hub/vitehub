@@ -1362,6 +1362,41 @@ describe("Vite schedule integration", () => {
       await expect(readFile(join(root, ".vitehub", "hints.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
     })
 
+    it("reports a hint when a Cloudflare build keeps Schedule runs in Worker memory", async () => {
+      const root = await createHourlyCleanup("vitehub-schedule-worker-memory-hint-")
+      const warn = vi.fn()
+
+      await createScheduleNitroConfig({ command: "build", hints: { command: "build", logger: { warn }, root }, nitro: { preset: "cloudflare-module" }, root } as never)
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Static cron runs do not appear"))
+      const report = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8"))
+      expect(report).toMatchObject({ command: "build", hints: [{ code: "SCHEDULE_RUNS_IN_WORKER_MEMORY", docs: "https://vitehub.dev/docs/schedule/diagnostics/schedule_runs_in_worker_memory" }] })
+    })
+
+    it.each([
+      { preset: "cloudflare-module", nitro: {}, expected: ["SCHEDULE_RUNS_IN_WORKER_MEMORY"] },
+      { preset: "node-server", nitro: { preset: "cloudflare-module" }, expected: [] },
+    ])("uses Nitro's resolved $preset preset for the Worker memory hint", async ({ preset, nitro, expected }) => {
+      const root = await createHourlyCleanup("vitehub-schedule-resolved-preset-")
+      const plugin = hubSchedule({ providerOutput: false })
+      const config = { nitro, root }
+      await hookHandler<(config: object, env: object) => Promise<void>>(plugin.config)(config, { command: "build", mode: "production" })
+      hookHandler<(nitro: object) => void>(Reflect.get(Object(plugin.nitro), "setup"))({ options: { preset } })
+      await hookHandler<(config: object) => Promise<void>>(plugin.configResolved)({ ...config, command: "build" })
+
+      const report = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8")) as { hints: Array<{ code: string }> }
+      expect(report.hints.map(hint => hint.code)).toEqual(expected)
+    })
+
+    it.each(["node-server", "vercel"])("does not report the Worker memory hint for %s", async (preset) => {
+      const root = await createHourlyCleanup(`vitehub-schedule-worker-memory-${preset}-`)
+
+      await createScheduleNitroConfig({ command: "build", nitro: { preset }, root })
+
+      const report = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8"))
+      expect(report.hints).toEqual([])
+    })
+
     it("accepts the cron when host output wakes Static Schedules beside the Process Runtime", async () => {
       const root = await createHourlyCleanup("vitehub-schedule-cron-override-process-split-")
 

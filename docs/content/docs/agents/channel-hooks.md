@@ -1,7 +1,7 @@
 ---
 title: Agent Channel hooks and dispatch
 navigation.title: Hooks and dispatch
-description: Act on the Agent Channel message in hooks, dry-run writes, dispatch and queue several Invocations from one webhook, pull change logs, and write Channel State in one step.
+description: Use Channel hooks to act on messages, dry-run writes, dispatch and queue Invocations from one webhook, pull change logs, and write Channel State.
 navigation.order: 40.6
 navigation.group: Channels
 icon: i-lucide-workflow

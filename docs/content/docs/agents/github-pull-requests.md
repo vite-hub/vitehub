@@ -1,7 +1,7 @@
 ---
 title: GitHub pull requests
 navigation.title: GitHub pull requests
-description: Use Agent Channel GitHub pull request reconciliation to start runs on pull request events, handle hosted CI and deadlines, and mount the pull request in the Workspace.
+description: Reconcile GitHub pull requests in an Agent Channel. Start runs on pull request events, handle CI and deadlines, and mount the pull request in a Workspace.
 navigation.order: 40.8
 navigation.group: Channels
 icon: i-lucide-git-branch

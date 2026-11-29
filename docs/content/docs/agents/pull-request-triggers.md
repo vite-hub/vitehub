@@ -1,7 +1,7 @@
 ---
 title: Pull request triggers
 navigation.title: Pull request triggers
-description: Use Agent Channel pull request triggers to run your own code on GitHub comments and reviews, start them from server code, and publish Agent activity to a pull request.
+description: Run code on GitHub pull request comments and reviews, start pull request triggers from server code, and publish Agent activity to a pull request.
 navigation.order: 40.9
 navigation.group: Channels
 icon: i-lucide-clipboard-check

@@ -47,7 +47,7 @@ ViteHub records an ignored bot message as a `rejected` delivery with the reason 
 
 ### Why a message started no work
 
-Each message that a chat Channel receives has a delivery record. `vitehub channels deliveries <agent> <channel>` and the Console Channels page list them. The webhook answer is `acknowledged`, because Chat handles the message after the answer. A message that starts no work ends `rejected` with a `reason`:
+Each message that a chat Channel receives has a delivery record. `vitehub channels deliveries [agent] <channel>` and the Console Channels page list them. The webhook answer is `acknowledged`, because Chat handles the message after the answer. A message that starts no work ends `rejected` with a `reason`:
 
 | Reason | Message |
 | --- | --- |
