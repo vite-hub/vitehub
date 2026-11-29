@@ -640,7 +640,7 @@ async function stopReply() {
 </template>
 ```
 
-The shell adds sign-in, the chat list (above the chat on narrow screens), and deletion. Local storage keeps only the selected ID, and the server still checks cookie and owner. Sign in stays disabled until the page hydrates. Before that, the browser would send the form itself and reload the page.
+The shell adds sign-in, the chat list (above the chat on narrow screens), and deletion. Local storage keeps only the selected ID, and the server still checks cookie and owner. The password field and **Sign in** button stay disabled until Vue mounts, so hydration cannot erase what you type and the browser cannot submit the form before Vue is ready.
 
 ```vue [app/app.vue]
 <script setup lang="ts">
@@ -731,7 +731,7 @@ onMounted(() => {
       <p class="text-sm text-muted">Sign in with the owner password from your server's .env file.</p>
       <form class="flex flex-col gap-3" @submit.prevent="signIn">
         <label for="password">Owner password</label>
-        <UInput id="password" v-model="password" type="password" autocomplete="current-password" required />
+        <UInput id="password" v-model="password" type="password" autocomplete="current-password" :disabled="!hydrated" required />
         <UButton type="submit" class="justify-center" :disabled="!hydrated">Sign in</UButton>
       </form>
       <p v-if="notice" role="alert">{{ notice }}</p>

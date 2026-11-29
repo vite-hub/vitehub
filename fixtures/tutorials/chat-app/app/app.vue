@@ -86,7 +86,7 @@ onMounted(() => {
       <p class="text-sm text-muted">Sign in with the owner password from your server's .env file.</p>
       <form class="flex flex-col gap-3" @submit.prevent="signIn">
         <label for="password">Owner password</label>
-        <UInput id="password" v-model="password" type="password" autocomplete="current-password" required />
+        <UInput id="password" v-model="password" type="password" autocomplete="current-password" :disabled="!hydrated" required />
         <UButton type="submit" class="justify-center" :disabled="!hydrated">Sign in</UButton>
       </form>
       <p v-if="notice" role="alert">{{ notice }}</p>
