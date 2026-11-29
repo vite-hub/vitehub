@@ -24,7 +24,7 @@ async function copyPrompt(): Promise<void> {
   <div class="vitehub-copy-prompt grid gap-3">
     <p class="vitehub-copy-prompt__text rounded-md bg-elevated/60 px-3 py-2.5 text-sm text-pretty text-highlighted" data-slot="copy-prompt-text">{{ prompt }}</p>
     <div class="ui-sdk flex flex-wrap items-center gap-x-3 gap-y-1.5">
-      <Button data-variant="solid" :aria-describedby="hint" @click="copyPrompt">
+      <Button data-variant="outline" :aria-describedby="hint" @click="copyPrompt">
         <Icon :name="copied ? 'i-lucide-check' : 'i-lucide-copy'" class="size-4 shrink-0" aria-hidden="true" />
         Copy prompt
       </Button>
