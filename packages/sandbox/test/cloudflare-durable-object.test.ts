@@ -662,7 +662,7 @@ describe("Cloudflare Sandbox Durable Object", () => {
     await Promise.all([first, second]);
     expect(container.starts).toHaveLength(1);
     expect(container.intercepts.map(([protocol]) => protocol)).toEqual(["http", "https"]);
-    expect(executions.map(execution => execution.command.join(" "))).toEqual(["true", "/bin/bash -c true", "/bin/bash -c true"]);
+    expect(executions.map(execution => execution.command.join(" "))).toEqual(["/bin/bash -c true", "/bin/bash -c true", "/bin/bash -c true"]);
   });
 
   it("fetches only the hosts of the allowlist, whatever Host header the Container sends", async () => {

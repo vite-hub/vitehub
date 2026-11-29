@@ -14,7 +14,12 @@ class FakeDurableObject {
 
 function containerThatStopsWhileStarting() {
   let failStart!: (error: Error) => void;
-  const failed = new Promise<never>((_, reject) => { failStart = reject; });
+  const nextFailure = () => {
+    const failure = new Promise<never>((_, reject) => { failStart = reject; });
+    void failure.catch(() => undefined);
+    return failure;
+  };
+  let failed = nextFailure();
   const container: CloudflareContainer & { starts: number } = {
     running: false,
     starts: 0,
@@ -26,6 +31,7 @@ function containerThatStopsWhileStarting() {
     monitor: () => failed,
     async setInactivityTimeout() {},
     start() {
+      failed = nextFailure();
       this.starts++;
       (this as { running: boolean }).running = true;
       setTimeout(() => {
@@ -41,10 +47,97 @@ function sandboxObject(container: CloudflareContainer | undefined) {
   const Implementation = createCloudflareSandboxDurableObject({
     DurableObject: FakeDurableObject,
     Files: class {} as never,
+    outboundEntrypoint: "SandboxOutbound",
     SandboxFileError: { is: (_cause: unknown): _cause is Error & { code: string } => false },
   });
-  return new Implementation({ container, id: { toString: () => "id" }, storage: { get: async () => undefined, put: async () => {} } }, {});
+  return new Implementation({ container, exports: { SandboxOutbound: () => ({}) }, id: { toString: () => "id" }, storage: { get: async () => undefined, put: async () => {} } }, {});
 }
+
+function readyContainer() {
+  return {
+    running: false,
+    starts: 0,
+    async destroy() { this.running = false; },
+    async exec() {
+      if (!this.running) throw new Error("exec() cannot be called on a container that is not running.");
+      return {
+        exitCode: Promise.resolve(0),
+        stderr: null,
+        stdin: null,
+        stdout: null,
+        kill() {},
+        async output() { return { exitCode: 0, stderr: new ArrayBuffer(0), stdout: new ArrayBuffer(0) }; },
+      };
+    },
+    async setInactivityTimeout() {},
+    start() { this.starts++; this.running = true; },
+  };
+}
+
+it("retries when Cloudflare has no capacity for the first start", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "setInterval"] });
+  const container = readyContainer();
+  const capacity = new Error("there is no container instance that can be provided to this durable object");
+  const exec = container.exec.bind(container);
+  const start = container.start.bind(container);
+  const monitor = vi.fn(async () => {
+    if (!container.running) throw capacity;
+  });
+  const object = sandboxObject(Object.assign(container, {
+    exec: vi.fn(exec).mockImplementationOnce(() => new Promise<never>(() => {})),
+    monitor,
+    start() {
+      start();
+      if (container.starts === 1) setTimeout(() => { container.running = false; }, 20);
+    },
+  }));
+  const run = vi.fn(() => object.exec("echo hi"));
+  const result = withCloudflareRequest("exec", { idempotent: false, timeout: 15_000 }, run).catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(await result).toMatchObject({ success: true });
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(monitor).toHaveBeenCalledOnce();
+  expect(container.starts).toBe(2);
+});
+
+it("uses the Bash builtin to probe a custom image", async () => {
+  const container = readyContainer();
+  const run = container.exec.bind(container);
+  const exec = vi.fn(async (command: string[]) => {
+    if (command[0] !== "/bin/bash") throw new Error("executable not found");
+    return await run();
+  });
+  const object = sandboxObject(Object.assign(container, { exec }));
+  await expect(object.exec("echo hi")).resolves.toMatchObject({ success: true });
+  expect(exec.mock.calls[0]?.[0]).toEqual(["/bin/bash", "-c", "true"]);
+});
+
+it("does not leave a monitor running after a successful start", async () => {
+  const monitor = vi.fn(() => new Promise<void>(() => {}));
+  const object = sandboxObject(Object.assign(readyContainer(), { monitor }));
+
+  await expect(object.exec("echo hi")).resolves.toMatchObject({ success: true });
+  expect(monitor).not.toHaveBeenCalled();
+});
+
+it("can start again immediately after destroy() interrupts allowlist setup", async () => {
+  let release!: () => void;
+  const container = Object.assign(readyContainer(), {
+    interceptOutboundHttp: vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; })),
+    async interceptOutboundHttps() {},
+  });
+  const object = sandboxObject(container);
+  await object.configure({ networkPolicy: { allow: ["example.com"] } });
+
+  const pending = object.exec("echo hi").catch((error: unknown) => error);
+  await vi.waitFor(() => expect(release).toBeDefined());
+  await object.destroy();
+  release();
+  expect(await pending).toBeInstanceOf(Error);
+  expect(await pending).not.toMatchObject({ code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED" });
+  await expect(object.exec("echo hi")).resolves.toMatchObject({ success: true });
+  expect(container.starts).toBe(2);
+});
 
 it("fails a Container that does not start with its code, and fails the next call at once", async () => {
   const container = containerThatStopsWhileStarting();

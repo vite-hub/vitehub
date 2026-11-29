@@ -1,4 +1,5 @@
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts";
+import { readCloudflareFailure } from "./cloudflare-failure.ts";
 
 export interface CloudflareContainerExecProcess {
   readonly exitCode: Promise<number>;
@@ -74,6 +75,7 @@ const maxBufferedOutput = 8 * 1024 * 1024;
 const maxCancelledExecs = 1024;
 const failedStartBlocksCallsFor = 30_000;
 const coldStartReplyAfter = 10_000;
+const startupStatusInterval = 250;
 const signals: Record<string, number> = { ALRM: 14, HUP: 1, INT: 2, KILL: 9, QUIT: 3, TERM: 15, USR1: 10, USR2: 12 };
 
 const timedExecShell = `
@@ -456,7 +458,12 @@ export function createCloudflareSandboxDurableObject(
     }
 
     async #start(container: CloudflareContainer) {
+      const destroyCount = this.#destroyCount;
+      const checkNotDestroyed = () => {
+        if (destroyCount !== this.#destroyCount) throw new DOMException("The Sandbox Container was destroyed during startup.", "AbortError");
+      };
       const configuration = await this.#readConfiguration();
+      checkNotDestroyed();
       const network = configuration.networkPolicy ?? "allow-all";
       const outbound = typeof network === "object" ? this.#outboundHandler(container, network.allow) : undefined;
       container.start({ enableInternet: network === "allow-all" });
@@ -464,40 +471,27 @@ export function createCloudflareSandboxDurableObject(
         if (typeof network === "object") {
           for (const host of network.allow) {
             await container.interceptOutboundHttp!(host, outbound);
+            checkNotDestroyed();
             await container.interceptOutboundHttps!(host, outbound);
+            checkNotDestroyed();
           }
         }
         await this.#applyIdlePolicy(configuration);
-        await this.#ready(container);
+        await waitForContainerCommand(container, checkNotDestroyed);
       } catch (error) {
-        if (typeof network === "object") await container.destroy().catch(() => undefined);
-        throw error;
-      }
-    }
-
-    async #ready(container: CloudflareContainer) {
-      let rejectStart: (error: Error) => void = () => {};
-      const startFailed = new Promise<never>((_, reject) => { rejectStart = reject; });
-      let ready = false;
-      const destroysBeforeStart = this.#destroyCount;
-      const fail = (cause: unknown) => {
-        const error = sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED({ cause, detail: cause instanceof Error ? cause.message : String(cause) });
-        this.#startFailure = { error, until: Date.now() + failedStartBlocksCallsFor };
-        rejectStart(error);
-        return error;
-      };
-      container.monitor?.().catch((cause: unknown) => { if (!ready && destroysBeforeStart === this.#destroyCount) fail(cause); });
-      try {
-        const probe = (async () => {
-          const process = await container.exec(["true"], { stderr: "ignore", stdout: "ignore" });
-          await process.exitCode;
-        })();
-        await Promise.race([probe, startFailed]);
-        ready = true;
-      } catch (error) {
-        if (this.#startFailure?.error === error) throw error;
-        if (!container.running && destroysBeforeStart === this.#destroyCount) throw fail(error);
-        throw error;
+        checkNotDestroyed();
+        if (container.running) {
+          if (typeof network === "object") await container.destroy().catch(() => undefined);
+          throw error;
+        }
+        if (readCloudflareFailure(error).coldStart) throw error;
+        const cause = await stoppedContainerCause(container, error);
+        checkNotDestroyed();
+        const failure = readCloudflareFailure(cause);
+        if (failure.coldStart) throw cause;
+        const diagnostic = sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED({ cause, detail: failure.message });
+        this.#startFailure = { error: diagnostic, until: Date.now() + failedStartBlocksCallsFor };
+        throw diagnostic;
       }
     }
 
@@ -595,5 +589,38 @@ async function waitForStart(starting: Promise<void>) {
   }
   finally {
     clearTimeout(timer);
+  }
+}
+
+async function waitForContainerCommand(container: CloudflareContainer, checkNotDestroyed: () => void) {
+  const checkRunning = () => {
+    checkNotDestroyed();
+    if (!container.running) throw new Error("The Sandbox Container stopped before it ran a command.");
+  };
+  let timer: ReturnType<typeof setInterval> | undefined;
+  try {
+    checkRunning();
+    await Promise.race([
+      (async () => {
+        const process = await container.exec(["/bin/bash", "-c", "true"], { stderr: "ignore", stdout: "ignore" });
+        await process.exitCode;
+      })(),
+      new Promise<never>((_, reject) => {
+        timer = setInterval(() => {
+          try { checkRunning(); } catch (error) { reject(error); }
+        }, startupStatusInterval);
+      }),
+    ]);
+    checkRunning();
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+async function stoppedContainerCause(container: CloudflareContainer, fallback: unknown) {
+  try {
+    return await container.monitor?.().catch((cause: unknown) => cause) ?? fallback;
+  } catch {
+    return fallback;
   }
 }
