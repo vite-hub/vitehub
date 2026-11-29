@@ -215,7 +215,7 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
       await nuxt(template, ["prepare"])
       await vitehub(template, ["database", "migrate"])
     }
-    server = spawnServer(join(template.dir, "node_modules/.bin/nuxt"), ["dev", "--no-fork", "--host", "127.0.0.1", "--port", String(port)], template.dir, claim ? { VITEHUB_ADMIN_CLAIM: claim } : {})
+    server = spawnServer(join(template.dir, "node_modules/.bin/nuxt"), ["dev", "--no-fork", "--host", "127.0.0.1", "--port", String(port)], template.dir, { VITEHUB_SECRET: productionSecret, ...claim ? { VITEHUB_ADMIN_CLAIM: claim } : {} })
   }
   else if (mode === "cloudflare") {
     if (hasDatabase(template)) await writePlaceholderProvisionState(template)
