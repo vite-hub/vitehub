@@ -26,7 +26,7 @@ import { assertDistinctLoadedSchemas, loadContributedDatabaseSchema, loadDefinit
 import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
 import { collectDatabaseContributions, describeDatabaseContribution } from "./contributions.ts"
 import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, hasRemoteDefinitionRuntime, usesD1HttpOnly, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
-import { migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectMigrateOnStartDatabases, type MigrateOnStartSettings } from "./internal/migrate-on-start.ts"
+import { assertMigrateOnStartSupported, migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectMigrateOnStartDatabases, type MigrateOnStartSettings } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy, type MigrateOnDeployNitro } from "./internal/migrate-on-deploy.ts"
 import { resolveConfigValue, withConfigValueFallback } from "./config-value.ts"
 import { assertDatabaseOptionsDriver, resolveDBViteConfig, serializeGeneratedRegistry } from "./config.ts"
@@ -415,7 +415,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           if (building && resolvedOptions.migrateOnDeploy) installNitroMigrateOnDeploy(config, { bindings: migratedBindings, config: runtime })
           mergeNitroDatabaseRuntimeAlias(config, root, runtimeProvider)
           if (runtime) {
-            if (!provider) installNitroVercelDatabase(config, root, runtime, contributions, building)
+            if (!provider) installNitroVercelDatabase(config, root, runtime, contributions, building, migrateOnStart)
             installNitroBundleStartupRule(config, runtime)
           }
         }
@@ -819,10 +819,11 @@ function resolveNitroHostingProvider(config: Record<string, unknown>, nuxtOption
   return host === "node" ? undefined : host
 }
 
-function installNitroVercelDatabase(config: Record<string, unknown>, root: string, runtime: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions, building: boolean) {
+function installNitroVercelDatabase(config: Record<string, unknown>, root: string, runtime: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions, building: boolean, migrateOnStart: MigrateOnStartSettings | undefined) {
   const modules = Array.isArray(config.modules) ? [...config.modules] : []
   modules.push(async ({ options }: { options: Record<string, unknown> }) => {
     if (resolveHost({ nitro: options }) !== "vercel") return
+    if (migrateOnStart?.explicit) assertMigrateOnStartSupported("vercel")
     const directory = resolve(root, ".vitehub/database")
     const alias = ensureRecord(options, "alias")
     const registry = alias[databaseRegistryImport]

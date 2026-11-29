@@ -5,7 +5,7 @@ import { readProvisionedId } from "@vite-hub/internal/provision-state"
 import { resolve } from "pathe"
 
 import { isUnsetRuntimeEnvValue, resolveConfigValue, withConfigValueFallback } from "../config-value.ts"
-import { isImplicitDefaultDatabase, isStaticD1HttpDefinition, mayUseRemoteLibsql, readDatabaseDefinitionConnectionIsStatic, serializeGeneratedRegistry } from "../config.ts"
+import { definitionMayUseUnreadD1Http, isImplicitDefaultDatabase, isStaticD1HttpDefinition, mayUseRemoteLibsql, readDatabaseDefinitionConnectionIsStatic, serializeGeneratedRegistry } from "../config.ts"
 import { implicitDefaultDatabaseContributions } from "../contributions.ts"
 import { resolveCloudflareD1Bindings } from "./cloudflare.ts"
 import { renderDatabaseRuntimeModule } from "./runtime-module.ts"
@@ -187,7 +187,7 @@ function getVercelUnsupportedDatabases(runtimeConfig: ResolvedDBViteConfig) {
     if (hasD1Http || isRemoteLibsqlConnectionUrl(database?.connection?.url)) return false
     if (isUnsetRuntimeEnvValue(database?.connection?.url)) return false
     const definition = runtimeConfig.definitions.find(item => item.name === name)
-    return !definition || readDatabaseDefinitionConnectionIsStatic(definition.handler)
+    return !definition || (readDatabaseDefinitionConnectionIsStatic(definition.handler) && !definitionMayUseUnreadD1Http(definition.handler))
   })
 }
 

@@ -421,6 +421,42 @@ describe("hubDatabase", () => {
     expect(buildStart).not.toThrow()
   })
 
+  async function buildStartWithNitroPreset(rootDir: string, preset: string) {
+    const plugin = hubDatabase()
+    plugin.nitro.setup({ hooks: { hook: () => {} }, options: { output: { serverDir: join(rootDir, "deploy-output", "server") }, preset } })
+    await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command: "build", plugins: [{ name: "nitro:main" }], root: rootDir })
+    return () => Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])
+  }
+
+  it("uses the preset that Nitro resolved when Vite builds", async () => {
+    const rootDir = await createTempProject()
+    await writeDefinition(rootDir, "server/databases/default.ts")
+    expect(await buildStartWithNitroPreset(rootDir, "vercel")).toThrow(expect.objectContaining({ code: "DATABASE_MISSING_HOSTED_CONNECTION" }))
+
+    vi.stubEnv("VERCEL", "1")
+    try {
+      expect(await buildStartWithNitroPreset(rootDir, "node-server")).not.toThrow()
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it.each([
+    { name: "Cloudflare options from an import", source: "import { d1 } from './d1-options'\nexport default defineDatabase({ cloudflare: d1, schema: {} })\n", throws: false },
+    { name: "a computed D1 HTTP ID", source: "export default defineDatabase({ cloudflare: { http: true, databaseId: ['d1', 'id'].join('-') }, schema: {} })\n", throws: false },
+    { name: "HTTP options from an import", source: "import { http } from './d1-options'\nexport default defineDatabase({ cloudflare: { http: http.enabled, databaseId: 'd1-id' }, schema: {} })\n", throws: false },
+    { name: "a native-only D1 constant", source: "const d1 = { binding: 'DB', databaseId: ['d1', 'id'].join('-') }\nexport default defineDatabase({ cloudflare: d1, schema: {} })\n", throws: true },
+  ])("checks a Vercel Definition with $name", async ({ source, throws }) => {
+    const rootDir = await createTempProject()
+    await mkdir(join(rootDir, "server/databases"), { recursive: true })
+    await writeFile(join(rootDir, "server/databases/default.ts"), `import { defineDatabase } from '@vite-hub/database'\n${source}`)
+    const buildStart = await buildStartForVercel(rootDir)
+
+    if (throws) expect(buildStart).toThrow(expect.objectContaining({ code: "DATABASE_MISSING_HOSTED_CONNECTION" }))
+    else expect(buildStart).not.toThrow()
+  })
+
   it("reads an Env URL at runtime when Vite builds for Vercel", async () => {
     vi.stubEnv("VITEHUB_VITE_TEST_VERCEL_URL", undefined)
     try {
