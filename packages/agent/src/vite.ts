@@ -749,8 +749,9 @@ function resolveLibsqlAgentState(
   const authTokenEnvNames = authToken ? agentStateAuthTokenEnvNames(authToken) : undefined
   const target = isRecord(config) ? config : {}
   const localDevelopment = target.command === "serve" && options.runtime !== "cloudflare-agents" && options.runtime !== "deno"
+  const projectRoot = target[VITEHUB_PROJECT_ROOT]
   const localDefaultUrl = typeof target.root === "string"
-    ? pathToFileURL(resolve(target.root, defaultLocalAgentStateUrl.slice("file:".length))).href
+    ? pathToFileURL(resolve(target.root, typeof projectRoot === "string" ? projectRoot : "", defaultLocalAgentStateUrl.slice("file:".length))).href
     : defaultLocalAgentStateUrl
   const resolvedUrl = url || (auto && localDevelopment ? localDefaultUrl : undefined)
   const explicitEphemeralHosting = options.runtime === "cloudflare-agents" ? "cloudflare" : options.runtime === "vercel" ? "vercel" : undefined
@@ -1652,9 +1653,7 @@ function generatedHostedWorkspaceRuntimeSetup(
   definitions: DiscoveredAgentDefinition[],
   typescript = false,
 ): { imports: string[], setup: string[] } {
-  const modules = definitions
-    .map((definition, index) => definition.workspace ? `agent${index}` : undefined)
-    .filter((module): module is string => Boolean(module))
+  const modules = definitions.map((_, index) => `agent${index}`)
   if (!modules.length) return { imports: [], setup: [] }
   return {
     imports: [
@@ -3767,6 +3766,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         const definitionSourcePaths = definitionSources.flatMap(source => source.paths)
         const retainedSources = contributionArtifactDir
           ? await retainProviderOutputSources({
+              aliases: providerImportAliases,
               artifactDir: resolve(contributionArtifactDir, "sources"),
               paths: [
                 ...definitionSourcePaths,

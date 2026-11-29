@@ -25,7 +25,7 @@ catch (error) {
 }
 ```
 
-Each code has a fixed message and small details. Source details name the source: `git:branch`, `package.json`, `env`, `provider`, or `custom`. Raw variable names, provider keys, package paths, labels, and provider diagnostics stay in `cause`. `error.toJSON()` returns `code`, `message`, and `details`, never `cause`.
+Each code has a fixed message and small details. Source details name the source: `git:branch`, `package.json`, `env`, `provider`, or `custom`. Raw variable names, provider keys, package paths, labels, and provider diagnostics stay in `cause`. Two messages name the declaration path and the variable, because neither is secret: `ENV_REQUIRED_MISSING`, and `ENV_DECLARATION_INVALID` when two declarations read the same canonical variable. When one of them is Server Env that ViteHub declares, such as `env.server.typesafe.apiKey` of the `typesafe()` gateway preset, the message says to remove your key and read that path when the built-in reads the value you need, to move your declaration to that path when it has its own source, or to rename your key when the values differ. `error.toJSON()` returns `code`, `message`, and `details`, never `cause`.
 
 Wrong declaration helper calls and schema results use `ENV_R####` Nostics codes. Build integration bugs use `ENV_B####`.
 
