@@ -253,7 +253,7 @@ function writeReport(command: EnvCliCommand, report: EnvCliReport, context: Vite
 }
 
 const appEnvResult = v.looseObject({
-  entries: v.array(v.looseObject({ blocking: v.boolean(), path: v.optional(v.string()), provider: v.optional(v.string()), required: v.boolean(), secret: v.boolean(), source: v.picklist(["env", "literal", "provider"]), status: v.string() })),
+  entries: v.array(v.looseObject({ blocking: v.boolean(), description: v.optional(v.string()), path: v.optional(v.string()), provider: v.optional(v.string()), required: v.boolean(), secret: v.boolean(), source: v.picklist(["env", "literal", "provider"]), status: v.string() })),
   ok: v.boolean(),
 })
 
