@@ -10,12 +10,14 @@ import { useConsoleApp } from "../client/app-identity";
 import { canManageConsoleProjects, useConsoleProjects } from "../client/project-session";
 import { loadConsoleNavigation, resolveConsoleSectionDetails, subscribeConsoleNavigation } from "../client/sections";
 import { consoleAddPrimitiveOpen } from "../client/sidebar";
+import { consoleUpdatePrompt } from "../client/prompts/empty";
 import { hostedCommentsInstallInstructions } from "../client/site-access";
 import { resolveConsoleRouteName } from "../console-route";
 import { consoleSectionGroupLabels, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleHostedCommentsEmbed from "./console-hosted-comments-embed.vue";
 import ConsoleAppLogo from "./console-app-logo.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
 import ConsoleSettings from "./console-settings.vue";
@@ -32,6 +34,7 @@ const app = useConsoleApp();
 const current = computed(() => projects.current.value);
 const link = computed(() => projects.mode === "account" ? projects.account.value?.projects.find(project => project.id === current.value?.id) : undefined);
 const manage = computed(() => projects.account.value ? canManageConsoleProjects(projects.account.value) : false);
+const updatePrompt = consoleUpdatePrompt();
 const origin = computed(() => current.value ? new URL(current.value.url).origin : window.location.origin);
 
 const sections = computed(() => [
@@ -161,7 +164,10 @@ onBeforeUnmount(() => unsubscribe?.());
 
             <ConsoleSettingsCard v-if="projects.info.value?.vitehub" title="ViteHub version">
               <ConsoleSettingsValue label="ViteHub version" :value="projects.info.value.vitehub" mono />
-              <template #footer>The app reports it to the Console. Update <code>vite-hub</code> in <code>package.json</code> and deploy.</template>
+              <ConsoleCopyPrompt :prompt="updatePrompt" class="mt-4">
+                <p class="text-sm text-pretty text-muted">Run <code>vitehub update</code> in the app folder, or update <code>vite-hub</code> in <code>package.json</code>, then deploy.</p>
+              </ConsoleCopyPrompt>
+              <template #footer>The app reports it to the Console.</template>
             </ConsoleSettingsCard>
           </template>
 

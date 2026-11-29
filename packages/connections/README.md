@@ -47,7 +47,7 @@ A provider with an `mcp` endpoint can leave out the endpoints and `clientId`. Vi
 ## Call the API
 
 ```ts
-import { useConnection } from "@vite-hub/connections/server";
+import { useConnection } from "@vite-hub/connections";
 
 const gmail = useConnection("google", { actor: "schedule:gmail" }).gmail;
 const [error, result] = await gmail.users.labels.list({ userId: "me" });
