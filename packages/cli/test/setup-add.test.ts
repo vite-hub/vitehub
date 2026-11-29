@@ -111,6 +111,18 @@ describe("vitehub add", () => {
     expect(result.json.install.packages).toEqual(packages)
   })
 
+  it.each([
+    ["", [], ["@vite-hub/rate-limit", "@vite-hub/kv", "@upstash/redis"]],
+    [', kv: { driver: "redis" }', [], ["@vite-hub/rate-limit", "@vite-hub/kv"]],
+    [', kv: { stores: { default: { driver: "redis" } } }', [], ["@vite-hub/rate-limit", "@vite-hub/kv"]],
+    ["", ["--option", "rateLimit.driver=memory"], ["@vite-hub/rate-limit"]],
+  ] as const)("plans the Rate Limit packages on Vercel with %s and %j", async (kv, options, packages) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "vercel"${kv} }`) })
+    const result = await add(["rateLimit", ...options, "--dry-run"], root)
+    expect(result.exitCode, result.stdout).toBe(0)
+    expect(result.json.install.packages).toEqual(packages)
+  })
+
   it("writes Sandbox Task provider options to the framework config", async () => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "cloudflare" }') })
     const result = await add(["sandboxTask", "--option", "sandboxTask.driver=cloudflare", "--option", "sandboxTask.keepAlive=true", "--option", "sandboxTask.migrationTag=v2", "--no-install", "--yes"], root)

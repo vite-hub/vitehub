@@ -120,7 +120,11 @@ export default defineConfig({
 :::
 ::
 
-Connect an Upstash Redis store to the Vercel project. Vercel then sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`, and KV reads them at runtime. When they are missing, the first Rate Limit check fails with [`KV_MISSING_ENV`](/docs/kv/diagnostics/kv_missing_env). To use a Redis at `REDIS_URL` instead, set `kv: { driver: 'redis' }`. `kv: false` with `rateLimit: true` fails the build with `VITE_HUB_R0144`. Set `rateLimit: { driver: 'memory' }` only when the counts of one function instance are enough.
+Run `vitehub add rateLimit` to install the packages. For manual setup with the default driver, install `@vite-hub/rate-limit`, `@vite-hub/kv`, and `@upstash/redis`.
+
+Connect an Upstash Redis store to the Vercel project. Vercel then sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`, and KV reads them at runtime. When they are missing, the first Rate Limit check fails with [`KV_MISSING_ENV`](/docs/kv/diagnostics/kv_missing_env). To use a Redis at `REDIS_URL` instead, set `kv: { driver: 'redis' }` and omit `@upstash/redis`. `kv: false` with `rateLimit: true` fails the build with `VITE_HUB_R0144`. Set `rateLimit: { driver: 'memory' }` only when the counts of one function instance are enough.
+
+Prerendered requests do not consume quota from KV-backed Rate Limits. Deployed functions still require the shared store.
 
 ## Deploy to Cloudflare
 

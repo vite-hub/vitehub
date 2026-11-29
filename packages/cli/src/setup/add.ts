@@ -507,6 +507,13 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   const enabled = new Set([...alreadyOn, ...addedFeatures, ...implied])
   const packageFeatures = [...new Set([...addedFeatures, ...implied, ...inputFeatures, ...(enabled.has("console") ? ["console" as const] : [])])]
   const packages = packageFeatures.flatMap(id => featurePackages(id, valueFor(id), host, [...enabled]))
+  const rateLimit = valueFor("rateLimit")
+  const rateLimitDriver = isRecord(rateLimit) ? rateLimit.driver : undefined
+  const kv = valueFor("kv")
+  if (host === "vercel" && packageFeatures.includes("rateLimit") && kv !== false && (rateLimitDriver === undefined || rateLimitDriver === "auto" || rateLimitDriver === "kv")) {
+    const kvOptions = isRecord(kv) && (kv.driver !== undefined || kv.stores !== undefined) ? kv : { driver: "upstash" }
+    packages.push(...featurePackages("kv", kvOptions, host))
+  }
   const install: SetupAddPlanned["install"] = {
     dev: [...new Set(packageFeatures.flatMap(id => features[id].devPackages))].filter(name => !project.declared(name, true)),
     prod: [...new Set(packages)].filter(name => !project.declared(name, false)),

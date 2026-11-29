@@ -66,6 +66,7 @@ describe("hubRateLimit", () => {
 
     const generated = await readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")
     expect(generated).toContain('import { getKVStoreDriver, kv } from "vite-hub/kv"')
+    expect(generated).toContain("if (import.meta.prerender) return setRateLimitRuntimeConfig({ driver: 'memory' }, undefined, true)")
     expect(generated).toContain("setRateLimitRuntimeConfig(config, { driver: () => getKVStoreDriver(), storage: kv, store: 'default' })")
     expect(generated).toContain("resolveRateLimitDriver()")
     const manifest = JSON.parse(await readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8"))
@@ -448,6 +449,18 @@ describe("hubRateLimit", () => {
     finally {
       vi.unstubAllEnvs()
     }
+  })
+
+  it("uses the preset from Nitro when Vite config has no preset", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-nitro-host-"))
+    roots.push(root)
+    const plugin = hubRateLimit()
+    plugin.nitro.setup({ options: { preset: "vercel" } })
+    plugin.nitro.setup({ options: { preset: "nitro-prerender" } })
+    const kv = { api: { getConfig: () => ({ kv: { store: { driver: "upstash" } } }) }, name: "@vite-hub/kv/vite" }
+    await Reflect.apply(plugin.configResolved!, {}, [{ command: "build", plugins: [kv], root }])
+    await runBuildStart(plugin)
+    await expect(readFile(join(root, ".vitehub/nitro/rate-limit/plugin.ts"), "utf8")).resolves.toContain('const config = {"driver":"kv"}')
   })
 
   it("requires an explicit driver for unknown production hosting", async () => {
