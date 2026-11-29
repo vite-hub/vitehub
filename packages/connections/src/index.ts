@@ -2,11 +2,12 @@ export { apiKey } from "./api-key.ts"
 export { defineConnection } from "./definition.ts"
 export { isConnectionError } from "./errors.ts"
 export { CONNECTIONS_ROUTE, createConnectionsHandler } from "./http.ts"
+export { useConnection } from "./runtime/state.ts"
 
 export type { ApiKeyProviderOptions } from "./api-key.ts"
 export type { ConnectionsCatalogCode, ConnectionsErrorCode } from "./errors.ts"
 export type { ConnectionsAccessPolicy, ConnectionsActor, ConnectionsHandler, ConnectionsHandlerOptions } from "./http.ts"
-export type { ConnectionDefinitionName } from "./registry-types.ts"
+export type { ConnectionDefinitionName, ConnectionRegistryClient } from "./registry-types.ts"
 export type {
   ConnectionAccessPreset,
   ConnectionAccessRule,
