@@ -122,7 +122,7 @@ export default defineAgent({
 
 ## Direct invocations
 
-`runAgent(agent, input, options?)` runs the Agent in the calling process and returns `[error, result]`. It does not throw for a failed run. `result.text` has the final text, and `result.output` has the typed Agent output: the `driver.output` schema value, the `driver.ask` answers, the `intercept` value, or the value that a `run` Driver returns. `runAgent()` consumes streamed output and `Response` bodies before it returns. `error.code` is `AGENT_RUN_FAILED` or `AGENT_RUN_CANCELLED`, and `error.cause` has the original failure.
+`runAgent(agent, input, options?)` runs the Agent in the calling process and returns `[error, result]`. It does not throw for a failed run. `result.text` has the final text, and `result.output` has the typed Agent output: the `driver.output` schema value, the `driver.ask` answers, the `intercept` value, or the value that a `run` Driver returns. `runAgent()` consumes streamed output and `Response` bodies before it returns. `error.code` is `AGENT_RUN_FAILED`, `AGENT_RUN_CANCELLED`, or `AGENT_MODEL_GATEWAY_UNAUTHENTICATED`, and `error.cause` has the original failure.
 
 ```ts fragment
 const [error, result] = await runAgent(agent, { prompt: "Summarize the policy." }, {
@@ -537,7 +537,7 @@ Non-streaming chat replies answer the triggering message as a native reply when 
 
 Set `messages.allowSilentReply: true` together with `messages.loading` to give the Agent a `skip_reply` tool. A call finishes the Invocation without the final reply, removes the loading message, and records a skipped `chat.final-reply` delivery effect with the reason. Error replies and messages that the Agent already sent are still delivered.
 
-Each chat message has a delivery record with a status. The webhook answer is `acknowledged`, because Chat handles the message after it. A message that starts no work ends `rejected` with a `reason`: `not-addressed`, `bot-author`, `unauthorized`, `empty`, `filtered`, an `edit-*` reason, or `unhandled`. `vitehub channels deliveries <agent> <channel>` lists them with the Invocation that each one started or steered. A follow-up that tries to steer an inline run adds an `agent.input.steer` observation to that run, with `input.steer.outcome` (`accepted`, `deferred`, or `failed`) and `input.steer.reason`.
+Each chat message has a delivery record with a status. The webhook answer is `acknowledged`, because Chat handles the message after it. A message that starts no work ends `rejected` with a `reason`: `not-addressed`, `bot-author`, `unauthorized`, `empty`, `filtered`, an `edit-*` reason, or `unhandled`. `vitehub channels deliveries [agent] <channel>` lists them with the Invocation that each one started or steered. A follow-up that tries to steer an inline run adds an `agent.input.steer` observation to that run, with `input.steer.outcome` (`accepted`, `deferred`, or `failed`) and `input.steer.reason`.
 
 Chat Channels ignore messages from bot authors before `messages.filter` and record them as rejected deliveries with the reason `bot-author`. Set `messages.allowBots: true` on an Agent or a built-in Channel to admit other bots. The Agent's own messages are always ignored.
 
@@ -553,13 +553,13 @@ In an inline Slack turn, the tool adds a card with a **Fill in <title>** button.
 
 ## Chat state
 
-Chat History and the Concurrent Invocation Guard need an Agent State Provider when they should survive a process restart. The default `driver: "auto"` uses Cloudflare state on Cloudflare and local SQLite at `file:.vitehub/data/agent-state.sqlite` during Vite development.
+Chat History and the Concurrent Invocation Guard need an Agent State Provider when they should survive a process restart. The default `driver: "auto"` uses Cloudflare state on Cloudflare, and local SQLite at `.vitehub/data/agent-state.sqlite` in the project during Vite development. A Node build without a Postgres default Database uses that path relative to the running server's working directory. The file is on one host, so a Node build with that default runs as one instance.
 
 Nitro's `miniflare` dev runner runs the server in workerd, which cannot open that file. Conversations stay in memory, and queued Channel tasks and triggers are off unless you set `agent.providers.state.url` to a libSQL server URL. A `file:` URL that the app sets fails there with `AGENT_STATE_FILE_URL_UNSUPPORTED`.
 
 A `vite-hub` build for the Node host whose Database named `default` runs on Postgres keeps Agent State in that Database, as the Invocation journal does. The store creates its `vitehub_agent_state_*` tables on first use, and every server that uses the Database shares the State. `VITEHUB_AGENT_STATE_URL` at boot still selects libSQL when no State URL is configured. An explicit State URL or a driver other than `auto` overrides the Postgres default. Setting `dataDir` supplies a local `agent-state.sqlite` unless you configure another State store.
 
-Other production Node and serverless output require `VITEHUB_AGENT_STATE_URL` or an explicit State driver because ViteHub cannot infer a durable filesystem there. A Vercel or Netlify build warns if State needs a URL and `VITEHUB_AGENT_STATE_URL` is not visible to the build. This does not check the deployed function's environment. If the function also lacks the URL, State fails with `AGENT_R0893`. On Netlify, set the variable in the Functions scope for the target deploy context.
+Vercel, Netlify, and `agent.runtime: "deno"` output require `VITEHUB_AGENT_STATE_URL` or an explicit State driver because ViteHub cannot infer a durable filesystem there. A Vercel or Netlify build warns if State needs a URL and `VITEHUB_AGENT_STATE_URL` is not visible to the build. This does not check the deployed function's environment. If the function also lacks the URL, State fails with `AGENT_R0893`. On Netlify, set the variable in the Functions scope for the target deploy context.
 
 ```ts
 // vite.config.ts

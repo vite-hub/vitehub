@@ -27,7 +27,7 @@
       { "label": "Definition lives in server/schedules", "files": "^server/schedules/daily-cleanup\\.ts$", "pattern": "defineSchedule\\(" },
       { "label": "imports defineSchedule from ViteHub", "files": "^server/schedules/.*\\.ts$", "pattern": "from ['\"](?:vite-hub/schedule|@vite-hub/schedule)['\"]" },
       { "label": "cron is 0 3 * * *", "files": "^server/schedules/.*\\.ts$", "pattern": "cron:\\s*['\"]0 3 \\* \\* \\*['\"]" },
-      { "label": "allows manual runs", "files": "^server/schedules/.*\\.ts$", "pattern": "manual:\\s*true" },
+      { "label": "keeps manual runs on", "files": "^server/schedules/.*\\.ts$", "pattern": "manual:\\s*false", "expect": false },
       { "label": "logs scheduledAt, not the wall clock", "files": "^server/schedules/.*\\.ts$", "pattern": "scheduledAt" }
     ]
   },

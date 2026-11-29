@@ -188,7 +188,7 @@ Agents get each page as raw Markdown at `/raw/<page>.md`, in llms-full.txt, and 
 
 ```md
 ::agent-only
-Run `pnpm vitehub schedule run weekday-report` to start a Schedule Definition with `manual: true`, the same run that the Console button starts.
+Run `pnpm vitehub schedule run weekday-report` to start a Static Schedule Definition now, the same run that the Console button starts.
 ::
 ```
 
