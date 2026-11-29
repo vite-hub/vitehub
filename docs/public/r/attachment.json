@@ -54,7 +54,7 @@
     {
       "path": "components/vitehub/attachment/AttachmentTrigger.vue",
       "type": "registry:component",
-      "content": "<script setup lang=\"ts\">\nimport { computed, useAttrs, useSlots } from \"vue\";\nimport type { AttachmentTriggerSlots } from \"./types.ts\";\n\ndefineOptions({ inheritAttrs: false });\ndefineSlots<AttachmentTriggerSlots>();\nconst attrs = useAttrs();\nconst slots = useSlots();\nconst part = computed(() => ({ ...attrs, \"data-focus-inset\": \"\", \"data-slot\": \"attachment-trigger\" }));\nconst children = () => slots.default?.();\n</script>\n\n<template>\n  <slot name=\"render\" :props=\"part\" :children=\"children\">\n    <button type=\"button\" v-bind=\"part\"><slot /></button>\n  </slot>\n</template>\n"
+      "content": "<script setup lang=\"ts\">\nimport { useAttrs, useSlots } from \"vue\";\nimport type { AttachmentTriggerSlots } from \"./types.ts\";\n\ndefineOptions({ inheritAttrs: false });\ndefineSlots<AttachmentTriggerSlots>();\nconst attrs = useAttrs();\nconst slots = useSlots();\nconst part = () => ({ ...attrs, \"data-focus-inset\": \"\", \"data-slot\": \"attachment-trigger\" });\nconst children = () => slots.default?.();\n</script>\n\n<template>\n  <slot name=\"render\" :props=\"part()\" :children=\"children\">\n    <button type=\"button\" v-bind=\"part()\"><slot /></button>\n  </slot>\n</template>\n"
     },
     {
       "path": "components/vitehub/attachment/attachment.css",
