@@ -3,7 +3,7 @@
 import { saveCommentsGuest } from "@vite-hub/comments/client";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h } from "vue";
+import { defineComponent, h, shallowRef, type MaybeRefOrGetter } from "vue";
 import { useComments, type CommentsState } from "../src/index.ts";
 
 const post = { kind: "page", id: "/posts/1" };
@@ -56,11 +56,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mountComments(): CommentsState {
+function mountComments(subject: MaybeRefOrGetter<typeof post> = post): CommentsState {
   let state!: CommentsState;
   mount(defineComponent({
     setup() {
-      state = useComments({ subject: post, hotkey: false });
+      state = useComments({ subject, hotkey: false });
       return () => h("div");
     },
   }));
@@ -118,6 +118,25 @@ describe("useComments without a client", () => {
 
     const target = { thread: comments.pageThreads.value[0]!, message: comments.pageThreads.value[0]!.messages[0] };
     expect(["reply", "resolve", "edit", "delete"].map(action => comments.can(action as "reply", target))).toEqual([false, false, true, false]);
+  });
+
+  it("refreshes the session permissions when the subject changes", async () => {
+    sessionUser = { id: "ana", name: "Ana Ruiz" };
+    const subject = shallowRef(post);
+    const comments = mountComments(subject);
+    await flushPromises();
+
+    expect(comments.can("reply", { thread: comments.pageThreads.value[0]! })).toBe(true);
+
+    sessionCan = { read: true, comment: false, resolve: false };
+    const nextPost = { kind: "page", id: "/posts/2" };
+    threads = [{ ...thread, subject: nextPost }];
+    subject.value = nextPost;
+    await flushPromises();
+
+    const sessions = requests.map(request => new URL(request.url)).filter(url => url.pathname.endsWith("/session"));
+    expect(sessions.map(url => url.searchParams.get("subjectId"))).toEqual(["/posts/1", "/posts/2"]);
+    expect(comments.can("reply", { thread: comments.pageThreads.value[0]! })).toBe(false);
   });
 
   it("does not offer a guest to edit or delete their own message", async () => {

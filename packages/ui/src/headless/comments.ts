@@ -558,15 +558,6 @@ export function useComments(options: UseCommentsOptions): CommentsState {
     toggle();
   }
 
-  function loadSession(): void {
-    const query = new URLSearchParams({ subjectKind: subject.value.kind, subjectId: subject.value.id });
-    createCommentsRestRequest({ base: appCommentsBase(), guest: readCommentsGuest })<{ user: CommentUser | null; can?: CommentsPageCan }>(`/session?${query}`)
-      .then(({ data }) => {
-        serverUser.value = data.user ?? undefined;
-        pageCan.value = data.can;
-      }, () => {});
-  }
-
   function start(): () => void {
     const stops: Array<() => void> = [];
     client.query = scope.value === "page" ? { subject: subject.value } : {};
@@ -579,7 +570,19 @@ export function useComments(options: UseCommentsOptions): CommentsState {
     threads.value = client.threads;
     stops.push(client.start());
     if (!options.client) {
-      loadSession();
+      const request = createCommentsRestRequest({ base: appCommentsBase(), guest: readCommentsGuest });
+      stops.push(watch([() => subject.value.kind, () => subject.value.id], ([kind, id], _, onCleanup) => {
+        pageCan.value = undefined;
+        const controller = new AbortController();
+        onCleanup(() => controller.abort());
+        const query = new URLSearchParams({ subjectKind: kind, subjectId: id });
+        request<{ user: CommentUser | null; can?: CommentsPageCan }>(`/session?${query}`, { signal: controller.signal })
+          .then(({ data }) => {
+            if (controller.signal.aborted) return;
+            serverUser.value = data.user ?? undefined;
+            pageCan.value = data.can;
+          }, () => {});
+      }, { immediate: true }));
       stops.push(onCommentsGuestSaved((guest) => {
         savedGuest.value = guest;
       }));
