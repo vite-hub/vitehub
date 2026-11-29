@@ -158,6 +158,37 @@ describe("Auth access handlers", () => {
     expect((await handler(new Request("https://app.example/api/feedback")))?.status).toBe(401)
   })
 
+  it("refuses a route whose build-time role is missing from the runtime Definition", async () => {
+    const handler = createAuthAccessHandler([{ route: "/api/**", role: true }], defineAuth(() => ({ access: { routes: [{ route: "/api/**" }] } })))
+    expect((await handler(new Request("https://app.example/api/feedback")))?.status).toBe(403)
+  })
+
+  it("refuses a route whose runtime role is missing its build-time authorize", async () => {
+    const handler = createAuthAccessHandler([{ route: "/api/**", authorize: true, role: true }], defineAuth(() => ({ access: { routes: [{ route: "/api/**", role: "user" }] } })))
+    provider.getSession.mockResolvedValue({ ...session, user: { id: "user", role: "user" } })
+    expect((await handler(new Request("https://app.example/api/feedback")))?.status).toBe(403)
+  })
+
+  it("rejects an invalid role that a Definition callback returns", async () => {
+    const handler = createAuthAccessHandler([{ route: "/api/**", role: true }], defineAuth(() => ({ access: { routes: [{ route: "/api/**", role: [] as never }] } })))
+    await expect(handler(new Request("https://app.example/api/feedback"))).rejects.toThrow("access.routes[0].role must be a role name")
+  })
+
+  it("checks a role on the stored session when the cookie cache is on", async () => {
+    const handler = createAuthAccessHandler([{ route: "/admin/**", role: true }], defineAuth({
+      session: { cookieCache: { enabled: true } },
+      access: { routes: [{ route: "/admin/**", role: "admin" }] },
+    }))
+    provider.getSession.mockImplementation(async (input: { query?: { disableCookieCache?: boolean } }) => ({
+      ...session,
+      user: { id: "user", role: input.query?.disableCookieCache ? "user" : "admin" },
+    }))
+    expect((await handler(new Request("https://app.example/admin/users")))?.status).toBe(403)
+    expect(provider.getSession).toHaveBeenLastCalledWith(expect.objectContaining({ query: { disableCookieCache: true } }))
+    provider.getSession.mockImplementation(async (input: { query?: { disableCookieCache?: boolean } }) => input.query?.disableCookieCache ? null : session)
+    expect((await handler(new Request("https://app.example/admin/users")))?.status).toBe(401)
+  })
+
   it("does not resolve Auth for unmatched requests", async () => {
     const handler = createAuthAccessHandler([{ route: "/private/**" }])
     await expect(handler(new Request("https://app.example/public"))).resolves.toBeUndefined()

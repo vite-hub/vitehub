@@ -256,9 +256,11 @@ export interface DiscoveredAuthDefinition {
 }
 
 export interface ResolvedAuthAccessRoute {
-  /** `authorize` or `role` is set, so a request needs the Definition's check at runtime. */
+  /** `authorize` is set, so a request needs the Definition's callback at runtime. */
   authorize?: true
   method?: string
+  /** `role` is set, so a request needs the Definition's role at runtime. */
+  role?: true
   route: string
 }
 

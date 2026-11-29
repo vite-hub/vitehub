@@ -100,9 +100,22 @@ function validateAuthAccessRoute(value: unknown, label: string): void {
     throw authErrorDiagnostics.AUTH_C0033({ message: `\`defineAuth()\` ${label}.authorize must be a function.` })
   }
   if (typeof value.method !== "undefined") validateStringValue(value.method, `${label}.method`)
-  if (typeof value.role !== "undefined" && !isAuthRole(value.role)) {
+  validateAuthAccessRole(value.role, label)
+}
+
+function validateAuthAccessRole(value: unknown, label: string): void {
+  if (typeof value !== "undefined" && !isAuthRole(value)) {
     throw authErrorDiagnostics.AUTH_ACCESS_ROLE_INVALID({ message: `\`defineAuth()\` ${label}.role must be a role name or a non-empty list of role names, such as \`role: ["team", "admin"]\`.` })
   }
+}
+
+/** Also checked when a Definition callback returns the options, so a route never runs with a role it cannot match. */
+export function validateAuthAccessRouteRoles(access: unknown): void {
+  const routes = isPlainObject(access) ? access.routes : undefined
+  if (!Array.isArray(routes)) return
+  routes.forEach((route, index) => {
+    if (isPlainObject(route)) validateAuthAccessRole(route.role, `access.routes[${index}]`)
+  })
 }
 
 function validateAuthAccess(value: AuthAccessConfiguration | undefined): void {

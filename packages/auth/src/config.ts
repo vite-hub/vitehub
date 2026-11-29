@@ -543,11 +543,12 @@ function readAuthAccessRoute(entry: Expression | undefined, index: number): Reso
   assertLiteralAccessRoute(resolvedRoute, `access.routes[${index}].route`)
 
   const method = readStaticStringProperty(routeObject, "method", `access.routes[${index}].method`)
-  const authorize = readObjectEntries(routeObject).find(entry => entry.key === "authorize" || entry.key === "role")
+  const keys = readObjectEntries(routeObject).map(entry => entry.key)
   const resolved: ResolvedAuthAccessRoute = {
     route: resolvedRoute,
   }
-  if (authorize) resolved.authorize = true
+  if (keys.includes("authorize")) resolved.authorize = true
+  if (keys.includes("role")) resolved.role = true
   if (method) resolved.method = method
   return resolved
 }

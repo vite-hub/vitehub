@@ -53,6 +53,7 @@ export function setAuthAccessIdentityResolver(path: string, resolver: AuthAccess
 export interface AuthAccessRouteMatch {
   index: number
   authorize: boolean
+  role: boolean
 }
 
 function matchesPath(rule: { path: string, recursive: boolean }, pathname: string): boolean {
@@ -70,6 +71,7 @@ export function createAuthAccessRouteMatcher(
   const rules = routes.map((route, index) => ({
     index,
     authorize: route.authorize === true,
+    role: route.role === true,
     method: route.method?.toUpperCase(),
     // Request URLs keep the application base path, so match each route below it.
     ...resolveAccessRoutePath(route.route),
@@ -86,7 +88,7 @@ export function createAuthAccessRouteMatcher(
     return rules
       // H3 runs a GET handler for a HEAD request, so a GET rule also guards HEAD.
       .filter(rule => (!rule.method || rule.method === method || (rule.method === "GET" && method === "HEAD")) && matchesPath(rule, pathname))
-      .map(rule => ({ index: rule.index, authorize: rule.authorize }))
+      .map(rule => ({ index: rule.index, authorize: rule.authorize, role: rule.role }))
   }
 }
 

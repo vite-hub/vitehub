@@ -303,11 +303,11 @@ describe("resolveAuthViteConfig", () => {
     expect(resolveAuthViteConfig(undefined, rootDir)?.access).toEqual({ routes: [], pages: { "/dashboard/**": "user", "/dashboard/pricing": false, "/login": "guest" } })
   })
 
-  it("resolves the roles of access.pages and makes a route with a role need a runtime check", async () => {
+  it("resolves the roles of access.pages and marks a route with a role for its runtime check", async () => {
     const rootDir = await createTempProject()
     await writeAuth(rootDir, "server/auth.ts", ["  access: { pages: { '/dashboard/**': { role: ['team', 'admin'] }, '/login': 'guest' }, routes: [{ route: '/api/**', role: 'team' }] },"])
     expect(resolveAuthViteConfig(undefined, rootDir)?.access).toEqual({
-      routes: [{ authorize: true, route: "/api/**" }],
+      routes: [{ role: true, route: "/api/**" }],
       pages: { "/dashboard/**": { role: ["team", "admin"] }, "/login": "guest" },
     })
   })

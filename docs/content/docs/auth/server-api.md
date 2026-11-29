@@ -314,7 +314,12 @@ export default defineHandler(async (event) => {
 Add `role` when only users with a role may call the route. A user passes with any of the roles, and gets `403` without them. ViteHub reads `user.role`, where Better Auth's `admin()` plugin stores the roles of a user separated by commas:
 
 ```ts [server/auth.ts]
+import { admin } from 'better-auth/plugins'
+import { defineAuth } from 'vite-hub/auth'
+import { authDatabase } from 'vite-hub/auth/database'
+
 export default defineAuth({
+  database: authDatabase(),
   plugins: [admin()],
   access: { routes: [{ route: '/api/admin/**', role: 'admin' }] },
 })
