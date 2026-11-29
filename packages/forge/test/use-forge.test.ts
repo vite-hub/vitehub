@@ -6,7 +6,7 @@ import { join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { useForge } from "../src/index.ts"
+import { checkForge, useForge } from "../src/index.ts"
 
 import type { AddressInfo } from "node:net"
 import type { IncomingMessage, Server } from "node:http"
@@ -90,22 +90,25 @@ class FakeGitHub {
 
 let github: FakeGitHub
 
-beforeEach(async () => {
+async function startGitHub() {
   github = new FakeGitHub()
   await github.start()
-})
+}
 
-afterEach(async () => {
+async function stopGitHub() {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   await github.stop()
-})
+}
 
 function appEnv(extra: Record<string, string> = {}) {
   return { VITEHUB_GITHUB_APP_ID: github.appId, VITEHUB_GITHUB_PRIVATE_KEY: github.privateKey, ...extra }
 }
 
 describe("useForge() with a GitHub App", () => {
+  beforeEach(startGitHub)
+  afterEach(stopGitHub)
+
   it("mints an installation token for the repository and caches it", async () => {
     const forge = useForge({ baseUrl: github.url, env: appEnv() })
     expect(forge).toMatchObject({ kind: "github", auth: "app", baseUrl: github.url })
@@ -255,6 +258,9 @@ describe("useForge() with a GitHub App", () => {
 })
 
 describe("useForge() with a token", () => {
+  beforeEach(startGitHub)
+  afterEach(stopGitHub)
+
   it.each(["token", "provider"] as const)("%s rejects with the abort reason", async (method) => {
     const forge = useForge({ env: { VITEHUB_GITHUB_TOKEN: "ghp_token" } })
     const reason = new Error("stop")
@@ -374,4 +380,80 @@ it("documents each Forge error code with a heading", async () => {
   const page = await readFile(new URL("../../../docs/content/docs/forge/limits-and-errors.md", import.meta.url), "utf8")
   const { forgeErrors } = await import("../src/errors.ts")
   for (const code of Object.keys(forgeErrors)) expect(page, code).toContain(`\n### ${code}\n`)
+})
+
+describe("checkForge()", () => {
+  it("returns how the Forge signs in and sends no request", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    expect(await checkForge({ env: { VITEHUB_GITHUB_TOKEN: "ghp_token" } })).toEqual([undefined, { kind: "github", auth: "token" }])
+    expect(await checkForge({ forge: "gitlab", env: { VITEHUB_GITLAB_TOKEN: "glpat" } })).toEqual([undefined, { kind: "gitlab", auth: "token" }])
+    expect(await checkForge({ fetch, env: { VITEHUB_GITHUB_APP_ID: "1", VITEHUB_GITHUB_PRIVATE_KEY: new FakeGitHub().privateKey.replaceAll("\n", "\\n") } }))
+      .toEqual([undefined, { kind: "github", auth: "app" }])
+    const [malformed, result] = await checkForge({ fetch, env: { VITEHUB_GITHUB_APP_ID: "1", VITEHUB_GITHUB_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----" } })
+    expect(result).toBeUndefined()
+    expect(malformed).toMatchObject({ code: "FORGE_INVALID_ENV", why: expect.stringContaining("VITEHUB_GITHUB_PRIVATE_KEY") })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it.each(["github", "gitlab", "forgejo", "gitea"] as const)("checks the effective %s base URL", async (forge) => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    const prefix = `VITEHUB_${forge.toUpperCase()}`
+    const env = { [`${prefix}_TOKEN`]: "token", [`${prefix}_BASE_URL`]: "git.example.test" }
+    const [invalid, result] = await checkForge({ forge, env, fetch })
+    expect(result).toBeUndefined()
+    expect(invalid).toMatchObject({ code: "FORGE_INVALID_ENV", why: expect.stringContaining(`${prefix}_BASE_URL`) })
+    expect(await checkForge({ forge, env, fetch, baseUrl: "https://git.example.test" }))
+      .toEqual([undefined, { kind: forge, auth: "token" }])
+    const [override] = await checkForge({ forge, env, fetch, baseUrl: "https://git.example.test?bad=1" })
+    expect(override).toMatchObject({ code: "FORGE_INVALID_ENV", why: expect.stringContaining("baseUrl") })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("validates the same credentials it resolves from an env callback", async () => {
+    const values = new Map([["VITEHUB_GITHUB_APP_ID", "1"], ["VITEHUB_GITHUB_PRIVATE_KEY_PATH", tmpdir()]])
+    const env = (name: string) => {
+      const value = values.get(name)
+      values.delete(name)
+      return value
+    }
+    const [error, result] = await checkForge({ env })
+    expect(result).toBeUndefined()
+    expect(error).toMatchObject({ code: "FORGE_INVALID_ENV", why: expect.stringContaining("VITEHUB_GITHUB_PRIVATE_KEY_PATH") })
+  })
+
+  it("returns the config error that useForge() throws", async () => {
+    const [missing, none] = await checkForge({ env: {} })
+    expect(none).toBeUndefined()
+    expect(missing).toMatchObject({ code: "FORGE_MISSING_ENV", fix: expect.any(String) })
+    const [noKey] = await checkForge({ env: { VITEHUB_GITHUB_APP_ID: "1" } })
+    expect(noKey?.code).toBe("FORGE_MISSING_ENV")
+    const [badRouting] = await checkForge({ env: { VITEHUB_GITHUB_APP_ID: "1", VITEHUB_GITHUB_PRIVATE_KEY: "key", VITEHUB_GITHUB_INSTALLATION_ID: "7" } })
+    expect(badRouting?.code).toBe("FORGE_INVALID_ENV")
+  })
+
+  it("reads the private key file that the first token would read", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    const dir = await mkdtemp(join(tmpdir(), "forge-check-"))
+    try {
+      const empty = join(dir, "empty.pem")
+      const key = join(dir, "app.pem")
+      await writeFile(empty, "")
+      await writeFile(key, "-----BEGIN PRIVATE KEY-----")
+      const [unreadable] = await checkForge({ fetch, env: { VITEHUB_GITHUB_APP_ID: "1", VITEHUB_GITHUB_PRIVATE_KEY_PATH: join(dir, "missing.pem") } })
+      expect(unreadable).toMatchObject({ code: "FORGE_INVALID_ENV", why: expect.stringContaining("cannot be read") })
+      const [blank] = await checkForge({ env: { VITEHUB_GITHUB_APP_ID: "1", VITEHUB_GITHUB_PRIVATE_KEY_PATH: empty } })
+      expect(blank).toMatchObject({ code: "FORGE_INVALID_ENV", why: expect.stringContaining("empty file") })
+      const env = { VITEHUB_GITHUB_APP_ID: "1", VITEHUB_GITHUB_PRIVATE_KEY_PATH: key }
+      const [malformed, result] = await checkForge({ env, fetch })
+      expect(result).toBeUndefined()
+      expect(malformed).toMatchObject({ code: "FORGE_INVALID_ENV", why: expect.stringContaining("VITEHUB_GITHUB_PRIVATE_KEY_PATH") })
+      await writeFile(key, new FakeGitHub().privateKey)
+      expect(await checkForge({ env, fetch }))
+        .toEqual([undefined, { kind: "github", auth: "app" }])
+      expect(fetch).not.toHaveBeenCalled()
+    }
+    finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })

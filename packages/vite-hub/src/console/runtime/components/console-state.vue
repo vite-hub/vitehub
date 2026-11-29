@@ -8,6 +8,7 @@ import { consoleProblemPrompt } from "../client/prompts/problem";
 import { consolePrimitives } from "../sections";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleDocsButton from "./console-docs-button.vue";
 
 /**
  * One Console state: an error, an empty list, or a primitive that is not configured.
@@ -98,10 +99,6 @@ const fix = computed(() => {
   const text = problem.value?.fix;
   return text && text.replace(/\.$/, "") === stateActions.value[0]?.label ? undefined : text;
 });
-
-const byHandDocs = computed<ButtonProps | undefined>(() => prompt.value && docsAction.value
-  ? { ...docsAction.value, color: "neutral", variant: "outline", size: props.compact ? "xs" : "sm", class: "justify-self-start" }
-  : undefined);
 </script>
 
 <template>
@@ -117,7 +114,7 @@ const byHandDocs = computed<ButtonProps | undefined>(() => prompt.value && docsA
       <p v-if="problem?.why || description" class="text-pretty"><ConsoleCodeText :text="problem?.why ?? description ?? ''" /></p>
       <ConsoleCopyPrompt v-if="prompt" :prompt="prompt" class="mt-2 text-start">
         <p v-if="fix" class="text-pretty"><ConsoleCodeText :text="fix" /></p>
-        <UButton v-if="byHandDocs" v-bind="byHandDocs" />
+        <ConsoleDocsButton v-if="docsURL" :href="docsURL" :label="docsAction?.label" size="xs" />
       </ConsoleCopyPrompt>
       <p v-else-if="fix" class="text-pretty"><ConsoleCodeText :text="fix" /></p>
       <slot />
@@ -151,7 +148,7 @@ const byHandDocs = computed<ButtonProps | undefined>(() => prompt.value && docsA
     <template #body>
       <ConsoleCopyPrompt v-if="prompt" :prompt="prompt" class="w-full max-w-md text-start">
         <p v-if="fix" class="text-sm text-pretty text-muted"><ConsoleCodeText :text="fix" /></p>
-        <UButton v-if="byHandDocs" v-bind="byHandDocs" />
+        <ConsoleDocsButton v-if="docsURL" :href="docsURL" :label="docsAction?.label" />
       </ConsoleCopyPrompt>
       <!-- Extra content for the state, such as a code example for an empty state. -->
       <slot />
