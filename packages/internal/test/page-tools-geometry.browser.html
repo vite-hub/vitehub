@@ -139,12 +139,27 @@
         assert(Math.abs(gap - 8) < 1, `${edge} ${at}% ${label}: gap ${gap}`)
         return box
       }
+      // On the left and right edges the window starts 8px below the whole-page island, where the pill
+      // starts at its margin. Its point at `at` percent moves down by that difference, less toward the bottom end. The
+      // phone sheet keeps the whole height.
+      const below = vertical && innerWidth > 640 ? (Math.max(12, safe.top) + 40 - Math.max(collapsed ? 2 : 16, safe.top)) * (1 - at / 100) : 0
       const measure = (label) => {
         const box = panel.getBoundingClientRect()
         const pillPoint = vertical ? pillBox.top + pillBox.height * at / 100 : pillBox.left + pillBox.width * at / 100
         const windowPoint = vertical ? box.top + box.height * at / 100 : box.left + box.width * at / 100
-        assert(Math.abs(pillPoint - windowPoint) < 1, `${edge} ${at}% collapsed=${collapsed} safe=${JSON.stringify(safe)} ${label}: pill ${pillPoint}, window ${windowPoint}`)
+        assert(Math.abs(pillPoint + below - windowPoint) < 1, `${edge} ${at}% collapsed=${collapsed} safe=${JSON.stringify(safe)} ${label}: pill ${pillPoint}, window ${windowPoint}`)
         bounds(label)
+      }
+      // Below the top dock, the window clears the whole-page comments island at the top center (32px high, at
+      // max(12px, safe top)), also on a short screen and with a top inset. A tall screen keeps the window's full 640px
+      // height. The phone sheet takes the screen.
+      if (edge !== "top" && innerWidth > 640) {
+        const box = panel.getBoundingClientRect()
+        const island = new DOMRect(innerWidth / 2 - 100, Math.max(12, safe.top), 200, 32)
+        assert(box.top >= island.bottom + 8 - 1, `${edge} ${at}% collapsed=${collapsed} safe=${JSON.stringify(safe)}: the window top ${box.top} is 8px below the island bottom ${island.bottom}`)
+        if (safe.top === 60) assert(island.bottom === 92 && box.top >= 99, `${edge} ${at}% collapsed=${collapsed}: with a 60px top inset the island ends at 92 and the window starts at 100, got ${box.top}`)
+        assert(island.bottom <= box.top || box.right <= island.left || box.left >= island.right, `${edge} ${at}% collapsed=${collapsed}: the window covers the island`)
+        if (edge === "bottom" && innerHeight >= 760 && !safe.top && !safe.bottom) assert(Math.abs(box.height - 640) < 1, `${edge} ${at}%: the window keeps its 640px height, got ${box.height}`)
       }
       measure("default size")
       panel.style.width = "2000px"
