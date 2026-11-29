@@ -71,7 +71,7 @@ function closeLeave(): void {
 <template>
   <ConsoleSettings label="Team settings" :sections="sections" :current="section" @select="select">
     <template v-if="section === 'general'">
-      <ConsoleSettingsCard v-if="manage" title="Team name" description="Members see it in the sidebar and in the team menu.">
+      <ConsoleSettingsCard v-if="manage" title="Team name">
         <form id="vitehub-team-settings-name" @submit.prevent="rename">
           <UInput v-model="name" aria-label="Team name" required size="md" class="w-full max-w-105" />
         </form>
@@ -79,7 +79,7 @@ function closeLeave(): void {
           <UButton type="submit" form="vitehub-team-settings-name" size="sm" label="Save" :loading="renaming" :disabled="!name.trim() || name.trim() === team?.name" />
         </template>
       </ConsoleSettingsCard>
-      <ConsoleSettingsCard v-else title="Team name" description="Members see it in the sidebar and in the team menu.">
+      <ConsoleSettingsCard v-else title="Team name">
         <ConsoleSettingsValue label="Team name" :value="team?.name" />
         <template #footer>Only owners and admins can change it.</template>
       </ConsoleSettingsCard>

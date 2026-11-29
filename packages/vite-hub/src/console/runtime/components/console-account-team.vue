@@ -136,7 +136,7 @@ async function copy(link: string): Promise<void> {
 
     <section class="grid gap-3" aria-labelledby="vitehub-team-members">
       <h2 id="vitehub-team-members" tabindex="-1" class="vitehub-account-heading outline-none">
-        People <span v-if="details" class="vitehub-account-heading__count">{{ details.members.length }}</span>
+        Members <span v-if="details" class="vitehub-account-heading__count">{{ details.members.length }}</span>
       </h2>
       <p v-if="loadProblem" role="alert" class="text-sm text-error">{{ loadProblem }}</p>
       <ul class="vitehub-account-list">
