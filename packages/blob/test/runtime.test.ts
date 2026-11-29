@@ -726,7 +726,7 @@ describe("blob runtime", () => {
   it("throws the missing Vercel credentials error instead of a provider failure", async () => {
     vi.stubEnv("BLOB_READ_WRITE_TOKEN", undefined)
     vi.stubEnv("BLOB_STORE_ID", undefined)
-    onTestFinished(() => vi.unstubAllEnvs())
+    onTestFinished(() => { vi.unstubAllEnvs() })
     setBlobRuntimeConfig({ store: { access: "private", driver: "vercel", token: "********" } })
 
     await expect(blob.put("notes/hello.txt", "hello")).rejects.toMatchObject({
@@ -747,7 +747,7 @@ describe("blob runtime", () => {
 
   it("keeps a missing custom Vercel token env as the cause of the Result error", async () => {
     vi.stubEnv("MEDIA_BLOB_TOKEN", undefined)
-    onTestFinished(() => vi.unstubAllEnvs())
+    onTestFinished(() => { vi.unstubAllEnvs() })
     setBlobRuntimeConfig({ store: { access: "private", driver: "vercel", secretEnv: { token: "MEDIA_BLOB_TOKEN" }, token: "********" } })
 
     await expect(blob.put("notes/hello.txt", "hello")).resolves.toMatchObject([
