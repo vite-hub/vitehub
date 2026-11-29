@@ -48,11 +48,11 @@ export interface ViteHubUIIconOptions {
   reload?: string;
   /** The stop button of a prompt while it streams. */
   stop?: string;
-  /** The comment mode button of `CommentToolbar`. */
+  /** No part. `CommentToolbar` draws a Lucide icon; its `mode-icon` slot replaces it. */
   comment?: string;
-  /** The thread list button of `CommentToolbar`. */
+  /** No part. `CommentToolbar` draws a Lucide icon; its `list-icon` slot replaces it. */
   commentList?: string;
-  /** The page comment button of `CommentToolbar`. */
+  /** The page comment button of the page island. `CommentToolbar` draws a Lucide icon; its `page-icon` slot replaces it. */
   commentPage?: string;
   /** Delete a comment. */
   delete?: string;

@@ -600,6 +600,17 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await tree.locator("[data-item-path='package.json']").click();
         await page.locator("[data-slot=example-file-tree-selection]", { hasText: "package.json" }).waitFor();
 
+        const comments = page.locator("[data-slot=example-comments]");
+        const pin = comments.locator("[data-slot=comment-pin]");
+        assert.ok((await pin.boundingBox())?.width > 0, "the comment pin has a size");
+        await pin.click();
+        await comments.locator("[data-slot=comment-pin][data-active]").waitFor();
+        await comments.getByRole("button", { name: "Suggest" }).click();
+        await comments.locator("[data-slot=example-comments-last]", { hasText: "Suggest" }).waitFor();
+        await comments.locator("[data-slot=comment-list-item]", { hasText: "Check the price" }).waitFor();
+        assert.notEqual(await comments.locator("[data-slot=comment-filter]").first().evaluate((element) => getComputedStyle(element).paddingLeft), "0px", "the comment filter has its padding");
+        assert.equal(await comments.locator("[data-slot=comment-toolbar] [data-slot=comment-icon]").count(), 3);
+
         await page.locator("[data-slot=example-motion-toggle]").click();
         await page.locator("[data-slot=motion-list] li", { hasText: "saved.md" }).waitFor();
 
