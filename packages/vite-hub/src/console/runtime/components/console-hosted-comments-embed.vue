@@ -3,14 +3,17 @@ import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, Cod
 import { computed, ref } from "vue";
 
 import { canManageConsoleProjects, useConsoleProjects } from "../client/project-session";
+import { consoleHostedCommentsPrompt } from "../client/prompts/connect";
 import { grantSummary, inviteHostedCommentsGuest, readHostedCommentsAccess, revokeHostedCommentsAccess } from "../client/site-access";
 import { useConsoleToast } from "../client/toast";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 
 const props = defineProps<{ projectId: string }>();
 const { account, pageOrigin } = useConsoleProjects();
 const manage = computed(() => account.value ? canManageConsoleProjects(account.value) : false);
 const toast = useConsoleToast();
 const code = computed(() => `<script type="module" src="${pageOrigin}/hosted-comments.js" data-vitehub-comments="${props.projectId}"><${"/script"}>`);
+const prompt = consoleHostedCommentsPrompt();
 const access = ref<Awaited<ReturnType<typeof readHostedCommentsAccess>>>();
 const name = ref("");
 const permission = ref("write");
@@ -56,17 +59,19 @@ function opened(event: Event): void {
 </script>
 
 <template>
-  <div class="grid gap-3">
-    <p class="text-sm text-pretty text-muted">Add this script to the registered page and the pages you want to review. The registered page completes sign-in.</p>
-    <CodeBlock size="sm">
-      <CodeBlockHeader>
-        <CodeBlockTitle>Hosted Comments script</CodeBlockTitle>
-        <CodeBlockActions>
-          <CodeBlockCopyButton :value="code" aria-label="Copy the Hosted Comments script" color="neutral" @error="toast.error('The browser blocked the clipboard. Select the script and copy it.')" />
-        </CodeBlockActions>
-      </CodeBlockHeader>
-      <CodeBlockContent wrap class="break-all text-[13px] text-highlighted">{{ code }}</CodeBlockContent>
-    </CodeBlock>
+  <div class="grid gap-5">
+    <ConsoleCopyPrompt :prompt="prompt">
+      <p class="text-sm text-pretty text-muted">Add this script to the registered page and the pages you want to review. The registered page completes sign-in.</p>
+      <CodeBlock size="sm">
+        <CodeBlockHeader>
+          <CodeBlockTitle>Hosted Comments script</CodeBlockTitle>
+          <CodeBlockActions>
+            <CodeBlockCopyButton :value="code" aria-label="Copy the Hosted Comments script" color="neutral" @error="toast.error('The browser blocked the clipboard. Select the script and copy it.')" />
+          </CodeBlockActions>
+        </CodeBlockHeader>
+        <CodeBlockContent wrap class="break-all text-[13px] text-highlighted">{{ code }}</CodeBlockContent>
+      </CodeBlock>
+    </ConsoleCopyPrompt>
     <details class="grid gap-3" @toggle="opened">
       <summary class="cursor-pointer text-sm font-medium text-highlighted">Guest access</summary>
       <p v-if="!manage" class="mt-3 text-sm text-muted">Owners and admins of the team invite and remove guests.</p>
