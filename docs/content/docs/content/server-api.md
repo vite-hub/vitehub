@@ -65,7 +65,7 @@ Editors can read and edit drafts; admins can also publish.
 
 | Method | Behavior |
 | --- | --- |
-| `content.get(path)` | One parsed document by public path, such as `/guide`. |
+| `content.get(path)` | One parsed document by public path, such as `/guide`, or `null` when no document has that path. |
 | `content.list(names?)` | Lists documents. Takes one instance name or an array. |
 | `content.navigation(names?)` | One navigation tree across the selected instances. |
 | `content.search(names, query, options?)` | Full-text search across the named instances. Needs the `sqlite-full-text-search` plugin. |

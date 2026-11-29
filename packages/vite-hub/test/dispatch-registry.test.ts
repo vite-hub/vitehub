@@ -19,21 +19,24 @@ it.each([
 ] as const)("generates public dispatch types with %s runtime adapters in %s", async (preset, framework) => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-public-dispatch-"))
   try {
+    const customScheduleRoot = preset === "vercel" && framework === "vite"
+    const scheduleRoot = customScheduleRoot ? join(root, "jobs") : root
     await mkdir(join(root, "src"))
+    if (customScheduleRoot) await mkdir(join(scheduleRoot, "server/schedules"), { recursive: true })
     await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
     await writeFile(join(root, "package.json"), '{"name":"public-dispatch","type":"module"}')
     await writeFile(join(root, "src/welcome.queue.ts"), [
       'import { defineQueue } from "vite-hub/queue"',
       'export default defineQueue<{ email: string }>({ handler: ({ payload }) => payload.email })',
     ].join("\n"))
-    await writeFile(join(root, "src/report.schedule.ts"), [
+    await writeFile(join(scheduleRoot, customScheduleRoot ? "server/schedules/report.ts" : "src/report.schedule.ts"), [
       'import { defineSchedule } from "vite-hub/schedule"',
       'export default defineSchedule({ cron: "0 9 * * *", handler: context => context.scheduledAt.toISOString() })',
     ].join("\n"))
     const options = {
       agent: false, auth: false, blob: false, database: false,
       env: false, host: preset, kv: false, queue: true, rateLimit: false,
-      realtime: false, sandboxTask: false, schedule: true, workflow: false, workspace: false,
+      realtime: false, sandboxTask: false, schedule: customScheduleRoot ? { projectRoot: "./jobs" } : true, workflow: false, workspace: false,
     } as const
     if (framework === "nuxt") {
       const hooks: Array<(config: Record<string, unknown>) => Promise<void>> = []
@@ -53,22 +56,32 @@ it.each([
     const contents = await readFile(join(root, ".vitehub/queue.d.ts"), "utf8")
     expect(contents).toContain(`declare module "vite-hub/queue"`)
     expect(contents).not.toContain("_internal")
-    // Static Schedules need no generated type map.
-    await expect(readFile(join(root, ".vitehub/schedule.d.ts"), "utf8")).rejects.toThrow()
+    const scheduleTypes = await readFile(join(scheduleRoot, ".vitehub/schedule.d.ts"), "utf8")
+    expect(scheduleTypes).toContain(`declare module "vite-hub/schedule"`)
+    expect(scheduleTypes).toContain(`"report": true`)
     await writeFile(join(root, "consumer.mts"), [
       'import { sendQueue, useQueue } from "vite-hub/queue"',
       'const [error] = await sendQueue("welcome", { email: "ada@example.test" })',
       'if (error) error.code satisfies "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"',
-      'await (await useQueue("welcome")).send({ email: "ada@example.test" })',
+      'await useQueue("welcome").send({ email: "ada@example.test" })',
       '// @ts-expect-error Queue payload comes from the generated public map.',
       'await sendQueue("welcome", { count: 1 })',
+      'import { runSchedule, startSchedule } from "vite-hub/schedule"',
+      'await runSchedule("report")',
+      '// @ts-expect-error Schedule names come from the generated registry.',
+      'await runSchedule("reprot")',
+      '// @ts-expect-error A Static Schedule remains invalid even when there are no startable Definitions.',
+      'await startSchedule("report", { at: new Date() })',
+      'declare const scheduleName: string',
+      'await startSchedule(scheduleName, { at: new Date() })',
     ].join("\n"))
     await writeFile(join(root, "tsconfig.json"), JSON.stringify({
       compilerOptions: {
         allowImportingTsExtensions: true, module: "NodeNext", moduleResolution: "NodeNext",
         noEmit: true, skipLibCheck: true, strict: true, target: "ESNext", types: ["node"],
       },
-      include: ["consumer.mts", "src/**/*.ts", ".vitehub/*.d.ts"],
+      ...framework === "vite" ? { extends: "vite-hub/tsconfig" } : {},
+      include: ["consumer.mts", "src/**/*.ts", framework === "nuxt" ? ".vitehub/*.d.ts" : ".vitehub/queue.d.ts"],
     }))
     const result = await exec(process.execPath, [require.resolve("typescript/lib/tsc.js"), "-p", join(root, "tsconfig.json")])
     expect(result.stdout).toBe("")

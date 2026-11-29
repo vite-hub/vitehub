@@ -177,6 +177,7 @@ type NuxtLike = {
     app?: {
       baseURL?: string
     }
+    build?: { transpile?: Array<string | RegExp | ((context: never) => unknown)> }
     buildDir: string
     dev?: boolean
     experimental?: {
@@ -900,7 +901,11 @@ async function installViteHubUIRuntime(nuxt: NuxtLike): Promise<void> {
     if (!nuxt.options._installedModules?.some(({ meta }) => meta.name === "@nuxt/ui")) return
     ui.addViteHubUIRuntime({
       hook: (name, callback) => Reflect.apply(hook, nuxt, [name, callback]),
-      options: { plugins: (nuxt.options.plugins ??= []), vite: (nuxt.options.vite ??= {}) },
+      options: {
+        build: { transpile: ((nuxt.options.build ??= {}).transpile ??= []) },
+        plugins: (nuxt.options.plugins ??= []),
+        vite: (nuxt.options.vite ??= {}),
+      },
     })
     // Auto-import the components, as the UI module did. The app still imports `@vite-hub/ui/styles.css` itself.
     ui.addViteHubUIComponents(nuxt)
@@ -1404,6 +1409,13 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     })
   }
   if (nuxt.options.dev && !nuxt.options.vitehubCliDiscovery) publishNuxtDevServer(nuxt)
+  if (options.agent) {
+    await requireOptionalOwner(ownerModules.agentVite, "agent").writeAgentNameTypes({
+      projectRoot,
+      rootDir: viteRoot,
+      serverDirs: discoveryProject.serverDirs,
+    })
+  }
   typesPlugin?.api?.setPrepareSources?.(sourcePlugin?.api?.prepareSources)
   await typesPlugin?.api?.prepareTypes?.({ projectRoot })
 
