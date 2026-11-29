@@ -3,9 +3,23 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { describe, expect, it, vi } from "vitest"
 
 import { agentPromptProblems } from "../../ui/src/agent-prompt.ts"
+import { consoleEnvPullCommand, consoleEnvPullPrompt, consoleEnvPushPrompt } from "../src/console/runtime/client/prompts/empty.ts"
 import { consoleGuide, consolePrimitives } from "../src/console/runtime/sections.ts"
 
 vi.mock("@vite-hub/ui", () => import("../../ui/src/agent-prompt.ts"))
+
+it("pins Env pull to the selected project, stage and Console", () => {
+  expect(consoleEnvPullCommand("project-one", "production", "https://console.vitehub.dev")).toBe("vitehub env pull --from console --project=project-one --stage=production --console=https://console.vitehub.dev")
+  expect(consoleEnvPullCommand("project-two", "preview", "http://[::1]:3000")).toBe("vitehub env pull --from console --project=project-two --stage=preview --console='http://[::1]:3000'")
+  expect(consoleEnvPullPrompt()).toContain("Ask me for the project ID, stage and Console URL")
+})
+
+it("asks for the deployment stage without prescribing a redeploy", () => {
+  const prompt = consoleEnvPushPrompt("vitehub env push --host vercel --stage <stage> --only APP_KEY")
+  expect(prompt).toContain("Confirm the inspected app's deployment stage")
+  expect(prompt).toContain("--only APP_KEY")
+  expect(prompt).not.toContain("vitehub deploy")
+})
 
 const promptsDir = new URL("../src/console/runtime/client/prompts/", import.meta.url)
 const docsRoot = new URL("../../../docs/content/docs/", import.meta.url)
