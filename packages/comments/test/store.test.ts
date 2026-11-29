@@ -179,6 +179,7 @@ describe("on a Database with the D1 limit of 50 bytes per LIKE pattern", () => {
     const person = `github:${end}`
     const wanted = await store.createThread({ ...thread("Look, Ada"), mentions: [person] })
     await store.createThread({ ...thread("Look, other"), mentions: [`gitlab:${end}`] })
+    await store.createThread({ ...thread("Look, alias"), mentions: [`alias:"${person}`] })
     expect((await store.list({ mentions: true, userId: person })).map(entry => entry.id)).toEqual([wanted.id])
   })
 

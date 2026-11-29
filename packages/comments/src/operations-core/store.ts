@@ -215,13 +215,20 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
   const db = database
   const postgres = is(messages, PgTable)
 
-  // D1 rejects LIKE patterns over 50 bytes, so text search uses instr/strpos.
+  // D1 rejects LIKE patterns over 50 bytes, so text search uses instr/strpos. Mentions need
+  // exact membership: a substring match on a quoted id also matches an id that holds `"` plus it.
   function contains(text: SQLWrapper, value: string) {
     return postgres ? sql`strpos(${text}, ${value}) > 0` : sql`instr(${text}, ${value}) > 0`
   }
 
   function containsQuotedString(column: SQLWrapper, value: string) {
     return contains(column, JSON.stringify(value))
+  }
+
+  function listIncludes(column: SQLWrapper, value: string) {
+    return postgres
+      ? sql`${column}::jsonb @> jsonb_build_array(${value}::text)`
+      : sql`exists (select 1 from json_each(${column}) where json_each.value = ${value})`
   }
 
   async function attach(rows: ThreadRow[]): Promise<CommentThread[]> {
@@ -401,7 +408,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
         ...(query.mine ? [query.userId ? eq(threads.authorId, query.userId) : sql`1 = 0`] : []),
         ...(query.mentions
           ? [query.userId
-              ? sql`exists (select 1 from ${messages} where ${messages.threadId} = ${threads.id} and ${containsQuotedString(messages.mentions, query.userId)})`
+              ? sql`exists (select 1 from ${messages} where ${messages.threadId} = ${threads.id} and ${listIncludes(messages.mentions, query.userId)})`
               : sql`1 = 0`]
           : []),
         ...(before ? [or(lt(threads.updatedAt, before.updatedAt), and(eq(threads.updatedAt, before.updatedAt), lt(threads.id, before.id)))!] : []),
