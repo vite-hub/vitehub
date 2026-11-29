@@ -1,7 +1,8 @@
 @layer components {
-  /* Avatar: ui-sdk's stylesheet draws the circle, the image, and the fallback. These set the sizes. */
+  /* Avatar: ui-sdk's stylesheet lays out the image and the fallback. These draw the circle and set the sizes. */
   [data-slot="avatar"] {
     background: var(--vh-bg-muted);
+    border-radius: 9999px;
     color: var(--vh-muted);
     font-size: 0.75rem;
     font-weight: 500;
