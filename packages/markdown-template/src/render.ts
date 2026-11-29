@@ -3,7 +3,7 @@ import { renderMarkdown } from "comark/render"
 import type { ElementNode, Node } from "comark"
 import type { NodeHandler, NodeRenderData, State } from "comark/render"
 
-import { assertBindingRoot, resolveTemplateBinding, resolveScalarTemplateBinding, resolveScalarTemplateAttributes, snapshotTemplateData } from "./bindings.ts"
+import { assertBindingRoot, isBindingRoot, renderDataScope, resolveTemplateAttributes, resolveTemplateBinding, resolveScalarTemplateBinding, resolveScalarTemplateAttributes, snapshotTemplateData } from "./bindings.ts"
 import { matchesCondition } from "./condition.ts"
 import { markdownTemplateErrorDiagnostics as diagnostics } from "./error-diagnostics.ts"
 import { hasMarkdownHtmlChildren, htmlPlugins, templateParserOptions, templatePlugins } from "./parser.ts"
@@ -72,7 +72,7 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
   return prepared.restore((await renderMarkdown(tree, {
     components: {
       Binding: async (node, state, parent) => {
-        if (typeof node[1][":value"] === "string") assertBindingRoot(node[1][":value"])
+        if (typeof node[1][":value"] === "string") assertBindingRoot(node[1][":value"], renderDataScope(renderData(state)))
         rejectLinkDestinationBinding(node, parent, bindingPositions)
         return state.one(resolveScalarTemplateBinding(node[1], renderData(state)), state, parent, true)
       },
@@ -82,6 +82,29 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
           || matchesCondition(branch[1], renderData(state), options.validateConditionPath))
         // SAFETY: Branches are Comark element tuples; entries after tag and attributes are child nodes.
         return await renderNodes([...(selected?.slice(2) as Node[] ?? []), ...after], state, parent)
+      },
+      Each: async (node, state, parent) => {
+        const name = eachItemName(node[1])
+        const path = String(node[1][":items"])
+        const items = resolveTemplateAttributes({ ":items": node[1][":items"] }, renderData(state)).items
+        if (!Array.isArray(items)) {
+          throw diagnostics.MARKDOWN_TEMPLATE_EACH_ITEMS({ path, found: items === undefined || items === null ? "is not defined" : "is not an array" })
+        }
+        // SAFETY: Comark element tuple entries after the tag and attributes are child nodes.
+        const children = node.slice(2) as Node[]
+        if (children.some(child => Array.isArray(child) && child[0] === "p" && typeof child[2] === "string" && child[2].trimStart().startsWith("|"))) {
+          throw diagnostics.MARKDOWN_TEMPLATE_EACH_PROPS({ detail: "A table row inside `::each` cannot join a table header outside it. Put the whole table, with its header, inside `::each`." })
+        }
+        let rendered = ""
+        let end = ""
+        for (let index = 0; index < items.length; index++) {
+          const raw = await renderNodes(children, { ...state, renderData: { ...state.renderData, [name]: items[index] } }, parent)
+          const block = raw.replace(/^\n+|\n+$/g, "")
+          if (!block) continue
+          end = /\n*$/.exec(raw)![0]
+          rendered = rendered ? joinRepeatedBlocks(rendered, block) : block
+        }
+        return rendered + end
       },
       Else: unexpectedBranch,
       ElseIf: unexpectedBranch,
@@ -230,6 +253,41 @@ async function renderNodes(nodes: Node[], state: State, parent?: ElementNode): P
   let rendered = ""
   for (const node of nodes) rendered += await state.one(node, state, parent, !rendered || rendered.endsWith("\n"))
   return rendered
+}
+
+const listStart = /^(?:[-*+]|\d+[.)])[\t ]/
+const tableDelimiter = /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/
+
+function tableCells(line: string | undefined): string | undefined {
+  return line?.split("|").map(cell => cell.trim()).join("|")
+}
+
+function joinRepeatedBlocks(before: string, block: string): string {
+  const chunks = before.split(/\n{2,}/)
+  const lastLines = chunks.at(-1)!.split("\n")
+  const lines = block.split("\n")
+  if (lastLines[0]?.startsWith("|") && tableDelimiter.test(lastLines[1] ?? "") && tableCells(lines[0]) === tableCells(lastLines[0]) && tableDelimiter.test(lines[1] ?? "")) {
+    const rows = lines.slice(2).join("\n")
+    return rows ? `${before}\n${rows}` : before
+  }
+  const lastBlock = chunks.filter(chunk => !/^[\t ]/.test(chunk)).at(-1) ?? ""
+  return `${before}${listStart.test(lastBlock) && listStart.test(block) ? "\n" : "\n\n"}${block}`
+}
+
+function eachItemName(attributes: Record<string, unknown>): string {
+  if (typeof attributes[":items"] !== "string") {
+    throw diagnostics.MARKDOWN_TEMPLATE_EACH_PROPS({ detail: Object.hasOwn(attributes, "items") ? "The `::each` items prop must be bound: write `:items` in place of `items`." : "`::each` needs a bound `:items` prop." })
+  }
+  for (const key of Object.keys(attributes)) {
+    if (key !== "$" && key !== ":items" && key !== "as") {
+      throw diagnostics.MARKDOWN_TEMPLATE_EACH_PROPS({ detail: `\`::each\` does not accept the "${key}" prop.` })
+    }
+  }
+  const name = attributes.as ?? "item"
+  if (typeof name !== "string" || !/^[A-Za-z_]\w*$/.test(name) || isBindingRoot(name)) {
+    throw diagnostics.MARKDOWN_TEMPLATE_EACH_PROPS({ detail: `The \`::each\` name "${String(name)}" is not a plain identifier, or it is a reserved name.` })
+  }
+  return name
 }
 
 const unexpectedBranch: NodeHandler = (node) => {

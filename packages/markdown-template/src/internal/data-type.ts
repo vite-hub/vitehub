@@ -11,6 +11,7 @@ type DataUse = "condition" | "markdown" | "scalar"
 
 interface DataField {
   children: Map<string, DataField>
+  item?: DataField
   required: boolean
   use?: DataUse
 }
@@ -30,13 +31,24 @@ function emptyField(): DataField {
   return { children: new Map(), required: false }
 }
 
+type Scope = ReadonlyMap<string, DataField>
+
 function dataPath(value: unknown): string[] | undefined {
   if (typeof value !== "string" || !value.startsWith("data.")) return
   const parts = value.slice("data.".length).split(".")
   return parts.every(Boolean) ? parts : undefined
 }
 
-function addPath(root: DataField, parts: string[], use: DataUse, required: boolean): void {
+function scopedPath(root: DataField, scope: Scope, value: unknown): { field: DataField, parts: string[] } | undefined {
+  const parts = dataPath(value)
+  if (parts) return { field: root, parts }
+  if (typeof value !== "string") return
+  const [name, ...rest] = value.split(".")
+  const field = scope.get(name!)
+  return field && rest.every(Boolean) ? { field, parts: rest } : undefined
+}
+
+function fieldAt(root: DataField, parts: string[], required: boolean): DataField {
   let field = root
   for (const part of parts) {
     let child = field.children.get(part)
@@ -44,43 +56,62 @@ function addPath(root: DataField, parts: string[], use: DataUse, required: boole
     child.required ||= required
     field = child
   }
+  return field
+}
+
+function addPath(root: DataField, parts: string[], use: DataUse, required: boolean): void {
+  const field = fieldAt(root, parts, required)
   if (!field.use || usePriority[use] > usePriority[field.use]) field.use = use
 }
 
-function addAttributes(root: DataField, [tag, attributes]: ElementNode, required: boolean): void {
+function addAttributes(root: DataField, [tag, attributes]: ElementNode, required: boolean, scope: Scope): void {
   const condition = conditionTags.has(tag)
   const resolvesBindings = bindingTags.has(tag) || attributes.$?.html === 1
   for (const [key, value] of Object.entries(attributes)) {
     if (!key.startsWith(":")) continue
-    if (resolvesBindings && typeof value === "string") assertBindingRoot(value)
-    const parts = dataPath(value)
-    if (!parts) continue
-    if (condition) addPath(root, parts, "condition", false)
-    else addPath(root, parts, tag === "insert" && key === ":markdown" ? "markdown" : "scalar", required)
+    if (resolvesBindings && typeof value === "string") assertBindingRoot(value, name => scope.has(name))
+    const path = scopedPath(root, scope, value)
+    if (!path) continue
+    if (condition) addPath(path.field, path.parts, "condition", false)
+    else addPath(path.field, path.parts, tag === "insert" && key === ":markdown" ? "markdown" : "scalar", required)
   }
 }
 
-async function visitCondition(root: DataField, [tag, attributes, ...children]: ElementNode, required: boolean): Promise<void> {
-  addAttributes(root, [tag, attributes], false)
+async function visitCondition(root: DataField, [tag, attributes, ...children]: ElementNode, required: boolean, scope: Scope): Promise<void> {
+  addAttributes(root, [tag, attributes], false, scope)
   let afterBranch = false
   for (const child of children) {
     if (Array.isArray(child) && (child[0] === "else-if" || child[0] === "else")) {
-      await visitCondition(root, child, required)
+      await visitCondition(root, child, required, scope)
       afterBranch = true
     }
-    else await visit(root, [child], afterBranch && required)
+    else await visit(root, [child], afterBranch && required, scope)
   }
 }
 
-async function visit(root: DataField, nodes: Node[], required: boolean): Promise<void> {
+async function visitEach(root: DataField, node: ElementNode, required: boolean, scope: Scope): Promise<void> {
+  const items = node[1][":items"]
+  if (typeof items === "string") assertBindingRoot(items, name => scope.has(name))
+  const path = scopedPath(root, scope, items)
+  const name = typeof node[1].as === "string" ? node[1].as : "item"
+  const list = path ? fieldAt(path.field, path.parts, required) : undefined
+  const item = list ? list.item ??= emptyField() : emptyField()
+  await visit(root, await templateChildren(node), true, new Map([...scope, [name, item]]))
+}
+
+async function visit(root: DataField, nodes: Node[], required: boolean, scope: Scope = new Map()): Promise<void> {
   for (const node of nodes) {
     if (!Array.isArray(node) || node[0] === null) continue
     if (node[0] === "if") {
-      await visitCondition(root, node, required)
+      await visitCondition(root, node, required, scope)
       continue
     }
-    addAttributes(root, node, required)
-    await visit(root, await templateChildren(node), required)
+    if (node[0] === "each") {
+      await visitEach(root, node, required, scope)
+      continue
+    }
+    addAttributes(root, node, required, scope)
+    await visit(root, await templateChildren(node), required, scope)
   }
 }
 
@@ -95,6 +126,7 @@ function renderOptional(field: DataField, type: string): string {
 }
 
 function renderField(field: DataField, indent: string): string {
+  if (field.item) return `Array<${renderField(field.item, indent)}>`
   if (!field.children.size) return typeByUse[field.use ?? "condition"]
   const inner = `${indent}  `
   const entries = [...field.children].map(([key, child]) => `${inner}${JSON.stringify(key)}${child.required ? "" : "?"}: ${renderOptional(child, renderField(child, inner))}`)

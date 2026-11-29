@@ -139,6 +139,28 @@ No active batch.
 
 Conditions never run JavaScript, call functions, or read globals. Compute compound logic in TypeScript and pass a boolean.
 
+## Repeat content for each item
+
+`::each` repeats its content once for each item of an array. Bind the array with `:items`, and name the item with `as`. Without `as`, the name is `item`. Inside the block, a binding can start with the item name or with `data.`.
+
+```md
+::each{:items="data.files" as="file"}
+- {{ file.path }} ({{ file.status }})
+::
+
+::each{:items="data.files" as="file"}
+| File | Status |
+| --- | --- |
+| {{ file.path }} | {{ file.status }} |
+::
+```
+
+- Repeated list items become one list, and a repeated table keeps its header once and repeats its rows. Put the whole table, with its header, inside `::each`.
+- An empty array renders nothing. A missing value or a value that is not an array throws `MARKDOWN_TEMPLATE_EACH_ITEMS`.
+- `::each` blocks nest, and `::if` works inside them, such as `::if{:condition="file.binary"}`.
+- `as` is a plain identifier, and it cannot be `data`, `frontmatter`, `meta`, or `props`. The item name is not defined after the block.
+- A template file types the array as `Array<...>` with the item fields that the block reads.
+
 ## Insert trusted Markdown
 
 Use `{{ data.summary }}` for escaped text and `:insert{:markdown="data.summary"}` to keep Markdown formatting. For `summary: '**Ready**'`:
