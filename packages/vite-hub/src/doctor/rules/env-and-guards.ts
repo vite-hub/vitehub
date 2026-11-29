@@ -557,7 +557,7 @@ export const noAgentConnectionActor: DoctorRule = createRule({
     const r = resolver(ctx)
     return {
       CallExpression(node) {
-        if (!isExport(r.callee(node), ["connections"], "useConnection")) return
+        if (!isExport(r.callee(node), ["connections", "connections/server"], "useConnection")) return
         const actor = objectProperty(callArguments(node)[1], "actor")
         const value = stringValue(actor?.value)
         if (!actor || !value?.startsWith("agent:")) return

@@ -20,9 +20,9 @@ declare global {
 
 afterEach(() => setConnectionsRuntime(undefined))
 
-it("exports useConnection from vite-hub/connections only", () => {
+it("exports the same useConnection from both entry points", () => {
   expect(connections.useConnection).toBe(useConnection)
-  expect(connectionsServer).not.toHaveProperty("useConnection")
+  expect(connectionsServer).toHaveProperty("useConnection", useConnection)
 })
 
 it("resolves nested API methods lazily and dispatches their input", async () => {

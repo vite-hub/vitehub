@@ -237,9 +237,9 @@ describe("vitehub/auth-runtime-options", () => {
 })
 
 describe("vitehub/no-agent-connection-actor", () => {
-  it("reports Agent actors", async () => {
+  it.each(["vite-hub/connections", "vite-hub/connections/server"])("reports Agent actors from %s", async (entry) => {
     expect(await codes(noAgentConnectionActor, {
-      "server/api/labels.get.ts": 'import { useConnection } from "vite-hub/connections"\nexport default defineEventHandler(() => useConnection("google", { actor: "agent:labeller" }))\n',
+      "server/api/labels.get.ts": `import { useConnection } from "${entry}"\nexport default defineEventHandler(() => useConnection("google", { actor: "agent:labeller" }))\n`,
     })).toEqual(["VHUB0011"])
   })
 

@@ -17,6 +17,8 @@ icon: i-lucide-code-2
 | `createConnectionsHandler` from `vite-hub/connections` | Management, connect, and callback routes. `connections.management` mounts them. It requires an `actor` access policy. |
 | `hubConnections` from `@vite-hub/connections/vite` | Standalone Vite integration. |
 
+Existing imports of `useConnection` from `vite-hub/connections/server` still work.
+
 The runtime methods that make a decision are `approve`, `deny`, `authorize`, `complete`, `revoke`, and `setKey`. Each one requires `actor`, such as `user:<id>`, and records it as the manager. There is no default actor. Pass the signed-in user of your app:
 
 ```ts fragment
@@ -32,27 +34,28 @@ The routes are `POST /_vitehub/connections`, `GET /_vitehub/connections/connect/
 
 These routes are an API of your app. The development server mounts them with the `'development'` actor. A production build mounts them only with `connections: { management: { actor: './server/connections-actor.ts' } }`, a module whose default export is the actor policy below. Each route checks it before it reads or changes a Connection, and names the manager in activity.
 
-This actor module lets a signed-in admin connect and manage Connections in production. With `admin()` in `server/auth.ts`, it type-checks:
+This actor module lets a signed-in admin connect and manage Connections in production. It uses the role from Better Auth's `admin()` plugin in `server/auth.ts`:
 
 ```ts [server/connections-actor.ts] fragment
-import { requireAuthorization } from 'vite-hub/auth/server'
+import { withAuthorization } from 'vite-hub/auth/server'
 
-export default async (request: Request) => {
-  const { user } = await requireAuthorization(request, ({ user }) => user.role === 'admin')
-  return `user:${user.id}`
-}
+export default withAuthorization(
+  ({ user }) => user.role === 'admin',
+  (_request: Request, { user }) => `user:${user.id}`,
+)
 ```
 
-- `requireAuthorization()` rejects a visitor who is not signed in, or who is not an admin. Use the check that marks a manager in your app.
-- A link to `/_vitehub/connections/connect/google?return=/settings` then connects the account from your Setup or settings page, in development and in production.
+- `withAuthorization()` returns `401` to signed-out visitors and `403` to signed-in users who are not admins. Use the check that identifies a manager in your app.
+- Register the exact deployed OAuth callback URL with the provider: `https://<app-host>/_vitehub/connections/callback`, or `https://<app-host>/portal/_vitehub/connections/callback` if your app's base path is `/portal/`.
+- Link to `/_vitehub/connections/connect/google?return=/settings` from your settings page. If your app has a base path, include it in both paths, for example `/portal/_vitehub/connections/connect/google?return=/portal/settings`.
 
 Without `management`, a production build mounts only `GET /_vitehub/connections/callback`, for the sign-ins that the [Console starts](/docs/console/sections#content-and-people). It completes no other flow.
 
-A rejected request returns `403` with `CONNECTIONS_FORBIDDEN`. `createConnectionsHandler()` returns a Fetchable route, `{ fetch(request) }`. Nitro mounts it as a route, and you can call `fetch()` with a Web `Request`. With `createConnectionsHandler()`, pass `actor`: a function that gets the `Request` and returns `user:<id>` for an authorized manager, `undefined` to reject the request with `CONNECTIONS_FORBIDDEN`, or a `Response` to reject it with that response. In a ViteHub app, the `Request` carries the [Standard Context](/docs/runtime/context#standard-context) of the event, so `getStandardContext(request)` and the Auth helpers accept it. You can also pass `'development'`. `'development'` allows `user:local` only when `NODE_ENV` is `development`, and returns `500` with `CONNECTIONS_AUTH_REQUIRED` elsewhere.
+`createConnectionsHandler()` returns a Fetchable route, `{ fetch(request) }`. Nitro mounts it as a route, and you can call `fetch()` with a Web `Request`. In a ViteHub app, the `Request` carries the [Standard Context](/docs/runtime/context#standard-context) of the event, so `getStandardContext(request)` and the Auth helpers accept it.
 
 With `createConnectionsHandler()`, pass `actor` as one of these:
 
-- a function that returns `user:<id>` to allow a manager, `undefined` to reject with `CONNECTIONS_FORBIDDEN`, or a `Response` to reject with it
+- a function that returns `user:<id>` to allow a manager, `undefined` to reject with `403` and `CONNECTIONS_FORBIDDEN`, or a `Response` to reject with that response
 - `'development'`, which allows `user:local` only when `NODE_ENV` is `development` and the request comes from this machine. A request from another machine returns `403` with `CONNECTIONS_FORBIDDEN`, and another runtime returns `500` with `CONNECTIONS_AUTH_REQUIRED`
 
 The provider redirects to the OAuth callback. It finishes the flow only for the browser that started it (the `state` cookie) and the same manager. The `state` works once and expires after 10 minutes. A `state` from another manager returns `403`.

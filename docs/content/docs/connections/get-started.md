@@ -114,6 +114,8 @@ export GOOGLE_CLIENT_SECRET='your-google-client-secret'
 
 In Google Cloud, add `http://localhost:3000/_vitehub/connections/callback` and `http://127.0.0.1:4799/callback` as authorized redirect URIs. Google sends the user back to these URLs after you connect.
 
+To connect from a deployed app, also add its exact callback URL as an authorized redirect URI: `https://<app-host>/_vitehub/connections/callback`. Include the app's base path if set, for example `https://<app-host>/portal/_vitehub/connections/callback` for `/portal/`.
+
 ::
 
 ::tutorial-step{title="Define a Connection"}
@@ -163,7 +165,7 @@ pnpm vitehub connections inspect google --json
 
 Before connecting, `inspect` shows `"status": "disconnected"` and lists the Gmail scope in `scopes.missing`. After connecting, it shows `"status": "connected"` and the account.
 
-In production, connect from the app: set an [actor module](/docs/connections/server-api#management-routes) and link to `/_vitehub/connections/connect/google`.
+In production, use the deployed callback URL you registered in Google Cloud. Set an [actor module](/docs/connections/server-api#management-routes) and link to `/_vitehub/connections/connect/google` under your app's base path.
 
 ::
 
