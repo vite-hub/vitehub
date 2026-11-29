@@ -21,10 +21,6 @@ import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import Icon from "./console-icon.vue";
 
-/**
- * Home of an `account` Console. Until the team has a connected app, it is the setup checklist, and the first app is
- * linked here without a dialog. After that, it is the table of apps.
- */
 const props = defineProps<{
   status: Record<string, ConsoleAccountAppStatus>;
   checks?: Record<string, ConsoleAccountCheck>;
@@ -62,7 +58,6 @@ const shownRows = computed(() => {
 const firstName = computed(() => account.value?.user.name.split(/\s+/)[0] ?? "");
 const shared = ref(false);
 
-// The app whose Unlink dialog is open. Home is the place to unlink an app that works, so the app switcher stays navigation.
 const unlinking = shallowRef<ConsoleAccountProject>();
 const unlinkOpen = ref(false);
 
@@ -71,7 +66,6 @@ function askUnlink(app: ConsoleAccountProject): void {
   unlinkOpen.value = true;
 }
 
-// The app whose Rename dialog is open.
 const renaming = shallowRef<ConsoleAccountProject>();
 const renameOpen = ref(false);
 
@@ -80,15 +74,10 @@ function askRename(app: ConsoleAccountProject): void {
   renameOpen.value = true;
 }
 
-/** The name that an app reports, which the Console shows when the link has no label. */
 function reportedName(app: ConsoleAccountProject): string {
   return projects.names.value[app.id] || consoleProjectHost(app);
 }
 
-/**
- * The `/_vitehub` address of an app. It comes back here, and the Console sends the browser to the app signed in, with
- * the page tools. Anyone of the team can share it: it holds no secret.
- */
 function siteEntry(app: ConsoleAccountProject): string {
   return app.publicKey === null ? app.url : `${app.url.replace(/\/+$/, "")}/_vitehub`;
 }
@@ -96,7 +85,6 @@ function siteEntry(app: ConsoleAccountProject): string {
 const toast = useConsoleToast();
 const clipboard = useCopy();
 
-// The menu item has no button to show the check, so a toast confirms the copy.
 async function copySiteEntry(app: ConsoleAccountProject): Promise<void> {
   if (await clipboard.copy(siteEntry(app))) toast.show({ title: "Link copied" });
   else toast.error("Couldn't copy the link.");
@@ -116,9 +104,7 @@ const problem = ref<string>();
 const linked = computed(() => apps.value.length > 0);
 const connected = computed(() => apps.value.some(app => app.publicKey === null || props.status[app.id] === "connected"));
 const checking = computed(() => apps.value.some(app => props.status[app.id] === "checking"));
-// The app that step 3 opens: one that is not connected and not still being checked.
 const setupApp = computed(() => apps.value.find(app => ["setup", "unconfigured", "unreachable"].includes(props.status[app.id] ?? "checking")));
-// The required steps. Inviting people is optional, so it is not a step and does not count.
 const steps = computed(() => [
   { id: "account", done: true },
   { id: "link", done: linked.value },
@@ -126,9 +112,6 @@ const steps = computed(() => [
 ] as const);
 const doneCount = computed(() => steps.value.filter(step => step.done).length);
 const active = computed(() => steps.value.find(step => !step.done)?.id);
-// After setup, Home is the app list. Links and invitations have their own places: the Apps header and Members.
-// This browser remembers that the team finished setup, so a returning visit shows the list while the checks run, and
-// an app that stops answering shows its status there instead of the first-time steps.
 const doneKey = computed(() => `vitehub-console:setup-done:${account.value?.teamId ?? ""}`);
 const finished = ref(readFinished());
 const setupDone = computed(() => linked.value && (connected.value || finished.value));
@@ -151,7 +134,6 @@ watch(connected, (value) => {
   catch {}
 }, { immediate: true });
 
-/** A plain click opens the app in place. A click with a modifier key opens its address as the browser does. */
 function openApp(event: MouseEvent, id: string): void {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
   event.preventDefault();
