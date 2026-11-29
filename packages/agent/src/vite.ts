@@ -3835,7 +3835,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         }
         const buildProviderOutput = build?.providerOutput ?? providerOutput
         contributeProviderDeploymentOutput(buildProviderOutput, {
-          discard: contributionArtifactDir ? async () => await removeProviderOutputArtifactDir(contributionArtifactDir) : undefined,
+          discard: contributionArtifactDir ? async failure => await removeProviderOutputArtifactDir(contributionArtifactDir, failure) : undefined,
           owner: "agent",
           rootDir: config.root,
           write: async ({ addVercelRuntimePackages, signal, write }) => {
@@ -3867,7 +3867,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         }, providerOutputGenerations.get(this))
       }
       catch (error) {
-        if (artifactDir) await removeProviderOutputArtifactDir(artifactDir)
+        if (artifactDir) await removeProviderOutputArtifactDir(artifactDir, error)
         await providerOutputGenerations.reset(this, build?.providerOutput ?? providerOutput, error)
         throw error
       }

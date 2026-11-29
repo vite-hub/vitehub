@@ -18,7 +18,7 @@ import { SecretEnv } from "./secret.ts"
 import { formatStandardIssues, hasResultValue, readStandardValidate } from "./schema.ts"
 import { cloudflareEnv, processEnv, runtimeEnv, type RuntimeEnv } from "./internal/runtime-env.ts"
 import { isRecord, isRuntimeEnvEntry, isRuntimeLiteralEntry, isRuntimeProviderEntry, runtimeRegistryEntries } from "./core/registry.ts"
-import type { RuntimeEnvEntry, RuntimeProviderEntry } from "./core/registry.ts"
+import type { RuntimeEnvEntry, RuntimeLiteralEntry, RuntimeProviderEntry } from "./core/registry.ts"
 import { envValueTypeName, parseEnvValue, readJsonInput, stringValueSchema } from "./core/values.ts"
 import type { EnvValueParseResult } from "./core/values.ts"
 
@@ -474,31 +474,23 @@ async function inspectRegistryEntry(
   entries: ServerEnvInspectionEntry[],
 ): Promise<void> {
   if (isRuntimeLiteralEntry(value)) {
-    entries.push({ masked: false, ...inspectionPath(path), required: false, source: "literal", status: "available" })
+    entries.push({ ...describeRegistryEntry(value, path), status: "available" })
     return
   }
   if (isRuntimeEnvEntry(value)) {
     const source = readRuntimeSource(value, env)
     const name = source.name !== undefined && hostVariableName.test(source.name) ? { name: source.name } : {}
-    entries.push({ masked: value.secret, ...inspectionDescription(value), ...inspectionNames(value), ...name, ...inspectionPath(path), required: value.required, source: "env", status: inspectionStatus(value, source.value, source.found, path), ...runtimeSourceOrigin(value, env, source) })
+    entries.push({ ...name, ...describeRegistryEntry(value, path), status: inspectionStatus(value, source.value, source.found, path), ...runtimeSourceOrigin(value, env, source) })
     return
   }
   if (isRuntimeProviderEntry(value)) {
     try {
       const resolved = await providerValue(value, loads)
-      entries.push({
-        masked: value.secret,
-        ...inspectionDescription(value),
-        ...inspectionPath(path),
-        ...inspectionProvider(value),
-        required: value.required,
-        source: "provider",
-        status: inspectionStatus(value, resolved, typeof resolved !== "undefined", path),
-      })
+      entries.push({ ...describeRegistryEntry(value, path), status: inspectionStatus(value, resolved, typeof resolved !== "undefined", path) })
     }
     catch (error) {
       if (isCancellation(error, options.signal)) throw error
-      entries.push({ masked: value.secret, ...inspectionDescription(value), ...inspectionPath(path), ...inspectionProvider(value), required: value.required, source: "provider", status: "error" })
+      entries.push({ ...describeRegistryEntry(value, path), status: "error" })
     }
     return
   }
@@ -578,25 +570,24 @@ export async function loadServerEnv<TServerEnv extends Record<string, unknown> =
 export function describeServerEnv(registry: EnvRuntimeRegistry): ServerEnvDescription {
   const entries: ServerEnvDescriptionEntry[] = []
   for (const { entry: value, path } of runtimeRegistryEntries(registry)) {
-    if (isRuntimeLiteralEntry(value)) {
-      entries.push({ ...inspectionPath(path), source: "literal", secret: false, required: false, hasDefault: false })
-      continue
-    }
-    if (isRuntimeEnvEntry(value) || isRuntimeProviderEntry(value)) {
-      entries.push({
-        ...inspectionPath(path),
-        ...inspectionDescription(value),
-        ...(isRuntimeEnvEntry(value) ? inspectionNames(value) : {}),
-        source: value.source.kind,
-        ...(isRuntimeProviderEntry(value) ? inspectionProvider(value) : {}),
-        secret: value.secret,
-        required: value.required,
-        hasDefault: value.default !== undefined,
-        type: value.schemaModule ? "unknown" : value.secret && value.schema?.kind === "enum" ? "enum" : envValueTypeName(value.schema ?? stringValueSchema),
-      })
-    }
+    if (isRuntimeLiteralEntry(value) || isRuntimeEnvEntry(value) || isRuntimeProviderEntry(value)) entries.push(describeRegistryEntry(value, path))
   }
   return { entries }
+}
+
+function describeRegistryEntry(value: RuntimeEnvEntry | RuntimeProviderEntry | RuntimeLiteralEntry, path: string): ServerEnvDescriptionEntry {
+  if (isRuntimeLiteralEntry(value)) return { ...inspectionPath(path), source: "literal", secret: false, required: false, hasDefault: false }
+  return {
+    ...inspectionPath(path),
+    ...inspectionDescription(value),
+    ...(isRuntimeEnvEntry(value) ? inspectionNames(value) : {}),
+    source: value.source.kind,
+    ...(isRuntimeProviderEntry(value) ? inspectionProvider(value) : {}),
+    secret: value.secret,
+    required: value.required,
+    hasDefault: value.default !== undefined,
+    type: value.schemaModule ? "unknown" : value.secret && value.schema?.kind === "enum" ? "enum" : envValueTypeName(value.schema ?? stringValueSchema),
+  }
 }
 
 /** A required Server Env value that the host does not set. */

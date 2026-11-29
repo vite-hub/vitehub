@@ -114,14 +114,12 @@ function restart.
 | Netlify | Credit plans: Free, Personal, Pro, and Enterprise. Production deploys, compute, bandwidth, and web requests use credits. | [Netlify pricing](https://www.netlify.com/pricing/) |
 | Cloudflare | Workers bill requests and CPU time, not duration. The Paid plan starts at $5 per month per account. KV, D1, R2, Queues, Durable Objects, Workflows, and Containers have their own prices. Durable Objects also bill duration. | [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) |
 
-## Features that only Cloudflare provides in ViteHub
-
-Of these three hosts, only Cloudflare has a ViteHub provider for:
+## Features with different host support
 
 - Rate Limit uses the Cloudflare Rate Limiting binding. On Vercel it counts
   in Upstash Redis through KV. `rateLimit: true` fails the build on Netlify.
-- Realtime uses Durable Objects on Cloudflare. Vercel and Netlify reject the
-  `memory` provider.
+- Realtime uses Durable Objects on Cloudflare. On Vercel it shares rooms
+  through Redis or Postgres. Vercel and Netlify reject the `memory` provider.
 - Browser needs the `cloudflare` host. `email: true` uses Cloudflare Email
   there. On other hosts, a production build needs `email.driver`, such as
   `resend`.
