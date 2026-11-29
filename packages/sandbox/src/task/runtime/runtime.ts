@@ -98,6 +98,8 @@ function canRerunCloudflareTask(error: unknown, commandMayHaveRun: boolean) {
     return false
 
   const failure = readCloudflareFailure(error)
+  if (failure.containerFailure)
+    return false
   if (failure.timedOut)
     return true
   return canRetryCloudflareRequest(failure, true)

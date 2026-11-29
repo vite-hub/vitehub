@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { createClient } from "@libsql/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
@@ -19,16 +20,23 @@ import type { AgentInvocationRecord, AgentInvocationStore } from "../src/server.
 const scope = "webhook:review:github:github:"
 const runId = "delivery-transient-failure"
 
-const stores: [string, (dir: string) => AgentInvocationStore][] = [
+type StoreFactory = (dir: string, onCleanup: (close: () => void) => void) => AgentInvocationStore
+
+const stores: [string, StoreFactory][] = [
   ["memory", () => createMemoryAgentInvocationStore()],
-  ["SQLite", dir => createLibsqlAgentInvocationStore({ url: `file:${join(dir, "invocations.sqlite")}` })],
+  ["SQLite", (dir, onCleanup) => {
+    const client = createClient({ url: `file:${join(dir, "invocations.sqlite")}` })
+    onCleanup(() => client.close())
+    return createLibsqlAgentInvocationStore({ client })
+  }],
 ]
 
 /** One queued webhook delivery whose first attempt fails with a transient error. */
-async function setup(store: (dir: string) => AgentInvocationStore, failures = 1) {
+async function setup(store: StoreFactory, failures = 1) {
   const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-retry-failed-invocation-"))
   const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
-  const invocations = defineAgentInvocations({ store: store(stateDir) })
+  const cleanup: (() => void)[] = []
+  const invocations = defineAgentInvocations({ store: store(stateDir, close => { cleanup.push(close) }) })
   const run = vi.fn(async () => {
     if (run.mock.calls.length <= failures) throw new Error(`GitHub is unavailable (attempt ${run.mock.calls.length}).`)
     return "done"
@@ -56,6 +64,7 @@ async function setup(store: (dir: string) => AgentInvocationStore, failures = 1)
     async cleanup() {
       await stop()
       await state.disconnect()
+      for (const close of cleanup) close()
       await rm(stateDir, { force: true, recursive: true })
     },
   }
@@ -124,7 +133,7 @@ describe.each(stores)("queued webhook retry after a failed attempt (%s store)", 
   it("durably cancels while the failed delivery waits for its retry", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined)
     let sharedStore!: AgentInvocationStore
-    const fixture = await setup(dir => (sharedStore = store(dir)))
+    const fixture = await setup((...args) => (sharedStore = store(...args)))
     cleanup = fixture.cleanup
 
     await vi.waitFor(async () => {
@@ -150,8 +159,8 @@ describe.each(stores)("queued webhook retry after a failed attempt (%s store)", 
     let reopenStarted = false
     let releaseReopen!: () => void
     const reopenReleased = new Promise<void>((resolve) => { releaseReopen = resolve })
-    const fixture = await setup((dir) => {
-      backing = store(dir)
+    const fixture = await setup((...args) => {
+      backing = store(...args)
       return {
         ...backing,
         async update(...args: Parameters<AgentInvocationStore["update"]>) {

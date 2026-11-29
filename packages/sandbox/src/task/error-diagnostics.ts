@@ -130,6 +130,15 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SANDBOX_TASK_R0075: { ...dynamicError, fix: "Restart the dev server or build again, so that ViteHub generates the Sandbox Task Definition again. Check that its file still exists." },
     SANDBOX_TASK_R0076: { ...dynamicError, fix: "Use the Sandbox driver that the build selected, or build again with `driver` in `vitehub({ sandboxTask: { driver } })` or `hubSandboxTask()` set to the driver that you need." },
     // Named errors.
+    SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING: {
+      why: "[vitehub] Sandbox Tasks run in Cloudflare Containers here, but the Sandbox Durable Object has no Container.",
+      fix: "Deploy the `containers` entry that the cloudflare preset writes to `.output/server/wrangler.json`. `wrangler dev --enable-containers=false` starts the Worker without Containers, so Sandbox Tasks fail with this code there. Check `error.code` to show that Sandbox is not available on this host.",
+    },
+    SANDBOX_TASK_CLOUDFLARE_CONTAINER_START_FAILED: {
+      why: ({ detail }: { detail: string }) => `[vitehub] Sandbox Tasks run in Cloudflare Containers here, but the Container failed to start: ${detail}`,
+      data: ({ detail }: { detail: string }) => ({ detail }),
+      fix: "Read the Container logs. In `wrangler dev`, Containers need a rootful Docker daemon: rootless Docker cannot bind the Container egress proxy. Use rootful Docker, or run `wrangler dev --enable-containers=false`. In production, check the Container image build and the Containers page of the Cloudflare dashboard.",
+    },
     SANDBOX_TASK_CLOUDFLARE_INSTANCE_TYPE_TOO_SMALL: {
       why: ({ className, instanceType, size }: { className: string, instanceType: string, size: string }) => `[vitehub] The Cloudflare containers entry of class ${className} sets the instance type ${instanceType}, which is smaller than the Sandbox Task size (${size}).`,
       fix: "Remove `instance_type` from your `containers` entry so that ViteHub writes the size from `cpu` and `memory`, or set a larger `instance_type`, or lower `cpu` and `memory`. ViteHub never changes an instance type that you wrote.",
