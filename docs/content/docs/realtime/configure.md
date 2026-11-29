@@ -163,10 +163,6 @@ Auth, `authorize()`, and document adapters run as in production. To test
 Durable Objects, build and run the output with
 `npx wrangler dev --config .output/server/wrangler.json`.
 
-Room WebSockets need a dev server that passes upgrade requests to Nitro, as
-`vite dev` does. Some `nuxt dev` CLI versions give Vite no HTTP server, so
-upgrades never reach Nitro. There, build and preview to test rooms.
-
 ## Host support
 
 | Host | Driver | Live state | What survives a restart |

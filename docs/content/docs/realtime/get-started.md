@@ -13,7 +13,7 @@ Realtime lets many people edit the same document at the same time, like a shared
 In this tutorial, you open the same document in two browser tabs, type in one, and watch it sync to the other.
 
 > [!NOTE] Before you start
-> Start with the app from [Installation](/docs/getting-started/installation), with Vue added: `@vitejs/plugin-vue`, an `index.html`, and a `src/main.ts` that mounts `src/App.vue`. Run every command from the app root. You need no account. This tutorial keeps everything in memory, so restarting the server clears your documents. The room is also public, so anyone who can reach your server can join. Turn on [Auth](/docs/auth) before you use Realtime for private documents.
+> Start with the app from [Installation](/docs/getting-started/installation). A Nuxt app needs nothing more. A Vite app needs Vue: `@vitejs/plugin-vue`, an `index.html`, and a `src/main.ts` that mounts `src/App.vue`. Run every command from the app root. You need no account. This tutorial keeps everything in memory, so restarting the server clears your documents. The room is also public, so anyone who can reach your server can join. Turn on [Auth](/docs/auth) before you use Realtime for private documents.
 
 ::tutorial-step{title="Define Realtime"}
 ## Define Realtime
@@ -72,9 +72,11 @@ With `access: 'public'`, anyone can connect to the room. Replace it with `author
 ::tutorial-step{title="Connect a TipTap editor"}
 ## Connect a TipTap editor
 
-Create `src/composables/useDocumentEditor.ts` to connect a TipTap editor to the room.
+Create a composable that connects a TipTap editor to the room.
 
-```ts [src/composables/useDocumentEditor.ts]
+::tabs
+:::tabs-item{label="Nuxt"}
+```ts [app/composables/useDocumentEditor.ts]
 import { useEditor } from '@tiptap/vue-3'
 import { useRealtimeTiptap } from 'vite-hub/realtime/vue'
 
@@ -89,10 +91,68 @@ export function useDocumentEditor() {
 }
 ```
 
+`vite-hub/nuxt` also auto-imports `useRealtimeTiptap`, so a component can call it without the import. Nuxt auto-imports the composables in `app/composables/`, so the component below calls `useDocumentEditor()` without an import.
+:::
+
+:::tabs-item{label="Nitro and Vite"}
+```ts [src/composables/useDocumentEditor.ts]
+import { useEditor } from '@tiptap/vue-3'
+import { useRealtimeTiptap } from 'vite-hub/realtime/vue'
+
+export function useDocumentEditor() {
+  const realtime = useRealtimeTiptap('docs', 'guides/getting-started.md')
+
+  const editor = useEditor({
+    extensions: realtime.extensions.value,
+  })
+
+  return { editor, realtime }
+}
+```
+:::
+::
+
 - `useRealtimeTiptap('docs', 'guides/getting-started.md')` joins the `docs` room for `guides/getting-started.md`. Two tabs edit the same document when they pass the same two values.
 - `realtime.extensions` gives TipTap the extensions that sync edits.
 
-Replace `src/App.vue` with this component. It shows the editor and a status line, so you see a connection problem before you start to type:
+Show the editor and a status line, so you see a connection problem before you start to type:
+
+::tabs
+:::tabs-item{label="Nuxt"}
+Create `app/components/DocumentEditor.vue`:
+
+```vue [app/components/DocumentEditor.vue]
+<script setup lang="ts">
+import { EditorContent } from '@tiptap/vue-3'
+
+const { editor, realtime } = useDocumentEditor()
+const { status, synced } = realtime
+</script>
+
+<template>
+  <p role="status">
+    Realtime: {{ status }}, {{ synced ? 'Document synced' : 'Waiting for sync' }}
+  </p>
+  <EditorContent :editor="editor" />
+</template>
+```
+
+Replace `app/app.vue`. The room connects from the browser, so render the editor only on the client:
+
+```vue [app/app.vue]
+<template>
+  <main>
+    <h1>Collaborative document</h1>
+    <ClientOnly>
+      <DocumentEditor />
+    </ClientOnly>
+  </main>
+</template>
+```
+:::
+
+:::tabs-item{label="Nitro and Vite"}
+Replace `src/App.vue`:
 
 ```vue [src/App.vue]
 <script setup lang="ts">
@@ -113,6 +173,8 @@ const { status, synced } = realtime
   </main>
 </template>
 ```
+:::
+::
 
 - `status` shows whether the tab is connected to the room.
 - `synced` shows whether the tab has the latest document state.
