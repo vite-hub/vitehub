@@ -92,6 +92,7 @@
     "@vite-hub/database": "workspace:*",
     "@types/proper-lockfile": "catalog:",
     "@vite-hub/internal": "workspace:*",
+    "miniflare": "4.20260730.0",
     "ofetch": "catalog:unjs",
     "postgres": "catalog:database",
     "publint": "catalog:tooling",

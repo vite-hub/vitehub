@@ -58,7 +58,12 @@ it("reads a stored run without the Workflow name", async () => {
 
   expect(await call("workflow.get", { runId: started.id })).toMatchObject({ ok: true, value: { run: { id: started.id, status: "queued", workflow: "checkout" } } })
   expect(await call("workflow.get", { runId: "refund-7" })).toMatchObject({ ok: true, value: { run: { id: "refund-7", workflow: "refund" } } })
-  expect(await call("workflow.get", { runId: "missing" })).toMatchObject({ code: "WORKFLOW_RUN_UNKNOWN", ok: false, status: 400 })
+  expect(await call("workflow.get", { runId: "missing" })).toMatchObject({
+    code: "WORKFLOW_RUN_UNKNOWN",
+    message: expect.stringContaining("OpenWorkflow storage"),
+    ok: false,
+    status: 400,
+  })
 })
 
 it("asks for the Workflow name when two Workflows use the same id", async () => {

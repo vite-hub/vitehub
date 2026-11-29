@@ -22,6 +22,7 @@ const descriptionSchema = v.object({
   entries: v.array(
     v.object({
       path: v.optional(v.string()),
+      description: v.optional(v.string()),
       names: v.optional(v.array(v.string())),
       source: v.picklist(["env", "literal", "provider"]),
       provider: v.optional(v.string()),
@@ -41,15 +42,12 @@ const props = defineProps<{
   sectionsBase: string;
 }>();
 const entries = ref<readonly ServerEnvDescriptionEntry[]>([]);
-// The search, source, and open variable live in the URL, so a reload or a shared link opens the same view.
 const { q: search, source, variable } = useConsoleQuery({
   q: queryText(),
   source: queryText({ fallback: "all" }),
   variable: querySelection(),
 });
-/** After a status check, shows only the values that block the application. */
 const attentionOnly = ref(false);
-// A variable without a disclosed path has no name for the URL. It stays open until another selection.
 const undisclosed = shallowRef<ServerEnvDescriptionEntry>();
 const selected = computed({
   get: () => undisclosed.value ?? (variable.value ? entries.value.find((entry) => entry.path === variable.value) : undefined),
@@ -61,14 +59,12 @@ const selected = computed({
 });
 const loading = ref(true);
 const failed = ref<unknown>();
-// The `env.inspect` operation of Env. It can call providers, so it runs when the page opens and on "Check status".
 const inspection = shallowRef<ConsoleEnvInspect>();
 const statuses = computed<ReadonlyMap<ServerEnvDescriptionEntry, ConsoleEnvStatus> | undefined>(() =>
   inspection.value ? indexEnvStatuses(entries.value, inspection.value.entries) : undefined,
 );
 const fix = computed(() => (inspection.value ? envStatusFix(inspection.value) : undefined));
 const statusFailed = ref(false);
-// A status check can call providers, so the button shows progress and the toolbar shows when it finished.
 const checking = ref(false);
 const checkedAt = ref<Date>();
 const statusUnavailable = ref(false);
@@ -126,7 +122,6 @@ function status(entry: ServerEnvDescriptionEntry) {
     tone: value.blocking ? "error" : value.status === "available" ? "success" : "neutral",
   } as const;
 }
-/** Loads the declarations and, with `env.inspect`, the status of each value. */
 async function refresh() {
   request?.abort();
   const current = new AbortController();
@@ -149,7 +144,6 @@ async function refresh() {
     if ("value" in answer) inspection.value = answer.value;
     else {
       inspection.value = undefined;
-      // An app that runs an older vite-hub answers that the operation does not exist.
       if (answer.error instanceof ConsoleRequestError && answer.error.status === 404) statusUnavailable.value = true;
       else statusFailed.value = true;
     }
