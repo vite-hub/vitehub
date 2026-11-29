@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
-import "@vite-hub/ui/comment-send.css";
+import "../../comment-send.css";
 import { ArrowUpRight, Check, CircleAlert, Copy, Inbox, Link, LoaderCircle, RotateCcw, Send, X } from "@lucide/vue";
 import type { CommentSendClient, CommentSendState } from "@vite-hub/comments/client";
 import { createSpring, isMotionOff } from "@vite-hub/ui/motion";

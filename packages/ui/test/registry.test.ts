@@ -87,6 +87,16 @@ describe("@vitehub registry", () => {
     expect(item("markdown-editor")?.dependencies).toEqual(expect.arrayContaining(["@tiptap/vue-3", "@floating-ui/dom", ui]));
   });
 
+  it("ships the Send stylesheet next to the installed component", () => {
+    const files = item("comments")?.files;
+    const send = files?.find((file) => file.path === "components/vitehub/comments/CommentSend.vue");
+    expect(importsOf(send?.content ?? "")).toContain("./comment-send.css");
+    expect(files).toContainEqual(expect.objectContaining({
+      path: "components/vitehub/comments/comment-send.css",
+      content: source.read("comment-send.css"),
+    }));
+  });
+
   it("reads import statements and CSS imports, and pins ui-sdk to the npm package's release", () => {
     expect(importsOf(`<script setup lang="ts">
 import "../core/vitehub.css";

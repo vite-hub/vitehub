@@ -2115,6 +2115,10 @@
         {
           "path": "components/vitehub/comments/types.ts",
           "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/comment-send.css",
+          "type": "registry:component"
         }
       ]
     },
