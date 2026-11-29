@@ -83,13 +83,40 @@ header a[hidden]{display:none}
 header :is(button,a):focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 @media(any-pointer:coarse){:host{--thickness:54px}.grip{display:none}header :is(button,a){width:44px;height:44px}}
 .body{flex:1;min-height:0;overflow:auto;position:relative}iframe{display:block;border:0;width:100%;height:100%;background:var(--surface)}
-@media(max-width:640px){:host(:is([edge=left],[edge=right])){--start:max(var(--margin),var(--safe-top))}:host([edge]) .window,:host([edge]) .window.expanded{inset:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);translate:none;width:auto!important;height:auto!important;max-width:none;max-height:none;min-width:0;min-height:0;border-radius:0}:host([edge=bottom]) :is(.window,.window.expanded){bottom:var(--dock)}:host([edge=top]) :is(.window,.window.expanded){top:var(--dock)}:host([edge=right]) :is(.window,.window.expanded){right:var(--dock)}:host([edge=left]) :is(.window,.window.expanded){left:var(--dock)}:host(:is([edge=top],[edge=bottom])) .window:not(.expanded){left:var(--start);right:var(--end)}:host(:is([edge=left],[edge=right])) .window:not(.expanded){top:var(--start);bottom:var(--end)}.grip{display:none}header :is(button,a){width:44px;height:44px}.expand{display:none}}
+@media(max-width:640px){:host(:is([edge=left],[edge=right])){--start:max(var(--margin),var(--safe-top))}:host([edge]) .window,:host([edge]) .window.expanded{inset:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);translate:none;width:auto!important;height:auto!important;max-width:none;max-height:none;min-width:0;min-height:0;border-radius:0}:host([edge=bottom]) :is(.window,.window.expanded){bottom:var(--dock)}:host([edge=top]) :is(.window,.window.expanded){top:var(--dock)}:host([edge=right]) :is(.window,.window.expanded){right:var(--dock)}:host([edge=left]) :is(.window,.window.expanded){left:var(--dock)}:host(:is([edge=top],[edge=bottom])) :is(.window,.window.expanded){left:var(--start);right:var(--end)}:host(:is([edge=left],[edge=right])) :is(.window,.window.expanded){top:var(--start);bottom:var(--end)}.grip{display:none}header :is(button,a){width:44px;height:44px}.expand{display:none}}
 @media(forced-colors:active){.window{border:1px solid CanvasText}header :is(button,a):focus-visible{outline-color:Highlight}}
 `
 
 let dock: ViteHubPageToolsDock = { edge: "bottom", at: 50 }
-const hosts = new Set<HTMLElement>()
+const hosts = new Map<HTMLElement, () => void>()
+const watchers = new Set<() => void>()
+let changing = false
 let names = 0
+
+function changed() {
+  if (changing) return
+  changing = true
+  queueMicrotask(() => {
+    changing = false
+    for (const change of watchers) change()
+  })
+}
+
+/** Whether a window is shown. */
+export function viteHubPageWindowShown(): boolean {
+  return [...hosts.keys()].some(host => !host.hidden)
+}
+
+/** Hides every shown window, as its **Minimize window** button does. */
+export function hideViteHubPageWindows(): void {
+  for (const [host, hide] of hosts) if (!host.hidden) hide()
+}
+
+/** Calls `change` once after windows show or hide in a task, such as one hidden for another, until `signal` aborts. */
+export function watchViteHubPageWindows(change: () => void, signal: AbortSignal): void {
+  watchers.add(change)
+  signal.addEventListener("abort", () => watchers.delete(change), { once: true })
+}
 
 function placeHost(host: HTMLElement) {
   host.setAttribute("edge", dock.edge)
@@ -115,7 +142,7 @@ function resizeShare(side: ViteHubPageToolsEdge): number {
 /** Moves every window, open or hidden, to where the pill docks. The loader calls it when the pill moves. */
 export function dockViteHubPageWindows(next: ViteHubPageToolsDock): void {
   dock = next
-  for (const host of hosts) placeHost(host)
+  for (const host of hosts.keys()) placeHost(host)
 }
 
 function icon(data: string): SVGSVGElement {
@@ -225,6 +252,7 @@ export function createViteHubPageWindow(options: ViteHubPageWindowOptions): Vite
     options.trigger.setAttribute("aria-expanded", "false")
     options.trigger.focus({ preventScroll: true })
     options.onHide?.()
+    changed()
   }
   expand.addEventListener("click", () => {
     const expanded = panel.classList.toggle("expanded")
@@ -248,11 +276,16 @@ export function createViteHubPageWindow(options: ViteHubPageWindowOptions): Vite
   placeHost(host)
   // The motion layer watches the states inside the window, such as its pressed buttons.
   const stopMotion = installMotion(shadow, viteHubPillMotion)
-  const destroy = () => { hosts.delete(host); resize.disconnect(); host.remove(); stopMotion() }
+  const destroy = () => {
+    if (hosts.delete(host) && !host.hidden) changed()
+    resize.disconnect()
+    host.remove()
+    stopMotion()
+  }
   if (options.signal.aborted) destroy()
   else {
     options.signal.addEventListener("abort", destroy, { once: true })
-    hosts.add(host)
+    hosts.set(host, hide)
     // Stay outside the router's replaceable body from the first mount. Reattaching a detached iframe would reload
     // its editor and lose unsaved drafts, even if its DOM host were restored immediately after the swap.
     document.documentElement.append(host)
@@ -264,6 +297,7 @@ export function createViteHubPageWindow(options: ViteHubPageWindowOptions): Vite
       syncColorScheme()
       updateTab()
       host.hidden = false
+      changed()
       options.trigger.setAttribute("aria-expanded", "true")
       // Focus moves into the window, not onto a control: a restored window would otherwise ring its first button.
       panel.focus({ preventScroll: true })

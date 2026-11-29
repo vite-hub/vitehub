@@ -4,23 +4,30 @@ import { computed, ref } from "vue";
 
 import type { ConsoleAccountAppStatus, ConsoleAccountProject } from "../client/account";
 import { checkConsoleAccountProject } from "../client/account";
-import { openAccountProject } from "../client/project-session";
+import type { ConsoleProjectProblem } from "../client/project-link";
+import { canManageConsoleProjects, openAccountProject, useConsoleProjects } from "../client/project-session";
 import { consoleProjectHost } from "../client/projects";
+import { consoleProjectProblemPrompt } from "../client/prompts/problem";
 import { hostedCommentsInstallInstructions } from "../client/site-access";
 import { useConsoleToast } from "../client/toast";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleDocsButton from "./console-docs-button.vue";
 import ConsoleHostedCommentsEmbed from "./console-hosted-comments-embed.vue";
 
-const props = defineProps<{ project: ConsoleAccountProject }>();
+const props = defineProps<{ project: ConsoleAccountProject; problem?: ConsoleProjectProblem }>();
 const emit = defineEmits<{ checked: [status: ConsoleAccountAppStatus] }>();
 
 const toast = useConsoleToast();
 const busy = ref(false);
 const result = ref<string>();
 const unlinking = ref(false);
+const projects = useConsoleProjects();
+const manage = computed(() => projects.account.value ? canManageConsoleProjects(projects.account.value) : false);
 const host = computed(() => consoleProjectHost(props.project));
 const name = computed(() => props.project.label || host.value);
 const line = computed(() => `${props.project.keyVariable}=${props.project.publicKey}`);
+const prompt = computed(() => props.problem && consoleProjectProblemPrompt(props.problem, true));
 
 async function check(): Promise<void> {
   if (busy.value) return;
@@ -53,37 +60,42 @@ async function check(): Promise<void> {
     </div>
     <div class="flex flex-wrap gap-2">
       <UButton icon="i-lucide-external-link" label="Open site" :to="`${project.url}?vitehub`" target="_blank" rel="noopener" />
-      <UButton color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${name}`" @click="unlinking = true" />
+      <UButton v-if="manage" color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${name}`" @click="unlinking = true" />
     </div>
   </div>
   <div v-else class="grid max-w-2xl gap-6">
-    <p class="text-sm text-pretty text-muted">
-      {{ host }} needs <code class="rounded-sm bg-elevated px-1 py-px font-mono text-[0.9em] whitespace-nowrap text-highlighted">console: true</code> in its config.
-      Then add this environment variable to its deployment settings, redeploy, and check the connection.
-    </p>
+    <component :is="prompt ? ConsoleCopyPrompt : 'div'" :prompt="prompt" :class="{ 'grid gap-3': !prompt }">
+      <p class="text-sm text-pretty text-muted">
+        <template v-if="!prompt || problem?.kind === 'missing'">
+          {{ host }} needs <code class="rounded-sm bg-elevated px-1 py-px font-mono text-[0.9em] whitespace-nowrap text-highlighted">console: true</code> in its config.
+        </template>
+        Set this environment variable on the app's host, then restart or redeploy the app and check the connection.
+      </p>
 
-    <CodeBlock size="sm">
-      <CodeBlockHeader>
-        <CodeBlockTitle>Environment variable</CodeBlockTitle>
-        <CodeBlockActions>
-          <CodeBlockCopyButton
-            :value="line"
-            aria-label="Copy the variable"
-            color="neutral"
-            @error="toast.show({ title: 'The browser blocked the clipboard. Select the line and copy it.' })"
-          />
-        </CodeBlockActions>
-      </CodeBlockHeader>
-      <CodeBlockContent wrap class="break-all text-[13px] text-highlighted">{{ line }}</CodeBlockContent>
-    </CodeBlock>
+      <CodeBlock size="sm">
+        <CodeBlockHeader>
+          <CodeBlockTitle>Environment variable</CodeBlockTitle>
+          <CodeBlockActions>
+            <CodeBlockCopyButton
+              :value="line"
+              aria-label="Copy the variable"
+              color="neutral"
+              @error="toast.show({ title: 'The browser blocked the clipboard. Select the line and copy it.' })"
+            />
+          </CodeBlockActions>
+        </CodeBlockHeader>
+        <CodeBlockContent wrap class="break-all text-[13px] text-highlighted">{{ line }}</CodeBlockContent>
+      </CodeBlock>
+      <ConsoleDocsButton v-if="problem" :href="problem.docs" />
+    </component>
 
     <div class="grid gap-2">
       <div class="flex flex-wrap gap-2">
-        <UButton icon="i-lucide-refresh-cw" label="Check connection" :loading="busy" @click="check" />
-        <UButton color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${name}`" @click="unlinking = true" />
+        <UButton :color="prompt ? 'neutral' : 'primary'" :variant="prompt ? 'outline' : 'solid'" icon="i-lucide-refresh-cw" label="Check connection" :loading="busy" @click="check" />
+        <UButton v-if="manage" color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${name}`" @click="unlinking = true" />
       </div>
       <p role="status" class="text-[13px] leading-5 text-muted">{{ result }}</p>
     </div>
   </div>
-  <ConsoleAccountUnlink v-model:open="unlinking" :project-id="project.id" :name="name" />
+  <ConsoleAccountUnlink v-if="manage" v-model:open="unlinking" :project-id="project.id" :name="name" />
 </template>

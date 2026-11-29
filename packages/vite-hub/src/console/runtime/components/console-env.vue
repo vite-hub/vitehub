@@ -9,6 +9,7 @@ import { envStatusFix, indexEnvStatuses, parseEnvInspect } from "../client/env-s
 import type { ConsoleEnvInspect, ConsoleEnvStatus } from "../client/env-status";
 import { ConsoleRequestError, requestConsole, requestConsoleOperation } from "../client/request";
 import { querySelection, queryText, useConsoleQuery } from "../client/route-query";
+import { consoleEmptyDocs, consoleEmptyPrompt, consoleEnvPushPrompt } from "../client/prompts/empty";
 import { rememberConsoleSection } from "../sections";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
@@ -16,6 +17,7 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleEnvDetails from "./console-env-details.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleCodeText from "./console-code-text.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import Icon from "./console-icon.vue";
 
 const descriptionSchema = v.object({
@@ -64,6 +66,7 @@ const statuses = computed<ReadonlyMap<ServerEnvDescriptionEntry, ConsoleEnvStatu
   inspection.value ? indexEnvStatuses(entries.value, inspection.value.entries) : undefined,
 );
 const fix = computed(() => (inspection.value ? envStatusFix(inspection.value) : undefined));
+const pushPrompt = computed(() => (fix.value?.pushCommand ? consoleEnvPushPrompt(fix.value.pushCommand) : undefined));
 const statusFailed = ref(false);
 const checking = ref(false);
 const checkedAt = ref<Date>();
@@ -232,10 +235,12 @@ onBeforeUnmount(() => request?.abort());
         </div>
         <ConsoleState
           v-else-if="!entries.length"
-          section="env"
           icon="i-vitehub-env"
           title="No Server Env declared"
-          description="Declare a value under env.server in the Vite config to inspect it here."
+          description="Each value that the server reads shows here with its status."
+          :prompt="consoleEmptyPrompt('env')"
+          fix="Declare a value under `env.server` in the ViteHub config, such as `vite.config.ts` or `nuxt.config.ts`."
+          :docs="consoleEmptyDocs('env')"
         />
         <UEmpty
           v-else-if="!rows.length"
@@ -247,7 +252,12 @@ onBeforeUnmount(() => request?.abort());
         />
         <main v-else class="vitehub-console-page grid gap-6">
           <UAlert v-if="fix" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="fix.title">
-            <template #description><p class="text-pretty"><ConsoleCodeText :text="fix.description" /></p></template>
+            <template #description>
+              <ConsoleCopyPrompt v-if="pushPrompt" :prompt="pushPrompt" class="mt-1">
+                <p class="text-pretty"><ConsoleCodeText :text="fix.description" /></p>
+              </ConsoleCopyPrompt>
+              <p v-else class="text-pretty"><ConsoleCodeText :text="fix.description" /></p>
+            </template>
           </UAlert>
           <section
             v-for="group in groups"
