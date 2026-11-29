@@ -53,11 +53,12 @@ const implicitPackages = new Set(["vue"]);
 
 const companionFiles: Record<string, string[]> = {
   "filter-search": ["src/headless/choices-input.ts", "src/error-diagnostics.ts"],
-  "hold-to-delete": ["src/motion/hold-to-delete.ts", "src/motion/helpers/tween.ts", "src/motion/helpers/visual-copy.ts", "src/internal/announce.ts"],
+  "hold-to-delete": ["src/motion/hold-to-delete.ts", "src/motion/helpers/tween.ts", "src/motion/helpers/visual-copy.ts"],
   "relative-time": ["src/headless/relative-time.ts", "src/internal/describe-time.ts", "src/internal/relative-now.ts", "src/error-diagnostics.ts"],
 };
 
 const installedImports: Record<string, string> = {
+  "src/internal/announce.ts": "../core/announce.ts",
   "src/motion/layer.ts": "@vite-hub/ui/motion",
   "src/motion/reduced-motion.ts": "@vite-hub/ui/motion",
   "src/motion/registry.ts": "@vite-hub/ui/motion",
