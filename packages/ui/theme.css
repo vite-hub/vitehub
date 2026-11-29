@@ -89,7 +89,6 @@
   --vh-text-info: var(--ui-color-info-700);
   --vh-text-success: var(--ui-color-success-700);
   --vh-text-warning: var(--ui-color-warning-800);
-  /* A solid red fill under white text, such as a confirm button: red 600 keeps 4.5:1, where Nuxt UI's 500 has 3.8:1. */
   --ui-error: var(--destructive);
   --vh-floating: var(--popover);
   --vh-shadow-floating: 0 0 0 1px var(--ui-border), 0 4px 8px -4px rgb(0 0 0 / 4%), 0 16px 24px -8px rgb(0 0 0 / 6%);
