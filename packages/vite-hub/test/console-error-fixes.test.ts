@@ -63,6 +63,12 @@ describe("Console error fixes", () => {
     expect(error.docs).toBe(`https://vitehub.dev/docs/development/diagnostics/${code.toLowerCase()}`)
   })
 
+  it("names the non-durable default journal when an Invocation is not found", () => {
+    const error = viteHubErrorDiagnostics.VITE_HUB_R0054({ message: "Invocation not found" })
+    expect(error.fix).toContain("retention limit")
+    expect(error.fix).toContain("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL")
+  })
+
   it("tells the CLI caller to pass the Agent name as an argument", () => {
     const error = viteHubErrorDiagnostics.VITE_HUB_R0113({ message: "Invalid Agent name." })
     expect(error.fix).toContain("`vitehub agent get <name>`")

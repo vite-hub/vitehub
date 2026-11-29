@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { agentInvocationsVitePlugin } from "../src/agent-invocations-vite.ts"
 
@@ -144,6 +144,28 @@ describe("default Agent Invocation journal build warning", () => {
   })
 
   it("warns when the host has no persistent filesystem", async () => {
-    expect(await buildWarnings({ host: "vercel" })).toEqual([expect.stringContaining("the vercel host has no persistent filesystem")])
+    const warnings = await buildWarnings({ host: "vercel" })
+    expect(warnings).toEqual([expect.stringContaining("the vercel host has no persistent filesystem")])
+    expect(warnings[0]).toContain("Set VITEHUB_AGENT_INVOCATIONS_DATABASE_URL to a remote libSQL URL")
+  })
+
+  it("does not warn when the build env sets a remote journal URL", async () => {
+    vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", "libsql://journal.example.com")
+    try {
+      expect(await buildWarnings({ host: "vercel" })).toEqual([])
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("still warns when the build env sets a local journal file", async () => {
+    vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", "file:/tmp/agent-invocations.sqlite")
+    try {
+      expect(await buildWarnings({ host: "vercel" })).toEqual([expect.stringContaining("the vercel host has no persistent filesystem")])
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
   })
 })

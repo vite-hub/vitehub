@@ -152,6 +152,8 @@ pnpm start
 
 In Nuxt, run `pnpm build` and `node .output/server/index.mjs` instead.
 
+On Vercel and Netlify a function has no persistent filesystem. Before you deploy there, set `VITEHUB_AGENT_STATE_URL` for Agent State and `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` for the [Invocation journal](/docs/agents/invocation-storage#use-the-default-journal) to remote libSQL URLs. Authenticated endpoints also need `VITEHUB_AGENT_STATE_AUTH_TOKEN` and `VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN`. [Deploy an Agent on Cloudflare and Vercel](/docs/guides/deploy-agent-cloudflare-vercel#build-for-vercel) shows the steps.
+
 ::
 
 ## Continue with a model
