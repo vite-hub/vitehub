@@ -11,6 +11,10 @@ In `vite dev` without a `console` option, the app serves the Operations endpoint
 
 ## Turn off signatures in development
 
+::copy-prompt
+Set `console: true` in this app for every environment, and check that `pnpm vitehub kv list` works against the dev server without a key. Follow https://vitehub.dev/docs/console/development#turn-off-signatures-in-development
+::
+
 A dev server with `console: true` and no `VITEHUB_CONSOLE_KEY_<NAME>` answers unsigned calls from this machine, so you can keep `console: true` in every environment:
 
 ```bash [Terminal]
@@ -32,6 +36,10 @@ While the endpoint takes unsigned calls, a request gets `403` with `CONSOLE_LOOP
 | Forwarding headers | Any of `Forwarded`, `Via`, `X-Forwarded-*`, `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `X-Cluster-Client-IP`, `CDN-Loop`, `CF-*`, `Fly-Client-IP`, `Fastly-Client-IP`, `X-Vercel-Forwarded-For`, `Ngrok-*` or `Tailscale-*` is present. |
 
 ## Share a development server
+
+::copy-prompt
+Remove `console.auth` from this app and set a `VITEHUB_CONSOLE_KEY_<NAME>` on its dev server before I share it through a tunnel or proxy. Follow https://vitehub.dev/docs/console/development#share-a-development-server
+::
 
 A tunnel or reverse proxy on this machine, such as `cloudflared`, `ngrok`, `tailscale serve`, `ssh -R` or Caddy, also connects from `127.0.0.1`, and an unsigned dev server trusts whoever reaches it. To share one, remove `console.auth` and set a `VITEHUB_CONSOLE_KEY_<NAME>` on it so it takes only [signed calls](/docs/console/signed-requests#sign-calls-to-a-development-server).
 

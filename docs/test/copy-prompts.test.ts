@@ -7,10 +7,15 @@ import { describe, expect, it } from "vitest";
 type Node = Awaited<ReturnType<ReturnType<typeof createDocsParser>>>["nodes"][number];
 
 const docsRoot = resolve(import.meta.dirname, "../content/docs");
-const consoleRuntime = resolve(import.meta.dirname, "../../packages/vite-hub/src/console/runtime");
+const consoleSource = resolve(import.meta.dirname, "../../packages/vite-hub/src/console");
+const consoleRuntime = resolve(consoleSource, "runtime");
 const redirects = readFileSync(resolve(import.meta.dirname, "../modules/vitehub-docs/redirects.ts"), "utf8").split("export const docsLegacyFragmentRedirects")[0]!;
 const parse = createDocsParser();
-const noAppChange = new Set(["/docs/console/mcp-client"]);
+const referencePagesWithoutAppSteps = new Set([
+  "/docs/console",
+  "/docs/console/limits-and-errors",
+  "/docs/console/mcp-client",
+]);
 
 function pagePath(file: string): string {
   return `/docs/${file.replace(/\.md$/, "").replace(/(?:^|\/)index$/, "")}`.replace(/\/$/, "");
@@ -48,13 +53,28 @@ async function headings(file: string): Promise<{ ids: Set<string>, prompts: { pr
   return { ids, prompts };
 }
 
+function consoleSourceLinks(): string[] {
+  return globSync(["**/*.ts", "**/*.vue"], { cwd: consoleSource }).flatMap((file) => {
+    const source = readFileSync(resolve(consoleSource, file), "utf8");
+    const bases = new Map<string, string>([
+      ["consoleDocsBase", "https://vitehub.dev/docs"],
+      ...[...source.matchAll(/const (\w+) = "(https:\/\/vitehub\.dev\/docs[\w/#-]*)"/g)].map(([, name, url]) => [name!, url!] as const),
+    ]);
+    const links = [...source.matchAll(/https:\/\/vitehub\.dev\/docs[\w/#-]*/g)].map(([url]) => url);
+    const templated = [...source.matchAll(/\$\{(\w+)\}([\w/#-]*)/g)]
+      .filter(([, name]) => bases.has(name!))
+      .map(([, name, rest]) => `${bases.get(name!)}${rest}`);
+    return [...links, ...templated];
+  });
+}
+
 function consoleSetupPages(): string[] {
   const sections = readFileSync(resolve(consoleRuntime, "sections.ts"), "utf8");
   const setups = [...sections.matchAll(/primitive\("[^"]+", "[^"]+", [^,]+, "([^"]+)", "[^"]*"(?:, \{([^}]*)\})?\)/g)]
-    .map(([, slug, options]) => options?.match(/setup: "([^"]+)"/)?.[1] ?? `${slug}/get-started`);
-  const prompts = globSync("client/prompts/*.ts", { cwd: consoleRuntime })
-    .flatMap(file => [...readFileSync(resolve(consoleRuntime, file), "utf8").matchAll(/(?:https:\/\/vitehub\.dev\/docs|\$\{consoleDocsBase\})\/([\w/-]+)/g)].map(([, page]) => page!));
-  return [...new Set([...setups, ...prompts].map(page => `/docs/${page.split("#")[0]}`.replace(/\/$/, "")))].sort();
+    .map(([, slug, options]) => `https://vitehub.dev/docs/${options?.match(/setup: "([^"]+)"/)?.[1] ?? `${slug}/get-started`}`);
+  return [...new Set([...setups, ...consoleSourceLinks()].map(url => new URL(url).pathname.replace(/\/$/, "")))]
+    .filter(page => page !== "/docs")
+    .sort();
 }
 
 const files = globSync("**/*.md", { cwd: docsRoot, exclude: ["**/diagnostics/**"] })
@@ -76,11 +96,11 @@ describe("docs Copy prompt blocks", () => {
     expect(blocks.length).toBeGreaterThanOrEqual(5);
   });
 
-  it("has a block on each setup page that a Console section or Console prompt links", () => {
+  it("has a block on each page that Console source links, except reference pages without app steps", () => {
     const pages = consoleSetupPages();
     expect(pages.length).toBeGreaterThanOrEqual(20);
     const withPrompt = new Set(files.map(pagePath));
-    const missing = pages.filter(page => !noAppChange.has(page) && !withPrompt.has(page));
+    const missing = pages.filter(page => !referencePagesWithoutAppSteps.has(page) && !withPrompt.has(page));
     expect(missing).toEqual([]);
     for (const page of pages) expect(docsFile(page), `${page} is not a file in docs/content/docs`).toBeDefined();
   });

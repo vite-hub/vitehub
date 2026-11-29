@@ -194,9 +194,9 @@ export const consolePrimitives: readonly ConsolePrimitive[] = [
   primitive("agents", "Agents", consoleSectionDetails.agents.icon, "agents", "Define a server-side Agent, choose how it runs, and connect it to your application.", { feature: "agent", setup: "getting-started/first-agent" }),
   primitive("skills", "Skills", consoleSectionDetails.skills.icon, "agents/capabilities/skills", "Inspect the bundled Skill files that each Agent receives.", { setup: "agents/capabilities/skills" }),
   primitive("logs", "Logs", consoleSectionDetails.logs.icon, "logs", "Read structured logs and diagnostic guidance from your existing pipeline.", { setup: "logs/configure#read-an-existing-backend" }),
-  primitive("usage", "Usage", consoleSectionDetails.usage.icon, "development/console", "Review the token use and cost that Agent Invocations record.", { setup: "agents" }),
+  primitive("usage", "Usage", consoleSectionDetails.usage.icon, "console", "Review the token use and cost that Agent Invocations record.", { setup: "agents" }),
   primitive("channels", "Channels", consoleSectionDetails.channels.icon, "agents/channels", "Read and export the conversations that Agents have in Telegram, Slack, and other Channels.", { setup: "agents/channels" }),
-  primitive("mcp-client", "MCP client", consoleSectionDetails["mcp-client"].icon, "development/console", "Connect to MCP servers as one or more accounts, and call their tools, resources, and prompts.", { setup: "console/mcp-client" }),
+  primitive("mcp-client", "MCP client", consoleSectionDetails["mcp-client"].icon, "console/mcp-client", "Connect to MCP servers as one or more accounts, and call their tools, resources, and prompts.", { setup: "console/mcp-client" }),
   primitive("content", "Content", "i-vitehub-content", "content", "Edit Markdown documents with validated fields, drafts, publishing, and revision history."),
   primitive("comments", "Comments", "i-vitehub-comments", "comments", "Pin comments to any page of the site, reply, resolve, and edit Content text in place.", { feature: "comments" }),
   primitive("blob", "Blob", consoleSectionDetails.blob.icon, "blob", "Store uploads, generated files, binary objects, and metadata with one object-storage API.", { feature: "blob" }),
@@ -218,7 +218,7 @@ export const consolePrimitives: readonly ConsolePrimitive[] = [
  */
 export const consoleGuide: { readonly description: string, readonly href: string, readonly icon: string, readonly label: string } = {
   description: "What each page of this Console does, and who can open it.",
-  href: `${consoleDocsBase}/development/console`,
+  href: `${consoleDocsBase}/console`,
   icon: "i-vitehub-docs",
   label: "Console guide",
 }
