@@ -1,6 +1,6 @@
 import { parseMarkdown } from "comark"
 import { renderMarkdown } from "comark/render"
-import type { ElementNode, Node } from "comark"
+import type { ComarkPlugin, ElementNode, Node } from "comark"
 import type { NodeHandler, NodeRenderData, State } from "comark/render"
 
 import { assertBindingRoot, isBindingRoot, renderDataScope, resolveTemplateAttributes, resolveTemplateBinding, resolveScalarTemplateBinding, resolveScalarTemplateAttributes, snapshotTemplateData } from "./bindings.ts"
@@ -36,6 +36,26 @@ const urlAttributesByTag = new Map([
 ])
 const svgUrlAttributes = new Set(["a", "animate", "feimage", "image", "use"])
 
+const rejectSplitEachTable: ComarkPlugin = {
+  name: "vitehub:each-table",
+  markdownItPost({ tokens }) {
+    for (const [index, token] of tokens.entries()) {
+      if (token.type !== "table_open" || !token.map) continue
+      let close = index + 1
+      while (close < tokens.length && tokens[close]?.type !== "table_close") close++
+      if (tokens[close - 1]?.type !== "thead_close") continue
+      const each = tokens[close + 1]
+      const paragraph = tokens[close + 2]
+      const row = tokens[close + 3]
+      if (each?.type === "mdc_block_open" && each.tag === "each" && each.map?.[0] === token.map[1]
+        && paragraph?.type === "paragraph_open" && paragraph.map?.[0] === token.map[1] + 1
+        && row?.type === "inline" && /^\|(?:[^\\|\n]|\\.)*\|/.test(row.content.trimStart())) {
+        throw diagnostics.MARKDOWN_TEMPLATE_EACH_PROPS({ detail: "A table row inside `::each` cannot join a table header outside it. Put the whole table, with its header, inside `::each`." })
+      }
+    }
+  },
+}
+
 export async function renderMarkdownTemplate(template: string, options: RenderMarkdownTemplateOptions = {}): Promise<string> {
   return await renderMarkdownTemplateInternal(template, options)
 }
@@ -45,7 +65,7 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
     throw diagnostics.MARKDOWN_TEMPLATE_R0014({ message: "[vitehub] Markdown template must be a string." })
   }
   const prepared = await prepareTemplate(template)
-  const parseOptions = templateParserOptions(options.plugins)
+  const parseOptions = templateParserOptions([...(options.plugins ?? []), rejectSplitEachTable])
   const tree = await parseMarkdown(prepared.template, parseOptions)
   const bindingPositions = new WeakMap<ElementNode, Map<ElementNode, number>>()
   const data = snapshotTemplateData(options.data ?? {})
@@ -84,6 +104,7 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
         return await renderNodes([...(selected?.slice(2) as Node[] ?? []), ...after], state, parent)
       },
       Each: async (node, state, parent) => {
+        if (node[1].$?.html === 1) return await renderAuthoredHtml(node, state, parent, "markdown")
         const name = eachItemName(node[1])
         const path = String(node[1][":items"])
         const items = resolveTemplateAttributes({ ":items": node[1][":items"] }, renderData(state)).items
@@ -92,9 +113,8 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
         }
         // SAFETY: Comark element tuple entries after the tag and attributes are child nodes.
         const children = node.slice(2) as Node[]
-        if (children.some(child => Array.isArray(child) && child[0] === "p" && typeof child[2] === "string" && child[2].trimStart().startsWith("|"))) {
-          throw diagnostics.MARKDOWN_TEMPLATE_EACH_PROPS({ detail: "A table row inside `::each` cannot join a table header outside it. Put the whole table, with its header, inside `::each`." })
-        }
+        const [first] = children
+        const singleTable = children.length === 1 && Array.isArray(first) && first[0] === "table" && first[1].$?.html !== 1
         let rendered = ""
         let end = ""
         for (let index = 0; index < items.length; index++) {
@@ -102,7 +122,12 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
           const block = raw.replace(/^\n+|\n+$/g, "")
           if (!block) continue
           end = /\n*$/.exec(raw)![0]
-          rendered = rendered ? joinRepeatedBlocks(rendered, block) : block
+          if (!rendered) rendered = block
+          else if (singleTable) {
+            const rows = block.split("\n").slice(2).join("\n")
+            if (rows) rendered += `\n${rows}`
+          }
+          else rendered = joinRepeatedBlocks(rendered, block)
         }
         return rendered + end
       },
@@ -256,20 +281,9 @@ async function renderNodes(nodes: Node[], state: State, parent?: ElementNode): P
 }
 
 const listStart = /^(?:[-*+]|\d+[.)])[\t ]/
-const tableDelimiter = /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/
-
-function tableCells(line: string | undefined): string | undefined {
-  return line?.split("|").map(cell => cell.trim()).join("|")
-}
 
 function joinRepeatedBlocks(before: string, block: string): string {
   const chunks = before.split(/\n{2,}/)
-  const lastLines = chunks.at(-1)!.split("\n")
-  const lines = block.split("\n")
-  if (lastLines[0]?.startsWith("|") && tableDelimiter.test(lastLines[1] ?? "") && tableCells(lines[0]) === tableCells(lastLines[0]) && tableDelimiter.test(lines[1] ?? "")) {
-    const rows = lines.slice(2).join("\n")
-    return rows ? `${before}\n${rows}` : before
-  }
   const lastBlock = chunks.filter(chunk => !/^[\t ]/.test(chunk)).at(-1) ?? ""
   return `${before}${listStart.test(lastBlock) && listStart.test(block) ? "\n" : "\n\n"}${block}`
 }

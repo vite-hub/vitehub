@@ -117,7 +117,7 @@ Conditions cannot call functions, read globals, or traverse inherited properties
 
 ### Repeat content
 
-`::each{:items="data.files" as="file"}` repeats its content for each item of an array. Inside the block, bindings can start with the item name, such as `{{ file.path }}`. Without `as`, the name is `item`. Repeated list items become one list. A table inside `::each` keeps its header once and repeats its rows. An empty array renders nothing.
+`::each{:items="data.files" as="file"}` repeats its content for each item of an array. Inside the block, bindings can start with the item name, such as `{{ file.path }}`. Without `as`, the name is `item`. Repeated list items become one list. If the body is a single table, its header appears once and its rows repeat. Tables in a body with other blocks stay separate. An empty array renders nothing.
 
 ```md
 ::each{:items="data.files" as="file"}

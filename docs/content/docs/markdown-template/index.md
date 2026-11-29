@@ -155,11 +155,11 @@ Conditions never run JavaScript, call functions, or read globals. Compute compou
 ::
 ```
 
-- Repeated list items become one list, and a repeated table keeps its header once and repeats its rows. Put the whole table, with its header, inside `::each`.
+- Repeated list items become one list. If the loop body is a single table, its header appears once and its rows repeat. A body with tables and other blocks repeats as written, with separate tables per item. Put the whole table, including its header, inside `::each`.
 - An empty array renders nothing. A missing value or a value that is not an array throws `MARKDOWN_TEMPLATE_EACH_ITEMS`.
 - `::each` blocks nest, and `::if` works inside them, such as `::if{:condition="file.binary"}`.
 - `as` is a plain identifier, and it cannot be `data`, `frontmatter`, `meta`, or `props`. The item name is not defined after the block.
-- A template file types the array as `Array<...>` with the item fields that the block reads.
+- Email templates infer the array as `Array<...>` with the item fields that the block reads. Direct `.template.md` imports accept `Record<string, unknown>`.
 
 ## Insert trusted Markdown
 
@@ -203,7 +203,7 @@ Fragments are trusted input. The renderer does not make untrusted instructions s
 
 Comark parses, escapes, renders components, and formats the output. It may change whitespace, quote style, or component syntax, so the output is not byte-for-byte identical to your source. Bindings and components inside code spans and code blocks stay literal.
 
-The renderer does no file or network I/O. It has no loops, no JavaScript evaluation, and no public syntax-tree hooks. Prepare repeated content and compound conditions in TypeScript.
+The renderer does no file or network I/O. It has no JavaScript evaluation or public syntax-tree hooks. Compute compound conditions in TypeScript.
 
 ## Migrate existing templates
 

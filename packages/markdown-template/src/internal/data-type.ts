@@ -32,6 +32,8 @@ function emptyField(): DataField {
 }
 
 type Scope = ReadonlyMap<string, DataField>
+type RequiredRoots = ReadonlySet<DataField>
+const optionalRoots: RequiredRoots = new Set()
 
 function dataPath(value: unknown): string[] | undefined {
   if (typeof value !== "string" || !value.startsWith("data.")) return
@@ -64,7 +66,7 @@ function addPath(root: DataField, parts: string[], use: DataUse, required: boole
   if (!field.use || usePriority[use] > usePriority[field.use]) field.use = use
 }
 
-function addAttributes(root: DataField, [tag, attributes]: ElementNode, required: boolean, scope: Scope): void {
+function addAttributes(root: DataField, [tag, attributes]: ElementNode, required: RequiredRoots, scope: Scope): void {
   const condition = conditionTags.has(tag)
   const resolvesBindings = bindingTags.has(tag) || attributes.$?.html === 1
   for (const [key, value] of Object.entries(attributes)) {
@@ -73,40 +75,40 @@ function addAttributes(root: DataField, [tag, attributes]: ElementNode, required
     const path = scopedPath(root, scope, value)
     if (!path) continue
     if (condition) addPath(path.field, path.parts, "condition", false)
-    else addPath(path.field, path.parts, tag === "insert" && key === ":markdown" ? "markdown" : "scalar", required)
+    else addPath(path.field, path.parts, tag === "insert" && key === ":markdown" ? "markdown" : "scalar", required.has(path.field))
   }
 }
 
-async function visitCondition(root: DataField, [tag, attributes, ...children]: ElementNode, required: boolean, scope: Scope): Promise<void> {
-  addAttributes(root, [tag, attributes], false, scope)
+async function visitCondition(root: DataField, [tag, attributes, ...children]: ElementNode, required: RequiredRoots, scope: Scope): Promise<void> {
+  addAttributes(root, [tag, attributes], optionalRoots, scope)
   let afterBranch = false
   for (const child of children) {
     if (Array.isArray(child) && (child[0] === "else-if" || child[0] === "else")) {
       await visitCondition(root, child, required, scope)
       afterBranch = true
     }
-    else await visit(root, [child], afterBranch && required, scope)
+    else await visit(root, [child], afterBranch ? required : optionalRoots, scope)
   }
 }
 
-async function visitEach(root: DataField, node: ElementNode, required: boolean, scope: Scope): Promise<void> {
+async function visitEach(root: DataField, node: ElementNode, required: RequiredRoots, scope: Scope): Promise<void> {
   const items = node[1][":items"]
   if (typeof items === "string") assertBindingRoot(items, name => scope.has(name))
   const path = scopedPath(root, scope, items)
   const name = typeof node[1].as === "string" ? node[1].as : "item"
-  const list = path ? fieldAt(path.field, path.parts, required) : undefined
+  const list = path ? fieldAt(path.field, path.parts, required.has(path.field)) : undefined
   const item = list ? list.item ??= emptyField() : emptyField()
-  await visit(root, await templateChildren(node), true, new Map([...scope, [name, item]]))
+  await visit(root, await templateChildren(node), new Set([...required, item]), new Map([...scope, [name, item]]))
 }
 
-async function visit(root: DataField, nodes: Node[], required: boolean, scope: Scope = new Map()): Promise<void> {
+async function visit(root: DataField, nodes: Node[], required: RequiredRoots, scope: Scope = new Map()): Promise<void> {
   for (const node of nodes) {
     if (!Array.isArray(node) || node[0] === null) continue
     if (node[0] === "if") {
       await visitCondition(root, node, required, scope)
       continue
     }
-    if (node[0] === "each") {
+    if (node[0] === "each" && node[1].$?.html !== 1) {
       await visitEach(root, node, required, scope)
       continue
     }
@@ -140,7 +142,7 @@ function renderField(field: DataField, indent: string): string {
 export async function inferMarkdownTemplateDataType(template: string, { indent = "", text }: { indent?: string, text?: string } = {}): Promise<MarkdownTemplateDataType> {
   const prepared = await prepareTemplate(template)
   const root = emptyField()
-  await visit(root, (await parseMarkdown(prepared.template, parserOptions)).nodes, true)
+  await visit(root, (await parseMarkdown(prepared.template, parserOptions)).nodes, new Set([root]))
   if (text !== undefined) {
     mapTemplateTextBindings(text, (path) => {
       const parts = dataPath(path)

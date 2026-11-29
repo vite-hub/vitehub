@@ -25,6 +25,47 @@ describe("::each", () => {
     ])
   })
 
+  it("does not merge different tables that share a header", async () => {
+    const template = [
+      '::each{:items="data.files" as="file"}',
+      "| Name |\n| :--- |\n| {{ file.name }} |",
+      "",
+      "Second table:",
+      "",
+      "| Name |\n| ---: |\n| {{ file.status }} |",
+      "::",
+    ].join("\n")
+    const output = await renderMarkdownTemplate(template, { data: { files } })
+    const blocks = output.split("\n\n").map(block => block.replace(/ +/g, " "))
+    expect(blocks.map(block => block.split("\n").at(-1))).toEqual([
+      "| a.ts |", "Second table:", "| added |", "| b\\|c.ts |", "Second table:", "| removed |",
+    ])
+    expect(blocks.filter(block => block.startsWith("| Name |\n"))).toHaveLength(4)
+  })
+
+  it("allows pipe-led paragraphs even after a table", async () => {
+    const start = '| File |\n| --- |\n::each{:items="data.tags"}\n'
+    const data = { tags: ["a", "b"] }
+    for (const paragraph of ["| {{ item }}", "\\| {{ item }} |"]) {
+      const template = `${start}${paragraph}\n::`
+      const output = await renderMarkdownTemplate(template, { data })
+      expect(output).toContain("| a")
+      expect(output).toContain("| b")
+      await expect(renderMarkdownTemplate(template, { data: { tags: [] } })).resolves.not.toContain("{{ item }}")
+    }
+    await expect(renderMarkdownTemplate('::each{:items="data.tags"}\n| {{ item }} |\n::', { data })).resolves.toBe("| a |\n\n| b |")
+  })
+
+  it("renders and infers an authored each element as HTML", async () => {
+    const template = '<each :title="data.title">Hello</each>'
+    await expect(renderMarkdownTemplate(template, { data: { title: "A & B" } }))
+      .resolves.toBe('<each title="A &amp; B">Hello</each>')
+    await expect(inferMarkdownTemplateDataType(template)).resolves.toEqual({
+      required: true,
+      type: '{\n  "title": string | number | boolean\n}',
+    })
+  })
+
   it("repeats blocks, branches, and plain items", async () => {
     await expect(renderMarkdownTemplate("::each{:items=\"data.files\" as=\"file\"}\n## {{ file.name }}\n\nStatus {{ file.status }}.\n::", { data: { files } }))
       .resolves.toBe("## a.ts\n\nStatus added.\n\n## b|c.ts\n\nStatus removed.")
@@ -86,6 +127,34 @@ describe("::each", () => {
         "  }>",
         "  \"repo\"?: string | number | boolean | null",
         "  \"tags\": Array<string | number | boolean>",
+        "}",
+      ].join("\n"),
+    })
+  })
+
+  it("keeps guarded reads of data and outer items optional", async () => {
+    const template = [
+      '::each{:items="data.groups" as="group"}',
+      '::if{:condition="data.enabled"}',
+      '::each{:items="group.files" as="file"}',
+      "{{ data.title }} / {{ group.name }} / {{ file.name }}",
+      "::",
+      "::",
+      "::",
+    ].join("\n")
+    await expect(renderMarkdownTemplate(template, { data: { groups: [{}], enabled: false } })).resolves.toBe("")
+    await expect(inferMarkdownTemplateDataType(template)).resolves.toEqual({
+      required: true,
+      type: [
+        "{",
+        '  "groups": Array<{',
+        '    "files"?: Array<{',
+        '      "name": string | number | boolean',
+        "    }> | null",
+        '    "name"?: string | number | boolean | null',
+        "  }>",
+        '  "enabled"?: unknown',
+        '  "title"?: string | number | boolean | null',
         "}",
       ].join("\n"),
     })
