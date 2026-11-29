@@ -22,6 +22,8 @@ export const modelEmulationEnv = "VITEHUB_MODELS"
 /** The host variable with the origin of the AI emulator. */
 export const emulatorUrlEnv = "VITEHUB_EMULATE_URL"
 
+export const devModelFallbackUrlEnv = "VITEHUB_DEV_MODEL_FALLBACK_URL"
+
 /** The gateway name that Invocation and inspection metadata show for an emulated model. */
 export const emulatedGateway = "emulate"
 
@@ -78,6 +80,19 @@ export function emulatorUrl(context: BuiltInEnvContext = {}): string | undefined
   return typeof url === "string" ? url : undefined
 }
 
+export function devModelFallbackUrl(context: BuiltInEnvContext = {}): string | undefined {
+  const host = hostContext(context)
+  if (isProduction(host)) return
+  const url = readHostEnv([devModelFallbackUrlEnv], host)
+  return typeof url === "string" ? url : undefined
+}
+
+export function missingKeyEmulatorUrl(context: BuiltInEnvContext = {}): string | undefined {
+  const host = hostContext(context)
+  if (readHostEnv(["VERCEL_OIDC_TOKEN"], host)) return
+  return devModelFallbackUrl(host)
+}
+
 /** The route of a model from `languageModel()` or the ChatGPT plan, or undefined for any other model object. */
 export function languageModelRoute(model: unknown): AiGatewayLanguageModelRoute | undefined {
   if (typeof model !== "object" || model === null) return
@@ -98,9 +113,8 @@ export function emulatedModelApi(id: string): ModelApi {
 }
 
 /** A model that sends its requests to the AI emulator at `emulatorUrl()`. */
-export async function emulatedLanguageModel(modelId: string, api: ModelApi, context: BuiltInEnvContext): Promise<LanguageModelV4> {
+export async function emulatedLanguageModel(modelId: string, api: ModelApi, context: BuiltInEnvContext, url = emulatorUrl(context)): Promise<LanguageModelV4> {
   const { languageModel } = await import("@vite-hub/gateways/ai-sdk")
-  const url = emulatorUrl(context)
   return languageModel(emulate(url ? { url } : {}), modelId, { api })
 }
 

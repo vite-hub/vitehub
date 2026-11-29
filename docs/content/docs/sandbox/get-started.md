@@ -78,6 +78,10 @@ To use Cloudflare instead, you need more than `host: 'cloudflare'`. Install `@cl
 ::tutorial-step{title="Create the package project"}
 ## Create the package project
 
+:::copy-prompt
+Add a Sandbox Task to this app as a package project in `server/sandbox-tasks/`, and call it from a route. Follow https://vitehub.dev/docs/sandbox/get-started#create-the-package-project
+:::
+
 Create the folder `server/sandbox-tasks/image-optimizer`. The folder name is the task name: `image-optimizer`. This folder is the package that runs in the Sandbox.
 
 First, create its `package.json`:

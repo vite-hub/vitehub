@@ -306,7 +306,7 @@ async function publishAll(): Promise<void> {
           </ConsoleSection>
 
           <ConsoleSection v-if="scheduled.length" title="Scheduled" :count="scheduled.length">
-            <p v-if="setup?.schedule" class="text-xs text-muted"><ConsoleSetupHint :hint="setup.schedule" /></p>
+            <div v-if="setup?.schedule" class="text-xs text-muted"><ConsoleSetupHint :hint="setup.schedule" /></div>
             <ul class="divide-y divide-default rounded-lg border border-default">
               <li v-for="entry in scheduled.slice(0, 12)" :key="`${entry.collection.name}/${entry.item.id}`" class="first:*:rounded-t-md last:*:rounded-b-md">
                 <RouterLink
