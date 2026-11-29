@@ -768,7 +768,7 @@ export async function buildVercelNativeWorkflowOutput(rootDir: string, definitio
     await writeFile(outputConfigFile, `${JSON.stringify({
       ...workflowConfig,
       ...viteHubConfig,
-      routes: [...workflowRoutes, ...viteHubRoutes],
+      routes: [...new Map([...workflowRoutes, ...viteHubRoutes].map(route => [JSON.stringify(route), route])).values()],
     }, null, 2)}\n`, "utf8")
     const generatedFiles = await collectVercelNativeWorkflowFiles(workflowRoot)
     const ownedFiles = Object.fromEntries(Object.entries(generatedFiles)
@@ -895,6 +895,7 @@ interface GenerateProviderOutputsOptions {
   serverDirs?: string[]
   serverFunctionName?: string
   nitroServer?: boolean
+  deferVercelNativeOutput?: (write: () => Promise<void>) => void
   sourceRootDir?: string
   includeUserAppEntry?: boolean | string
   workflow: WorkflowOptions | undefined
@@ -2023,14 +2024,19 @@ async function generateProviderOutputsWithinLock(
             signal,
           })
         }
-        if (vercelWorkflow) {
-          await buildVercelNativeWorkflowOutput(options.rootDir, nativeDefinitions, nativeAliases, artifacts.vercelNativeFiles, previousNativeOutput, options.bundleDefines)
+        const writeVercelNativeOutput = async (previousState: VercelNativeWorkflowState) => {
+          if (vercelWorkflow) {
+            await buildVercelNativeWorkflowOutput(options.rootDir, nativeDefinitions, nativeAliases, artifacts.vercelNativeFiles, previousState, options.bundleDefines)
+          }
+          else {
+            await cleanVercelNativeWorkflowOutput(options.rootDir)
+          }
+          await updateVercelWorkflowFunctionOwnership(options.rootDir, vercelOutput ? options.serverFunctionName ?? "__server.func" : undefined, Boolean(vercelOutput && !options.serverFunctionName))
         }
-        else {
-          await cleanVercelNativeWorkflowOutput(options.rootDir)
+        if (options.deferVercelNativeOutput) {
+          options.deferVercelNativeOutput(async () => await withProviderDeploymentOutputLock(options.rootDir, async () => await writeVercelNativeOutput(await readVercelNativeWorkflowState(options.rootDir))))
         }
-        signal?.throwIfAborted()
-        await updateVercelWorkflowFunctionOwnership(options.rootDir, vercelOutput ? options.serverFunctionName ?? "__server.func" : undefined, Boolean(vercelOutput && !options.serverFunctionName))
+        else await writeVercelNativeOutput(previousNativeOutput)
         signal?.throwIfAborted()
       },
       rootDir: options.rootDir,

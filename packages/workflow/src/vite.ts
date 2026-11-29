@@ -49,7 +49,11 @@ interface WorkflowNitroConfigOptions {
 /** Other owners write Workflow runtime paths into their generated code with this. */
 export { workflowRuntimeModule }
 
-export type WorkflowVitePlugin = Plugin & Partial<Pick<ProviderOutputEnvironmentOwner, "nitro">> & {
+type WorkflowNitro = Parameters<ProviderOutputEnvironmentOwner["nitro"]["setup"]>[0] & {
+  hooks?: { hook: (name: "compiled", callback: () => Promise<void>) => unknown }
+}
+
+export type WorkflowVitePlugin = Plugin & { nitro?: { name: string, setup: (nitro: WorkflowNitro) => void } } & {
   /** The variables that Workflow reads on the deployed host. See `workflowDeploymentEnv()`. */
   api: { deploymentEnv: DeploymentEnvContribution }
   vitehub?: ViteHubInspectionPluginMetadata & DurabilityPluginMetadata & {
@@ -305,6 +309,11 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
   let devRootDir: string | undefined
   let nitroOptions: object | undefined
   let vercelNativeEntry = false
+  let nitroCompiledOutput: (() => Promise<void>) | undefined
+  let nitroCompiledHook = false
+  const nitroBuildsAfterVite = (config: ResolvedConfig) => nitroCompiledHook
+    && [config, resolved].some(candidate => candidate && Reflect.get(candidate, VITEHUB_NITRO_CONFIG_CONTEXT) === true)
+    && !config.environments?.nitro
 
   function addVercelWorkflowWebhookRoute(): void {
     if (startupBuild && vercelNativeEntry && nitroOptions) addVercelWorkflowNitroRoutes(nitroOptions)
@@ -616,6 +625,12 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         providerOutputEnvironment.nitro.setup(nitro)
         nitroOptions = nitro.options
         addVercelWorkflowWebhookRoute()
+        nitroCompiledHook = Boolean(nitro.hooks)
+        nitro.hooks?.hook("compiled", async () => {
+          const write = nitroCompiledOutput
+          nitroCompiledOutput = undefined
+          await write?.()
+        })
       },
     },
     async buildStart() {
@@ -694,7 +709,8 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         }
         const providerSources = discoverWorkflowProviderSources(config.root, workflowServerDirs)
         const outputs = resolveOutputs(workflowOptions)
-        const nitroServer = nitroOwnsVercelServer(config, workflowOptions)
+        const deferVercelNativeOutput = nitroBuildsAfterVite(config)
+        const nitroServer = nitroOwnsVercelServer(config, workflowOptions) || (deferVercelNativeOutput && Boolean(outputs.vercel))
         // SAFETY: createNitroConfig installs the named Rollup plugin when Nitro owns the Workflow classes.
         const nitro = Reflect.get(config, "nitro") as { rollupConfig?: { plugins?: Array<{ name?: string }> } } | undefined
         const cloudflareInNitro = nitro?.rollupConfig?.plugins?.some(plugin => plugin?.name === "vitehub-workflow-cloudflare-exports") ?? false
@@ -750,6 +766,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
               definitionRootDir: retainedDefinitionRoot,
               serverDirs: retainedServerDirs,
               nitroServer,
+              ...(deferVercelNativeOutput ? { deferVercelNativeOutput: (write: () => Promise<void>) => { nitroCompiledOutput = write } } : {}),
               sourceRootDir: retainedSources.resolve(rootDir),
               includeUserAppEntry: internalOptions?.includeUserAppEntry,
               workflow: workflowOptions,
