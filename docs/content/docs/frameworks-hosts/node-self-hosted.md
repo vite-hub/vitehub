@@ -98,6 +98,19 @@ Copy the whole `.output` directory to the server. With a built-in coding
 provider, build on the server's operating system and CPU type, because the
 build packages only the build machine's native binaries.
 
+Node.js builds the request URL from the caller's `Host` header, so signed
+Console calls need the public URL of the server. Connections callbacks, Auth,
+and links use it too. Set `vitehub({ publicUrl })` in the build, or set
+`VITEHUB_PUBLIC_URL` when the server starts, so one build, such as a Docker
+image, runs on any URL:
+
+```bash [Terminal]
+VITEHUB_PUBLIC_URL=https://shop.example.com PORT=3000 node .output/server/index.mjs
+```
+
+The value must be an `http` or `https` origin without a path. A `publicUrl` in
+the build wins over it.
+
 ## Run behind a reverse proxy
 
 A reverse proxy, such as Caddy or nginx, often ends HTTPS and sends plain HTTP
