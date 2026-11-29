@@ -17,7 +17,7 @@ async function appFiles(directory: string, prefix = ""): Promise<string[]> {
       files.push(...await appFiles(resolve(directory, entry.name), `${name}/`));
     } else if (entry.isDirectory() && prefix) {
       files.push(...await appFiles(resolve(directory, entry.name), `${name}/`));
-    } else if (entry.isFile() && (prefix || ["package.json", "nuxt.config.ts", "tsconfig.json", ".gitignore", ".env.example"].includes(name))) {
+    } else if (entry.isFile() && (prefix || ["nuxt.config.ts", "tsconfig.json", ".gitignore", ".env.example"].includes(name))) {
       files.push(name);
     }
   }
@@ -35,6 +35,38 @@ describe("chat project tutorial", () => {
     for (const [filename, contents] of appBlocks) {
       expect(contents?.trimEnd(), filename).toBe((await readFile(resolve(fixture, filename!), "utf8")).trimEnd());
     }
+  });
+
+  it("installs every fixture dependency and script in a fresh Nuxt app", async () => {
+    const source = await readFile(tutorial, "utf8");
+    const install = source.match(/^```sh \[commands\/install\]\n([\s\S]*?)^```$/m)?.[1] ?? "";
+    const scripts = source.match(/^```sh \[commands\/scripts\]\n([\s\S]*?)^```$/m)?.[1] ?? "";
+    const manifest = JSON.parse(await readFile(resolve(fixture, "package.json"), "utf8"));
+    const packages = { ...manifest.dependencies, ...manifest.devDependencies } as Record<string, string>;
+    const installArgs = install.trim().split(/\s+/);
+    const preview = installArgs.find(arg => arg.startsWith("https://pkg.pr.new/vite-hub@"))?.split("@").at(-1);
+    expect(preview).toMatch(/^[a-f0-9]{7,40}$/);
+    for (const [name, version] of Object.entries(packages)) {
+      if (name === "nuxt" || name === "vue") continue;
+      expect(installArgs, name).toContain(version.startsWith("workspace:")
+        ? `https://pkg.pr.new/${name}@${preview}`
+        : `${name}@${version}`);
+    }
+    for (const [name, command] of Object.entries(manifest.scripts as Record<string, string>)) {
+      if (name === "test" || name === "test:journey") continue;
+      expect(scripts, name).toContain(`scripts.${name}="${command}"`);
+    }
+    expect(source).not.toContain("corepack pnpm");
+  });
+
+  it("configures pnpm for the preview packages and vue-demi before installing", async () => {
+    const source = await readFile(tutorial, "utf8");
+    const settings = source.match(/^```yaml \[commands\/pnpm-workspace\]\n([\s\S]*?)^```$/m);
+    expect(settings?.[1] && parse(settings[1])).toMatchObject({
+      blockExoticSubdeps: false,
+      allowBuilds: { "vue-demi": false },
+    });
+    expect(settings?.index).toBeLessThan(source.indexOf("```sh [commands/install]"));
   });
 
   it("publishes a project tutorial with ordered steps and checkpoints", async () => {

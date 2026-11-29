@@ -17,6 +17,7 @@ interface GeneratedNitroPluginOptions {
   position?: "start" | "end"
   types?: string
   configure?: (nitro: Record<string, unknown>, env: ConfigEnv) => void
+  errorHandler?: () => string
   when?: (projectRoot: string) => boolean
 }
 
@@ -28,13 +29,15 @@ function projectRootOf(config: ViteHubUserConfig): string {
     : resolveViteHubProjectRoot(config.root || process.cwd())
 }
 
-function registerFirstErrorHandler(config: Record<string, unknown>, file: string): void {
+function registerErrorHandler(config: Record<string, unknown>, file: string, position: "first" | "dev-before-default"): void {
   const handler = sep === "\\" ? file.replaceAll("\\", "/") : file
   const modules = Array.isArray(config.modules) ? config.modules : []
   config.modules = [...modules, (nitro: Nitro) => {
     nitro.hooks.hook("build:before", () => {
+      if (position === "dev-before-default" && !nitro.options.dev) return
       const handlers = [nitro.options.errorHandler].flat().filter(entry => entry !== handler)
-      handlers.unshift(handler)
+      if (position === "first") handlers.unshift(handler)
+      else handlers.splice(-1, 0, handler)
       nitro.options.errorHandler = handlers
     })
   }]
@@ -54,6 +57,11 @@ export function generatedNitroPlugin(name: string, file: string, render: () => s
       if (options.types) await writeIfChanged(plugin.replace(/\.mjs$/, "-types.d.ts"), options.types)
       const kit = createNitroServerKit(viteConfig.nitro)
       kit.addPlugin(plugin, options.position)
+      if (options.errorHandler) {
+        const handler = plugin.replace(/\.mjs$/, "-handler.mjs")
+        await writeIfChanged(handler, options.errorHandler())
+        registerErrorHandler(kit.config, handler, "dev-before-default")
+      }
       options.configure?.(kit.config, env)
       viteConfig.nitro = kit.config
     },
@@ -69,7 +77,7 @@ export function generatedNitroErrorHandler(name: string, file: string, render: (
       const handler = resolve(projectRootOf(viteConfig), ".vitehub/nitro", file)
       await writeIfChanged(handler, render())
       const kit = createNitroServerKit(viteConfig.nitro)
-      registerFirstErrorHandler(kit.config, handler)
+      registerErrorHandler(kit.config, handler, "first")
       viteConfig.nitro = kit.config
     },
   }

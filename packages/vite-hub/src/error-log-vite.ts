@@ -5,7 +5,7 @@ import type { Plugin } from "vite"
 /**
  * Render the Nitro plugin that logs unhandled request errors with their message, stack, status, code, fix, and cause chain.
  * h3 logs only the sanitized HTTPError, and Cloudflare Workers serialize it through toJSON(), which drops all of these.
- * The response body stays sanitized. Errors that a route throws on purpose, such as a 401, are not logged.
+ * The plugin leaves H3 logging in place. Errors that a route throws on purpose, such as a 401, are not logged by this hook.
  */
 export function renderErrorLogNitroPlugin(): string {
   return [
@@ -75,9 +75,23 @@ export function renderResultErrorNitroHandler(): string {
   ].join("\n")
 }
 
+/**
+ * Render the Nitro error handler that answers with Nitro's default response but does not log it again.
+ * In development, Nitro's default handler also logs every unhandled error as `[request error]`.
+ */
+export function renderErrorLogNitroHandler(): string {
+  return [
+    "export default async function viteHubErrorLogHandler(error, event, { defaultHandler }) {",
+    "  const response = await defaultHandler(error, event, { silent: true })",
+    "  return new Response(typeof response.body === \"string\" ? response.body : JSON.stringify(response.body, null, 2), response)",
+    "}",
+    "",
+  ].join("\n")
+}
+
 /** Register the generated Nitro plugin that logs unhandled request errors with their cause chain. */
 export function errorLogVitePlugin(): Plugin {
-  return generatedNitroPlugin("vite-hub/error-log", "error-log.mjs", renderErrorLogNitroPlugin)
+  return generatedNitroPlugin("vite-hub/error-log", "error-log.mjs", renderErrorLogNitroPlugin, { errorHandler: renderErrorLogNitroHandler })
 }
 
 /** Register the generated Nitro error handler that answers a thrown ViteHub error with its status and code. */
