@@ -508,8 +508,11 @@ export interface SetupLinkStatus {
   /** The host that `vitehub deploy` uses without `--host`. */
   default: SetupLinkHost | null
   /** For the `link` host, else the config host. Never includes the token. `null` on a host without credentials (Node). */
-  credentials: HostCredentialsDescription | null
+  credentials: SetupCredentialsStatus | null
 }
+
+/** The credentials of `vitehub status`. `unknown: "timeout"` when the host CLI login check ran past the status deadline, so a login can still exist. */
+export type SetupCredentialsStatus = HostCredentialsDescription | { ok: false, host: CredentialHost, missing: readonly string[], fix: string, unknown: "timeout" }
 
 /** The link file and the credentials that `vitehub status` reads. `credentials` holds the token and never goes in output. */
 export interface SetupLinkState {
@@ -530,11 +533,12 @@ export async function readSetupLinkState(project: SetupProject, host: string, co
   const credentialHost = link?.host ?? (isLinkHost(host) ? host : undefined)
   const credentials = credentialHost ? await readStatusCredentials(credentialHost, project.root, context, options) : undefined
   const vercelLogin = credentials?.ok === false && credentials.host === "vercel" && !options.offline && !options.signal?.aborted && await hasVercelLogin(project.root, context, options.signal)
+  const timedOut = credentials?.ok === false && !vercelLogin && options.signal?.aborted === true
   return {
     credentials,
     link,
     status: {
-      credentials: vercelLogin ? { host: "vercel", ok: true, source: "host-cli" } : credentials ? describeCredentials(credentials) : null,
+      credentials: vercelLogin ? { host: "vercel", ok: true, source: "host-cli" } : timedOut ? credentialsTimedOut(credentials) : credentials ? describeCredentials(credentials) : null,
       default: links.default ?? null,
       link: link ? summary(link) : null,
       targets: links.targets.map(summary),
@@ -560,6 +564,11 @@ async function readStatusCredentials(host: CredentialHost, cwd: string, context:
     if (!signal?.aborted) throw error
     return await envOnly()
   }
+}
+
+function credentialsTimedOut(credentials: Extract<HostCredentials, { ok: false }>): SetupCredentialsStatus {
+  const cli = credentials.host === "cloudflare" ? "wrangler" : credentials.host
+  return { ...credentials, fix: `The ${credentials.host} login check timed out, so the login is unknown. Run \`vitehub status\` again: the first \`npx ${cli}\` run can take longer than the check. Or: ${credentials.fix}`, unknown: "timeout" }
 }
 
 function describeCredentials(credentials: HostCredentials): HostCredentialsDescription {
