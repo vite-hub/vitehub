@@ -43,7 +43,7 @@ function classesOf(node: VNode): string[] {
   return normalizeClass(node.props?.class).split(/\s+/);
 }
 
-function isLine(child: Child): child is VNode {
+function isLine(child: Child): child is VNode & { type: "span" } {
   return typeof child !== "string" && child.type === "span" && classesOf(child).includes("line");
 }
 
@@ -79,7 +79,7 @@ function linesOf(children: Child[]): VNodeChild[] {
   }
   return children.flatMap((child): VNodeChild[] => {
     if (isLine(child)) return [lineOf(child)];
-    if (isText(child)) return [];
+    if (typeof child === "string" || isText(child)) return [];
     if (child.type === "details") return [h("details", child.props, flatten(child.children).filter(inner => !isText(inner)).map(inner => (isLine(inner) ? lineOf(inner) : vnodeOf(inner))))];
     return [child];
   });

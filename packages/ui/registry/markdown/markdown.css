@@ -79,11 +79,54 @@
   contain: layout style;
 }
 
-.vh-typeset p:has(> [data-slot="markdown-image"]:only-child) {
+.vh-typeset p:has(> [data-slot="dialog-trigger"][data-markdown-image]:only-child) {
   display: inline-block;
   margin: 0.5rem 0.5rem 0 0;
   max-width: calc(50% - 0.5rem);
   vertical-align: top;
+}
+
+[data-markdown-image] [data-slot="dialog-title"] {
+  color: inherit;
+  flex: 1;
+  font-size: 0.75rem;
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.5;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-markdown-image] [data-markdown-image-action] {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: calc(var(--vh-radius) / 2);
+  color: var(--vh-on-media, var(--vh-highlighted));
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  font: inherit;
+  height: 2rem;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  text-decoration: none;
+  width: 2rem;
+}
+
+[data-markdown-image] [data-markdown-image-action] svg {
+  height: 1rem;
+  width: 1rem;
+}
+
+@media (hover: hover) {
+  [data-markdown-image] [data-markdown-image-action]:hover {
+    background: color-mix(in oklab, var(--vh-on-media, var(--vh-highlighted)) 10%, transparent);
+  }
 }
 
 @layer components {
@@ -103,7 +146,7 @@
     font-size: inherit;
   }
 
-  [data-slot="markdown-image"] {
+  [data-slot="dialog-trigger"][data-markdown-image] {
     align-items: center;
     appearance: none;
     aspect-ratio: 4 / 3;
@@ -114,16 +157,19 @@
     cursor: zoom-in;
     display: inline-flex;
     font: inherit;
+    gap: 0;
     height: auto;
     justify-content: center;
     max-width: 100%;
     overflow: hidden;
     padding: 0;
+    user-select: auto;
     vertical-align: top;
+    white-space: normal;
     width: 13rem;
   }
 
-  [data-slot="markdown-image"] img {
+  [data-slot="dialog-trigger"][data-markdown-image] img {
     display: block;
     height: 100%;
     object-fit: cover;
@@ -137,25 +183,31 @@
   }
 
   /* The dialog darkens the page with the media scrim of the theme, at 80% so the toolbar text stays readable. */
-  [data-slot="markdown-image-backdrop"] {
+  [data-slot="dialog-backdrop"][data-markdown-image] {
     background: rgb(from var(--vh-media-scrim, var(--vh-bg-elevated)) r g b / 80%);
+    border: 0;
     inset: 0;
     position: fixed;
     z-index: 59;
   }
 
-  [data-slot="markdown-image-dialog"] {
+  [data-slot="dialog-content"][data-markdown-image] {
     background: transparent;
     border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    color: inherit;
     display: flex;
     flex-direction: column;
+    gap: 1rem;
     height: max-content;
     inset: 0;
     margin: auto;
     max-height: 92dvh;
     max-width: 92vw;
     outline: none;
-    padding: 0;
+    overflow: visible;
+    padding: 1.5rem;
     position: fixed;
     width: max-content;
     z-index: 60;
@@ -168,44 +220,6 @@
     flex: none;
     gap: 0.25rem;
     padding-bottom: 0.5rem;
-  }
-
-  [data-slot="markdown-image-name"] {
-    flex: 1;
-    font-size: 0.75rem;
-    font-weight: inherit;
-    margin: 0;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  [data-slot="markdown-image-action"] {
-    align-items: center;
-    background: transparent;
-    border: 0;
-    border-radius: var(--vh-radius);
-    color: var(--vh-on-media, var(--vh-highlighted));
-    cursor: pointer;
-    display: inline-flex;
-    flex: none;
-    height: 1.75rem;
-    justify-content: center;
-    padding: 0;
-    text-decoration: none;
-    width: 1.75rem;
-  }
-
-  [data-slot="markdown-image-action"] svg {
-    height: 1rem;
-    width: 1rem;
-  }
-
-  @media (hover: hover) {
-    [data-slot="markdown-image-action"]:hover {
-      background: color-mix(in oklab, var(--vh-on-media, var(--vh-highlighted)) 10%, transparent);
-    }
   }
 
   [data-slot="markdown-image-full"] {

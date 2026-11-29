@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Markdown } from "../markdown/index.ts";
 
-const image = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120"><rect width="160" height="120" fill="#e4e4e7"/><circle cx="56" cy="48" r="16" fill="#a1a1aa"/><path d="M0 120 60 70l30 24 28-20 42 46z" fill="#71717a"/></svg>')}`;
+const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAAB4CAIAAAD6wG44AAAB90lEQVR42u3by20CQRBF0ZcyW2czW+JCchpeWGKBEDbfrqo50g2gVYdPCaZzOn1rcDECwAIswAIswAIswIAFWIAFWIAFWIABC7AAC7AAC7AACzBgARZgARZgARZgwAK8oG070hoFvG3H28HrCvwnLeauwHfRYm4G/LAu4wbAT+oyLg38El3GRYFfqMsYMODmuowBA26uyxgwYMCAAQMGvGPgt+oy9g4GDBgwYMCAAQP2WzRdwID9HwwYMGDPZAH2VCVgz0W72UDX3SS0bhfK/WDAAizAAizAAqzmwIfD12/wBgKfdRkPBL7QZTwK+Kou4yHAN3SLMy8/WwbQljWucLaM0S1lXOdsmaRbxLjU2TJMdzlztYNlpO6SUdY8WEbSfn6UZQ+WwbqfGWXxF19m6757mvU/YLIH3TdNs8UHTHai+9ppNvoSyU5oXzjNXltCdqX75EzbrQjLgNfqPjbTpmtg9ql770ybroELgOvo/nOm7VaEZcDVaP8z1qZr4ALgyrpXx9pxB1wGXF/3Yqwdd8BlwF10z2PtuAMuA+6l22g5WA/Mpohx6AKm29g4dGcbh+5s46CdbRy6s41Dd7Zx6M42Dt3ZxkE72zh0ZxuH7mzj0AVMt7Fx0M42Dt3ZxqE72zh0ZxuH7mzjoJ1tHLqzjUN3tnHozu4HSpuJZ/Vz0hEAAAAASUVORK5CYII=";
 
 const value = `## Deploy notes
 

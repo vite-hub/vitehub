@@ -114,6 +114,8 @@ const pages: Record<string, string> = {
   TraceIcon: "trace",
   TraceLine: "trace",
   TraceTitle: "trace",
+  MarkdownCodeBlock: "markdown",
+  MarkdownImage: "markdown",
 };
 
 // The documented parts of `vite-hub/ui/workspace`. A new documented part needs a page here.

@@ -2,7 +2,7 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, 
 import { Input, InputGroup } from "@ui-sdk/vue/input";
 import { Menu, MenuCheckboxItem, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIcon, MenuItemIndicator, MenuSeparator, MenuTrigger } from "@ui-sdk/vue/menu";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/vue/tabs";
-import { cloneVNode, type Component, computed, defineAsyncComponent, defineComponent, h, isVNode, nextTick, onMounted, ref, type PropType, type VNode } from "vue";
+import { cloneVNode, computed, defineAsyncComponent, defineComponent, h, isVNode, nextTick, onMounted, ref, type PropType, type VNode } from "vue";
 
 import { useViteHubUIIcons } from "../config.ts";
 import { useUIComponent, type ViteHubUIComponents } from "../internal/nuxt-ui.ts";

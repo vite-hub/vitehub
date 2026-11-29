@@ -613,7 +613,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await fence.locator("[data-slot=copy-button]").click();
         assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^export default defineEventHandler/);
         await markdown.getByRole("button", { name: "Preview Preview of the deploy" }).click();
-        const preview = page.locator("[data-slot=markdown-image-dialog]");
+        const preview = page.locator("[data-slot=dialog-content][data-markdown-image]");
         await preview.waitFor();
         assert.equal(await preview.evaluate((element) => getComputedStyle(element).position), "fixed");
         await preview.getByRole("button", { name: "Close image preview" }).click();
