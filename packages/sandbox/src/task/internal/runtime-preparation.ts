@@ -11,7 +11,7 @@ import { isPlainObject } from '@vite-hub/internal/object'
 import { basename, dirname, resolve } from 'pathe'
 
 import { discoverSandboxTaskDefinitions } from '../discovery'
-import { createSandboxTaskFeaturePlan, resolveSandboxTaskFeatureConfig, sandboxTaskRuntimeLocalProviderSpecifier, sandboxTaskRuntimeSpecifier, sandboxTaskRuntimeStateSpecifier } from '../feature'
+import { createSandboxTaskFeaturePlan, resolveSandboxTaskFeatureConfig, sandboxTaskEntryFilename, sandboxTaskRuntimeLocalProviderSpecifier, sandboxTaskRuntimeSpecifier, sandboxTaskRuntimeStateSpecifier } from '../feature'
 import { getSandboxTaskFeatureDriver } from '../module-types'
 import { createSandboxTaskTypeTemplateContents, sandboxTaskTypeTemplateFilename } from '../type-template'
 import {
@@ -207,7 +207,7 @@ function createSandboxTaskRuntimeFacadeContents(
     '',
     `setSandboxTaskRuntimeConfig(${JSON.stringify(runtimeConfig, null, 2)})`,
     ...(localDev
-      ? [`setSandboxTaskRuntimeLocalProvider(async () => (await import(${JSON.stringify(sandboxTaskRuntimeLocalProviderSpecifier)})).resolveLocalTaskSandbox())`]
+      ? [`setSandboxTaskRuntimeLocalProvider(async config => await (await import(${JSON.stringify(sandboxTaskRuntimeLocalProviderSpecifier)})).resolveLocalTaskSandbox(config))`]
       : []),
     'setSandboxTaskRuntimeRegistry(sandboxTaskRegistry)',
     '',
@@ -478,6 +478,7 @@ export async function prepareSandboxTaskRuntime(options: {
     return {
       aliases: {} as AliasMap,
       definitions,
+      entryFile: undefined,
       files,
       hosting: context.hosting,
       localDev: false,
@@ -489,10 +490,11 @@ export async function prepareSandboxTaskRuntime(options: {
   }
 
   const localDev = context.command === 'serve' && !context.config.remote
-  if (localDev && process.platform === 'win32')
+  if (localDev && context.config.unsafeHostProcess && process.platform === 'win32')
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_LOCAL_WINDOWS()
 
   const facadeFile = resolve(ensureGeneratedDir(rootDir, 'sandbox-task'), 'runtime/sandbox-task.mjs')
+  const entryFile = resolve(ensureGeneratedDir(rootDir, 'sandbox-task'), sandboxTaskEntryFilename)
   const plan = await createSandboxTaskFeaturePlan(
     context.config,
     definitions,
@@ -512,6 +514,7 @@ export async function prepareSandboxTaskRuntime(options: {
       aliases,
       cloudflare: plan.cloudflare,
       definitions,
+      entryFile,
       files: [],
       hosting: context.hosting,
       localDev,
@@ -538,6 +541,7 @@ export async function prepareSandboxTaskRuntime(options: {
     aliases,
     cloudflare: plan.cloudflare,
     definitions,
+    entryFile,
     files: [
       facadeFile,
       ...Array.from(emitted.values(), artifact => artifact.dst),

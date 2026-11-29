@@ -47,9 +47,9 @@ export default defineAuth({
 
 When the deployment sets [`VITEHUB_SECRET`](/docs/env/app-secret), you need no Better Auth secret. Without `secret`, `secrets`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_SECRETS`, or `AUTH_SECRET`, Auth signs with `deriveSecret('vitehub:auth')`.
 
-- Auth reads `VITEHUB_SECRET` from the process environment and the request's Cloudflare bindings.
-- A configured Better Auth secret always wins.
-- With no secret at all, Better Auth uses a development default and throws in production.
+- Auth reads `VITEHUB_SECRET`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_SECRETS`, and `AUTH_SECRET` from the process environment and the request's Cloudflare bindings.
+- A configured Better Auth secret takes precedence over `VITEHUB_SECRET`.
+- Without a configured secret, Better Auth can use its development default on a development server. A production build or server fails Auth requests with `AUTH_SECRET_MISSING`, even without `NODE_ENV=production`.
 - A root secret shorter than 32 characters throws `AUTH_R0016`.
 - Rotating `VITEHUB_SECRET` signs out every session.
 
@@ -372,11 +372,19 @@ export default defineAuth({
 })
 ```
 
+Install Database, and Drizzle Kit to write the migration of the tables. Then generate and apply it:
+
+```bash pm
+pnpm add @vite-hub/database
+pnpm add -D drizzle-kit@1.0.0-rc.6
+```
+
 ```bash [Terminal]
 pnpm vitehub database generate
 pnpm vitehub database migrate
 ```
 
+- `authDatabase()` turns the Database on. You do not set `database` in `vitehub()`. `database: false` with `authDatabase()` fails the build with `AUTH_DATABASE_DISABLED`.
 - `authDatabase()` uses the `default` Database. For a Named Database, pass its name, such as `authDatabase('content')`. Write the call inline in `defineAuth()`, in the object or the object the callback returns, so the Vite integration can read it.
 - Keep one unconditional Database target. A callback must return one object with the inline call. Branches cannot pick another target. Other runtime options still work.
 - The tables use text IDs and references. Use Better Auth's default ID generator or a custom function that returns strings. `advanced.database.generateId` values `serial`, `uuid`, and `false` need another adapter and your own schema. `authDatabase()` rejects them with `AUTH_C0053`.
@@ -387,6 +395,28 @@ pnpm vitehub database migrate
 - Without the tables, the adapter fails with `AUTH_R0019`. It never falls back to the in-memory store.
 
 If you upgrade an existing app and want to keep the Admin columns, add `admin()` before running `vitehub database generate`. Otherwise, the generated migration drops those columns and `vitehub database migrate` refuses to apply it by default. If you intend to drop them, review the generated SQL and follow the [data-loss migration instructions](/docs/database/configure#apply-migrations).
+
+### Deploy to Cloudflare D1
+
+A Cloudflare build keeps the tables in D1, and it needs the name and the ID of the D1 database. Without a Database Definition, the `default` Database has no D1 ID, and the build fails with `DATABASE_MISSING_D1_RESOURCE`. Create the database, then name it in a Database Definition. `schema: {}` is enough when the Database has only the Auth tables:
+
+```bash [Terminal]
+pnpm wrangler d1 create app-db
+```
+
+```ts [server/databases/default.ts]
+import { defineDatabase } from 'vite-hub/database'
+
+export default defineDatabase({
+  cloudflare: {
+    databaseId: process.env.CLOUDFLARE_D1_DATABASE_ID,
+    databaseName: process.env.CLOUDFLARE_D1_DATABASE_NAME,
+  },
+  schema: {},
+})
+```
+
+Set both variables before you build. To let ViteHub create the database, set only `databaseName` and run `pnpm vitehub provision run --host cloudflare`. Then generate the migration, build, and apply it with Wrangler, as [Use Cloudflare D1](/docs/guides/cloudflare-d1#generate-and-apply-the-d1-migration) shows.
 
 ### Add fields and plugin tables
 

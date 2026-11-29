@@ -62,7 +62,7 @@ The layer loads the threads of the subject, draws a pin for each, and shows a to
 - `Esc` outside a composer leaves comment mode.
 - Hover a pin to preview its thread. Click it to open the thread, reply, resolve, or reopen.
 - Resolved threads have no pin until the Resolved filter is on.
-- `?comment=<n>` in the URL opens thread `n` when the page loads.
+- `?comment=<n>` in the URL opens thread `n` when the page loads. A thread on the whole page opens in the island.
 - Type `@` to mention a person. The client's `users` call finds people. Names that start with your text come first, then names with a later word that starts with it. Accents and case do not count, so `@jose` finds José. People who already wrote in the thread come first. You are never in the list.
 - In the mention menu, arrow keys move, `Enter` or `Tab` picks, and `Esc` closes only the menu. `Shift+Enter` still breaks the line.
 - When `@` and two or more letters find no one, the menu shows one line instead of a list: "No one by that name can be mentioned here.", or "Could not load people." when the lookup fails. The composer logs the error with `console.warn`. The line is not an option, so `Enter` and `Tab` do not pick it. After a space, the menu stays closed, because the text is then more likely a sentence.
@@ -70,7 +70,9 @@ The layer loads the threads of the subject, draws a pin for each, and shows a to
 - Paste, drop, or pick files when the app gives an `upload` function. See [Attachments](#attachments).
 - Select text, then press `C`: the comment is about that text.
 - A pin drops when the pointer goes up without moving. A touch that scrolls drops nothing.
-- In comment mode, `Enter` starts a comment on the focused element. The toolbar button "Comment on page" comments on the whole page.
+- In comment mode, `Enter` starts a comment on the focused element.
+- Comments on the whole page live in the island at the top center of the screen. It shows the faces and the count of the open whole-page threads. In comment mode, for people who may comment, it also says "Comment on the whole page". A click opens it as a card with those threads and a box for a new one. The box has focus when the card opened to comment. Click a thread to open it in the card, and Back returns to the list. `Esc` or a click outside closes the card, unless the box has text. The island has no pin, and it hides with the comments.
+- The trigger uses the shared press effect, and the card opens at once. Nothing moves when the page loads or with reduced motion. Set `--vh-comment-island-top` to move it down, for example under a bar at the top.
 - A draft pin has no number. The server gives it one on send.
 - A drag in comment mode draws an area, with its corners and size while the drag lasts. The comment is about that area.
 - With `placement="margin"`, every thread is a card in a column on the right edge of the screen, level with its pin. Click a card or its pin to open the thread in that card and reply there. A new comment is written there too. On a screen narrower than 900px, threads open beside their pins.
@@ -89,6 +91,10 @@ CommentLayer
 │       ├── CommentReply (one per message)
 │       └── CommentComposer (variant="reply")
 ├── CommentComposer (the new comment)
+├── the island (comments on the whole page)
+│   ├── the list of whole-page threads
+│   ├── CommentThread (navigation="back")
+│   └── CommentComposer (a comment on the whole page)
 ├── CommentToolbar
 └── CommentList
     └── CommentFilters
@@ -99,7 +105,7 @@ CommentPanel
 └── CommentComposer (a comment on the whole page)
 ```
 
-Every part has a `data-slot`, as in shadcn/ui: `comment-layer`, `comment-pin`, `comment-thread`, `comment-reply`, `comment-composer`, `comment-selection-bar`, `comment-mention`, `comment-list`, `comment-filters`, `comment-toolbar`, and `comment-panel`. The default styles sit in the `components` layer of `vite-hub/ui/styles.css`, so utility classes override them.
+Every part has a `data-slot`, as in shadcn/ui: `comment-layer`, `comment-pin`, `comment-thread`, `comment-reply`, `comment-composer`, `comment-selection-bar`, `comment-mention`, `comment-list`, `comment-filters`, `comment-toolbar`, `comment-panel`, and `comment-page-island`. The island has `data-state`: `none`, `count`, `hint`, or `open`. The default styles sit in the `components` layer of `vite-hub/ui/styles.css`, so utility classes override them.
 
 ## Build your own layout
 
@@ -246,7 +252,7 @@ const comments = useComments({
 });
 ```
 
-`CommentLayer`, `CommentPanel`, and `CommentThread` also take a `can` prop, which wins over the state. `readOnly` hides every control.
+`CommentLayer`, `CommentPanel`, and `CommentThread` also take a `can` prop, which wins over the state. `readOnly` hides every built-in control. What you put in a slot such as `footer` or `actions` still shows, so check `readOnly` or `can` yourself before rendering actions there. Set `canComment` to `false` on `CommentLayer` to hide the new whole-page draft without changing what a reader can do in an existing thread.
 
 > [!WARNING]
 > These rules only hide controls. The server must still check each request.
@@ -336,6 +342,7 @@ In read-only threads and previews, the slot receives the delivery state but no a
 | `CommentThread` | `after` | `{ thread }` | Below the messages, above the reply box. |
 | `CommentReply` | `body` | `{ message }` | Instead of the Markdown body. |
 | `CommentReply` | `attachments` | `{ message }` | Instead of the default attachments. |
+| `CommentReply` | `footer` | `{ message }` | Below the text and attachments, such as actions on the message. Hidden while editing and in previews. |
 | `CommentReply` | `status` | `{ message, delivery, retry, dismiss, edit }` | Below a message that waits in the outbox. Nothing renders without it. |
 | `CommentComposer` | `extra` | | Above the text field, such as a suggested-change field. |
 | `CommentComposer` | `mention-item` | `{ person, active }` | Each person of the mention menu. |
@@ -346,7 +353,7 @@ In read-only threads and previews, the slot receives the delivery state but no a
 | `CommentPanel` | `group-header` | `{ group, threads }` | A row group heading. See `group`. |
 | `CommentPanel` | `list-actions` | | At the end of the list's top row, beside Open and Resolved. |
 
-`CommentThread` passes `body`, `attachments`, `status`, `extra`, `mention-item`, and `mention-empty` to its messages and reply box. `CommentPanel` passes every slot to its thread, and `extra`, `mention-item`, and `mention-empty` to its page box.
+`CommentThread` passes `body`, `attachments`, `footer`, `status`, `extra`, `mention-item`, and `mention-empty` to its messages and reply box. `CommentPanel` passes every slot to its thread, and `extra`, `mention-item`, and `mention-empty` to its page box.
 
 ::example{name="CommentThreadSlotsExample" height=8}
 ::
@@ -548,6 +555,7 @@ The page overlay. Renders a `div` with `data-slot="comment-layer"`. Give it a `c
 | `people` | `AvatarStackPerson[]` | `[]` | People on the page, shown in the toolbar's [Avatar Stack](/docs/ui/avatar-stack). |
 | `hotkey` | `string \| false` | `"c"` | The key of comment mode. |
 | `readOnly` | `boolean` | `false` | Hide reply, edit, delete, and status controls. |
+| `canComment` | `boolean` | `true` | Allow a new whole-page draft without affecting permissions on existing threads. |
 | `subjectUrl` | `(subject: CommentSubject) => string \| undefined` | | The page URL of a subject, for links of non-page threads. |
 | `can` | `(action, { thread, message }) => boolean` | | What the user may do in a thread. Defaults to the state's `can`. See [Permissions](#permissions). |
 | `navigate` | `(href: string) => void` | | Opens the page of a listed thread. Defaults to `location.assign`. |
@@ -656,7 +664,7 @@ The component ref exposes `close()`. Call it when a parent dialog or panel wants
 | `actions` | `{ thread }` | More header buttons, before Resolve. |
 | `anchor` | `{ thread }` | What the thread is about. Replaces the selected-text quote. |
 | `after` | `{ thread }` | Below the messages, above the reply box. |
-| `body`, `attachments` | `{ message }` | Passed on to each `CommentReply`. |
+| `body`, `attachments`, `footer` | `{ message }` | Passed on to each `CommentReply`. |
 | `status` | `{ message, delivery, retry, dismiss, edit }` | Passed on to each `CommentReply`. |
 | `extra`, `mention-item`, `mention-empty` | | Passed on to the reply box. |
 
@@ -689,6 +697,7 @@ Edit and Delete show when you give their handlers. An unchanged edit keeps its m
 | --- | --- | --- |
 | `body` | `{ message }` | Replaces the Markdown body. |
 | `attachments` | `{ message }` | Replaces the default attachment list. |
+| `footer` | `{ message }` | Below the text and attachments, such as actions on the message. Hidden while editing and in `compact`. |
 | `status` | `{ message, delivery, retry, dismiss, edit }` | Below the message while it waits in the outbox. `delivery` has `status` (`pending` or `failed`) and `error`. |
 | `mention-item` | `{ person, active }` | Passed on to the edit box. |
 | `mention-empty` | `{ query, failed }` | Passed on to the edit box. |
@@ -759,6 +768,8 @@ The thread list, one thread, and a page box in one surface. Renders a `section` 
 | `thread` | `string \| null` | | The open thread id. Use `v-model:thread`. Without it, the panel keeps its own. |
 | `status` | `"open" \| "resolved"` | | Which threads the list shows. Use `v-model:status`. Defaults to `"open"`. |
 | `title` | `string` | `"Comments"` | The heading of the list. |
+| `heading` | `boolean` | `true` | Show `title` above the list. Set `false` when the frame around the panel already names it. `title` still labels the list for screen readers. |
+| `composer` | `boolean` | `true` | Show the page box under the list. Set `false` when the page has another way to comment on the whole page. |
 | `readOnly` | `boolean` | `false` | Hide the page box and all reply, edit, delete, and status controls. |
 | `can` | `(action, { thread, message }) => boolean` | | What the user may do in a thread. Defaults to the state's `can`. |
 | `upload` | `(files: File[]) => Promise<string[]>` | | Stores files and returns their keys. Takes precedence over `queueFiles`. |
