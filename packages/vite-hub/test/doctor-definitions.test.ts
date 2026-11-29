@@ -153,10 +153,11 @@ describe("vitehub/no-module-scope-dispatch", () => {
     })).toEqual(["VHUB0017", "VHUB0017"])
   })
 
-  it("accepts dispatch calls in handlers and test files", async () => {
+  it("accepts dispatch calls in handlers and test files, and a useQueue() client at module scope", async () => {
     expect(await codes(noModuleScopeDispatch, {
       "server/api/a.ts": 'import { sendQueue } from "vite-hub/queue"\nexport default defineEventHandler(async () => { await sendQueue("warmup", {}) })\n',
       "server/queues/a.test.ts": 'import { sendQueue } from "vite-hub/queue"\nawait sendQueue("warmup", {})\n',
+      "server/utils/welcome.ts": 'import { useQueue } from "vite-hub/queue"\nexport const welcome = useQueue("welcome")\n',
     })).toEqual([])
   })
 })
@@ -166,14 +167,16 @@ describe("vitehub/no-destructure-non-tuples", () => {
     expect(await codes(noDestructureNonTuples, {
       "server/api/a.ts": [
         'import { deferWorkflow } from "vite-hub/workflow"',
-        'import { useQueue } from "vite-hub/queue"',
+        'import { dynamicQueue, useQueue } from "vite-hub/queue"',
         "export async function run() {",
-        '  const [error, queue] = await useQueue("welcome-email")',
         '  const [deferred] = await deferWorkflow("onboard", {})',
-        "  return { error, queue }",
+        '  const [error, queue] = useQueue("welcome-email")',
+        '  const [awaitedError, awaited] = await useQueue("welcome-email")',
+        '  const [dynamicError, dynamic] = dynamicQueue.use("welcome-email")',
+        "  return { deferred, error, queue, awaitedError, awaited, dynamicError, dynamic }",
         "}",
       ].join("\n"),
-    })).toEqual(["VHUB0018", "VHUB0018"])
+    })).toEqual(Array(4).fill("VHUB0018"))
   })
 
   it("accepts the tuple form of the calls that returned their value before", async () => {
