@@ -20,7 +20,7 @@ const PLACEHOLDERS = {
     KV_REST_API_TOKEN: "local-placeholder",
     KV_REST_API_URL: "https://localhost.invalid",
     TURSO_AUTH_TOKEN: "local-placeholder",
-    TURSO_DATABASE_URL: "file:.vitehub/local-e2e.db",
+    TURSO_DATABASE_URL: "http://127.0.0.1:8080",
     VITEHUB_WORKSPACE_BLOB_PREFIX: "local/vite",
   },
 }

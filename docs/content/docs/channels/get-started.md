@@ -147,6 +147,17 @@ The handler runs once. Because `webhook()` hashes the body to make the delivery 
 `pnpm vitehub channels list` shows `alerts` and `builds` with `-` as the Agent, because they run without one. `pnpm vitehub channels deliveries builds` lists both requests. The second one has the reason `duplicate`.
 ::
 
+## Run the build on Node
+
+Stop the dev server to free port `3000`, then build and start the app:
+
+```bash [commands/build-node]
+pnpm build
+BUILDS_WEBHOOK_SECRET=local-secret node .output/server/index.mjs
+```
+
+Send the same `curl` requests again. The webhook keeps its deliveries in Agent State. A Node build uses the SQLite file `.vitehub/data/agent-state.sqlite` in the directory where the server starts, so a restart keeps them. Run one instance with this file. To share deliveries between instances, add a Postgres Database named `default`, or set `VITEHUB_AGENT_STATE_URL` to a remote libSQL URL. See [Agent State defaults by host](/docs/agents/chat-history-sessions#partition-transcripts).
+
 ## Connect a real service
 
 Use an adapter that calls the service API. Read its API key or webhook secret from Server Env, so the secret stays in server code. Channels does not retry a failed outbound send.

@@ -265,8 +265,23 @@ const channelsList = defineOperation({
   section: "channels",
 })
 
+interface ChannelThreadsView {
+  nextCursor?: string
+  threads: readonly { invocationCount: number, lastMessageAt: string, participants: readonly string[], thread: string, title?: string }[]
+}
+
+function formatThreads({ nextCursor, threads }: ChannelThreadsView): string {
+  if (threads.length === 0) return "No threads.\n"
+  const rows = table([
+    ["LAST ACTIVITY", "THREAD", "TITLE", "INVOCATIONS", "PARTICIPANTS"],
+    ...threads.map(thread => [thread.lastMessageAt, thread.thread, thread.title ?? "-", String(thread.invocationCount), thread.participants.join(", ") || "-"]
+      .map(cell => cell.replace(/[\r\n\u2028\u2029]+/g, " "))),
+  ])
+  return `${rows}\n${nextCursor ? `More threads: add --cursor ${nextCursor}\n` : ""}`
+}
+
 const channelsThreads = defineOperation({
-  cli: { positional: ["agent", "channel"] },
+  cli: { format: formatThreads, positional: ["agent", "channel"] },
   description: "List the conversation threads of a Channel, most recent first.",
   input: v.strictObject({ agent: optionalAgent, channel: text, cursor: v.optional(text), limit: page(maximumThreads) }),
   kind: "read",

@@ -76,7 +76,7 @@ declare const __VITEHUB_AUTH_DEV__: boolean | undefined
  * True on a development server. The Auth Vite plugin sets `__VITEHUB_AUTH_DEV__` in the server bundle: `true` for
  * `vite dev` and a Nitro dev server, `false` for a build. A Cloudflare Worker has no `NODE_ENV`, so the flag decides there.
  */
-function isDevelopmentServer(): boolean {
+export function isDevelopmentServer(): boolean {
   if (typeof __VITEHUB_AUTH_DEV__ === "boolean") return __VITEHUB_AUTH_DEV__
   if (getViteHubTestMode()) return true
   // Code that a ViteHub build did not bundle, such as a test runner, has no flag.

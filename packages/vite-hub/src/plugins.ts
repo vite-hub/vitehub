@@ -32,7 +32,7 @@ import { assertEmailBuildDriver, assertFeatureSupported, assertHostService, defa
 import type { HostSelectedService } from "./internal/feature-support.ts"
 import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, isPackageInstalled, isPackageInstalledInApp, optionalFeaturePackages, requireOptionalOwner } from "./internal/optional-owners.ts"
 import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
-import { featureOptionsResolved, withCmsPresetPlugins } from "./internal/cms-preset-features.ts"
+import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsPresetPlugins } from "./internal/cms-preset-features.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
 import { assertViteHubOptionKeys } from "./removed-options.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
@@ -46,11 +46,12 @@ import { cloudflareNodeDevPlugin } from "./cloudflare-node-dev.ts"
 import { miniflareDevEnvPlugin } from "./miniflare-dev-env.ts"
 import { forgeBuildCheckPlugin } from "./internal/forge-build-check.ts"
 import { drizzleBuildCheckPlugin } from "./internal/drizzle-build-check.ts"
-import { errorLogVitePlugin } from "./error-log-vite.ts"
+import { errorLogVitePlugin, resultErrorVitePlugin } from "./error-log-vite.ts"
 import { evlogBridgeVitePlugin } from "./evlog-bridge-vite.ts"
 import { defaultHealthRoute, healthVitePlugin, type HealthOptions } from "./health-vite.ts"
 import { resolveDeployManifest, writeIndexNowKeyFile, type DeployOptions } from "./deploy-options.ts"
 import { viteHubSeoPlugin, type SeoOptions } from "./seo/vite.ts"
+import { envStartCheckVitePlugin } from "./env-start-check-vite.ts"
 import { requestPolicyVitePlugin, type SameOriginWritesOptions } from "./request-policy-vite.ts"
 import { resolveSecurityPolicy, type SecurityOptions } from "./security-vite.ts"
 import { redirectsVitePlugin, resolveRedirectsPolicy, type RedirectsOptions } from "./redirects-vite.ts"
@@ -1747,6 +1748,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (logs) plugins.push(logsVitePlugin(logs))
   if (browserErrors) plugins.push(browserErrorsVitePlugin())
   if (!evlogRegistered || observabilityOptions.evlog?.enabled === false) plugins.push(errorLogVitePlugin())
+  plugins.push(resultErrorVitePlugin())
   plugins.push(evlogBridgeVitePlugin())
   const security = resolveSecurityPolicy(options.security)
   if (options.trustProxy || options.sameOriginWrites || security) plugins.push(requestPolicyVitePlugin(host, options, security))
@@ -1758,7 +1760,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       blob: blobStoreNames,
     }))
   }
-  if (envPlugin) plugins.push(envPlugin)
+  if (envPlugin) plugins.push(envPlugin, envStartCheckVitePlugin(plan.host, () => envPlugin.api.getServerEnvRegistry()))
   const redirects = resolveRedirectsPolicy(options.redirects)
   if (redirects) plugins.push(redirectsVitePlugin(redirects))
   if (options.webContainer) plugins.push(requireOptionalOwner(ownerModules.webContainerVite, "webContainer").webContainerVitePlugin(options.webContainer))
@@ -1842,6 +1844,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       // `true` comes from `server/auth.ts`. `hubAuth()` fails for the removed object form with its move fix.
       options.auth === true ? undefined : options.auth,
       {
+        databaseDisabled: options.database === false,
         importBase: "vite-hub/auth",
       },
     ))
@@ -2132,7 +2135,12 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   plugins.push(viteHubTypesPlugin({
     additionalProjectRoots: [options.connections, options.schedule]
       .flatMap(feature => feature && feature !== true && feature.projectRoot ? [feature.projectRoot] : []),
-    disabledTypeFiles: [...workflowEnabled ? [] : ["workflow.d.ts"], ...options.schedule ? [] : ["schedule.d.ts"], ...blobEnabled ? [] : ["types/blob.d.ts"]],
+    disabledTypeFiles: [
+      ...options.agent ? [] : ["types/agents.d.ts"],
+      ...workflowEnabled ? [] : ["workflow.d.ts"],
+      ...options.schedule ? [] : ["schedule.d.ts"],
+      ...blobEnabled ? [] : ["types/blob.d.ts"],
+    ],
     prepareSources: sourcePlugin.api.prepareSources,
   }))
   // Nitro is the host output. These plugins run its config hooks after ViteHub's, whether `vitehub()` includes Nitro
@@ -2154,13 +2162,16 @@ export function viteHubPlugins(options: ViteHubOptions, reportVersionError = tru
   if (featureOptionsResolved(options)) return create(options)
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }
   const earlyOptions = { ...options, database: false as const }
-  const rootPlugin = (validate?: () => void) => withPrintedDiagnostics(definitionFeaturesRootPlugin(earlyOptions, project, validate))
+  const rootPlugin = (rootOptions = earlyOptions, validate?: () => void) => withPrintedDiagnostics(definitionFeaturesRootPlugin(rootOptions, project, validate))
+  const build = (configured: ViteHubOptions) => configured.auth === undefined
+    ? [...withAuthDefinitionPlugins(configured, create), rootPlugin({ ...earlyOptions, auth: false })]
+    : [...create(configured), rootPlugin()]
   try {
     const resolved = resolveDefinitionFeatures(earlyOptions, project)
-    if (resolved !== earlyOptions) return [...create({ ...resolved, database: options.database }), rootPlugin()]
+    if (resolved !== earlyOptions) return build({ ...resolved, database: options.database })
   }
   catch (error) {
-    return [rootPlugin(() => { throw error })]
+    return [rootPlugin(earlyOptions, () => { throw error })]
   }
-  return [...create(options), rootPlugin()]
+  return build(options)
 }

@@ -193,6 +193,28 @@ describe("discoverViteWorkspaceDefinitions contributions", () => {
 })
 
 describe("inspectWorkspaceDefinitions contributions", () => {
+  it("reads Sources from the registered export without falling back to the default", async () => {
+    const root = await createRoot()
+    const module = join(root, "handbook.ts")
+    await writeFile(module, [
+      "export default defineWorkspace({ sources: { docs: file() } })",
+      "export const handbook = defineWorkspace({ sources: { handbook: glob() } })",
+    ].join("\n"), "utf8")
+
+    const summaries = await inspectWorkspaceDefinitions({
+      plugins: [contributor([
+        { definition: { export: "handbook", module }, name: "handbook" },
+        { definition: { export: "unknown", module }, name: "unknown" },
+      ])],
+      projectRoot: root,
+      rootDir: root,
+      serverRootDir: root,
+    })
+
+    expect(summaries.find(summary => summary.name === "handbook")?.fields).toContainEqual({ label: "Sources", value: "handbook (glob)" })
+    expect(summaries.find(summary => summary.name === "unknown")?.fields).not.toContainEqual(expect.objectContaining({ label: "Sources" }))
+  })
+
   it("lists contributed Workspaces with their contributor", async () => {
     const root = await createRoot()
 
@@ -216,6 +238,41 @@ describe("inspectWorkspaceDefinitions contributions", () => {
         source: "vite-plugin-contribution",
       },
       expect.objectContaining({ file: "server/workspaces/docs.ts", name: "docs" }),
+    ])
+  })
+})
+
+describe("inspectWorkspaceDefinitions fields", () => {
+  it.each([
+    ["{ sources: { docs: glob() }, ...overrides }", "set at runtime"],
+    ["{ sources: { docs: glob() }, [key]: overrides }", "set at runtime"],
+    ["{ sources: { docs: glob(), ...overrides } }", "set at runtime"],
+    ["{ sources: { [key]: file(), docs: glob() } }", "set at runtime"],
+    ["{ sources: dynamicSources }", "set at runtime"],
+    ["{ ...overrides, sources: { docs: glob(), ['docs']: file() } }", "docs (file)"],
+  ])("reports Sources from %s as %s", async (options, value) => {
+    const root = await createRoot()
+    await writeFile(join(root, "server", "workspaces", "docs.ts"), `export default defineWorkspace(${options})\n`, "utf8")
+
+    const [summary] = await inspectWorkspaceDefinitions({ projectRoot: root, rootDir: root, serverRootDir: root })
+
+    expect(summary?.fields).toContainEqual({ label: "Sources", value })
+  })
+
+  it("lists the Sources of a flat Workspace file and names the app root as the source root", async () => {
+    const root = await createRoot()
+    await writeFile(join(root, "server", "workspaces", "docs.ts"), [
+      "import { defineWorkspace, glob } from 'vite-hub/workspace'",
+      "export default defineWorkspace({ sources: { docs: glob({ cwd: 'docs', include: '**/*.md' }), notes: notesSource } })",
+      "",
+    ].join("\n"), "utf8")
+
+    const [summary] = await inspectWorkspaceDefinitions({ projectRoot: root, rootDir: root, serverRootDir: root })
+
+    expect(summary?.fields).toEqual([
+      { label: "Kind", value: "Workspace Definition" },
+      { label: "Source root", value: "." },
+      { label: "Sources", value: "docs (glob), notes" },
     ])
   })
 })

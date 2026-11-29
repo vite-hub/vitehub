@@ -181,10 +181,12 @@ function placeAlong(center: number, size: number, start: number, end: number, le
   return at < 2 ? 0 : at > 98 ? 100 : Math.abs(at - 50) < 3 ? 50 : Math.round(at * 10) / 10
 }
 
-/** Where the pill is: its edge, its place along it, whether it is collapsed, and how far it reaches from the edge. */
+/**
+ * The pill's anchor for tool windows, which stays at the bottom corner during a temporary side placement. There it
+ * gives `beside` instead of `thickness`.
+ */
 export interface ViteHubPagePillPlace extends ViteHubPageToolsDock {
   collapsed: boolean
-  thickness: number
 }
 
 export interface ViteHubPagePillOptions {
@@ -227,7 +229,7 @@ export interface ViteHubPagePillOptions {
      */
     menu?: (button: HTMLButtonElement) => Node[]
   }
-  /** Runs when the pill docks somewhere or changes size, so windows and cards can open from it. */
+  /** Reports the anchor for tool windows when the pill docks or changes size. */
   onPlace?: (place: ViteHubPagePillPlace) => void
   /** The node that holds the pill. Default: the root element, so a router that replaces the body keeps it. */
   parent?: ParentNode
@@ -381,11 +383,18 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   mark.addEventListener("click", () => {
     if (dragged()) return
     const collapsed = !pill.hasAttribute("collapsed")
+    const from = shown
+    foldingFromSide = undefined
+    if (collapsed && from.edge !== "bottom" && bottomMarkDock(dock)) foldingFromSide = from
     // Folding waits 40ms, so the ends of the bar fade before the shape cuts through them.
     void fold.move(() => {
       collapse(collapsed)
       place(dock)
-    }, collapsed ? 40 : 0)
+    }, collapsed ? 40 : 0).then(() => {
+      if (!foldingFromSide) return
+      foldingFromSide = undefined
+      if (pill.hasAttribute("collapsed")) place(dock)
+    })
     if (markOnly()) {
       opened = !collapsed
       return
@@ -426,17 +435,26 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   }
   let dock = storedViteHubPageDock(options.storage.dock) ?? options.initial?.dock ?? { edge: "bottom", at: 50 }
   let shown = dock
-  const vertical = () => dock.edge === "left" || dock.edge === "right"
+  let foldingFromSide: ViteHubPageToolsDock | undefined
+  const bottomMarkDock = (next: ViteHubPageToolsDock): ViteHubPageToolsDock | undefined =>
+    markOnly() && !pill.hasAttribute("dragging") && next.edge === "bottom"
+      ? { edge: "bottom", at: next.at < 50 ? 0 : 100 }
+      : undefined
+  const vertical = () => shown.edge === "left" || shown.edge === "right"
+  const phoneSheet = matchMedia("(max-width: 640px)")
   const place = (next: ViteHubPageToolsDock) => {
     dock = next
-    // Keep the person's dock while a temporary mark steps aside. A drag still follows the pointer.
-    shown = markOnly() && !pill.hasAttribute("dragging") && next.edge === "bottom" ? { edge: "bottom", at: next.at < 50 ? 0 : 100 } : next
+    const collapsed = pill.hasAttribute("collapsed")
+    const corner = bottomMarkDock(next)
+    shown = corner ? collapsed ? foldingFromSide ?? corner : { edge: corner.at === 0 ? "left" : "right", at: 100 } : next
     pill.setAttribute("edge", shown.edge)
     toolbar.setAttribute("aria-orientation", shown.edge === "left" || shown.edge === "right" ? "vertical" : "horizontal")
     pill.style.setProperty("--at", String(shown.at))
-    const collapsed = pill.hasAttribute("collapsed")
-    const thickness = collapsed ? vertical() ? viteHubPageHexagonSize(pill).width : viteHubPageHexagonSize(pill).height : vertical() ? toolbar.offsetWidth : toolbar.offsetHeight
-    options.onPlace?.({ ...shown, collapsed, thickness })
+    const hexagon = viteHubPageHexagonSize(pill)
+    const thickness = collapsed ? vertical() ? hexagon.width : hexagon.height : vertical() ? toolbar.offsetWidth : toolbar.offsetHeight
+    // Open in the corner, the window stands 8px beside the upright pill, which can wrap, at the default bar height. The phone sheet spans the screen, so it stands above the pill.
+    const besidePill = corner && !collapsed && !phoneSheet.matches ? { beside: toolbar.offsetWidth + 8 } : { thickness: toolbar.offsetHeight }
+    options.onPlace?.(corner ? { ...corner, collapsed: false, ...besidePill } : { ...shown, collapsed, thickness })
     // Collapsed, the mark moves to the hexagon at the bar's center. It only translates, so the bar keeps its size and
     // the clip morph is not cut short by the resize animation below.
     mark.style.setProperty("--vitehub-mark-x", `${toolbar.clientWidth / 2 - mark.offsetLeft - mark.offsetWidth / 2}px`)
@@ -527,6 +545,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   // The initial placement callback can also end the owner's lifetime.
   if (!signal.aborted) {
     resized.observe(toolbar)
+    phoneSheet.addEventListener("change", () => place(dock), { signal })
     options.markOnly?.watch(() => {
       opened = false
       // A fold hides the focused button of a segment. The focus moves to the mark, which stays, and not to the page.
@@ -617,7 +636,7 @@ export function dragViteHubPageDock(options: ViteHubPageDragOptions): () => bool
       const x = moved.clientX - grip.x
       const y = moved.clientY - grip.y
       const edge = viteHubPageToolsEdgeAt(x, y, width, height)
-      if (edge !== options.dock().edge) options.place({ edge, at: options.dock().at })
+      if (edge !== host.getAttribute("edge")) options.place({ edge, at: options.dock().at })
       const side = edge === "left" || edge === "right"
       const { size, lead, part, margin } = options.shape(side)
       const center = (side ? y : x) - lead + size / 2

@@ -367,6 +367,18 @@ describe("Channel conversation operations", () => {
     const first = await operation("channels.threads")({ agent: "support", channel: "telegram", limit: 1 })
     expect(first.threads).toHaveLength(1)
     expect(first.nextCursor).toMatch(/^[\w-]+$/)
+    const { cli } = agentChannelOperations[1]
+    const format = cli ? cli.format : undefined
+    const printed = format?.(first) ?? ""
+    expect(printed.split("\n")[0]).toMatch(/^LAST ACTIVITY\s+THREAD\s+TITLE\s+INVOCATIONS\s+PARTICIPANTS$/)
+    expect(printed).toMatch(/\btelegram:\d+\s+-\s+1\s+Maxi\n/)
+    expect(printed).toContain(`More threads: add --cursor ${first.nextCursor}\n`)
+    const multiline = format?.({ ...first, nextCursor: undefined, threads: [{ ...first.threads[0], title: "First\r\nthread", participants: ["Maxi\nSupport"] }] }) ?? ""
+    expect(multiline.split("\n")).toEqual([
+      expect.stringMatching(/^LAST ACTIVITY\s+THREAD\s+TITLE\s+INVOCATIONS\s+PARTICIPANTS$/),
+      expect.stringMatching(/\btelegram:\d+\s+First thread\s+1\s+Maxi Support$/),
+      "",
+    ])
     // A thread that starts between two pages is not a repeat and does not shift the next page.
     await chat.say(5, "new chat", {}, 1000)
     const second = await operation("channels.threads")({ agent: "support", channel: "telegram", cursor: first.nextCursor, limit: 1 })
