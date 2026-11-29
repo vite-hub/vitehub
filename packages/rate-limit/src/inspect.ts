@@ -23,7 +23,7 @@ function summarizeRateLimitDeclaration(projectRoot: string, declaration: RateLim
     ],
     file: relativeDefinitionFile(projectRoot, declaration.source.file),
     name: declaration.name,
-    source: "require-rate-limit",
+    source: declaration.guard.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`),
   }
 }
 
