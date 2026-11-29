@@ -95,7 +95,7 @@ export function importsOf(content: string): string[] {
 }
 
 const selfName = "@vite-hub/ui";
-const engineImports = new Set([`${selfName}/diffs`, `${selfName}/file-tree`, `${selfName}/highlight`]);
+const engineImports = new Set([`${selfName}/diffs`, `${selfName}/file-tree`, `${selfName}/highlight`, `${selfName}/markdown`, `${selfName}/editor`]);
 
 export function dependenciesOf(item: string, contents: string[], versions: Record<string, string>): { registry: string[]; packages: string[] } {
   const registry = new Set<string>();

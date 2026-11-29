@@ -1,0 +1,46 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "markdown-editor",
+  "type": "registry:component",
+  "title": "Markdown editor",
+  "description": "A Markdown editor on comark-ui's Tiptap editor, with a bubble toolbar, a \"/\" menu, a drag handle, and uploads. Bind it with v-model. The editor logic is useMarkdownEditor of @vite-hub/ui/editor.",
+  "dependencies": [
+    "@tiptap/core",
+    "@tiptap/pm",
+    "@tiptap/starter-kit",
+    "@tiptap/extension-image",
+    "@tiptap/extension-list",
+    "@tiptap/extension-table",
+    "@tiptap/extension-drag-handle",
+    "@tiptap/extension-drag-handle-vue-3",
+    "@tiptap/vue-3",
+    "@floating-ui/dom",
+    "@vite-hub/ui@^0.6.2"
+  ],
+  "registryDependencies": [
+    "@vitehub/core",
+    "@vitehub/markdown"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/markdown-editor/MarkdownEditor.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"../markdown/markdown.css\";\nimport \"./markdown-editor.css\";\nimport type { AnyExtension } from \"@tiptap/core\";\nimport { type Editor, EditorContent } from \"@tiptap/vue-3\";\nimport { EditorDragHandle, EditorSuggestionMenu, EditorToolbar, typesetCss, useMarkdownEditor } from \"@vite-hub/ui/editor\";\nimport { ref, watch, type PropType } from \"vue\";\nimport type { MarkdownEditorEmits, MarkdownEditorProps, MarkdownEditorSlots } from \"./types.ts\";\n\ndefineOptions({ name: \"MarkdownEditor\", inheritAttrs: false });\nconst model = defineModel<string>();\nconst props = defineProps({\n  defaultValue: String,\n  editor: Object as PropType<Editor>,\n  upload: [String, Function] as PropType<MarkdownEditorProps[\"upload\"]>,\n  accept: Function as PropType<MarkdownEditorProps[\"accept\"]>,\n  plugins: Array as PropType<MarkdownEditorProps[\"plugins\"]>,\n  extensions: Array as PropType<AnyExtension[]>,\n});\nconst emit = defineEmits<MarkdownEditorEmits>();\ndefineSlots<MarkdownEditorSlots>();\n\nconst markdown = ref(model.value ?? props.defaultValue ?? \"\");\nwatch(model, (value) => {\n  if (value !== undefined) markdown.value = value;\n});\nwatch(markdown, (value) => {\n  if (value !== model.value) model.value = value;\n});\n\nconst { editor, toolbarItems, menuItems } = useMarkdownEditor(markdown, {\n  editor: props.editor,\n  upload: () => props.upload,\n  accept: () => props.accept,\n  plugins: props.plugins,\n  extensions: props.extensions,\n  onError: event => emit(\"error\", event),\n});\n</script>\n\n<template>\n  <div v-if=\"editor\" v-bind=\"$attrs\" data-slot=\"markdown-editor\" class=\"vh-markdown-editor\">\n    <div data-slot=\"markdown-editor-content\" class=\"vh-markdown-editor-content vh-typeset\">\n      <component :is=\"'style'\" data-comark-typeset v-html=\"typesetCss\" />\n      <EditorContent :editor=\"editor\" />\n    </div>\n    <EditorToolbar :editor=\"editor\" :items=\"toolbarItems\" layout=\"bubble\" />\n    <EditorSuggestionMenu :editor=\"editor\" :items=\"menuItems\" />\n    <EditorDragHandle :editor=\"editor\" />\n    <slot :editor=\"editor\" />\n  </div>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/markdown-editor/index.ts",
+      "type": "registry:component",
+      "content": "export { default as MarkdownEditor } from \"./MarkdownEditor.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/markdown-editor/markdown-editor.css",
+      "type": "registry:component",
+      "content": "/* MarkdownEditor: the text takes the comark typeset. The editor has no frame, so its caret shows focus. */\n@layer components {\n  :is([data-slot=\"markdown-editor-content\"], .vh-markdown-editor-content) .ProseMirror {\n    min-height: 100%;\n    outline: none;\n  }\n}\n\n/*\n * The editor parts of the ui-sdk set (`uiSdkComponents`). The kit style family draws their ui-sdk parts, and these\n * rules give them the shape of Nuxt UI's editor parts. Nuxt UI's parts carry none of these classes.\n */\n@layer components {\n  /* The bubble toolbar floats as a popup does: a ring and a soft shadow, no border. */\n  .vh-editor-toolbar[data-layout=\"bubble\"] {\n    background: var(--popover, var(--vh-bg));\n    border-width: 0;\n    box-shadow: var(--shadow-popover, 0 0 0 1px var(--vh-border));\n    color: var(--popover-foreground, var(--vh-text));\n    padding: 0.25rem;\n  }\n  .vh-editor-toolbar-root { z-index: 50; }\n\n  /* The \"/\" list is one popup: Nuxt UI's width, and at most 24rem tall. */\n  .vh-editor-suggestion-menu {\n    max-height: min(24rem, var(--available-height));\n    max-width: 15rem;\n    min-width: 12rem;\n  }\n  /* web.css styles a menu's group labels and separators, but not a trigger menu's. These match the menu's. */\n  .vh-editor-suggestion-menu [data-slot=\"trigger-menu-group-label\"] {\n    color: var(--ui-muted-foreground, var(--vh-muted));\n    font-size: 0.75rem;\n    padding: 0.375rem 0.5rem 0.25rem;\n  }\n  .vh-editor-suggestion-menu [data-slot=\"trigger-menu-separator\"] {\n    background: var(--ui-border, var(--vh-border));\n    height: 1px;\n    margin: 0.25rem -0.25rem;\n  }\n  [data-slot=\"editor-suggestion-text\"] { display: flex; flex: 1; flex-direction: column; min-width: 0; }\n  :is([data-slot=\"editor-suggestion-label\"], [data-slot=\"editor-suggestion-description\"]) {\n    overflow: hidden;\n    text-overflow: ellipsis;\n    white-space: nowrap;\n  }\n  [data-slot=\"editor-suggestion-description\"] { color: var(--muted-foreground, var(--vh-muted)); font-size: 0.75rem; }\n  /* Screen readers hear the count from the status. It takes no room. */\n  .vh-editor-suggestion-menu__status {\n    block-size: 1px;\n    clip-path: inset(50%);\n    inline-size: 1px;\n    overflow: hidden;\n    position: absolute;\n    white-space: nowrap;\n  }\n\n  /* The handle moves to the block under the pointer with the list mover of the motion layer (UEditorDragHandle). A\n     narrow screen has no room beside the text, as in Nuxt UI. */\n  .vh-editor-drag-handle {\n    align-items: center;\n    display: flex;\n    justify-content: center;\n  }\n  .vh-editor-drag-handle__handle { cursor: grab; padding-inline: 0.25rem; }\n  @media (max-width: 639.98px) {\n    .vh-editor-drag-handle { display: none; }\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/markdown-editor/types.ts",
+      "type": "registry:component",
+      "content": "import type { AnyExtension } from \"@tiptap/core\";\nimport type { Editor } from \"@tiptap/vue-3\";\nimport type { MarkdownEditorError, MarkdownEditorUpload, UseMarkdownEditorOptions } from \"@vite-hub/ui/editor\";\n\nexport type { MarkdownEditorError, MarkdownEditorUpload };\n\nexport interface MarkdownEditorProps {\n  defaultValue?: string;\n  editor?: Editor;\n  upload?: string | MarkdownEditorUpload;\n  accept?: (file: File) => boolean;\n  plugins?: UseMarkdownEditorOptions[\"plugins\"];\n  extensions?: AnyExtension[];\n}\n\nexport interface MarkdownEditorEmits {\n  \"update:modelValue\": [value: string];\n  error: [event: MarkdownEditorError];\n}\n\nexport interface MarkdownEditorSlots {\n  default?: (props: { editor: Editor }) => unknown;\n}\n"
+    }
+  ]
+}

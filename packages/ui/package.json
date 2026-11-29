@@ -44,6 +44,11 @@
       "import": "./dist/diffs.js",
       "default": "./dist/diffs.js"
     },
+    "./editor": {
+      "types": "./dist/editor.d.ts",
+      "import": "./dist/editor.js",
+      "default": "./dist/editor.js"
+    },
     "./file-tree": {
       "types": "./dist/file-tree.d.ts",
       "import": "./dist/file-tree.js",
@@ -58,6 +63,11 @@
       "types": "./dist/highlight.d.ts",
       "import": "./dist/highlight.js",
       "default": "./dist/highlight.js"
+    },
+    "./markdown": {
+      "types": "./dist/markdown.d.ts",
+      "import": "./dist/markdown.js",
+      "default": "./dist/markdown.js"
     },
     "./markdown-editor": {
       "types": "./dist/markdown-editor.d.ts",

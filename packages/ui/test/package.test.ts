@@ -61,7 +61,7 @@ const sourceStylesheet = readFileSync(new URL("../styles.css", import.meta.url),
 
 // The root holds every component. An entry of its own is only for parts whose dependencies a chat page must not load, and
 // for modules that load without the components: the theme, which apps import from nuxt.config, and the share links.
-const publicEntries = [".", "./diffs", "./file-tree", "./headless", "./highlight", "./markdown-editor", "./motion", "./motion/core", "./nuxt", "./playground", "./theme", "./vite", "./workspace"];
+const publicEntries = [".", "./diffs", "./editor", "./file-tree", "./headless", "./highlight", "./markdown", "./markdown-editor", "./motion", "./motion/core", "./nuxt", "./playground", "./theme", "./vite", "./workspace"];
 
 describe("@vite-hub/ui package contract", () => {
   it("exposes the documented entrypoints", () => {
@@ -78,7 +78,7 @@ describe("@vite-hub/ui package contract", () => {
       "@floating-ui/dom": { optional: true },
       "@iconify-json/lucide": { optional: true },
       "@nuxt/ui": { optional: true },
-      // MarkdownEditor's Tiptap, only for apps that import @vite-hub/ui/markdown-editor.
+      // MarkdownEditor's Tiptap, only for apps that import @vite-hub/ui/markdown-editor or @vite-hub/ui/editor.
       "@tiptap/core": { optional: true },
       "@tiptap/extension-drag-handle": { optional: true },
       "@tiptap/extension-drag-handle-vue-3": { optional: true },
@@ -131,9 +131,8 @@ describe("@vite-hub/ui package contract", () => {
   it("keeps Tiptap out of the root barrel and its own dependency", () => {
     const dist = new URL("../dist/", import.meta.url);
     expect(readFileSync(new URL("index.js", dist), "utf8")).not.toContain("@tiptap/");
-    // Bundled Tiptap would be a second copy beside the one Nuxt UI's editor menus use.
-    const editor = readdirSync(dist).find((name) => /^markdown-editor-[^/]+\.js$/.test(name));
-    expect(editor && readFileSync(new URL(editor, dist), "utf8")).toMatch(/from\s*"@tiptap\/vue-3"/);
+    // Bundled Tiptap would be a second copy beside the one the app installs.
+    expect(readFileSync(new URL("markdown-editor.js", dist), "utf8")).toMatch(/from\s*"@tiptap\/vue-3"/);
   });
 
   it("keeps KaTeX out of the global stylesheet", () => {

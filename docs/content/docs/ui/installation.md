@@ -144,7 +144,6 @@ export default defineNuxtConfig({
     public: {
       viteHubUI: {
         defaults: {
-          markdown: { class: "vh-typeset vh-typeset-chat" },
           messageScroller: { edgeThreshold: 8, previousItemPeek: 64 },
         },
       },
@@ -157,7 +156,6 @@ export default defineNuxtConfig({
 app.use(
   createViteHubUI({
     defaults: {
-      markdown: { class: "vh-typeset vh-typeset-chat" },
       messageScroller: { edgeThreshold: 8, previousItemPeek: 64 },
     },
   }),
@@ -166,7 +164,6 @@ app.use(
 
 | Default                            | Initial value                | Used by                                |
 | ---------------------------------- | ---------------------------- | -------------------------------------- |
-| `markdown.class`                   | `vh-typeset vh-typeset-chat` | `Markdown`                        |
 | `messageScroller.edgeThreshold`    | `8`                          | `Chat` when its prop is not set   |
 | `messageScroller.previousItemPeek` | `64`                         | `Chat` when its prop is not set   |
 
