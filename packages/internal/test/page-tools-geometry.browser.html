@@ -230,13 +230,20 @@
         assert(state() === "bottom 100 true", `mark page: folded in the bottom corner, got ${state()}`)
         const bar = pageBar.getBoundingClientRect()
         const pageControlAtCenter = () => document.elementFromPoint(bar.x + bar.width / 2, bar.y + bar.height / 2)
+        const panel = () => document.querySelector("vitehub-window").shadowRoot.querySelector(".window").getBoundingClientRect()
+        const box = rect => `${rect.left}-${rect.right}, ${rect.top}-${rect.bottom}`
+        const meets = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+        const windowClear = when => {
+          const window = panel()
+          assert(!meets(window, pill.getBoundingClientRect()), `mark page: ${when}, the open window (${box(window)}) meets the pill (${box(pill.getBoundingClientRect())})`)
+          assert(!meets(window, bar), `mark page: ${when}, the open window (${box(window)}) covers the page's bar (${box(bar)})`)
+        }
         if (innerWidth >= 700) {
           toolWindow.show()
           await rest()
+          windowClear("with the folded mark")
           assert(pageControlAtCenter() === pageBar, "mark page: the retained window starts clear of the page control")
         }
-        const panel = () => document.querySelector("vitehub-window")?.shadowRoot.querySelector(".window")?.getBoundingClientRect()
-        const kept = JSON.stringify(panel())
         mark.click()
         await rest()
         assert(state() === "right 100 false", `mark page: opens up the right edge, got ${state()}`)
@@ -245,7 +252,7 @@
         // Below about 670px wide the side pill still meets a bar this wide.
         if (innerWidth >= 700) {
           assert(!overlaps, `mark page: the open pill (${open.left}-${open.right}, ${open.top}-${open.bottom}) covers the page's bar (${bar.left}-${bar.right}, ${bar.top}-${bar.bottom})`)
-          assert(JSON.stringify(panel()) === kept, `mark page: the retained window stays where it was when the pill opens, ${kept} became ${JSON.stringify(panel())}`)
+          windowClear("with the pill open up the side")
           assert(pageControlAtCenter() === pageBar, "mark page: opening the pill keeps the page control clickable with a retained window")
         }
         mark.click()

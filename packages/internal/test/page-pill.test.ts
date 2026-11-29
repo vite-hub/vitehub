@@ -131,12 +131,14 @@ describe("pill while the page asks for the mark", () => {
   ] as const)("opens up the side edge at the corner of its folded mark, clear of a bar centered on the bottom (dock %j)", async (dock, side, corner) => {
     const { element, mark, places } = mount({ initial: { dock }, markOnly })
     expect(shown(element)).toEqual(["bottom", corner, true])
-    const windowDock = places.at(-1)
+    const toolbar = element.shadowRoot!.querySelector<HTMLElement>("[role=toolbar]")!
+    vi.spyOn(toolbar, "offsetHeight", "get").mockImplementation(() => element.getAttribute("edge") === "bottom" ? 40 : 113)
+    const windowDock = { edge: "bottom", at: Number(corner), collapsed: false, thickness: 40 }
 
     mark.click()
     expect(shown(element)).toEqual([side, "100", false])
-    expect(element.shadowRoot!.querySelector("[role=toolbar]")!.getAttribute("aria-orientation")).toBe("vertical")
-    expect(places.at(-1)).toEqual(windowDock)
+    expect(toolbar.getAttribute("aria-orientation")).toBe("vertical")
+    expect(places.at(-1)).toEqual({ ...windowDock, thickness: 113 })
 
     mark.click()
     expect(shown(element)).toEqual([side, "100", true])
