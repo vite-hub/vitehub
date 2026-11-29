@@ -67,6 +67,7 @@ interface ViteHubCliLoadedConfig {
 const BUILTIN_NAMESPACE_NAMES = new Set(reservedOperationNamespaces)
 const ROOT_HELP_WITHOUT_CONFIG = "[vitehub] The project config did not load. Project namespaces are missing. Of the commands below, only `deploy`, `provision run`, and `provision status` load the config. Fix the error above to use those three commands and the project namespaces."
 const ENV_HELP_WITHOUT_CONFIG = "[vitehub] The project config did not load. The list below shows only the env commands that do not load the config. Fix the error above to see the project env commands."
+const HELP_WITHOUT_VITE = "[vitehub] Vite is not installed here, so the list below shows only the commands that need no project. Run vitehub in a Vite or Nuxt app with its dependencies installed to see the project commands."
 
 const hostEnvFeatures: ViteHubCliCommandNamespace = {
   description: "Compare, push, and pull the env names of the app on a host.",
@@ -315,6 +316,10 @@ function isHelpFlag(arg: string | undefined): boolean {
   return arg === "-h" || arg === "--help"
 }
 
+function isViteMissing(error: unknown): boolean {
+  return error instanceof Error && Reflect.get(error, "code") === "ERR_MODULE_NOT_FOUND" && error.message.startsWith("Cannot find package 'vite' ")
+}
+
 async function loadHelpNamespace(args: string[], helpNamespaces: RunViteHubCliOptions["helpNamespaces"]): Promise<ViteHubCliCommandNamespace | undefined> {
   const [name, feature, ...rest] = args
   if (!name || !helpNamespaces || !Object.hasOwn(helpNamespaces, name) || BUILTIN_NAMESPACE_NAMES.has(name)) return
@@ -421,16 +426,14 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   }
   catch (error: unknown) {
     const envHelp = args[0] === hostEnvFeatures.name && isHelpFlag(args[1])
-    if (args.length && !isRootHelp(args) && !envHelp) throw error
-    stderr.write(`${formatRuntimeDiagnosticError(error)}\n`)
-    if (envHelp) {
-      stderr.write(`${ENV_HELP_WITHOUT_CONFIG}\n\n`)
-      writeNamespaceHelp(hostEnvFeatures, stdout)
-      return 1
-    }
-    stderr.write(`${ROOT_HELP_WITHOUT_CONFIG}\n\n`)
-    writeRootHelp([provisionNamespace, ...runtimeNamespaces, hostEnvFeatures], await loadCommands(), stdout)
-    return 1
+    const helpWithoutVite = isViteMissing(error) && (!args.length || args.some(isHelpFlag))
+    if (!helpWithoutVite && args.length && !isRootHelp(args) && !envHelp) throw error
+    stderr.write(helpWithoutVite
+      ? `${HELP_WITHOUT_VITE}\n\n`
+      : `${formatRuntimeDiagnosticError(error)}\n${envHelp ? ENV_HELP_WITHOUT_CONFIG : ROOT_HELP_WITHOUT_CONFIG}\n\n`)
+    if (envHelp) writeNamespaceHelp(hostEnvFeatures, stdout)
+    else writeRootHelp([provisionNamespace, ...runtimeNamespaces, hostEnvFeatures], await loadCommands(), stdout)
+    return helpWithoutVite ? 0 : 1
   }
   const { contribution, handlers, operations, plugins, rootDir } = project
   const runtimeNames = new Set(runtimeNamespaces.map(namespace => namespace.name))
