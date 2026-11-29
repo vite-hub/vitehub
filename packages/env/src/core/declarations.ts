@@ -1,4 +1,4 @@
-import type { EnvMode, EnvSchemaModuleReference, EnvSource, EnvSourceResolver, EnvTypedVariableOptions, EnvValueSchema, EnvVariableDeclaration, EnvVariableOptions } from "../types.ts"
+import type { EnvSchemaModuleReference, EnvSource, EnvSourceResolver, EnvTypedVariableOptions, EnvValueSchema, EnvVariableDeclaration, EnvVariableOptions } from "../types.ts"
 import { envErrorDiagnostics } from "../error-diagnostics.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { readStandardValidate } from "../schema.ts"
@@ -212,7 +212,7 @@ function listVariable(
     return typedVariable(createRuntimeValueSchema(Object.freeze({ kind: "list" })), itemOrOptions ?? {})
   }
   const items = runtimeValueSchema(itemOrOptions)
-  if (!items || !listItemKinds.has(items.kind) || itemOrOptions.source !== undefined || itemOrOptions.default !== undefined || itemOrOptions.secret || !itemOrOptions.required || itemOrOptions.mode !== "runtime") {
+  if (!items || !listItemKinds.has(items.kind) || itemOrOptions.source !== undefined || itemOrOptions.default !== undefined || itemOrOptions.secret || !itemOrOptions.required) {
     throw envErrorDiagnostics.ENV_LIST_ITEM_INVALID({ message: "env.list() takes an item parser without options: env(), env.boolean(), env.number(), or env.enum([...]). Put the options on the list, for example env.list(env.number(), { default: [1] })." })
   }
   return typedVariable(createRuntimeValueSchema(Object.freeze({ items, kind: "list" })), options ?? {})
@@ -227,11 +227,7 @@ function jsonVariable(
     return createDeclaration(readDeclarationOptions(options ?? {}), Object.freeze({ ...reference, input: "json" as const }), undefined)
   }
   if (isStandardSchemaLike(schemaOrOptions)) {
-    const snapshot = readDeclarationOptions(options ?? {})
-    if (snapshot.mode !== "build") {
-      throw envErrorDiagnostics.ENV_JSON_SCHEMA_INVALID({ message: "env.json() in env.server runs in the server build, so it cannot take a schema object from the config. Export the schema from a module and pass env.schemaFrom(), for example env.json(env.schemaFrom('./server/env.schema.ts', 'settings')). A schema object works only with mode: 'build'." })
-    }
-    return createDeclaration(snapshot, jsonStandardSchema(schemaOrOptions), undefined)
+    return createDeclaration(readDeclarationOptions(options ?? {}), jsonStandardSchema(schemaOrOptions), undefined)
   }
   if (isSchemaModule(schemaOrOptions) || options !== undefined || isRuntimeRecord(schemaOrOptions) && ("kind" in schemaOrOptions || "~standard" in schemaOrOptions)) {
     throw envErrorDiagnostics.ENV_JSON_SCHEMA_INVALID({ message: "env.json() takes env.schemaFrom(), a Standard Schema, or only options." })
@@ -270,7 +266,7 @@ function isDeclaration(value: unknown): value is EnvVariableDeclaration {
 
 interface DeclarationOptions {
   default: unknown
-  mode: EnvMode | undefined
+  description: string | undefined
   optional: boolean
   schema: unknown
   secret: boolean | undefined
@@ -278,7 +274,7 @@ interface DeclarationOptions {
   type: string | undefined
 }
 
-const declarationOptionKeys: ReadonlySet<string> = new Set(["default", "mode", "optional", "schema", "secret", "source", "type"])
+const declarationOptionKeys: ReadonlySet<string> = new Set(["default", "description", "optional", "schema", "secret", "source", "type"])
 
 function copyOptions(options: EnvVariableOptions): EnvVariableOptions | undefined {
   if (!isRuntimeRecord(options)) return undefined
@@ -300,16 +296,22 @@ function readDeclarationOptions(options: EnvVariableOptions): DeclarationOptions
     if (key === "required") {
       throw envErrorDiagnostics.ENV_R0006({ message: "env() does not accept required. A value is required by default. Use optional: true for a value that can be missing." })
     }
-    if (!declarationOptionKeys.has(key)) {
-      throw envErrorDiagnostics.ENV_R0005({ message: `env() does not accept ${key}. Use default, mode, optional, schema, secret, source, or type.` })
+    if (key === "mode") {
+      throw envErrorDiagnostics.ENV_R0005({ message: "env() does not accept mode. The section sets it: env.public and env.define resolve at build time, and env.server resolves at runtime. Remove mode." })
     }
+    if (!declarationOptionKeys.has(key)) {
+      throw envErrorDiagnostics.ENV_R0005({ message: `env() does not accept ${key}. Use default, description, optional, schema, secret, source, or type.` })
+    }
+  }
+  if (snapshot.description !== undefined && (typeof snapshot.description !== "string" || !snapshot.description.trim())) {
+    throw envErrorDiagnostics.ENV_R0005({ message: "env() description must be a non-empty string." })
   }
   if (snapshot.optional === true && snapshot.default !== undefined) {
     throw envErrorDiagnostics.ENV_R0006({ message: "env() cannot use both optional and default. A default makes the value always present." })
   }
   return {
     default: snapshot.default,
-    mode: snapshot.mode,
+    description: snapshot.description,
     optional: snapshot.optional === true,
     schema: snapshot.schema,
     secret: snapshot.secret,
@@ -327,8 +329,8 @@ function createDeclaration(options: DeclarationOptions, schema: unknown, type: s
 
   const declaration: EnvVariableDeclaration = {
     default: options.default,
+    ...(options.description === undefined ? {} : { description: options.description }),
     kind: "env-variable",
-    mode: options.mode ?? "runtime",
     required,
     schema,
     secret: options.secret ?? false,

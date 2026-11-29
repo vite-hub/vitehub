@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -82,7 +82,7 @@ describe("Vite schedule integration", () => {
       state.setHostScheduleInventory({ registry, timings: {} })
       const operations = createOperationRegistry([{ operations: scheduleOperations }])
       const run = (name: string) => runOperation(operations, "schedule.run", { name }, { access: { mode: "local", sections: "all" }, surface: "cli", user: null })
-      const disabled = { code: "SCHEDULE_MANUAL_RUN_DISABLED", fix: expect.stringContaining("manual: true"), ok: false, status: 403 }
+      const disabled = { code: "SCHEDULE_MANUAL_RUN_DISABLED", fix: expect.stringContaining("manual: false"), ok: false, status: 403 }
       const notFound = { code: "SCHEDULE_DEFINITION_NOT_FOUND", ok: false, status: 404 }
 
       await expect(run("nightly")).resolves.toMatchObject(disabled)
@@ -124,6 +124,44 @@ describe("Vite schedule integration", () => {
     await (plugin.closeBundle as { handler: (this: never) => Promise<void> }).handler.call({} as never)
 
     expect(getImportAliases).toHaveBeenCalledOnce()
+  })
+
+  it("bundles aliased helpers without retaining unrelated output in a workspace", async () => {
+    const workspace = await temporaryDirectory("vitehub-schedule-aliased-output-")
+    const root = join(workspace, "apps", "web")
+    const helperDir = join(root, "server", "lib", "dist")
+    const scheduleDir = join(root, "server", "schedules")
+    const earlier = join(root, ".vitehub", "schedule-generations", "earlier", "sources")
+    const output = join(root, ".output")
+    await Promise.all([helperDir, scheduleDir, earlier, output].map(directory => mkdir(directory, { recursive: true })))
+    await Promise.all([
+      writeFile(join(workspace, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n"),
+      writeFile(join(root, "package.json"), '{"type":"module"}\n'),
+      writeFile(join(helperDir, "report.mjs"), "export const report = () => 'aliased-report'\n"),
+      writeFile(join(helperDir, "unused.mjs"), "export const unused = true\n"),
+      writeFile(join(earlier, "old.mjs"), "export default {}\n"),
+      writeFile(join(output, "old.mjs"), "export default {}\n"),
+      writeFile(join(scheduleDir, "cleanup.ts"), [
+        "import { defineSchedule } from '@vite-hub/schedule'",
+        "import { report } from '@app/server/lib/dist/report.mjs'",
+        "export default defineSchedule({ cron: '0 0 * * *', handler: report })",
+      ].join("\n")),
+    ])
+    const plugin = hubSchedule({ providerOutput: "standalone" })
+    await hookHandler<(config: object, env: object) => unknown>(plugin.config)({ root }, { command: "build", mode: "production" })
+    await hookHandler<(config: object) => Promise<void>>(plugin.configResolved)({
+      build: { outDir: "dist" },
+      command: "build",
+      resolve: { alias: [{ find: "@app", replacement: root }] },
+      root,
+    })
+    await runProviderOutputHooks(plugin)
+
+    const entry = join(createDefaultVercelOutputRoot(root), "functions", "api", "vitehub", "schedules", "vercel", "cleanup.func", "index.mjs")
+    await expect(readFile(entry, "utf8")).resolves.toContain("aliased-report")
+    const retained = await readdir(join(root, ".vitehub", "schedule", "sources"), { recursive: true })
+    expect(retained.some(file => file.endsWith("report.mjs"))).toBe(true)
+    expect(retained.filter(file => /(?:^|[/\\])(?:\.vitehub|\.output|unused\.mjs)(?:$|[/\\])/.test(file))).toEqual([])
   })
 
   it("does not collect provider import aliases when no Schedule needs provider functions", async () => {

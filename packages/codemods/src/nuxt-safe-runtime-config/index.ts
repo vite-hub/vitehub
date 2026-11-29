@@ -14,7 +14,7 @@ import { findModuleEntry, literalValue, loadConfigFile, loadNuxtConfig, readNuxt
 import { editPackageJson } from "../shared/package-json.ts"
 import { codemodError, isCodemodError } from "../error-diagnostics.ts"
 import { rewriteCallSites } from "./call-sites.ts"
-import { editNuxtConfig } from "./config-edit.ts"
+import { editNuxtConfig, publicEnvRequirement } from "./config-edit.ts"
 import { planFromEnvFile, readEnvFileKeys } from "./env-file.ts"
 import { pathLabel } from "./fields.ts"
 import { assertNotNitro2, checkNitroConfig, editNitroConfig, findNitroModuleEntry, isNitroApp, nitroModuleName, planNitroHost, readNitroConfig, readViteConfigPlan, writeViteConfig } from "./nitro-config.ts"
@@ -320,10 +320,11 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   const edited = editNuxtConfig({ config, env, migrated, schemaModule })
   const outOfScope = await findOutOfScopeConfigs(cwd, config)
   const calls = await rewriteCallSites({ cwd, fields, unmigrated, excludedDirectories: outOfScope.directories })
+  const publicCount = fields.filter(field => field.section === "public").length
   const packageResult = await editPackageJson(cwd, packageJson.version, {
     remove: [moduleName],
-    add: env.kind === "fields" ? ["vite-hub"] : [],
-    require: env.kind === "env-schema" ? { name: "vite-hub", range: ">=0.5.1 <1", feature: "vite-hub/env/vite" } : undefined,
+    add: env.kind === "fields" && !publicCount ? ["vite-hub"] : [],
+    require: env.kind === "env-schema" ? { name: "vite-hub", range: ">=0.5.1 <1", feature: "vite-hub/env/vite" } : publicCount ? publicEnvRequirement : undefined,
   })
 
   const envLine = (field: EnvField) => edited.lineOf(["vitehub", "env", field.section, ...field.envPath])
@@ -365,7 +366,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   for (const source of edited.removedImports.filter(entry => /^[@a-z]/i.test(entry) && !entry.startsWith("nuxt") && !moved.has(entry))) {
     notes.push(`${config.fileName} no longer imports ${source}. Remove it from package.json if nothing else uses it.`)
   }
-  const publicCount = fields.filter(field => field.section === "public").length
   notes.push("Public Env values are fixed at build time. Nuxt applied NUXT_PUBLIC_* overrides when the server started; now set them when you build. Server Env values are read when the server runs.")
   if (!eslint.length) notes.push("No ESLint config references nuxt-safe-runtime-config/eslint.")
 

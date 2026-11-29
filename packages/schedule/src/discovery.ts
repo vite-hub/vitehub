@@ -57,7 +57,7 @@ function readScheduleDiscoveryMetadata(file: string, contribution?: string): Pic
   }
 
   const start = definition.call.start
-  let manual = false
+  let manual: boolean | undefined
   let startable = true
   for (const property of definition.options ? objectProperties(definition.options) : []) {
     if (property.key === undefined || property.computed) {
@@ -71,7 +71,7 @@ function readScheduleDiscoveryMetadata(file: string, contribution?: string): Pic
     if (value === undefined) unsupported(start, "Schedule discovery requires manual to be a literal true or false; it cannot evaluate this expression.")
     manual = value === true
   }
-  return startable ? { manual, startable } : { manual }
+  return startable ? { manual: false, startable } : { manual: manual ?? true }
 }
 
 function createDiscoveredScheduleDefinition(source: DiscoveredScheduleDefinition["source"]) {
@@ -194,7 +194,7 @@ function startedTickSource(): string {
     `import { defineSchedule } from ${resolveEntry("@vite-hub/schedule")}`,
     `import { runStartedSchedules } from ${resolveEntry("@vite-hub/schedule/runtime")}`,
     "",
-    "export default defineSchedule({ cron: \"* * * * *\", handler: runStartedSchedules, manual: true })",
+    "export default defineSchedule({ cron: \"* * * * *\", handler: runStartedSchedules })",
     "",
   ].join("\n")
 }
