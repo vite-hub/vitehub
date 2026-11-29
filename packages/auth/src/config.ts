@@ -534,7 +534,7 @@ function readAuthAccessRoute(entry: Expression | undefined, index: number): Reso
     throw authErrorDiagnostics.AUTH_C0010({ message: `\`defineAuth()\` access.routes[${index}] must be an inline route string or route object.` })
   }
 
-  assertOnlyObjectKeys(routeObject, new Set(["authorize", "method", "route"]), `access.routes[${index}]`)
+  assertOnlyObjectKeys(routeObject, new Set(["authorize", "method", "role", "route"]), `access.routes[${index}]`)
 
   const resolvedRoute = readStaticRouteProperty(routeObject, "route", `access.routes[${index}].route`)
   if (!resolvedRoute) {
@@ -543,7 +543,7 @@ function readAuthAccessRoute(entry: Expression | undefined, index: number): Reso
   assertLiteralAccessRoute(resolvedRoute, `access.routes[${index}].route`)
 
   const method = readStaticStringProperty(routeObject, "method", `access.routes[${index}].method`)
-  const authorize = readObjectEntries(routeObject).find(entry => entry.key === "authorize")
+  const authorize = readObjectEntries(routeObject).find(entry => entry.key === "authorize" || entry.key === "role")
   const resolved: ResolvedAuthAccessRoute = {
     route: resolvedRoute,
   }

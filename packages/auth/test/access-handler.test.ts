@@ -145,6 +145,19 @@ describe("Auth access handlers", () => {
     await expect(handler(new Request("https://app.example/private"))).resolves.toBeUndefined()
   })
 
+  it("refuses a signed-in user without the role of a route, before authorize runs", async () => {
+    const authorize = vi.fn(() => true)
+    const handler = createAuthAccessHandler([{ route: "/api/**", authorize: true }], defineAuth({ access: { routes: [{ route: "/api/**", role: ["team", "admin"], authorize }] } }))
+    provider.getSession.mockResolvedValue({ ...session, user: { id: "user", role: "user" } })
+    expect((await handler(new Request("https://app.example/api/feedback")))?.status).toBe(403)
+    expect(authorize).not.toHaveBeenCalled()
+    provider.getSession.mockResolvedValue({ ...session, user: { id: "user", role: "user, team" } })
+    await expect(handler(new Request("https://app.example/api/feedback"))).resolves.toBeUndefined()
+    expect(authorize).toHaveBeenCalledOnce()
+    provider.getSession.mockResolvedValue(null)
+    expect((await handler(new Request("https://app.example/api/feedback")))?.status).toBe(401)
+  })
+
   it("does not resolve Auth for unmatched requests", async () => {
     const handler = createAuthAccessHandler([{ route: "/private/**" }])
     await expect(handler(new Request("https://app.example/public"))).resolves.toBeUndefined()

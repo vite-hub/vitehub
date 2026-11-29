@@ -1,5 +1,6 @@
 import { parseDuration } from "@vite-hub/runtime"
 import { assertAuthPages } from "./access-pages.ts"
+import { isAuthRole } from "./roles.ts"
 import { accessRouteSyntaxError } from "./application-path.ts"
 import { validateAuthEvents } from "./events-config.ts"
 import { normalizeAuthBasePath } from "./shared.ts"
@@ -23,7 +24,7 @@ import { validateDeleteAccount } from "./delete-account.ts"
 import { isRecord as isPlainObject } from "@vite-hub/internal/object"
 
 const authRuntimeOptionNames = new Set(["baseURL", "secret", "secrets"])
-const accessRouteKeys = new Set(["authorize", "method", "route"])
+const accessRouteKeys = new Set(["authorize", "method", "role", "route"])
 
 function validateAuthDatabase(value: unknown): void {
   // `authDatabase()` resolves the Database of each request, so a static Definition can hold it.
@@ -99,6 +100,9 @@ function validateAuthAccessRoute(value: unknown, label: string): void {
     throw authErrorDiagnostics.AUTH_C0033({ message: `\`defineAuth()\` ${label}.authorize must be a function.` })
   }
   if (typeof value.method !== "undefined") validateStringValue(value.method, `${label}.method`)
+  if (typeof value.role !== "undefined" && !isAuthRole(value.role)) {
+    throw authErrorDiagnostics.AUTH_ACCESS_ROLE_INVALID({ message: `\`defineAuth()\` ${label}.role must be a role name or a non-empty list of role names, such as \`role: ["team", "admin"]\`.` })
+  }
 }
 
 function validateAuthAccess(value: AuthAccessConfiguration | undefined): void {

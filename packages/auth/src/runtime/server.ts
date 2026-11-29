@@ -19,7 +19,7 @@ export function setAuthRuntimeEnvResolver(resolver: AuthRuntimeEnvResolver | und
 
 function assertSamePages(pages: Readonly<Record<string, unknown>> = {}, built: Readonly<Record<string, unknown>>): void {
   const keys = Object.keys(pages)
-  if (keys.length === Object.keys(built).length && keys.every(key => Object.hasOwn(built, key) && built[key] === pages[key])) return
+  if (keys.length === Object.keys(built).length && keys.every(key => Object.hasOwn(built, key) && JSON.stringify(built[key]) === JSON.stringify(pages[key]))) return
   throw authErrorDiagnostics.AUTH_PAGE_ROUTES_INVALID({ message: "`defineAuth()` access.pages is not the map that the build read from server/auth.ts, so the build guards other pages. Write `access` and `access.pages` inline in `defineAuth()`, and restart the dev server after you change them." })
 }
 

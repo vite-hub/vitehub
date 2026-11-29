@@ -8,6 +8,7 @@ import { parseUserOutput } from "better-auth/db"
 import { HTTPError } from "nitro/h3"
 import { canonicalAccessPath, resolveAuthMountPath } from "../application-path.ts"
 import { normalizeAuthBasePath } from "../shared.ts"
+import { hasRole } from "../roles.ts"
 import { authRequestEvent, unwrapAuthRequest } from "../request.ts"
 import { clientRequestOrigin } from "../client-request.ts"
 import { resolveAuthOptions, trustsProxyHeaders } from "../runtime-options.ts"
@@ -869,9 +870,11 @@ async function checkAuthRequest(
     const routes = authAccessRoutes(options, routeIndexes)
     for (const [index, route] of routes.entries()) {
       const authorize = typeof route === "object" && route !== null ? route.authorize : undefined
-      if (!authorize && requiredAuthorizeRoutes.has(routeIndexes[index]!)) {
+      const role = typeof route === "object" && route !== null ? route.role : undefined
+      if (!authorize && !role && requiredAuthorizeRoutes.has(routeIndexes[index]!)) {
         return reject(input, createForbiddenResponse(request))
       }
+      if (role && !hasRole(authorization.user, role)) return reject(input, createForbiddenResponse(request))
       if (!authorize) continue
       const rejection = await runAccessAuthorize(authorize, { ...authorization, event })
       if (rejection.response) return reject(input, rejection.response)

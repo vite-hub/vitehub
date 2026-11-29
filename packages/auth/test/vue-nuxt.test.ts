@@ -13,7 +13,7 @@ import type { AuthPageMeta } from "../src/nuxt-types.ts"
 type Route = { path?: string, redirectedFrom?: object, fullPath: string, matched?: readonly object[], params?: Record<string, unknown>, meta: { auth?: AuthPageMeta } }
 type Middleware = (route: Route) => unknown
 type App = { isHydrating?: boolean, runWithContext: <T>(run: () => T) => T, payload: { prerenderedAt?: number, isCached?: boolean, error?: unknown }, $vitehubAuthClient?: unknown }
-type PublicConfig = { vitehubAuth?: false | { basePath?: string, signInPage?: string | null, afterSignIn?: string } }
+type PublicConfig = { vitehubAuth?: false | { basePath?: string, signInPage?: string | null, afterSignIn?: string, pageRoles?: (string | string[])[] } }
 
 const mocks = vi.hoisted(() => ({
   config: {} as { app?: { baseURL: string }, public?: PublicConfig },
@@ -386,6 +386,35 @@ describe("Nuxt session and page guard", () => {
     expect(mocks.named["vitehub-auth-user"]?.(page("/dashboard/public", false))).toBeUndefined()
     expect(mocks.named["vitehub-auth-user"]?.(page("/dashboard/guest", "guest"))).toBeUndefined()
     expect(mocks.middleware?.(page("/dashboard/guest", "guest"))).toBeUndefined()
+  })
+
+  it("shows a 403 to a signed-in user without the role of a page on the server", async () => {
+    mocks.config = { public: { vitehubAuth: { basePath: "/api/auth", signInPage: "/login", afterSignIn: "/", pageRoles: [["team", "admin"]] } } }
+    mocks.requestFetch.mockImplementation(answer({ ...session, user: { id: "u", role: "user" } }))
+    await plugin.setup({ payload: mocks.payload })
+    const page: Route = { path: "/dashboard", fullPath: "/dashboard", meta: {} }
+
+    expect(Object.keys(mocks.named)).toEqual(["vitehub-auth-user", "vitehub-auth-guest", "vitehub-auth-role-0"])
+    await mocks.named["vitehub-auth-role-0"]?.(page)
+    expect(mocks.showError).toHaveBeenCalledExactlyOnceWith({ statusCode: 403, statusMessage: "Forbidden" })
+    await mocks.middleware?.({ path: "/billing", fullPath: "/billing", meta: { auth: { role: "admin" } } })
+    expect(mocks.showError).toHaveBeenCalledTimes(2)
+    expect(await mocks.named["vitehub-auth-role-0"]?.({ ...page, meta: { auth: "user" } })).toBeUndefined()
+    expect(mocks.showError).toHaveBeenCalledTimes(2)
+  })
+
+  it("lets a user with one of the roles open the page, and sends a signed-out visitor to sign in", async () => {
+    vi.stubGlobal("window", {})
+    mocks.config = { public: { vitehubAuth: { basePath: "/api/auth", signInPage: "/login", afterSignIn: "/", pageRoles: ["admin"] } } }
+    mocks.getSession.mockResolvedValue({ data: { ...session, user: { id: "u", role: "team,admin" } } })
+    await plugin.setup({ payload: mocks.payload })
+
+    expect(await mocks.named["vitehub-auth-role-0"]?.({ path: "/admin", fullPath: "/admin", meta: {} })).toBeUndefined()
+    mocks.getSession.mockResolvedValue({ data: { ...session, user: { id: "u", role: "team" } } })
+    await mocks.named["vitehub-auth-role-0"]?.({ path: "/admin", fullPath: "/admin", meta: {} })
+    expect(mocks.showError).toHaveBeenCalledExactlyOnceWith({ statusCode: 403, statusMessage: "Forbidden" })
+    mocks.getSession.mockResolvedValue({ data: null })
+    expect(await mocks.named["vitehub-auth-role-0"]?.({ path: "/admin", fullPath: "/admin", meta: {} })).toEqual({ path: "/login", query: { redirect: "/admin" } })
   })
 
   it("shows a 401 instead of a sign-in page that a wide access.pages pattern guards", async () => {

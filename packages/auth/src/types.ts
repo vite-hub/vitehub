@@ -4,6 +4,7 @@ import type { ViteHubContext } from "@vite-hub/runtime/internal/h3"
 import type { Auth, BetterAuthOptions, DBAdapter, Session, User } from "better-auth"
 import type { AuthEventsConfiguration } from "./events.ts"
 import type { AuthPages } from "./nuxt-types.ts"
+import type { AuthRole } from "./roles.ts"
 import type { AuthConsoleOptions } from "./console-types.ts";
 import type { AuthPreset } from "./presets.ts"
 import type { AuthSchemaOptions } from "./table-specs.ts"
@@ -97,6 +98,8 @@ export interface AuthSignInConfiguration {
 export interface AuthAccessRouteConfiguration {
   authorize?: AuthAccessAuthorize
   method?: string
+  /** The role, or one of the roles, that `user.role` must have. A signed-in user without it gets `403`. `authorize` runs after it. */
+  role?: AuthRole
   route: string
 }
 
@@ -253,6 +256,7 @@ export interface DiscoveredAuthDefinition {
 }
 
 export interface ResolvedAuthAccessRoute {
+  /** `authorize` or `role` is set, so a request needs the Definition's check at runtime. */
   authorize?: true
   method?: string
   route: string
