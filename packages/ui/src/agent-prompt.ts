@@ -5,6 +5,7 @@ export interface AgentPromptInput {
 
 export const agentPromptMaxLength = 320;
 export const agentPromptDocsBase = "https://vitehub.dev/docs/";
+const docsBase = new URL(agentPromptDocsBase);
 
 const notImperative = new Set([
   "a", "all", "an", "can", "could", "each", "every", "he", "i", "if", "it", "its", "my", "our", "she", "should",
@@ -35,13 +36,17 @@ export function agentPromptProblems(text: string): string[] {
   if (!prompt) return ["The prompt is empty."];
   if (prompt.length > agentPromptMaxLength) problems.push(`The prompt has ${prompt.length} characters. Keep it at ${agentPromptMaxLength} or fewer.`);
 
-  const urls = prompt.match(/https?:\/\/\S+/g) ?? [];
+  const urls = prompt.match(/https?:\/\/\S+/gi) ?? [];
   if (urls.length !== 1) problems.push(`The prompt has ${urls.length} URLs. Give exactly one docs link.`);
   const url = urls.at(-1);
   if (url) {
     if (!prompt.endsWith(url)) problems.push("Put the docs link last, with nothing after it.");
-    if (!url.startsWith(agentPromptDocsBase) || url.length === agentPromptDocsBase.length) problems.push(`Link a page under ${agentPromptDocsBase}, not ${url}.`);
-    else if (/[?]/.test(url)) problems.push("Link the docs page without a query string.");
+    const parsed = URL.parse(url);
+    if (!parsed || parsed.origin !== docsBase.origin || parsed.username || parsed.password || !parsed.pathname.startsWith(docsBase.pathname) || parsed.pathname === docsBase.pathname) {
+      problems.push(`Link a page under ${agentPromptDocsBase}, not ${url}.`);
+    } else if (parsed.href.split("#", 1)[0]?.includes("?")) {
+      problems.push("Link the docs page without a query string.");
+    }
   }
 
   const words = urls.reduce((rest, link) => rest.replace(link, "LINK"), prompt).replace(/`[^`]*`/g, "CODE");
