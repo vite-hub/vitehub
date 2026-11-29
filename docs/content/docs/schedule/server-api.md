@@ -168,7 +168,7 @@ Call `controller.close()` on shutdown. It waits for active runs and their `waitU
 
 ## See Schedule runs in logs
 
-With the evlog Nitro module, added through `vitehub({ observability })` or by hand, each Schedule handler run inside Nitro gets its own evlog event. Standalone provider output runs outside Nitro and does not send these events. Standalone is the default for Vercel and Deno cron wakes and can also be selected on Cloudflare and Netlify.
+With the evlog Nitro module, added through `vitehub({ observability })` or by hand, each Schedule handler run inside Nitro gets its own evlog event. Standalone provider output runs outside Nitro and does not send these events. Standalone is the default for Deno cron wakes and can also be selected on Cloudflare, Vercel, and Netlify.
 
 A run has no request, so it has no request fields:
 

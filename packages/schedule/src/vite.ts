@@ -66,6 +66,8 @@ const generatedNitroInventoryRegistry = ".vitehub/nitro/schedule/inventory-regis
 const defaultCatchUpMs = 60 * 60 * 1000
 const generatedNitroScheduleModule = "./.vitehub/nitro/schedule/module.mjs"
 const generatedNitroNetlifyEntry = ".vitehub/nitro/schedule/netlify-entry.mjs"
+const generatedNitroScheduleRunner = ".vitehub/nitro/schedule/runner.mjs"
+const generatedNitroVercelHandler = ".vitehub/nitro/schedule/vercel-handler.mjs"
 const mergeNoExternal = createNoExternalMerger(schedulePackageName)
 
 export interface ScheduleProcessRuntimeOptions {
@@ -487,7 +489,7 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
   ].join("\n")
 }
 
-interface NitroNetlifySchedule {
+interface NitroHostSchedule {
   cron: string
   inTimeZone?: boolean
   name: string
@@ -495,37 +497,47 @@ interface NitroNetlifySchedule {
 
 interface RenderNitroScheduleModuleOptions {
   crons: string[]
-  netlify: {
-    entryFile: string
-    registryFile: string
-    runtimeImport: string
-    schedules: NitroNetlifySchedule[]
-  }
+  netlifyEntryFile: string
+  runnerFile: string
+  schedules: NitroHostSchedule[]
+  vercelHandlerFile: string
 }
 
-function renderNitroScheduleModule(options: RenderNitroScheduleModuleOptions): string {
-  const { netlify } = options
-  let netlifyFunctionNames = new Map<string, string>()
-  let netlifyNameError: { code: string, message: string, name: string } | undefined
-  try {
-    netlifyFunctionNames = netlifyScheduleFunctionNames(netlify.schedules)
+interface SerializedScheduleError {
+  code: string
+  message: string
+  name: string
+}
+
+function serializeScheduleError(error: Error & { code: string }): SerializedScheduleError {
+  return { ...error, code: error.code, message: error.message, name: error.name }
+}
+
+function vercelSchedulePaths(schedules: NitroHostSchedule[]): Map<string, string> {
+  const paths = new Map<string, string>()
+  for (const { name } of schedules) {
+    const path = getVercelSchedulePath(name)
+    const existing = paths.get(path)
+    if (existing) {
+      throw scheduleErrorDiagnostics.SCHEDULE_R0005({ message: `Schedule "${name}" and "${existing}" both use the same Vercel cron path: ${path}` })
+    }
+    paths.set(path, name)
   }
-  catch (error) {
-    if (!scheduleErrorDiagnostics.SCHEDULE_R0006.is(error)) throw error
-    netlifyNameError = { ...error, code: error.code, message: error.message, name: error.name }
-  }
-  const netlifySchedules = netlify.schedules.map(schedule => ({ ...schedule, functionName: netlifyFunctionNames.get(schedule.name) }))
-  const crons = Object.fromEntries(netlify.schedules.map(schedule => [schedule.name, schedule.cron]))
-  const timeZoneNames = netlify.schedules.filter(schedule => schedule.inTimeZone).map(schedule => schedule.name)
-  const netlifyEntryRuntime = [
+  return paths
+}
+
+function renderNitroScheduleRunner(options: { registryFile: string, runtimeImport: string, schedules: NitroHostSchedule[] }): string {
+  const crons = Object.fromEntries(options.schedules.map(schedule => [schedule.name, schedule.cron]))
+  const timeZoneNames = options.schedules.filter(schedule => schedule.inTimeZone).map(schedule => schedule.name)
+  return [
     'import { useNitroApp } from "nitro/app"',
-    `import scheduleRegistry from ${JSON.stringify(netlify.registryFile)}`,
-    `import { executeStaticSchedule, isTimeZoneWakeDue, missingScheduleDefinitionError, scheduledWakeTime, unwrapScheduleDefinition } from ${JSON.stringify(netlify.runtimeImport)}`,
+    `import scheduleRegistry from ${JSON.stringify(options.registryFile)}`,
+    `import { executeStaticSchedule, isTimeZoneWakeDue, missingScheduleDefinitionError, scheduledWakeTime, unwrapScheduleDefinition } from ${JSON.stringify(options.runtimeImport)}`,
     "",
     `const crons = ${JSON.stringify(crons)}`,
     `const timeZoneNames = new Set(${JSON.stringify(timeZoneNames)})`,
     "",
-    "export async function runViteHubNetlifySchedule(name) {",
+    "export async function runViteHubSchedule(name) {",
     "  const scheduledAt = scheduledWakeTime(crons[name])",
     "  await useNitroApp().ready",
     "  const loader = scheduleRegistry[name]",
@@ -536,6 +548,51 @@ function renderNitroScheduleModule(options: RenderNitroScheduleModuleOptions): s
     "}",
     "",
   ].join("\n")
+}
+
+function renderNitroVercelScheduleHandler(options: { paths: Map<string, string>, runnerFile: string, runtimeImport: string }): string {
+  return [
+    'import { defineHandler } from "nitro/h3"',
+    `import { isScheduleCronAuthorized } from ${JSON.stringify(options.runtimeImport)}`,
+    `import { runViteHubSchedule } from ${JSON.stringify(options.runnerFile)}`,
+    "",
+    `const names = ${JSON.stringify(Object.fromEntries(options.paths))}`,
+    "",
+    "export default defineHandler(async (event) => {",
+    "  const cronSecret = process.env.CRON_SECRET",
+    "  if (!cronSecret) return new Response('Unauthorized. Set CRON_SECRET in the Vercel project to run Schedules.', { status: 401 })",
+    "  if (!isScheduleCronAuthorized(event.req.headers.get('authorization'), cronSecret)) return new Response('Unauthorized.', { status: 401 })",
+    "  const name = Object.hasOwn(names, event.url.pathname) ? names[event.url.pathname] : undefined",
+    "  if (!name) return new Response('Missing schedule definition.', { status: 404 })",
+    "  await runViteHubSchedule(name)",
+    "  return new Response(null, { status: 204 })",
+    "})",
+    "",
+  ].join("\n")
+}
+
+function renderNitroScheduleModule(options: RenderNitroScheduleModuleOptions): string {
+  let netlifyFunctionNames = new Map<string, string>()
+  let netlifyNameError: SerializedScheduleError | undefined
+  try {
+    netlifyFunctionNames = netlifyScheduleFunctionNames(options.schedules)
+  }
+  catch (error) {
+    if (!scheduleErrorDiagnostics.SCHEDULE_R0006.is(error)) throw error
+    netlifyNameError = serializeScheduleError(error)
+  }
+  let vercelPaths = new Map<string, string>()
+  let vercelPathError: SerializedScheduleError | undefined
+  try {
+    vercelPaths = vercelSchedulePaths(options.schedules)
+  }
+  catch (error) {
+    if (!scheduleErrorDiagnostics.SCHEDULE_R0005.is(error)) throw error
+    vercelPathError = serializeScheduleError(error)
+  }
+  const netlifySchedules = options.schedules.map(schedule => ({ ...schedule, functionName: netlifyFunctionNames.get(schedule.name) }))
+  const crons = Object.fromEntries(options.schedules.map(schedule => [schedule.name, schedule.cron]))
+  const vercelCrons = [...vercelPaths].map(([path, name]) => ({ path, schedule: crons[name] }))
   return [
     "import { cp, rm, writeFile } from 'node:fs/promises'",
     "import { join } from 'node:path'",
@@ -543,8 +600,11 @@ function renderNitroScheduleModule(options: RenderNitroScheduleModuleOptions): s
     `const crons = ${JSON.stringify(options.crons)}`,
     `const netlifySchedules = ${JSON.stringify(netlifySchedules)}`,
     `const netlifyNameError = ${JSON.stringify(netlifyNameError ?? null)}`,
-    `const netlifyEntryFile = ${JSON.stringify(netlify.entryFile)}`,
-    `const netlifyEntryRuntime = ${JSON.stringify(netlifyEntryRuntime)}`,
+    `const netlifyEntryFile = ${JSON.stringify(options.netlifyEntryFile)}`,
+    `const runnerFile = ${JSON.stringify(options.runnerFile)}`,
+    `const vercelCrons = ${JSON.stringify(vercelCrons)}`,
+    `const vercelPathError = ${JSON.stringify(vercelPathError ?? null)}`,
+    `const vercelHandlerFile = ${JSON.stringify(options.vercelHandlerFile)}`,
     "",
     "function dedupeCloudflareCrons(nitro) {",
     "  const wrangler = nitro.options.cloudflare?.wrangler",
@@ -562,10 +622,10 @@ function renderNitroScheduleModule(options: RenderNitroScheduleModuleOptions): s
     "    // Netlify deploys each function directory alone, so each one gets its own copy of the server bundle.",
     "    await cp(serverDir, functionDir, { filter: source => source !== join(serverDir, 'server.mjs'), recursive: true })",
     "    await writeFile(join(functionDir, `${functionName}.mjs`), [",
-    "      \"import { runViteHubNetlifySchedule } from './main.mjs'\",",
+    "      \"import { runViteHubSchedule } from './main.mjs'\",",
     "      '',",
     "      'export default async function vitehubNetlifySchedule() {',",
-    "      `  await runViteHubNetlifySchedule(${JSON.stringify(name)})`,",
+    "      `  await runViteHubSchedule(${JSON.stringify(name)})`,",
     "      '  return new Response(null, { status: 204 })',",
     "      '}',",
     "      '',",
@@ -575,6 +635,29 @@ function renderNitroScheduleModule(options: RenderNitroScheduleModuleOptions): s
     "  }",
     "}",
     "",
+    "async function setupNetlifySchedules(nitro) {",
+    "  if (netlifyNameError) throw Object.assign(new Error(netlifyNameError.message), netlifyNameError)",
+    "  if (!netlifySchedules.length) return",
+    "  // The server bundle keeps Nitro's entry and also exports the Schedule runner for the scheduled functions.",
+    "  await writeFile(netlifyEntryFile, `export { default } from ${JSON.stringify(nitro.options.entry)}\\nexport { runViteHubSchedule } from ${JSON.stringify(runnerFile)}\\n`)",
+    "  nitro.options.entry = netlifyEntryFile",
+    "  // Register after all modules have installed their compiled writers, including Database migrations.",
+    "  nitro.hooks.hookOnce('build:before', () => {",
+    "    nitro.hooks.hook('compiled', writeNetlifyScheduleFunctions)",
+    "  })",
+    "}",
+    "",
+    "function setupVercelSchedules(nitro) {",
+    "  if (vercelPathError) throw Object.assign(new Error(vercelPathError.message), vercelPathError)",
+    "  if (!vercelCrons.length) return",
+    "  for (const { path } of vercelCrons) nitro.options.handlers.push({ route: path, lazy: true, handler: vercelHandlerFile })",
+    "  nitro.options.vercel ??= {}",
+    "  nitro.options.vercel.config ??= {}",
+    "  const paths = new Set(vercelCrons.map(cron => cron.path))",
+    "  const existing = Array.isArray(nitro.options.vercel.config.crons) ? nitro.options.vercel.config.crons.filter(cron => !paths.has(cron?.path)) : []",
+    "  nitro.options.vercel.config.crons = [...existing, ...vercelCrons]",
+    "}",
+    "",
     "export default async function vitehubScheduleModule(nitro) {",
     "  nitro.options.cloudflare ??= {}",
     "  nitro.options.cloudflare.wrangler ??= {}",
@@ -582,16 +665,8 @@ function renderNitroScheduleModule(options: RenderNitroScheduleModuleOptions): s
     "  const existingCrons = Array.isArray(nitro.options.cloudflare.wrangler.triggers.crons) ? nitro.options.cloudflare.wrangler.triggers.crons : []",
     "  nitro.options.cloudflare.wrangler.triggers.crons = [...new Set([...existingCrons, ...crons])]",
     "  nitro.hooks.hook('build:before', dedupeCloudflareCrons)",
-    "  if (nitro.options.preset !== 'netlify') return",
-    "  if (netlifyNameError) throw Object.assign(new Error(netlifyNameError.message), netlifyNameError)",
-    "  if (!netlifySchedules.length) return",
-    "  // The server bundle keeps Nitro's entry and also exports the Schedule runner for the scheduled functions.",
-    "  await writeFile(netlifyEntryFile, `export { default } from ${JSON.stringify(nitro.options.entry)}\\n${netlifyEntryRuntime}`)",
-    "  nitro.options.entry = netlifyEntryFile",
-    "  // Register after all modules have installed their compiled writers, including Database migrations.",
-    "  nitro.hooks.hookOnce('build:before', () => {",
-    "    nitro.hooks.hook('compiled', writeNetlifyScheduleFunctions)",
-    "  })",
+    "  if (nitro.options.preset === 'netlify') await setupNetlifySchedules(nitro)",
+    "  if (nitro.options.preset === 'vercel') setupVercelSchedules(nitro)",
     "}",
     "",
   ].join("\n")
@@ -618,7 +693,7 @@ interface WriteNitroSchedulePluginOptions {
   timeZoneCrons: ScheduleTimeZoneCrons
   crons: string[]
   importBase?: string
-  netlifySchedules: NitroNetlifySchedule[]
+  hostSchedules: NitroHostSchedule[]
   processRuntime?: ScheduleProcessRuntimeOptions
   processTimings?: Record<string, { cron: string, timeZone?: string }>
   providerDefinitions: DiscoveredScheduleDefinition[]
@@ -667,14 +742,21 @@ async function writeNitroSchedulePlugin(root: string, options: WriteNitroSchedul
   if (options.providerDefinitions.length > 0) {
     writes.push(writeFileIfChanged(providerRegistryFile, createRuntimeRegistryContents(providerRegistryFile, options.providerDefinitions)))
     writes.push(writeFileIfChanged(providerRegistryFile.replace(/\.js$/, ".d.ts"), renderScheduleRegistryTypes(options.importBase)))
+    const runnerFile = resolve(root, generatedNitroScheduleRunner)
+    const vercelHandlerFile = resolve(root, generatedNitroVercelHandler)
+    const runtimeImport = options.runtimeImport ?? scheduleStaticRuntimeModule
+    writes.push(writeFileIfChanged(runnerFile, renderNitroScheduleRunner({ registryFile: providerRegistryFile, runtimeImport, schedules: options.hostSchedules })))
+    writes.push(writeFileIfChanged(vercelHandlerFile, renderNitroVercelScheduleHandler({
+      paths: new Map(options.hostSchedules.map(({ name }) => [getVercelSchedulePath(name), name])),
+      runnerFile,
+      runtimeImport,
+    })))
     writes.push(writeFileIfChanged(moduleFile, renderNitroScheduleModule({
       crons: options.crons,
-      netlify: {
-        entryFile: resolve(root, generatedNitroNetlifyEntry),
-        registryFile: providerRegistryFile,
-        runtimeImport: options.runtimeImport ?? scheduleStaticRuntimeModule,
-        schedules: options.netlifySchedules,
-      },
+      netlifyEntryFile: resolve(root, generatedNitroNetlifyEntry),
+      runnerFile,
+      schedules: options.hostSchedules,
+      vercelHandlerFile,
     })))
   }
   await Promise.all(writes)
@@ -787,7 +869,7 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
   const timeZoneCrons = options.command === "build" ? readTimeZoneCrons(nitroDefinitions, cronOverrides) : {}
   const triggerCrons = Object.fromEntries([...nitroCrons].map(([name, cron]) => [name, cronWithWeekdayNames(cron)]))
   const crons = [...new Set(Object.values(triggerCrons))]
-  const netlifySchedules = [...nitroCrons].map(([name, cron]) => ({ cron, ...(Object.hasOwn(timeZoneCrons, name) ? { inTimeZone: true } : {}), name }))
+  const hostSchedules = [...nitroCrons].map(([name, cron]) => ({ cron, ...(Object.hasOwn(timeZoneCrons, name) ? { inTimeZone: true } : {}), name }))
   const nitroDefinitionNames = new Set(nitroDefinitions.map(definition => definition.name))
   const staticDefinitions = definitions.filter(definition =>
     !nitroDefinitionNames.has(definition.name)
@@ -818,7 +900,7 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
     importBase: (options as InternalScheduleVitePluginOptions).importBase,
     leaseDatabaseImport: internal.leaseDatabaseImport,
     memoryProcessStores: internal.memoryProcessStores,
-    netlifySchedules,
+    hostSchedules,
     timeZoneCrons,
     processRuntime,
     ...(processTimings ? { processTimings } : {}),
