@@ -544,7 +544,8 @@ onBeforeUnmount(() => request?.abort());
           v-else-if="!entries.length && !loading && emptyPrompt"
           class="py-16"
           :icon="sectionDetails.icon"
-          :title="`No ${sectionDetails.label} Definitions yet`"
+          :title="`No ${sectionDetails.label} yet`"
+          description="Each definition of the app shows here with its fields."
           :prompt="emptyPrompt"
           :docs="emptyDocs"
         />

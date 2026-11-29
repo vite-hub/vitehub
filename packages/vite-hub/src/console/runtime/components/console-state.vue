@@ -29,7 +29,6 @@ const props = withDefaults(
     /** A docs link for an empty state. Defaults to the setup guide of `section`. */
     docs?: string;
     error?: unknown;
-    /** What to change by hand for an empty state with `prompt`. It waits under "Do it by hand" with the docs link. */
     fix?: string;
     icon?: string;
     prompt?: string;
