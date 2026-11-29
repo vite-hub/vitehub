@@ -150,6 +150,14 @@ Use your app's build command (`pnpm nuxt build` for Nuxt if there is no build sc
 
 By default, `wrangler dev` uses local Chrome for both engines. On the first session, Wrangler may need to download Chrome and print `Downloading browser...`. With the default `kitesurf` engine, that download can outlast the 30-second attachment deadline and cause `BROWSER_ATTACH_TIMEOUT`. If so, send the request again after Wrangler prints `downloaded browser`. With `engine: 'chromium'`, the download happens during session acquisition, before the attachment timer starts.
 
+If Wrangler prints `Chrome failed to start` and `No usable sandbox!`, the host does not let Chrome start its sandbox. Ubuntu 23.10 and later do this by default. Wrangler then deletes Chrome, downloads it again on each request, and the request fails with `BROWSER_ATTACH_TIMEOUT`. Set `CI=1` when you start Wrangler, so it starts the local Chrome with `--no-sandbox`:
+
+```bash [Terminal]
+CI=1 pnpm wrangler dev
+```
+
+Only use this for local development. Or set `remote: true` to use hosted Browser Run.
+
 ## Develop against hosted Browser Run
 
 `remote: true` writes `remote: true` on the Wrangler `browser` binding. Local Wrangler development then uses Browser Run in your Cloudflare account, so local requests open hosted sessions and count toward your Browser Run usage. Sign in with `wrangler login` first.
