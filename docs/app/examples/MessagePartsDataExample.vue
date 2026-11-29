@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import type { UIMessage } from "ai";
 
-const parts: UIMessage["parts"] = [
+type Deploy = { environment: string; status: string; url: string };
+
+const parts: UIMessage<unknown, { deploy: Deploy }>["parts"] = [
   { type: "text", text: "The preview deploy is live." },
   {
     type: "data-deploy",

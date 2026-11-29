@@ -1,13 +1,14 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="Part extends UIMessage['parts'][number]">
 import "../core/vitehub.css";
 import "./message-parts.css";
+import type { UIMessage } from "ai";
 import { MessagePartsRenderer } from "@vite-hub/ui/message-parts";
 import { Markdown, MarkdownImage } from "../markdown/index.ts";
 import type { MessagePartsProps, MessagePartsSlots } from "./types.ts";
 
 defineOptions({ name: "MessageParts" });
-const { parts, streaming = false } = defineProps<MessagePartsProps>();
-defineSlots<MessagePartsSlots>();
+const { parts, streaming = false } = defineProps<MessagePartsProps<Part>>();
+defineSlots<MessagePartsSlots<Part>>();
 
 function imageOf(image: string | undefined, mediaType: string, url: unknown): string | undefined {
   if (image) return image;
