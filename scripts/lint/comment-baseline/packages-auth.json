@@ -9,7 +9,6 @@
   "packages/auth/src/admins.ts": 6,
   "packages/auth/src/agent.ts": 4,
   "packages/auth/src/application-path.ts": 4,
-  "packages/auth/src/auth-instance.ts": 3,
   "packages/auth/src/bun-sqlite.d.ts": 2,
   "packages/auth/src/caller.ts": 2,
   "packages/auth/src/client-address.ts": 5,

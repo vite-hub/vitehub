@@ -47,7 +47,7 @@ function entryOf(entry: ServerEnvInspectionEntry): EnvInspectEntry {
     source: entry.source,
     ...(entry.provider === undefined ? {} : { provider: entry.provider }),
     required: entry.required,
-    secret: entry.masked,
+    secret: entry.secret,
     status: entry.status,
     blocking: isBlockingServerEnvEntry(entry),
     ...(entry.conflict ? { conflict: true as const } : {}),

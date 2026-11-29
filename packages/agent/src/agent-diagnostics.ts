@@ -4140,6 +4140,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: "Channel history export could not resolve the configured Chat adapter.",
       fix: "Configure the Chat adapter of the Channel, such as its bot token, so that ViteHub can read the provider history.",
     },
+    AGENT_CHANNELS_AGENT_REQUIRED: {
+      why: ({ agents, channel }: { agents: string, channel: string }) => `More than one Agent hosts Channel ${channel}: ${agents}.`,
+      fix: "Pass the Agent before the Channel, such as `vitehub channels deliveries <agent> <channel>`.",
+    },
     AGENT_CHANNELS_CURSOR_INVALID: {
       why: "The cursor is not valid.",
       fix: "Pass the `nextCursor` of the previous page, or omit the cursor to read the first page.",
@@ -4170,10 +4174,11 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Give the Agent a State that can read lists: libSQL with `VITEHUB_AGENT_STATE_URL` or `agent.providers.state`, or a Cloudflare Durable Object State (`agent.providers.state.driver: \"cloudflare\"`). The generated webhook route installs the reader when the server starts.",
     },
     AGENT_CHANNELS_NOT_FOUND: {
-      why: ({ agent, channel, problem }: { agent?: string, channel?: string, problem: "agent" | "channel" | "history" | "unknown" }) => ({
+      why: ({ agent, channel, problem }: { agent?: string, channel?: string, problem: "agent" | "channel" | "history" | "outbound" | "unknown" }) => ({
         agent: `The app has no Agent named ${agent} with Channels.`,
         channel: `The Agent ${agent} has no Channel ${channel}.`,
         history: `Channel ${channel} has its own history collection and no per-thread conversation.`,
+        outbound: `Channel ${channel} only sends messages, so it has no deliveries, threads, or status.`,
         unknown: `Unknown Channel ${channel}.`,
       })[problem],
       fix: "Run `vitehub channels list` to see the Agents and the Channels that keep conversations, and pass one of their names.",
@@ -4958,6 +4963,10 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_WEBHOOK_STATE_SCOPE_INVALID: {
       why: ({ id }: { id: string }) => `[vitehub] Webhook registration "${id}" stateScope must be a non-empty string.`,
       fix: "Set `stateScope` of the webhook registration to a non-empty string, or omit it.",
+    },
+    AGENT_WEBHOOK_UNVERIFIED: {
+      why: ({ message }: { message?: string }) => message ?? "The shared webhook check could not verify the request's secret or signature.",
+      fix: "For `signature: 'bearer'`, send `Authorization: Bearer <secret>` by default. If `secretHeader` changes the header name, keep the `Bearer` prefix. For other checks, send the raw secret in the configured header or sign the body as `signature` requires. Use the value of the server variable named by `secret`. Set `secret: false` only for a webhook that needs no verification.",
     },
     AGENT_WORKFLOW_REPLAY_UNSAFE: {
       why: ({ reason }: { reason: "The acknowledged Workflow run is unavailable" | "Workflow dispatch acknowledgement is unknown" | "Workflow dispatch identity changed" }) => `${reason}; replay cannot safely submit this Invocation again.`,
