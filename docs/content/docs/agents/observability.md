@@ -103,7 +103,7 @@ Remove your own evlog Nitro module and host plugin. Without an API key, events s
 Read the instance in server code:
 
 ```ts fragment
-import { useObservability } from 'vite-hub/agent/observability'
+import { useObservability } from 'vite-hub/observability'
 
 const observability = useObservability()
 observability.event('import.completed', { rows: 120 })

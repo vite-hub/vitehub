@@ -92,11 +92,6 @@
       "import": "./dist/agent/mcp.js",
       "default": "./dist/agent/mcp.js"
     },
-    "./agent/observability": {
-      "types": "./dist/agent/observability.d.ts",
-      "import": "./dist/agent/observability.js",
-      "default": "./dist/agent/observability.js"
-    },
     "./agent/page": {
       "types": "./dist/agent/page.d.ts",
       "import": "./dist/agent/page.js",
@@ -621,6 +616,11 @@
       "types": "./dist/nuxt.d.ts",
       "import": "./dist/nuxt.js",
       "default": "./dist/nuxt.js"
+    },
+    "./observability": {
+      "types": "./dist/observability.d.ts",
+      "import": "./dist/observability.js",
+      "default": "./dist/observability.js"
     },
     "./queue": {
       "types": "./dist/queue.d.ts",

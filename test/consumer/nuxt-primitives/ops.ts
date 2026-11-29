@@ -235,7 +235,7 @@ export const ops: PrimitiveRow[] = [
     files: {
       "server/api/primitives/observability.get.ts": `
         import { defineEventHandler, getQuery } from "nitro/h3"
-        import { useObservability } from "vite-hub/agent/observability"
+        import { useObservability } from "vite-hub/observability"
 
         export default defineEventHandler((event) => {
           const observability = useObservability()
