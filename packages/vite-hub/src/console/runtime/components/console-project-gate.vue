@@ -127,8 +127,8 @@ onMounted(() => {
         </ConsoleCopyPrompt>
         <div class="flex flex-wrap gap-2">
           <UButton
-            :color="problemPrompt ? 'neutral' : 'primary'"
-            :variant="problemPrompt ? 'outline' : 'solid'"
+            color="primary"
+            variant="solid"
             :icon="gate.home ? 'i-lucide-arrow-left' : 'i-lucide-refresh-cw'"
             :label="gate.home ? 'Back to the Console' : 'Try again'"
             :loading="busy"
