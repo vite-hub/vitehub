@@ -1,10 +1,13 @@
+import { existsSync, readdirSync } from "node:fs"
 import { resolve } from "node:path"
-import { writeFileIfChanged } from "./definition-catalog.ts"
+import { isDefinitionSourceFile, writeFileIfChanged } from "./definition-catalog.ts"
 import { addViteHubDevPeerDevHandler } from "./dev-peer.ts"
 import { createNitroServerKit, ownAccessRouteMeta } from "./nitro-kit.ts"
 import { collectOperationContributions, operationRpcPath } from "./operations.ts"
 import { flattenPluginOptions } from "./contributions.ts"
 import { readViteHubDevServerFile, removeViteHubDevServerFile, writeViteHubDevServerFile } from "./cli.ts"
+
+import type { OperationContributionEntry } from "./operation-definition.ts"
 
 // The first of these plugins hosts the shared RPC. Its operations module also exports the handler factory.
 const owners = new Set(["@vite-hub/kv/vite", "@vite-hub/blob/vite", "@vite-hub/email/vite", "@vite-hub/rate-limit/vite", "@vite-hub/forms/vite", "@vite-hub/sync/vite"])
@@ -78,4 +81,20 @@ export async function installStandaloneOperationRpc(config: { root?: string, plu
   addViteHubDevPeerDevHandler(signed)
   kit.config.devHandlers = signed
   Reflect.set(config, "nitro", kit.config)
+}
+
+/**
+ * The operation modules of an app: each file directly in `operations/` of a server directory, such as
+ * `server/operations/reports.ts`. Its default export holds one operation or a list. Files in subfolders are helpers.
+ */
+export function discoverOperationModules(serverDirs: readonly string[]): OperationContributionEntry[] {
+  return serverDirs.flatMap((directory) => {
+    const folder = resolve(directory, "operations")
+    if (!existsSync(folder)) return []
+    return readdirSync(folder, { withFileTypes: true })
+      .filter(entry => entry.isFile() && !entry.name.startsWith(".") && isDefinitionSourceFile(entry.name))
+      .map(entry => entry.name)
+      .sort()
+      .map(name => ({ export: "default", module: resolve(folder, name) }))
+  })
 }

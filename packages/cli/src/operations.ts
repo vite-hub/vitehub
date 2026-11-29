@@ -5,6 +5,7 @@ import { appUrlError, findViteHubDevServerUrl } from "@vite-hub/internal/cli"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { callOperation, collectOperationContributions, createOperationRegistry, operationCall, operationCliOptions, operationCliPath, operationInputJsonSchema, operationsOf, parseOperationInput } from "@vite-hub/internal/operations"
+import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 import { resolve } from "pathe"
 
 import { cliErrorDiagnostics } from "./error-diagnostics.ts"
@@ -12,7 +13,8 @@ import { consoleClient } from "./setup/console-apps.ts"
 import { readConsoleCredential } from "./setup/console-auth.ts"
 
 import type { ViteHubCliCommandNamespace, ViteHubCliContext, ViteHubCliFeature } from "@vite-hub/internal/cli"
-import type { AnyOperation, OperationFailure } from "@vite-hub/internal/operations"
+import type { AnyOperation, CollectedOperationContribution, OperationFailure } from "@vite-hub/internal/operations"
+import type { AliasOptions } from "vite"
 
 type JsonSchema = Record<string, unknown>
 
@@ -28,19 +30,61 @@ interface Flag {
   type: FlagType
 }
 
-/** Reads every contributed operation of the resolved plugins. A module that fails to load is reported on stderr. */
-export async function loadCliOperations(plugins: readonly unknown[], stderr: ViteHubCliContext["stderr"]): Promise<AnyOperation[]> {
+/** The project that the contributed operation modules belong to. Vite resolves their imports from `root` with `alias`. */
+export interface CliOperationProject {
+  alias?: AliasOptions
+  root: string
+}
+
+/**
+ * Reads every contributed operation of the resolved plugins. Vite loads the modules, so relative imports without an
+ * extension and the aliases of the Vite config work. A module that fails to load is reported on stderr.
+ */
+export async function loadCliOperations(plugins: readonly unknown[], project: CliOperationProject, stderr: ViteHubCliContext["stderr"]): Promise<AnyOperation[]> {
+  const contributions = await collectOperationContributions(await flattenPluginOptions(plugins))
+  const modules = await importOperationModules([...new Set(contributions.filter(contribution => !contribution.load).map(contribution => contribution.module))], project)
   const sources: Array<{ operations: AnyOperation[], plugin: string }> = []
-  for (const contribution of await collectOperationContributions(await flattenPluginOptions(plugins))) {
+  for (const contribution of contributions) {
     try {
-      const exported = contribution.load ? await contribution.load() : Reflect.get(Object(await import(/* @vite-ignore */ contribution.module)), contribution.export)
-      sources.push({ operations: operationsOf(exported), plugin: contribution.plugin })
+      sources.push({ operations: operationsOf(await readContribution(contribution, modules)), plugin: contribution.plugin })
     }
     catch (error) {
-      stderr.write(`Could not load the operations of ${contribution.plugin} from ${contribution.module}: ${error instanceof Error ? error.message : String(error)}\n`)
+      const reason = error instanceof Error ? error.message : String(error)
+      stderr.write(`${formatRuntimeDiagnosticError(cliErrorDiagnostics.CLI_OPERATIONS_LOAD_FAILED({ export: contribution.export, module: contribution.module, plugin: contribution.plugin, reason }))}\n`)
     }
   }
   return createOperationRegistry(sources).list()
+}
+
+async function readContribution(contribution: CollectedOperationContribution, modules: ReadonlyMap<string, PromiseSettledResult<unknown>>): Promise<unknown> {
+  if (contribution.load) return await contribution.load()
+  const loaded = modules.get(contribution.module)
+  if (loaded?.status === "rejected") throw loaded.reason
+  return Reflect.get(Object(loaded?.value), contribution.export)
+}
+
+async function importOperationModules(modules: readonly string[], project: CliOperationProject): Promise<Map<string, PromiseSettledResult<unknown>>> {
+  if (!modules.length) return new Map()
+  const entry = resolve(project.root, ".vitehub/cli/operations.mjs")
+  const code = `export default await Promise.allSettled([${modules.map(module => `import(${JSON.stringify(module)})`).join(", ")}])`
+  const { runnerImport } = await import("vite")
+  try {
+    const { module } = await runnerImport<{ default: PromiseSettledResult<unknown>[] }>(entry, {
+      configFile: false,
+      logLevel: "silent",
+      plugins: [{
+        name: "vitehub:cli-operations",
+        load: id => id === entry ? code : undefined,
+        resolveId: id => id === entry ? entry : undefined,
+      }],
+      resolve: { alias: project.alias },
+      root: project.root,
+    })
+    return new Map(modules.map((name, index) => [name, module.default[index]!]))
+  }
+  catch (reason) {
+    return new Map(modules.map(name => [name, { reason, status: "rejected" }]))
+  }
 }
 
 function kebab(key: string): string {
