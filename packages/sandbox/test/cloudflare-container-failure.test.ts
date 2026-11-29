@@ -1,0 +1,154 @@
+import { afterEach, expect, it, vi } from "vitest";
+
+import { sandboxErrorDiagnostics } from "../src/error-diagnostics.ts";
+import { createCloudflareSandboxDurableObject, type CloudflareContainer } from "../src/internal/cloudflare-durable-object.ts";
+import { canRetryCloudflareRequest, readCloudflareFailure } from "../src/internal/cloudflare-failure.ts";
+import { withCloudflareRequest } from "../src/internal/cloudflare-transport.ts";
+import { toSandboxTaskError } from "../src/task/runtime/error-normalization.ts";
+
+afterEach(() => vi.useRealTimers());
+
+class FakeDurableObject {
+  constructor(readonly ctx: unknown, readonly env: unknown) {}
+}
+
+function containerThatStopsWhileStarting() {
+  let failStart!: (error: Error) => void;
+  const failed = new Promise<never>((_, reject) => { failStart = reject; });
+  const container: CloudflareContainer & { starts: number } = {
+    running: false,
+    starts: 0,
+    async destroy() {},
+    async exec() {
+      await failed.catch(() => undefined);
+      throw new Error("exec() cannot be called on a container that is not running.");
+    },
+    monitor: () => failed,
+    async setInactivityTimeout() {},
+    start() {
+      this.starts++;
+      (this as { running: boolean }).running = true;
+      setTimeout(() => {
+        (this as { running: boolean }).running = false;
+        failStart(new Error("Container failed to start"));
+      }, 20);
+    },
+  };
+  return container;
+}
+
+function sandboxObject(container: CloudflareContainer | undefined) {
+  const Implementation = createCloudflareSandboxDurableObject({
+    DurableObject: FakeDurableObject,
+    Files: class {} as never,
+    SandboxFileError: { is: (_cause: unknown): _cause is Error & { code: string } => false },
+  });
+  return new Implementation({ container, id: { toString: () => "id" }, storage: { get: async () => undefined, put: async () => {} } }, {});
+}
+
+it("fails a Container that does not start with its code, and fails the next call at once", async () => {
+  const container = containerThatStopsWhileStarting();
+  const object = sandboxObject(container);
+
+  await expect(object.exec("echo hi")).rejects.toMatchObject({
+    code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED",
+    data: { detail: "Container failed to start", retryable: false },
+    fix: expect.stringContaining("rootful Docker"),
+  });
+  const started = Date.now();
+  await expect(object.mkdir("/workspace/a")).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED" });
+  expect(Date.now() - started).toBeLessThan(10);
+  expect(container.starts).toBe(1);
+});
+
+it("starts the Container again after the start failure expires", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout"] });
+  const container = containerThatStopsWhileStarting();
+  const object = sandboxObject(container);
+  const first = expect(object.exec("echo hi")).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED" });
+  await vi.advanceTimersByTimeAsync(20);
+  await first;
+
+  vi.setSystemTime(Date.now() + 30_001);
+  const retry = object.exec("echo hi").catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(20);
+  expect(await retry).toMatchObject({ code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED" });
+  expect(container.starts).toBe(2);
+});
+
+it("answers a slow start with a cold-start error that the client retries, and the retry waits for the same start", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout"] });
+  const container = containerThatStopsWhileStarting();
+  container.start = function () { this.starts++; (this as { running: boolean }).running = true; };
+  const object = sandboxObject(container);
+
+  const first = object.exec("echo hi").catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(await first).toMatchObject({ message: expect.stringMatching(/is starting\. Retry in a moment/) });
+  expect(canRetryCloudflareRequest(readCloudflareFailure(await first), false)).toBe(true);
+
+  const retry = object.exec("echo hi").catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(10_000);
+  await retry;
+  expect(container.starts).toBe(1);
+});
+
+it("does not report a failed start when destroy() stops the starting Container", async () => {
+  const container = containerThatStopsWhileStarting();
+  container.start = function () { this.starts++; (this as { running: boolean }).running = true; };
+  container.destroy = async function () { (this as { running: boolean }).running = false; };
+  let stop!: (error: Error) => void;
+  container.exec = () => new Promise((_, reject) => { stop = reject; });
+  const object = sandboxObject(container);
+
+  const pending = object.exec("echo hi").catch((error: unknown) => error);
+  await vi.waitFor(() => expect(stop).toBeDefined());
+  await object.destroy();
+  stop(new Error("exec() cannot be called on a container that is not running."));
+  expect(await pending).not.toMatchObject({ code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED" });
+
+  container.exec = async () => ({ exitCode: Promise.resolve(0) }) as never;
+  await object.exec("true").catch(() => undefined);
+  expect(container.starts).toBe(2);
+});
+
+it("reads the Container code from `name: message` when Durable Object RPC drops the error properties", async () => {
+  const remote = new Error("SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED: [vitehub] The Sandbox Container failed to start: Container failed to start");
+  const run = vi.fn(async () => { throw remote; });
+  const error = await withCloudflareRequest("mkdir", { idempotent: true, timeout: 1_000 }, run).catch((value: unknown) => value);
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(error).toMatchObject({ cause: remote, code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED", data: { detail: "Container failed to start" } });
+  expect(toSandboxTaskError(new Error("SANDBOX_CLOUDFLARE_CONTAINER_MISSING: The Sandbox Durable Object has no Container."))).toMatchObject({ code: "SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING" });
+});
+
+it("throws a missing or failed Container at once, without the R0088 wrapper or a retry", async () => {
+  for (const error of [
+    sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_CONTAINER_MISSING(),
+    sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED({ detail: "Container failed to start" }),
+  ]) {
+    const run = vi.fn(async () => { throw error; });
+    await expect(withCloudflareRequest("read", { idempotent: true, timeout: 1_000 }, run)).rejects.toBe(error);
+    expect(run).toHaveBeenCalledTimes(1);
+  }
+});
+
+it("keeps the Container code through the init AggregateError and Sandbox Task normalization", () => {
+  const remote = Object.assign(new Error("The Sandbox Durable Object has no Container. Add a containers entry for its class in wrangler.json."), { code: "SANDBOX_CLOUDFLARE_CONTAINER_MISSING", remote: true });
+  const init = new AggregateError([remote, new Error("cleanup failed")], "[vitehub] cloudflare Sandbox initialization failed", { cause: remote });
+
+  expect(toSandboxTaskError(init)).toMatchObject({
+    code: "SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING",
+    details: { provider: "cloudflare" },
+    cause: { cause: init, code: "SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING", fix: expect.stringContaining("--enable-containers=false") },
+  });
+
+  const failed = Object.assign(new Error("[vitehub] The Sandbox Container failed to start: Container failed to start"), {
+    code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED",
+    data: { detail: "Container failed to start", retryable: false },
+  });
+  expect(toSandboxTaskError(sandboxErrorDiagnostics.SANDBOX_R0088({ message: "wrapped", cause: failed, retryable: undefined }))).toMatchObject({
+    code: "SANDBOX_TASK_CLOUDFLARE_CONTAINER_START_FAILED",
+    message: expect.stringContaining("Container failed to start"),
+    cause: { data: { detail: "Container failed to start" }, fix: expect.stringContaining("rootful Docker") },
+  });
+});

@@ -25,6 +25,7 @@ export interface CloudflareContainer {
   interceptOutboundHttp?(target: string, handler: unknown): Promise<void>;
   /** Decrypts HTTPS requests on port 443 to `target` and sends them through `handler`. */
   interceptOutboundHttps?(target: string, handler: unknown): Promise<void>;
+  monitor?(): Promise<void>;
   setInactivityTimeout(durationMs: number | bigint): Promise<void>;
   start(options?: { enableInternet?: boolean; labels?: Record<string, string> }): void;
 }
@@ -71,6 +72,8 @@ const keepAliveTimeout = 6 * 60 * 60_000;
 const fileOptions = { cwd: "/workspace" };
 const maxBufferedOutput = 8 * 1024 * 1024;
 const maxCancelledExecs = 1024;
+const failedStartBlocksCallsFor = 30_000;
+const coldStartReplyAfter = 10_000;
 const signals: Record<string, number> = { ALRM: 14, HUP: 1, INT: 2, KILL: 9, QUIT: 3, TERM: 15, USR1: 10, USR2: 12 };
 
 const timedExecShell = `
@@ -278,6 +281,8 @@ export function createCloudflareSandboxDurableObject(
     #configuration: Promise<CloudflareSandboxConfiguration> | undefined;
     #files: CloudflareSandboxFiles | undefined;
     #starting: Promise<void> | undefined;
+    #startFailure: { error: Error; until: number } | undefined;
+    #destroyCount = 0;
 
     constructor(ctx: CloudflareDurableObjectState, env: unknown) {
       super(ctx, env);
@@ -301,8 +306,8 @@ export function createCloudflareSandboxDurableObject(
     async destroy() {
       for (const record of this.#processes.values()) record.process.kill(signals.KILL);
       this.#processes.clear();
-      const container = this.#container();
-      if (container.running) await container.destroy();
+      this.#destroyCount++;
+      if (this.#ctx.container?.running) await this.#ctx.container.destroy();
     }
 
     async cancelExec(id: string) {
@@ -435,9 +440,12 @@ export function createCloudflareSandboxDurableObject(
 
     async #running() {
       const container = this.#container();
-      if (!this.#starting && !container.running)
+      if (this.#startFailure && Date.now() < this.#startFailure.until) throw this.#startFailure.error;
+      if (!this.#starting && !container.running) {
         this.#starting = this.#start(container).finally(() => { this.#starting = undefined; });
-      if (this.#starting) await this.#starting;
+        this.#starting.catch(() => undefined);
+      }
+      if (this.#starting) await waitForStart(this.#starting);
       return container;
     }
 
@@ -454,8 +462,35 @@ export function createCloudflareSandboxDurableObject(
           }
         }
         await this.#applyIdlePolicy(configuration);
+        await this.#ready(container);
       } catch (error) {
         if (typeof network === "object") await container.destroy().catch(() => undefined);
+        throw error;
+      }
+    }
+
+    async #ready(container: CloudflareContainer) {
+      let rejectStart: (error: Error) => void = () => {};
+      const startFailed = new Promise<never>((_, reject) => { rejectStart = reject; });
+      let ready = false;
+      const destroysBeforeStart = this.#destroyCount;
+      const fail = (cause: unknown) => {
+        const error = sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED({ cause, detail: cause instanceof Error ? cause.message : String(cause) });
+        this.#startFailure = { error, until: Date.now() + failedStartBlocksCallsFor };
+        rejectStart(error);
+        return error;
+      };
+      container.monitor?.().catch((cause: unknown) => { if (!ready && destroysBeforeStart === this.#destroyCount) fail(cause); });
+      try {
+        const probe = (async () => {
+          const process = await container.exec(["true"], { stderr: "ignore", stdout: "ignore" });
+          await process.exitCode;
+        })();
+        await Promise.race([probe, startFailed]);
+        ready = true;
+      } catch (error) {
+        if (this.#startFailure?.error === error) throw error;
+        if (!container.running && destroysBeforeStart === this.#destroyCount) throw fail(error);
         throw error;
       }
     }
@@ -540,4 +575,19 @@ function encodeBase64(value: Uint8Array) {
   for (let offset = 0; offset < value.length; offset += 8192)
     binary += String.fromCharCode(...value.subarray(offset, offset + 8192));
   return btoa(binary);
+}
+
+async function waitForStart(starting: Promise<void>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      starting,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("[vitehub] The Sandbox Container is starting. Retry in a moment.")), coldStartReplyAfter);
+      }),
+    ]);
+  }
+  finally {
+    clearTimeout(timer);
+  }
 }
