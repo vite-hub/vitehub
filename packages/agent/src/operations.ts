@@ -204,8 +204,9 @@ interface ChannelThreadsView {
 function formatThreads({ nextCursor, threads }: ChannelThreadsView): string {
   if (threads.length === 0) return "No threads.\n"
   const rows = table([
-    ["LAST MESSAGE", "THREAD", "TITLE", "INVOCATIONS", "PARTICIPANTS"],
-    ...threads.map(thread => [thread.lastMessageAt, thread.thread, thread.title ?? "-", String(thread.invocationCount), thread.participants.join(", ") || "-"]),
+    ["LAST ACTIVITY", "THREAD", "TITLE", "INVOCATIONS", "PARTICIPANTS"],
+    ...threads.map(thread => [thread.lastMessageAt, thread.thread, thread.title ?? "-", String(thread.invocationCount), thread.participants.join(", ") || "-"]
+      .map(cell => cell.replace(/[\r\n\u2028\u2029]+/g, " "))),
   ])
   return `${rows}\n${nextCursor ? `More threads: add --cursor ${nextCursor}\n` : ""}`
 }

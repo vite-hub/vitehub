@@ -4960,8 +4960,8 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Set `stateScope` of the webhook registration to a non-empty string, or omit it.",
     },
     AGENT_WEBHOOK_UNVERIFIED: {
-      ...dynamicError,
-      fix: "Send the request the way the webhook registration verifies it: put the secret that the server variable named by `secret` holds in the `secretHeader` header, or sign the body as `signature` says. For a provider, set the same secret in its webhook settings. Set `secret: false` only for a webhook that needs no verification.",
+      why: ({ message }: { message?: string }) => message ?? "The shared webhook check could not verify the request's secret or signature.",
+      fix: "For `signature: 'bearer'`, send `Authorization: Bearer <secret>` by default. If `secretHeader` changes the header name, keep the `Bearer` prefix. For other checks, send the raw secret in the configured header or sign the body as `signature` requires. Use the value of the server variable named by `secret`. Set `secret: false` only for a webhook that needs no verification.",
     },
     AGENT_WORKFLOW_REPLAY_UNSAFE: {
       why: ({ reason }: { reason: "The acknowledged Workflow run is unavailable" | "Workflow dispatch acknowledgement is unknown" | "Workflow dispatch identity changed" }) => `${reason}; replay cannot safely submit this Invocation again.`,

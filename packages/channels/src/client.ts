@@ -43,7 +43,7 @@ function logDelivery(event: string, deliveryId: string, channel: string, kind: s
   unlessItThrows(() => {
     if ((globalThis as { process?: { env?: { NODE_ENV?: string } } }).process?.env?.NODE_ENV !== "development") return console.info(JSON.stringify({ scope: "vitehub.channel.send", event, deliveryId, channel, kind, ...extra?.() }))
     const line = readableDelivery(event, deliveryId, channel, kind, extra?.())
-    if (line) console.info(line)
+    if (line) console.info(line.replace(/[\r\n\u2028\u2029]+/g, " "))
   })
 }
 
