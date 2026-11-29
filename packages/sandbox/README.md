@@ -464,7 +464,7 @@ The process prints:
 
 The Definition entrypoint does not import `@vite-hub/sandbox/task`. ViteHub calls its default function with `(payload, context)` and returns its awaited result.
 
-Pass `onOutput` to get each stdout and stderr line of the handler while it runs: `runSandboxTask("release-notes", payload, { onOutput: line => console.log(line.stream, line.text) })`. The result does not change.
+Pass `onOutput` to get each stdout and stderr line of the handler while it runs: `runSandboxTask("release-notes", payload, { onOutput: line => console.log(line.stream, line.text) })`. The result does not change. If the callback throws or rejects, the run fails with that error.
 
 ### Provider and lifecycle limits
 

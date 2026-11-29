@@ -86,7 +86,7 @@ export interface SandboxTaskExecutionOptions {
   /** Abort this invocation and propagate the caller's abort reason. */
   signal?: AbortSignal
   sandboxId?: string
-  onOutput?: (line: SandboxTaskOutputLine) => void
+  onOutput?: (line: SandboxTaskOutputLine) => unknown
 }
 
 export interface SandboxTaskOutputLine {

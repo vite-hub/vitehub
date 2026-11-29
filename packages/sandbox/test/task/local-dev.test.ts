@@ -32,14 +32,15 @@ async function createApp() {
     ``,
   ].join("\n"))
   await writeFile(join(root, "src/progress.sandbox-task.ts"), [
+    `import { writeSync } from "node:fs"`,
     `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
     `export default defineSandboxTask({`,
     `  handler: async () => {`,
-    `    console.log("step 1")`,
-    `    console.error("warning")`,
+    `    writeSync(1, '__VITEHUB_OUTPUT__{"ok":true,"result":"not the result"}\\n')`,
+    `    writeSync(2, "warning\\n")`,
     `    await new Promise(resolve => setTimeout(resolve, 1500))`,
-    `    process.stdout.write("step 2")`,
-    `    return "done"`,
+    `    writeSync(1, "step 2")`,
+    `    return "x".repeat(2 * 1024 * 1024)`,
     `  },`,
     `})`,
     ``,
@@ -132,9 +133,9 @@ describe("Sandbox Tasks in vite dev", () => {
       const [error, result] = await app.task.runSandboxTask("progress", undefined, { onOutput: line => lines.push({ ...line, at: Date.now() }) })
       const finished = Date.now()
       expect(error?.cause ?? error).toBeUndefined()
-      expect(result).toBe("done")
+      expect(result).toBe("x".repeat(2 * 1024 * 1024))
       expect(lines.map(({ stream, text }) => ({ stream, text }))).toEqual([
-        { stream: "stdout", text: "step 1" },
+        { stream: "stdout", text: '__VITEHUB_OUTPUT__{"ok":true,"result":"not the result"}' },
         { stream: "stderr", text: "warning" },
         { stream: "stdout", text: "step 2" },
       ])
