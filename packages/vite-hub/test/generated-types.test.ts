@@ -318,6 +318,8 @@ describe("framework generated types", () => {
       mkdir(join(root, ".vitehub/sandbox-task/.runtime-generations/current"), { recursive: true }),
       mkdir(join(root, ".vitehub/workflow/sources/0"), { recursive: true }),
       mkdir(join(root, ".vitehub/workflow-generations/one/sources/0"), { recursive: true }),
+      mkdir(join(root, ".vitehub/cli/env"), { recursive: true }),
+      mkdir(join(root, ".vitehub/node-test/nitro"), { recursive: true }),
     ])
     await Promise.all([
       writeFile(join(root, ".vitehub/types/custom.d.ts"), 'declare module "custom-module" {}\n'),
@@ -325,6 +327,8 @@ describe("framework generated types", () => {
       writeFile(join(root, ".vitehub/data/blob/upload.d.ts"), "invalid uploaded declaration\n"),
       writeFile(join(root, ".vitehub/workflow/sources/0/stale.d.ts"), "invalid retained declaration\n"),
       writeFile(join(root, ".vitehub/workflow-generations/one/sources/0/stale.d.ts"), "invalid generation declaration\n"),
+      writeFile(join(root, ".vitehub/cli/env/server.d.ts"), "invalid CLI declaration\n"),
+      writeFile(join(root, ".vitehub/node-test/nitro/stale.d.ts"), "invalid Node test declaration\n"),
       writeFile(join(root, ".vitehub/sandbox-task/.runtime-generations/current/sandbox-task.d.ts"), 'declare module "#vitehub/sandbox-task" {}\n'),
       writeFile(join(root, ".vitehub/types.d.ts"), "stale self reference\n"),
     ])
