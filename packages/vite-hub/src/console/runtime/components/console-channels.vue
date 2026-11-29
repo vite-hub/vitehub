@@ -32,7 +32,6 @@ interface ChannelRow {
   provider: string;
   retention?: Retention;
   simulated: boolean;
-  /** The Agent's chat page of a simulated Channel, a path on this origin. */
   simulator?: string;
 }
 
@@ -51,7 +50,6 @@ interface AttachmentRow {
   url?: string;
 }
 
-/** One message the Channel received, with its outcome. */
 interface DeliveryRow {
   error?: string;
   id: string;
@@ -116,7 +114,6 @@ function list(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value.map(record) : [];
 }
 
-/** A path on this origin, so a page from the Channel list cannot send the browser elsewhere. */
 function localPath(value: unknown): string | undefined {
   const path = text(value);
   return path?.startsWith("/") && !path.startsWith("//") && !path.startsWith("/\\") ? path : undefined;
@@ -140,12 +137,11 @@ const selectedAgent = computed(() => queryString(route.query.agent) ?? "");
 const selectedChannel = computed(() => queryString(route.query.channel));
 const selectedThread = computed(() => queryString(route.query.thread));
 const selected = computed(() => channels.value.find(entry => entry.agent === selectedAgent.value && entry.channel === selectedChannel.value));
-// The thread search lives in the URL with the Channel and the thread, so a reload or a shared link opens the same list.
+const sendOnly = computed(() => selected.value && !selected.value.deliveries && !selected.value.conversations);
 const { q: threadSearch } = useConsoleQuery({ q: queryText() });
 function clearThreadSearch(): void {
   threadSearch.value = "";
 }
-/** Loaded threads whose title, participants, or id contain the search. */
 const visibleThreads = computed(() => {
   const query = threadSearch.value.trim().toLowerCase();
   if (!query) return threads.value;
@@ -185,7 +181,6 @@ async function loadChannels(): Promise<void> {
   }
 }
 
-/** `append` adds the next page. `refresh` keeps the loaded threads on screen until the new first page arrives. */
 async function loadThreads(mode: "append" | "refresh" | "replace" = "replace"): Promise<void> {
   threadsRequest?.abort();
   const append = mode === "append";
@@ -265,7 +260,6 @@ async function loadMessages(append = false): Promise<void> {
   }
 }
 
-/** The newest messages of the Channel with their outcome, shown while no thread is open. */
 async function loadDeliveries(): Promise<void> {
   deliveriesRequest?.abort();
   const entry = selected.value;
@@ -332,7 +326,6 @@ function channelLabel(entry: Pick<ChannelRow, "agent" | "channel">): string {
 }
 
 function select(query: { agent?: string; channel?: string; thread?: string }): void {
-  // A thread of the same Channel keeps the thread search. Another Channel starts without it.
   const search = query.thread && (query.agent ?? "") === selectedAgent.value && query.channel === selectedChannel.value ? threadSearch.value.trim() : "";
   void router.push({ query: { ...query, ...(search ? { q: search } : {}) } });
 }
@@ -372,7 +365,6 @@ async function download(format: "json" | "markdown"): Promise<void> {
     }));
     const name = text(value.filename) ?? (format === "json" ? "history.json" : "conversation.md");
     if (format === "json") {
-      // The archive keeps its attachments in media/ files. One download carries their data instead.
       const archive = inlineChannelArchiveMedia(record(JSON.parse(text(value.text) ?? "{}")) as { messages: Record<string, unknown>[] }, list(value.media).map(file => ({ base64: text(file.base64) ?? "", path: text(file.path) ?? "" })));
       save(name, "application/json", [`${JSON.stringify(archive, null, 2)}\n`]);
     } else save(name, "text/markdown", [text(value.text) ?? ""]);
@@ -383,7 +375,6 @@ async function download(format: "json" | "markdown"): Promise<void> {
   }
 }
 
-// The chat page of a simulated Channel posts this message at the end of each reply, so a new thread shows at once.
 function onSimulatorMessage(event: MessageEvent): void {
   const frame = simulatorFrame.value?.contentWindow;
   if (!frame || event.source !== frame || event.origin !== location.origin) return;
@@ -553,20 +544,12 @@ onBeforeUnmount(() => {
             </ol>
           </section>
           <UEmpty
-            v-else-if="selected && !selected.deliveries && !selected.conversations"
+            v-else-if="sendOnly || (!selectedThread && !selected?.simulator)"
             variant="naked"
             class="flex-1 py-16"
             icon="i-vitehub-channels"
-            title="Send-only Channel"
-            description="This Channel does not receive messages."
-          />
-          <UEmpty
-            v-else-if="!selectedThread && !selected?.simulator"
-            variant="naked"
-            class="flex-1 py-16"
-            icon="i-vitehub-channels"
-            :title="selected ? 'Choose a thread' : 'Choose a Channel'"
-            description="Read a whole conversation from the provider history, the transcripts, and the Agent's runs, then download it."
+            :title="sendOnly ? 'Send-only Channel' : selected ? 'Choose a thread' : 'Choose a Channel'"
+            :description="sendOnly ? 'This Channel does not receive messages.' : `Read a whole conversation from the provider history, the transcripts, and the Agent's runs, then download it.`"
           />
           <UEmpty v-else-if="selectedThread && !messages.length" variant="naked" class="flex-1 py-16" icon="i-lucide-message-square-off" title="No messages found" description="The provider and the transcripts have nothing for this thread." />
           <ol v-else-if="selectedThread" class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
