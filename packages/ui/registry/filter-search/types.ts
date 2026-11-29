@@ -1,4 +1,4 @@
-import type { ChoicesInputSource } from "@vite-hub/ui/headless";
+import type { ChoicesInputSource } from "../../src/headless/choices-input.ts";
 
 export type FilterSearchSize = "xs" | "sm" | "md" | "lg";
 

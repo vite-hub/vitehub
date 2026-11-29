@@ -70,16 +70,17 @@ describe("@vitehub registry", () => {
     expect(item("example-status")?.registryDependencies).toEqual(["@vitehub/status"]);
     expect(item("example-copy-button")?.registryDependencies).toEqual(["@vitehub/copy-button"]);
     expect(item("base")?.registryDependencies).toEqual(["@vitehub/theme", "@vitehub/core"]);
-    expect(item("motion")?.dependencies).toEqual([`@vite-hub/ui@^${JSON.parse(read("package.json")).version}`]);
+    expect(item("motion")?.dependencies).toEqual(["@vite-hub/ui@^0.6.1"]);
     expect(item("avatar-stack")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/motion"]);
-    const ui = `@vite-hub/ui@^${JSON.parse(read("package.json")).version}`;
+    const ui = "@vite-hub/ui@^0.6.2";
     expect(item("code-block")?.registryDependencies).toEqual(["@vitehub/copy-button", "@vitehub/core"]);
     expect(item("code-block")?.dependencies).toBeUndefined();
     expect(item("code-view")?.dependencies).toEqual([ui]);
     expect(item("file-tree")?.dependencies).toEqual([ui]);
     expect(item("example-code-block")?.dependencies).toEqual([ui]);
     expect(item("comments")?.registryDependencies).toEqual(["@vitehub/avatar-stack", "@vitehub/copy-button", "@vitehub/core", "@vitehub/motion", "@vitehub/relative-time"]);
-    expect(item("comments")?.dependencies).toEqual(["@lucide/vue", "@vite-hub/comments", ui]);
+    expect(item("comments")?.dependencies).toEqual(["@lucide/vue", "@vite-hub/comments", "@vite-hub/ui@^0.6.1"]);
+    expect(dependenciesOf("mixed", ['import "@vite-hub/ui/motion"; import("@vite-hub/ui/diffs");'], {}).packages).toEqual([ui]);
   });
 
   it("reads import statements and CSS imports, and pins ui-sdk to the npm package's release", () => {
@@ -103,6 +104,14 @@ import { ref } from "vue";
   it("matches the files in docs/public/r", () => {
     const files = Object.fromEntries(readdirSync(published).map((name) => [name, readFileSync(new URL(name, published), "utf8")]));
     expect(files).toEqual(built);
+  });
+
+  it("uses the installed core announcer in HoldToDelete", () => {
+    const hold = item("hold-to-delete");
+    const engine = hold?.files?.find((file) => file.path.endsWith("/hold-to-delete.ts"));
+    expect(hold?.registryDependencies).toContain("@vitehub/core");
+    expect(importsOf(engine?.content ?? "")).toContain("../core/announce.ts");
+    expect(item("core")?.files).toContainEqual(expect.objectContaining({ path: "components/vitehub/core/announce.ts" }));
   });
 
   it("puts fonts in theme and keeps light and dark tokens separate", () => {

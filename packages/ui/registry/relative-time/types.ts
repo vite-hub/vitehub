@@ -1,4 +1,4 @@
-import type { RelativeTimeFormat, RelativeTimeValue } from "@vite-hub/ui/headless";
+import type { RelativeTimeFormat, RelativeTimeValue } from "../../src/headless/relative-time.ts";
 
 export interface RelativeTimeProps {
   at: RelativeTimeValue;

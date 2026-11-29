@@ -1,4 +1,4 @@
-import type { HoldToDeleteState } from "@vite-hub/ui/motion";
+import type { HoldToDeleteState } from "../../src/motion/hold-to-delete.ts";
 
 export type HoldToDeleteStatus = HoldToDeleteState;
 
