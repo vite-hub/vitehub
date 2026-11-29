@@ -458,7 +458,7 @@ describe("hubRateLimit", () => {
     plugin.nitro.setup({ options: { preset: "vercel" } })
     plugin.nitro.setup({ options: { preset: "nitro-prerender" } })
     const kv = { api: { getConfig: () => ({ kv: { store: { driver: "upstash" } } }) }, name: "@vite-hub/kv/vite" }
-    await Reflect.apply(plugin.configResolved!, {}, [{ command: "build", plugins: [kv], root }])
+    await (plugin.configResolved as (config: unknown) => Promise<void>)({ command: "build", plugins: [kv], root } as never)
     await runBuildStart(plugin)
     await expect(readFile(join(root, ".vitehub/nitro/rate-limit/plugin.ts"), "utf8")).resolves.toContain('const config = {"driver":"kv"}')
   })
