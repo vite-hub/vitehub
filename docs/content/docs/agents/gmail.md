@@ -295,7 +295,7 @@ export const inbox = gmail({
 })
 ```
 
-```ts [server/connections/google.ts]
+```ts [server/connections/google.ts] fragment
 import { useServerEnv } from 'vite-hub/env'
 import { defineConnection } from 'vite-hub/connections'
 import { google } from 'vite-hub/connections/google'
