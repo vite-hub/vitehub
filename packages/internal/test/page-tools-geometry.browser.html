@@ -273,6 +273,13 @@
           assert(!overlaps, `mark page: the open pill (${open.left}-${open.right}, ${open.top}-${open.bottom}) covers the page's bar (${bar.left}-${bar.right}, ${bar.top}-${bar.bottom})`)
           windowClear("with the pill open up the side")
           assert(pageControlAtCenter() === pageBar, "mark page: opening the pill keeps the page control clickable with a retained window")
+          const expand = document.querySelector("vitehub-window").shadowRoot.querySelector(".expand")
+          expand.click()
+          await rest()
+          assert(!meets(panel(), pill.getBoundingClientRect()), `mark page: the expanded window (${box(panel())}) meets the open pill (${box(pill.getBoundingClientRect())})`)
+          assert(!meets(panel(), bar), `mark page: the expanded window (${box(panel())}) covers the page's bar (${box(bar)})`)
+          expand.click()
+          await rest()
         }
         mark.click()
         await rest()

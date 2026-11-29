@@ -66,7 +66,7 @@ const styles = `
 :host([edge=top]) .window{top:var(--dock);left:var(--along);translate:var(--shift) 0}
 :host([edge=right]) .window{right:var(--dock);top:var(--along);translate:0 var(--shift)}
 :host([edge=left]) .window{left:var(--dock);top:var(--along);translate:0 var(--shift)}
-:host([edge]) .window.expanded{inset:max(12px,var(--safe-top)) max(12px,var(--safe-right)) max(12px,var(--safe-bottom)) max(12px,var(--safe-left));translate:none;width:auto!important;height:auto!important;max-width:none;max-height:none}
+:host([edge]) .window.expanded{inset:max(12px,var(--safe-top)) calc(max(12px,var(--safe-right)) + var(--beside-end,0px)) max(12px,var(--safe-bottom)) calc(max(12px,var(--safe-left)) + var(--beside-start,0px));translate:none;width:auto!important;height:auto!important;max-width:none;max-height:none}
 :host([edge=bottom]) .window.expanded{bottom:var(--dock)}:host([edge=top]) .window.expanded{top:var(--dock)}:host([edge=right]) .window.expanded{right:var(--dock)}:host([edge=left]) .window.expanded{left:var(--dock)}
 .frame{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;border-radius:inherit}
 .grip{position:absolute;z-index:1;touch-action:none}
