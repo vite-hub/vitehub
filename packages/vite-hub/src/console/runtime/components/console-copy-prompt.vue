@@ -34,7 +34,7 @@ async function copyPrompt(): Promise<void> {
     </div>
     <details v-if="$slots.default" class="vitehub-copy-prompt__by-hand group" data-slot="copy-prompt-by-hand">
       <summary class="inline-flex cursor-pointer items-center gap-1 rounded-sm text-sm font-medium text-muted hover:text-highlighted">
-        <Icon name="i-lucide-chevron-right" class="size-4 shrink-0 transition-transform duration-150 ease-out group-open:rotate-90" aria-hidden="true" />
+        <Icon name="i-lucide-chevron-right" class="size-4 shrink-0 group-open:rotate-90" aria-hidden="true" />
         {{ byHand }}
       </summary>
       <div class="grid gap-2 pt-3">
