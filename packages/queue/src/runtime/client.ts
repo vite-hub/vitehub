@@ -11,7 +11,7 @@ import { createTestQueueClient } from "./test-client.ts"
 import { getOrCreateQueueClient, getQueueRuntimeClientFactory, getQueueRuntimeConfig, getQueueRuntimeEvent, loadQueueDefinition, runWithQueueRuntimeEvent } from "../internal/runtime/state.ts"
 
 import type { Result } from "@vite-hub/runtime"
-import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, PostgresQueueDriverOptions, QueueClient, QueueEnqueueOptions, QueueErrorCode, QueueName, QueuePayload, QueueDriver, QueueSendResult, VercelQueueDriverOptions } from "../types.ts"
+import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, NamedQueueClient, PostgresQueueDriverOptions, QueueClient, QueueEnqueueOptions, QueueErrorCode, QueueName, QueuePayload, QueueDriver, QueueSendResult, VercelQueueDriverOptions } from "../types.ts"
 import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "../internal/runtime/types.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -85,7 +85,8 @@ async function createNamedQueueClient(name: string): Promise<QueueClient> {
   }
 }
 
-async function useDynamicQueue(name: string): Promise<QueueClient> {
+/** Loads the provider QueueClient of a Queue Definition. Config errors, for example an unknown name, throw. */
+export async function loadQueueClient(name: string): Promise<QueueClient> {
   const config = getActiveQueueConfig()
   if (config === false) {
     throw queueErrorDiagnostics.QUEUE_DISABLED()
@@ -107,16 +108,56 @@ async function useDynamicQueue(name: string): Promise<QueueClient> {
   return await getOrCreateQueueClient(name, () => createNamedQueueClient(name))
 }
 
-async function sendDynamicQueue(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
-  let queue: QueueClient
+async function loadQueueClientForSend(name: string): Promise<Result<QueueClient, "QUEUE_PROVIDER_FAILED">> {
   try {
-    queue = await useDynamicQueue(name)
+    return [undefined, await loadQueueClient(name)]
   }
   catch (error) {
     if (isQueueError(error, ["QUEUE_PROVIDER_FAILED"])) return [error, undefined]
     throw error
   }
+}
+
+async function sendDynamicQueue(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
+  const [error, queue] = await loadQueueClientForSend(name)
+  if (error) return [error, undefined]
   return await queue.send(payload, options)
+}
+
+type SendBatch = (items: unknown[], options?: unknown) => Promise<Result<QueueSendResult[], QueueErrorCode>>
+
+async function sendDynamicQueueBatch(name: string, items: unknown[], options?: unknown): Promise<Result<QueueSendResult[], QueueErrorCode>> {
+  const [error, queue] = await loadQueueClientForSend(name)
+  if (error) return [error, undefined]
+  // SAFETY: each provider checks its own batch items and options, and the NamedQueueClient type picks the provider's batch signature.
+  const sendBatch = queue.sendBatch as SendBatch
+  return await sendBatch(items, options)
+}
+
+function namedQueueProvider(): QueueDriver {
+  const config = getQueueRuntimeConfig()
+  if (config === false) {
+    throw queueErrorDiagnostics.QUEUE_DISABLED()
+  }
+  if (getViteHubTestMode()) {
+    return "local"
+  }
+  if (!config) {
+    throw queueErrorDiagnostics.QUEUE_RUNTIME_NOT_INSTALLED()
+  }
+  return config.driver
+}
+
+function useDynamicQueue(name: string): NamedQueueClient {
+  const client = {
+    get provider() {
+      return namedQueueProvider()
+    },
+    send: (payload: unknown, options?: QueueEnqueueOptions) => sendDynamicQueue(name, payload, options),
+    sendBatch: (items: unknown[], options?: unknown) => sendDynamicQueueBatch(name, items, options),
+  }
+  // SAFETY: `provider` reads the same runtime config that selects the provider client of `send()` and `sendBatch()`.
+  return client as NamedQueueClient
 }
 
 function deferDynamicQueue(name: string, payload: unknown, options?: QueueEnqueueOptions): void {
@@ -153,10 +194,12 @@ export const dynamicQueue: {
 }
 
 /**
- * Returns the QueueClient of a discovered Queue Definition, for `sendBatch()` and provider methods. Config errors, for example an unknown name, throw.
+ * Returns the client of a discovered Queue Definition, for `send()` and `sendBatch()`. It loads the provider on the
+ * first call. Config errors, for example an unknown name, reject that call.
  */
-export async function useQueue<TName extends QueueName>(name: TName): Promise<QueueClient<QueueDriver, QueuePayload<TName>>> {
-  return await useDynamicQueue(name)
+export function useQueue<TName extends QueueName>(name: TName): NamedQueueClient<QueueDriver, QueuePayload<TName>> {
+  // SAFETY: the generated registry ties `TName` to its payload type, and the runtime client accepts any payload.
+  return useDynamicQueue(name) as NamedQueueClient<QueueDriver, QueuePayload<TName>>
 }
 
 /**
