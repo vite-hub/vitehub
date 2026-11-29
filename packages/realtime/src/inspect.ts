@@ -99,19 +99,29 @@ function describeRealtimeDefinitionSource(parse: typeof parseSync, file: string,
   }
   const values = properties(object)
   const editor = values.get("editor")
-  const signedIn = literal(values.get("authorize")) === true
-  const callback = values.has("authorize") && !signedIn
-  const publicAccess = literal(values.get("access")) === "public"
+  const authorize = values.get("authorize")
+  const accessRule = values.get("access")
+  const signedIn = literal(authorize) === true
+  const callback = authorize?.type === "ArrowFunctionExpression" || authorize?.type === "FunctionExpression"
+  const unresolvedAuthorize = (authorize !== undefined && authorize.type !== "Literal" && !callback)
+    || object.properties.some(property => property.type === "SpreadElement" || !propertyName(property))
+  const unresolvedAccess = accessRule !== undefined && accessRule.type !== "Literal"
+  const unknown = "unknown: not statically inspectable"
   const access = (rule: string) => callback
     ? rule
-    : publicAccess ? "public: anyone may read and write" : signedIn ? "every identified user" : "missing: the server rejects this definition"
+    : unresolvedAuthorize ? unknown
+      : literal(accessRule) === "public" ? "public: anyone may read and write"
+        : unresolvedAccess ? unknown
+          : signedIn ? "every identified user" : "missing: the server rejects this definition"
   const perDocument = editor?.type === "ArrowFunctionExpression" || editor?.type === "FunctionExpression"
   const identity = {
     label: "Identity",
     value: values.has("identify")
       ? `identify()${signedIn ? ", required" : ""}`
       : signedIn ? "ViteHub Auth session, required"
-        : callback ? "ViteHub Auth session when signed in" : "anonymous; presence names are client-asserted",
+        : callback ? "ViteHub Auth session when signed in"
+          : unresolvedAuthorize ? "ViteHub Auth session; whether it is required is not statically inspectable"
+            : "anonymous; presence names are client-asserted",
   }
   if (literal(values.get("document")) === false) {
     return [

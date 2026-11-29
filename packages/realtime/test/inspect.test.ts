@@ -101,6 +101,31 @@ export default defineRealtime({ access: "public", document: { workspace: "docs" 
     for (const field of summaries.flatMap(summary => summary.fields)) expect(redactInspectionValue(field.value, field.label)).toBe(field.value)
   })
 
+  it("reports access that the source does not establish as unknown", async () => {
+    const root = await project({
+      "server/realtime/constant.ts": `import { defineRealtime } from "vite-hub/realtime"
+const roomAccess = "public" as const
+export default defineRealtime({ access: roomAccess, document: false })
+`,
+      "server/realtime/signed.ts": `import { defineRealtime } from "vite-hub/realtime"
+const signedIn = true as const
+export default defineRealtime({ authorize: signedIn, document: false })
+`,
+      "server/realtime/spread.ts": `import { defineRealtime } from "vite-hub/realtime"
+const shared = { access: "public" } as const
+export default defineRealtime({ ...shared, document: false })
+`,
+    })
+
+    const summaries = await inspectRealtimeDefinitions({ driver: "memory", projectRoot: root })
+    const fields = Object.fromEntries(summaries.map(summary => [summary.name, Object.fromEntries(summary.fields.map(field => [field.label, field.value]))]))
+
+    expect(fields.constant?.Access).toBe("unknown: not statically inspectable")
+    expect(fields.signed?.Access).toBe("unknown: not statically inspectable")
+    expect(fields.signed?.Identity).toBe("ViteHub Auth session; whether it is required is not statically inspectable")
+    expect(fields.spread?.Access).toBe("unknown: not statically inspectable")
+  })
+
   it("reports the resolved Durable Object driver through the plugin inspector", async () => {
     const root = await project({
       "server/realtime/docs.ts": `export default { document: { workspace: "docs" }, persistence: false }`,
