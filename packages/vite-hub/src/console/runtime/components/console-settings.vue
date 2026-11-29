@@ -57,8 +57,10 @@ function follow(event: MouseEvent, id: string): void {
 }
 
 .vitehub-settings__menu-item {
+  align-items: center;
   border-radius: 0.375rem;
   color: var(--muted-foreground);
+  display: inline-flex;
   font-size: 0.875rem;
   padding: 0.375rem 0.625rem;
 }
