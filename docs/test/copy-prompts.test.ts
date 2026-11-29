@@ -6,11 +6,16 @@ import { describe, expect, it } from "vitest";
 
 type Node = Awaited<ReturnType<ReturnType<typeof createDocsParser>>>["nodes"][number];
 
+interface PromptModule {
+  promptSamples: Record<string, readonly (readonly unknown[])[]>;
+  [name: string]: unknown;
+}
+
 const docsRoot = resolve(import.meta.dirname, "../content/docs");
 const consoleRuntime = resolve(import.meta.dirname, "../../packages/vite-hub/src/console/runtime");
 const redirects = readFileSync(resolve(import.meta.dirname, "../modules/vitehub-docs/redirects.ts"), "utf8").split("export const docsLegacyFragmentRedirects")[0]!;
 const parse = createDocsParser();
-const noAppChange = new Set(["/docs/console/mcp-client"]);
+const noSetupStep = new Set(["/docs/console/limits-and-errors", "/docs/console/mcp-client"]);
 
 function pagePath(file: string): string {
   return `/docs/${file.replace(/\.md$/, "").replace(/(?:^|\/)index$/, "")}`.replace(/\/$/, "");
@@ -48,13 +53,20 @@ async function headings(file: string): Promise<{ ids: Set<string>, prompts: { pr
   return { ids, prompts };
 }
 
-function consoleSetupPages(): string[] {
-  const sections = readFileSync(resolve(consoleRuntime, "sections.ts"), "utf8");
-  const setups = [...sections.matchAll(/primitive\("[^"]+", "[^"]+", [^,]+, "([^"]+)", "[^"]*"(?:, \{([^}]*)\})?\)/g)]
-    .map(([, slug, options]) => options?.match(/setup: "([^"]+)"/)?.[1] ?? `${slug}/get-started`);
-  const prompts = globSync("client/prompts/*.ts", { cwd: consoleRuntime })
-    .flatMap(file => [...readFileSync(resolve(consoleRuntime, file), "utf8").matchAll(/(?:https:\/\/vitehub\.dev\/docs|\$\{consoleDocsBase\})\/([\w/-]+)/g)].map(([, page]) => page!));
-  return [...new Set([...setups, ...prompts].map(page => `/docs/${page.split("#")[0]}`.replace(/\/$/, "")))].sort();
+async function consoleSetupPages(): Promise<string[]> {
+  const modules = globSync("client/prompts/*.ts", { cwd: consoleRuntime });
+  const prompts = await Promise.all(modules.map(async (file) => {
+    const module = await import(new URL(`../../packages/vite-hub/src/console/runtime/${file}`, import.meta.url).href) as PromptModule;
+    return Object.entries(module.promptSamples).flatMap(([name, samples]) => {
+      const build = module[name];
+      if (typeof build !== "function") throw new TypeError(`${file} has samples for ${name}, which it does not export as a function.`);
+      return samples.map(input => new URL(String(build(...input)).split(" ").at(-1)!).pathname);
+    });
+  }));
+  const webhooks = readFileSync(resolve(consoleRuntime, "components/console-webhooks.vue"), "utf8");
+  const webhooksSetup = webhooks.match(/:docs="`\$\{consoleDocsBase\}(\/[\w/-]+)/)?.[1];
+  expect(webhooksSetup, "Webhooks empty-state setup link").toBeDefined();
+  return [...new Set([...prompts.flat(), `/docs${webhooksSetup}`].map(page => page.replace(/\/$/, "")))].sort();
 }
 
 const files = globSync("**/*.md", { cwd: docsRoot, exclude: ["**/diagnostics/**"] })
@@ -76,11 +88,11 @@ describe("docs Copy prompt blocks", () => {
     expect(blocks.length).toBeGreaterThanOrEqual(5);
   });
 
-  it("has a block on each setup page that a Console section or Console prompt links", () => {
-    const pages = consoleSetupPages();
+  it("has a block on each setup page that a Console section or Console prompt links", async () => {
+    const pages = await consoleSetupPages();
     expect(pages.length).toBeGreaterThanOrEqual(20);
-    const withPrompt = new Set(files.map(pagePath));
-    const missing = pages.filter(page => !noAppChange.has(page) && !withPrompt.has(page));
+    const withPrompt = new Set(blocks.map(({ file }) => pagePath(file)));
+    const missing = pages.filter(page => !noSetupStep.has(page) && !withPrompt.has(page));
     expect(missing).toEqual([]);
     for (const page of pages) expect(docsFile(page), `${page} is not a file in docs/content/docs`).toBeDefined();
   });

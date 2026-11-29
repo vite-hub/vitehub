@@ -91,7 +91,7 @@ Both load the Vite config in the stage mode, with `.env.<stage>` files, and proc
 ## Check and push host env
 
 ::copy-prompt
-Run `vitehub env diff` for this app, then push the missing names to the host with `vitehub env push`, asking me for secret values. Follow https://vitehub.dev/docs/cli/primitives#check-and-push-host-env
+Run `vitehub env diff` and have me set missing values via the documented env inputs, never in chat or logs; use `vitehub env push --only <NAME>` on the same target, repeating `--only` for each missing name, and skip the push if none are missing. Follow https://vitehub.dev/docs/cli/primitives#check-and-push-host-env
 ::
 
 `vitehub env diff` and `vitehub env push` compare and set the variables that the deployed app reads. They read the names of the last build in `deployment.json` and the target of the host in `.vitehub/link.json`, and they run the host CLI with your login. Neither loads the project config.

@@ -25,7 +25,7 @@ Discovery and the operation share the `--timeout` budget. If discovery fails, th
 ## Make a key for the CLI
 
 ::copy-prompt
-Make a Console key pair for the CLI with `vitehub secret console-key ci`, set its public key on the deployment of this app, and give me the private key to store. Follow https://vitehub.dev/docs/console/signed-requests#make-a-key-for-the-cli
+Ask me to run `vitehub secret console-key ci` in my own terminal outside agent tools and store the private key in the CLI's secret store, then use only the public key to configure this app's deployment. Follow https://vitehub.dev/docs/console/signed-requests#make-a-key-for-the-cli
 ::
 
 The [Console](/docs/console/get-started#link-a-deployed-app) gives you the line for its own key. For the CLI, make a key pair:
