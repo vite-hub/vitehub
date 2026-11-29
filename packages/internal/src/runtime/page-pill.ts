@@ -9,6 +9,7 @@
 import { createMotionList, createSpring, getMotionSlowFactor, installMotion, prefersReducedMotion, pressEffect, springs, writeMotionStyle } from "@vite-hub/ui/motion/core"
 
 import { viteHubPillButtonStyles } from "./page-tools-shared.ts"
+import { keepViteHubPageToolAboveTopLayer } from "./page-top-layer.ts"
 
 import type { ViteHubPageToolsDock, ViteHubPageToolsEdge } from "./page-tools-window.ts"
 
@@ -535,6 +536,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   // A router may replace the body. By default the tools stay connected as siblings of it throughout the swap.
   const parent = options.parent ?? document.documentElement
   parent.append(pill)
+  keepViteHubPageToolAboveTopLayer(pill, { signal })
   place(dock)
   // The first observation only measures: the pill must not glide in when the page loads.
   // The initial placement callback can also end the owner's lifetime.

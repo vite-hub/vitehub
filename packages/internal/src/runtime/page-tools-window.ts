@@ -1,6 +1,7 @@
 import { installMotion } from "@vite-hub/ui/motion/core"
 
 import { viteHubPillMotion } from "./page-pill.ts"
+import { keepViteHubPageToolAboveTopLayer } from "./page-top-layer.ts"
 
 export interface ViteHubPageWindow {
   body: HTMLElement
@@ -249,6 +250,7 @@ export function createViteHubPageWindow(options: ViteHubPageWindowOptions): Vite
     // Stay outside the router's replaceable body from the first mount. Reattaching a detached iframe would reload
     // its editor and lose unsaved drafts, even if its DOM host were restored immediately after the swap.
     document.documentElement.append(host)
+    keepViteHubPageToolAboveTopLayer(host, { signal: options.signal, atomic: true })
   }
   return {
     body,

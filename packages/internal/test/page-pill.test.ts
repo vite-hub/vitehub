@@ -202,3 +202,55 @@ describe("readViteHubPageDock", () => {
     expect(readViteHubPageDock(value)).toEqual(dock)
   })
 })
+
+describe("pill above a modal dialog", () => {
+  function openDialog() {
+    const dialog = document.createElement("dialog")
+    document.body.append(dialog)
+    const matches = dialog.matches.bind(dialog)
+    dialog.matches = selector => selector === ":modal" ? dialog.open : matches(selector)
+    dialog.showModal()
+    return dialog
+  }
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0))
+
+  it("moves into an open modal dialog and back when it closes", async () => {
+    const { element, controller } = mount()
+    const dialog = openDialog()
+    await settle()
+    expect(element.parentElement).toBe(dialog)
+    dialog.close()
+    await settle()
+    expect(element.parentElement).toBe(document.documentElement)
+    expect(element.hasAttribute("popover")).toBe(false)
+    controller.abort()
+  })
+
+  it("moves into a dialog that was open before it mounted", async () => {
+    const dialog = openDialog()
+    const { element, controller } = mount()
+    expect(element.parentElement).toBe(dialog)
+    controller.abort()
+    expect(element.isConnected).toBe(false)
+  })
+
+  it("comes back when the page removes the open dialog", async () => {
+    const { element, controller } = mount()
+    const dialog = openDialog()
+    await settle()
+    dialog.remove()
+    await settle()
+    expect(element.parentElement).toBe(document.documentElement)
+    controller.abort()
+  })
+
+  it("stays out of a dialog that is not modal", async () => {
+    const { element, controller } = mount()
+    const dialog = document.createElement("dialog")
+    document.body.append(dialog)
+    dialog.show()
+    await settle()
+    expect(element.parentElement).toBe(document.documentElement)
+    controller.abort()
+  })
+})
