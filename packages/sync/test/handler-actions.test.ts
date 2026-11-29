@@ -442,6 +442,10 @@ describe("action schemas and onCommit", () => {
         table: cards,
         where: ({ user }) => user ? { teamId: teamsOf(user) } : false,
         actions: {
+          unavailable: {
+            args: v.pipeAsync(v.string(), v.checkAsync(async () => { throw new Error("lookup unavailable") })),
+            run: () => { throw new Error("must not run") },
+          },
           rate: {
             args: rating,
             run: async ({ get, update }, { id, rating, title }) => {
@@ -484,6 +488,47 @@ describe("action schemas and onCommit", () => {
       mutations: [action("m3", "rate", { id: "c1", rating: 3 }), { id: "m4", op: "update", key: "c1", patch: { title: "Renamed" } }],
       rows: [expect.objectContaining({ id: "c1", title: "Renamed", rating: 3 })],
     }])
+  })
+
+  it("refuses a thrown schema error without stopping later writes", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const app = await schemaSetup(() => {})
+    const held = await app.start(dave)
+    const { body } = await app.push(dave, { ...as(held), mutations: [action("m1", "unavailable", "c1"), action("m2", "rate", { id: "c1", rating: 4 })] })
+    expect(body.results).toEqual([
+      { id: "m1", status: "rejected", error: { code: "SYNC_ACTION_REFUSED", message: "The action failed." } },
+      { id: "m2", status: "applied" },
+    ])
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('"unavailable"'), expect.objectContaining({ message: "lookup unavailable" }))
+  })
+
+  it("reports an applied mutation but not a different mutation with the same id", async () => {
+    const hook = vi.fn()
+    const app = await schemaSetup(hook)
+    const held = await app.start(dave)
+    const update = { id: "m1", op: "update", key: "c1", patch: { title: "Renamed" } }
+    const { body } = await app.push(dave, { ...as(held), mutations: [update, { id: "m1", op: "delete", key: "c1" }] })
+    expect(body.results).toEqual([{ id: "m1", status: "applied" }, { id: "m1", status: "duplicate" }])
+    expect(hook).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mutations: [update] }))
+  })
+
+  it.each(["mutation", "compaction"])("runs onCommit for committed writes if a later %s fails", async (phase) => {
+    const hook = vi.fn(() => { throw new Error("hook failed") })
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const app = await schemaSetup(hook)
+    const held = await app.start(dave)
+    const failure = new Error(`${phase} failed`)
+    const originalBatch = app.db.batch.bind(app.db)
+    vi.spyOn(app.db, "batch").mockImplementationOnce(originalBatch).mockRejectedValueOnce(failure)
+    const first = { id: "m1", op: "update", key: "c1", patch: { title: "Renamed" } }
+    const second = { id: "m2", op: "update", key: "c1", patch: { title: "Not applied" } }
+    const mutations = phase === "mutation" ? [first, second] : [first]
+    await expect(app.push(dave, { ...as(held), mutations })).rejects.toBe(failure)
+    expect(await app.db.select().from(cards)).toMatchObject([{ id: "c1", title: "Renamed" }])
+    const replay = await app.push(dave, { ...as(held), mutations: [first] })
+    expect(replay.body.results).toEqual([{ id: "m1", status: "duplicate" }])
+    expect(hook).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mutations: [first] }))
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("`onCommit`"), expect.objectContaining({ message: "hook failed" }))
   })
 
   it("keeps the writes when onCommit throws, and logs the error", async () => {

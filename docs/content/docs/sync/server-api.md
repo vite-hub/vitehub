@@ -189,7 +189,7 @@ The context of an action:
 Rules:
 
 - `args` come from the browser. Give the action `{ args, run }` with a Standard Schema, such as Valibot or Zod. The server refuses arguments that do not match with `SYNC_ACTION_REFUSED` and the schema `issues`, and `run` gets the output of the schema. An action without arguments can be a function, such as `clear: ({ delete: remove }) => remove('draft')`.
-- TypeScript infers the arguments of `{ args, run }` from the schema. Next to it, a function with annotated arguments gets `unknown` arguments and a type error: give it a schema too.
+- TypeScript uses the schema input for browser calls and optimistic functions, and the schema output for `run`. For example, if the schema turns a string into a number, the browser sends a string. Next to a schema action, a function with annotated arguments gets `unknown` arguments and a type error: give it a schema too.
 - Call `refuse(message)` to refuse the action. It needs no import. Do not import `HTTPError` from `h3` for this: a pnpm app often cannot import `h3`, because it is not a direct dependency.
 - A thrown error refuses the action too, with `SYNC_ACTION_REFUSED`. The message of the error goes to the browser when it is a ViteHub error, an error with an HTTP `status` below 500, or a schema error with `issues` (such as from `v.parse()`). Any other error gives "The action failed.", and the server log gets the error and its stack.
 - One refused write, such as an insert into a team the caller is not in, refuses the whole action with the code of that write.
@@ -215,7 +215,7 @@ export default defineSync({
 ```
 
 - It gets the caller (`request`, `user`, `session`) and `mutations`, the writes and actions of the push that applied, in order. An action is `{ id, op: 'action', name, args }`.
-- The push answers after it returns, so the next read of the browser sees its effect.
+- The push answers after it returns, so the next read of the browser sees its effect. The hook still runs for writes that applied before a later error. A retry does not run the hook for duplicate writes.
 - A thrown error is logged, and the writes stay applied.
 - A write of server code, or an action of another definition that writes this table, does not run it.
 

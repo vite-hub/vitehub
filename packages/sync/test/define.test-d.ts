@@ -4,6 +4,7 @@ import { expectTypeOf, it } from "vitest"
 
 import { defineSync } from "../src/index.ts"
 
+import type { SyncActionCalls, SyncOptimisticActions } from "../src/client.ts"
 import type { InferSyncActions, InferSyncRow, InferSyncSubsets, SyncDefinition, SyncJsonRow, SyncRowOf, SyncUser } from "../src/index.ts"
 
 const todos = sqliteTable("todos", { id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), done: integer("done", { mode: "boolean" }).notNull() })
@@ -146,6 +147,10 @@ it("infers the arguments of an action from its schema", () => {
           update(args.id, { title: "x" })
         },
       },
+      setCount: {
+        args: v.pipe(v.string(), v.transform(Number)),
+        run: (_context, count) => expectTypeOf(count).toEqualTypeOf<number>(),
+      },
       reset: ({ update }) => update("all", { done: false }),
     },
     onCommit: ({ mutations, user }) => {
@@ -153,7 +158,10 @@ it("infers the arguments of an action from its schema", () => {
       expectTypeOf(user).toEqualTypeOf<SyncUser | null>()
     },
   })
-  expectTypeOf<InferSyncActions<typeof definition>>().toEqualTypeOf<{ complete: { id: string, done: boolean }, reset: unknown }>()
+  type Inputs = InferSyncActions<typeof definition>
+  expectTypeOf<Inputs>().toEqualTypeOf<{ complete: { id: string, done?: boolean | undefined }, setCount: string, reset: unknown }>()
+  expectTypeOf<Parameters<SyncActionCalls<Inputs>["setCount"]>>().toEqualTypeOf<[string]>()
+  expectTypeOf<Parameters<NonNullable<SyncOptimisticActions<InferSyncRow<typeof definition>, Inputs>["setCount"]>>[1]>().toEqualTypeOf<string>()
   defineSync({
     table: todos,
     where: () => ({}),

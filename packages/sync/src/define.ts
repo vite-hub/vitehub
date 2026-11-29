@@ -4,6 +4,7 @@ import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core"
 import { canonical, fingerprint, toJson } from "./canonical.ts"
 import { syncErrors } from "./errors.ts"
 
+import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core"
 import type { SyncRow } from "./protocol.ts"
 import type { DefineSyncOptions, InferSyncTableRow, SyncDefinition } from "./types.ts"
@@ -83,12 +84,20 @@ export function syncTableVersion(table: SyncTable): Promise<string> {
 
 const actionName = /^[a-zA-Z]\w*$/
 
+type ActionSchemas<TSchemas> = { [TName in keyof TSchemas]: { args: TSchemas[TName] } | object }
+
+type ActionInputs<TArgs, TSchemas> = {
+  [TName in keyof TArgs]: TName extends keyof TSchemas
+    ? TSchemas[TName] extends StandardSchemaV1 ? StandardSchemaV1.InferInput<TSchemas[TName]> : TArgs[TName]
+    : TArgs[TName]
+}
+
 /**
  * A table that the browser keeps a local copy of. The browser reads and writes the copy at once, also offline, and
  * the server applies each write once, in order, as the authority. Put it in `server/sync/<name>.ts` as the default
  * export, and read it with `useSync("<name>")`.
  */
-export function defineSync<const TTable, TArgs = Record<string, never>, const TSubset extends keyof InferSyncTableRow<TTable> & string = never>(options: DefineSyncOptions<TTable, InferSyncTableRow<TTable>, TArgs, TSubset>): SyncDefinition<TTable, InferSyncTableRow<TTable>, TArgs, TSubset> {
+export function defineSync<const TTable, TArgs = Record<string, never>, const TSubset extends keyof InferSyncTableRow<TTable> & string = never, TSchemas = unknown>(options: DefineSyncOptions<TTable, InferSyncTableRow<TTable>, TArgs, TSubset> & { actions?: ActionSchemas<TSchemas> }): SyncDefinition<TTable, InferSyncTableRow<TTable>, TArgs, TSubset, ActionInputs<TArgs, TSchemas>> {
   if (!options || typeof options !== "object") throw invalid("Pass an object with `table` and `where`.")
   const table = describeSyncTable(options.table)
   if (typeof options.where !== "function") throw invalid("`where` must be a function that returns the column values of the caller's rows, such as `({ user }) => user ? { ownerId: user.id } : false`. Return `{}` for every row.")

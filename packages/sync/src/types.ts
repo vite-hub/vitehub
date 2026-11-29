@@ -80,8 +80,8 @@ export type SyncActionFunction<TRow, TArgs> = (context: SyncActionContext<TRow>,
  * update(id, { done: true }) }`. The server checks the arguments before `run`, and refuses the call with
  * `SYNC_ACTION_REFUSED` and the schema `issues` when they do not match. `run` gets the output of the schema.
  */
-export interface SyncSchemaAction<TRow, TArgs> {
-  args: StandardSchemaV1<unknown, TArgs>
+export interface SyncSchemaAction<TRow, TArgs, TInput = unknown> {
+  args: StandardSchemaV1<TInput, TArgs>
   run: SyncActionFunction<TRow, TArgs>
 }
 
@@ -90,7 +90,7 @@ export interface SyncSchemaAction<TRow, TArgs> {
  * `{ args, run }` from the schema, so give every action that takes arguments a schema: an annotated function next to
  * it gets `unknown` arguments.
  */
-export type SyncAction<TRow, TArgs> = SyncActionFunction<TRow, TArgs> | SyncSchemaAction<TRow, TArgs>
+export type SyncAction<TRow, TArgs, TInput = unknown> = SyncActionFunction<TRow, TArgs> | SyncSchemaAction<TRow, TArgs, TInput>
 
 /** The actions of a definition, by name. `TArgs` maps each action name to the type of its arguments. */
 export type SyncActions<TRow, TArgs> = { [TName in keyof TArgs]: SyncAction<TRow, TArgs[TName]> }
@@ -151,7 +151,7 @@ export interface DefineSyncOptions<TTable, TRow = InferSyncTableRow<TTable>, TAr
 }
 
 /** A Sync definition, the default export of `server/sync/<name>.ts`. */
-export interface SyncDefinition<TTable = unknown, TRow = InferSyncTableRow<TTable>, TArgs = Record<string, never>, TSubset extends string = keyof TRow & string> {
+export interface SyncDefinition<TTable = unknown, TRow = InferSyncTableRow<TTable>, TArgs = Record<string, never>, TSubset extends string = keyof TRow & string, TInputs = TArgs> {
   readonly "~sync": true
   readonly options: DefineSyncOptions<TTable, TRow, TArgs, TSubset>
   /** Types only: the columns of `subsets`. */
@@ -159,7 +159,7 @@ export interface SyncDefinition<TTable = unknown, TRow = InferSyncTableRow<TTabl
   /** Types only. */
   readonly "~row"?: TRow
   /** Types only: the arguments of each action, by name. */
-  readonly "~actions"?: TArgs
+  readonly "~actions"?: TInputs
 }
 
 /** The row type of a Drizzle table, from `$inferSelect`. */
