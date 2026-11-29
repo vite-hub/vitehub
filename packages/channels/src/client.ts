@@ -34,8 +34,17 @@ function channelSendErrorMessage(error: Error): string {
   return typeof message === "string" ? message.slice(0, 2_000) : uninspectableSendErrorMessage
 }
 
+function readableDelivery(event: string, deliveryId: string, channel: string, kind: string, extra: Record<string, unknown> | undefined): string | undefined {
+  if (event === "outbound.completed") return `[channels] ${channel}: sent with ${kind}${typeof extra?.messageId === "string" ? `, message ${extra.messageId}` : ""} (delivery ${deliveryId})`
+  if (event === "outbound.failed") return `[channels] ${channel}: ${kind} send failed (delivery ${deliveryId}): ${String(extra?.error)}`
+}
+
 function logDelivery(event: string, deliveryId: string, channel: string, kind: string, extra?: () => Record<string, unknown>): void {
-  unlessItThrows(() => console.info(JSON.stringify({ scope: "vitehub.channel.send", event, deliveryId, channel, kind, ...extra?.() })))
+  unlessItThrows(() => {
+    if ((globalThis as { process?: { env?: { NODE_ENV?: string } } }).process?.env?.NODE_ENV !== "development") return console.info(JSON.stringify({ scope: "vitehub.channel.send", event, deliveryId, channel, kind, ...extra?.() }))
+    const line = readableDelivery(event, deliveryId, channel, kind, extra?.())
+    if (line) console.info(line.replace(/[\r\n\u2028\u2029]+/g, " "))
+  })
 }
 
 function normalizeSendReceipt(result: object): ChannelSendReceipt {
