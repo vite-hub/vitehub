@@ -224,11 +224,6 @@ body {
   }
 }
 
-/*
- * Touch screens get 44px tap targets, so taps land, and 16px fields, so iOS does not zoom into a field. Glyphs keep their
- * size. Menus and dialogs render under body, so the rule covers the whole document. A control whose geometry comes from
- * layout math, such as a schema card header, opts out with `data-touch-exact`.
- */
 @media (pointer: coarse) {
   :is(a[href], button, summary, select, textarea, input:not([type=checkbox], [type=radio], [type=range], [type=hidden]), [role=button], [role=tab], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=option]):not([role=checkbox], [role=radio], [role=switch], [data-touch-exact], [data-touch-exact] *) {
     min-height: 2.75rem;
@@ -237,5 +232,15 @@ body {
 
   :is(input, select, textarea):not([data-touch-exact] *) {
     font-size: 1rem;
+  }
+
+  :is([role=checkbox], [role=radio], [role=switch]):not([data-touch-exact], [data-touch-exact] *) {
+    position: relative;
+  }
+
+  :is([role=checkbox], [role=radio], [role=switch]):not([data-touch-exact], [data-touch-exact] *)::after {
+    content: "";
+    inset: min(0px, (100% - 2.75rem) / 2);
+    position: absolute;
   }
 }
