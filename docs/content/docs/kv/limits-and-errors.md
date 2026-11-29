@@ -107,15 +107,15 @@ The provider failed. `error.why` names the operation and the store. `error.cause
 
 ### KV_UNSUPPORTED_OPERATION
 
-`deleteIfEquals()`, `getAndDelete()`, `increment()`, and `lock()` need atomic operations. The `redis`, `database`, and `upstash` drivers support them. Deno KV, Cloudflare KV, and `fs-lite` return this code. For request budgets, use the [Rate Limit primitive](/docs/rate-limit).
+`deleteIfEquals()`, `getAndDelete()`, `increment()`, and `lock()` need atomic operations. The `redis`, `database`, and `upstash` drivers support them across servers, and `fs-lite` across the processes of one host. Deno KV and Cloudflare KV return this code. For request budgets, use the [Rate Limit primitive](/docs/rate-limit).
 
-`setIfAbsent()` works on `redis`, `database`, `upstash`, `deno-kv`, and `fs-lite`. Cloudflare KV returns this code, because Workers KV is eventually consistent and cannot write a key only when it is missing. On Cloudflare, add a store with the `database` driver, which runs on D1, and use it for single-use tokens and locks:
+`setIfAbsent()` works on `redis`, `database`, `upstash`, `deno-kv`, and `fs-lite`. Cloudflare KV returns this code, because Workers KV is eventually consistent and cannot write a key only when it is missing.
 
-```ts [vite.config.ts] fragment
-vitehub({ kv: { stores: { default: { driver: 'cloudflare' }, claims: { driver: 'database' } } } })
-```
+On Cloudflare Workers, follow the [D1 binding guide](/docs/guides/cloudflare-d1) to install Database, enable it with `database: true`, and configure a binding for `server/databases/default.ts`. In your [KV store configuration](/docs/kv/configure#configuration-options), keep `stores.default` on `cloudflare` and add `stores.claims` with `{ driver: 'database' }`. Use that store for single-use tokens and locks:
 
 ```ts [server/api/digest.post.ts] fragment
+import { kv } from 'vite-hub/kv'
+
 const [error, claimed] = await kv.store('claims').setIfAbsent(`digest:${batch}`, runId, { ttl: '1d' })
 ```
 
@@ -127,7 +127,7 @@ The serialized value is larger than 25 MiB, the Cloudflare KV limit. Store large
 
 ### KV_DATABASE_UNAVAILABLE
 
-A `database` store cannot reach its Database. The app has no Database with the name in `database` (default `"default"`), or its client is not Postgres, libSQL, or D1. Add a Database Definition, such as `server/database.ts` with `defineDatabase({ dialect: 'postgresql', schema: {} })`, or select another driver.
+A `database` store cannot reach its Database. Add a [Database Definition](/docs/database/configure) for the name in `database` (default `"default"` uses `server/databases/default.ts`). The driver needs Postgres, libSQL, or a native D1 binding or session. It does not support D1 over HTTP, including with `remote: true` in development. Use a supported client or select another KV driver.
 
 ### KV_DENO_KV_UNAVAILABLE
 

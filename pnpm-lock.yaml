@@ -4181,7 +4181,7 @@ importers:
   packages/vite-hub:
     dependencies:
       '@ai-sdk/mcp':
-        specifier: catalog:ai
+        specifier: ^2.0.103
         version: 2.0.103(zod@4.6.7)
       '@standard-schema/spec':
         specifier: catalog:runtime
@@ -4232,7 +4232,7 @@ importers:
         specifier: catalog:runtime
         version: 0.3.2
       openworkflow:
-        specifier: catalog:workflow
+        specifier: ^0.9.2
         version: 0.9.2(postgres@3.4.9)
       pkg-types:
         specifier: ^2.4.0
