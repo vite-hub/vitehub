@@ -96,7 +96,7 @@ function envGroup(env: unknown, group: string): Record<PropertyKey, unknown> | u
  */
 export async function readBuiltInEnv(
   group: string,
-  specs: Readonly<Record<string, BuiltInEnvField>>,
+  specs: Readonly<Record<string, Pick<BuiltInEnvField, "names" | "secret">>>,
   fields: readonly string[],
   context: BuiltInEnvContext,
 ): Promise<Partial<Record<string, unknown>>> {
