@@ -259,7 +259,7 @@ The command looks up the project through the host API: a Worker on Cloudflare, a
 
 Resources such as D1 databases, KV namespaces, R2 buckets, and libSQL databases are separate on each host. A second host starts with its own empty data. `link` and `deploy` print this once, when they add a second host.
 
-The file holds no secret, but it is local to your machine. `link` and `deploy` add `.vitehub` and the host CLI folder, such as `.wrangler` or `.vercel`, to the project `.gitignore` when they are not there. `vitehub status` shows the targets in `targets`, the default host in `default`, the target that deploy uses in `link`, and where its credentials come from in `credentials`. `vitehub unlink` removes the file, and `vitehub unlink --host <host>` removes one target. Neither changes the project on the host. When the default target goes and one target stays, that one becomes the default.
+The file holds no secret, but it is local to your machine. `link` and successful non-temporary deploys add missing ignore rules for `.vitehub` and the host CLI folder, such as `.wrangler` or `.vercel`. They update an existing `.gitignore` but do not create one. `vitehub status` shows the targets in `targets`, the default host in `default`, the target that deploy uses in `link`, and where its credentials come from in `credentials`. `vitehub unlink` removes the file, and `vitehub unlink --host <host>` removes one target. Neither changes the project on the host. When the default target goes and one target stays, that one becomes the default.
 
 ### `SETUP_LINK_HOST_UNSUPPORTED`
 

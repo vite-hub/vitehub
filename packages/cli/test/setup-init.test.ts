@@ -1,8 +1,9 @@
-import { execFileSync } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
 import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
+import { promisify } from "node:util"
 
 import { locateViteHubConfig } from "@vite-hub/internal/config-edit"
 import { featureIds, featureSupport } from "@vite-hub/internal/features"
@@ -216,6 +217,34 @@ describe("vitehub init", () => {
     const result = await init([".", "--host", host, "--features", "kv", "--no-install", "--yes"], root)
     expect(result.exitCode, result.stdout).toBe(0)
     expect(await readFile(join(root, ".gitignore"), "utf8")).toBe(expected)
+  })
+
+  it.each([
+    ".env\n.env.local\n.{wrangler,vercel}\n",
+    ".env/\n.env.*/\n.wrangler\n!/.wrangler/\n",
+    ".env*\n.wrangler\n",
+    ".env*\n!/.env.example\n*.example\n.wrangler\n",
+  ])("repairs incomplete or overridden Git ignore rules: %j", async (gitignore) => {
+    const root = await createProject({
+      ".gitignore": gitignore,
+      "package.json": JSON.stringify({ devDependencies: { vite: "^8.0.0" }, name: "shop", type: "module" }),
+      "vite.config.ts": "import { defineConfig } from 'vite'\nexport default defineConfig({})\n",
+      ".env.local": "",
+      ".env.production": "",
+      ".env.example": "",
+      ".wrangler/state": "",
+    })
+    const git = promisify(execFile)
+    await git("git", ["init", "-q"], { cwd: root })
+    const result = await init([".", "--host", "cloudflare", "--features", "kv", "--no-install", "--yes"], root)
+    expect(result.exitCode, result.stdout).toBe(0)
+    const ignored = await git("git", ["-c", "core.excludesFile=", "check-ignore", "--no-index", "--", ".env.local", ".env.production", ".env.example", ".wrangler/state"], { cwd: root })
+    expect(ignored.stdout.trim().split(/\r?\n/u)).toEqual([".env.local", ".env.production", ".wrangler/state"])
+    const updated = await readFile(join(root, ".gitignore"), "utf8")
+    expect(updated.startsWith(gitignore)).toBe(true)
+    const repeated = await init([".", "--host", "cloudflare", "--features", "kv", "--no-install", "--yes"], root)
+    expect(repeated.exitCode, repeated.stdout).toBe(0)
+    expect(await readFile(join(root, ".gitignore"), "utf8")).toBe(updated)
   })
 
   it("adopts an existing Vite app without overwriting a file", async () => {
