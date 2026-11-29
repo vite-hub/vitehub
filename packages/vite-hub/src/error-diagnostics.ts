@@ -185,7 +185,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_R0136: {
       ...dynamicError,
-      fix: "Run the `pnpm add` command that the message shows in your app, then start the build again.",
+      fix: "Run the `pnpm add` command that the message shows in your app, then restart the dev server or start the build again.",
     },
     VITE_HUB_R0137: {
       ...dynamicError,
