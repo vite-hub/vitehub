@@ -91,6 +91,8 @@ When the Cloudflare Sandbox cannot run a Container, the run fails fast with its 
 | `SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING` | The Durable Object has no Container, such as with `wrangler dev --enable-containers=false` or a Worker deployed without the `containers` entry. |
 | `SANDBOX_TASK_CLOUDFLARE_CONTAINER_START_FAILED` | The Container stopped before it ran a command. The message ends with the host message. `wrangler dev` on rootless Docker fails this way after about 20 seconds: use rootful Docker. Calls to the same Sandbox then fail at once for 30 seconds. |
 
+A Container that is still provisioning or waiting for capacity can retry without the 30-second wait.
+
 When you cannot run Docker and you trust every task, `unsafeHostProcess: true` runs each task as a Node process on your computer, in a temporary folder that the run removes. The process is not isolated: it can read your files and use your network, and `executionAuthority` reports `isolation: 'none'`. It works on macOS, Linux, and WSL, and it rejects every `networkPolicy` other than `'allow-all'`. Builds ignore it.
 
 ```ts fragment
