@@ -713,6 +713,14 @@ function assertAuthStorageConfig(body: ObjectExpression | undefined, callback: b
   }
 }
 
+/**
+ * Whether the Auth Definition of the project keeps users in the app Database with `authDatabase()`. ViteHub turns the
+ * Database on for it, as it does for Connections.
+ */
+export function usesAuthDatabase(project: { projectRoot: string, serverDirs?: readonly string[] }): boolean {
+  return Boolean(resolveAuthViteConfig(undefined, project.projectRoot, { serverDirs: project.serverDirs?.slice() })?.tables)
+}
+
 export function resolveAuthViteConfig(
   options?: AuthOptions,
   rootDir: string = process.cwd(),

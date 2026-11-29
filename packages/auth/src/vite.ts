@@ -10,7 +10,7 @@ import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 
 import { assertNoCachedAccessRoutes } from "./access-route-cache.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
-import { resolveAuthViteConfig } from "./config.ts"
+import { resolveAuthViteConfig, usesAuthDatabase } from "./config.ts"
 import { authDeploymentEnv } from "./deployment-env.ts"
 import { authMemoryDatabaseError } from "./database-options.ts"
 import { authAbilitiesCandidates, discoverAuthClient, discoverAuthDefinitions } from "./discovery.ts"
@@ -31,7 +31,7 @@ import type {
   ResolvedAuthViteConfig,
 } from "./types.ts"
 
-export { resolveAuthViteConfig }
+export { resolveAuthViteConfig, usesAuthDatabase }
 
 export const AUTH_ABILITIES_ID = "#vitehub/auth/abilities"
 export const AUTH_CLIENT_ID = "#vitehub/auth/client"
@@ -159,6 +159,7 @@ export function createAuthNitroConfig(plugin: AuthVitePlugin, options: {
 }
 
 interface InternalAuthModuleOptions {
+  databaseDisabled?: boolean
   importBase?: string
 }
 
@@ -479,6 +480,9 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
       const authConfig = resolveAuthViteConfig(options, configRoot, { serverDirs })
         ?? resolveAuthViteConfig(options, resolveViteHubProjectRoot(configRoot), { serverDirs })
+      if (authConfig?.tables && internalOptions.databaseDisabled) {
+        throw authErrorDiagnostics.AUTH_DATABASE_DISABLED({ definition: relative(configRoot, authConfig.definition.handler) })
+      }
       // Integrations such as the Nuxt module call this hook without a Vite environment.
       const dev = env?.command === "serve"
       const nitro = mergeNitroAuthHandler((config as { nitro?: unknown }).nitro, authConfig, dev)

@@ -1842,6 +1842,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       // `true` comes from `server/auth.ts`. `hubAuth()` fails for the removed object form with its move fix.
       options.auth === true ? undefined : options.auth,
       {
+        databaseDisabled: options.database === false,
         importBase: "vite-hub/auth",
       },
     ))

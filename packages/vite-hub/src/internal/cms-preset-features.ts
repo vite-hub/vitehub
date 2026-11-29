@@ -10,6 +10,7 @@ import { ownerModules } from "./owner-modules.ts"
 import type { ConfigEnv, Plugin, PluginOption, UserConfig } from "vite"
 
 interface CmsPresetFeatureOptions {
+  auth?: unknown
   blob?: unknown
   comments?: unknown
   database?: unknown
@@ -34,6 +35,10 @@ function usesForms(project: { projectRoot: string, serverDirs?: readonly string[
 
 function usesSync(project: { projectRoot: string, serverDirs?: readonly string[] }) {
   return ownerModules.syncVite?.usesSync(project) ?? false
+}
+
+function usesAuthDatabase(auth: unknown, project: { projectRoot: string, serverDirs?: readonly string[] }) {
+  return auth !== false && (ownerModules.authVite?.usesAuthDatabase(project) ?? false)
 }
 
 /** A `github()` Source in `server/content.ts` keeps its head commit in KV. */
@@ -74,9 +79,9 @@ export function resolveCmsPresetFeatures<T extends CmsPresetFeatureOptions>(opti
 function resolveStorageFeatures<T extends CmsPresetFeatureOptions>(options: T, project: { projectRoot: string, serverDirs?: string[] }): T {
   const store = hasUnsetCmsPresetFeature(options) ? cmsStore(project) : undefined
   if (store) return withCmsPresetFeatures(options, store)
-  // Comments, Forms, and Sync need the Database only.
+  // Comments, Forms, Sync, and `authDatabase()` need the Database only.
   if (options.database !== undefined) return options
-  return (options.comments !== false && (options.comments || usesComments(project))) || usesForms(project) || usesSync(project) ? { ...options, database: true } : options
+  return (options.comments !== false && (options.comments || usesComments(project))) || usesForms(project) || usesSync(project) || usesAuthDatabase(options.auth, project) ? { ...options, database: true } : options
 }
 
 /**
@@ -131,10 +136,10 @@ function applyWhen(option: unknown, when: SelectVariant): unknown {
   return option
 }
 
-function selectsDatabaseOwner(config: CmsPresetConfig, comments: unknown): boolean {
+function selectsDatabaseOwner(config: CmsPresetConfig, options: CmsPresetFeatureOptions): boolean {
   const project = projectOf(config)
   // `comments: false` keeps `server/comments.ts` from turning the Database on, as `resolveCmsPresetFeatures()` does.
-  return (comments !== false && usesComments(project)) || usesForms(project) || usesSync(project)
+  return (options.comments !== false && usesComments(project)) || usesForms(project) || usesSync(project) || usesAuthDatabase(options.auth, project)
 }
 
 function selectsDatabaseDefinition(config: CmsPresetConfig, env: ConfigEnv): boolean {
@@ -221,7 +226,7 @@ function composeVariants(plain: unknown[], alt: unknown[], selects: SelectVarian
 
 /**
  * Builds the plugin list for `options`. When `database`, `blob`, or `workspace` is unset, the `cms` preset in
- * `server/content.ts` turns it on. When `database` is unset, Database Definitions, Comments, Forms, or Sync turn it on.
+ * `server/content.ts` turns it on. When `database` is unset, Database Definitions, `authDatabase()`, Comments, Forms, or Sync turn it on.
  * When `kv` is unset, a `github()` Source in `server/content.ts` turns it on. The project root is known
  * only once Vite filters plugins, so each build of the list is merged into one that Vite filters, as `composeVariants()`
  * does. An explicit `false` is never overridden.
@@ -251,7 +256,7 @@ export function withCmsPresetPlugins<T extends CmsPresetFeatureOptions>(options:
     const discovery = new WeakMap<ConfigEnv, boolean>()
     merged = composeVariants(merged, "error" in database ? failing(database.error) : database, (config, env) => {
       if (cmsUnset && selectedCmsPresetStore(config)) return false
-      if (selectsDatabaseOwner(config, options.comments)) return true
+      if (selectsDatabaseOwner(config, options)) return true
       const selected = discovery.get(env) ?? selectsDatabaseDefinition(config, env)
       discovery.set(env, selected)
       return selected
