@@ -48,11 +48,11 @@ An invalid `delay` or an invalid value for supported `retention` returns `RUNTIM
 
 `JSON.stringify(error)` keeps only `name`, `code`, `why`, `fix`, and `docs`. It drops `cause` and `stack`, because provider errors can hold credentials or private data. Log `cause` only on the server.
 
-Config errors throw instead, such as an unknown queue name or a missing Cloudflare binding. The code or the deployment must change, so a retry cannot help. `useQueue()` and `createQueueClient()` also throw them, because they only prepare a client. `deferQueue()` returns nothing: it logs a failure and passes it to `onDispatchError`.
+Config errors throw instead, such as an unknown queue name or a missing Cloudflare binding. The code or the deployment must change, so a retry cannot help. `createQueueClient()` also throws them, because it only prepares a client. A client from `useQueue()` throws them from its first `send()` or `sendBatch()`. `deferQueue()` returns nothing: it logs a failure and passes it to `onDispatchError`.
 
 | Code | Returned by | Thrown |
 | --- | --- | --- |
-| `QUEUE_PROVIDER_FAILED` | Every send method | `useQueue()`, when the client cannot start |
+| `QUEUE_PROVIDER_FAILED` | Every send method, also when the client cannot start | |
 | `QUEUE_PROVIDER_INVALID_RESPONSE` | Vercel `send()`, `sendQueue()` | |
 | `QUEUE_UNSUPPORTED_OPTION` | Every send method | |
 | `QUEUE_BINDING_NOT_FOUND`, `QUEUE_DEFINITION_LOAD_FAILED`, `QUEUE_DEFINITION_NOT_FOUND`, `QUEUE_DISABLED`, `QUEUE_INVALID_BINDING`, `QUEUE_LOCAL_MODE_MISMATCH`, `QUEUE_MISSING_QUEUE`, `QUEUE_MISSING_REGION`, `QUEUE_MISSING_TOPIC`, `QUEUE_POSTGRES_CLOSING`, `QUEUE_POSTGRES_INVALID_URL`, `QUEUE_POSTGRES_MISSING_CONNECTION`, `QUEUE_DRIVER_MISMATCH`, `QUEUE_RUNTIME_NOT_INSTALLED`, `QUEUE_VERCEL_SDK_INVALID`, `QUEUE_VERCEL_SDK_UNAVAILABLE` | | When an operation starts |
@@ -141,7 +141,7 @@ The generated runtime got another driver. Set `queue.driver` to match the deploy
 
 ### QUEUE_RUNTIME_NOT_INSTALLED
 
-The Queue runtime has no client factory, which the generated server output installs. Set `queue` in `vitehub()`, or add `hubQueue()` to the Vite plugins when you use `@vite-hub/queue` alone. Then build and run the built server.
+The Queue runtime is not installed yet. The generated server plugin installs it when the server starts. A client from `useQueue()` can exist before that, but its `provider`, `send()` and `sendBatch()` throw this error until then. Use them inside a request handler or a hook, not at the top level of a module or a Nitro plugin. If the error stays, set `queue` in `vitehub()`, or add `hubQueue()` to the Vite plugins when you use `@vite-hub/queue` alone. Then build and run the built server.
 
 ### QUEUE_VERCEL_SDK_INVALID
 
@@ -248,7 +248,7 @@ Dev differs from the host:
 - It keeps dead jobs for you to inspect and rerun. Cloudflare deletes them or moves them to a dead-letter queue. Vercel deletes a job when it expires.
 - The handler gets a JSON copy of the payload. Cloudflare `contentType: 'v8'` can send values that JSON cannot, such as a `Map`. Dev measures size as JSON, not in the provider encoding.
 - `idempotencyKey` deduplicates only while a job is pending or running. Vercel does it for the retention time, up to 24 hours.
-- `useQueue()` returns the local client, so `client.provider` is `'local'`.
+- A client from `useQueue()` sends to the local provider, so `client.provider` is `'local'`.
 
 `vitehub queue jobs list|get|retry|clear` and the Console read stored jobs through the `queue.jobs-*` operations. In `vite dev`, a plain `Error` from a handler reports its message and stack, and `jobs get` prints both. A production server reports `Queue Delivery failed.`, because a message can hold private data. Throw a `ViteHubError` to keep a code and message there. A production local server that reopens jobs stored by `vite dev` hides their stored errors that have no code. Queue errors and `ViteHubError` keep their code and message.
 
