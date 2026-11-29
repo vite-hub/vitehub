@@ -285,6 +285,8 @@ jobs:
     name: package tests (${{ matrix.shard.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      NODE_OPTIONS: ${{ matrix.shard.node-options }}
     strategy:
       fail-fast: false
       matrix:
@@ -300,6 +302,7 @@ jobs:
             test-shard: 3/3
           - name: vite-hub
             args: --packages vite-hub
+            node-options: --max-old-space-size=6144
           - name: workspace and presets
             args: --packages @vite-hub/workspace,@vite-hub/presets
           - name: content, workflow, and docs
@@ -605,6 +608,9 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/setup-deno
+      # The Nuxt primitives test runs a Sandbox Task in this image on the Node host.
+      - name: Pull the Sandbox Task image
+        run: docker pull --quiet node:24-bookworm
       - name: Install Chromium
         run: pnpm exec playwright-core install --with-deps --only-shell chromium
       - run: vp run test:consumer --shard=${{ matrix.shard }}
@@ -638,6 +644,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: ./.github/actions/setup
+      # The Nuxt primitives test runs a Sandbox Task in this image on the Node host.
+      - name: Pull the Sandbox Task image
+        run: docker pull --quiet node:24-bookworm
       - name: Install Chromium
         run: pnpm exec playwright-core install --with-deps --only-shell chromium
       - run: vp run test:consumer -t Nuxt

@@ -297,6 +297,21 @@ describe("useForge() with a token", () => {
     await expect(useForge().token()).resolves.toEqual([undefined, { token: "ghp_from_process", expiresAt: undefined }])
   })
 
+  it("reads the GitHub Enterprise Server API base", async () => {
+    const urls: string[] = []
+    const fetcher: typeof fetch = async (input, init) => {
+      urls.push(new Request(input, init).url)
+      return Response.json({ id: 1, name: "web", owner: { login: "acme" } })
+    }
+    const forge = useForge({ env: { VITEHUB_GITHUB_TOKEN: "ghp", VITEHUB_GITHUB_BASE_URL: "https://github.example.test/api/v3" }, fetch: fetcher })
+    expect(forge.baseUrl).toBe("https://github.example.test/api/v3")
+
+    const [error, provider] = await forge.provider({ repository: "acme/web" })
+    expect(error).toBeUndefined()
+    await provider!.request("GET", "/repos/acme/web")
+    expect(urls).toEqual(["https://github.example.test/api/v3/repos/acme/web"])
+  })
+
   it("reads the GitLab and Forgejo names", async () => {
     const gitlab = useForge({ forge: "gitlab", env: { VITEHUB_GITLAB_TOKEN: "glpat", VITEHUB_GITLAB_BASE_URL: "https://gitlab.example.test" } })
     expect(gitlab).toMatchObject({ kind: "gitlab", auth: "token", baseUrl: "https://gitlab.example.test" })

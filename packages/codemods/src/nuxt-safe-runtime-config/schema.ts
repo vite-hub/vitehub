@@ -667,7 +667,7 @@ export async function planFromJsonSchema(input: PlanInput): Promise<SchemaPlan> 
           ? "has no JSON Schema type"
           : `is a JSON ${leaf.kind}, and the codemod cannot export its schema`
       const detail = issues.length ? ` It has ${issues.join(", ")}.` : ""
-      follow(`${label} ${reason}.${detail} It stays in runtimeConfig without validation. Read it with useRuntimeConfig(), or ${section === "server" ? "export its schema from a server module and declare it with env.schemaFrom()" : "declare it with env.json() and its schema object, with mode: 'build'"}.`, { runtimeConfig: label })
+      follow(`${label} ${reason}.${detail} It stays in runtimeConfig without validation. Read it with useRuntimeConfig(), or ${section === "server" ? "export its schema from a server module and declare it with env.schemaFrom()" : "declare it in env.public with env.json() and its schema object"}.`, { runtimeConfig: label })
       return
     }
     const field: EnvField = {
