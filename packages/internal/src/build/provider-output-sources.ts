@@ -361,6 +361,7 @@ export async function removeProviderOutputArtifactDir(path: string, failure?: un
   if (failure !== undefined) {
     const shown = relative(process.cwd(), path) || path
     if (/^(?:1|true)$/i.test(process.env.VITEHUB_KEEP_FAILED_BUILD ?? "")) {
+      if (!existsSync(path)) return
       if (!keptFailedProviderOutputArtifactDirs.has(path)) console.warn(`[vitehub] The build failed. ViteHub kept its provider sources in ${shown} so you can inspect them. Remove the folder when you are done.`)
       keptFailedProviderOutputArtifactDirs.add(path)
       return

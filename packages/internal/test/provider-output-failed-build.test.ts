@@ -120,4 +120,40 @@ describe("failed provider builds", () => {
     expect(existsSync(older.artifactDir)).toBe(false)
     expect(existsSync(newer.artifactDir)).toBe(false)
   })
+
+  it.each(["scoped", "global"])("keeps a fallback invalidated by a %s failure reset", async (scope) => {
+    vi.stubEnv("VITEHUB_KEEP_FAILED_BUILD", "1")
+    vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const { artifactDir, rootDir } = await generation()
+    const catalog = createProviderOutputCatalog()
+    const older = captureProviderDeploymentOutputGeneration(catalog)
+    contributeProviderDeploymentOutput(catalog, {
+      discard: async failure => await removeProviderOutputArtifactDir(artifactDir, failure),
+      owner: "schedule",
+      rootDir,
+      write: async () => undefined,
+    }, older)
+    contributeProviderDeploymentOutput(catalog, {
+      owner: "schedule",
+      rootDir,
+      write: async () => undefined,
+    }, captureProviderDeploymentOutputGeneration(catalog))
+    const taken = catalog.takeDeploymentContributions()
+
+    await resetProviderDeploymentOutputs(catalog, new Error("Vite build failed"), scope === "scoped" ? older : undefined)
+    await catalog.completeDeploymentContributions(taken)
+
+    expect(existsSync(artifactDir)).toBe(true)
+  })
+
+  it("does not warn about keeping a generation directory that does not exist", async () => {
+    vi.stubEnv("VITEHUB_KEEP_FAILED_BUILD", "1")
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const { artifactDir } = await generation()
+    const missing = join(artifactDir, "missing")
+
+    await removeProviderOutputArtifactDir(missing, new Error("Vite build failed"))
+
+    expect(warn).not.toHaveBeenCalled()
+  })
 })

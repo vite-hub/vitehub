@@ -189,7 +189,7 @@ export class ProviderOutputCatalog {
       }
       for (const taken of this.#takenDeploymentContributions.values()) {
         if (!taken.entryDiscarded) this.#queueDeploymentDiscard(taken.entry, failure)
-        for (const fallback of taken.fallbacks) this.#queueDeploymentDiscard(fallback)
+        for (const fallback of taken.fallbacks) this.#queueDeploymentDiscard(fallback, failure)
       }
       this.#deploymentContributions.clear()
       this.#takenDeploymentContributions.clear()
@@ -208,7 +208,7 @@ export class ProviderOutputCatalog {
     for (const [contribution, taken] of this.#takenDeploymentContributions) {
       const invalidatedFallbacks = taken.fallbacks.filter(entry => entry.generation === generation)
       taken.fallbacks = taken.fallbacks.filter(entry => entry.generation !== generation)
-      for (const fallback of invalidatedFallbacks) this.#queueDeploymentDiscard(fallback)
+      for (const fallback of invalidatedFallbacks) this.#queueDeploymentDiscard(fallback, failure)
       if (taken.entry.generation !== generation) continue
       this.#takenDeploymentContributions.delete(contribution)
       if (!taken.entryDiscarded) this.#queueDeploymentDiscard(taken.entry, failure)
