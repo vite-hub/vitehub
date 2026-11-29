@@ -2,6 +2,7 @@ import { isWebContainer } from "@vite-hub/web-container/env"
 
 import { deferLibsqlClient } from "./deferred-libsql-client.ts"
 import { createLibsqlDrizzle } from "./libsql-drizzle.ts"
+import { markFileBackedWasmSqliteClient } from "./wasm-sqlite-files.ts"
 
 import type { Client, Config } from "@libsql/client"
 import type { LibsqlClientFactory } from "./drizzle-adapter.ts"
@@ -22,12 +23,6 @@ function libsqlProtocol(url: string) {
  */
 const localSqliteBusyTimeoutMs = 5_000
 
-const fileBackedWasmClients = new WeakSet<object>()
-
-export function isFileBackedWasmSqliteClient(client: object): boolean {
-  return fileBackedWasmClients.has(client)
-}
-
 /**
  * The libSQL client for a local SQLite database. It loads `@libsql/client` on the first query, so an app that reaches
  * its database through a D1 binding never loads libSQL. A StackBlitz WebContainer cannot load native libSQL or
@@ -41,7 +36,7 @@ export function createLocalSqliteClient(config: Config): Client {
     if (isWebContainer()) {
       const { createWasmSqliteClient, localSqliteFilePath } = await import("@vite-hub/internal/runtime/sqlite-wasm")
       if (localSqliteFilePath(config.url)) {
-        fileBackedWasmClients.add(client)
+        markFileBackedWasmSqliteClient(client)
         // SAFETY: The SQLite WASM client implements the libSQL `Client` methods that Drizzle and ViteHub call.
         return createWasmSqliteClient({ intMode: config.intMode, url: config.url }) as unknown as Client
       }

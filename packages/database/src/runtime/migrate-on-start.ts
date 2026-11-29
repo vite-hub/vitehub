@@ -6,7 +6,7 @@ import { hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matc
 import { withoutNewTableDataLoss } from "../internal/migration-sql.ts"
 import { createPostgresLedger, defaultLedgerSchema, postgresLedgerTable, quotePostgresName, sqlString } from "../internal/postgres-ledger.ts"
 import { matchSqliteRecordedHistory, quoteSqliteIdentifier, recordedLedgerTables, sqliteMigrationsTable as migrationsTable } from "../internal/sqlite-ledger.ts"
-import { isFileBackedWasmSqliteClient } from "./local-client.ts"
+import { isFileBackedWasmSqliteClient } from "./wasm-sqlite-files.ts"
 
 import type { D1Ledger } from "../internal/d1-ledger.ts"
 import type { LedgerMatch, LedgerMigration, LedgerRow, NamedMigration } from "../internal/migration-ledger.ts"
