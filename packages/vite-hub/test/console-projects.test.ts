@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { createSSRApp, defineComponent, h } from "vue"
+import { renderToString } from "vue/server-renderer"
 
 import { consoleProject, isRemoteProject, setConsoleProject } from "../src/console/runtime/client/project.ts"
 import { consoleAuthorAvatarUrl, consoleProjectBuildOf, consoleProjectProblem, probeConsoleProject } from "../src/console/runtime/client/project-link.ts"
@@ -565,19 +567,32 @@ describe("account Console", () => {
     expect(transport.projectUrl("/_vitehub/rpc")).toBe("/p/p-1/_vitehub/rpc")
   })
 
-  it("shows the variable to set while the project has no public key for the link, or another one, or no Console yet", async () => {
-    for (const answer of [
-      json(500, { code: "CONSOLE_KEY_NOT_CONFIGURED", message: "not set", ok: false, status: 500 }),
-      // An app without `console: true` answers the Console route with its 404 page.
-      operationRpcFetch(async () => new Response("<!doctype html><title>404</title>", { headers: { "content-type": "text/html" }, status: 404 })),
-      json(401, { code: "CONSOLE_KEY_UNKNOWN", message: "unknown", ok: false, status: 401 }),
-      json(401, { code: "CONSOLE_SIGNATURE_INVALID", message: "refused", ok: false, status: 401 }),
-    ]) {
-      const { module, state } = await account(answer)
-      await module.openConsoleProject()
-      expect(state.gate.value).toEqual({ kind: "setup", project: linked })
-      vi.resetModules()
-    }
+  it.each([
+    ["CONSOLE_KEY_NOT_CONFIGURED", json(500, { code: "CONSOLE_KEY_NOT_CONFIGURED", message: "not set", ok: false, status: 500 }), "set the"],
+    ["CONSOLE_KEY_MALFORMED", json(500, { code: "CONSOLE_KEY_MALFORMED", message: "malformed", ok: false, status: 500 }), "replace the"],
+    ["console: true", operationRpcFetch(async () => new Response("<!doctype html><title>404</title>", { headers: { "content-type": "text/html" }, status: 404 })), "redeploy the app"],
+    ["CONSOLE_KEY_UNKNOWN", json(401, { code: "CONSOLE_KEY_UNKNOWN", message: "unknown", ok: false, status: 401 }), "set the"],
+    ["CONSOLE_SIGNATURE_INVALID", json(401, { code: "CONSOLE_SIGNATURE_INVALID", message: "refused", ok: false, status: 401 }), "replace the"],
+  ] as const)("renders linked app setup for %s", async (diagnostic, answer, instruction) => {
+    const { module, state } = await account(answer)
+    await module.openConsoleProject()
+    const gate = state.gate.value
+    expect(gate).toMatchObject({ kind: "setup", project: linked })
+    if (gate.kind !== "setup") throw new Error("Expected linked app setup")
+    const { default: ConsoleAccountSetup } = await import("../src/console/runtime/components/console-account-setup.vue")
+    const app = createSSRApp(ConsoleAccountSetup, { project: gate.project, problem: gate.problem })
+    app.component("UButton", defineComponent({ props: { label: String }, setup: props => () => h("button", props.label) }))
+    app.component("UModal", { render: () => null })
+    const html = await renderToString(app)
+    const prompt = /data-slot="copy-prompt-text">([^<]*)<\/p>/.exec(html)?.[1]
+    expect(prompt).toContain(diagnostic)
+    expect(prompt).toContain(instruction)
+    expect(prompt).toContain("VITEHUB_CONSOLE_KEY_&lt;NAME&gt;")
+    expect(prompt).not.toContain(linked.publicKey)
+    expect(html).toContain("Copy prompt")
+    expect(html).toContain('aria-label="Copy the variable"')
+    expect(html).toContain(`${linked.keyVariable}=${linked.publicKey}`)
+    expect(html).toContain("Check connection")
   })
 
   it("keeps the problem page when the app's server fails with a page that is not JSON", async () => {
@@ -649,7 +664,9 @@ describe("account Console", () => {
     pending.resolve(Response.json(status === 200 ? projectGet : signatureRejection, { status }))
     await opening
 
-    expect(state.gate.value).toEqual(status === 200 ? { kind: "ready" } : { kind: "setup", project: linked })
+    expect(state.gate.value).toMatchObject(status === 200 ? { kind: "ready" } : {
+      kind: "setup", project: linked, problem: { kind: "signed", code: "CONSOLE_KEY_UNKNOWN" },
+    })
   })
 })
 

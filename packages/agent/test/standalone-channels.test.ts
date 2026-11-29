@@ -303,6 +303,22 @@ export default makeAgent({ channels: ['hooks'], runtime: false, driver: { run: (
 })
 
 describe('discoverStandaloneChannels', () => {
+  it('lists a plain Channel Definition when the app has no Agents or webhooks', async () => {
+    const root = await app({ 'server/channels/audit.ts': `export default { adapter: { kind: 'log', send: async () => ({}) } }` })
+    const vite = await server(root)
+    Reflect.deleteProperty(globalThis, Symbol.for('vitehub.agent.channels-console'))
+    try {
+      const { agentChannelOperations } = await vite.ssrLoadModule(fileURLToPath(new URL('../src/operations.ts', import.meta.url)))
+      await expect(agentChannelOperations[0].run({}, { surface: 'cli' })).resolves.toEqual({
+        channels: [{ channel: 'audit', conversations: false, deliveries: false, provider: 'log', simulated: false }],
+      })
+    }
+    finally {
+      await vite.close()
+      Reflect.deleteProperty(globalThis, Symbol.for('vitehub.agent.channels-console'))
+    }
+  })
+
   it.each(['channelAdapter', 'discord', 'forgejo', 'github', 'gitlab', 'gmail', 'http', 'slack', 'teams', 'telegram', 'webChat'])('reads declared registrations from the %s adapter', async factory => {
     const args = factory === 'channelAdapter' ? "'custom', options" : 'options'
     const root = await app({ 'server/channels/hooks.ts': `import { defineChannel } from '@vite-hub/channels'

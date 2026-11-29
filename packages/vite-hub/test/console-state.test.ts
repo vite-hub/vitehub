@@ -114,11 +114,11 @@ describe("Console state", () => {
     const { app, buttons, root } = render({ error: new ConsoleRequestError(500, { code: "CONSOLE_KEY_NOT_CONFIGURED" }), retry: vi.fn(), title: "Could not load KV" })
     try {
       const prompt = root.querySelector("[data-slot=copy-prompt-text]")?.textContent
-      expect(prompt).toBe("Fix `CONSOLE_KEY_NOT_CONFIGURED` in this app: deploy it with `vitehub deploy`, which sets the `VITEHUB_CONSOLE_KEY_<NAME>` variable of its ViteHub Console link on the host. Follow https://vitehub.dev/docs/console/get-started#link-a-deployed-app")
+      expect(prompt).toContain("set the `VITEHUB_CONSOLE_KEY_<NAME>` value on its host with the public key shown in its Console link")
       const byHand = root.querySelector("[data-slot=copy-prompt-by-hand]")
       expect(byHand?.textContent).toContain("wrangler secret put")
       expect(byHand?.querySelector("a")?.getAttribute("href")).toBe("https://vitehub.dev/docs/console/signed-requests")
-      expect(buttons).toEqual(["Read the docs"])
+      expect(buttons).toEqual([])
     }
     finally { app.unmount() }
   })
@@ -159,6 +159,14 @@ describe("Console problem prompts", () => {
 
   it("never puts the value of a key in a prompt", () => {
     for (const code of consolePromptCodes) expect(consoleProblemPrompt({ code, docs: consoleDiagnostic(code).docs })).not.toMatch(/VITEHUB_CONSOLE_KEY_\w*=/)
+  })
+
+  it("offers local CLI use or signed remote access when the dev server refuses non-loopback calls", () => {
+    const code = "CONSOLE_LOOPBACK_ONLY"
+    const prompt = consoleProblemPrompt({ code, docs: consoleDiagnostic(code).docs })
+    expect(prompt).toContain("use the ViteHub CLI on the dev server's machine")
+    expect(prompt).toContain("configure a `VITEHUB_CONSOLE_KEY_<NAME>` public key, and use signed calls")
+    expect(prompt).toContain("/console/development#share-a-development-server")
   })
 
   it("turns an owner hint with docs into a prompt, and leaves one without docs or with another site alone", () => {
