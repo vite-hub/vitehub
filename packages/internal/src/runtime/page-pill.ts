@@ -204,11 +204,12 @@ export interface ViteHubPageSafeArea {
  * the pill when it is 300px wide there, else `above` it when it is 240px high there, else the pill folds to its mark
  * (`fold`) while the window is shown. Beside the pill and folded, the window stands on the default bar, 54px high when
  * `coarse` and 38px otherwise, so it keeps all the height above the bar; above the pill it keeps the full width.
+ * `pageBar` is `--vitehub-page-bar` in pixels: the window also stays 8px above the page's own bottom bar.
  */
-export function viteHubPageWindowRoom(viewport: { width: number, height: number }, pill: { width: number, height: number }, coarse: boolean, safe: ViteHubPageSafeArea = { top: 0, right: 0, bottom: 0, left: 0 }): { fit: "beside" | "above" | "fold", width: number, height: number } {
+export function viteHubPageWindowRoom(viewport: { width: number, height: number }, pill: { width: number, height: number }, coarse: boolean, safe: ViteHubPageSafeArea = { top: 0, right: 0, bottom: 0, left: 0 }, pageBar = 0): { fit: "beside" | "above" | "fold", width: number, height: number } {
   const width = viewport.width - Math.max(16, safe.left) - Math.max(16, safe.right)
   const top = viewport.width > 640 ? Math.max(12, safe.top) + 40 : safe.top
-  const height = (bar: number) => viewport.height - top - Math.max(16, safe.bottom) - bar - 8
+  const height = (bar: number) => viewport.height - top - Math.max(Math.max(16, safe.bottom) + bar, pageBar) - 8
   if (width - pill.width - 8 >= 300) return { fit: "beside", width: width - pill.width - 8, height: height(coarse ? 54 : 38) }
   if (height(pill.height) >= 240) return { fit: "above", width, height: height(pill.height) }
   return { fit: "fold", width, height: height(coarse ? 54 : 38) }
@@ -490,7 +491,8 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   const windowRoom = () => {
     const style = getComputedStyle(pill)
     const inset = (side: keyof ViteHubPageSafeArea) => Number.parseFloat(style.getPropertyValue(`--safe-${side}`)) || 0
-    return viteHubPageWindowRoom({ width: innerWidth, height: innerHeight }, upright, coarse.matches, { top: inset("top"), right: inset("right"), bottom: inset("bottom"), left: inset("left") })
+    const pageBar = Number.parseFloat(style.getPropertyValue("--vitehub-page-bar")) || 0
+    return viteHubPageWindowRoom({ width: innerWidth, height: innerHeight }, upright, coarse.matches, { top: inset("top"), right: inset("right"), bottom: inset("bottom"), left: inset("left") }, pageBar)
   }
   const cramped = () => options.windows?.shown() === true && bottomMarkDock(dock) !== undefined && windowRoom().fit === "fold"
   const refit = () => {

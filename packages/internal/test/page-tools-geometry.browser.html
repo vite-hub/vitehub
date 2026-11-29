@@ -384,6 +384,41 @@
           await rest()
         }
         await inset(none)
+        // A page whose bar wraps to two rows, such as Drop's toolbar on a phone, sets --vitehub-page-bar to its top.
+        const pageBarTop = coarse ? 116 : 84
+        try {
+          document.documentElement.style.setProperty("--vitehub-page-bar", `calc(${pageBarTop / 16}rem)`)
+          pageBar.style.height = `${pageBarTop - 16}px`
+          dispatchEvent(new Event("resize"))
+          await rest()
+          assert(getComputedStyle(pill).getPropertyValue("--vitehub-page-bar") === `${pageBarTop}px`, `mark page: --vitehub-page-bar computes to px, got ${getComputedStyle(pill).getPropertyValue("--vitehub-page-bar")}`)
+          const room = viteHubPageWindowRoom(viewport, upright, coarse, none, pageBarTop)
+          const label = `mark page with a ${pageBarTop}px page bar and fit ${room.fit}`
+          toolWindow.show()
+          await rest()
+          assert(pill.hasAttribute("collapsed") === (room.fit === "fold"), `${label}: the pill is ${state()}`)
+          const window = panel()
+          const tall = pageBar.getBoundingClientRect()
+          const expected = { width: phone ? room.width : Math.min(600, room.width), height: phone ? room.height : Math.min(640, room.height) }
+          assert(Math.abs(window.width - expected.width) < 1 && Math.abs(window.height - expected.height) < 1, `${label}: the window renders ${window.width}x${window.height}, the rule gives ${expected.width}x${expected.height}`)
+          assert(!meets(window, tall), `${label}: the window (${box(window)}) covers the page's bar (${box(tall)})`)
+          if (room.fit !== "above") assert(Math.abs(innerHeight - pageBarTop - 8 - window.bottom) < 1, `${label}: the window bottom ${window.bottom} is not 8px above the page bar top ${innerHeight - pageBarTop}`)
+          const shape = room.fit === "fold" ? mark.getBoundingClientRect() : pill.getBoundingClientRect()
+          assert(!meets(window, shape), `${label}: the window (${box(window)}) meets the pill (${box(shape)})`)
+          host.shadowRoot.querySelector(".window").classList.add("expanded")
+          await rest()
+          assert(panel().bottom <= innerHeight - pageBarTop - 8 + 1, `${label}: the expanded window (${box(panel())}) is not 8px above the page bar`)
+          host.shadowRoot.querySelector(".window").classList.remove("expanded")
+          boxes++
+          toolWindow.hide()
+          await rest()
+        }
+        finally {
+          document.documentElement.style.removeProperty("--vitehub-page-bar")
+          pageBar.style.height = "40px"
+          dispatchEvent(new Event("resize"))
+          await rest()
+        }
         mark.click()
         await rest()
         await new Promise(resolve => setTimeout(resolve, 50))

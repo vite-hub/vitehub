@@ -327,6 +327,15 @@ describe("viteHubPageWindowRoom", () => {
   })
 
   it.each([
+    [320, 360, 111, 164, false, 84, { fit: "fold", width: 288, height: 268 }],
+    [320, 360, 183, 244, true, 116, { fit: "fold", width: 288, height: 236 }],
+    [1200, 676, 111, 164, false, 84, { fit: "beside", width: 1049, height: 532 }],
+    [1200, 676, 111, 164, false, 20, { fit: "beside", width: 1049, height: 562 }],
+  ] as const)("at %ix%i next to a %ix%i pill (coarse %s) keeps the window 8px above a %ipx page bar: %j", (innerWidth, innerHeight, width, height, coarse, pageBar, room) => {
+    expect(viteHubPageWindowRoom({ width: innerWidth, height: innerHeight }, { width, height }, coarse, none, pageBar)).toEqual(room)
+  })
+
+  it.each([
     [300, "beside"],
     [299, "above"],
   ] as const)("puts a window %ipx wide beside the pill only from 300px", (beside, fit) => {
