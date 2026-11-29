@@ -267,7 +267,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
             ...providerOutputAliasSources(aliases, [config.root]),
             ...providerSources.paths,
           ],
-          roots: [config.root, rootDir],
+          roots: [config.root],
         })
       : undefined
     const definitionRootDir = retainedSources?.resolve(config.root) ?? config.root
@@ -742,7 +742,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
             ...providerOutputAliasSources(runtimeImportAliases.vercel, [config.root]),
             ...providerSources.paths,
           ],
-          roots: [config.root, rootDir],
+          roots: [config.root],
         })
         const retainedImportAliases = retainProviderOutputAliases(importAliases, retainedSources)
         const retainedRuntimeImportAliases = {
