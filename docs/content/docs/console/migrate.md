@@ -12,7 +12,7 @@ A build that sets a removed `console` option fails with `VITE_HUB_B0020`, and th
 ## Run the codemods
 
 ::copy-prompt
-Run `pnpm vitehub migrate --dry-run` and then `pnpm vitehub migrate` in this app, and make the changes that its report lists by hand. Follow https://vitehub.dev/docs/console/migrate#run-the-codemods
+Wait before upgrading or applying if the app used `console.mcpClient`: keep its client, key and KV records until I confirm all old OAuth connections are disconnected, then dry-run and apply `pnpm vitehub migrate` and handle its report. Follow https://vitehub.dev/docs/console/migrate#run-the-codemods
 ::
 
 If your app used `console.mcpClient`, [revoke its old OAuth grants](#move-from-the-app-mcp-client) before you run these codemods.
@@ -255,7 +255,7 @@ Apps link to `https://console.vitehub.dev`. Set [`console.url`](/docs/console/ge
 ## Move the Agent journal options
 
 ::copy-prompt
-Move `console.databaseUrl`, `observations` and `retention` to `agent: { invocations }` in this app, and rename `VITEHUB_CONSOLE_DATABASE_URL` to `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL`. Follow https://vitehub.dev/docs/console/migrate#move-the-agent-journal-options
+Move journal options and URL to Agent invocations, keep `file:.vitehub/data/console.sqlite` if used, and move `VITEHUB_CONSOLE_DATABASE_AUTH_TOKEN` to `VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN` if set without exposing it. Follow https://vitehub.dev/docs/console/migrate#move-the-agent-journal-options
 ::
 
-`console.databaseUrl`, `console.observations` and `console.retention` now fail the build with `VITE_HUB_B0020`, and `VITEHUB_CONSOLE_DATABASE_URL` fails the server with `AGENT_R1032`. Set `agent: { invocations: { databaseUrl, observations, retention } }` and `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` instead. The old journal lived at `.vitehub/data/console.sqlite`: to keep its records, set `databaseUrl` to that file, or pass it to [`vitehub agent invocations`](/docs/agents/invocation-storage#inspect-and-maintain-from-the-cli) with `--database`.
+`console.databaseUrl`, `console.observations` and `console.retention` now fail the build with `VITE_HUB_B0020`, and `VITEHUB_CONSOLE_DATABASE_URL` fails the server with `AGENT_R1032`. Set `agent: { invocations: { databaseUrl, observations, retention } }` and `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` instead. For authenticated libSQL, move the old `VITEHUB_CONSOLE_DATABASE_AUTH_TOKEN` value to `VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN` in the app's secrets. The old default journal lived at `.vitehub/data/console.sqlite`: to keep its records, set `databaseUrl` to `file:.vitehub/data/console.sqlite`, or pass the file to [`vitehub agent invocations`](/docs/agents/invocation-storage#inspect-and-maintain-from-the-cli) with `--database`.
