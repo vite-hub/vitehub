@@ -543,7 +543,8 @@ export interface ViteHubOptions {
    * Console links, GitHub activity links, telemetry session links, the Auth base URL, and Connections OAuth callbacks use it.
    * A function receives each discovered Agent name. Builds only; `vite dev` uses the request origin. When the build
    * sets none, the server reads `VITEHUB_PUBLIC_URL` when it runs, so one build, such as a Docker image, serves any URL.
-   * Server code reads it with `resolvePublicUrl()` from `vite-hub/runtime`. A string is also the default `--url` of
+   * Server code reads it with `resolvePublicUrl()` from `vite-hub/runtime`. Outside a request, it can fall back to
+   * `VERCEL_URL` in production and preview deployments. A string is also the default `--url` of
    * `vitehub channels sync` and `channels history`, and on the `cloudflare` host it adds the custom-domain route
    * unless the app configures Worker routing.
    */
@@ -2004,8 +2005,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   }
   if (options.schedule) {
     plugins.push(requireOptionalOwner(ownerModules.scheduleVite, "schedule").hubSchedule({
-      // Vercel cron jobs and Deno.cron call entries outside the Nitro server.
-      ...(plan.host === "vercel" || plan.host === "deno" ? { providerOutput: "standalone" as const } : {}),
+      ...(plan.host === "deno" ? { providerOutput: "standalone" as const } : {}),
       ...scheduleOptionsForHost(plan.host, options.schedule),
       databaseImport: "vite-hub/database",
       importBase: "vite-hub/schedule",

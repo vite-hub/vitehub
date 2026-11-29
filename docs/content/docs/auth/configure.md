@@ -505,7 +505,7 @@ A manual host that turns requests into plain Web `Request` objects must call the
 
 ## Give the first admin role
 
-Set `VITEHUB_ADMINS` to the social accounts that get the admin role, separated by commas. Each entry is `<provider>:<account id>`, the pair that Better Auth stores in the `account` table:
+Set `VITEHUB_ADMINS` to the social accounts and emails that get the admin role, separated by commas. An account entry is `<provider>:<account id>`, the pair that Better Auth stores in the `account` table:
 
 ```bash [Terminal]
 VITEHUB_ADMINS=github:22072217 pnpm dev
@@ -517,11 +517,15 @@ When a listed account signs in, or is linked to a user, the user gets the first 
 
 On Cloudflare, store it as a Worker variable or secret, for example `pnpm exec wrangler secret put VITEHUB_ADMINS`. Without `admin()` in `plugins`, Auth fails with `AUTH_C0051`.
 
-`VITEHUB_ADMINS` takes no emails. An email and password sign-up does not prove that the person owns the email, so the first person to sign up with the admin's email would get the role. An email entry fails with `AUTH_C0058`, and the removed `VITEHUB_ADMIN_EMAILS` fails with `AUTH_C0057`.
+An email entry, such as `ada@example.com`, matches only a verified email. An email and password sign-up does not prove that the person owns the email, so the user gets the role when they open the verification link of [`emailVerification`](https://www.better-auth.com/docs/concepts/email#email-verification), or sign in with a provider that verified the email. Write the email without a prefix: `email:ada@example.com` fails with `AUTH_C0058`. The removed `VITEHUB_ADMIN_EMAILS` fails with `AUTH_C0057`.
+
+```bash [Terminal]
+VITEHUB_ADMINS=github:22072217,ada@example.com pnpm dev
+```
 
 ### Claim the admin role with a code
 
-An app with only email and password sign-in has no social account to list. Create a one-time claim code instead:
+An app with only email and password sign-in and no email verification has no account or verified email to list. Create a one-time claim code instead:
 
 ```bash [Terminal]
 $ vitehub auth claim
@@ -555,7 +559,7 @@ VITEHUB_MEMBERS=github:22072217,ada@example.com,@acme.com,github-org:acme pnpm d
 | `@acme.com` | Users with a verified email at this domain. Subdomains do not match. |
 | `github-org:acme` | Active members of this GitHub organization. Auth adds the `read:org` scope to the GitHub provider. |
 
-The accounts in `VITEHUB_ADMINS` and users with the admin role of `admin()` can always sign in.
+The accounts and verified emails in `VITEHUB_ADMINS` and users with the admin role of `admin()` can always sign in.
 
 - Auth refuses to create a user that no entry lets in, so a refused sign-up leaves no row. A refused request answers `403` with the code [`AUTH_NOT_MEMBER`](/docs/auth/diagnostics/auth_not_member). An OAuth sign-in redirects to its `errorCallbackURL` with `?error=AUTH_NOT_MEMBER`.
 - An email that is not verified does not count. With email and password sign-in, turn on `emailAndPassword.requireEmailVerification`, so the person signs in after they open the link.

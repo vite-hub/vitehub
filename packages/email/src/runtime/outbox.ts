@@ -145,8 +145,9 @@ export function getActiveEmailOutbox(): EmailOutboxStore | undefined {
   return current && storeOf(current)
 }
 
-export function isEmailOutboxDisabled(): boolean {
-  return (globalThis as typeof globalThis & { [key: symbol]: unknown })[Symbol.for(emailCaptureKey)] === false
+export function emailOutboxCapture(): boolean | "build" | undefined {
+  const capture = (globalThis as typeof globalThis & { [key: symbol]: unknown })[Symbol.for(emailCaptureKey)]
+  return capture === true || capture === false || capture === "build" ? capture : undefined
 }
 
 function addressList(value: EmailAddressList | undefined): string[] | undefined {

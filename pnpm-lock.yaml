@@ -3658,6 +3658,9 @@ importers:
 
   packages/sandbox:
     dependencies:
+      '@vercel/oidc':
+        specifier: 4.0.9
+        version: 4.0.9
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -3774,6 +3777,9 @@ importers:
       esbuild:
         specifier: catalog:tooling
         version: 0.28.2
+      nitro:
+        specifier: catalog:unjs
+        version: 3.0.261103-rc(patch_hash=d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a)
       postgres:
         specifier: catalog:database
         version: 3.4.9
