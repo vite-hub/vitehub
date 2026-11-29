@@ -82,6 +82,7 @@ const columns = computed<TableColumn<Record<string, string | null>>[]>(() =>
         class: "group/open inline-flex max-w-full items-center gap-1 rounded-sm text-start text-highlighted",
         "aria-label": value === null ? "View row" : `View row ${value}`,
         "data-focus-inset": "",
+        "data-touch-exact": "",
         onClick: (event: Event) => {
           event.stopPropagation();
           openRow.value = database.value?.rows[row.index];
