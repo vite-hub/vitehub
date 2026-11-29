@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { featureIds, features } from "../../internal/src/features.ts"
-import { consoleAddablePrimitives, consoleAddCommand, consoleAddPrompt, groupConsolePrimitives } from "../src/console/runtime/client/add-primitive.ts"
+import { consoleAddablePrimitives, consoleAddCommand, groupConsolePrimitives } from "../src/console/runtime/client/add-primitive.ts"
+import { consoleAddPrompt } from "../src/console/runtime/client/prompts/add.ts"
 import { consolePrimitives, resolveConsoleSectionIds } from "../src/console/runtime/sections.ts"
+
+vi.mock("@vite-hub/ui", () => import("../../ui/src/agent-prompt.ts"))
 
 describe("Add a primitive", () => {
   it("offers the primitives that the app does not use, without the sections that come with Agents", () => {
@@ -44,7 +47,7 @@ describe("Add a primitive", () => {
     expect(consolePrimitives.find(entry => entry.id === "content")?.feature).toBeUndefined()
   })
 
-  it("gives a command that `vitehub add` reads, and a prompt with the docs", () => {
+  it("gives a command that `vitehub add` reads, and a prompt with the setup guide", () => {
     const rateLimits = consolePrimitives.find(entry => entry.id === "rate-limits")!
     expect(consoleAddCommand(rateLimits)).toBe("npx vite-hub add rate-limit")
     expect(consoleAddCommand(consolePrimitives.find(entry => entry.id === "sandbox-tasks")!)).toBe("npx vite-hub add sandbox-task")
@@ -54,9 +57,9 @@ describe("Add a primitive", () => {
       expect(argument.replaceAll("-", "")).toBe(entry.feature!.toLowerCase())
     }
 
-    expect(consoleAddPrompt(rateLimits)).toBe("Add the ViteHub Rate Limits primitive to this app. Run `npx vite-hub add rate-limit --dry-run` to see the change, then run it again with `--yes` to apply it. Follow https://vitehub.dev/docs/rate-limit")
+    expect(consoleAddPrompt(rateLimits)).toBe("Add ViteHub Rate Limits to this app with `npx vite-hub add rate-limit --yes`. Follow https://vitehub.dev/docs/rate-limit/get-started")
     const content = consolePrimitives.find(entry => entry.id === "content")!
     expect(consoleAddCommand(content)).toBeUndefined()
-    expect(consoleAddPrompt(content)).toBe("Add the ViteHub Content primitive to this app. Follow https://vitehub.dev/docs/content")
+    expect(consoleAddPrompt(content)).toBe("Add ViteHub Content to this app. Follow https://vitehub.dev/docs/content/get-started")
   })
 })

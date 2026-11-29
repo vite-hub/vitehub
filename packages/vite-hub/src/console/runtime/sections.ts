@@ -196,7 +196,7 @@ export const consolePrimitives: readonly ConsolePrimitive[] = [
   primitive("logs", "Logs", consoleSectionDetails.logs.icon, "logs", "Read structured logs and diagnostic guidance from your existing pipeline."),
   primitive("usage", "Usage", consoleSectionDetails.usage.icon, "development/console", "Review the token use and cost that Agent Invocations record.", { setup: "agents" }),
   primitive("channels", "Channels", consoleSectionDetails.channels.icon, "agents/channels", "Read and export the conversations that Agents have in Telegram, Slack, and other Channels.", { setup: "agents/channels" }),
-  primitive("mcp-client", "MCP client", consoleSectionDetails["mcp-client"].icon, "development/console", "Connect to MCP servers as one or more accounts, and call their tools, resources, and prompts.", { setup: "development/console" }),
+  primitive("mcp-client", "MCP client", consoleSectionDetails["mcp-client"].icon, "development/console", "Connect to MCP servers as one or more accounts, and call their tools, resources, and prompts.", { setup: "console/mcp-client" }),
   primitive("content", "Content", "i-vitehub-content", "content", "Edit Markdown documents with validated fields, drafts, publishing, and revision history."),
   primitive("comments", "Comments", "i-vitehub-comments", "comments", "Pin comments to any page of the site, reply, resolve, and edit Content text in place.", { feature: "comments" }),
   primitive("blob", "Blob", consoleSectionDetails.blob.icon, "blob", "Store uploads, generated files, binary objects, and metadata with one object-storage API.", { feature: "blob" }),
