@@ -5,6 +5,7 @@ import { configuredPublicOrigins, consoleInvocationUrl, registerPublicUrlAgentNa
 describe("public URL", () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
     resetPublicUrlAgentNames()
   })
 
@@ -31,6 +32,51 @@ describe("public URL", () => {
     expect(resolve("http://production.example.com/rpc")).toBe("https://production.example.com")
     expect(resolve("https://preview.example.com/rpc")).toBe("https://production.example.com")
     expect(resolve("http://10.0.0.1/rpc")).toBe("https://production.example.com")
+  })
+
+  it("reads VITEHUB_PUBLIC_URL from the server env when the build sets no publicUrl", () => {
+    vi.stubEnv("VITEHUB_PUBLIC_URL", "https://shop.example.com/")
+    expect(configuredPublicOrigins()).toEqual(["https://shop.example.com"])
+    expect(resolvePublicUrl()).toBe("https://shop.example.com")
+    expect(resolvePublicUrl({ agentName: "bot", configuredOnly: true, request: { url: "http://10.0.0.1:3000/rpc" } })).toBe("https://shop.example.com")
+
+    vi.stubGlobal("__env__", { VITEHUB_PUBLIC_URL: "https://worker.example.com" })
+    expect(resolvePublicUrl()).toBe("https://worker.example.com")
+
+  })
+
+  it("ignores VITEHUB_PUBLIC_URL on a development server, which defines an empty publicUrl", () => {
+    vi.stubEnv("VITEHUB_PUBLIC_URL", "https://shop.example.com")
+    vi.stubGlobal("__env__", { VITEHUB_PUBLIC_URL: "https://worker.example.com" })
+    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", {})
+    expect(configuredPublicOrigins()).toEqual([])
+    expect(resolvePublicUrl({ request: { url: "http://localhost:3000/api" } })).toBe("http://localhost:3000")
+  })
+
+  it("lets a build-time publicUrl win over VITEHUB_PUBLIC_URL", () => {
+    vi.stubEnv("VITEHUB_PUBLIC_URL", "https://env.example.com")
+    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { url: "https://build.example.com" })
+    expect(resolvePublicUrl()).toBe("https://build.example.com")
+    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { bot: "https://bot.example.com" } })
+    expect(configuredPublicOrigins()).toEqual(["https://bot.example.com"])
+    expect(resolvePublicUrl({ request: { url: "https://env.example.com/api" } })).toBe("https://bot.example.com")
+  })
+
+  it.each([
+    "shop.example.com",
+    "ftp://shop.example.com",
+    "https://shop.example.com/app",
+    "https://shop.example.com/store/..",
+    "https://shop.example.com\\app",
+    "https://shop.example.com/?a=1",
+    "https://shop.example.com/?",
+    "https://shop.example.com#",
+    "https://user:token@shop.example.com",
+    "https://@shop.example.com",
+  ])("refuses VITEHUB_PUBLIC_URL %s without repeating it", (value) => {
+    vi.stubEnv("VITEHUB_PUBLIC_URL", value)
+    expect(() => resolvePublicUrl()).toThrow(expect.objectContaining({ code: "RUNTIME_PUBLIC_URL_INVALID", message: expect.not.stringContaining(value) }))
+    expect(() => configuredPublicOrigins()).toThrow(expect.objectContaining({ code: "RUNTIME_PUBLIC_URL_INVALID" }))
   })
 
   it("prefers the Agent origin, then the deployment origin, then a configured origin for the request host", () => {
