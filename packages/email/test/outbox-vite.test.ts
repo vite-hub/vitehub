@@ -46,6 +46,18 @@ async function configure(plugin: ReturnType<typeof hubEmail>, root: string, comm
 }
 
 describe("Email development outbox output", () => {
+  it("keeps the dev server's definition when the CLI loads the config", async () => {
+    const root = await createTempProject()
+    const { definition } = await configure(hubEmail({ driver: "resend" }), root, "serve")
+    const devOutput = await readFile(definition, "utf8")
+    const cli = hubEmail({ driver: "resend" })
+    await (cli.config as ConfigHook)({ root }, { command: "serve", mode: "development" })
+    const cliConfig = { root, vitehubCliDiscovery: true }
+    // SAFETY: the hook is a function in hubEmail. packages/cli/src/index.ts loads the config with vitehubCliDiscovery.
+    await (cli.configResolved as ConfigResolvedHook)(cliConfig)
+    expect(await readFile(definition, "utf8")).toBe(devOutput)
+  })
+
   it("exposes the configured runtime identity through the Email root", async () => {
     const root = await createTempProject()
     const { definition } = await configure(hubEmail({ driver: "resend" }), root, "serve")

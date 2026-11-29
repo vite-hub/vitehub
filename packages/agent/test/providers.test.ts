@@ -11676,19 +11676,21 @@ describe("server helpers", () => {
 
       await vi.advanceTimersByTimeAsync(120_000)
       expect(run).toHaveBeenCalledTimes(3)
-      const duplicate = await handler(request(), "github", {
-        agentName: "review",
-        webhookState: state,
-      })
-      await expect(duplicate.json()).resolves.toEqual({
-        accepted: false,
-        duplicate: true,
-        ok: true,
-        queued: false,
-      })
       await expect(handler.deliveries(request(), "github", { agentName: "review", webhookState: state })).resolves.toEqual([
         expect.objectContaining({ sourceId: "delivery-terminal", status: "failed" }),
       ])
+      const resent = await handler(request(), "github", {
+        agentName: "review",
+        webhookState: state,
+      })
+      await expect(resent.json()).resolves.toEqual({
+        accepted: true,
+        duplicate: false,
+        ok: true,
+        queued: true,
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(4))
     } finally {
       await stop()
       consoleError.mockRestore()

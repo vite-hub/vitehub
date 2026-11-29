@@ -31,7 +31,7 @@ export default defineEventHandler(async (event) => {
   if (activeChats.size >= 2 || ++requests > 20) throw new HTTPError({ status: 429, message: "Wait before sending another message." });
   const mode = process.env.CHAT_MODE || "offline";
   if (!["offline", "model"].includes(mode)) throw new HTTPError({ status: 503, message: "Invalid CHAT_MODE." });
-  if (mode === "model" && !process.env.AI_GATEWAY_API_KEY) {
+  if (mode === "model" && !process.env.AI_GATEWAY_API_KEY && process.env.VITEHUB_MODELS !== "emulate") {
     throw new HTTPError({ status: 503, message: "Set AI_GATEWAY_API_KEY on the server." });
   }
 
