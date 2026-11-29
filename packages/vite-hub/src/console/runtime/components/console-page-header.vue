@@ -160,6 +160,7 @@ withDefaults(defineProps<{
   }
 
   .vitehub-page-header [data-slot="right"] [data-compact]:has(> [data-slot="leadingIcon"]) {
+    justify-content: center;
     padding-inline: 0.375rem;
   }
 

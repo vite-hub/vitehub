@@ -230,6 +230,10 @@ body {
     min-width: 2.75rem;
   }
 
+  :is(button, a[href]):has(> [data-slot="leadingIcon"]:only-child):not([data-touch-exact], [data-touch-exact] *) {
+    justify-content: center;
+  }
+
   :is(input, select, textarea):not([data-touch-exact] *) {
     font-size: 1rem;
   }
