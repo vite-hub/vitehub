@@ -1,7 +1,12 @@
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+
 import { relativeDefinitionFile } from '@vite-hub/internal/inspect'
 
 import { defaultCloudflareSandboxBinding, defaultCloudflareSandboxClassName, type CloudflareSandboxEntrypointOptions } from './cloudflare'
-import { discoverSandboxTaskDefinitions } from './discovery'
+import { extractSandboxTaskDefinitionMetadata } from './definition-options'
+import { discoverSandboxTaskDefinitions, type DiscoveredSandboxTaskDefinition } from './discovery'
+import { DEFAULT_SANDBOX_TASK_TIMEOUT_MS } from './runtime/provider-resolution'
 import { describeCloudflareInstanceType, type CloudflareInstanceType } from './size'
 
 import type { ViteHubConsoleSectionContribution } from '@vite-hub/internal/console'
@@ -12,14 +17,51 @@ export interface SandboxTaskInspectionOptions {
   rootDir: string
 }
 
-/** Lists Sandbox Task Definitions and package entries as serializable inspection summaries. */
-export function inspectSandboxTaskDefinitions(options: SandboxTaskInspectionOptions): ViteHubDefinitionSummary[] {
-  return discoverSandboxTaskDefinitions({ rootDir: options.rootDir }).map(definition => ({
-    fields: [{ label: 'Kind', value: definition.kind === 'package-entry' ? 'Package entry' : 'Definition' }],
+async function readManifestTimeout(packageRoot: string): Promise<unknown> {
+  try {
+    const manifest: unknown = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'))
+    const vitehub: unknown = typeof manifest === 'object' && manifest !== null ? Reflect.get(manifest, 'vitehub') : undefined
+    const sandboxTask: unknown = typeof vitehub === 'object' && vitehub !== null ? Reflect.get(vitehub, 'sandboxTask') : undefined
+    return typeof sandboxTask === 'object' && sandboxTask !== null ? Reflect.get(sandboxTask, 'timeout') : undefined
+  }
+  catch {
+    return undefined
+  }
+}
+
+async function declaredTimeout(definition: DiscoveredSandboxTaskDefinition): Promise<unknown> {
+  if (definition.kind === 'package-entry')
+    return await readManifestTimeout(dirname(definition.handler))
+  try {
+    return (await extractSandboxTaskDefinitionMetadata(definition.handler))?.options?.timeout
+  }
+  catch {
+    return undefined
+  }
+}
+
+function formatTimeout(milliseconds: number) {
+  return milliseconds % 1000 === 0 ? `${milliseconds / 1000} s` : `${milliseconds} ms`
+}
+
+async function describeTimeout(definition: DiscoveredSandboxTaskDefinition) {
+  const timeout = await declaredTimeout(definition)
+  if (timeout === undefined)
+    return `${formatTimeout(DEFAULT_SANDBOX_TASK_TIMEOUT_MS)} (default)`
+  return typeof timeout === 'number' ? formatTimeout(timeout) : `invalid: ${JSON.stringify(timeout)}`
+}
+
+/** Lists Sandbox Task Definitions and package entries, with the run timeout of each, as serializable inspection summaries. */
+export async function inspectSandboxTaskDefinitions(options: SandboxTaskInspectionOptions): Promise<ViteHubDefinitionSummary[]> {
+  return await Promise.all(discoverSandboxTaskDefinitions({ rootDir: options.rootDir }).map(async definition => ({
+    fields: [
+      { label: 'Kind', value: definition.kind === 'package-entry' ? 'Package entry' : 'Definition' },
+      { label: 'Timeout', value: await describeTimeout(definition) },
+    ],
     file: relativeDefinitionFile(options.projectRoot, definition.handler),
     name: definition.name,
     source: definition.source,
-  }))
+  })))
 }
 
 /** The Cloudflare build options, and the instance type and limit that the generated containers entry holds. */

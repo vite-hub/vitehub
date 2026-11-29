@@ -86,6 +86,7 @@ import type {
 import type { ContentPageMarkdown, ContentPageSummary, ContentPagesOptions } from "./mcp.ts"
 import type { ContentDocumentCopyRenderer, ContentRoutedPage, ContentSitemapEntry, ContentSitemapOptions, DefineContentSeoOptions } from "./sitemap.ts"
 import type { ContentCollectionsRuntime, ContentHistorySource } from "./collections-types.ts"
+import type { ContentCollectionsOptions } from "./collections-runtime.ts"
 import type { ContentSessions } from "./sessions.ts"
 export { contentSource } from "./content-source.ts"
 export { contentCheckLimits, contentCheckRules } from "./check.ts"
@@ -683,7 +684,17 @@ export function defineContent<
         previewFrame: () => preview.frame(),
         live,
         ...(presetDefaults.publish ? { publish: presetDefaults.publish } : {}),
-      })
+        async parseMarkdown(name, path, text, schema) {
+          const source: ComarkContentSource = { schema, keys: () => [path], getItem: () => text, getItemRaw: () => text }
+          const instance = createContentInstance(name, source, { ...sharedOptions, cache: false, basePath: "/api/content" })
+          try {
+            return (await instance.get(`${name}/${path}`))?.nodes ?? []
+          }
+          finally {
+            await instance.dispose()
+          }
+        },
+      } satisfies ContentCollectionsOptions)
     : undefined
   const collectionInstances: Array<{ instance: ComarkContent, source: ContentHistorySource }> = []
   for (const [name, definition] of collectionEntries) {

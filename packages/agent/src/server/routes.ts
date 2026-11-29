@@ -10273,7 +10273,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
           }
           const executionAgent: AgentInput<ViteAgentRouteRuntimeContext> = prepared.agent ?? agent
           const runInput = prepared.input
-          const runContext = withAgentChannelDelivery(
+          const deliveryRunContext = withAgentChannelDelivery(
             createRuntimeContext(
               request,
               invocation.run,
@@ -10285,6 +10285,9 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             ),
             channelDelivery,
           )
+          const runContext = deliveryClaimKey
+            ? { ...deliveryRunContext, [queuedAgentInvocation]: { reopenFailed: true, retryPending: false } }
+            : deliveryRunContext
           await recordChannelDeliveryEvidence(channelDelivery, {
             type: "accepted",
             runId: invocation.run?.runId,
@@ -10306,6 +10309,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
           })
           const task = dispatchGate.then(async (accepted) => {
             if (!accepted) return
+            let ran = false
             try {
               let durableHandoff = false
               await runWithRuntimeCloudflareEnv(runContext, async () => {
@@ -10338,8 +10342,10 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
                     } as never,
                   )
                   if (!isWorkflowRun(result) || result.status === "completed") {
+                    ran = true
                     await runContext.flushWaitUntil?.()
                   } else if (result.status === "queued" || result.status === "running") {
+                    ran = true
                     durableHandoff = true
                     await recordChannelDeliveryEvidence(channelDelivery, {
                       type: "queued",
@@ -10363,6 +10369,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
               })
             } catch (error) {
               await releaseAgentChannelStateCommit(stateCommit)
+              if (!ran && deliveryClaimKey && webhookState) await webhookState.state.delete(deliveryClaimKey)
               await settleChannelDeliveryInvocation(channelDelivery, "failed", "failed", {
                 error: channelDeliveryError(error),
                 runId: invocation.run?.runId,

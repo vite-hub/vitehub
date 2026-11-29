@@ -20,10 +20,10 @@ export default defineNuxtConfig({
   vitehub: {
     env: {
       public: {
-        appName: env({ default: 'Acme', mode: 'build' }),
+        appName: env({ default: 'Acme' }),
       },
       define: {
-        __BUILD_TARGET__: env({ default: 'preview', mode: 'build' }),
+        __BUILD_TARGET__: env({ default: 'preview' }),
       },
       server: {
         github: {
@@ -47,10 +47,10 @@ export default defineConfig({
   plugins: [vitehub({
     env: {
       public: {
-        appName: env({ default: 'Acme', mode: 'build' }),
+        appName: env({ default: 'Acme' }),
       },
       define: {
-        __BUILD_TARGET__: env({ default: 'preview', mode: 'build' }),
+        __BUILD_TARGET__: env({ default: 'preview' }),
       },
       server: {
         github: {
@@ -73,10 +73,10 @@ export default defineConfig({
   plugins: [vitehub({
     env: {
       public: {
-        appName: env({ default: 'Acme', mode: 'build' }),
+        appName: env({ default: 'Acme' }),
       },
       define: {
-        __BUILD_TARGET__: env({ default: 'preview', mode: 'build' }),
+        __BUILD_TARGET__: env({ default: 'preview' }),
       },
       server: {
         github: {
@@ -126,12 +126,14 @@ When you build once and deploy the same output to several targets (staging and p
 
 `env()` declares one variable. A value is required by default. Set `optional: true` when the app can run without it, or set a `default`. You cannot set both, because a default makes the value always present.
 
+The section tells when ViteHub reads the value: `env.public` and `env.define` at build, `env.server` when the server runs. `env()` has no `mode` option.
+
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `source` | `EnvSource` or `EnvSourceResolver` | Section key lookup | Where the value comes from. |
 | `default` | `unknown` | None | Value to use when the source has none. Cannot be combined with `optional: true`. |
+| `description` | `string` | None | Tells people what the value is for. Use a non-empty string. For `env.server` declarations, the Console shows it, and `describeServerEnv()`, `inspectServerEnv()`, and `vitehub env list --json` return it. |
 | `optional` | `boolean` | `false` | Lets the value be missing. Without it, a missing value throws `ENV_REQUIRED_MISSING`. Server Env checks all values at once, so one missing value fails every read. |
-| `mode` | `EnvMode` | `runtime` | Build Env or Runtime Env: `build` or `runtime`. |
 | `schema` | Standard Schema-compatible parser, or `env.schemaFrom()` | string parser | Parses `env.public` and `env.define` values. `env.server` accepts the built-in parsers below, or a schema from a module through [`env.schemaFrom()`](#validate-server-env-with-your-own-schema). |
 | `secret` | `boolean` | `false` | Wraps runtime values in `SecretEnv`. |
 | `type` | `string` | Inferred | Overrides the generated type label in `env.public` and `env.define`. In `env.server`, it must match the parser, and `env.schemaFrom()` does not accept it. |
@@ -257,11 +259,11 @@ env: {
 }
 ```
 
-`useServerEnv().adminEmails` is a `string[]`, and `labeller` is `{ labels: string[]; threshold: number }`. Text that is not JSON fails with `ENV_RUNTIME_VALUE_INVALID` and the cause `Expected valid JSON.` A string `default` of `env.json()` is JSON text too. In `env.public` and `env.define` with `mode: 'build'`, pass the schema object itself: `env.json(labeller, { mode: 'build' })`.
+`useServerEnv().adminEmails` is a `string[]`, and `labeller` is `{ labels: string[]; threshold: number }`. Text that is not JSON fails with `ENV_RUNTIME_VALUE_INVALID` and the cause `Expected valid JSON.` A string `default` of `env.json()` is JSON text too. In `env.public` and `env.define`, pass the schema object itself: `env.json(labeller)`.
 
 Error details hold the declaration path and source kind, never the rejected value. `inspectServerEnv()` reports a value that does not parse as `invalid`.
 
-The helpers also work in `env.public` and `env.define` with `mode: 'build'`.
+The helpers also work in `env.public` and `env.define`.
 
 ## Validate Server Env with your own schema
 
@@ -520,6 +522,7 @@ Built-in Channels and gateway presets use vendor names as conventional names. So
 - `env.provider()`, Git, `package.json`, and custom sources have no canonical name.
 - A key that is not a JavaScript identifier, such as `'api-key'` or `'nested.token'`, has no canonical name.
 - Two declarations that produce the same canonical name, such as `apiKey` and `api_key`, fail with `ENV_DECLARATION_INVALID`. Rename one, or set `prefix: false` in the `env` option.
+- A key that repeats Server Env that ViteHub declares fails the same way. For example, `typesafeApiKey` in `env.server` and the `typesafe()` gateway preset both read `VITEHUB_TYPESAFE_API_KEY`. The message names the built-in path, `env.server.typesafe.apiKey`. If the built-in declaration reads the value you need, remove your key and read `useServerEnv(event).typesafe.apiKey`. If your key has its own source, such as `env.source('PROJECT_TYPESAFE_KEY')`, move that declaration to `env.server.typesafe.apiKey`. If it is a different value, rename your key.
 - `prefix: 'APP_'` in the `env` option changes the prefix. `prefix: false` reads only the conventional names.
 
 Inspection reports `via: 'canonical'` or `via: 'conventional'` for each value, and `conflict: true` when the two names differ. The canonical value wins. `describeServerEnv()` and `vitehub env list --json` list every name of a declaration in `names`, in read order. The build writes the same names to `deployment.json`. No output shows a value.

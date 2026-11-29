@@ -44,6 +44,7 @@ describe("ViteHub UI Nuxt module", () => {
           ),
         ),
       ).toBe(true);
+      expect(nuxt.options.build.transpile).toContain("@vite-hub/ui");
 
       expect(nuxt.options.vite.resolve?.alias).toEqual(
         expect.arrayContaining([

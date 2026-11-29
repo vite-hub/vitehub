@@ -141,14 +141,16 @@ describe("env.json()", () => {
 
   it("describes the type and asks for env.schemaFrom() in env.server", () => {
     expect(describeServerEnv(settingsRegistry()).entries.map(entry => entry.type)).toEqual(["unknown", "unknown", "unknown"])
-    expect(capture(() => env.json(Settings))).toMatchObject({ code: "ENV_JSON_SCHEMA_INVALID" })
+    const serverError = capture(() => createRuntimeRegistry({ settings: env.json(Settings) }))
+    expect(serverError).toMatchObject({ code: "ENV_DECLARATION_INVALID", details: { path: "env.settings" } })
+    expect(String((serverError as Error).cause)).toContain("env.schemaFrom()")
     expect(capture(() => env.json({ kind: "other" } as never))).toMatchObject({ code: "ENV_JSON_SCHEMA_INVALID" })
   })
 
   it("runs a schema object for build-time values", async () => {
     const declarations = {
-      settings: env.json(Settings, { mode: "build", source: env.source("SETTINGS") }),
-      origins: env.list({ mode: "build", source: env.source("ORIGINS") }),
+      settings: env.json(Settings, { source: env.source("SETTINGS") }),
+      origins: env.list({ source: env.source("ORIGINS") }),
     }
     const context = createSourceContext({ env: { ORIGINS: "a, b", SETTINGS: "{\"labels\":[\"x\"],\"threshold\":2}" }, mode: "build", rootDir: process.cwd() })
     const { entries } = await resolveEnvEntries(declarations, { context, exposure: "build public", section: "env.public", timing: "build" })
