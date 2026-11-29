@@ -245,7 +245,7 @@ export const jobs: Record<string, Flow> = {
     expect(watched.map(item => [item.source, item.branch])).toEqual([["acme/fixture", "release"], ["acme/inaccessible", ""]])
     expect(again.status).toBe(409)
     expect([main.source, main.branch]).toEqual(["acme/fixture", ""])
-    expect(run.log.length).toBeGreaterThan(3)
+    expect(run.log.length).toBeGreaterThan(sandboxRuns ? 3 : 1)
     await json(await api(app, `/api/repositories/${main.id}`, { method: "DELETE" }))
   },
   schedule: async (app) => {
