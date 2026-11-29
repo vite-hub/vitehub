@@ -1702,7 +1702,7 @@ describe("Agent invocation console", () => {
       const configureServer = plugin.configureServer
       if (!configureServer) throw new TypeError("Expected a console development-server hook.")
       const configureServerHandler = "handler" in configureServer ? configureServer.handler : configureServer
-      Reflect.apply(configureServerHandler, {}, [{ watcher: { on: (event: string, listener: () => Promise<void>) => listeners.set(event, listener) } }])
+      Reflect.apply(configureServerHandler, {}, [{ environments: {}, watcher: { on: (event: string, listener: () => Promise<void>) => listeners.set(event, listener) } }])
 
       await writeFile(join(root, "support.agent.ts"), "export default {}\n")
       await listeners.get("add")?.()

@@ -1,13 +1,16 @@
 import { existsSync, readdirSync } from "node:fs"
-import { resolve } from "node:path"
+import { isAbsolute, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 import { isDefinitionSourceFile, writeFileIfChanged } from "./definition-catalog.ts"
 import { addViteHubDevPeerDevHandler } from "./dev-peer.ts"
 import { createNitroServerKit, ownAccessRouteMeta } from "./nitro-kit.ts"
-import { collectOperationContributions, operationRpcPath } from "./operations.ts"
+import { collectOperationContributions, operationRpcPath, operationsOf } from "./operations.ts"
 import { flattenPluginOptions } from "./contributions.ts"
 import { readViteHubDevServerFile, removeViteHubDevServerFile, writeViteHubDevServerFile } from "./cli.ts"
 
-import type { OperationContributionEntry } from "./operation-definition.ts"
+import type { CollectedOperationContribution } from "./operations.ts"
+import type { AnyOperation, OperationContributionEntry } from "./operation-definition.ts"
+import type { AliasOptions } from "vite"
 
 // The first of these plugins hosts the shared RPC. Its operations module also exports the handler factory.
 const owners = new Set(["@vite-hub/kv/vite", "@vite-hub/blob/vite", "@vite-hub/email/vite", "@vite-hub/rate-limit/vite", "@vite-hub/forms/vite", "@vite-hub/sync/vite"])
@@ -97,4 +100,62 @@ export function discoverOperationModules(serverDirs: readonly string[]): Operati
       .sort()
       .map(name => ({ export: "default", module: resolve(folder, name) }))
   })
+}
+
+/** How Vite resolves the imports of an operation module: from `root`, with the aliases and tsconfig paths of the app. */
+export interface OperationModuleResolution {
+  alias?: AliasOptions
+  root: string
+  tsconfigPaths?: boolean
+}
+
+/**
+ * Reads the operations of each contribution. Without `resolution`, Node imports each module. With it, Vite loads
+ * TypeScript source with the resolution of the app, so imports without an extension, aliases, and tsconfig paths work.
+ * Node imports the other modules, such as CommonJS or a built package, and Vite loads those that Node cannot.
+ */
+export async function loadOperationContributions(contributions: readonly CollectedOperationContribution[], resolution?: OperationModuleResolution): Promise<PromiseSettledResult<AnyOperation[]>[]> {
+  const modules = await importOperationModules([...new Set(contributions.filter(contribution => !contribution.load).map(contribution => contribution.module))], resolution)
+  return await Promise.allSettled(contributions.map(async (contribution) => {
+    if (contribution.load) return operationsOf(await contribution.load())
+    const loaded = modules.get(contribution.module)
+    if (loaded?.status === "rejected") throw loaded.reason
+    return operationsOf(Reflect.get(Object(loaded?.value), contribution.export))
+  }))
+}
+
+async function importOperationModules(modules: readonly string[], resolution: OperationModuleResolution | undefined): Promise<Map<string, PromiseSettledResult<unknown>>> {
+  const source = resolution ? modules.filter(module => /\.(?:cts|mts|ts|tsx)$/.test(module)) : []
+  const loaded = new Map<string, PromiseSettledResult<unknown>>()
+  for (const module of modules.filter(module => !source.includes(module))) {
+    const [result] = await Promise.allSettled([import(/* @vite-ignore */ isAbsolute(module) ? pathToFileURL(module).href : module)])
+    loaded.set(module, result!)
+  }
+  if (!resolution) return loaded
+  const retried = [...source, ...modules.filter(module => loaded.get(module)?.status === "rejected" && !module.endsWith(".cjs"))]
+  if (retried.length) for (const [module, result] of await importWithVite(retried, resolution)) loaded.set(module, result)
+  return loaded
+}
+
+async function importWithVite(modules: readonly string[], resolution: OperationModuleResolution): Promise<Map<string, PromiseSettledResult<unknown>>> {
+  const entry = resolve(resolution.root, ".vitehub/operations/modules.mjs")
+  const code = `export default await Promise.allSettled([${modules.map(module => `import(${JSON.stringify(module)})`).join(", ")}])`
+  const { runnerImport } = await import("vite")
+  try {
+    const { module } = await runnerImport<{ default: PromiseSettledResult<unknown>[] }>(entry, {
+      configFile: false,
+      logLevel: "silent",
+      plugins: [{
+        name: "vitehub:operation-modules",
+        load: id => id === entry ? code : undefined,
+        resolveId: id => id === entry ? entry : undefined,
+      }],
+      resolve: { alias: resolution.alias, tsconfigPaths: resolution.tsconfigPaths },
+      root: resolution.root,
+    })
+    return new Map(modules.map((name, index) => [name, module.default[index]!]))
+  }
+  catch (reason) {
+    return new Map(modules.map(name => [name, { reason, status: "rejected" }]))
+  }
 }

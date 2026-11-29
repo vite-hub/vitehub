@@ -520,7 +520,7 @@ interface NuxtConsoleInstallOptions {
   siteAccess: boolean
   hostedComments: boolean
   /** Writes the generated Console app module. The `nitro:config` hook writes it with the same writer. */
-  writeApp: (file: string, catalog: ConsoleBuildCatalog) => Promise<void>
+  writeApp: (file: string, catalog: ConsoleBuildCatalog) => Promise<unknown>
 }
 
 async function installConsole({

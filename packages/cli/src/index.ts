@@ -17,9 +17,10 @@ import { renamedCommandMessage } from "./renamed-commands.ts"
 import { createSeedNamespace } from "./seed.ts"
 
 import type { LoadProvision } from "./provision.ts"
-import type { AliasOptions, InlineConfig } from "vite"
+import type { InlineConfig } from "vite"
 import type { ViteHubCliCommand, ViteHubCliCommandNamespace, ViteHubCliContext, ViteHubCliProvision } from "@vite-hub/internal/cli"
 import type { HostCliRun } from "@vite-hub/internal/host-credentials"
+import type { OperationModuleResolution } from "@vite-hub/internal/operations-vite"
 import type { ProvisionProvider } from "@vite-hub/internal/provision"
 import { cliErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -57,10 +58,12 @@ type ViteHubCliEntrypointStream =
   | { flush: () => unknown, write: (chunk: string | Uint8Array) => unknown }
   | { flush?: never, write: (chunk: string | Uint8Array) => void | PromiseLike<unknown> }
 
+type OperationResolveConfig = Pick<OperationModuleResolution, "alias" | "tsconfigPaths">
+
 interface ViteHubCliLoadedConfig {
   nitro?: unknown
   plugins: readonly unknown[]
-  resolve?: { alias?: AliasOptions }
+  resolve?: OperationResolveConfig
   root: string
   vitehubConfigResolved?: true
 }
@@ -126,7 +129,7 @@ export interface RunViteHubCliOptions {
   /** Replaces how `vitehub deploy` loads the Provision Steps of the project config for a host. */
   loadProvision?: (host: ProvisionProvider) => Promise<ViteHubCliProvision>
   loadConfig?: (rootDir: string, command: "build" | "serve", mode?: string) => Promise<ViteHubCliLoadedConfig>
-  loadNuxtViteConfig?: (rootDir: string, command: "build" | "serve", mode?: string) => Promise<{ nitro?: unknown, plugins: readonly unknown[], resolve?: { alias?: AliasOptions }, root?: string } | undefined>
+  loadNuxtViteConfig?: (rootDir: string, command: "build" | "serve", mode?: string) => Promise<{ nitro?: unknown, plugins: readonly unknown[], resolve?: OperationResolveConfig, root?: string } | undefined>
   spawn?: ViteHubCliSpawn
   stderr?: ViteHubCliStreams["stderr"]
   stdout?: ViteHubCliStreams["stdout"]
@@ -137,7 +140,7 @@ export interface RunViteHubCliEntrypointOptions extends Omit<RunViteHubCliOption
   stdout?: ViteHubCliEntrypointStream
 }
 
-async function loadNuxtViteConfig(rootDir: string, command: "build" | "serve", mode?: string): Promise<{ nitro?: unknown, plugins: readonly unknown[], resolve?: { alias?: AliasOptions }, root?: string } | undefined> {
+async function loadNuxtViteConfig(rootDir: string, command: "build" | "serve", mode?: string): Promise<{ nitro?: unknown, plugins: readonly unknown[], resolve?: OperationResolveConfig, root?: string } | undefined> {
   const hasNuxtConfig = ["nuxt.config.ts", "nuxt.config.mts", "nuxt.config.cts", "nuxt.config.js", "nuxt.config.mjs", "nuxt.config.cjs"]
     .some(file => existsSync(resolve(rootDir, file)))
   if (!hasNuxtConfig) return
@@ -379,10 +382,11 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
       : await (stage ? loadNuxtConfig(cwd, command, stage) : loadNuxtConfig(cwd, command))
     const plugins = nuxtConfig?.plugins ?? config.plugins
     const rootDir = resolve(nuxtConfig?.root || config.root || cwd)
+    const { alias, tsconfigPaths } = (nuxtConfig ?? config).resolve ?? {}
     return {
       contribution: await collectViteHubCliContribution(plugins),
       handlers: resolveRouteHandlers(nuxtConfig ? nuxtConfig.nitro : config.nitro, nuxtConfig?.root || config.root || cwd),
-      operations: await loadCliOperations(plugins, { alias: (nuxtConfig ?? config).resolve?.alias, root: rootDir }, stderr),
+      operations: await loadCliOperations(plugins, { alias, root: rootDir, tsconfigPaths }, stderr),
       plugins,
       rootDir,
     }

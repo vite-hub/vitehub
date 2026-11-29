@@ -29,7 +29,7 @@ export function appOperationsPlugin(): Plugin & OperationContributingPlugin {
     },
     async configResolved(config) {
       readServerDirs(config)
-      await assertUniqueOperationNames(await collectOperationContributions(await flattenPluginOptions(config.plugins)))
+      await assertUniqueOperationNames(await collectOperationContributions(await flattenPluginOptions(config.plugins)), { alias: config.resolve.alias, root: config.root, tsconfigPaths: config.resolve.tsconfigPaths })
     },
   }
 }

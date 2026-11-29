@@ -50,7 +50,7 @@ export async function listReports(team: string, options: { limit: number, viewer
 ```
 
 - ViteHub reads each file directly in `server/operations/`. Files in subfolders, such as `server/operations/lib/`, are helpers.
-- The `vitehub` CLI loads the file with Vite, so `./lib/reports` needs no extension and the aliases of your Vite config work. Import modules that only the server build has, such as Nitro virtual modules, inside `run`.
+- The `vitehub` CLI and the build load the file with Vite, so `./lib/reports` needs no extension, and the aliases and `resolve.tsconfigPaths` of your Vite config work. Import modules that only the server build has, such as Nitro virtual modules, inside `run`.
 
 | Field | Meaning |
 | --- | --- |
