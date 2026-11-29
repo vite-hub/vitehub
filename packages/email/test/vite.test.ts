@@ -990,6 +990,28 @@ describe("hubEmail", () => {
     expect(data).toEqual({ driver: "custom", id: "custom-id-hello" })
   })
 
+  it("throws EMAIL_NOT_CONFIGURED with the driver name when a required option has no value", async () => {
+    const root = await createTempProject()
+    vi.stubEnv("RESEND_API_KEY", undefined)
+    vi.stubEnv("VITEHUB_OPTIONS_API_KEY", undefined)
+    const plugin = hubEmail({
+      driver: "resend",
+      options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) },
+    })
+
+    await resolvePlugin(plugin, root)
+
+    const definition = plugin.api.getDefinition()!
+    // SAFETY: the generated definition default-exports the createEmail definition shape.
+    const module = await import(pathToFileURL(definition.handler).href) as { default: Parameters<typeof createEmail>[0] }
+    const send = createEmail(module.default).send({ from: "app@example.com", subject: "hello", text: "Hi", to: "ada@example.com" })
+    await expect(send).rejects.toMatchObject({
+      cause: { cause: { code: "ENV_REQUIRED_MISSING" }, code: "NOT_CONFIGURED", driver: "resend" },
+      code: "EMAIL_NOT_CONFIGURED",
+      message: "The options of the resend Email driver are not valid.",
+    })
+  })
+
   it("resolves an extensionless driver module path", async () => {
     const root = await createTempProject()
     await mkdir(join(root, "server"), { recursive: true })

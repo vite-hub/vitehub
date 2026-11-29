@@ -172,7 +172,7 @@ Resend returns the message `id`. On the first send, the server terminal also pri
 [vitehub] Email is remote: `vite dev` sends real email through resend.
 ```
 
-If the key is wrong, the request fails with `EMAIL_AUTHENTICATION: The resend Email provider rejected the credentials.` in the server terminal. If `RESEND_API_KEY` is missing in that terminal, the request fails with `ENV_R0010`.
+If the key is wrong, the request fails with `EMAIL_AUTHENTICATION: The resend Email provider rejected the credentials.` in the server terminal. If `RESEND_API_KEY` is missing in that terminal, `email.send()` throws `EMAIL_NOT_CONFIGURED: The options of the resend Email driver are not valid.`, and `error.cause` names the missing variable.
 
 Now check your inbox for the email. You can also look in the Resend delivery log. An `id` means that Resend accepted the email. It does not mean that the email got to the inbox.
 

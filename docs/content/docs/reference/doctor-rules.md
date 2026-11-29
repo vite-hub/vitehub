@@ -791,15 +791,15 @@ export default defineSchedule({ cron: '0 8 * * 1', handler })
 
 ## VHUB0022
 
-**Run only manual Schedules by name.** Rule `vitehub/manual-schedule-run`.
+**Run by name only Schedules that allow manual runs.** Rule `vitehub/manual-schedule-run`.
 
-`runSchedule(name)` from `vite-hub/schedule/runtime` runs only a Schedule with `manual: true`. Others throw `SCHEDULE_MANUAL_RUN_DISABLED`.
+`runSchedule(name)` from `vite-hub/schedule` runs Static Schedule Definitions. A Static Schedule with `manual: false` throws `SCHEDULE_MANUAL_RUN_DISABLED`.
 
 ```ts [server/api/report.post.ts]
 import { defineEventHandler } from 'h3'
 import { runSchedule } from 'vite-hub/schedule'
 
-// Invalid: server/schedules/report.ts does not set manual: true.
+// Invalid: server/schedules/report.ts sets manual: false.
 export default defineEventHandler(async () => {
   const [error, run] = await runSchedule('report')
   if (error) throw error
@@ -811,7 +811,7 @@ export default defineEventHandler(async () => {
 // Valid
 import { defineSchedule } from 'vite-hub/schedule'
 
-export default defineSchedule({ cron: '0 8 * * *', manual: true, handler })
+export default defineSchedule({ cron: '0 8 * * *', handler })
 ```
 
 ## VHUB0023
@@ -997,6 +997,7 @@ The `vitehub()` options in `vite.config.ts`, or the `vitehub` key and inline `vi
 - `contentImportBase` was removed.
 
 A build that sets `preset`, `sandbox`, `devtools`, `observability.logs`, or `contentImportBase` fails with `VITE_HUB_B0024`, and the message names the fix. Without it, a renamed `preset` would build for the host ViteHub detects, which is Node when it finds none.
+- A top-level key is not a ViteHub option, such as `rate-limit` or `kvv`. The build fails with `VITE_HUB_UNKNOWN_OPTION`, and the fix names the closest option, such as `rateLimit` or `kv`. Without it, the feature would stay off with no message.
 - In Vite, a top-level `env` key, or a top-level feature key such as `kv` or `blob`, does nothing. Only `vitehub()` reads feature options.
 
 The [`vitehub-options` codemod](/docs/codemods/upgrade-vitehub#vitehub-options) moves `logs`, Env declarations, and top-level feature keys, and removes `contentImportBase`.

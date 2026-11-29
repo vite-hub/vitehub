@@ -51,7 +51,7 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Restart the dev server. In development the Workflow Vite plugin installs the registry with the Nitro plugin .vitehub/nitro/workflow/dev-plugin.mjs.",
     },
     WORKFLOW_RUNS_UNAVAILABLE: {
-      why: "This runtime keeps no Workflow run history. Only `vite dev` records runs.",
+      why: "This runtime keeps no Workflow run history that ViteHub can read. OpenWorkflow stores its runs, and `vite dev` records inline runs.",
       fix: "Run the app with `vite dev`. On a deployment, read one run with `vitehub workflow runs get <runId> --workflow <name>`, or use the provider dashboard.",
     },
     WORKFLOW_RUN_AMBIGUOUS: {
@@ -59,8 +59,10 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass the name of the Workflow with `--workflow <name>`.",
     },
     WORKFLOW_RUN_UNKNOWN: {
-      why: ({ runId }: { runId: string }) => `Run ${runId} was not started by \`workflow.start\` in this runtime.`,
-      fix: "Pass the name of the Workflow with `--workflow <name>`.",
+      why: ({ operation, runId, stored }: { operation: "cancel" | "get", runId: string, stored: boolean }) => stored
+        ? `No run has the id ${runId}. OpenWorkflow storage, the inline runs that \`vite dev\` recorded, and the runs that this runtime started with \`workflow.start\` do not have it.`
+        : `ViteHub needs the Workflow name to ${operation === "get" ? "read" : "cancel"} run ${runId}. Without the name, it finds only ${operation === "get" ? "the inline runs that `vite dev` recorded and " : ""}the runs that this runtime started with \`workflow.start\`.`,
+      fix: "Check the run id. On OpenWorkflow, check that the app uses the database that stores the run. On other providers, pass the name of the Workflow with `--workflow <name>`.",
     },
 
     // Published numbered errors.

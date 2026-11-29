@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { vitehub, type ViteHubOptions } from "../src/index.ts"
+import { nitroRuntimeResolver } from "../src/internal/nitro-replay.ts"
 
 import type { ConfigEnv, Plugin, UserConfig } from "vite"
 
@@ -49,5 +50,15 @@ describe("vitehub({ mcp })", () => {
     expect(() => vitehub({ mcp: true, host: "node" })).toThrow(expect.objectContaining({ name: "VITE_HUB_MCP_AUTH_MISSING" }))
     expect(() => vitehub({ mcp: {}, host: "node" })).toThrow(expect.objectContaining({ name: "VITE_HUB_MCP_AUTH_MISSING" }))
     expect(() => vitehub({ mcp: { auth: true }, host: "node" })).toThrow(expect.objectContaining({ name: "VITE_HUB_MCP_AUTH_MISSING" }))
+  })
+
+  it("resolves #vitehub/mcp/handler in the Nitro build that Nuxt replays, so appMcp() finds the app server", () => {
+    const plugin = mcpPlugin({ auth: true, mcp: true, host: "node" })!
+    generatedEntry(plugin)
+    const replayed = nitroRuntimeResolver(plugin, {}, { root: process.cwd() })?.plugin.resolveId
+    const handler = typeof replayed === "function" ? replayed : replayed?.handler
+    // SAFETY: The replayed hook reads no plugin context for this id.
+    const resolved = (handler as ((id: string, importer: string | undefined, options: object) => unknown) | undefined)?.call({}, "#vitehub/mcp/handler", undefined, {})
+    expect(resolved).toMatch(/\.vitehub\/nitro\/mcp\/handler\.ts$/)
   })
 })
