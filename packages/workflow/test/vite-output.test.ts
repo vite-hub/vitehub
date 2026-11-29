@@ -1618,7 +1618,7 @@ describe("Vite workflow provider outputs", () => {
     await writeFile(join(agentDir, "agent.ts"), `import { agentWorkflow, defineAgent } from "@vite-hub/agent"\nexport default defineAgent({ runtime: agentWorkflow() })\n`)
     await writeFile(join(rootDir, "server", "agents", "docs-reader.ts"), [
       `import { agentWorkflow, defineAgent } from "@vite-hub/agent"`,
-      `import { glob } from "vite-hub/source"`,
+      `import { glob } from "@vite-hub/source"`,
       `export default defineAgent({ runtime: agentWorkflow(), workspace: { sources: { docs: glob({ cwd: "docs", include: "**/*.md" }) } } })`,
       "",
     ].join("\n"))
