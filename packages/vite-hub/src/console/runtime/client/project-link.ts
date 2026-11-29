@@ -259,7 +259,7 @@ export function consoleProjectProblem(probe: Exclude<ConsoleProjectProbe, { kind
         title: probe.status === 403 ? "Access denied" : `${context.host} answered with an error`,
         message: probe.message ?? `The project answered with status ${probe.status}.`,
         ...(probe.fix ? { fix: probe.fix } : {}),
-        docs: probe.code && isConsoleDiagnosticCode(probe.code) ? consoleDiagnostic(probe.code).docs : projectDocs.codes,
+        docs: (probe.code && isConsoleDiagnosticCode(probe.code) ? consoleDiagnostic(probe.code).docs : undefined) ?? projectDocs.codes,
       }
   }
 }

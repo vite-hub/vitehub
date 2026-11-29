@@ -54,7 +54,7 @@ export const promptSamples: Record<string, readonly (readonly unknown[])[]> = {
     [{ kind: "signed", code: "CONSOLE_KEY_UNKNOWN", docs: linkDocs }],
     [{ kind: "missing", docs: linkDocs }],
     [{ kind: "protocol", docs: "https://vitehub.dev/docs/cli/project#update-vitehub-packages" }],
-    [{ kind: "failed", code: "CONSOLE_KEY_NOT_CONFIGURED", docs: consoleDiagnostic("CONSOLE_KEY_NOT_CONFIGURED").docs }],
+    [{ kind: "failed", code: "CONSOLE_KEY_NOT_CONFIGURED", docs: "https://vitehub.dev/docs/console/signed-requests" }],
   ] satisfies Parameters<typeof consoleProjectProblemPrompt>[],
   consoleHintPrompt: [
     [{ message: "Add `authorize` to `defineContent()` to decide who may read, edit, and publish documents.", docs: "https://vitehub.dev/docs/content/configure#access" }],
