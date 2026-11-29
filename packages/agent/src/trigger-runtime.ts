@@ -5,7 +5,7 @@ import {
   channelDeliveryFinishEffectsContextKey,
   normalizeCapabilities,
 } from "./capability-runtime.ts"
-import { agentHttpError, type AgentHttpError } from "./http-error.ts"
+import { agentHttpError, type AgentHttpError, withHttpStatus } from "./http-error.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { runInvocationReference } from "./invocations.ts"
 import { agentInvocationName } from "./internal/agent-invocation-name.ts"
@@ -451,11 +451,11 @@ function stripeSignatureTolerance(signature: AgentWebhookRegistrationDefinition[
   return undefined
 }
 
-function webhookVerificationError(message: string): AgentHttpError {
-  return agentHttpError(401, message)
+function webhookVerificationError(message: string) {
+  return withHttpStatus(agentDiagnostics.AGENT_WEBHOOK_UNVERIFIED({ message }), 401)
 }
 
-function unresolvedSecretError(registration: AgentWebhookRegistrationDefinition): AgentHttpError {
+function unresolvedSecretError(registration: AgentWebhookRegistrationDefinition) {
   return webhookVerificationError(`[vitehub] Webhook registration "${registration.id || registration.provider}" declares secret but it resolved to no secret. Set the server variable that secret names; secret: false explicitly disables verification.`)
 }
 

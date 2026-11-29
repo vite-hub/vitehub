@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
@@ -8,17 +8,17 @@ import { resolveConfig } from "vite"
 import { expect, it } from "vitest"
 import { hubAgent } from "../src/vite.ts"
 
-it("restores persisted Channel delivery in a fresh worker using only the Node startup registry", async () => {
+it("restores persisted Channel delivery from the default SQLite file after relocating the Node startup registry", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-node-workflow-state-"))
   const source = resolve(import.meta.dirname, "../src")
   try {
     await symlink(resolve(import.meta.dirname, "../node_modules"), join(root, "node_modules"), "dir")
     await writeFile(join(root, "package.json"), '{"type":"module"}')
-    const plugin = hubAgent({ providers: { state: { driver: "libsql", url: `file:${join(root, "agent.sqlite")}` } } })
+    const plugin = hubAgent()
     await resolveConfig({ root, configFile: false, plugins: [plugin] }, "build")
     const registryFile = join(root, ".vitehub/nitro/workflow/build-registry.mjs")
     await mkdir(join(root, ".vitehub/nitro/workflow"), { recursive: true })
-    const registry = plugin.vitehub?.agent?.transformWorkflowRegistry("export default {}\n", registryFile)
+    const registry = await plugin.vitehub?.agent?.transformWorkflowRegistry("export default {}\n", registryFile)
     if (!registry) throw new Error("Expected Agent registry transform")
     await writeFile(registryFile, registry)
     const entry = join(root, "worker.ts")
@@ -29,7 +29,7 @@ import { createLibsqlAgentState } from ${JSON.stringify(join(source, "state.ts")
 import { agentChannelDeliveryWorkflowResolver } from ${JSON.stringify(join(source, "server/routes.ts"))}
 import { defineAgent } from ${JSON.stringify(join(source, "index.ts"))}
 import { telegram } from ${JSON.stringify(join(source, "channels.ts"))}
-const state = createLibsqlAgentState({ url: ${JSON.stringify(`file:${join(root, "agent.sqlite")}`)} })
+const state = createLibsqlAgentState({ url: 'file:.vitehub/data/agent-state.sqlite' })
 await state.connect()
 const key = 'chat:helper:telegram:deliveries:pending-turn'
 if (process.argv[2] === 'admit') {
@@ -43,7 +43,7 @@ if (process.argv[2] === 'admit') {
 await state.disconnect()
 process.exit(0)
 `)
-    const outfile = join(root, "worker.mjs")
+    const outfile = join(root, "build", "worker.mjs")
     await build({
       entryPoints: [entry], outfile, bundle: true, platform: "node", format: "esm",
       plugins: [{
@@ -72,11 +72,17 @@ process.exit(0)
         },
       }],
     })
+    const deployed = join(root, "deployed")
+    const deployedWorker = join(deployed, "worker.mjs")
+    await mkdir(deployed)
+    await rename(outfile, deployedWorker)
     const execute = promisify(execFile)
-    await execute(process.execPath, [outfile, "admit"])
-    await execute(process.execPath, [outfile, "restore"])
+    await execute(process.execPath, [deployedWorker, "admit"], { cwd: deployed })
+    await execute(process.execPath, [deployedWorker, "restore"], { cwd: deployed })
+    expect((await stat(join(deployed, ".vitehub/data/agent-state.sqlite"))).isFile()).toBe(true)
+    await expect(stat(join(root, ".vitehub/data/agent-state.sqlite"))).rejects.toMatchObject({ code: "ENOENT" })
     expect(registry).toContain("setAgentChannelDeliveryWorkflowStateResolver")
   } finally {
     await rm(root, { recursive: true, force: true })
   }
-})
+}, 60_000)

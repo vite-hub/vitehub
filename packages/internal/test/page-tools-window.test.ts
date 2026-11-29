@@ -140,6 +140,34 @@ describe("page tool window", () => {
     expect([link.hidden, link.hasAttribute("href")]).toEqual([true, false])
   })
 
+  it.each([
+    ["bottom", "--far", "calc(max(12px,60px) + 40px)"],
+    ["left", "--start", "calc(max(12px,60px) + 40px)"],
+    ["right", "--start", "calc(max(12px,60px) + 40px)"],
+    ["top", "--far", "max(16px,0px)"],
+  ] as const)("keeps the window below the whole-page island at the top when docked %s", (edge, property, value) => {
+    dockViteHubPageWindows({ edge, at: 50 })
+    const window = createViteHubPageWindow({ id: "content", title: "Content", trigger: document.createElement("button"), signal: new AbortController().signal })
+    const host = document.querySelector<HTMLElement>("vitehub-window")!
+    for (const side of ["right", "bottom", "left"]) host.style.setProperty(`--safe-${side}`, "0px")
+    host.style.setProperty("--safe-top", "60px")
+    expect(getComputedStyle(host).getPropertyValue(property)).toBe(value)
+    window.destroy()
+  })
+
+  it("keeps the space beside an upright corner pill free at the end the window aligns to", () => {
+    const window = createViteHubPageWindow({ id: "beside", title: "Comments", trigger: document.createElement("button"), signal: new AbortController().signal })
+    const host = document.querySelector<HTMLElement>("vitehub-window")!
+    const space = () => [host.style.getPropertyValue("--beside-start"), host.style.getPropertyValue("--beside-end"), host.style.getPropertyValue("--thickness")]
+    dockViteHubPageWindows({ edge: "bottom", at: 100, beside: 98 })
+    expect(space()).toEqual(["", "98px", ""])
+    dockViteHubPageWindows({ edge: "bottom", at: 0, beside: 46 })
+    expect(space()).toEqual(["46px", "", ""])
+    dockViteHubPageWindows({ edge: "bottom", at: 0, thickness: 40 })
+    expect(space()).toEqual(["", "", "40px"])
+    window.destroy()
+  })
+
   it("opens from the edge where the pill docks, follows it, and grows from the side away from the pill", () => {
     const signal = new AbortController().signal
     const first = createViteHubPageWindow({ id: "content", title: "Content", trigger: document.createElement("button"), signal })
