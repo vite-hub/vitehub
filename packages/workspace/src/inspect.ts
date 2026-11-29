@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs"
 import { isAbsolute } from "node:path"
 
-import { findDefaultExportCall, findProperty, objectProperties, scanModule } from "@vite-hub/internal/build/scan-module"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 
 import { collectWorkspaceContributions } from "./build/contributions.ts"
 import { contributedWorkspaceSource, discoverViteWorkspaceDefinitions } from "./build/discovery.ts"
 
+import type { Expression, ScannedModule } from "@vite-hub/internal/build/scan-module"
 import type { ViteHubConsoleSectionContribution } from "@vite-hub/internal/console"
 import type { ViteHubDefinitionSummary } from "@vite-hub/internal/inspect"
 import type { DiscoveredWorkspaceDefinition } from "./build/discovery.ts"
@@ -26,7 +26,18 @@ function workspaceDefinitionKind(definition: DiscoveredWorkspaceDefinition): str
   return "Workspace Definition"
 }
 
-function declaredSources(file: string): string | undefined {
+function namedWorkspaceExport(module: ScannedModule, name: string): Expression | undefined {
+  for (const statement of module.program.body) {
+    if (statement.type !== "ExportNamedDeclaration") continue
+    const declaration = statement.declaration
+    if (declaration?.type !== "VariableDeclaration" || declaration.kind !== "const") continue
+    for (const binding of declaration.declarations) {
+      if (binding.id.type === "Identifier" && binding.id.name === name) return binding.init ?? undefined
+    }
+  }
+}
+
+async function declaredSources(file: string, exportName = "default"): Promise<string | undefined> {
   if (!isAbsolute(file)) return
   let source: string
   try {
@@ -35,20 +46,29 @@ function declaredSources(file: string): string | undefined {
   catch {
     return
   }
-  const options = findDefaultExportCall(scanModule(source, file), ["defineWorkspace"])?.options
-  const sources = options && findProperty(options, "sources")?.value
-  if (!sources) return
-  if (sources.type !== "ObjectExpression") return "set at runtime"
-  const names = objectProperties(sources).map(({ key, value }) => {
-    if (key === undefined) return "…"
+  const { argumentExpression, defaultExportExpression, objectProperties, scanModule, unwrapExpression } = await import("@vite-hub/internal/build/scan-module")
+  const module = scanModule(source, file)
+  if (module.errors.length) return
+  const exported = exportName === "default" ? defaultExportExpression(module) : namedWorkspaceExport(module, exportName)
+  const call = exported && unwrapExpression(exported)
+  if (call?.type !== "CallExpression" || call.callee.type !== "Identifier" || call.callee.name !== "defineWorkspace") return
+  const options = argumentExpression(call.arguments[0])
+  if (options?.type !== "ObjectExpression") return "set at runtime"
+  const property = objectProperties(options).findLast(({ key }) => key === "sources" || key === undefined)
+  if (!property) return
+  if (property.key === undefined || property.value?.type !== "ObjectExpression") return "set at runtime"
+
+  const names = new Map<string, string>()
+  for (const { key, value } of objectProperties(property.value)) {
+    if (key === undefined) return "set at runtime"
     const loader = value?.type === "CallExpression" && value.callee.type === "Identifier" ? value.callee.name : undefined
-    return loader ? `${key} (${loader})` : key
-  })
-  return names.length ? names.join(", ") : "none"
+    names.set(key, loader ? `${key} (${loader})` : key)
+  }
+  return names.size ? [...names.values()].join(", ") : "none"
 }
 
-function sourcesField(file: string) {
-  const value = declaredSources(file)
+async function sourcesField(definition: DiscoveredWorkspaceDefinition) {
+  const value = await declaredSources(definition.handler, definition.export)
   return value ? [{ label: "Sources", value }] : []
 }
 
@@ -60,11 +80,12 @@ export async function inspectWorkspaceDefinitions(options: WorkspaceInspectionOp
     root: options.rootDir,
     serverDirs: options.serverDirs,
   })
-  return discoverViteWorkspaceDefinitions(options.rootDir, {
+  const definitions = discoverViteWorkspaceDefinitions(options.rootDir, {
     contributions,
     serverDirs: options.serverDirs,
     serverRootDir: options.serverRootDir,
-  }).map(definition => ({
+  })
+  return Promise.all(definitions.map(async definition => ({
     fields: [
       { label: "Kind", value: workspaceDefinitionKind(definition) },
       ...(definition.contributor ? [{ label: "Contributed by", value: definition.contributor }] : []),
@@ -73,12 +94,12 @@ export async function inspectWorkspaceDefinitions(options: WorkspaceInspectionOp
       ...(definition.sourceRootDir
         ? [{ label: "Source root", value: relativeDefinitionFile(options.projectRoot, definition.sourceRootDir) || "." }]
         : []),
-      ...sourcesField(definition.handler),
+      ...await sourcesField(definition),
     ],
     file: isAbsolute(definition.handler) ? relativeDefinitionFile(options.projectRoot, definition.handler) : definition.handler,
     name: definition.name,
     source: definition.source || "workspace",
-  }))
+  })))
 }
 
 /** Console section that lists discovered Workspace Definitions. `vitehub inspect definitions` reads the same data. */
