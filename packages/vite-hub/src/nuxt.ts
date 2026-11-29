@@ -177,6 +177,7 @@ type NuxtLike = {
     app?: {
       baseURL?: string
     }
+    build?: { transpile?: Array<string | RegExp | ((context: never) => unknown)> }
     buildDir: string
     dev?: boolean
     experimental?: {
@@ -900,7 +901,11 @@ async function installViteHubUIRuntime(nuxt: NuxtLike): Promise<void> {
     if (!nuxt.options._installedModules?.some(({ meta }) => meta.name === "@nuxt/ui")) return
     ui.addViteHubUIRuntime({
       hook: (name, callback) => Reflect.apply(hook, nuxt, [name, callback]),
-      options: { plugins: (nuxt.options.plugins ??= []), vite: (nuxt.options.vite ??= {}) },
+      options: {
+        build: { transpile: ((nuxt.options.build ??= {}).transpile ??= []) },
+        plugins: (nuxt.options.plugins ??= []),
+        vite: (nuxt.options.vite ??= {}),
+      },
     })
     // Auto-import the components, as the UI module did. The app still imports `@vite-hub/ui/styles.css` itself.
     ui.addViteHubUIComponents(nuxt)
@@ -988,11 +993,13 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const configuredDatabase = options.database === true ? {} : options.database
   const databaseDefinitionRoot = configuredDatabase ? resolveViteHubProjectRoot(rootDir, { projectRoot: configuredDatabase.projectRoot }) : rootDir
   const databaseDefinitionDirs = configuredDatabase && configuredDatabase.projectRoot === undefined ? discoveryProject.serverDirs : undefined
+  const nitroD1Binding = configuredDatabase && hasCompleteNitroD1Binding(nuxt.options.nitro, configuredDatabase.binding ?? "DB")
   const database = plan.host === "cloudflare" && configuredDatabase && !databaseDefinitionsNameTheirD1(databaseDefinitionRoot, databaseDefinitionDirs)
     ? withCloudflareD1Default(
-      configuredDatabase,
+      nitroD1Binding ? { ...configuredDatabase, binding: configuredDatabase.binding ?? "DB" } : configuredDatabase,
       resolveDeploymentIdentity(viteRoot, options.name, process.env.WRANGLER_CI_OVERRIDE_NAME).name,
       () => usesOnlyPostgresDatabases(databaseDefinitionRoot, databaseDefinitionDirs),
+      { keepD1: Boolean(nitroD1Binding) },
     )
     : options.database
   // Explicit Database roots are relative to Nuxt's rootDir; automatic discovery uses the ViteHub project root.
@@ -1751,3 +1758,11 @@ function resolveNuxtBuildHost(host: ViteHubNuxtOptions["host"], nitro: Record<st
 
 export default viteHubNuxtModule
 
+function hasCompleteNitroD1Binding(nitro: unknown, binding: string) {
+  const cloudflare = isRecord(nitro) && isRecord(nitro.cloudflare) ? nitro.cloudflare : undefined
+  const bindings = cloudflare && isRecord(cloudflare.wrangler) ? cloudflare.wrangler.d1_databases : undefined
+  return Array.isArray(bindings) && bindings.some(entry => isRecord(entry)
+    && entry.binding === binding
+    && typeof entry.database_id === "string" && Boolean(entry.database_id.trim())
+    && typeof entry.database_name === "string" && Boolean(entry.database_name.trim()))
+}

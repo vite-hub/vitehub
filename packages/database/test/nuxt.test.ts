@@ -216,7 +216,7 @@ describe("Database Nuxt integration", () => {
     const rootDir = await mkdtemp(join(tmpdir(), "vitehub-db-nuxt-provider-"))
     try {
       const { hooks, nuxt } = createNuxt({ dev: false, nitro: { preset: "vercel" }, rootDir, vite: {} })
-      await hubDatabase()(undefined, nuxt)
+      await hubDatabase({ connection: { url: "libsql://database.example" } })(undefined, nuxt)
       const nitroConfig = { cloudflare: { wrangler: { compatibility_flags: ["existing"] } } }
       await callHook(hooks, "nitro:config", nitroConfig)
       expect(nitroConfig.cloudflare.wrangler.compatibility_flags).toEqual(["existing"])
@@ -355,7 +355,7 @@ describe("Database Nuxt integration", () => {
       vite: { root: `${tmp}/vitehub-db-nuxt/custom-vite-root` },
     })
 
-    await hubDatabase()(undefined, nuxt)
+    await hubDatabase({ connection: { url: "libsql://database.example" } })(undefined, nuxt)
 
     const nitroConfig = {}
     await callHook(hooks, "nitro:config", nitroConfig)
@@ -1029,6 +1029,62 @@ describe("Database Nuxt integration", () => {
         await rm(rootDir, { recursive: true, force: true })
       }
     })
+  })
+
+  it("fails a Vercel build of a local SQLite Database with a named error", async () => {
+    const rootDir = await mkdtemp(join(process.cwd(), ".vitest-nuxt-vercel-local-"))
+    try {
+      await writeFile(join(rootDir, "package.json"), '{"private":true,"type":"module"}')
+      await mkdir(join(rootDir, "server/databases"), { recursive: true })
+      await writeFile(join(rootDir, "server/databases/default.ts"), "export default defineDatabase({ schema: {} })\n")
+      const build = createNuxt({ dev: false, rootDir, vite: {} })
+      await hubDatabase()(undefined, build.nuxt)
+      await expect(callHook(build.hooks, "nitro:config", { alias: {}, preset: "vercel" })).rejects.toMatchObject({
+        code: "DATABASE_MISSING_HOSTED_CONNECTION",
+        why: expect.stringContaining("\"default\""),
+      })
+
+      const hosted = createNuxt({ dev: false, rootDir, vite: {} })
+      await hubDatabase({ connection: { url: "libsql://database.example" } })(undefined, hosted.nuxt)
+      await expect(callHook(hosted.hooks, "nitro:config", { alias: {}, preset: "vercel" })).resolves.toBeUndefined()
+
+      const explicit = createNuxt({ dev: false, rootDir, vite: {} })
+      await hubDatabase()(undefined, explicit.nuxt)
+      await expect(callHook(explicit.hooks, "nitro:config", { alias: { "@vite-hub/database/runtime/registry": "/custom/database.mjs" }, preset: "vercel" })).resolves.toBeUndefined()
+    }
+    finally {
+      await rm(rootDir, { recursive: true, force: true })
+    }
+  })
+
+  it.each([
+    ["an Env URL that is not set at build time", "connection: { url: process.env.VITEHUB_TEST_VERCEL_DATABASE_URL },"],
+    ["an Env URL with a local fallback", "connection: { url: process.env.VITEHUB_TEST_VERCEL_DATABASE_URL || \"file:.data/local.db\" },"],
+    ["a connection that the build cannot read", "connection: readConnection(),"],
+  ])("lets a Vercel build through for %s", async (_case, connection) => {
+    const rootDir = await mkdtemp(join(process.cwd(), ".vitest-nuxt-vercel-env-"))
+    const original = process.env.VITEHUB_TEST_VERCEL_DATABASE_URL
+    delete process.env.VITEHUB_TEST_VERCEL_DATABASE_URL
+    try {
+      await writeFile(join(rootDir, "package.json"), '{"private":true,"type":"module"}')
+      await mkdir(join(rootDir, "server/databases"), { recursive: true })
+      await writeFile(join(rootDir, "server/databases/default.ts"), `const readConnection = () => ({ url: process.env.VITEHUB_TEST_VERCEL_DATABASE_URL })\nexport default defineDatabase({ ${connection} schema: {} })\n`)
+      const build = createNuxt({ dev: false, rootDir, vite: {} })
+      await hubDatabase()(undefined, build.nuxt)
+      await expect(callHook(build.hooks, "nitro:config", { alias: {}, preset: "vercel" })).resolves.toBeUndefined()
+
+      process.env.VITEHUB_TEST_VERCEL_DATABASE_URL = "file:.data/local.db"
+      const local = createNuxt({ dev: false, rootDir, vite: {} })
+      await hubDatabase()(undefined, local.nuxt)
+      const result = callHook(local.hooks, "nitro:config", { alias: {}, preset: "vercel" })
+      if (connection.includes("readConnection")) await expect(result).resolves.toBeUndefined()
+      else await expect(result).rejects.toMatchObject({ code: "DATABASE_MISSING_HOSTED_CONNECTION" })
+    }
+    finally {
+      if (original === undefined) delete process.env.VITEHUB_TEST_VERCEL_DATABASE_URL
+      else process.env.VITEHUB_TEST_VERCEL_DATABASE_URL = original
+      await rm(rootDir, { recursive: true, force: true })
+    }
   })
 
   it.each([
@@ -1779,6 +1835,7 @@ describe("Database Nuxt integration", () => {
             source: { kind: "env", name: "VITEHUB_TEST_PROVISIONED_D1_ID" },
           },
         } : {}),
+        cloudflare: { http: true },
         databaseName: "content-db",
       })(undefined, nuxt)
       await callHook(hooks, "nitro:config", {})
@@ -1893,7 +1950,7 @@ describe("Database Nuxt integration", () => {
       vite: {},
     })
 
-    await hubDatabase()(undefined, nuxt)
+    await hubDatabase({ connection: { url: "libsql://database.example" } })(undefined, nuxt)
 
     const nitroConfig = { exportConditions: ["node"] }
     await callHook(hooks, "nitro:config", nitroConfig)
@@ -1913,14 +1970,14 @@ describe("Database Nuxt integration", () => {
       vite: {},
     })
 
-    await hubDatabase()(undefined, nuxt)
+    await hubDatabase(provider === "vercel" ? { connection: { url: "libsql://database.example" } } : {})(undefined, nuxt)
 
     const nitroConfig: Record<string, unknown> = { preset }
     await callHook(hooks, "nitro:config", nitroConfig)
 
     expect(nitroConfig.alias).toEqual({
       "#vitehub/database/definition-defaults": join(rootDir, ".vitehub/database/definition-defaults.mjs"),
-      "#vitehub/database/definition-runtime": expect.stringMatching(/\/runtime\/d1\.(?:js|ts)$/),
+      ...provider === "cloudflare" ? { "#vitehub/database/definition-runtime": expect.stringMatching(/\/runtime\/d1\.(?:js|ts)$/) } : {},
       "@vite-hub/database/runtime/registry": join(rootDir, `.vitehub/database/${provider}-runtime.mjs`),
     })
   })

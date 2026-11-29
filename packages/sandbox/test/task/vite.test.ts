@@ -1207,7 +1207,7 @@ describe("hubSandboxTask", () => {
     ]))
   })
 
-  it("points the framework import at the generated runtime in Nitro, which bundles without Vite in Nuxt 4.7", async () => {
+  it("points the framework import at the stable Sandbox entry in Nitro, which bundles without Vite in Nuxt 4.7", async () => {
     const rootDir = await createViteRoot()
     const { hubSandboxTask } = await import("../../src/task/vite.ts")
     const plugin = hubSandboxTask({ driver: "vercel", providerImportAliases: {}, providerImportSpecifier: "vite-hub/sandbox/task" } as never)
@@ -1215,7 +1215,7 @@ describe("hubSandboxTask", () => {
     await configHook({ root: rootDir, plugins: [{ name: "nitro:main" }], nitro: {} }, { command: "build", mode: "production" })
 
     const aliases = createSandboxTaskNitroLifecycle(plugin)().alias as Record<string, string>
-    expect(aliases["vite-hub/sandbox/task"]).toBe(join(rootDir, ".vitehub/sandbox-task/runtime/sandbox-task.mjs"))
+    expect(aliases["vite-hub/sandbox/task"]).toBe(join(rootDir, ".vitehub/sandbox-task/sandbox-task-entry.mjs"))
     expect(aliases).not.toHaveProperty("@vite-hub/sandbox/task")
   })
 
@@ -1224,7 +1224,7 @@ describe("hubSandboxTask", () => {
     const { build, createNitro } = await import("nitro/builder")
     const { rolldown } = await import("vite/rolldown")
     const { hubSandboxTask } = await import("../../src/task/vite.ts")
-    const options = { driver: "vercel" as const, providerImportAliases: {}, providerImportSpecifier: "vite-hub/sandbox/task" }
+    const options = { driver: "vercel" as const, unsafeHostProcess: true, providerImportAliases: {}, providerImportSpecifier: "vite-hub/sandbox/task" }
     const plugin = hubSandboxTask(options)
     const refresh = () => resolveConfig({ root: rootDir, plugins: [plugin] }, "serve")
     await refresh()
@@ -1442,9 +1442,14 @@ describe("hubSandboxTask", () => {
     expect(configEnvironment("client", { consumer: "client" })).toBeUndefined()
   })
 
-  it.each(["deno-deploy", "netlify", "node-server"])("rejects implicit Sandbox providers for %s hosting", async (hosting) => {
+  it.each(["deno-deploy", "netlify"])("rejects implicit Sandbox providers for %s hosting", async (hosting) => {
     const { resolveSandboxTaskFeatureConfig } = await import("../../src/task/feature.ts")
-    expect(() => resolveSandboxTaskFeatureConfig({}, hosting)).toThrow("does not support " + (hosting === "deno-deploy" ? "deno" : hosting === "node-server" ? "node" : "netlify"))
+    expect(() => resolveSandboxTaskFeatureConfig({}, hosting)).toThrow("does not support " + (hosting === "deno-deploy" ? "deno" : "netlify"))
+  })
+
+  it("selects the container driver for node-server hosting", async () => {
+    const { resolveSandboxTaskFeatureConfig } = await import("../../src/task/feature.ts")
+    expect(resolveSandboxTaskFeatureConfig({}, "node-server")).toMatchObject({ driver: "container" })
   })
 
   it("keeps the runtime provider loader available when provider is inferred later", async () => {

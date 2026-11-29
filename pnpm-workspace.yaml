@@ -8,6 +8,7 @@ packages:
   - "playground/content"
   - "playground/docs"
   - "playground/logs"
+  - "templates/nuxt/*"
 catalog:
   "@cloudflare/vitest-plugin": ^1.9.0
   "@t3tools/provider-runtime": https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@1ee7ef6
@@ -283,6 +284,10 @@ patchedDependencies:
   # On Cloudflare, the Worker runs first for prerendered pages, so Markdown negotiation works.
   # Remove when nuxt-agent-discovery releases https://github.com/benjamincanac/nuxt-agent-discovery/pull/65.
   nuxt-agent-discovery@0.8.2: patches/nuxt-agent-discovery@0.8.2.patch
+  # The Vercel node entry redefines `req.socket.remoteAddress` without `configurable`, so the second request on a
+  # keep-alive socket throws "Cannot redefine property". Remove it when a Nitro release has
+  # https://github.com/nitrojs/nitro/pull/5178.
+  nitro@3.0.261103-rc: patches/nitro@3.0.261103-rc.patch
 minimumReleaseAgeExclude:
   - "@ai-sdk/mcp@2.0.103"
   - "@cloudflare/workers-types@5.20261123.1"

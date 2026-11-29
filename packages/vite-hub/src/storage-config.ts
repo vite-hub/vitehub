@@ -98,10 +98,14 @@ export function withCloudflareD1Default(
   database: Exclude<DatabaseOptions, false>,
   deploymentName: string,
   onlyPostgres: () => boolean,
+  { keepD1 = false }: {
+    /** The host config already binds a complete D1 database, so the app gets no default name. */
+    keepD1?: boolean
+  } = {},
 ): Exclude<DatabaseOptions, false> {
   if (database.driver !== undefined && database.driver !== "cloudflare") return database
   if (database.driver === undefined && (database.connection !== undefined || onlyPostgres())) return database
-  const named = database.databaseId !== undefined || database.databaseName !== undefined || database.cloudflare?.http !== undefined
+  const named = keepD1 || database.databaseId !== undefined || database.databaseName !== undefined || database.cloudflare?.http !== undefined
   return {
     ...database,
     driver: "cloudflare",
