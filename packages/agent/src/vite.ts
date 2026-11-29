@@ -3766,6 +3766,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         const definitionSourcePaths = definitionSources.flatMap(source => source.paths)
         const retainedSources = contributionArtifactDir
           ? await retainProviderOutputSources({
+              aliases: providerImportAliases,
               artifactDir: resolve(contributionArtifactDir, "sources"),
               paths: [
                 ...definitionSourcePaths,

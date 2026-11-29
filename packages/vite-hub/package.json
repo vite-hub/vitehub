@@ -607,6 +607,11 @@
       "import": "./dist/mcp.js",
       "default": "./dist/mcp.js"
     },
+    "./mcp/agent": {
+      "types": "./dist/mcp/agent.d.ts",
+      "import": "./dist/mcp/agent.js",
+      "default": "./dist/mcp/agent.js"
+    },
     "./mcp/eval": {
       "types": "./dist/mcp/eval.d.ts",
       "import": "./dist/mcp/eval.js",
