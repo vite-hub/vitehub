@@ -20,6 +20,7 @@ import ConsoleAccountSetup from "./console-account-setup.vue";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleDocsButton from "./console-docs-button.vue";
 import ConsoleProjectSwitcher from "./console-project-switcher.vue";
 import ConsoleSidebar from "./console-sidebar.vue";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
@@ -239,7 +240,7 @@ async function retry(): Promise<void> {
           <component :is="ConsoleAccountTeamSettings" v-else-if="page === 'team-settings'" />
           <component :is="ConsoleAccountEnv" v-else-if="page === 'env'" />
           <component :is="ConsoleAccountSettings" v-else-if="page === 'settings'" />
-          <ConsoleAccountSetup v-else-if="gate.kind === 'setup'" :key="gate.project.id" :project="gate.project" @checked="(value) => { status[gate.project.id] = value; }" />
+          <ConsoleAccountSetup v-else-if="gate.kind === 'setup'" :key="gate.project.id" :project="gate.project" :problem="gate.problem" @checked="(value) => { status[gate.project.id] = value; }" />
           <p v-else-if="gate.kind === 'opening'" role="status" class="flex max-w-2xl items-center gap-2 text-sm text-muted">
             <Icon name="i-lucide-loader-circle" class="size-4 motion-safe:animate-spin" aria-hidden="true" />
             Opening {{ title }}…
@@ -252,11 +253,11 @@ async function retry(): Promise<void> {
             </header>
             <ConsoleCopyPrompt v-if="problemPrompt" :prompt="problemPrompt">
               <p v-if="gate.problem.fix" class="text-sm text-pretty text-muted"><ConsoleCodeText :text="gate.problem.fix" /></p>
-              <UButton color="neutral" variant="outline" size="sm" class="justify-self-start" label="Read the docs" trailing-icon="i-lucide-arrow-up-right" :to="gate.problem.docs" target="_blank" />
+              <ConsoleDocsButton :href="gate.problem.docs" />
             </ConsoleCopyPrompt>
             <div class="flex flex-wrap gap-2">
               <UButton :color="problemPrompt ? 'neutral' : 'primary'" :variant="problemPrompt ? 'outline' : 'solid'" icon="i-lucide-refresh-cw" label="Try again" :loading="busy" @click="retry" />
-              <UButton v-if="!problemPrompt" color="neutral" variant="ghost" label="Read the docs" trailing-icon="i-lucide-arrow-up-right" :to="gate.problem.docs" target="_blank" />
+              <ConsoleDocsButton v-if="!problemPrompt" :href="gate.problem.docs" variant="ghost" size="md" />
               <UButton v-if="projects.current.value?.id" color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${appName(projects.current.value)}`" @click="unlinking = true" />
             </div>
             <ConsoleAccountUnlink v-if="projects.current.value?.id" v-model:open="unlinking" :project-id="projects.current.value.id" :name="appName(projects.current.value)" />
