@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+
 import * as v from "valibot"
 
 import { askOnTerminal, readViteHubDevTargetOption, writeCliFailure } from "@vite-hub/internal/cli"
@@ -56,7 +59,7 @@ function writeUsage(command: RateLimitCommand, stream: ViteHubCliStreams["stdout
     "",
     command.description,
     "The command runs the rate-limit operation of the app: on the dev server of this project, or on a deployed app with --url.",
-    "`<id>` is the stable ID of `requireRateLimit()`. `<key>` is the limited key, for example a client IP or user ID.",
+    "`<id>` is the stable ID of a `requireRateLimit()` or `checkRateLimit()` call. `<key>` is the limited key, for example a client IP or user ID.",
     "",
     "Use -- before a key that starts with a dash.",
     "",
@@ -160,6 +163,33 @@ const peekSchema = v.variant("status", [
   unavailableSchema, unsupportedSchema,
 ])
 const resetSchema = v.variant("status", [v.object({ ...targetFields, scope: scopeSchema, status: v.literal("reset") }), unavailableSchema, unsupportedSchema])
+const manifestSchema = v.object({ rateLimits: v.array(v.object({ name: v.string() })) })
+
+function readDeclaredRateLimitIds(rootDir: string): string[] | undefined {
+  let source: string
+  try {
+    source = readFileSync(resolve(rootDir, ".vitehub/rate-limit/manifest.json"), "utf8")
+  }
+  catch {
+    return undefined
+  }
+  let value: unknown
+  try {
+    value = JSON.parse(source)
+  }
+  catch {
+    return undefined
+  }
+  const parsed = v.safeParse(manifestSchema, value)
+  return parsed.success ? parsed.output.rateLimits.map(entry => entry.name) : undefined
+}
+
+function undeclaredNotice(name: string, declared: string[]): string {
+  return declared.length === 0
+    ? `Rate Limit ${name} is unknown: this app declares no Rate Limit.\n`
+    : `Rate Limit ${name} is unknown: no \`requireRateLimit()\` or \`checkRateLimit()\` call uses this ID. Declared IDs: ${declared.join(", ")}.\n`
+}
+
 type RateLimitCliResult = { operation: "peek", value: RateLimitPeekInspection } | { operation: "reset", value: RateLimitResetInspection }
 
 function parseInspection(operation: RateLimitCommand["name"], value: unknown): RateLimitCliResult | undefined {
@@ -213,6 +243,10 @@ async function runRateLimitCommand(
   if (!called.ok) return writeFailure(parsed, context, { code: called.code, message: called.message, ...(called.fix ? { fix: called.fix } : {}) })
   const result = parseInspection(command.name, called.value)
   if (!result) return writeFailure(parsed, context, { message: "The rate-limit operation answered with an invalid result." })
+  const declared = result.value.status === "unused" ? readDeclaredRateLimitIds(context.rootDir) : undefined
+  if (declared && !declared.includes(result.value.name)) {
+    return writeFailure(parsed, context, { code: "RATE_LIMIT_UNKNOWN_ID", fix: "Pass the ID of a `requireRateLimit()` or `checkRateLimit()` call. `vitehub inspect definitions --kind rate-limit` lists them.", message: undeclaredNotice(redactInspectionText(result.value.name), declared).trimEnd() })
+  }
   const output = result.operation === "peek" ? formatPeek(result.value) : formatReset(result.value)
   context.stdout.write(parsed.json ? `${JSON.stringify(result.value, null, 2)}\n` : output)
   return result.value.status === "unsupported" || result.value.status === "unavailable" ? 1 : 0

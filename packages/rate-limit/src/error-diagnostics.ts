@@ -207,8 +207,12 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Check that the KV store of the Rate Limit is reachable and not overloaded, then retry. Until it answers, `consume()` applies the `failure` policy of the Rate Limit.",
     },
     RATE_LIMIT_MEMORY_PER_PROCESS: {
-      why: "Rate Limit counts requests in the memory of each server process. With several instances, each one allows the full limit.",
-      fix: "Enable KV on Node so that ViteHub selects the kv driver, or set `rateLimit.driver` to \"kv\" and configure a Redis KV store or a Postgres Database. Keep `memory` only for one server process.",
+      why: ({ store }: { store?: string }) => store
+        ? `Rate Limit counts requests in the memory of each server process, because the KV store uses ${store}, which has no increment that every server process shares. With several instances, each one allows the full limit.`
+        : "Rate Limit counts requests in the memory of each server process. With several instances, each one allows the full limit.",
+      fix: ({ store }: { store?: string }) => store
+        ? `Set \`kv: { driver: "redis" }\` in \`vitehub()\`, or use a Postgres Database or Upstash KV store, so that Rate Limit counts in KV. Keep ${store} only for one server process.`
+        : "Enable KV on Node so that ViteHub selects the kv driver, or set `rateLimit.driver` to \"kv\" and configure a Redis KV store or a Postgres Database. Keep `memory` only for one server process.",
     },
     RATE_LIMIT_MEMORY_STRICT_UNSUPPORTED: {
       ...dynamicError,
