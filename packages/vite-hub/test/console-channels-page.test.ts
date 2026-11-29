@@ -152,6 +152,24 @@ describe("Channels page", () => {
     expect(host.querySelector("[data-button='Open chat']")).toBeNull()
   })
 
+  it("lists a Channel that runs without an Agent and asks for it by its name alone", async () => {
+    const channels = [
+      { channel: "builds", conversations: false, provider: "webhook", simulated: false },
+      { agent: "support", channel: "telegram", conversations: true, provider: "telegram", retention, simulated: false },
+      { channel: "alerts", conversations: false, provider: "log", simulated: false },
+    ]
+    mocks.request.mockImplementation(async (path: string) => path === "/api/c/channels" ? { channels } : path === "/api/c/channels/deliveries" ? { deliveries: [] } : { threads: [] })
+    const { host, router } = await mountPage({ channel: "builds" }, "[aria-current='true']")
+    const nav = host.querySelector("nav[aria-label='Channels and threads']")!
+    const labels = [...nav.querySelectorAll(":scope > div > button")].map(row => row.querySelector(".text-sm")?.textContent)
+    expect(labels).toEqual(["builds", "support · telegram", "alerts"])
+    expect(host.querySelector("[aria-current='true']")?.textContent).toContain("builds")
+    expect(nav.textContent).not.toContain("log · provider window")
+    await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("/api/c/channels/deliveries", expect.objectContaining({ query: { channel: "builds" } })))
+    ;(nav.querySelectorAll(":scope > div > button")[2] as unknown as { click(): void }).click()
+    await vi.waitFor(() => expect(router.currentRoute.value.query).toEqual({ channel: "alerts" }))
+  })
+
   it("shows the simulated chat page edge to edge and keeps it while a thread is open", async () => {
     const route = "/_vitehub/agents/support/webhooks/slack"
     const channels = [{ agent: "support", channel: "slack", conversations: true, provider: "slack", retention, simulated: true, simulator: route }]

@@ -1614,6 +1614,7 @@ function generatedChannelsConsoleHost(routeCapabilities: { requestOption: string
     "installChannelsConsoleHost({",
     "  agents,",
     "  handlers: webhookHandlers,",
+    "  outbound: outboundChannels,",
     ...(cloudflare
       ? [
           "  options: (name, env) => {",
@@ -1769,6 +1770,7 @@ async function generateAgentDeploymentCatalog(
 ): Promise<GeneratedAgentDeploymentCatalog> {
   const channelHandlers = options.channelHandlers !== false
   const standaloneChannels = channelHandlers ? (options.standaloneChannels ?? []).filter(channel => channel.inbound) : []
+  const sendingChannels = channelHandlers ? (options.standaloneChannels ?? []).filter(channel => !channel.inbound) : []
   const typescript = options.typescript === true
   if (options.inspection && definitions.length > 1 && !routeUsesParam(options.inspection, "agent")) {
     throw agentDiagnostics.AGENT_B0016({ message: "[vitehub] Multi-Agent inspection routes require an agent route parameter." })
@@ -1879,6 +1881,8 @@ async function generateAgentDeploymentCatalog(
               `  agentIdentities[${JSON.stringify(channel.agent)}] = { name: ${JSON.stringify(channel.agent)} }`,
               "}",
             ]),
+            `const outboundChannels${typescript ? ": Record<string, () => Promise<unknown>>" : ""} = {}`,
+            ...sendingChannels.map(channel => `if (!channelHosts[${JSON.stringify(channel.name)}]) outboundChannels[${JSON.stringify(channel.name)}] = () => import(${JSON.stringify(moduleImportSpecifier(handlerPath, channel.handler))})`),
             "const chatHandlers = Object.fromEntries(Object.entries(agents).filter(([, agent]) => hasChannelChatRoute(agent)).map(([name, agent]) => [name, createChannelChatRouteHandler(agent)]))",
             "const webhookHandlers = Object.fromEntries(Object.entries({ ...agents, ...standaloneChannelAgents }).map(([name, agent]) => [name, createChannelWebhookRouteHandler(agent)]))",
           ]

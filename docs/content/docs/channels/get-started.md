@@ -143,6 +143,8 @@ curl -X POST http://localhost:3000/_vitehub/channels/builds \
 ```
 
 The handler runs once. Because `webhook()` hashes the body to make the delivery ID, the second request has the same ID and returns `{ "duplicate": true }`. A request without the secret returns 401.
+
+`pnpm vitehub channels list` shows `alerts` and `builds` with `-` as the Agent, because they run without one. `pnpm vitehub channels deliveries builds` lists both requests. The second one has the reason `duplicate`.
 ::
 
 ## Connect a real service

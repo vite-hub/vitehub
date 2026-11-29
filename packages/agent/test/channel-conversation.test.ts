@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { installChannelsConsoleHost } from "../src/channels-console-host.ts"
 import { access } from "../src/capabilities/access.ts"
-import { telegram } from "../src/channels.ts"
+import { telegram, webChat } from "../src/channels.ts"
 import { defineChatCapability } from "../src/chat-trigger.ts"
 import { defineAgent } from "../src/index.ts"
 import { channelConversationArchive } from "../src/internal/channel-conversation.ts"
@@ -280,6 +280,7 @@ const operations = {
   "channels.threads": agentChannelOperations[1],
   "channels.conversation": agentChannelOperations[2],
   "conversations.export": agentChannelOperations[3],
+  "channels.status": agentChannelOperations[4],
   "channels.deliveries": agentChannelOperations[5],
 }
 type Operations = typeof operations
@@ -351,6 +352,7 @@ describe("Channel conversation operations", () => {
     const input = { agent: "support", channel: "helpdesk" }
     expect((await list(input)).deliveries.map(delivery => delivery.sourceId)).toEqual(["2", "1"])
     expect((await list({ ...input, limit: 1 })).deliveries.map(delivery => delivery.sourceId)).toEqual(["2"])
+    await expect(list({ channel: "helpdesk" })).resolves.toMatchObject({ agent: "support", channel: "helpdesk", deliveries: [{ sourceId: "2" }, { sourceId: "1" }] })
   })
 
   it("lists the threads from the journal, with a cursor that survives new threads", async () => {
@@ -906,5 +908,56 @@ describe("operation failures", () => {
   it("answers AGENT_CHANNELS_HOST_UNAVAILABLE, naming the State options, until the webhook routes have started", async () => {
     Reflect.deleteProperty(globalThis, Symbol.for("vitehub.agent.channels-console"))
     await expect(operation("channels.list")({})).rejects.toMatchObject({ code: "AGENT_CHANNELS_HOST_UNAVAILABLE", fix: expect.stringContaining("Durable Object") })
+  })
+})
+
+describe("Channel addresses", () => {
+  const info = (id: string, provider: string) => ({ conversations: false, id, origin: provider, provider, retention: { durable: false, maxMessages: 100, transcripts: false, ttlMs: 1 }, simulated: false })
+  const handler = (channels: ReturnType<typeof info>[]) => ({
+    channelStatus: async () => undefined,
+    channels: async () => channels,
+    deliveries: async (_request: Request, _webhook: undefined, options: { channelId?: string }) => [{ events: [], id: `${options.channelId}-1`, receivedAt: "2026-06-10T12:00:00.000Z", sourceId: "1", status: "completed" }],
+  })
+  function install(extra: Record<string, unknown> = {}) {
+    const support = defineAgent({ channels: { portal: webChat(), slack: telegram() }, driver: { run: () => "unused" }, name: "support", runtime: false })
+    installChannelsConsoleHost({
+      agents: { support, ...extra },
+      // SAFETY: The stubs implement the handler methods that these operations call.
+      handlers: { "channel-builds": handler([info("builds", "webhook")]), "support": handler([info("slack", "telegram")]), ...Object.fromEntries(Object.keys(extra).map(name => [name, handler([info("slack", "telegram")])])) } as never,
+      options: () => ({}),
+      outbound: { alerts: async () => ({ default: { adapter: { kind: "log" } } }), portal: async () => ({ default: { adapter: { kind: "web-chat" } } }) },
+    })
+  }
+
+  it("lists every Channel, with no Agent for one that runs without an Agent", async () => {
+    install()
+    const listed = await operation("channels.list")({})
+    expect(listed.channels.map(entry => [entry.agent ?? "-", entry.channel, entry.provider, entry.retention?.mode ?? "-"])).toEqual([
+      ["-", "builds", "webhook", "provider-window"],
+      ["support", "slack", "telegram", "provider-window"],
+      ["support", "portal", "web-chat", "-"],
+      ["-", "alerts", "log", "-"],
+    ])
+    expect(agentChannelOperations[0].cli).toMatchObject({ format: expect.any(Function) })
+    const format = (agentChannelOperations[0].cli as { format: (value: typeof listed) => string }).format
+    expect(format(listed)).not.toContain("channel-builds")
+  })
+
+  it("finds the Agent of a Channel when the input leaves it out", async () => {
+    install()
+    await expect(operation("channels.deliveries")({ channel: "builds" })).resolves.toEqual({ channel: "builds", deliveries: [expect.objectContaining({ id: "builds-1" })] })
+    await expect(operation("channels.deliveries")({ channel: "portal" })).resolves.toMatchObject({ agent: "support", channel: "portal" })
+    await expect(operation("channels.deliveries")({ agent: "support", channel: "slack" })).resolves.toMatchObject({ agent: "support" })
+    await expect(operation("channels.status")({ channel: "builds" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_NO_STATUS" })
+    await expect(operation("channels.threads")({ channel: "builds" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_NO_CONVERSATIONS" })
+    await expect(operation("channels.deliveries")({ channel: "alerts" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_NOT_FOUND", message: expect.stringContaining("only sends messages"), status: 404 })
+    await expect(operation("channels.deliveries")({ channel: "ghost" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_NOT_FOUND", status: 404 })
+    await expect(operation("channels.deliveries")({ agent: "channel-builds", channel: "builds" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_NOT_FOUND", status: 404 })
+  })
+
+  it("asks for the Agent when more than one Agent hosts the Channel", async () => {
+    install({ sales: defineAgent({ channels: { slack: telegram() }, driver: { run: () => "unused" }, name: "sales", runtime: false }) })
+    await expect(operation("channels.deliveries")({ channel: "slack" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_AGENT_REQUIRED", fix: expect.stringContaining("<agent> <channel>"), status: 400 })
+    await expect(operation("channels.deliveries")({ agent: "sales", channel: "slack" })).resolves.toMatchObject({ agent: "sales" })
   })
 })

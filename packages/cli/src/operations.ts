@@ -221,19 +221,27 @@ function readWholeInput(raw: string, cwd: string): Record<string, unknown> {
   return value
 }
 
+function positionalKeysSkippingLeadingOptionals(positional: readonly string[], flags: readonly Flag[], count: number): string[] {
+  const keys: string[] = []
+  for (const [index, key] of positional.entries()) {
+    const requiredAfter = positional.slice(index + 1).filter(next => flags.find(flag => flag.key === next)?.required !== false).length
+    const optional = flags.find(flag => flag.key === key)?.required === false
+    if (optional && count - keys.length <= requiredAfter) continue
+    keys.push(key)
+  }
+  return keys
+}
+
 function parseCall(operation: AnyOperation, flags: readonly Flag[], args: readonly string[], cwd: string): ParsedCall {
   const parsed: ParsedCall = { help: false, input: {}, json: false, yes: false }
-  const positional = [...(operationCliOptions(operation)?.positional ?? [])]
+  const positional = operationCliOptions(operation)?.positional ?? []
+  const values: string[] = []
   const { command, namespace } = operationCliPath(operation)
   let whole: Record<string, unknown> = {}
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!
     if (arg === "--") {
-      for (const rest of args.slice(index + 1)) {
-        const key = positional.shift()
-        if (!key) throw usageError(`Unexpected argument ${JSON.stringify(rest)}.`)
-        assign(parsed.input, flags.find(flag => flag.key === key), key, kebab(key), rest)
-      }
+      values.push(...args.slice(index + 1))
       break
     }
     if (arg === "-h" || arg === "--help") parsed.help = true
@@ -270,12 +278,11 @@ function parseCall(operation: AnyOperation, flags: readonly Flag[], args: readon
         else assign(parsed.input, flag, key, name, take())
       }
     }
-    else {
-      const key = positional.shift()
-      if (!key) throw usageError(`Unexpected argument ${JSON.stringify(arg)}.`)
-      assign(parsed.input, flags.find(flag => flag.key === key), key, kebab(key), arg)
-    }
+    else values.push(arg)
   }
+  const keys = positionalKeysSkippingLeadingOptionals(positional, flags, values.length)
+  if (values.length > keys.length) throw usageError(`Unexpected argument ${JSON.stringify(values[keys.length])}.`)
+  values.forEach((value, index) => assign(parsed.input, flags.find(flag => flag.key === keys[index]), keys[index]!, kebab(keys[index]!), value))
   parsed.input = { ...whole, ...parsed.input }
   return parsed
 }

@@ -8,7 +8,13 @@ import type { AgentChannelWebhookRouteHandler, AgentChannelWebhookRouteOptions }
  */
 export interface ChannelsConsoleHost {
   agents: Readonly<Record<string, AgentInput>>
+  /**
+   * The webhook handler of each Agent. A key that is not in `agents` is the hidden host of a Channel that receives
+   * webhooks without an Agent, such as `webhook()`.
+   */
   handlers: Readonly<Record<string, AgentChannelWebhookRouteHandler>>
+  /** The Channels in `server/channels` that only send: no Agent lists them and they receive no webhooks. */
+  outbound?: Readonly<Record<string, () => Promise<unknown>>>
   /** The route options of an Agent. `env` is the Cloudflare environment of the call, which a Durable Object State needs. */
   options(agent: string, env?: Record<string, unknown>): AgentChannelWebhookRouteOptions
 }
