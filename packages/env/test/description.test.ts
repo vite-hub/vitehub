@@ -79,6 +79,25 @@ describe("Server Env declaration inventory", () => {
     expect(describeServerEnv({})).toEqual({ entries: [] })
   })
 
+  it("returns every description field and the status from one inspection call", async () => {
+    const { inspectServerEnv } = await import("../src/server.ts")
+    const registry = createRuntimeRegistry({
+      apiKey: env({ secret: true, description: "Calls the model", source: env.source("VENDOR_API_KEY") }),
+      retries: env.number({ description: "Retries per job", default: 3 }),
+      vault: env({ secret: true, source: env.provider("vault", "api/key") }),
+      label: "literal",
+    })
+    const inspection = await inspectServerEnv(registry, cloudflareRequest({ VENDOR_API_KEY: "value" }), { providers: { vault: { read: () => ({}) } } })
+    const described = describeServerEnv(registry).entries
+    expect(inspection.entries.map(({ name: _name, status: _status, via: _via, conflict: _conflict, ...entry }) => entry)).toEqual(described)
+    expect(inspection.entries.map(({ path, secret, required, hasDefault, type, status }) => ({ path, secret, required, hasDefault, type, status }))).toEqual([
+      { path: "env.server.apiKey", secret: true, required: true, hasDefault: false, type: "string", status: "available" },
+      { path: "env.server.retries", secret: false, required: true, hasDefault: true, type: "number", status: "defaulted" },
+      { path: "env.server.vault", secret: true, required: true, hasDefault: false, type: "string", status: "missing" },
+      { path: "env.server.label", secret: false, required: false, hasDefault: false, type: undefined, status: "available" },
+    ])
+  })
+
   it("uses the same paths for inventory and status inspection", async () => {
     const { inspectServerEnv } = await import("../src/server.ts")
     const registry = createRuntimeRegistry({
@@ -88,8 +107,8 @@ describe("Server Env declaration inventory", () => {
     const inspection = await inspectServerEnv(registry, cloudflareRequest({ DOTTED_TOKEN: "dotted" }))
     expect(inspection.entries.map(entry => entry.path)).toEqual(describeServerEnv(registry).entries.map(entry => entry.path))
     expect(inspection.entries).toEqual([
-      { masked: false, names: ["VITEHUB_NESTED_TOKEN", "NESTED_TOKEN"], path: "env.server.nested.token", required: true, source: "env", status: "missing" },
-      { masked: false, name: "DOTTED_TOKEN", names: ["DOTTED_TOKEN"], required: true, source: "env", status: "available" },
+      { names: ["VITEHUB_NESTED_TOKEN", "NESTED_TOKEN"], path: "env.server.nested.token", source: "env", secret: false, required: true, hasDefault: false, type: "string", status: "missing" },
+      { name: "DOTTED_TOKEN", names: ["DOTTED_TOKEN"], source: "env", secret: false, required: true, hasDefault: false, type: "string", status: "available" },
     ])
   })
 
@@ -100,13 +119,13 @@ describe("Server Env declaration inventory", () => {
       region: env(),
       url: env(),
     })
-    const inspection = await inspectServerEnv(registry, cloudflareRequest({ VITEHUB_API_KEY: "canonical-secret", VENDOR_API_KEY: "vendor-secret", VITEHUB_REGION: "eu", REGION: "eu", URL: "https://example.test" }))
+    const inspection = await inspectServerEnv(registry, cloudflareRequest({ VITEHUB_API_KEY: "canonical-value-1", VENDOR_API_KEY: "vendor-value-2", VITEHUB_REGION: "eu", REGION: "eu", URL: "https://example.test" }))
     expect(inspection.entries).toEqual([
-      { masked: true, name: "VITEHUB_API_KEY", names: ["VITEHUB_API_KEY", "VENDOR_API_KEY"], path: "env.server.apiKey", required: true, source: "env", status: "available", via: "canonical", conflict: true },
-      { masked: false, name: "VITEHUB_REGION", names: ["VITEHUB_REGION", "REGION"], path: "env.server.region", required: true, source: "env", status: "available", via: "canonical" },
-      { masked: false, name: "URL", names: ["VITEHUB_URL", "URL"], path: "env.server.url", required: true, source: "env", status: "available", via: "conventional" },
+      { name: "VITEHUB_API_KEY", names: ["VITEHUB_API_KEY", "VENDOR_API_KEY"], path: "env.server.apiKey", source: "env", secret: true, required: true, hasDefault: false, type: "string", status: "available", via: "canonical", conflict: true },
+      { name: "VITEHUB_REGION", names: ["VITEHUB_REGION", "REGION"], path: "env.server.region", source: "env", secret: false, required: true, hasDefault: false, type: "string", status: "available", via: "canonical" },
+      { name: "URL", names: ["VITEHUB_URL", "URL"], path: "env.server.url", source: "env", secret: false, required: true, hasDefault: false, type: "string", status: "available", via: "conventional" },
     ])
-    expect(JSON.stringify(inspection)).not.toContain("secret")
+    for (const value of ["canonical-value-1", "vendor-value-2", "https://example.test"]) expect(JSON.stringify(inspection)).not.toContain(value)
   })
 
   it("omits origin metadata when canonical lookup is disabled", async () => {
@@ -116,7 +135,34 @@ describe("Server Env declaration inventory", () => {
     })
     const inspection = await inspectServerEnv(registry, cloudflareRequest({ CHANNEL_TOKEN: "token" }))
     expect(inspection.entries).toEqual([
-      { masked: false, name: "CHANNEL_TOKEN", names: ["CHANNEL_TOKEN"], path: "env.server.channel", required: true, source: "env", status: "available" },
+      { name: "CHANNEL_TOKEN", names: ["CHANNEL_TOKEN"], path: "env.server.channel", source: "env", secret: false, required: true, hasDefault: false, type: "string", status: "available" },
     ])
+  })
+
+  it("returns each declaration's description from description and inspection", async () => {
+    const { inspectServerEnv } = await import("../src/server.ts")
+    const registry = createRuntimeRegistry({
+      slack: {
+        botToken: env({ secret: true, description: "Posts replies in Slack", source: env.source("SLACK_BOT_TOKEN", { canonical: false }) }),
+        enabled: env.boolean({ description: "Turns on the Slack bot", default: false }),
+        signingSecret: env({ secret: true, description: "Signs Slack requests", source: env.provider("vault", "slack/signing") }),
+      },
+      region: env({ default: "eu" }),
+    })
+    const built = JSON.parse(JSON.stringify(registry))
+    expect(describeServerEnv(built).entries.map(entry => [entry.path, entry.description])).toEqual([
+      ["env.server.slack.botToken", "Posts replies in Slack"],
+      ["env.server.slack.enabled", "Turns on the Slack bot"],
+      ["env.server.slack.signingSecret", "Signs Slack requests"],
+      ["env.server.region", undefined],
+    ])
+    const inspection = await inspectServerEnv(built, cloudflareRequest({ SLACK_BOT_TOKEN: "xoxb-1" }), { providers: { vault: { read: () => ({}) } } })
+    expect(inspection.entries.map(entry => [entry.path, entry.description, entry.status])).toEqual([
+      ["env.server.slack.botToken", "Posts replies in Slack", "available"],
+      ["env.server.slack.enabled", "Turns on the Slack bot", "defaulted"],
+      ["env.server.slack.signingSecret", "Signs Slack requests", expect.any(String)],
+      ["env.server.region", undefined, "defaulted"],
+    ])
+    expect(inspection.entries[3]).not.toHaveProperty("description")
   })
 })

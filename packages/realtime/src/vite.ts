@@ -19,7 +19,8 @@ import { summarizeRealtimeDefinitions } from "./inspect.ts"
 import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { ViteHubDefinitionSummary, ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
-import type { Plugin, PluginOption, UserConfig } from "vite"
+import type { NitroModule } from "nitro/types"
+import type { Plugin, PluginOption } from "vite"
 import type { RealtimeInspectionDriver } from "./inspect.ts"
 import type { DiscoveredRealtimeDefinition, RealtimeOptions } from "./types.ts"
 import { realtimeErrorDiagnostics } from "./error-diagnostics.ts"
@@ -127,7 +128,7 @@ function applicationBaseURL(base: string | undefined): string {
 const databaseVitePluginName = "@vite-hub/database/vite"
 
 interface DatabaseVitePlugin {
-  api?: { getConfig?: () => { databases: Record<string, { dialect?: string } | undefined> } | undefined }
+  api?: { getConfig?: () => { databases: Record<string, { dialect?: string, driver?: string } | undefined> } | undefined }
 }
 
 function findDatabasePlugin(plugins: readonly PluginOption[] | undefined): DatabaseVitePlugin | undefined {
@@ -142,16 +143,18 @@ function findDatabasePlugin(plugins: readonly PluginOption[] | undefined): Datab
   return undefined
 }
 
-function hasPostgresDefaultDatabase(plugin: DatabaseVitePlugin | undefined): boolean {
-  return plugin?.api?.getConfig?.()?.databases.default?.dialect === "postgresql"
+function hasPostgresBusDatabase(plugin: DatabaseVitePlugin | undefined): boolean {
+  const database = plugin?.api?.getConfig?.()?.databases.default
+  return database?.dialect === "postgresql" && database.driver === undefined
 }
 
 type RealtimeNodeDriver = "auto" | "postgres" | "redis"
 
-function renderNodeFiles(input: { busPlugin?: string, database?: string, handlerFile: string, importBase: string, namespace: string, nodeDriver?: RealtimeNodeDriver, registryFile: string }): Array<[string, string]> {
-  const { busPlugin, database, handlerFile, importBase, namespace, nodeDriver, registryFile } = input
-  const busOptions = `, { ${database ? `databases: () => import(${JSON.stringify(database)}).then(module => module.databases), ` : ""}namespace: ${JSON.stringify(namespace)} }`
-  const logOptions = `{ ${database ? "database: true, " : ""}namespace: ${JSON.stringify(namespace)} }`
+function renderNodeFiles(input: { busPlugin?: string, database?: string, handlerFile: string, importBase: string, namespace: string, nodeDriver?: RealtimeNodeDriver, registryFile: string, shared: boolean }): Array<[string, string]> {
+  const { busPlugin, database, handlerFile, importBase, namespace, nodeDriver, registryFile, shared } = input
+  const sharedOption = shared ? ", shared: true" : ""
+  const busOptions = `, { ${database ? `databases: () => import(${JSON.stringify(database)}).then(module => module.databases), ` : ""}namespace: ${JSON.stringify(namespace)}${sharedOption} }`
+  const logOptions = `{ ${database ? "database: true, " : ""}namespace: ${JSON.stringify(namespace)}${sharedOption} }`
   const handler = [
     `import registry from ${JSON.stringify(moduleSpecifier(handlerFile, registryFile))}`,
     `import { createRealtimeHandler } from ${JSON.stringify(`${importBase}/server`)}`,
@@ -206,17 +209,41 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
   let noticeBase = ""
   const databaseImport = options.databaseImport ?? "@vite-hub/database/runtime/registry"
   let databasePlugin: DatabaseVitePlugin | undefined
-  let postgresDatabase = false
-  let nodeWrite: { busPlugin?: string, handlerFile: string, namespace: string, nodeDriver: RealtimeNodeDriver, postgres: boolean, registryFile: string } | undefined
+  let handlerFiles: (Parameters<typeof renderNodeFiles>[0] & { postgres: boolean }) | undefined
+
+  async function writeHandlerFiles(files: NonNullable<typeof handlerFiles>) {
+    const contents = renderNodeFiles({ ...files, database: files.postgres ? databaseImport : undefined })
+    await Promise.all(contents.map(([file, source]) => writeFile(file, source)))
+  }
+
+  async function updateNodeHandler(shared: boolean) {
+    if (!handlerFiles?.nodeDriver) return
+    const postgres = hasPostgresBusDatabase(databasePlugin)
+    if (handlerFiles.postgres === postgres && handlerFiles.shared === shared) return
+    handlerFiles.postgres = postgres
+    handlerFiles.shared = shared
+    await writeHandlerFiles(handlerFiles)
+  }
+
+  const configureNitro: NitroModule["setup"] = async ({ options: nitro }) => {
+    if (nitro.dev) return
+    const shared = resolveHost({ nitro }) === "vercel"
+    if (shared) {
+      if (options.driver === "memory") throw realtimeErrorDiagnostics.REALTIME_DRIVER_CONFLICT({ driver: "memory", host: "vercel" })
+      nitro.vercel = { ...nitro.vercel, entryFormat: "node" }
+    }
+    await updateNodeHandler(shared)
+  }
+
   return {
     name: "@vite-hub/realtime/vite",
     enforce: "pre",
     api: {
-      deploymentEnv: context => hasRoomDriver ? realtimeDeploymentEnv({ driver: options.driver ?? "auto", postgresDatabase }, context) : [],
+      deploymentEnv: context => handlerFiles ? realtimeDeploymentEnv({ driver: options.driver ?? "auto", postgresDatabase: handlerFiles.postgres }, context) : [],
     },
     vitehub: {
-      durability: () => hasRoomDriver
-        ? [{ export: "realtimeDurability", input: { driver: inspectionDriver }, module: durabilityModuleFile(import.meta.url), primitive: "realtime" }]
+      durability: () => handlerFiles
+        ? [{ export: "realtimeDurability", input: { driver: inspectionDriver, postgresDatabase: handlerFiles.postgres }, module: durabilityModuleFile(import.meta.url), primitive: "realtime" }]
         : [],
       inspect: () => ({
         definitions: [{
@@ -244,7 +271,8 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       const driver = options.driver || "auto"
       const directory = resolve(root, ".vitehub/nitro/realtime")
       const build = isProductionBuild(config, environment)
-      const node = !host || host === "node"
+      const shared = host === "vercel"
+      const node = !host || host === "node" || shared
       const nodeDriver = !build || !node ? undefined
         : driver === "postgres" || driver === "redis" ? driver
           : driver === "auto" && provider !== "cloudflare" ? "auto" as const : undefined
@@ -264,6 +292,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
           .map((definition): DiscoveredRealtimeDefinition => ({ ...definition, source: "contributed" })),
       ]
       inspectionContributed = definitions.filter(definition => definition.source === "contributed")
+      handlerFiles = undefined
       if (definitions.length === 0) return
 
       config.resolve = {
@@ -289,20 +318,13 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       const handlerFile = resolve(directory, "handler.ts")
       const busPlugin = nodeDriver ? resolve(directory, "bus.mjs") : undefined
       databasePlugin = findDatabasePlugin(config.plugins) ?? databasePlugin
-      postgresDatabase = !!nodeDriver && hasPostgresDefaultDatabase(databasePlugin)
+      const postgres = !!nodeDriver && hasPostgresBusDatabase(databasePlugin)
       const namespace = options.namespace?.trim() || defaultNamespace(root)
-      const nodeFiles = (files: { busPlugin?: string, handlerFile: string, registryFile: string }) => renderNodeFiles({
-        ...files,
-        database: postgresDatabase ? databaseImport : undefined,
-        importBase,
-        namespace,
-        nodeDriver,
-      })
-      nodeWrite = nodeDriver ? { busPlugin, handlerFile, namespace, nodeDriver, postgres: postgresDatabase, registryFile } : undefined
+      handlerFiles = { busPlugin, handlerFile, importBase, namespace, nodeDriver, postgres, registryFile, shared: false }
       await mkdir(directory, { recursive: true })
       await Promise.all([
         writeFile(registryFile, createRuntimeRegistryContents(registryFile, definitions)),
-        ...nodeFiles({ busPlugin, handlerFile, registryFile }).map(([file, contents]) => writeFile(file, contents)),
+        writeHandlerFiles(handlerFiles),
       ])
 
       if (driver === "cloudflare" && host && host !== "cloudflare") {
@@ -334,26 +356,20 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
         inspectionDriver = "memory"
       }
       nitro.features = { ...nitro.features, websocket: true }
+      if (build) nitro.modules = [...(Array.isArray(nitro.modules) ? nitro.modules : []), configureNitro]
       const kit = createNitroServerKit(nitro)
       const { mount } = viteHubPageToolsBase(config)
       const { base: nitroBase } = viteHubPageToolsBase({ base: nitro.baseURL ?? process.env.NITRO_APP_BASE_URL })
       noticeBase = `${nitroBase}${mount}`
-      // Each definition sets `authorize` or `access: "public"`, and the handler checks it.
       kit.addHandler({ handler: handlerFile, lazy: !nodeDriver, meta: { ...ownAccessRouteMeta }, route: `${mount}/_vitehub/realtime/**` })
       if (durablePlugin) kit.addPlugin(durablePlugin)
       if (busPlugin) kit.addPlugin(busPlugin)
       for (const plugin of contribution?.plugins ?? []) kit.addPlugin(plugin)
       Object.assign(nitro, kit.config)
-      ;(config as UserConfig & { nitro?: NitroConfig }).nitro = nitro
+      Object.assign(config, { nitro })
     },
     async buildStart() {
-      const databaseConfig = databasePlugin?.api?.getConfig?.()
-      if (!databaseConfig || !nodeWrite) return
-      postgresDatabase = databaseConfig.databases.default?.dialect === "postgresql"
-      if (nodeWrite.postgres === postgresDatabase) return
-      nodeWrite.postgres = postgresDatabase
-      const files = renderNodeFiles({ ...nodeWrite, database: postgresDatabase ? databaseImport : undefined, importBase })
-      await Promise.all(files.map(([file, contents]) => writeFile(file, contents)))
+      if (handlerFiles) await updateNodeHandler(handlerFiles.shared)
     },
     resolveId: {
       filter: { id: /^#vitehub\/realtime\/availability$/ },
