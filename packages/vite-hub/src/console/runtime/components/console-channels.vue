@@ -25,6 +25,7 @@ interface Retention {
 }
 
 interface ChannelRow {
+  deliveries: boolean;
   agent: string;
   channel: string;
   conversations: boolean;
@@ -169,6 +170,7 @@ async function loadChannels(): Promise<void> {
         agent: text(entry.agent) ?? "",
         channel: text(entry.channel) ?? "",
         conversations: entry.conversations === true,
+        deliveries: entry.deliveries !== false,
         provider: text(entry.provider) ?? "",
         ...(entry.retention === undefined ? {} : { retention: parseRetention(entry.retention) }),
         simulated: entry.simulated === true,
@@ -267,14 +269,14 @@ async function loadMessages(append = false): Promise<void> {
 async function loadDeliveries(): Promise<void> {
   deliveriesRequest?.abort();
   const entry = selected.value;
-  if (!entry || selectedThread.value || entry.simulator) {
+  if (!entry?.deliveries || selectedThread.value || entry.simulator) {
     deliveriesRequest = undefined;
     deliveriesSelection = undefined;
     deliveries.value = [];
     deliveriesLoading.value = false;
     return;
   }
-  if (deliveriesSelection?.agent !== entry.agent || deliveriesSelection.channel !== entry.channel) deliveries.value = [];
+  if (deliveriesSelection?.agent !== entry.agent || deliveriesSelection?.channel !== entry.channel) deliveries.value = [];
   deliveriesSelection = entry;
   const controller = new AbortController();
   deliveriesRequest = controller;
@@ -550,6 +552,14 @@ onBeforeUnmount(() => {
               </li>
             </ol>
           </section>
+          <UEmpty
+            v-else-if="selected && !selected.deliveries && !selected.conversations"
+            variant="naked"
+            class="flex-1 py-16"
+            icon="i-vitehub-channels"
+            title="Send-only Channel"
+            description="This Channel does not receive messages."
+          />
           <UEmpty
             v-else-if="!selectedThread && !selected?.simulator"
             variant="naked"

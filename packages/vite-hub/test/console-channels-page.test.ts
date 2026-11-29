@@ -156,7 +156,7 @@ describe("Channels page", () => {
     const channels = [
       { channel: "builds", conversations: false, provider: "webhook", simulated: false },
       { agent: "support", channel: "telegram", conversations: true, provider: "telegram", retention, simulated: false },
-      { channel: "alerts", conversations: false, provider: "log", simulated: false },
+      { channel: "alerts", conversations: false, deliveries: false, provider: "log", simulated: false },
     ]
     mocks.request.mockImplementation(async (path: string) => path === "/api/c/channels" ? { channels } : path === "/api/c/channels/deliveries" ? { deliveries: [] } : { threads: [] })
     const { host, router } = await mountPage({ channel: "builds" }, "[aria-current='true']")
@@ -168,6 +168,9 @@ describe("Channels page", () => {
     await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("/api/c/channels/deliveries", expect.objectContaining({ query: { channel: "builds" } })))
     ;(nav.querySelectorAll(":scope > div > button")[2] as unknown as { click(): void }).click()
     await vi.waitFor(() => expect(router.currentRoute.value.query).toEqual({ channel: "alerts" }))
+    await vi.waitFor(() => expect(host.querySelector('[title="Send-only Channel"]')).not.toBeNull())
+    expect(nav.isConnected).toBe(true)
+    expect(mocks.request).not.toHaveBeenCalledWith("/api/c/channels/deliveries", expect.objectContaining({ query: { channel: "alerts" } }))
   })
 
   it("shows the simulated chat page edge to edge and keeps it while a thread is open", async () => {

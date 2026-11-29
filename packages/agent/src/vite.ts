@@ -1609,11 +1609,13 @@ function generatedWebhookWarmupHelper(routeCapabilities: { requestOption: string
  * Lets the Console read Channel conversations through the same handlers, State, and identities as the webhook routes. A
  * Durable Object State needs the Cloudflare environment of the call, which the Console passes in.
  */
-function generatedChannelsConsoleHost(routeCapabilities: { requestOption: string }, runtimeRouteOption = "", cloudflare = false): string[] {
+function generatedChannelsConsoleHost(routeCapabilities: { requestOption: string }, runtimeRouteOption = "", cloudflare = false, chatUsesState = false): string[] {
   return [
     "installChannelsConsoleHost({",
     "  agents,",
     "  handlers: webhookHandlers,",
+    "  chatHandlers,",
+    `  chatOptions: (name, ${cloudflare ? "env" : "_env"}) => ({ agentIdentity: agentIdentities[name]${runtimeRouteOption}, ${routeCapabilities.requestOption}${cloudflare ? "cloudflare: env ? { env } : undefined, " : ""}${chatUsesState ? "state: viteHubChatStateResolver, " : ""}}),`,
     "  outbound: outboundChannels,",
     ...(cloudflare
       ? [
@@ -1627,6 +1629,26 @@ function generatedChannelsConsoleHost(routeCapabilities: { requestOption: string
     "})",
     "",
   ]
+}
+
+const generatedOutboundChannelInventory = "agent/channel-inventory.ts"
+
+function outboundChannelLoaders(channels: readonly StandaloneChannel[], path: string, excludeOwned: boolean): string {
+  const loaders = channels.filter(channel => !channel.inbound).map((channel) => {
+    const name = JSON.stringify(channel.name)
+    const entry = `[${name}, () => import(${JSON.stringify(moduleImportSpecifier(path, channel.handler))})]`
+    return excludeOwned ? `...(channelHosts[${name}] ? [] : [${entry}])` : entry
+  })
+  return `Object.fromEntries([${loaders.join(", ")}])`
+}
+
+async function writeOutboundChannelInventory(root: string, channels: readonly StandaloneChannel[]): Promise<void> {
+  const path = join(root, generatedOutboundChannelInventory)
+  await writeFileIfChanged(path, [
+    `import { installChannelsConsoleHost } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
+    `installChannelsConsoleHost({ agents: {}, handlers: {}, options: () => ({}), outbound: ${outboundChannelLoaders(channels, path, false)} })`,
+    "",
+  ].join("\n"))
 }
 
 // Nitro's Netlify presets do not pass `context.waitUntil` (https://github.com/nitrojs/nitro/issues/5143, fix in
@@ -1770,7 +1792,6 @@ async function generateAgentDeploymentCatalog(
 ): Promise<GeneratedAgentDeploymentCatalog> {
   const channelHandlers = options.channelHandlers !== false
   const standaloneChannels = channelHandlers ? (options.standaloneChannels ?? []).filter(channel => channel.inbound) : []
-  const sendingChannels = channelHandlers ? (options.standaloneChannels ?? []).filter(channel => !channel.inbound) : []
   const typescript = options.typescript === true
   if (options.inspection && definitions.length > 1 && !routeUsesParam(options.inspection, "agent")) {
     throw agentDiagnostics.AGENT_B0016({ message: "[vitehub] Multi-Agent inspection routes require an agent route parameter." })
@@ -1881,8 +1902,7 @@ async function generateAgentDeploymentCatalog(
               `  agentIdentities[${JSON.stringify(channel.agent)}] = { name: ${JSON.stringify(channel.agent)} }`,
               "}",
             ]),
-            `const outboundChannels${typescript ? ": Record<string, () => Promise<unknown>>" : ""} = {}`,
-            ...sendingChannels.map(channel => `if (!channelHosts[${JSON.stringify(channel.name)}]) outboundChannels[${JSON.stringify(channel.name)}] = () => import(${JSON.stringify(moduleImportSpecifier(handlerPath, channel.handler))})`),
+            `const outboundChannels = ${outboundChannelLoaders(options.standaloneChannels ?? [], handlerPath, true)}`,
             "const chatHandlers = Object.fromEntries(Object.entries(agents).filter(([, agent]) => hasChannelChatRoute(agent)).map(([name, agent]) => [name, createChannelChatRouteHandler(agent)]))",
             "const webhookHandlers = Object.fromEntries(Object.entries({ ...agents, ...standaloneChannelAgents }).map(([name, agent]) => [name, createChannelWebhookRouteHandler(agent)]))",
           ]
@@ -2561,7 +2581,7 @@ async function generateAgentDenoServer(
     ...(options.libsqlState ? generatedLibsqlChatStateHelper(options.libsqlState, true) : []),
     ...generatedNamedChannelRoutes(options.standaloneChannels, true),
     ...routeCapabilities.setup,
-    ...(options.libsqlState ? generatedChannelsConsoleHost(routeCapabilities, ", runtime: 'deno'") : []),
+    ...(options.libsqlState ? generatedChannelsConsoleHost(routeCapabilities, ", runtime: 'deno'", false, true) : []),
     ...(options.libsqlState ? generatedWebhookQueueResumeHelper(routeCapabilities, true) : []),
     `await import(${JSON.stringify(options.denoCronImport ?? "../schedule/deno-cron.mjs")}).catch((error) => {`,
     "  if (error instanceof TypeError && String(error.message).includes('deno-cron.mjs')) return",
@@ -3013,6 +3033,8 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     const definitionServerDirs = serverDirs ?? [join(config.root, "server")]
     const standaloneChannels = normalized ? discoverHostedChannels(config, definitionServerDirs) : []
     const hasHostedAgents = hasHostedAgentDefinitions(config.root, definitionServerDirs, standaloneChannels)
+    const outboundOnly = !hasHostedAgents && standaloneChannels.length > 0
+    if (outboundOnly) await writeOutboundChannelInventory(generatedRoot, standaloneChannels)
     const registryDefinitions = normalized
       ? [
           ...discoverAgentDefinitions({ mode: "vite-suffix", rootDir: config.root }),
@@ -3023,7 +3045,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     // inventory callers such as Vite Doctor can report it.
     for (const definition of registryDefinitions) await assertAgentDefaultExport(definition)
     await writeAgentRuntimeRegistry(generatedRoot, registryDefinitions, {
-      agentHost: normalized && hasHostedAgents && normalized.runtime !== "deno" ? generatedAgentHttpRoute : undefined,
+      agentHost: outboundOnly ? generatedOutboundChannelInventory : normalized && hasHostedAgents && normalized.runtime !== "deno" ? generatedAgentHttpRoute : undefined,
     })
     if (normalized && config.command === "serve") {
       const registryEntry = agentRuntimeModule("server/registry")

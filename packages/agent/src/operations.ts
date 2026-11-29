@@ -51,7 +51,8 @@ const maximumThreads = 100
 const defaultMessages = 100
 const maximumMessages = 500
 
-function host(): ChannelsConsoleHost {
+async function host(): Promise<ChannelsConsoleHost> {
+  if (!channelsConsoleHost()) await (await import("#vitehub/agent/registry")).loadAgentHost()
   const installed = channelsConsoleHost()
   if (!installed) {
     throw channelsFailure(agentDiagnostics.AGENT_CHANNELS_HOST_UNAVAILABLE({ read: "host" }))
@@ -83,20 +84,31 @@ interface HostedChannel {
 
 interface ResolvedChannel {
   agent?: string
-  channel: HostedChannel
   handler: AgentChannelWebhookRouteHandler
   options: AgentChannelWebhookRouteOptions
 }
 
+function isChatChannel(installed: ChannelsConsoleHost, agent: string, channel: string): boolean {
+  return Boolean(installed.chatHandlers?.[agent] && agentChannelOptions(installed.agents[agent])[channel]?.route)
+}
+
 async function resolveChannel(installed: ChannelsConsoleHost, input: { agent?: string, channel: string }, context: OperationContext): Promise<ResolvedChannel> {
-  const hosts = input.agent === undefined ? Object.keys(installed.handlers) : (handlerOf(installed, input.agent), [input.agent])
-  const matches: Array<{ channel: HostedChannel, host: string }> = []
-  for (const host of hosts) {
-    const channel = (await hostedChannels(installed, host, context)).find(entry => entry.id === input.channel)
-    if (channel) matches.push({ channel, host })
+  if (input.agent !== undefined) handlerOf(installed, input.agent)
+  const hosts = input.agent === undefined ? Object.keys(installed.handlers) : [input.agent]
+  const standalone = input.agent === undefined && hosts.find(name => name === `channel-${input.channel}` && !Object.hasOwn(installed.agents, name))
+  if (standalone) return { handler: installed.handlers[standalone]!, options: installed.options(standalone, context.env) }
+  const matches: string[] = []
+  for (const name of hosts) {
+    if (!Object.hasOwn(installed.agents, name)) continue
+    const handler = installed.handlers[name]!
+    const options = installed.options(name, context.env)
+    if (Object.hasOwn(agentChannelOptions(installed.agents[name]), input.channel) ||
+      (await handler.channelIds(requestOf(context), options).catch((error: unknown) => { throw failureOf(error) })).includes(input.channel)) {
+      matches.push(name)
+    }
   }
   if (matches.length > 1) {
-    throw channelsFailure(agentDiagnostics.AGENT_CHANNELS_AGENT_REQUIRED({ agents: matches.map(match => JSON.stringify(match.host)).join(", "), channel: JSON.stringify(input.channel) }))
+    throw channelsFailure(agentDiagnostics.AGENT_CHANNELS_AGENT_REQUIRED({ agents: matches.map(match => JSON.stringify(match)).join(", "), channel: JSON.stringify(input.channel) }))
   }
   const [match] = matches
   if (!match) {
@@ -105,10 +117,9 @@ async function resolveChannel(installed: ChannelsConsoleHost, input: { agent?: s
     throw channelsFailure(agentDiagnostics.AGENT_CHANNELS_NOT_FOUND({ channel: JSON.stringify(input.channel), problem: outbound ? "outbound" : "unknown" }))
   }
   return {
-    ...(Object.hasOwn(installed.agents, match.host) ? { agent: match.host } : {}),
-    channel: match.channel,
-    handler: installed.handlers[match.host]!,
-    options: installed.options(match.host, context.env),
+    agent: match,
+    handler: installed.handlers[match]!,
+    options: installed.options(match, context.env),
   }
 }
 
@@ -148,7 +159,7 @@ function assertParticipant(context: OperationContext, participants: readonly str
 }
 
 async function readConversation(context: OperationContext, input: { agent: string, attachmentBytes?: number, channel: string, thread: string }): Promise<AgentChannelConversation> {
-  const installed = host()
+  const installed = await host()
   const handler = handlerOf(installed, input.agent)
   const mode = conversationAccess(context)
   let conversation: AgentChannelConversation
@@ -203,6 +214,7 @@ function cursorOf(value: string | undefined): ChannelCursor | undefined {
 
 interface ChannelListEntry extends ChannelTarget {
   conversations: boolean
+  deliveries: boolean
   provider: string
   retention?: ChannelRetentionView
   /** True when the Channel runs on the simulated chat of `agent.channels.simulate`. */
@@ -226,7 +238,7 @@ const channelsList = defineOperation({
   kind: "read",
   name: "channels.list",
   run: async (_input, context) => {
-    const installed = host()
+    const installed = await host()
     const channels: ChannelListEntry[] = []
     for (const name of Object.keys(installed.handlers)) {
       const agent = Object.hasOwn(installed.agents, name) ? { agent: name } : {}
@@ -236,18 +248,17 @@ const channelsList = defineOperation({
               ...agent,
               channel: id,
               conversations: info.conversations,
+              deliveries: true,
               provider,
               retention: retentionOf(info.retention, info.simulated),
               simulated: info.simulated,
               ...(info.simulator ? { simulator: info.simulator } : {}),
             }
-          : { ...agent, channel: id, conversations: false, provider, simulated: false })
+          : { ...agent, channel: id, conversations: false, deliveries: Boolean(agent.agent && isChatChannel(installed, agent.agent, id)), provider, simulated: false })
       }
     }
-    const listed = new Set(channels.map(entry => entry.channel))
     for (const [name, load] of Object.entries(installed.outbound ?? {})) {
-      if (listed.has(name)) continue
-      channels.push({ channel: name, conversations: false, provider: adapterKind(await load()), simulated: false })
+      channels.push({ channel: name, conversations: false, deliveries: false, provider: adapterKind(await load()), simulated: false })
     }
     return { channels }
   },
@@ -261,10 +272,10 @@ const channelsThreads = defineOperation({
   kind: "read",
   name: "channels.threads",
   run: async (input, context) => {
-    const installed = host()
+    const installed = await host()
     const mode = conversationAccess(context)
-    const { agent, channel: hosted, handler, options } = await resolveChannel(installed, input, context)
-    const channel = hosted.info
+    const { agent, handler, options } = await resolveChannel(installed, input, context)
+    const channel = (await handler.channels(requestOf(context), options, input.channel).catch((error: unknown) => { throw failureOf(error) })).find(entry => entry.id === input.channel)
     if (!channel?.conversations) throw channelsFailure(agentDiagnostics.AGENT_CHANNELS_NO_CONVERSATIONS({ channel: JSON.stringify(input.channel) }))
     const cursor = cursorOf(input.cursor)
     let threads
@@ -324,7 +335,7 @@ const channelsStatus = defineOperation({
     if (context.surface === "agent" && context.conversations !== "all") {
       throw channelsFailure(agentDiagnostics.AGENT_CHANNELS_FORBIDDEN({ problem: "status" }))
     }
-    const { agent, handler, options } = await resolveChannel(host(), input, context)
+    const { agent, handler, options } = await resolveChannel(await host(), input, context)
     let status
     try {
       status = await handler.channelStatus(requestOf(context), input.channel, options)
@@ -398,9 +409,13 @@ const channelsDeliveries = defineOperation({
     if (context.surface === "agent" && context.conversations !== "all") {
       throw channelsFailure(agentDiagnostics.AGENT_CHANNELS_FORBIDDEN({ problem: "deliveries" }))
     }
-    const { agent, handler, options } = await resolveChannel(host(), input, context)
+    const installed = await host()
+    const { agent, handler, options } = await resolveChannel(installed, input, context)
     try {
-      const deliveries = await handler.deliveries(requestOf(context), undefined, { ...options, channelId: input.channel, limit: input.limit ?? defaultDeliveries })
+      const limit = input.limit ?? defaultDeliveries
+      const deliveries = agent && isChatChannel(installed, agent, input.channel)
+        ? await installed.chatHandlers![agent]!.deliveries(requestOf(context), { ...(installed.chatOptions?.(agent, context.env) ?? options), limit })
+        : await handler.deliveries(requestOf(context), undefined, { ...options, channelId: input.channel, limit })
       return { ...(agent ? { agent } : {}), channel: input.channel, deliveries: deliveries.map(deliveryView) }
     }
     catch (error) {

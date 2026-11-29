@@ -195,6 +195,10 @@ describe("generated operation commands", () => {
     expect(operationRpcRequest(alone.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { channel: "builds" }, operation: "channels.deliveries" })
     const both = await run(["channels", "deliveries", "support", "slack"], options)
     expect(operationRpcRequest(both.fetch.mock.calls.at(-1)![1]!.body)).toEqual({ input: { agent: "support", channel: "slack" }, operation: "channels.deliveries" })
+    for (const args of [["support", "--channel", "portal"], ["--channel=portal", "support"], ["support", "slack", "--channel", "portal"]]) {
+      const mixed = await run(["channels", "deliveries", ...args], options)
+      expect(operationRpcRequest(mixed.fetch.mock.calls.at(-1)![1]!.body)).toEqual({ input: { agent: "support", channel: "portal" }, operation: "channels.deliveries" })
+    }
     const extra = await run(["channels", "deliveries", "support", "slack", "more"], options)
     expect(extra.code).toBe(1)
     expect(extra.stderr).toContain('Unexpected argument "more".')
