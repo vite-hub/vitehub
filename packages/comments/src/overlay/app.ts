@@ -1280,9 +1280,14 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         return
       }
       const pillFolded = context?.bar.parentElement?.hasAttribute("collapsed") === true
-      const plainLetter = /^[a-z]$/i.test(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey
+      const modified = event.metaKey || event.ctrlKey || event.altKey
       const shiftC = event.shiftKey && event.key.toLowerCase() === "c"
-      if (pillFolded && plainLetter && !shiftC) return
+      if (shiftC && !modified && !isTyping(event) && canComment.value) {
+        keepFromPage(event)
+        if (!event.repeat) toggleVisibility()
+        return
+      }
+      if (pillFolded && !modified && /^[a-z]$/i.test(event.key)) return
       if (marking.value && !(event.key === "b" && markTip.value === "marker")) {
         const tip = tipOfKey(event)
         if (tip) pickTip(tip)
@@ -1293,12 +1298,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         keepFromPage(event)
         return
       }
-      if (isTyping(event) || event.metaKey || event.ctrlKey || event.altKey) return
-      if (shiftC && canComment.value) {
-        keepFromPage(event)
-        if (!event.repeat) toggleVisibility()
-        return
-      }
+      if (isTyping(event) || modified) return
       if (event.key === "c" && !event.shiftKey && canComment.value) {
         keepFromPage(event)
         if (!commentOnSelection()) setMode(commentOn.value ? "view" : "comment")

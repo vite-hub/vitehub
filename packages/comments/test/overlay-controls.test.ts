@@ -59,6 +59,32 @@ it("toggles pin visibility only once while Shift+C is held", async () => {
   }
 })
 
+it.each([false, true])("handles Shift+C during Highlight (pill folded: %s)", async (folded) => {
+  await serveComments({ identify: () => author, storeAttachment: file => `files/${file.name}` })
+  const tools = pageTools()
+  const { bar, pill } = tools
+  const { cleanup } = await startOverlay(tools)
+  const pageKey = vi.fn()
+  window.addEventListener("keydown", pageKey)
+  try {
+    await vi.waitFor(() => expect(tool(bar, "Highlight")).not.toBeNull())
+    tool(bar, "Highlight")!.click()
+    await vi.waitFor(() => expect(document.querySelector("vitehub-marker")).not.toBeNull())
+    pill.toggleAttribute("collapsed", folded)
+
+    press(document.body, "C", { shiftKey: true })
+    expect(document.querySelector("vitehub-marker")).not.toBeNull()
+    expect(pageKey).not.toHaveBeenCalled()
+
+    press(document.body, "Escape")
+    await vi.waitFor(() => expect(tool(bar, "Show comments")).not.toBeNull())
+  }
+  finally {
+    window.removeEventListener("keydown", pageKey)
+    cleanup?.()
+  }
+})
+
 it("leaves the letter keys to the page while the pill is folded, in any mode, and takes them first while it is open", async () => {
   await serveComments({ identify: () => author })
   const tools = pageTools()
