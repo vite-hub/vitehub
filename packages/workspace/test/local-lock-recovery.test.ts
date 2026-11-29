@@ -77,6 +77,7 @@ async function heldGateOwner(root: string, path: string) {
   const content = new ReadableStream<Uint8Array>({ start: controller => {
     release = () => controller.close()
   } })
+  if (!store.writeFileStream) throw new Error("The local Store has no writeFileStream.")
   const writing = store.writeFileStream(path, { path, content })
   const owner = join(root, ".vitehub/locks", `${createHash("sha256").update(path).digest("hex")}.gate/owner`)
   for (let attempt = 0; attempt < 400; attempt++) {
@@ -114,6 +115,31 @@ it("reclaims lock markers whose process stopped and keeps markers of live proces
     await writeFile(join(locks, `${hash}.gate/owner`), lease(process.ppid))
     await expect(store.writeFile(path, { path, content: "blocked" })).rejects.toThrow(`Timed out waiting to write Workspace path: ${path}.`)
     expect(await readFile(join(locks, `${hash}.gate/owner`), "utf8")).toBe(lease(process.ppid))
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 60_000)
+
+it("keeps gates whose owner is unknown and reclaims one gate at a time", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-lock-unknown-"))
+  try {
+    const path = "docs/limits.md"
+    const owner = (await heldGateOwner(root, path)).split("~")
+    const stopped = spawnSync(process.execPath, ["-e", ""]).pid
+    const locks = join(root, ".vitehub/locks")
+    const hash = createHash("sha256").update(path).digest("hex")
+    const gate = join(locks, `${hash}.gate`)
+    const store = createLocalWorkspaceStore(root)
+    const otherBoot = [owner[0], stopped, owner[2], "0".repeat(16)].join("~")
+    const stoppedHere = [owner[0], stopped, ...owner.slice(2)].join("~")
+    for (const [value, reclaiming] of [["", false], [otherBoot, false], [stoppedHere, true]] as const) {
+      await mkdir(gate)
+      if (value) await writeFile(join(gate, "owner"), value)
+      if (reclaiming) await mkdir(`${gate}.reclaim`)
+      await expect(store.writeFile(path, { path, content: "blocked" })).rejects.toThrow(`Timed out waiting to write Workspace path: ${path}.`)
+      expect(await readFile(join(gate, "owner"), "utf8").catch(() => "")).toBe(value)
+      await expect(recoverLocalWorkspaceLocks({ root, offline: true })).resolves.toEqual({ removed: reclaiming ? 2 : 1 })
+    }
   } finally {
     await rm(root, { recursive: true, force: true })
   }

@@ -369,7 +369,7 @@ describe("local workspace store", () => {
     }
     await writeFile(`${root}/missing`, "new")
     const file = await createLocalWorkspaceStore(root).readFile("missing")
-    expect(new TextDecoder().decode(file?.content)).toBe("new")
+    expect(new TextDecoder().decode(file?.content as Uint8Array)).toBe("new")
     expect(file?.metadata).toBeUndefined()
     expect(await readdir(`${root}/.vitehub/file-removals`)).toEqual([])
   })
@@ -643,6 +643,21 @@ describe("local workspace store", () => {
     await expect(store.writeFile("nested/file.txt", { path: "nested/file.txt", content: "replacement" })).rejects.toThrow("Untrusted Workspace metadata path")
     expect(await readFile(`${root}/nested/file.txt`, "utf8")).toBe("original")
     expect((await stat(outside)).mode).toBe(before.mode)
+  })
+
+  it.skipIf(process.platform === "win32")("rejects a symlinked removal directory before reading its markers", async () => {
+    const store = await createStore()
+    const root = tempDirs.at(-1)!
+    await store.writeFile("nested/file.txt", { path: "nested/file.txt", content: "original", metadata: { source: "original" } })
+    const outside = `${root}/outside`
+    const marker = createHash("sha256").update("nested").digest("hex")
+    await mkdir(outside)
+    await writeFile(`${outside}/${marker}`, "")
+    await symlink(outside, `${root}/.vitehub/file-removals`)
+    await expect(store.readFile("nested/file.txt")).rejects.toThrow("Untrusted Workspace metadata path")
+    await expect(createLocalWorkspaceStore(root).list("", { recursive: true })).rejects.toThrow("Untrusted Workspace metadata path")
+    expect(await readdir(outside)).toEqual([marker])
+    await expect(readFile(`${metadataRoot(root)}/nested/file.txt/metadata.json`, "utf8")).resolves.toContain("original")
   })
 
   it.skipIf(process.platform === "win32").each(["owner", "public-write", "group-write"])("rejects forged sidecars with untrusted %s", async (condition) => {
@@ -967,8 +982,8 @@ describe("local workspace store", () => {
     if (level !== ".vitehub") await mkdir(`${root}/${path.slice(0, path.lastIndexOf("/"))}`, { recursive: true })
     await symlink(external, `${root}/${path}`)
 
-    await expect(store.readFile("file.txt")).rejects.toThrow("Untrusted Workspace lock path")
-    await expect(store.writeFile("file.txt", { path: "file.txt", content: "new" })).rejects.toThrow("Untrusted Workspace lock path")
+    await expect(store.readFile("file.txt")).rejects.toThrow(/Untrusted Workspace (lock|metadata) path/)
+    await expect(store.writeFile("file.txt", { path: "file.txt", content: "new" })).rejects.toThrow(/Untrusted Workspace (lock|metadata) path/)
     expect((await stat(external)).mode & 0o777).toBe(0o700)
     expect(await readdir(external)).toEqual(["sentinel"])
     expect(await readFile(`${external}/sentinel`, "utf8")).toBe("untouched")

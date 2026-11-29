@@ -175,8 +175,7 @@ function isAbandonedLease(owner: string): boolean {
   const [, pidText, host, boot] = owner.trim().split("~")
   const pid = Number(pidText)
   const current = leaseHost()
-  if (!Number.isSafeInteger(pid) || pid <= 0 || host !== current.host || !boot) return false
-  if (boot !== current.boot) return true
+  if (!Number.isSafeInteger(pid) || pid <= 0 || host !== current.host || boot !== current.boot) return false
   if (pid === process.pid) return false
   try {
     process.kill(pid, 0)
@@ -187,24 +186,24 @@ function isAbandonedLease(owner: string): boolean {
   }
 }
 
-const gateReclaims = new Map<string, Promise<void>>()
-
 const interruptedRemovals = new WeakMap<object, string>()
 
 async function reclaimAbandonedGate(gate: string): Promise<void> {
-  const previous = gateReclaims.get(gate) ?? Promise.resolve()
-  const reclaim = previous.catch(() => {}).then(async () => {
+  const reclaimer = `${gate}.reclaim`
+  const claimed = await mkdir(reclaimer, { mode: 0o700 }).then(() => true, (error: NodeJS.ErrnoException) => {
+    if (error.code === "EEXIST") return false
+    throw error
+  })
+  if (!claimed) return
+  try {
     const owner = await readFile(`${gate}/owner`, "utf8").catch(() => "")
     if (!isAbandonedLease(owner)) return
     const quarantine = join(dirname(gate), `.recovery-${basename(gate)}-${randomUUID()}`)
-    const moved = await rename(gate, quarantine).then(() => true, () => false)
-    if (!moved) return
-    if (await readFile(`${quarantine}/owner`, "utf8").catch(() => "") === owner) await rm(quarantine, { force: true, recursive: true })
-    else await rename(quarantine, gate)
-  })
-  gateReclaims.set(gate, reclaim)
-  try { await reclaim }
-  finally { if (gateReclaims.get(gate) === reclaim) gateReclaims.delete(gate) }
+    if (await rename(gate, quarantine).then(() => true, () => false)) await rm(quarantine, { force: true, recursive: true })
+  }
+  finally {
+    await rmdir(reclaimer)
+  }
 }
 
 async function removeAbandonedMarkers(directory: string): Promise<void> {
@@ -907,7 +906,8 @@ class LocalWorkspaceStore implements WorkspaceStore {
   }
 
   async #completeInterruptedRemovalsAbove(path: string) {
-    const markers = await readdir(`${this.root}/.vitehub/file-removals`).catch(() => [])
+    if (!await this.#hasRemovalDirectory()) return
+    const markers = await readdir(`${this.root}/.vitehub/file-removals`)
     if (!markers.length) return
     const parts = normalizeWorkspacePath(path).split("/").filter(Boolean)
     for (let index = 1; index <= parts.length; index++) {
@@ -938,15 +938,24 @@ class LocalWorkspaceStore implements WorkspaceStore {
     return `${this.root}/.vitehub/file-removals/${createHash("sha256").update(path).digest("hex")}`
   }
 
-  async #assertNoPendingRemoval(path: string) {
-    const directory = `${this.root}/.vitehub/file-removals`
-    const info = await lstat(directory).catch((error: NodeJS.ErrnoException) => {
+  async #hasRemovalDirectory() {
+    const lookup = (path: string) => lstat(path).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return undefined
       throw error
     })
-    if (!info) return
+    const metadata = await lookup(`${this.root}/.vitehub`)
+    if (!metadata) return false
+    if (metadata.isSymbolicLink() || !metadata.isDirectory()) throw workspaceError(`[vitehub] Untrusted Workspace metadata path: ${this.root}/.vitehub.`)
+    const directory = `${this.root}/.vitehub/file-removals`
+    const info = await lookup(directory)
+    if (!info) return false
     assertTrustedMetadata(directory, info, await stat(this.root))
     if (!info.isDirectory()) throw workspaceError(`[vitehub] Invalid Workspace removal directory.`)
+    return true
+  }
+
+  async #assertNoPendingRemoval(path: string) {
+    if (!await this.#hasRemovalDirectory()) return
     const parts = normalizeWorkspacePath(path).split("/").filter(Boolean)
     for (let index = 0; index <= parts.length; index++) {
       const ancestor = parts.slice(0, index).join("/")
