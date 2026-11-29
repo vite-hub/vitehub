@@ -46,11 +46,12 @@ import { cloudflareNodeDevPlugin } from "./cloudflare-node-dev.ts"
 import { miniflareDevEnvPlugin } from "./miniflare-dev-env.ts"
 import { forgeBuildCheckPlugin } from "./internal/forge-build-check.ts"
 import { drizzleBuildCheckPlugin } from "./internal/drizzle-build-check.ts"
-import { errorLogVitePlugin } from "./error-log-vite.ts"
+import { errorLogVitePlugin, resultErrorVitePlugin } from "./error-log-vite.ts"
 import { evlogBridgeVitePlugin } from "./evlog-bridge-vite.ts"
 import { defaultHealthRoute, healthVitePlugin, type HealthOptions } from "./health-vite.ts"
 import { resolveDeployManifest, writeIndexNowKeyFile, type DeployOptions } from "./deploy-options.ts"
 import { viteHubSeoPlugin, type SeoOptions } from "./seo/vite.ts"
+import { envStartCheckVitePlugin } from "./env-start-check-vite.ts"
 import { requestPolicyVitePlugin, type SameOriginWritesOptions } from "./request-policy-vite.ts"
 import { resolveSecurityPolicy, type SecurityOptions } from "./security-vite.ts"
 import { redirectsVitePlugin, resolveRedirectsPolicy, type RedirectsOptions } from "./redirects-vite.ts"
@@ -1747,6 +1748,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (logs) plugins.push(logsVitePlugin(logs))
   if (browserErrors) plugins.push(browserErrorsVitePlugin())
   if (!evlogRegistered || observabilityOptions.evlog?.enabled === false) plugins.push(errorLogVitePlugin())
+  plugins.push(resultErrorVitePlugin())
   plugins.push(evlogBridgeVitePlugin())
   const security = resolveSecurityPolicy(options.security)
   if (options.trustProxy || options.sameOriginWrites || security) plugins.push(requestPolicyVitePlugin(host, options, security))
@@ -1758,7 +1760,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       blob: blobStoreNames,
     }))
   }
-  if (envPlugin) plugins.push(envPlugin)
+  if (envPlugin) plugins.push(envPlugin, envStartCheckVitePlugin(plan.host, () => envPlugin.api.getServerEnvRegistry()))
   const redirects = resolveRedirectsPolicy(options.redirects)
   if (redirects) plugins.push(redirectsVitePlugin(redirects))
   if (options.webContainer) plugins.push(requireOptionalOwner(ownerModules.webContainerVite, "webContainer").webContainerVitePlugin(options.webContainer))
