@@ -7,7 +7,7 @@
   "dependencies": [
     "@lucide/vue",
     "@ui-sdk/vue@0.1.0-beta.19",
-    "@vite-hub/ui@^0.6.1"
+    "@vite-hub/ui@^0.6.2"
   ],
   "registryDependencies": [
     "@vitehub/code-block",
@@ -42,7 +42,7 @@
     {
       "path": "components/vitehub/markdown/types.ts",
       "type": "registry:component",
-      "content": "import type { Component } from \"vue\";\nimport type { MarkdownOptions, MarkdownPlugins, MarkdownValue } from \"@vite-hub/ui/markdown\";\n\nexport type { MarkdownOptions, MarkdownPlugins, MarkdownValue };\n\nexport interface MarkdownProps {\n  /** The Markdown source, or a Comark tree that was parsed before. */\n  value?: MarkdownValue;\n  /** Components for tags, such as `pre` or `img`, or for Comark blocks. They replace the ones the item gives. */\n  components?: Record<string, Component>;\n  plugins?: MarkdownPlugins;\n  options?: MarkdownOptions;\n  /** Set while the text still streams in, so the parser closes open blocks. */\n  streaming?: boolean;\n}\n\nexport interface MarkdownCodeBlockProps {\n  language?: string;\n  filename?: string;\n  /** The digit count of the last line number. Set when the fence asks for line numbers. */\n  numbers?: number | string;\n  wrap?: boolean;\n  frame?: string;\n}\n\nexport interface MarkdownImageProps {\n  src?: string;\n  alt?: string;\n  title?: string;\n}\n"
+      "content": "import type { Component } from \"vue\";\nimport type { MarkdownOptions, MarkdownPlugins, MarkdownValue } from \"@vite-hub/ui/markdown\";\n\nexport type { MarkdownOptions, MarkdownPlugins, MarkdownValue };\n\nexport interface MarkdownProps {\n  value?: MarkdownValue;\n  components?: Record<string, Component>;\n  plugins?: MarkdownPlugins;\n  options?: MarkdownOptions;\n  streaming?: boolean;\n}\n\nexport interface MarkdownCodeBlockProps {\n  language?: string;\n  filename?: string;\n  numbers?: number | string;\n  wrap?: boolean;\n  frame?: string;\n}\n\nexport interface MarkdownImageProps {\n  src?: string;\n  alt?: string;\n  title?: string;\n}\n"
     }
   ]
 }

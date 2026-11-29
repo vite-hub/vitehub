@@ -1924,7 +1924,7 @@
       "title": "Code view",
       "description": "Diffs and files with syntax highlighting: a patch, two files, a parsed diff, one file, a file with conflicts, and a list of files. The Pierre engine loads from @vite-hub/ui/diffs only when one renders.",
       "dependencies": [
-        "@vite-hub/ui@^0.6.1"
+        "@vite-hub/ui@^0.6.2"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -1978,7 +1978,7 @@
       "title": "File tree",
       "description": "A file tree with search and a selected path, on the Pierre tree engine of @vite-hub/ui/file-tree.",
       "dependencies": [
-        "@vite-hub/ui@^0.6.1"
+        "@vite-hub/ui@^0.6.2"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -2653,7 +2653,7 @@
       "title": "Code block example",
       "description": "Highlighted code with a title and a copy button, and a numbered diff with added and removed lines.",
       "dependencies": [
-        "@vite-hub/ui@^0.6.1"
+        "@vite-hub/ui@^0.6.2"
       ],
       "registryDependencies": [
         "@vitehub/code-block"
@@ -2703,7 +2703,7 @@
       "dependencies": [
         "@lucide/vue",
         "@ui-sdk/vue@0.1.0-beta.19",
-        "@vite-hub/ui@^0.6.1"
+        "@vite-hub/ui@^0.6.2"
       ],
       "registryDependencies": [
         "@vitehub/code-block",
@@ -2752,7 +2752,7 @@
         "@tiptap/extension-drag-handle-vue-3",
         "@tiptap/vue-3",
         "@floating-ui/dom",
-        "@vite-hub/ui@^0.6.1"
+        "@vite-hub/ui@^0.6.2"
       ],
       "registryDependencies": [
         "@vitehub/core",

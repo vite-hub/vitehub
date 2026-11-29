@@ -15,7 +15,7 @@
     "@tiptap/extension-drag-handle-vue-3",
     "@tiptap/vue-3",
     "@floating-ui/dom",
-    "@vite-hub/ui@^0.6.1"
+    "@vite-hub/ui@^0.6.2"
   ],
   "registryDependencies": [
     "@vitehub/core",
@@ -40,7 +40,7 @@
     {
       "path": "components/vitehub/markdown-editor/types.ts",
       "type": "registry:component",
-      "content": "import type { AnyExtension } from \"@tiptap/core\";\nimport type { Editor } from \"@tiptap/vue-3\";\nimport type { MarkdownEditorError, MarkdownEditorUpload, UseMarkdownEditorOptions } from \"@vite-hub/ui/editor\";\n\nexport type { MarkdownEditorError, MarkdownEditorUpload };\n\nexport interface MarkdownEditorProps {\n  /** The Markdown when there is no `v-model`. */\n  defaultValue?: string;\n  /** An editor the app made, such as a Realtime room's. It is read once, and `v-model` is not bound to it. */\n  editor?: Editor;\n  /** A Blob upload route, such as `/api/uploads`, or a function that uploads one file and resolves with its URL. */\n  upload?: string | MarkdownEditorUpload;\n  /** Which files to take. Images, video, and audio by default. */\n  accept?: (file: File) => boolean;\n  /** Parse plugins the page renders with, so a document only they read opens read-only. */\n  plugins?: UseMarkdownEditorOptions[\"plugins\"];\n  /** Extra Tiptap extensions for the editor bound to `v-model`. */\n  extensions?: AnyExtension[];\n}\n\nexport interface MarkdownEditorEmits {\n  \"update:modelValue\": [value: string];\n  /** An upload failed. Its placeholder is gone from the document. */\n  error: [event: MarkdownEditorError];\n}\n\nexport interface MarkdownEditorSlots {\n  default?: (props: { editor: Editor }) => unknown;\n}\n"
+      "content": "import type { AnyExtension } from \"@tiptap/core\";\nimport type { Editor } from \"@tiptap/vue-3\";\nimport type { MarkdownEditorError, MarkdownEditorUpload, UseMarkdownEditorOptions } from \"@vite-hub/ui/editor\";\n\nexport type { MarkdownEditorError, MarkdownEditorUpload };\n\nexport interface MarkdownEditorProps {\n  defaultValue?: string;\n  editor?: Editor;\n  upload?: string | MarkdownEditorUpload;\n  accept?: (file: File) => boolean;\n  plugins?: UseMarkdownEditorOptions[\"plugins\"];\n  extensions?: AnyExtension[];\n}\n\nexport interface MarkdownEditorEmits {\n  \"update:modelValue\": [value: string];\n  error: [event: MarkdownEditorError];\n}\n\nexport interface MarkdownEditorSlots {\n  default?: (props: { editor: Editor }) => unknown;\n}\n"
     }
   ]
 }

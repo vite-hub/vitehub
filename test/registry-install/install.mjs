@@ -27,7 +27,8 @@ const versions = {
 };
 
 const index = JSON.parse(readFileSync(join(published, "registry.json"), "utf8"));
-const items = index.items.map((item) => item.name);
+const publishedOnly = process.env.REGISTRY_PUBLISHED === "1";
+const items = publishedOnly ? ["example-code-block", "example-code-view", "example-file-tree", "example-markdown", "example-markdown-editor"] : index.items.map((item) => item.name);
 const examples = items.filter((name) => name.startsWith("example-"));
 
 function exampleImports() {
@@ -193,7 +194,7 @@ const apps = {
   },
 };
 
-const selected = process.env.REGISTRY_APPS ? process.env.REGISTRY_APPS.split(",") : Object.keys(apps);
+const selected = publishedOnly ? ["vite-vue"] : process.env.REGISTRY_APPS ? process.env.REGISTRY_APPS.split(",") : Object.keys(apps);
 const screenshots = process.env.REGISTRY_SCREENSHOTS ? resolve(process.env.REGISTRY_SCREENSHOTS) : undefined;
 
 async function exec(command, args, cwd, env = {}) {
@@ -218,7 +219,7 @@ function serveRegistry(tarball) {
   return new Promise((done) => {
     const server = createServer((request, response) => {
       const { port } = server.address();
-      if (request.url === "/ui.tgz") {
+      if (tarball && request.url === "/ui.tgz") {
         response.writeHead(200, { "content-type": "application/gzip" });
         createReadStream(tarball).pipe(response);
         return;
@@ -230,9 +231,8 @@ function serveRegistry(tarball) {
         return;
       }
       response.writeHead(200, { "content-type": "application/json" });
-      response.end(readFileSync(file, "utf8")
-        .replaceAll("https://vitehub.dev/r/", `http://127.0.0.1:${port}/r/`)
-        .replace(/"@vite-hub\/ui@\^[\w.-]+"/g, `"@vite-hub/ui@http://127.0.0.1:${port}/ui.tgz"`));
+      const manifest = readFileSync(file, "utf8").replaceAll("https://vitehub.dev/r/", `http://127.0.0.1:${port}/r/`);
+      response.end(tarball ? manifest.replace(/"@vite-hub\/ui@\^[\w.-]+"/g, `"@vite-hub/ui@http://127.0.0.1:${port}/ui.tgz"`) : manifest);
     });
     server.listen(0, "127.0.0.1", () => done(server));
   });
@@ -453,11 +453,14 @@ describe("@vitehub registry install", { concurrency: false }, () => {
   before(async () => {
     base = process.env.REGISTRY_INSTALL_DIR ? resolve(process.env.REGISTRY_INSTALL_DIR) : await mkdtemp(join(tmpdir(), "vitehub-registry-install-"));
     await mkdir(base, { recursive: true });
-    const pack = join(base, "pack");
-    await rm(pack, { force: true, recursive: true });
-    await mkdir(pack, { recursive: true });
-    registry = await serveRegistry(await packUI(pack));
-    browser = await chromium.launch();
+    if (publishedOnly) registry = await serveRegistry();
+    else {
+      const pack = join(base, "pack");
+      await rm(pack, { force: true, recursive: true });
+      await mkdir(pack, { recursive: true });
+      registry = await serveRegistry(await packUI(pack));
+      browser = await chromium.launch();
+    }
   });
 
   after(async () => {
@@ -470,7 +473,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
     const app = apps[name];
     if (!app) throw new Error(`REGISTRY_APPS names an unknown app: ${name}`);
 
-    it(`${name}: installs every item, builds, and renders every example`, { timeout: 15 * 60_000 }, async () => {
+    it(publishedOnly ? `${name}: builds the code examples against published npm packages` : `${name}: installs every item, builds, and renders every example`, { timeout: 15 * 60_000 }, async () => {
       const url = `http://127.0.0.1:${registry.address().port}/r/{name}.json`;
       const cwd = join(base, name);
       await rm(cwd, { force: true, recursive: true });
@@ -492,7 +495,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
       for (const item of items.filter((entry) => entry !== "base" && entry !== "theme" && entry !== "vitehub-ui-skill")) {
         assert.ok(existsSync(join(installed, item)), `${item} is in ${relative(cwd, installed)}`);
       }
-      assert.ok(existsSync(join(cwd, ".agents/skills/vitehub-ui/SKILL.md")), "the skill is installed");
+      if (!publishedOnly) assert.ok(existsSync(join(cwd, ".agents/skills/vitehub-ui/SKILL.md")), "the skill is installed");
       if (!app.reka) {
         for (const file of filesUnder(installed)) assert.doesNotMatch(await readFile(file, "utf8"), /reka-ui/, relative(cwd, file));
         const manifest = JSON.parse(await readFile(join(cwd, "package.json"), "utf8"));
@@ -502,6 +505,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
       assert.doesNotMatch(await readFile(join(cwd, app.css), "utf8"), /@layer\s+ui-sdk/, `${app.css} declares no ui-sdk layer`);
 
       await exec("npm", ["run", "build"], cwd);
+      if (publishedOnly) return;
       if (app.serve === "nitro") {
         const css = filesUnder(join(cwd, ".output/public/_nuxt")).filter((file) => file.endsWith(".css"));
         const sources = await Promise.all(css.map(async (file) => ({ file, content: await readFile(file, "utf8") })));
