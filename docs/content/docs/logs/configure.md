@@ -6,6 +6,15 @@ description: "Pass Evlog options through the ViteHub logs option, log browser er
 icon: i-lucide-logs
 ---
 
+## Turn on Logs
+
+Logs has two modes. Pick one in the ViteHub options of the app:
+
+- `logs: true` captures the events of the dev server in memory. Use it in development. See [Get started](/docs/logs/get-started).
+- `logs: { source: './server/logs.ts' }` reads the events of the log backend that you already use. Use it in production. See [Read an existing backend](#read-an-existing-backend).
+
+The Logs section of the Console shows the events of either mode. Without `logs`, it asks you to connect a log source.
+
 ## Evlog options
 
 Logs reads Evlog events. Pass native Evlog options under `observability.evlog`:

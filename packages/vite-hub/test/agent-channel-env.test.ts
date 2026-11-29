@@ -39,6 +39,10 @@ it("adds canonical sources for discovered gateway and Channel fields", async () 
     expect(description).toContain("VITEHUB_CLIPROXY_API_KEY")
     expect(description).toContain("VITEHUB_CLOUDFLARE_ACCESS_CLIENT_SECRET")
     expect(description).toContain("VITEHUB_TELEGRAM_BOT_TOKEN")
+    const { describeServerEnv } = await import(join(root, ".vitehub", "env", "description.mjs")) as { describeServerEnv: () => { entries: { path?: string, description?: string }[] } }
+    const entries = describeServerEnv().entries
+    expect(entries.length).toBeGreaterThan(0)
+    expect(entries.filter(entry => !entry.description).map(entry => entry.path)).toEqual([])
     const server = await readFile(join(root, ".vitehub", "env", "server.mjs"), "utf8")
     expect(server).toContain("VITEHUB_CLIPROXY_API_KEY")
     expect(server).toContain("CLIPROXY_API_KEY")
