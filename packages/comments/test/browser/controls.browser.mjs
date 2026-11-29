@@ -128,31 +128,51 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     assert.equal(await eye.getAttribute("aria-label"), "Hide comments")
   })
 
-  await t.test("a folded pill leaves c to the page, an open pill takes it first, and Shift+C works in both", async () => {
+  await t.test("a folded pill leaves c and b to the page in any mode, an open pill takes them first, and Shift+C works in both", async () => {
     await page.evaluate(() => {
       window.pageKeys = 0
-      addEventListener("keydown", (event) => { if (event.key.toLowerCase() === "c") window.pageKeys++ })
+      addEventListener("keydown", (event) => { if (["c", "b"].includes(event.key.toLowerCase())) window.pageKeys++ })
     })
-    const pageKeys = () => page.evaluate(() => window.pageKeys)
     const pill = page.locator("vitehub-pill")
+    const fold = async (name) => {
+      await pill.getByRole("button", { name: `${name} ViteHub tools` }).click()
+      await page.waitForFunction(folded => document.querySelector("vitehub-pill").hasAttribute("collapsed") === folded, name === "Hide")
+    }
+    const highlighting = () => page.evaluate(() => Boolean(document.querySelector("vitehub-marker")))
+    const pageKeys = () => page.evaluate(() => window.pageKeys)
     const eye = tool.locator("button.eye")
-    await pill.getByRole("button", { name: "Hide ViteHub tools" }).click()
-    await page.waitForFunction(() => document.querySelector("vitehub-pill").hasAttribute("collapsed"))
+    await fold("Hide")
     await page.keyboard.press("c")
     assert.equal(await pageKeys(), 1)
     assert.equal(await commentMode(), false)
     await page.keyboard.press("Shift+C")
     assert.equal(await eye.getAttribute("aria-label"), "Show comments")
     assert.equal(await pageKeys(), 1)
-    await pill.getByRole("button", { name: "Show ViteHub tools" }).click()
-    await page.waitForFunction(() => !document.querySelector("vitehub-pill").hasAttribute("collapsed"))
+    await fold("Show")
     await page.keyboard.press("Shift+C")
     assert.equal(await eye.getAttribute("aria-label"), "Hide comments")
     await page.keyboard.press("c")
     await page.waitForFunction(() => document.documentElement.classList.contains("vitehub-comment-mode"))
     assert.equal(await pageKeys(), 1)
+
+    await fold("Hide")
     await page.keyboard.press("c")
+    assert.equal(await pageKeys(), 2)
+    assert.equal(await commentMode(), true)
+    await page.keyboard.press("Escape")
     await page.waitForFunction(() => !document.documentElement.classList.contains("vitehub-comment-mode"))
+    await fold("Show")
+
+    await page.keyboard.press("b")
+    await page.waitForFunction(() => Boolean(document.querySelector("vitehub-marker")))
+    assert.equal(await pageKeys(), 2)
+    await fold("Hide")
+    await page.keyboard.press("b")
+    assert.equal(await pageKeys(), 3)
+    assert.equal(await highlighting(), true)
+    await page.keyboard.press("Escape")
+    await page.waitForFunction(() => !document.querySelector("vitehub-marker"))
+    await fold("Show")
   })
 
   const panel = page.locator("[data-slot='comment-panel']")

@@ -59,7 +59,7 @@ it("toggles pin visibility only once while Shift+C is held", async () => {
   }
 })
 
-it("leaves the letter keys to the page while the pill is folded, and takes them first while it is open", async () => {
+it("leaves the letter keys to the page while the pill is folded, in any mode, and takes them first while it is open", async () => {
   await serveComments({ identify: () => author })
   const tools = pageTools()
   const { bar, pill } = tools
@@ -88,6 +88,14 @@ it("leaves the letter keys to the page while the pill is folded, and takes them 
     await vi.waitFor(() => expect(commentMode()).toBe(true))
     expect(tool(bar, "Stop commenting (C)")).not.toBeNull()
     expect(pageKeys).toBe(1)
+
+    pill.setAttribute("collapsed", "")
+    press(document.body, "c")
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(pageKeys).toBe(2)
+    expect(commentMode()).toBe(true)
+    press(document.body, "Escape")
+    await vi.waitFor(() => expect(commentMode()).toBe(false))
   }
   finally {
     window.removeEventListener("keydown", pageKey)

@@ -1275,11 +1275,14 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     editElement: () => edit.element,
     startEdit: element => edit.start(element),
     key(event) {
-      const inEditedField = Boolean(edit.element && event.composedPath().includes(edit.element))
-      if (event.key === "Escape" && editing.value && !inEditedField) {
+      if (event.key === "Escape" && editing.value) {
         setMode("view")
         return
       }
+      const pillFolded = context?.bar.parentElement?.hasAttribute("collapsed") === true
+      const plainLetter = /^[a-z]$/i.test(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey
+      const shiftC = event.shiftKey && event.key.toLowerCase() === "c"
+      if (pillFolded && plainLetter && !shiftC) return
       if (marking.value && !(event.key === "b" && markTip.value === "marker")) {
         const tip = tipOfKey(event)
         if (tip) pickTip(tip)
@@ -1291,13 +1294,11 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
         return
       }
       if (isTyping(event) || event.metaKey || event.ctrlKey || event.altKey) return
-      if (event.shiftKey && event.key.toLowerCase() === "c" && canComment.value) {
+      if (shiftC && canComment.value) {
         keepFromPage(event)
         if (!event.repeat) toggleVisibility()
         return
       }
-      const pillFolded = context?.bar.parentElement?.hasAttribute("collapsed") === true
-      if (mode.value === "view" && pillFolded) return
       if (event.key === "c" && !event.shiftKey && canComment.value) {
         keepFromPage(event)
         if (!commentOnSelection()) setMode(commentOn.value ? "view" : "comment")

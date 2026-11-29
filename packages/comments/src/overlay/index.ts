@@ -190,7 +190,7 @@ class CommentsOverlay extends HTMLElement {
     this.on(document, "pointermove", event => this.pointerMoved(event), { passive: true })
     this.on(document, "pointerleave" as keyof DocumentEventMap, () => this.control?.leave())
     this.on(document, "click", event => this.clicked(event), { capture: true })
-    this.on(document, "keydown", event => this.control?.key(event), { capture: true })
+    this.on(document, "keydown", event => this.control?.key(event))
     this.on(document, "visibilitychange", () => {
       if (document.visibilityState === "visible") this.control?.refresh()
     })
