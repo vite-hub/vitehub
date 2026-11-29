@@ -173,6 +173,36 @@ export default defineAuth({ database: "memory" })` } : {},
     expect(config.plugins.filter(plugin => plugin.name === "@vite-hub/database/vite")).toHaveLength(1)
   })
 
+  it.each(["serve", "build"] as const)("rejects promised Database owners before configResolved in %s", async (command) => {
+    const root = await createProject({ "package.json": "{}\n" })
+    vi.spyOn(process, "cwd").mockReturnValue(root)
+    for (const nested of [false, true]) {
+      const configResolved = vi.fn()
+      const databasePlugin: Plugin = { ...hubDatabase() as unknown as Plugin, configResolved }
+      const option: PluginOption = nested ? [false, [databasePlugin]] : databasePlugin
+      const plugins = [vitehub({ host: "node", database: true, env: false }), Promise.resolve(option)]
+
+      await expect(resolveConfig(serverBuild(root, plugins), command)).rejects.toMatchObject({ code: "VITE_HUB_DATABASE_PLUGIN_CONFLICT" })
+      expect(configResolved).not.toHaveBeenCalled()
+    }
+  })
+
+  it("ignores promised Database plugins inactive for the command or mode", async () => {
+    const root = await createProject({ "package.json": "{}\n" })
+    vi.spyOn(process, "cwd").mockReturnValue(root)
+    const databasePlugin = hubDatabase() as unknown as Plugin
+    const plugins: PluginOption[] = [
+      vitehub({ host: "node", database: true, env: false }),
+      Promise.resolve([
+        { ...databasePlugin, apply: "serve" },
+        { ...databasePlugin, apply: config => config.mode !== "production" },
+      ]),
+    ]
+
+    const config = await resolveConfig(serverBuild(root, plugins), "build")
+    expect(config.plugins.filter(plugin => plugin.name === "@vite-hub/database/vite")).toHaveLength(1)
+  })
+
   it("explains the db commands when `database: false` hides Database Definitions", async () => {
     const root = await createProject({ "server/databases/default.ts": databaseDefinition })
     vi.spyOn(process, "cwd").mockReturnValue(root)

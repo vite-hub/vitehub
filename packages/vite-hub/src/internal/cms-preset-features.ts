@@ -1,6 +1,7 @@
 import { relative, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { flattenPluginOptions as resolvePluginOptions } from "@vite-hub/internal/contributions"
 import { hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
 import { parseAst } from "vite"
 
@@ -256,13 +257,17 @@ export function withCmsPresetPlugins<T extends CmsPresetFeatureOptions>(options:
 function databaseOwnerGuard(): Plugin {
   return {
     name: "vite-hub/database-owner",
-    apply(config, env) {
-      const directOwner = flattenPluginOptions(config.plugins, []).some(plugin =>
-        isPluginObject(plugin) && plugin.name === databasePluginName && !integratedDatabasePlugins.has(plugin)
-        && (typeof plugin.apply === "function" ? plugin.apply(config, env) : !plugin.apply || plugin.apply === env.command),
-      )
-      if (directOwner) throw viteHubErrorDiagnostics.VITE_HUB_DATABASE_PLUGIN_CONFLICT()
-      return false
+    enforce: "pre",
+    config: {
+      order: "pre",
+      async handler(config, env) {
+        const plugins = await resolvePluginOptions(config.plugins)
+        const directOwner = plugins.some(plugin =>
+          isPluginObject(plugin) && plugin.name === databasePluginName && !integratedDatabasePlugins.has(plugin)
+          && (typeof plugin.apply === "function" ? plugin.apply({ ...config, mode: env.mode }, env) : !plugin.apply || plugin.apply === env.command),
+        )
+        if (directOwner) throw viteHubErrorDiagnostics.VITE_HUB_DATABASE_PLUGIN_CONFLICT()
+      },
     },
   }
 }

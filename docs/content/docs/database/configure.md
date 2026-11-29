@@ -10,6 +10,8 @@ icon: i-lucide-sliders-horizontal
 
 Pass these options to `database`. With `@vite-hub/database` alone, `hubDatabase()` accepts the same options. Do not add `hubDatabase()` next to `vitehub()`: the config then fails with `VITE_HUB_DATABASE_PLUGIN_CONFLICT`.
 
+To migrate, remove `hubDatabase()` from the Vite plugins and move its options to `vitehub({ database: { ... } })`. If you have no options to move, set `database: true` to turn Database on explicitly, for example for a Definition in `src/database.ts`. A Definition in `server/databases/` turns Database on when `database` is unset.
+
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
 ```ts [nuxt.config.ts]
