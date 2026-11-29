@@ -317,7 +317,7 @@ const { data: page } = await useFetch("/api/content/get/docs/introduction")
 
 With the framework distribution, import from `vite-hub/ui`. There is no separate Comark UI install, component map, or stylesheet to configure. Pass `components` only to override a renderer for your application.
 
-Without Vue, `renderContentHtml(await content.get(path), { components? })` renders a parsed document to an HTML string with the same Comark UI preset. The app does not import `@comark/html`.
+Without Vue, `renderContentHtml(document)` renders a parsed document to an HTML string with the same Comark UI preset. Read the document with `content.get(path)` or `posts.get(id)` and check that it exists before rendering. The app does not import `@comark/html`.
 
 Content bundles Comark UI's parser and editor implementation. The Tiptap packages of `@vite-hub/content/editor` are optional peers: an app that edits Content installs `@tiptap/core`, `@tiptap/pm`, `@tiptap/starter-kit`, `@tiptap/extension-image`, `@tiptap/extension-list`, and `@tiptap/extension-table`. In Node, the editor import gives `CONTENT_EDITOR_PACKAGES_MISSING` if an editor package is missing. A bundler can report the missing package at build time instead.
 

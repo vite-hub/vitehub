@@ -426,6 +426,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass `ref: \"draft\"` or `ref: \"published\"`, or omit `ref`.",
       why: ({ ref }: { ref: unknown }) => `[vitehub] Content ref must be "draft" or "published", received ${JSON.stringify(ref)}.`,
     },
+    CONTENT_RENDER_NODES_MISSING: {
+      fix: "Pass a document from `get()`: `renderContentHtml(await content.get(path))` or `renderContentHtml(await content.collection(name).get(id))`. `list()` items and JSON or YAML documents have no Markdown to render.",
+      why: "[vitehub] renderContentHtml() got a document without `nodes`.",
+    },
     CONTENT_RESOLVE_PATH_INVALID: {
       fix: "Pass an app path as a string, such as `/blog/hello`, to `content.resolve()`.",
       why: () => "[vitehub] Content resolve() requires an app path such as \"/blog/hello\".",
