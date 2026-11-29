@@ -15,6 +15,9 @@ const channelFactoryModules = new Set(["@vite-hub/agent/channels", "vite-hub/cha
 const capabilityFactoryModules = new Set(["@vite-hub/agent/capabilities", "vite-hub/agent/capabilities"])
 const gatewayFactoryModules = new Set(["@vite-hub/gateways", "vite-hub/gateways"])
 const agentModules = new Set(["@vite-hub/agent", "vite-hub/agent"])
+const presetChannelKinds: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bfrom\s*["'](?:@vite-hub|vite-hub)\/presets\/labeller["']/, "gmail"],
+]
 
 /** One built-in Channel use in an Agent file. `optionKeys` is undefined when the options are not a static object literal. */
 export interface DiscoveredChannelUse {
@@ -937,7 +940,8 @@ export function discoverAgentChannelEnv(options: { rootDir: string, serverDirs?:
   ])
   for (const handler of handlers) {
     const source = readFileSync(handler, "utf8")
-    for (const { kind, optionKeys } of discoverBuiltInChannelUses(source, Object.keys(fields), { typescript: /\.(?:c|m)?ts$/i.test(handler) })) {
+    const presetUses = presetChannelKinds.filter(([module]) => module.test(source)).map(([, kind]) => ({ kind, optionKeys: undefined }))
+    for (const { kind, optionKeys } of [...discoverBuiltInChannelUses(source, Object.keys(fields), { typescript: /\.(?:c|m)?ts$/i.test(handler) }), ...presetUses]) {
       const group = declared[kind] ??= {}
       for (const [field, spec] of Object.entries(fields[kind] ?? {})) {
         const entry = group[field] ??= { names: [...spec.names], required: false, secret: spec.secret === true, ...(spec.canonical === false ? { canonical: false as const } : {}), description: spec.description }

@@ -1599,3 +1599,28 @@ it.each(["gitlab", "forgejo"] as const)("discovers and reads the shared %s Chann
   expect(await channelEnvValue(kind, "token", context)).toBe("host-token")
   expect(await channelEnvValue(kind, "baseUrl", context)).toBe("https://host.test")
 })
+
+describe("Gmail Channel Env", () => {
+  it.each([
+    ["a gmail() Channel", `import { defineAgent } from "vite-hub/agent"\nimport { gmail } from "vite-hub/channels/adapters"\nexport default defineAgent({ channels: { gmail: gmail({ dryRun: true }) } })`],
+    ["an Agent that extends the labeller preset", `import { defineAgent } from "vite-hub/agent"\nimport { labeller } from "vite-hub/presets/labeller"\nexport default defineAgent({ extends: labeller, options: { labels: {} } })`],
+    ["an Agent that extends the scoped labeller preset", `import { defineAgent } from "vite-hub/agent"\nimport { labeller as base } from "@vite-hub/presets/labeller"\nexport default defineAgent({ extends: base })`],
+  ])("declares the optional Gmail keys for %s", async (_name, source) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-gmail-env-"))
+    try {
+      await mkdir(join(root, "server", "agents"), { recursive: true })
+      await writeFile(join(root, "server", "agents", "mail.ts"), source)
+      const gmail = discoverAgentChannelEnv({ rootDir: root }).gmail
+      expect(Object.keys(gmail ?? {}).sort()).toEqual(["clientId", "clientSecret", "pubsubAudience", "pubsubServiceAccount", "pubsubSubscription", "pubsubTopic", "refreshToken"])
+      expect(gmail?.refreshToken).toEqual({ names: ["GMAIL_REFRESH_TOKEN"], required: false, secret: true, description: expect.any(String) })
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it("names the same variables as the Gmail Channel runtime", async () => {
+    const { gmailEnvNames } = await import("../src/internal/gmail-channel.ts")
+    expect(Object.fromEntries(Object.entries(builtInChannelEnv.gmail).map(([field, { names }]) => [field, names.at(-1)]))).toEqual(gmailEnvNames)
+  })
+})
