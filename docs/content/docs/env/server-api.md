@@ -274,11 +274,11 @@ This GitHub token lets the app fetch Sources. It is not the model or shell crede
 
 `useServerEnv()` stays synchronous for host and literal values, but throws `ENV_ASYNC_REQUIRED` for a provider field. `loadServerEnv()` and `runWithServerEnv()` load the full snapshot.
 
-`describeServerEnv()` lists declarations without reading values or calling provider `read()`. Each entry has the path, the declaration's `description` if set, the [variable names](/docs/env/configure#variable-names) an env declaration reads in read order, source kind, provider alias, secret and required flags, whether a default exists, and the value type, such as `boolean` or `"draft" | "send"`. It leaves out defaults, provider keys, and provider module paths. `inspectServerEnv()` entries also report `via` and `conflict`; see [Variable names](/docs/env/configure#variable-names).
+`describeServerEnv()` lists declarations without reading values or calling provider `read()`. Each entry has the path, the declaration's `description` if set, the [variable names](/docs/env/configure#variable-names) an env declaration reads in read order, source kind, provider alias, secret and required flags, whether a default exists, and the value type, such as `boolean` or `"draft" | "send"`. It leaves out defaults, provider keys, and provider module paths.
 
 The Console Env section shows this metadata behind Console access. Host variables stay read-only.
 
-`inspectServerEnv()` loads providers the same way. Each entry has every `describeServerEnv()` field, the variable `name` that supplied an env value, and a status: `available`, `defaulted`, `missing`, `invalid`, or `error`.
+`inspectServerEnv()` loads providers the same way as `loadServerEnv()`. Each entry has every `describeServerEnv()` field and a status: `available`, `defaulted`, `missing`, `invalid`, or `error`. For host variables it can also report the `name` that supplied the value, `via`, and `conflict`; see [Variable names](/docs/env/configure#variable-names).
 
 For a host-variable checklist, call this server utility only after the setup route has verified the caller's permission to view setup. Check permission before inspection: it can read providers and returns metadata about secret declarations.
 
