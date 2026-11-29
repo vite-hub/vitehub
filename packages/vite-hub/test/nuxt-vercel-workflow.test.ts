@@ -13,6 +13,7 @@ it("writes the native Vercel Workflow functions when Nuxt builds Nitro after Vit
       "package.json": JSON.stringify({ private: true, type: "module" }),
       "app.vue": "<template><div /></template>\n",
       "nuxt.config.ts": "export default defineNuxtConfig({ modules: [\"vite-hub/nuxt\"], experimental: { nitroViteEnvironment: false }, vitehub: { host: \"vercel\", env: false, workflow: true } })\n",
+      "server/realtime/room.ts": "import { defineRealtime } from \"vite-hub/realtime\"\n\nexport default defineRealtime({ access: \"public\", document: false })\n",
       "server/workflows/welcome/index.ts": [
         "import { defineWorkflow } from \"vite-hub/workflow\"",
         "",
