@@ -668,6 +668,8 @@ describe("vitehub deploy", () => {
     const result = await deploy(["--no-build", "--yes"], root, {})
     expect(result.exitCode).toBe(3)
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_HOST_UNSUPPORTED")
+    expect(result.json.error?.fix).toContain("docker build -t <name> .output")
+    expect(result.json.error?.fix).toContain("`vitehub apps link <url>`")
   })
 
   it("prints the URL", async () => {

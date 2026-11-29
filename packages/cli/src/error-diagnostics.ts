@@ -188,7 +188,7 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ dir }: { dir?: unknown }) => `${String(dir)} does not declare a supported Nuxt version. ViteHub needs Nitro 3, which runs on Nuxt 4.7 with the nitro package, or on Nuxt 5. ViteHub did not adopt it.`,
     },
     SETUP_DEPLOY_HOST_UNSUPPORTED: {
-      fix: "Set `host` in vitehub() to cloudflare, vercel, netlify, or deno, or start the Node server from `.output` yourself.",
+      fix: "Run the Node server yourself: a production build writes `.output/Dockerfile` by default, so run `docker build -t <name> .output`, or run `node .output/server/index.mjs`. Then run `vitehub apps link <url>` with its public URL to link it in the Console. Or set `host` in vitehub() to cloudflare, vercel, netlify, or deno.",
       why: ({ host }: { host?: unknown }) => `\`vitehub deploy\` has no upload for the ${String(host)} host.`,
     },
     SETUP_DEPLOY_CREDENTIALS_MISSING: {

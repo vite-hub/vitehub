@@ -586,7 +586,7 @@ The app is deployed, and it serves production, but a `deploy.check` path did not
 
 ### `SETUP_DEPLOY_HOST_UNSUPPORTED`
 
-The host is `node`. Start the server in `.output` yourself. The command exits with `3`.
+The host is `node`, and `vitehub deploy` has no upload for it. A production build writes `.output/Dockerfile` by default: build the image with `docker build -t <name> .output`, or run `node .output/server/index.mjs`. Then link the app in the Console with `vitehub apps link <url>` and its public URL. The command exits with `3`.
 
 ### `SETUP_DEPLOY_CREDENTIALS_MISSING`
 
