@@ -328,9 +328,8 @@ function pluginConfigResolvedHandler(plugin: Plugin): HookHandler<NonNullable<Pl
 }
 
 function asReplayResolvedConfig(config: UserConfig): ResolvedConfig {
-  // Vite normally converts alias records before configResolved. The separate Nitro build skips that step.
   if (config.resolve?.alias && !Array.isArray(config.resolve.alias)) {
-    config.resolve.alias = Object.entries(config.resolve.alias).map(([find, replacement]) => ({ find, replacement }))
+    config.resolve = { ...config.resolve, alias: Object.entries(config.resolve.alias).map(([find, replacement]) => ({ find, replacement })) }
   }
   // SAFETY: Nitro replay has applied every Vite config hook and normalized the fields used by ViteHub runtime owners.
   if (!("logger" in config)) Object.assign(config, { logger: createLogger("silent") })
@@ -343,12 +342,12 @@ async function finalizeNitroReplayPlugins(plugins: Plugin[], config: UserConfig,
   const databaseOwners = plugins.filter(plugin => plugin.name === "@vite-hub/database/vite")
   const agentOwners = command === "build" ? plugins.filter(plugin => plugin.name === "@vite-hub/agent/vite") : []
   const consumers = plugins.filter(plugin => plugin.name !== "@vite-hub/database/vite" && replaysNitroConfigResolved(plugin.name, nitroOnly))
-  const resolvedConfig = asReplayResolvedConfig(Object.assign(config, { command }))
+  const resolvedConfig = asReplayResolvedConfig(config)
   for (const plugin of [...databaseOwners, ...agentOwners, ...consumers]) {
     const configResolved = pluginConfigResolvedHandler(plugin)
     if (!configResolved) continue
     // SAFETY: Rollup supplies an opaque plugin context; the replayed hook does not read it.
-    await configResolved.call({} as never, resolvedConfig)
+    await configResolved.call({} as never, plugin.name === "@vite-hub/agent/vite" ? { ...resolvedConfig, command } : resolvedConfig)
   }
 }
 
@@ -846,6 +845,7 @@ async function applyNitroConfig(
     }
   }
 
+  config = { ...config }
   await finalizeNitroReplayPlugins(plugins, config, environment.command, !nuxt.options.experimental?.nitroViteEnvironment)
 
   if (!nuxt.options.dev && !nuxt.options._prepare) {

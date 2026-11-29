@@ -272,7 +272,6 @@ describe("Default Agent journal on a Node Postgres Database", () => {
     ["Database explicitly disabled", { ...nodeAgent, database: false }, "build", postgres],
     ["an explicit databaseUrl", { ...node, agent: { invocations: { databaseUrl: "libsql://journal.example.com" } } }, "build", postgres],
     ["another host", { ...node, host: "vercel" }, "build", postgres],
-    ["the Deno host", { ...nodeAgent, host: "deno" }, "build", {}],
   ] satisfies Array<[string, ViteHubOptions, "build" | "serve", Record<string, string>]>)("keeps the file journal with %s", async (_, options, command, files) => {
     const { durability, plugin } = await generatedJournalPlugin(options, command, files)
     expect(plugin).not.toContain('database: "default"')
@@ -335,6 +334,7 @@ describe("Default Agent State on a Node Postgres Database", () => {
     ["an explicit libSQL driver without a URL", { ...node, agent: { providers: { state: { driver: "libsql" } } } }, "build", postgres],
     ["an explicit SQLite driver without a URL", { ...node, agent: { providers: { state: { driver: "sqlite" } } } }, "build", postgres],
     ["another host", { ...node, host: "vercel" }, "build", postgres],
+    ["the Deno host", { ...nodeAgent, host: "deno" }, "build", {}],
   ] satisfies Array<[string, ViteHubOptions, "build" | "serve", Record<string, string>]>)("keeps libSQL Agent State with %s", async (_, options, command, files) => {
     const { durability, info, route } = await generatedStatePlugin(options, command, files)
     expect(stateRow(durability)).toMatchObject({ input: { provider: "libsql" } })
