@@ -80,10 +80,12 @@ export function importsOf(content: string): string[] {
 }
 
 const selfName = "@vite-hub/ui";
+const engineImports = new Set([`${selfName}/diffs`, `${selfName}/file-tree`, `${selfName}/highlight`, `${selfName}/markdown`]);
 
 export function dependenciesOf(item: string, contents: string[], versions: Record<string, string>): { registry: string[]; packages: string[] } {
   const registry = new Set<string>();
   const packages = new Set<string>();
+  let uiRange: string | undefined;
   for (const specifier of contents.flatMap(importsOf)) {
     if (specifier.startsWith("./")) continue;
     if (specifier.startsWith("../")) {
@@ -100,9 +102,13 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
       if (!version || !/^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(version)) throw invariantError(`The registry item "${item}" imports ${name}, which packages/ui/package.json does not pin to an exact version.`);
       packages.add(`${name}@${version}`);
     }
-    else if (name === selfName && versions[name]) packages.add(`${name}@${versions[name]}`);
+    else if (name === selfName) {
+      if (engineImports.has(specifier)) uiRange = "^0.6.2";
+      else uiRange ??= "^0.6.1";
+    }
     else packages.add(name);
   }
+  if (uiRange) packages.add(`${selfName}@${uiRange}`);
   return { registry: [...registry].sort(), packages: [...packages].sort() };
 }
 
@@ -115,8 +121,6 @@ function packageVersions(read: RegistrySource["read"]): Record<string, string> {
     if (typeof entries !== "object" || entries === null) continue;
     for (const [name, version] of Object.entries(entries)) if (typeof version === "string") versions[name] = version;
   }
-  const version: unknown = Reflect.get(manifest, "version");
-  if (typeof version === "string") versions[selfName] = `^${version}`;
   return versions;
 }
 

@@ -7,7 +7,7 @@
   "dependencies": [
     "@lucide/vue",
     "@ui-sdk/vue@0.1.0-beta.19",
-    "@vite-hub/ui@^0.6.1"
+    "@vite-hub/ui@^0.6.2"
   ],
   "registryDependencies": [
     "@vitehub/core"

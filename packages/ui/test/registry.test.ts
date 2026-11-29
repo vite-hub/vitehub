@@ -70,14 +70,15 @@ describe("@vitehub registry", () => {
     expect(item("example-status")?.registryDependencies).toEqual(["@vitehub/status"]);
     expect(item("example-copy-button")?.registryDependencies).toEqual(["@vitehub/copy-button"]);
     expect(item("base")?.registryDependencies).toEqual(["@vitehub/theme", "@vitehub/core"]);
-    expect(item("motion")?.dependencies).toEqual([`@vite-hub/ui@^${JSON.parse(read("package.json")).version}`]);
+    expect(item("motion")?.dependencies).toEqual(["@vite-hub/ui@^0.6.1"]);
     expect(item("avatar-stack")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/motion"]);
-    const ui = `@vite-hub/ui@^${JSON.parse(read("package.json")).version}`;
+    const ui = "@vite-hub/ui@^0.6.2";
     expect(item("code-block")?.registryDependencies).toEqual(["@vitehub/copy-button", "@vitehub/core"]);
     expect(item("code-block")?.dependencies).toBeUndefined();
     expect(item("code-view")?.dependencies).toEqual([ui]);
     expect(item("file-tree")?.dependencies).toEqual([ui]);
     expect(item("example-code-block")?.dependencies).toEqual([ui]);
+    expect(dependenciesOf("mixed", ['import "@vite-hub/ui/motion"; import("@vite-hub/ui/diffs");'], {}).packages).toEqual([ui]);
     expect(item("trace")?.registryDependencies).toEqual(["@vitehub/core"]);
     expect(item("trace")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pins["@ui-sdk/vue"]}`]);
     expect(item("trace-run")?.registryDependencies).toEqual(["@vitehub/code-block", "@vitehub/core", "@vitehub/trace"]);
