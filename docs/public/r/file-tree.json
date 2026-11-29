@@ -5,7 +5,7 @@
   "title": "File tree",
   "description": "A file tree with search and a selected path, on the Pierre tree engine of @vite-hub/ui/file-tree.",
   "dependencies": [
-    "@vite-hub/ui@^0.6.2"
+    "@vite-hub/ui@>=0.6.2 <1.0.0"
   ],
   "registryDependencies": [
     "@vitehub/core"
