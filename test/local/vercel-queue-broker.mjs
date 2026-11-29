@@ -56,18 +56,20 @@ export async function createVercelQueueBroker({ consumers, origin, visibilityTim
   function send(topic, payload, headers) {
     const idempotencyKey = headers.get("vqs-idempotency-key")
     const sentKey = idempotencyKey ? `${topic}\0${idempotencyKey}` : undefined
-    if (sentKey && sentKeys.has(sentKey)) return sentKeys.get(sentKey)
+    const createdAt = new Date()
+    const previous = sentKey ? sentKeys.get(sentKey) : undefined
+    if (previous && createdAt < previous.expiresAt) return previous.messageId
     const messageId = `msg_${randomUUID()}`
     const delaySeconds = readSeconds(headers, "vqs-delay-seconds") ?? 0
     const retentionSeconds = readSeconds(headers, "vqs-retention-seconds") ?? defaultRetentionSeconds
-    const createdAt = new Date()
+    const expiresAt = new Date(createdAt.getTime() + retentionSeconds * 1000)
     for (const consumer of consumers.filter(candidate => candidate.topic === topic)) {
       const message = {
         consumer,
         contentType: headers.get("content-type") ?? "application/json",
         createdAt,
         deliveryCount: 0,
-        expiresAt: new Date(createdAt.getTime() + retentionSeconds * 1000),
+        expiresAt,
         messageId,
         payload,
         receiptHandle: undefined,
@@ -76,7 +78,7 @@ export async function createVercelQueueBroker({ consumers, origin, visibilityTim
       messages.set(`${consumer.consumer}\0${messageId}`, message)
       leaseFor(message, delaySeconds)
     }
-    if (sentKey) sentKeys.set(sentKey, messageId)
+    if (sentKey) sentKeys.set(sentKey, { expiresAt, messageId })
     return messageId
   }
 

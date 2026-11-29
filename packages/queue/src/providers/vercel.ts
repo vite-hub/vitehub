@@ -111,7 +111,8 @@ function readLocalVercelQueueBroker(): Pick<VercelQueueClientOptions, "resolveBa
   const baseUrl = process.env.VERCEL_QUEUE_BASE_URL
   if (!baseUrl || process.env.VERCEL_DEPLOYMENT_ID) return undefined
   const token = process.env.VERCEL_QUEUE_TOKEN
-  if (!URL.canParse(baseUrl) || !token) throw queueErrorDiagnostics.QUEUE_VERCEL_LOCAL_BROKER_INVALID()
+  const protocol = URL.parse(baseUrl)?.protocol
+  if ((protocol !== "http:" && protocol !== "https:") || !token) throw queueErrorDiagnostics.QUEUE_VERCEL_LOCAL_BROKER_INVALID()
   return { resolveBaseUrl: () => new URL(baseUrl), token }
 }
 

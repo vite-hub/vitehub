@@ -103,7 +103,44 @@ export async function createVercelBridge({ outputDir, port, env = {} }) {
   const queueBroker = queueConsumers.length && !process.env.VERCEL_QUEUE_BASE_URL
     ? await createVercelQueueBroker({ consumers: queueConsumers, origin: `http://127.0.0.1:${port}` })
     : undefined
+  const previousBrokerEnv = {
+    VERCEL_QUEUE_BASE_URL: process.env.VERCEL_QUEUE_BASE_URL,
+    VERCEL_QUEUE_TOKEN: process.env.VERCEL_QUEUE_TOKEN,
+  }
+  async function closeBroker() {
+    if (!queueBroker) return
+    try {
+      await queueBroker.close()
+    }
+    finally {
+      for (const [key, value] of Object.entries(previousBrokerEnv)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  }
+
   if (queueBroker) Object.assign(process.env, { VERCEL_QUEUE_BASE_URL: queueBroker.baseUrl, VERCEL_QUEUE_TOKEN: queueBroker.token })
+  try {
+    const server = await startVercelBridge(outputDir, port, queueConsumers)
+    return {
+      close: async () => {
+        try {
+          await closeBroker()
+        }
+        finally {
+          await new Promise(resolvePromise => server.close(resolvePromise))
+        }
+      },
+    }
+  }
+  catch (error) {
+    await closeBroker()
+    throw error
+  }
+}
+
+async function startVercelBridge(outputDir, port, queueConsumers) {
   const serverHandler = await loadFunction(outputDir, "__server.func")
   const staticDir = resolve(outputDir, "static")
   const staticRoot = existsSync(staticDir) ? await realpath(staticDir) : undefined
@@ -164,14 +201,5 @@ export async function createVercelBridge({ outputDir, port, env = {} }) {
     server.listen(port, "127.0.0.1", resolvePromise)
   })
 
-  return {
-    close: async () => {
-      if (queueBroker) {
-        await queueBroker.close()
-        delete process.env.VERCEL_QUEUE_BASE_URL
-        delete process.env.VERCEL_QUEUE_TOKEN
-      }
-      await new Promise(resolvePromise => server.close(resolvePromise))
-    },
-  }
+  return server
 }

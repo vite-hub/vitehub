@@ -1452,6 +1452,7 @@ describe("vercel provider", () => {
   it.each([
     { baseUrl: "http://127.0.0.1:4100", token: undefined },
     { baseUrl: "127.0.0.1:4100", token: "local-token" },
+    { baseUrl: "localhost:4100", token: "local-token" },
   ])("rejects an incomplete local Vercel Queue broker $baseUrl", async ({ baseUrl, token }) => {
     process.env.VERCEL_QUEUE_BASE_URL = baseUrl
     if (token) process.env.VERCEL_QUEUE_TOKEN = token
