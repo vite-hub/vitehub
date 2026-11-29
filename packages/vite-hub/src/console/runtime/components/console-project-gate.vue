@@ -198,7 +198,6 @@ onMounted(() => {
 
 .vitehub-project-gate__host {
   align-items: center;
-  border-top: 1px solid var(--border);
   color: var(--ui-text-dimmed);
   display: flex;
   font-size: 0.75rem;

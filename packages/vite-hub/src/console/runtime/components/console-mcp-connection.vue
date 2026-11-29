@@ -155,7 +155,7 @@ async function disconnect(): Promise<void> {
       </template>
     </ConsolePageHeader>
 
-    <section class="shrink-0 border-b border-default" aria-label="Connection">
+    <section class="shrink-0" aria-label="Connection">
       <div class="vitehub-console-page grid grid-cols-1 gap-4">
         <div class="flex min-w-0 items-center gap-3">
           <UAvatar :src="connection.identity?.picture" :alt="account.primary" :text="consoleInitials(account.primary)" size="lg" />
