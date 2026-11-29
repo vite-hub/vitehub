@@ -476,7 +476,14 @@ interface DefinitionCloudflareConfig {
   opaqueHttpOnly?: boolean
   /** For an opaque value: the binding that the source shows. */
   opaqueBinding?: string
+  opaqueHttp?: boolean
   value?: CloudflareD1BindingConfig
+}
+
+export function definitionMayUseUnreadD1Http(file: string): boolean {
+  if (!existsSync(file)) return false
+  const cloudflare = readDefinitionCloudflareConfig(file)
+  return cloudflare.resource === "opaque" ? cloudflare.opaqueHttpOnly !== false : cloudflare.opaqueHttp === true
 }
 
 function readDefinitionCloudflareConfig(file: string): DefinitionCloudflareConfig {
@@ -532,6 +539,7 @@ function readDefinitionCloudflareConfig(file: string): DefinitionCloudflareConfi
           url: readConfigValue(httpBody, "url"),
         } satisfies CloudflareD1HttpConfig
       : undefined
+  const opaqueHttp = httpExpression !== undefined && !isUndefinedIdentifier(httpExpression) && httpExpression.type !== "Literal" && !httpBody
   const readReplicationExpression = property("readReplication")
   const value: CloudflareD1BindingConfig = {
     binding: readStringExpression(property("binding")),
@@ -552,6 +560,7 @@ function readDefinitionCloudflareConfig(file: string): DefinitionCloudflareConfi
     resource,
     configured,
     ownsOpaqueResource: false,
+    ...(opaqueHttp ? { opaqueHttp } : {}),
     ...(readReplicationProjection ? { readReplication: readReplicationProjection } : {}),
     ...(Object.values(value).some(item => typeof item !== "undefined") ? { value } : {}),
   }

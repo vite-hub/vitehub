@@ -8,6 +8,7 @@ export interface BuiltInEnvField {
   /** Host variable names in lookup order. */
   names: readonly [string, ...string[]]
   secret?: true
+  canonical?: false
   /**
    * The value is required when an Agent uses the factory without one of these option keys.
    * Omit it to keep the value optional.
