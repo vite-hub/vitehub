@@ -7,7 +7,7 @@ navigation.order: 2
 icon: i-lucide-rocket
 ---
 
-You build a project list that shows the last projects at once on a reload, then the new ones when the server answers. You need a Nuxt app, or a Vue app with Vite, and a route that returns the projects as JSON, such as `GET /api/projects`.
+On a reload, a list that the browser fetches shows a spinner until the server answers. You build a project list that shows the last projects at once in its place, then the new ones when the server answers. You need a Nuxt app, or a Vue app with Vite, and a route that returns the projects as JSON, such as `GET /api/projects`.
 
 ::tutorial-step{title="Install Device"}
 ## Install Device

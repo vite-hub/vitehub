@@ -2,52 +2,72 @@
 title: Device
 layout: landing
 navigation.title: Overview
-description: Show the last server answer at once from the browser, for the signed-in account, then refresh it.
+description: Show the last server answer on a reload in place of a spinner, then ask the server again. The copies belong to the signed-in account.
 navigation.order: 1
 icon: i-lucide-hard-drive
 ---
 
-::product-hero{tagline="Show the last server answer at once, from the device, for the signed-in account. Then ask the server again."}
+::product-hero{tagline="A reload shows the last project list at once, not a spinner. Then the page asks the server again and shows the new list."}
   :::code-tree
-  ```ts [src/main.ts]
-  import { createApp } from 'vue'
-  import { openDevice } from 'vite-hub/device'
-  import App from './App.vue'
-
-  // Read the stored answers before the first render
-  await openDevice({ version: '1' })
-  createApp(App).mount('#app')
+  ```ts [nuxt.config.ts]
+  export default defineNuxtConfig({
+    // Opens the device and auto-imports useStoredFetch()
+    modules: ['vite-hub/nuxt'],
+    vitehub: { device: { version: '1' } },
+  })
   ```
 
-  ```vue [src/components/ProjectList.vue]
+  ```vue [app/components/ProjectList.vue] fragment
   <script setup lang="ts">
-  import { useStoredFetch } from 'vite-hub/device/vue'
-
-  // The last answer at once, then the new one
-  const { data: projects } = useStoredFetch<{ id: string, name: string }[]>('/api/projects', { default: () => [] })
+  // Same shape as useFetch(): the last answer at once, then the new one
+  const { data: projects, storedAt } = useStoredFetch<{ id: string, name: string }[]>('/api/projects', { default: () => [] })
   </script>
 
   <template>
-    <li v-for="project in projects" :key="project.id">{{ project.name }}</li>
+    <p v-if="storedAt">Saved {{ storedAt.toLocaleString() }}. Checking for changes.</p>
+    <ul>
+      <li v-for="project in projects" :key="project.id">{{ project.name }}</li>
+    </ul>
   </template>
   ```
   :::
 ::
 
+## The problem
+
+When the browser fetches the data of a page, each reload starts empty. The screen shows a spinner or an empty list until the server answers, also when the data did not change since the last visit.
+
+Device keeps the last answer of each read in the browser, in IndexedDB. On the next visit, the page shows that copy at once, asks the server again, and replaces the copy with the new answer.
+
+| On a reload | Without Device | With Device |
+| --- | --- | --- |
+| Before the server answers | A spinner or an empty list | The project list from the last visit, and `storedAt` |
+| When the server answers | The project list | The new project list replaces the copy |
+| When the request fails | An error | The copy stays on the screen, and `error` has the failure |
+
+## How you use it
+
+You replace `useFetch()` with `useStoredFetch()`, or `useAsyncData()` with `useStoredData()`. They return `data`, `status`, `error`, and `refresh()`, as the Nuxt composables do, and also `storedAt`, the time of the copy while the screen shows it. In Nuxt, the ViteHub module opens the device and auto-imports them. In a Vue app with Vite, you await `openDevice()` before `app.mount()`.
+
+The "device" is this store of copies in the browser. It holds the copies of one signed-in account:
+
+- **Your account only.** With ViteHub Auth in Nuxt, the module names the signed-in account for you. Without it, your session read names it, or you call `setDeviceAccount()`.
+- **Sign-out deletes them.** A sign-out or another account deletes every copy, in every tab.
+- **No account, no disk.** Until the page names an account, the device stores nothing.
+- **The server still checks every request.** A copy only changes what the screen shows first. Each read still calls your route, and your route checks the session.
+
 ## What you get
 
 | Part | What it does |
 | --- | --- |
-| Stored reads | `useStoredData()` shows the stored answer in the first render, then calls your loader. It has the shape of Nuxt `useAsyncData()`. `useStoredFetch()` does the same for a GET of JSON, and never stores an error answer. |
+| Stored reads | `useStoredFetch()` sends a GET for JSON, and never stores an answer that is not 2xx. `useStoredData()` takes your own loader, for another method or a client SDK. |
 | Nuxt | The ViteHub module opens the device, auto-imports the reads, and with ViteHub Auth, names the account and waits for the copies to go on sign-out. |
-| One account | The device holds the copies of the account that your session read names with its `account` option, or that you name with `setDeviceAccount()`. Another account, or a sign-out, deletes them in every tab. |
-| No account, no disk | The device stores only the answers of loader calls that start after the page names an account, and the answer of the session read that names it. An app that names no account stores nothing. |
 | Caps | A copy older than `maxAge` (7 days by default) does not show. The device keeps at most 5 MB, and deletes the oldest copies first. |
 | Versions | `openDevice({ version })` deletes the copies of another version, so a new build does not show data of an old shape. |
 | Fallback | In a private window or sandboxed frame without IndexedDB, copies stay in memory. |
 | Inspection | `inspectDevice()` returns the account, the storage, and each copy with its key, time, and size. |
 
-A stored copy only changes what the screen shows first. The server still checks every request.
+Device is not a server cache and does not keep writes. To edit rows offline and sync them later, use [Sync](/docs/sync).
 
 ## Next
 
