@@ -9,7 +9,7 @@ import { createServer, mergeConfig, optimizeDeps, resolveConfig } from "vite"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 
-import { AUTH_ABILITIES_ID, AUTH_CLIENT_ID, AUTH_DEFINITION_ID, AUTH_SERVER_ID, createAuthNitroConfig, hubAuth } from "../src/vite.ts"
+import { AUTH_ABILITIES_ID, AUTH_CLIENT_ID, AUTH_DEFINITION_ID, AUTH_SERVER_ID, createAuthNitroConfig, hubAuth, usesAuthDatabase } from "../src/vite.ts"
 
 const tempDirs: string[] = []
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
@@ -780,6 +780,24 @@ describe("Auth tables in the app Database", () => {
     const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
     return await collectDatabaseContributions([plugin], { projectRoot: root, root, rootDir: root })
   }
+
+  it("fails the config of an app that sets database: false with authDatabase()", async () => {
+    const root = await createTempProject()
+    await writeAuthDatabase(root, "authDatabase()")
+    expect(usesAuthDatabase({ projectRoot: root })).toBe(true)
+    const plugin = hubAuth(undefined, { databaseDisabled: true, importBase: "vite-hub/auth" })
+    await expect(resolveConfig({ configFile: false, plugins: [plugin], root }, "build")).rejects.toMatchObject({
+      code: "AUTH_DATABASE_DISABLED",
+      message: expect.stringContaining("server/auth.ts keeps users in the app Database with `authDatabase()`, but `vitehub()` sets `database: false`."),
+    })
+  })
+
+  it("keeps the config of an app that sets database: false without authDatabase()", async () => {
+    const root = await createTempProject()
+    await writeAuth(root, "server/auth.ts", ["  database: 'memory',"])
+    expect(usesAuthDatabase({ projectRoot: root })).toBe(false)
+    await expect(resolveConfig({ configFile: false, plugins: [hubAuth(undefined, { databaseDisabled: true })], root }, "build")).resolves.toBeDefined()
+  })
 
   it("adds the Better Auth tables to the implicit default Database", async () => {
     const root = await createTempProject()
