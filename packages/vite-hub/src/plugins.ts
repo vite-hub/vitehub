@@ -2010,8 +2010,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   }
   if (options.schedule) {
     plugins.push(requireOptionalOwner(ownerModules.scheduleVite, "schedule").hubSchedule({
-      // Vercel cron jobs and Deno.cron call entries outside the Nitro server.
-      ...(plan.host === "vercel" || plan.host === "deno" ? { providerOutput: "standalone" as const } : {}),
+      ...(plan.host === "deno" ? { providerOutput: "standalone" as const } : {}),
       ...scheduleOptionsForHost(plan.host, options.schedule),
       databaseImport: "vite-hub/database",
       importBase: "vite-hub/schedule",
