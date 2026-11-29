@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { TableColumn, TableRow } from "@nuxt/ui";
 import { CopyButton } from "@vite-hub/ui";
-import { useEventListener, useResizeObserver } from "@vueuse/core";
+import { useEventListener, useMediaQuery, useResizeObserver } from "@vueuse/core";
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
@@ -152,6 +152,7 @@ const canGoForward = computed(() =>
     ? database.value.offset + database.value.rows.length < database.value.total
     : false,
 );
+const schemaDiagram = useMediaQuery("(min-width: 640px)");
 const schemaSize = computed(() => {
   const tables = database.value?.tables ?? [];
   return {
@@ -542,7 +543,7 @@ onBeforeUnmount(() => {
                 type="button"
                 :aria-label="`Open ${table.name} rows`"
                 data-focus-inset
-                data-touch-exact
+                :data-touch-exact="schemaDiagram || undefined"
                 @click="openTable(table.name)"
               >
                 <Icon name="i-lucide-table" class="size-3.5 shrink-0 text-dimmed" />
