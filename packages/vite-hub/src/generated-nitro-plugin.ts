@@ -15,7 +15,6 @@ async function writeIfChanged(file: string, contents: string): Promise<void> {
 
 interface GeneratedNitroPluginOptions {
   position?: "start" | "end"
-  /** Declarations to write next to the plugin. `.vitehub/types.d.ts` references them. */
   types?: string
   configure?: (nitro: Record<string, unknown>, env: ConfigEnv) => void
   errorHandler?: () => string
@@ -35,6 +34,7 @@ function registerErrorHandler(config: Record<string, unknown>, file: string, pos
   const modules = Array.isArray(config.modules) ? config.modules : []
   config.modules = [...modules, (nitro: Nitro) => {
     nitro.hooks.hook("build:before", () => {
+      if (position === "before-default" && !nitro.options.dev) return
       const handlers = [nitro.options.errorHandler].flat().filter(entry => entry !== handler)
       handlers.splice(position === "first" ? 0 : -1, 0, handler)
       nitro.options.errorHandler = handlers

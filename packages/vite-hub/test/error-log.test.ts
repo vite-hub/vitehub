@@ -12,20 +12,18 @@ import { errorLogVitePlugin, renderErrorLogNitroHandler, renderErrorLogNitroPlug
 
 type ErrorHook = (error: unknown, context?: { event?: { req: { url: string, method: string } }, tags?: string[] }) => void
 
-/** Evaluates the generated plugin with the runtime normalizer and returns its `error` hook. */
-function errorHook(h3?: { config: { silent?: boolean } }): ErrorHook {
+function errorHook(): ErrorHook {
   const source = renderErrorLogNitroPlugin()
     .replace(`import { normalizeRuntimeDiagnosticError } from "vite-hub/runtime"`, "")
     .replace("export default function", "return function")
   // eslint-disable-next-line no-new-func -- evaluates the generated module body without a loader.
   const plugin = new Function("normalizeRuntimeDiagnosticError", source)(normalizeRuntimeDiagnosticError) as (app: unknown) => void
   let hook: ErrorHook | undefined
-  plugin({ h3, hooks: { hook: (name: string, handler: ErrorHook) => { if (name === "error") hook = handler } } })
+  plugin({ hooks: { hook: (name: string, handler: ErrorHook) => { if (name === "error") hook = handler } } })
   if (!hook) throw new Error("The plugin did not register an error hook.")
   return hook
 }
 
-/** An unhandled error as h3 passes it to Nitro: an HTTPError wrapper whose cause is the thrown error. */
 function unhandled(thrown: Error) {
   return Object.assign(new Error("HTTPError", { cause: thrown }), {
     status: 502,
@@ -65,12 +63,6 @@ describe("generated error log Nitro plugin", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     errorHook()(Object.assign(new Error("Unauthorized"), { status: 401 }), { event: { req: new Request("https://app.test/api/sync") } })
     expect(log).not.toHaveBeenCalled()
-  })
-
-  it("turns off the h3 log of the same error", () => {
-    const h3 = { config: { silent: false } }
-    errorHook(h3)
-    expect(h3.config.silent).toBe(true)
   })
 
   it("answers with Nitro's default response and asks it not to log the error again", async () => {
@@ -168,23 +160,38 @@ describe("generated result error Nitro handler", () => {
   })
 
   it.each([
-    { dev: true, observability: false, inline: false },
-    { dev: false, observability: true, inline: false },
-    { dev: false, observability: false, inline: true },
-  ])("preserves custom handlers and error headers in Nitro dispatch (%j)", async ({ dev, observability, inline }) => {
+    { dev: true, observability: false, configForm: "string" },
+    { dev: true, observability: false, configForm: "array" },
+    { dev: false, observability: true, configForm: "string" },
+    { dev: false, observability: false, configForm: "inline" },
+  ])("preserves custom handlers and error headers in Nitro dispatch (%j)", async ({ dev, observability, configForm }) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-result-error-"))
     onTestFinished(() => rm(root, { force: true, recursive: true }))
     await writeFile(join(root, "entry.mjs"), `import { useNitroApp } from "nitro/app"; export const fetch = useNitroApp().fetch`)
-    await writeFile(join(root, "error.mjs"), `export default () => new Response("custom error page", { status: 503 })`)
-    if (!inline) await writeFile(join(root, "nitro.config.mjs"), `export default { errorHandler: "./error.mjs" }`)
+    await writeFile(join(root, "error.mjs"), `export default (_, event) => {
+      if (event.url.pathname === "/fallback") return
+      return new Response("custom error page", { status: 503, headers: { "x-error-handler": "custom" } })
+    }`)
+    if (configForm === "array") {
+      await writeFile(join(root, "decline.mjs"), `export default () => undefined`)
+    }
+    if (configForm !== "inline") {
+      const errorHandler = configForm === "array" ? ["./decline.mjs", "./error.mjs"] : "./error.mjs"
+      await writeFile(join(root, "nitro.config.mjs"), `export default ${JSON.stringify({ errorHandler })}`)
+    }
     await writeFile(join(root, "route.mjs"), `
       import { defineErrors } from "vite-hub/runtime"
       import { installStandardContext } from "@vite-hub/runtime/internal/h3"
+      import { onDispose } from "h3"
       const errors = defineErrors({ docs: "https://example.test", codes: {
         EXAMPLE_CONFLICT: { why: "Conflict.", fix: "Retry.", status: 409 },
       } })
       export default event => {
-        if (event.url.pathname === "/boom") throw new Error("ordinary error")
+        if (event.url.pathname === "/cleanup") {
+          onDispose(event, () => { throw new Error("cleanup failed") })
+          return "ok"
+        }
+        if (["/boom", "/fallback"].includes(event.url.pathname)) throw new Error("ordinary error")
         installStandardContext(event)
         const headers = event["~standard"].res.headers
         headers.set("cache-control", "private, no-store")
@@ -202,7 +209,7 @@ describe("generated result error Nitro handler", () => {
     }
     const nitro = await createNitro({
       ...config.nitro,
-      ...inline && { errorHandler: "./error.mjs" },
+      ...configForm === "inline" && { errorHandler: "./error.mjs" },
       rootDir: root,
       dev,
       preset: "node-middleware",
@@ -211,6 +218,7 @@ describe("generated result error Nitro handler", () => {
       alias: {
         "vite-hub/runtime": fileURLToPath(import.meta.resolve("@vite-hub/runtime")),
         "@vite-hub/runtime/internal/h3": fileURLToPath(import.meta.resolve("@vite-hub/runtime/internal/h3")),
+        "h3": fileURLToPath(import.meta.resolve("h3")),
       },
       handlers: [{ route: "/**", handler: join(root, "route.mjs") }],
       ...(observability && { modules: [...Array.isArray(config.nitro.modules) ? config.nitro.modules : [], evlog({ pretty: false })] }),
@@ -226,6 +234,7 @@ describe("generated result error Nitro handler", () => {
     }
     else await build(nitro)
     const app: { fetch(request: Request): Promise<Response> } = await import(pathToFileURL(join(nitro.options.output.serverDir, "index.mjs")).href)
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
     const response = await app.fetch(json("https://app.test/api/conflict").req)
     expect(response.status).toBe(409)
     expect(await response.json()).toEqual(dev ? { code: "EXAMPLE_CONFLICT", why: "Conflict.", fix: "Retry." } : { code: "EXAMPLE_CONFLICT" })
@@ -236,7 +245,25 @@ describe("generated result error Nitro handler", () => {
     for (const route of ["/boom", "/conflict"]) {
       const page = await app.fetch(new Request(`https://app.test${route}`, { headers: { accept: "text/html" } }))
       expect(page.status).toBe(503)
+      expect(page.headers.get("x-error-handler")).toBe("custom")
       expect(await page.text()).toBe("custom error page")
+    }
+
+    if (!observability) {
+      const cleanup = await app.fetch(new Request("https://app.test/cleanup"))
+      expect(cleanup.status).toBe(200)
+      expect(await cleanup.text()).toBe("ok")
+      await vi.waitFor(() => expect(log).toHaveBeenCalledWith("[h3] onDispose:", expect.objectContaining({ message: "cleanup failed" })))
+
+      if (dev) {
+        log.mockClear()
+        const fallback = await app.fetch(json("https://app.test/fallback").req)
+        expect(fallback.status).toBe(500)
+        expect(fallback.headers.get("content-type")).toBe("application/json; charset=utf-8")
+        expect(await fallback.json()).toMatchObject({ status: 500 })
+        expect(log).toHaveBeenCalledWith("[vitehub] Unhandled error in GET /fallback", expect.objectContaining({ message: "ordinary error" }))
+        expect(log.mock.calls.some(([message]) => typeof message === "string" && message.startsWith("[request error]"))).toBe(false)
+      }
     }
   }, 30_000)
 })
