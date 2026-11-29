@@ -43,7 +43,7 @@ Configuration errors throw instead, because the config must change before a send
 
 | Code | When |
 | --- | --- |
-| `EMAIL_NOT_CONFIGURED` | No provider is configured, or the driver reports `NOT_CONFIGURED`, for example a missing API key. |
+| `EMAIL_NOT_CONFIGURED` | No provider is configured, a required driver option such as the API key has no value, or the driver reports `NOT_CONFIGURED`. |
 | `EMAIL_INVALID_DRIVER` | `createEmail()` receives a value that is not a driver. |
 
 Email does not retry. A timeout or lost response can happen after the provider accepted the message, so a blind retry can send a duplicate. Put retry and idempotency rules in Queue, Workflow, or a driver that knows enough to decide.
