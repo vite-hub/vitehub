@@ -48,7 +48,7 @@ export default defineEventHandler(async () => {
 
 `onOutput` gets each line that the handler writes to stdout or stderr while it runs. The result and the errors do not change. Use it to show progress, for example in a Workflow step log or a Realtime channel:
 
-```ts [server/workflows/review/02.checks.ts]
+```ts [server/workflows/review/02.checks.ts] fragment
 import { runSandboxTask } from 'vite-hub/sandbox/task'
 
 const [error, result] = await runSandboxTask('review', payload, {
