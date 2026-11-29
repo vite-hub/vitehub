@@ -588,6 +588,23 @@ describe("ViteHub Nuxt integration", () => {
     expect(extension).toMatchObject({ name: "vite-hub" })
   })
 
+  it.each([
+    { name: "a config preset matches an env value", nitroEnv: "node-server", serverEnv: undefined },
+    { name: "a CLI preset matches a shadowed env value", nitroEnv: "cloudflare-module", serverEnv: "node-server" },
+    { name: "no env value matches", nitroEnv: "vercel", serverEnv: undefined },
+  ])("reports the effective Nitro preset and possible sources when $name", async ({ nitroEnv, serverEnv }) => {
+    vi.stubEnv("NITRO_PRESET", nitroEnv)
+    vi.stubEnv("SERVER_PRESET", serverEnv)
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const { nuxt } = createNuxt()
+    nuxt.options.nitro = { preset: "node-server" }
+    await expect(viteHubNuxtModule({ console: false, env: false, host: "cloudflare" }, nuxt)).rejects.toMatchObject({
+      code: "VITE_HUB_B0009",
+      message: '[vitehub] vitehub host "cloudflare" conflicts with the effective Nitro preset "node-server".',
+      fix: expect.stringContaining("Check where the preset is set: `nitro.preset` in `nuxt.config.ts`, the Nuxt CLI `--preset` or `--target` flag, or the `NITRO_PRESET` or `SERVER_PRESET` environment variable."),
+    })
+  })
+
   it("keeps ViteHub discovery rooted at the Nuxt project", async () => {
     const { nuxt } = createNuxt()
     delete nuxt.options.vite.root
@@ -3678,7 +3695,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     Object.assign(nuxt.options, { nitro: { preset: "vercel" } })
 
     await expect(viteHubNuxtModule({ host: "cloudflare" }, nuxt)).rejects.toThrow(
-      'vitehub host "cloudflare" conflicts with nitro.preset "vercel"',
+      'vitehub host "cloudflare" conflicts with the effective Nitro preset "vercel"',
     )
   })
 
@@ -5263,6 +5280,17 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     disabled.nuxt.options.vite.optimizeDeps = { include: ["consumer-client"] }
     await viteHubNuxtModule({ host: "node" }, disabled.nuxt)
     expect(disabled.nuxt.options.vite.optimizeDeps.include).toEqual(["consumer-client"])
+  })
+
+  it("prebundles the Realtime Vue client and one shared Yjs with the editor packages of the app", async () => {
+    const enabled = createNuxt(true)
+    enabled.nuxt.options.vite.optimizeDeps = { include: ["@tiptap/vue-3"] }
+    await viteHubNuxtModule({ host: "node", realtime: true }, enabled.nuxt)
+    expect(enabled.nuxt.options.vite.optimizeDeps.include).toEqual(["@tiptap/vue-3", "vite-hub/realtime/vue", "@vite-hub/realtime > yjs"])
+
+    const disabled = createNuxt(true)
+    await viteHubNuxtModule({ host: "node" }, disabled.nuxt)
+    expect(disabled.nuxt.options.vite.optimizeDeps?.include ?? []).not.toContain("vite-hub/realtime/vue")
   })
 
   it("auto-imports the Blob upload composables only when Blob is enabled", async () => {
