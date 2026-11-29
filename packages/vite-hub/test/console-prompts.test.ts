@@ -1,0 +1,83 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+
+import { describe, expect, it, vi } from "vitest"
+
+import { agentPromptProblems } from "../../ui/src/agent-prompt.ts"
+import { consoleGuide, consolePrimitives } from "../src/console/runtime/sections.ts"
+
+vi.mock("@vite-hub/ui", () => import("../../ui/src/agent-prompt.ts"))
+
+const promptsDir = new URL("../src/console/runtime/client/prompts/", import.meta.url)
+const docsRoot = new URL("../../../docs/content/docs/", import.meta.url)
+const redirects = readFileSync(new URL("../../../docs/modules/vitehub-docs/redirects.ts", import.meta.url), "utf8").split("export const docsLegacyFragmentRedirects")[0]!
+
+function docsFile(pathname: string): URL | undefined {
+  const page = pathname.replace(/^\/docs\/?/, "").replace(/\/$/, "")
+  return [`${page}.md`, `${page ? `${page}/` : ""}index.md`].map(file => new URL(file, docsRoot)).find(file => existsSync(file))
+}
+
+function headingSlugs(file: URL): Set<string> {
+  const slugs = new Set<string>()
+  let fenced = false
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced
+    const heading = fenced ? undefined : /^#{2,4}\s+(.+)$/.exec(line)?.[1]
+    if (!heading) continue
+    const id = /\{#([\w-]+)\}\s*$/.exec(heading)?.[1]
+    slugs.add(id ?? heading.toLowerCase().replace(/[`'"]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))
+  }
+  return slugs
+}
+
+interface PromptModule {
+  promptSamples: Record<string, readonly (readonly unknown[])[]>
+  [name: string]: unknown
+}
+
+const files = readdirSync(promptsDir).filter(file => file.endsWith(".ts")).sort()
+const prompts = await Promise.all(files.map(async (file) => {
+  const module = await import(new URL(file, promptsDir).href) as PromptModule
+  return Object.entries(module.promptSamples).flatMap(([name, samples]) => {
+    const build = module[name]
+    if (typeof build !== "function") throw new TypeError(`${file} has samples for ${name}, which it does not export as a function.`)
+    return samples.map((input, index) => ({ label: `${file} ${name} #${index + 1}`, prompt: String(build(...input)) }))
+  })
+})).then(groups => groups.flat())
+
+describe("Console prompts", () => {
+  it("has a prompt file for each group, and each file has samples", () => {
+    expect(files).toContain("add.ts")
+    expect(prompts.length).toBeGreaterThanOrEqual(files.length)
+  })
+
+  it.each(prompts)("$label follows the prompt rule", ({ prompt }) => {
+    expect(agentPromptProblems(prompt), prompt).toEqual([])
+  })
+
+  it.each(prompts)("$label links a docs page and heading that exist", ({ prompt }) => {
+    const url = new URL(prompt.split(" ").at(-1)!)
+    expect(redirects, `${url.pathname} redirects`).not.toContain(`"${url.pathname.replace(/\/$/, "")}":`)
+    const file = docsFile(url.pathname)
+    expect(file, `${url.pathname} is not a file in docs/content/docs`).toBeDefined()
+    if (url.hash) expect(headingSlugs(file!), prompt).toContain(url.hash.slice(1))
+  })
+})
+
+describe("docs paths", () => {
+  it("resolves a page and an index page, and rejects a missing page", () => {
+    expect(docsFile("/docs/kv/get-started")?.pathname).toMatch(/docs\/content\/docs\/kv\/get-started\.md$/)
+    expect(docsFile("/docs/kv")?.pathname).toMatch(/docs\/content\/docs\/kv\/index\.md$/)
+    expect(docsFile("/docs/development/console")).toBeUndefined()
+    expect(redirects).toContain(`"/docs/development/console":`)
+  })
+})
+
+describe("Console docs links", () => {
+  const links = [consoleGuide.href, ...consolePrimitives.flatMap(primitive => [primitive.docs, primitive.setup])]
+
+  it.each(links)("%s is a docs page, not a redirect", (link) => {
+    const url = new URL(link)
+    expect(redirects, `${url.pathname} redirects`).not.toContain(`"${url.pathname.replace(/\/$/, "")}":`)
+    expect(docsFile(url.pathname), `${url.pathname} is not a file in docs/content/docs`).toBeDefined()
+  })
+})
