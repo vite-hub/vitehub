@@ -41,7 +41,7 @@ The Setup page lists every key below, what it turns on, and whether it is set.
 
 ## Environment
 
-The descriptions come from `env()` in `nuxt.config.ts` and `server/databases/default`. The Setup page reads the same text.
+The descriptions come from `env()` in `nuxt.config.ts`, from `server/databases/default`, and from the ViteHub packages, such as the webhook in `server/webhooks/feedback.ts`. The Setup page reads the same text.
 
 | Name | What it unlocks | Required |
 | --- | --- | --- |
@@ -51,8 +51,8 @@ The descriptions come from `env()` in `nuxt.config.ts` and `server/databases/def
 | `TURSO_AUTH_TOKEN` | The token of the Turso database. | With Turso |
 | `AI_GATEWAY_API_KEY` | Real answers from the inbox assistant, through the Vercel AI Gateway. | No |
 | `TYPESAFE_API_KEY` | "Filter in words" on the inbox. | No |
-| `FEEDBACK_WEBHOOK_URL` | Posts each new feedback message to this URL, such as a Slack or Zapier webhook. | No |
-| `FEEDBACK_WEBHOOK_SECRET` | Signs the feedback webhook in the `x-hub-signature-256` header. | No |
+| `FEEDBACK_WEBHOOK_URL` | The receiver URL of the feedback webhook. | No |
+| `FEEDBACK_WEBHOOK_SECRET` | Signs the feedback webhook. The receiver checks the signature with it. | No |
 | `POSTHOG_API_KEY` | Sends the app events to PostHog. Without it, events go to the server log. | No |
 
 ## Deploy

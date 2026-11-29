@@ -29,8 +29,6 @@ export default defineNuxtConfig({
         ai: {
           gatewayKey: env({ optional: true, secret: true, source: env.source("AI_GATEWAY_API_KEY"), description: "Real answers from the inbox assistant, through the Vercel AI Gateway. Without it, the AI emulator answers in dev." }),
         },
-        feedbackWebhookUrl: env({ optional: true, source: env.source("FEEDBACK_WEBHOOK_URL"), description: "Posts each new feedback message to this URL, such as a Slack or Zapier webhook." }),
-        feedbackWebhookSecret: env({ optional: true, secret: true, source: env.source("FEEDBACK_WEBHOOK_SECRET"), description: "Signs the feedback webhook in the x-hub-signature-256 header." }),
       },
     },
     observability: {
