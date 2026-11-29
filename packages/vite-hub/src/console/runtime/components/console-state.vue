@@ -85,7 +85,7 @@ const stateActions = computed<ButtonProps[]>(() => {
   else if (action === "retry" && props.retry) main.push({ label: "Try again", icon: "i-lucide-refresh-cw", onClick: () => void props.retry?.() });
   // A full state replaces the page, so its first button is the main action of the view. A compact state sits beside
   // other content, so its first button is an outline button. Later buttons are ghost buttons.
-  const lead: ButtonProps = props.compact ? { variant: "outline", size: "xs" } : prompt.value ? { color: "neutral", variant: "outline" } : {};
+  const lead: ButtonProps = props.compact ? { variant: "outline", size: "xs" } : {};
   const rest: ButtonProps = props.compact ? { variant: "ghost", size: "xs" } : { variant: "ghost" };
   const first = main[0];
   const buttons: ButtonProps[] = first ? [{ ...lead, ...first }] : [];
