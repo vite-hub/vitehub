@@ -105,11 +105,9 @@ The key is longer than 512 UTF-8 bytes, the Cloudflare KV limit. ViteHub measure
 
 The provider failed. `error.why` names the operation and the store. `error.cause` has the provider error. A retry can help when the provider is back.
 
-An invalid key also returns this code, before any provider call: an empty key such as `''` or `':'`, or a `.` or `..` segment such as `'a/../b'`. `error.cause.message` is `[unstorage] Invalid key: ""` with the key. Use another key; a retry cannot help.
-
 ### KV_UNSUPPORTED_OPERATION
 
-`deleteIfEquals()`, `getAndDelete()`, `increment()`, and `lock()` need atomic operations. The `redis`, `database`, and `upstash` drivers support them. Deno KV, Cloudflare KV, and `fs-lite` return this code. For request budgets, use the [Rate Limit primitive](/docs/rate-limit).
+`deleteIfEquals()`, `getAndDelete()`, `increment()`, and `lock()` need atomic operations. The `redis`, `database`, and `upstash` drivers support them across servers, and `fs-lite` across the processes of one host. Deno KV and Cloudflare KV return this code. For request budgets, use the [Rate Limit primitive](/docs/rate-limit).
 
 `setIfAbsent()` works on `redis`, `database`, `upstash`, `deno-kv`, and `fs-lite`. Cloudflare KV returns this code, because Workers KV is eventually consistent and cannot write a key only when it is missing. On Cloudflare, keep single-use tokens in D1 with `INSERT ... ON CONFLICT DO NOTHING`, or in a Durable Object.
 
@@ -133,7 +131,7 @@ The runtime has no KV config. Set `kv` in `vitehub()` to `true` or to a KV confi
 
 ### KV_INVALID_CONFIG
 
-`kv` or `kv.stores` is not a plain object.
+In `vitehub()`, set `kv: true` for the default store, `kv: { driver: 'redis' }` to choose a driver, or `kv: false` to turn KV off. In a standalone app, call `hubKV()` for the default store, or pass an options object or `false`. When you configure named stores, `stores` must be an object.
 
 ### KV_INVALID_DRIVER
 

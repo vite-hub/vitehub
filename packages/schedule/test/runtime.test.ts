@@ -633,16 +633,25 @@ describe("Manual Schedule runs", () => {
     expect(await getScheduleRunStore().listRuns()).toEqual([])
   })
 
-  it("rejects definitions that do not allow manual runs", async () => {
+  it("runs a Definition with cron that does not set manual", async () => {
+    const handler = vi.fn()
+    const run = await runScheduleFrom({ cron: async () => defineSchedule({ cron: "0 9 * * *", handler }) }, "cron")
+
+    expect(run).toMatchObject({ scheduleId: "cron", status: "succeeded" })
+    expect(run.id).toMatch(/^srun_manual_cron_/)
+    expect(handler).toHaveBeenCalledOnce()
+  })
+
+  it("rejects definitions that set manual: false", async () => {
     const registry = {
-      cron: async () => defineSchedule({ cron: "0 9 * * *", handler: () => {} }),
       disabled: async () => defineSchedule({ cron: "0 9 * * *", manual: false, handler: () => {} }),
       cronless: async () => ({ handler: () => {} }) as unknown as ScheduleDefinition,
+      undefinedCron: async () => ({ cron: undefined, handler: () => {} }),
     }
 
-    await expect(runScheduleFrom(registry, "cron")).rejects.toMatchObject({ code: "SCHEDULE_MANUAL_RUN_DISABLED" })
     await expect(runScheduleFrom(registry, "disabled")).rejects.toMatchObject({ code: "SCHEDULE_MANUAL_RUN_DISABLED" })
     await expect(runScheduleFrom(registry, "cronless")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
+    await expect(runScheduleFrom(registry, "undefinedCron")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
     await expect(runScheduleFrom(registry, "missing")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
     await expect(runScheduleFrom(registry, "toString")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
     await expect(runScheduleFrom(registry, "")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
