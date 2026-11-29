@@ -462,7 +462,6 @@
   "packages/vite-hub/test/error-fixes-plain.test.ts": 2,
   "packages/vite-hub/test/error-fixes.test.ts": 1,
   "packages/vite-hub/test/error-log.test.ts": 2,
-  "packages/vite-hub/test/feature-support.test.ts": 2,
   "packages/vite-hub/test/features-owner-parity.test.ts": 2,
   "packages/vite-hub/test/features.test-d.ts": 2,
   "packages/vite-hub/test/fetchable-auth.test.ts": 1,

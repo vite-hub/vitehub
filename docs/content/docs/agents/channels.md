@@ -172,6 +172,8 @@ Each message that a chat Channel receives has a delivery record. `vitehub channe
 | `edit-without-mention`, `edit-already-mentioned`, `edit-in-direct-message` | An edit that does not add the first mention |
 | `unhandled` | Chat called no message handler, such as for an activity that is not a message |
 
+A webhook request with a delivery ID that ViteHub already has starts no work either. Its record stays `received` with the reason `duplicate`.
+
 ## Steer with other participants
 
 With `messages.concurrency: 'steer'`, a new message can redirect (steer) the active Invocation. Only the invoker (who started it) can steer by default. Others wait and start their own Invocation. To let others in the thread steer, set `messages.steerFromParticipants: true`:
