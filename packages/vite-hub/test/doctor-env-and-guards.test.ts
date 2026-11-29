@@ -239,13 +239,13 @@ describe("vitehub/auth-runtime-options", () => {
 describe("vitehub/no-agent-connection-actor", () => {
   it("reports Agent actors", async () => {
     expect(await codes(noAgentConnectionActor, {
-      "server/api/labels.get.ts": 'import { useConnection } from "vite-hub/connections/server"\nexport default defineEventHandler(() => useConnection("google", { actor: "agent:labeller" }))\n',
+      "server/api/labels.get.ts": 'import { useConnection } from "vite-hub/connections"\nexport default defineEventHandler(() => useConnection("google", { actor: "agent:labeller" }))\n',
     })).toEqual(["VHUB0011"])
   })
 
   it("accepts server actors", async () => {
     expect(await codes(noAgentConnectionActor, {
-      "server/api/labels.get.ts": 'import { useConnection } from "@vite-hub/connections/server"\nexport default defineEventHandler(() => useConnection("google", { actor: "schedule:gmail" }))\n',
+      "server/api/labels.get.ts": 'import { useConnection } from "@vite-hub/connections"\nexport default defineEventHandler(() => useConnection("google", { actor: "schedule:gmail" }))\n',
     })).toEqual([])
   })
 })

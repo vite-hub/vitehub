@@ -163,6 +163,8 @@ pnpm vitehub connections inspect google --json
 
 Before connecting, `inspect` shows `"status": "disconnected"` and lists the Gmail scope in `scopes.missing`. After connecting, it shows `"status": "connected"` and the account.
 
+In production, connect from the app: set an [actor module](/docs/connections/server-api#management-routes) and link to `/_vitehub/connections/connect/google`.
+
 ::
 
 ::tutorial-step{title="Call the provider"}
@@ -172,7 +174,7 @@ Create `server/api/labels.get.ts`. This route calls Gmail as the connected accou
 
 ```ts [server/api/labels.get.ts]
 import { defineEventHandler } from 'h3'
-import { useConnection } from 'vite-hub/connections/server'
+import { useConnection } from 'vite-hub/connections'
 
 export default defineEventHandler(async () => {
   const connection = useConnection('google')

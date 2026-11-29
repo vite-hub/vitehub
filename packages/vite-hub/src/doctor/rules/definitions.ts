@@ -18,7 +18,7 @@ const namedCalls: readonly NamedCall[] = [
   { modules: ["browser"], names: ["runBrowser"], kind: "browser", label: "Browser" },
   { modules: ["sandbox/task"], names: ["runSandboxTask"], kind: "sandboxTask", label: "Sandbox Task" },
   { modules: ["schedule"], names: ["runSchedule"], kind: "schedule", label: "Schedule" },
-  { modules: ["connections/server"], names: ["useConnection"], kind: "connection", label: "Connection" },
+  { modules: ["connections"], names: ["useConnection"], kind: "connection", label: "Connection" },
   { modules: ["agent/vue"], names: ["useAgent"], kind: "agent", label: "Agent" },
 ]
 

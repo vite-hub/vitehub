@@ -12,7 +12,8 @@ icon: i-lucide-code-2
 | --- | --- |
 | `defineConnection`, `apiKey` from `vite-hub/connections` | Define a Connection or a [keyed Connection](/docs/connections/configure#keyed-connections), with an [OAuth provider object](/docs/connections/configure#oauth-provider-objects) or an API key. |
 | `google` from `vite-hub/connections/google` | Google OAuth preset with typed Gmail methods for messages, attachments, drafts, labels, threads, history, the profile, and filters. `fetch()` reaches the other Gmail endpoints. |
-| `useConnection`, `createConnectionsRuntime`, `getConnectionsRuntime`, `setConnectionsRuntime` from `vite-hub/connections/server` | Call a Connection from server code, and runtime access for hosts and tests. |
+| `useConnection` from `vite-hub/connections` | Call a Connection from server code. |
+| `createConnectionsRuntime`, `getConnectionsRuntime`, `setConnectionsRuntime` from `vite-hub/connections/server` | Runtime access for hosts and tests. |
 | `createConnectionsHandler` from `vite-hub/connections` | Management, connect, and callback routes. `connections.management` mounts them. It requires an `actor` access policy. |
 | `hubConnections` from `@vite-hub/connections/vite` | Standalone Vite integration. |
 
@@ -30,6 +31,20 @@ A missing or empty `actor` fails with `CONNECTIONS_INVALID_ACTOR`. The managemen
 The routes are `POST /_vitehub/connections`, `GET /_vitehub/connections/connect/:name`, and `GET /_vitehub/connections/callback`, after the Vite `base` if set.
 
 These routes are an API of your app. The development server mounts them with the `'development'` actor. A production build mounts them only with `connections: { management: { actor: './server/connections-actor.ts' } }`, a module whose default export is the actor policy below. Each route checks it before it reads or changes a Connection, and names the manager in activity.
+
+This actor module lets a signed-in admin connect and manage Connections in production. With `admin()` in `server/auth.ts`, it type-checks:
+
+```ts [server/connections-actor.ts] fragment
+import { requireAuthorization } from 'vite-hub/auth/server'
+
+export default async (request: Request) => {
+  const { user } = await requireAuthorization(request, ({ user }) => user.role === 'admin')
+  return `user:${user.id}`
+}
+```
+
+- `requireAuthorization()` rejects a visitor who is not signed in, or who is not an admin. Use the check that marks a manager in your app.
+- A link to `/_vitehub/connections/connect/google?return=/settings` then connects the account from your Setup or settings page, in development and in production.
 
 Without `management`, a production build mounts only `GET /_vitehub/connections/callback`, for the sign-ins that the [Console starts](/docs/console/sections#content-and-people). It completes no other flow.
 
