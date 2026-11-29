@@ -5282,6 +5282,17 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(disabled.nuxt.options.vite.optimizeDeps.include).toEqual(["consumer-client"])
   })
 
+  it("prebundles the Realtime Vue client and one shared Yjs with the editor packages of the app", async () => {
+    const enabled = createNuxt(true)
+    enabled.nuxt.options.vite.optimizeDeps = { include: ["@tiptap/vue-3"] }
+    await viteHubNuxtModule({ host: "node", realtime: true }, enabled.nuxt)
+    expect(enabled.nuxt.options.vite.optimizeDeps.include).toEqual(["@tiptap/vue-3", "vite-hub/realtime/vue", "@vite-hub/realtime > yjs"])
+
+    const disabled = createNuxt(true)
+    await viteHubNuxtModule({ host: "node" }, disabled.nuxt)
+    expect(disabled.nuxt.options.vite.optimizeDeps?.include ?? []).not.toContain("vite-hub/realtime/vue")
+  })
+
   it("auto-imports the Blob upload composables only when Blob is enabled", async () => {
     const withBlob = createNuxt()
     const withoutBlob = createNuxt()
