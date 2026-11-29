@@ -1,13 +1,20 @@
-// Outside the root barrel, so pages that only render Markdown never load Tiptap.
-export { blobUpload, MarkdownEditor, type MarkdownEditorUpload } from "./components/markdown-editor.ts";
+export { MarkdownEditor } from "../registry/markdown-editor/index.ts";
+export type { MarkdownEditorEmits, MarkdownEditorProps, MarkdownEditorSlots } from "../registry/markdown-editor/types.ts";
 export {
+  blobUpload,
   createEditorHandlers,
+  type EditorDragHandleNode,
   type EditorHandler,
   type EditorHandlers,
   editorHandlersKey,
   type EditorItem,
   type EditorMenuEntry,
+  type EditorSuggestionMenuItem,
+  type EditorToolbarItem,
+  type EditorToolbarMenuEntry,
+  type EditorToolbarTooltip,
   mapEditorItems,
   type MappedEditorMenuEntry,
-} from "./editor/handlers.ts";
-export type { EditorDragHandleNode, EditorSuggestionMenuItem, EditorToolbarItem, EditorToolbarMenuEntry, EditorToolbarTooltip } from "./ui-sdk/editor.ts";
+  type MarkdownEditorError,
+  type MarkdownEditorUpload,
+} from "./editor.ts";

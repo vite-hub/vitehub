@@ -6,11 +6,11 @@
   "description": "An agent session: a timeline, a details card, and a right panel of surfaces in tabs.",
   "dependencies": [
     "@lucide/vue",
-    "@ui-sdk/vue@0.1.0-beta.19",
-    "@vite-hub/ui@^0.6.2"
+    "@ui-sdk/vue@0.1.0-beta.19"
   ],
   "registryDependencies": [
-    "@vitehub/core"
+    "@vitehub/core",
+    "@vitehub/markdown"
   ],
   "files": [
     {
@@ -31,7 +31,7 @@
     {
       "path": "components/vitehub/agent-session/AgentSessionTimeline.vue",
       "type": "registry:component",
-      "content": "<script setup lang=\"ts\">\nimport { Markdown } from \"@vite-hub/ui/markdown\";\nimport type { PropType } from \"vue\";\nimport AgentSessionUserMessage from \"./AgentSessionUserMessage.vue\";\nimport AgentSessionWorkGroup from \"./AgentSessionWorkGroup.vue\";\nimport type { AgentSessionTimelineProps, AgentSessionTimelineSlots } from \"./types.ts\";\n\ndefineOptions({ name: \"AgentSessionTimeline\" });\nconst { items } = defineProps({\n  items: { type: Array as PropType<AgentSessionTimelineProps[\"items\"]>, required: true },\n});\ndefineSlots<AgentSessionTimelineSlots>();\n</script>\n\n<template>\n  <div data-slot=\"agent-session-timeline\">\n    <template v-for=\"item in items\" :key=\"item.id\">\n      <div v-if=\"$slots[`item-${item.type}`]\" data-slot=\"agent-session-item\">\n        <slot :name=\"`item-${item.type}`\" :item=\"item as never\" />\n      </div>\n      <AgentSessionUserMessage v-else-if=\"item.type === 'user'\" :text=\"item.text\" />\n      <div v-else-if=\"item.type === 'assistant'\" data-slot=\"agent-session-assistant\"><Markdown :value=\"item.text\" /></div>\n      <div v-else-if=\"item.type === 'divider'\" data-slot=\"agent-session-divider\" role=\"separator\">{{ item.label }}</div>\n      <AgentSessionWorkGroup v-else :label=\"item.label\" :entries=\"item.entries\" :default-open=\"item.defaultOpen\">\n        <template v-if=\"$slots['work-detail']\" #detail=\"scope\"><slot name=\"work-detail\" v-bind=\"scope\" /></template>\n      </AgentSessionWorkGroup>\n    </template>\n  </div>\n</template>\n"
+      "content": "<script setup lang=\"ts\">\nimport { Markdown } from \"../markdown/index.ts\";\nimport type { PropType } from \"vue\";\nimport AgentSessionUserMessage from \"./AgentSessionUserMessage.vue\";\nimport AgentSessionWorkGroup from \"./AgentSessionWorkGroup.vue\";\nimport type { AgentSessionTimelineProps, AgentSessionTimelineSlots } from \"./types.ts\";\n\ndefineOptions({ name: \"AgentSessionTimeline\" });\nconst { items } = defineProps({\n  items: { type: Array as PropType<AgentSessionTimelineProps[\"items\"]>, required: true },\n});\ndefineSlots<AgentSessionTimelineSlots>();\n</script>\n\n<template>\n  <div data-slot=\"agent-session-timeline\">\n    <template v-for=\"item in items\" :key=\"item.id\">\n      <div v-if=\"$slots[`item-${item.type}`]\" data-slot=\"agent-session-item\">\n        <slot :name=\"`item-${item.type}`\" :item=\"item as never\" />\n      </div>\n      <AgentSessionUserMessage v-else-if=\"item.type === 'user'\" :text=\"item.text\" />\n      <div v-else-if=\"item.type === 'assistant'\" data-slot=\"agent-session-assistant\"><Markdown :value=\"item.text\" /></div>\n      <div v-else-if=\"item.type === 'divider'\" data-slot=\"agent-session-divider\" role=\"separator\">{{ item.label }}</div>\n      <AgentSessionWorkGroup v-else :label=\"item.label\" :entries=\"item.entries\" :default-open=\"item.defaultOpen\">\n        <template v-if=\"$slots['work-detail']\" #detail=\"scope\"><slot name=\"work-detail\" v-bind=\"scope\" /></template>\n      </AgentSessionWorkGroup>\n    </template>\n  </div>\n</template>\n"
     },
     {
       "path": "components/vitehub/agent-session/AgentSessionTitle.vue",

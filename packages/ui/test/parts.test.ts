@@ -199,7 +199,7 @@ describe("shadcn/ui parts", () => {
     expect(stylesheet.trimStart().split("\n")[1]).toBe("@layer theme, base, comark, components, utilities;");
     const parts = stylesheet.slice(stylesheet.indexOf("@layer components {"));
     expect(parts).toContain("@layer components {");
-    for (const [item, slot] of [["marker", "marker"], ["message", "message"], ["bubble", "bubble-content"], ["attachment", "attachment"], ["prompt-input", "prompt-input-submit"], ["trace", "trace-line"], ["trace", "trace-collapsible-content-inner"], ["trace-run", "trace-run"], ["agent-session", "agent-session"]]) {
+    for (const [item, slot] of [["marker", "marker"], ["message", "message"], ["bubble", "bubble-content"], ["attachment", "attachment"], ["prompt-input", "prompt-input-submit"], ["chat", "chat"], ["chat-message", "chat-message"], ["message-parts", "message-parts"], ["chat-session", "chat-session"], ["tool-list", "tool-list"], ["trace", "trace-line"], ["trace", "trace-collapsible-content-inner"], ["trace-run", "trace-run"], ["agent-session", "agent-session"]]) {
       const css = readFileSync(resolve(import.meta.dirname, `../registry/${item}/${item}.css`), "utf8");
       expect(css.slice(css.indexOf("@layer components {")), item).toContain(`[data-slot="${slot}"]`);
     }
@@ -225,16 +225,16 @@ describe("shadcn/ui parts", () => {
     const stylesheet = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const unlayered = unlayeredRules(stylesheet);
     // Outside a layer stay only the theme tokens and the rules that restyle Nuxt UI components, whose utility classes
-    // would win over a layer: the Markdown elements in the typeset, the scroll button, the image dialog, the rail, the
+    // would win over a layer: the Markdown elements in the typeset, the image dialog, the rail, the
     // Remove badge of a picture in a comment box, and the Nuxt UI slots of the workspace examples menu.
-    const restylesNuxtUI = /^\.vh-ws-examples-menu \[data-slot="(group|label|item|itemWrapper|itemTrailing)"\]|^(\.vh-chat:has\(\.vh-chat__composer\) )?\.vh-chat__scroll-button|^\.vh-typeset(-chat)?[ [>]|^\.vh-image-(overlay|dialog|dialog__action)\b|^(\.dark )?\.vh-primitive-|^\[data-slot="comment-composer"\] \[data-slot="attachment"\]:has\(> \[data-slot="attachment-media"\]\[data-kind="image"\]\) \[data-slot="attachment-actions"\] > button/;
+    const restylesNuxtUI = /^\.vh-ws-examples-menu \[data-slot="(group|label|item|itemWrapper|itemTrailing)"\]|^\.vh-typeset(-chat)?[ [>]|^\.vh-image-(overlay|dialog|dialog__action)\b|^(\.dark )?\.vh-primitive-|^\[data-slot="comment-composer"\] \[data-slot="attachment"\]:has\(> \[data-slot="attachment-media"\]\[data-kind="image"\]\) \[data-slot="attachment-actions"\] > button/;
     for (const { body, prelude } of unlayered) {
       if (prelude === ":root" || prelude.startsWith(":where(:root,")) continue;
       if (prelude === '[data-slot="comment-image-stack-remove"]') continue;
       if (prelude.startsWith("@")) expect(body, prelude).toMatch(/vh-primitive-/);
       else expect(prelude).toMatch(restylesNuxtUI);
     }
-    for (const root of [".vh-chat", ".vh-session", ".vh-typeset", ".vh-agent-tool-list"])
+    for (const root of ['[data-slot="chat"]', '[data-slot="chat-session"]', ".vh-typeset", '[data-slot="tool-list"]'])
       expect(unlayered.map(({ prelude }) => prelude), root).not.toContain(root);
   });
 });

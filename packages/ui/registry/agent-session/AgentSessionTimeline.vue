@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Markdown } from "@vite-hub/ui/markdown";
+import { Markdown } from "../markdown/index.ts";
 import type { PropType } from "vue";
 import AgentSessionUserMessage from "./AgentSessionUserMessage.vue";
 import AgentSessionWorkGroup from "./AgentSessionWorkGroup.vue";

@@ -71,13 +71,15 @@ export default defineConfig({
       diffs: "src/diffs.ts",
       "file-tree": "src/file-tree.ts",
       highlight: "src/highlight.ts",
+      markdown: "src/markdown.ts",
+      editor: "src/editor.ts",
       // Apps import the theme from nuxt.config, so it must load without the components of the root.
       theme: "src/theme.ts",
       // Share links and zips, with no UI. They run in Node too, so a build or a server can write links.
       playground: "src/playground.ts",
       // Outside the root barrel, so pages that only render Markdown never load Tiptap.
       "markdown-editor": "src/markdown-editor.ts",
-      markdown: "src/markdown.ts",
+      "message-parts": "src/message-parts.ts",
       // The motion layer has no Vue, so plain TypeScript surfaces such as the page pill load it alone.
       motion: "src/motion.ts",
       // The same layer, where `installMotion` runs only the effects it is given, so a surface bundles only those.
@@ -105,7 +107,7 @@ export default defineConfig({
             if (entry && typeof entry === "object") delete entry.require;
           }
         }
-        return { ...normalized, "./comment-marks.css": "./dist/comment-marks.css", "./styles.css": "./dist/styles.css", "./theme.css": "./dist/theme.css" };
+        return { ...normalized, "./comment-marks.css": "./dist/comment-marks.css", "./comment-send.css": "./dist/comment-send.css", "./styles.css": "./dist/styles.css", "./theme.css": "./dist/theme.css" };
       },
       inlinedDependencies: false,
     },

@@ -4,9 +4,11 @@ import { RollNumber } from "./motion.ts";
 import { type CommentCan, type CommentsState, provideComments, useComments, useCommentsContext } from "../headless/comments.ts";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { useCommentAttachments } from "../internal/comment-attachments.ts";
-import { rowSlotScope, threadRow } from "../internal/comment-row.ts";
+import CommentRow from "../../registry/comments/CommentRow.vue";
+import { rowSlotScope } from "../../registry/comments/row.ts";
+import type { CommentRowSlots } from "../../registry/comments/types.ts";
 import { commentThreadKey, useSelectedComment } from "../internal/comment-selection.ts";
-import { commentTitle, deliveryAttributes } from "../internal/comment-status.ts";
+import { commentTitle, deliveryAttributes } from "../../registry/comments/status.ts";
 import { injectComments } from "../internal/comments-context.ts";
 import { CommentComposer, type CommentComposerSubmit } from "./comment-composer.ts";
 import { type CommentAttachmentUrl, CommentThread, type CommentThreadSlots } from "./comment-thread.ts";
@@ -17,25 +19,11 @@ export type CommentPanelVariant = "docked" | "floating";
 /** Turns files into attachment keys, such as Blob keys, before a comment or a reply is sent. */
 export type CommentUpload = (files: File[]) => Promise<string[]>;
 
-/** The scope of the `row` and `preview` slots of `CommentPanel` and `CommentList`. */
-export interface CommentRowSlotScope {
-  thread: CommentThreadModel;
-  /** The text that the row shows without a `preview` slot: the first message as plain text, else the quoted text. */
-  text: string;
-}
-
 /** The scope of the `group-header` slot: the label that `group` gave, and the threads under it. */
 export interface CommentGroupSlotScope {
   group: string;
   threads: CommentThreadModel[];
 }
-
-export type CommentRowSlots = {
-  /** The inside of one row of the list. Replaces the number, avatar, text, and facts. */
-  row?: (scope: CommentRowSlotScope) => VNode[];
-  /** The text of one row. Replaces the start of the first message, as plain text. Render `text` to keep it for some rows. */
-  preview?: (scope: CommentRowSlotScope) => VNode[];
-};
 
 export type CommentPanelSlots = CommentThreadSlots & CommentRowSlots & {
   /** The heading of a group of rows. Replaces the label that `group` gave. */
@@ -220,11 +208,11 @@ export const CommentPanel = defineComponent({
             onClick: () => select(thread),
             type: "button",
           },
-          slots.row?.(rowSlotScope(thread)) ?? threadRow(thread, {
+          slots.row?.(rowSlotScope(thread)) ?? h(CommentRow, {
             detached: state.positions.value.get(thread.id)?.detached === true,
-            preview: slots.preview?.(rowSlotScope(thread)),
             site: state.scope.value === "site",
-          }),
+            thread,
+          }, slots.preview ? { preview: () => slots.preview?.(rowSlotScope(thread)) } : undefined),
         ),
       ]);
     const items = (threads: CommentThreadModel[], label: string, key?: string) => h("ol", { "aria-label": label, "data-slot": "comment-panel-items", key }, threads.map(row));

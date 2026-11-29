@@ -2,7 +2,7 @@
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { uploadKey } from "comark-ui/editor";
-import { defineComponent, h, inject, type ComputedRef } from "vue";
+import { defineComponent, h, inject, shallowRef, type ComputedRef } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Editor } from "@tiptap/vue-3";
 import StarterKit from "@tiptap/starter-kit";
@@ -11,7 +11,7 @@ import { blobUpload, MarkdownEditor } from "../src/markdown-editor.ts";
 interface Handler { execute: (editor: Editor) => { run: () => unknown }, isDisabled?: () => boolean }
 interface Item { kind?: string, label?: string }
 
-// Nuxt UI's editor menus, reduced to what they receive: the editor, the items, and the handlers they run items through.
+// The editor menus, reduced to what they receive: the editor, the items, and the handlers they run items through.
 const seen: { items?: Item[], handlers?: ComputedRef<Record<string, Handler>> } = {};
 const SuggestionMenu = defineComponent({
   props: { editor: Object, items: Array },
@@ -25,13 +25,27 @@ const SuggestionMenu = defineComponent({
   },
 });
 const Stub = defineComponent({ props: { editor: Object, items: Array, layout: String }, setup: () => () => null });
-const global = { components: { UEditorDragHandle: Stub, UEditorSuggestionMenu: SuggestionMenu, UEditorToolbar: Stub } };
+const global = { stubs: { UEditorDragHandle: Stub, UEditorSuggestionMenu: SuggestionMenu, UEditorToolbar: Stub } };
 
-async function mounted(props: Record<string, unknown>) {
-  const wrapper = mount(MarkdownEditor, { attachTo: document.body, global, props: { modelValue: "Hello\n", ...props } });
+async function mounted(props: Record<string, unknown>, bound = true) {
+  const wrapper = mount(MarkdownEditor, { attachTo: document.body, global, props: bound ? { modelValue: "Hello\n", ...props } : props });
   await vi.waitFor(() => expect(wrapper.find(".ProseMirror").exists()).toBe(true));
   await flushPromises();
   return wrapper;
+}
+
+const png = new File([new Uint8Array([1])], "shot.png", { type: "image/png" });
+
+function pickFile(file: File) {
+  const create = document.createElement.bind(document);
+  vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
+    const element = create(tag);
+    if (tag === "input") {
+      Object.defineProperty(element, "files", { value: [file] });
+      element.click = () => element.dispatchEvent(new Event("change"));
+    }
+    return element;
+  });
 }
 
 afterEach(() => {
@@ -43,15 +57,19 @@ describe("MarkdownEditor", () => {
   it.each(["owned", "external"])("keeps the initial %s editor when the prop changes or clears", async (mode) => {
     const external = new Editor({ extensions: [StarterKit], content: "<p>Shared document</p>" });
     const replacement = new Editor({ extensions: [StarterKit], content: "<p>Another document</p>" });
-    const wrapper = await mounted({ editor: mode === "external" ? external : undefined });
+    const editor = shallowRef<Editor | undefined>(mode === "external" ? external : undefined);
+    const Host = defineComponent({ setup: () => () => h(MarkdownEditor, { modelValue: "Hello\n", editor: editor.value }) });
+    const wrapper = mount(Host, { attachTo: document.body, global });
+    await vi.waitFor(() => expect(wrapper.find(".ProseMirror").exists()).toBe(true));
+    await flushPromises();
     const initial = wrapper.findComponent(SuggestionMenu).props("editor");
     try {
       expect(wrapper.find(".ProseMirror").element.closest(".vh-typeset")).not.toBeNull();
       expect(wrapper.find(".ProseMirror").text()).toBe(mode === "external" ? "Shared document" : "Hello");
-      await wrapper.setProps({ editor: replacement });
+      editor.value = replacement;
       await flushPromises();
       expect(wrapper.findComponent(SuggestionMenu).props("editor") === initial).toBe(true);
-      await wrapper.setProps({ editor: undefined });
+      editor.value = undefined;
       await flushPromises();
       expect(wrapper.findComponent(SuggestionMenu).props("editor") === initial).toBe(true);
       expect(wrapper.find(".ProseMirror").text()).toBe(mode === "external" ? "Shared document" : "Hello");
@@ -76,16 +94,7 @@ describe("MarkdownEditor", () => {
     expect(seen.items?.at(-1)).toMatchObject({ kind: "image", label: "Image" });
 
     // The Image item opens the file picker; the picked file uploads at the cursor.
-    const png = new File([new Uint8Array([1])], "shot.png", { type: "image/png" });
-    const create = document.createElement.bind(document);
-    vi.spyOn(document, "createElement").mockImplementation((tag: string) => {
-      const element = create(tag);
-      if (tag === "input") {
-        Object.defineProperty(element, "files", { value: [png] });
-        element.click = () => element.dispatchEvent(new Event("change"));
-      }
-      return element;
-    });
+    pickFile(png);
     // SAFETY: the bound editor is the one MarkdownEditor renders; Tiptap keeps it on its EditorContent element.
     const editor = (wrapper.find(".ProseMirror").element as HTMLElement & { editor: Editor }).editor;
     expect(uploadKey.getState(editor.state)).toBeDefined();
@@ -93,6 +102,25 @@ describe("MarkdownEditor", () => {
     await vi.waitFor(() => expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual(["![shot.png](/f/shot.png)Hello\n"]));
     expect(upload).toHaveBeenCalledWith(png, expect.any(Function));
     vi.restoreAllMocks();
+    wrapper.unmount();
+  });
+
+  it("emits error with the error and the file when an upload fails", async () => {
+    const failure = new Error("offline");
+    const wrapper = await mounted({ upload: vi.fn(async () => { throw failure; }) });
+    pickFile(png);
+    // SAFETY: the bound editor is the one MarkdownEditor renders; Tiptap keeps it on its EditorContent element.
+    const editor = (wrapper.find(".ProseMirror").element as HTMLElement & { editor: Editor }).editor;
+    seen.handlers!.value.image!.execute(editor).run();
+    await vi.waitFor(() => expect(wrapper.emitted("error")).toEqual([[{ error: failure, file: png }]]));
+    vi.restoreAllMocks();
+    wrapper.unmount();
+  });
+
+  it("starts from defaultValue without v-model", async () => {
+    const wrapper = await mounted({ defaultValue: "Draft\n" }, false);
+    expect(wrapper.find(".ProseMirror").text()).toBe("Draft");
+    expect(wrapper.find("[data-slot=markdown-editor]").exists()).toBe(true);
     wrapper.unmount();
   });
 });

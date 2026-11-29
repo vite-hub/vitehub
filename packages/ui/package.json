@@ -28,6 +28,7 @@
   "type": "module",
   "sideEffects": [
     "./dist/comment-marks.css",
+    "./dist/comment-send.css",
     "./dist/styles.css",
     "./dist/theme.css"
   ],
@@ -42,6 +43,11 @@
       "types": "./dist/diffs.d.ts",
       "import": "./dist/diffs.js",
       "default": "./dist/diffs.js"
+    },
+    "./editor": {
+      "types": "./dist/editor.d.ts",
+      "import": "./dist/editor.js",
+      "default": "./dist/editor.js"
     },
     "./file-tree": {
       "types": "./dist/file-tree.d.ts",
@@ -67,6 +73,11 @@
       "types": "./dist/markdown-editor.d.ts",
       "import": "./dist/markdown-editor.js",
       "default": "./dist/markdown-editor.js"
+    },
+    "./message-parts": {
+      "types": "./dist/message-parts.d.ts",
+      "import": "./dist/message-parts.js",
+      "default": "./dist/message-parts.js"
     },
     "./motion": {
       "types": "./dist/motion.d.ts",
@@ -106,6 +117,7 @@
     "./package.json": "./package.json",
     "./styles.css": "./dist/styles.css",
     "./comment-marks.css": "./dist/comment-marks.css",
+    "./comment-send.css": "./dist/comment-send.css",
     "./theme.css": "./dist/theme.css"
   },
   "scripts": {

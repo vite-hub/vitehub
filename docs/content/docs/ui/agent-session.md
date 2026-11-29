@@ -20,7 +20,7 @@ import { AgentSession, AgentSessionDetailsRow, AgentSessionDetailsSection, Agent
 import "vite-hub/ui/styles.css";
 ```
 
-To own the source, add the registry item instead: `npx shadcn-vue@2.9 add @vitehub/agent-session`. It writes the parts to `components/vitehub/agent-session/` and adds `@vite-hub/ui` for the Markdown of assistant turns. In a Nuxt app with Nuxt UI, add `@vite-hub/ui` to `build.transpile` in `nuxt.config.ts`, so that Nuxt builds its Nuxt UI imports for the server.
+To own the source, add the registry item instead: `npx shadcn-vue@2.9 add @vitehub/agent-session`. It writes the parts to `components/vitehub/agent-session/` and adds the `@vitehub/markdown` item for the Markdown of assistant turns.
 
 ## Usage
 

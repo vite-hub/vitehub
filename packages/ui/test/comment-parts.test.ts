@@ -997,17 +997,21 @@ describe("icons", () => {
     expect(icons(wrapper)).toContain("Edit: i-ph-pencil-simple");
   });
 
-  it("names the toolbar icons in the same config", () => {
+  it("replaces the toolbar icons through slots", () => {
     const Toolbar = defineComponent({
       setup: () => {
         const comments = useComments({ client: client(), subject: pricing });
-        return () => h(CommentToolbar, { comments });
+        return () => h(CommentToolbar, { comments }, {
+          "mode-icon": () => h("i", { "data-icon": "chat" }),
+          "list-icon": () => h("i", { "data-icon": "list" }),
+          "page-icon": () => h("i", { "data-icon": "note" }),
+        });
       },
     });
-    const wrapper = keep(mount(Toolbar, {
-      global: { ...global, plugins: [createViteHubUI({ icons: { comment: "i-ph-chat", commentList: "i-ph-list", commentPage: "i-ph-note-pencil" } })] },
-    }));
-    expect(icons(wrapper)).toEqual(["Comment mode: i-ph-chat", "Comment list, 0 on this page: i-ph-list", "Comment on page: i-ph-note-pencil"]);
+    const wrapper = keep(mount(Toolbar, { global }));
+    expect(wrapper.findAll("button").map(button => `${button.attributes("aria-label")}: ${button.find("[data-icon]").attributes("data-icon")}`))
+      .toEqual(["Comment mode: chat", "Comment list, 0 on this page: list", "Comment on page: note"]);
+    expect(wrapper.find("[data-slot=comment-icon]").exists()).toBe(false);
   });
 });
 

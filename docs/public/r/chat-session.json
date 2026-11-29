@@ -1,0 +1,36 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "chat-session",
+  "type": "registry:component",
+  "title": "Chat session",
+  "description": "A titled chat with header and footer slots.",
+  "dependencies": [
+    "ai"
+  ],
+  "registryDependencies": [
+    "@vitehub/chat",
+    "@vitehub/core"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/chat-session/ChatSession.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./chat-session.css\";\nimport { computed, useAttrs, useSlots } from \"vue\";\nimport { Chat } from \"../chat/index.ts\";\nimport type { ChatSessionProps, ChatSessionSlots } from \"./types.ts\";\n\ndefineOptions({ name: \"ChatSession\", inheritAttrs: false });\nconst { session, status = \"ready\" } = defineProps<ChatSessionProps>();\ndefineSlots<ChatSessionSlots>();\nconst attrs = useAttrs();\nconst slots = useSlots();\nconst chatSlots = computed(() => Object.keys(slots).filter((name) => name !== \"header\" && name !== \"footer\"));\n</script>\n\n<template>\n  <section v-bind=\"attrs\" data-slot=\"chat-session\" :aria-label=\"attrs['aria-label'] ?? session.title ?? 'Agent session'\" :data-session-id=\"session.id\">\n    <slot name=\"header\" :session=\"session\">\n      <header v-if=\"session.title\" data-slot=\"chat-session-header\">\n        <h2 data-slot=\"chat-session-title\">{{ session.title }}</h2>\n      </header>\n    </slot>\n    <Chat :messages=\"session.messages\" :status=\"status\">\n      <template v-for=\"name in chatSlots\" #[name]=\"scope\"><slot :name=\"name\" v-bind=\"scope ?? {}\" /></template>\n    </Chat>\n    <slot name=\"footer\" :session=\"session\" />\n  </section>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/chat-session/chat-session.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  [data-slot=\"chat-session\"] {\n    display: grid;\n    grid-template-rows: auto minmax(0, 1fr) auto;\n    height: 100%;\n    min-height: 0;\n    min-width: 0;\n    overflow: hidden;\n    width: 100%;\n  }\n\n  [data-slot=\"chat-session-header\"] {\n    border-block-end: 1px solid var(--vh-border);\n    padding: 0.75rem 1rem;\n  }\n\n  [data-slot=\"chat-session-title\"] {\n    font-size: 0.9375rem;\n    font-weight: 600;\n    margin: 0;\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/chat-session/index.ts",
+      "type": "registry:component",
+      "content": "export { default as ChatSession } from \"./ChatSession.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/chat-session/types.ts",
+      "type": "registry:component",
+      "content": "import type { ChatStatus, UIMessage } from \"ai\";\nimport type { ChatSlots } from \"../chat/types.ts\";\n\nexport interface ChatSessionValue {\n  id: string;\n  title?: string;\n  messages: readonly UIMessage[];\n}\n\nexport interface ChatSessionProps {\n  session: ChatSessionValue;\n  status?: ChatStatus;\n}\n\nexport interface ChatSessionSlots extends Omit<ChatSlots, \"header\" | \"footer\"> {\n  header?: (props: { session: ChatSessionValue }) => unknown;\n  footer?: (props: { session: ChatSessionValue }) => unknown;\n}\n"
+    }
+  ]
+}

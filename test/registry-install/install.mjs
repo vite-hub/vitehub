@@ -30,10 +30,10 @@ const index = JSON.parse(readFileSync(join(published, "registry.json"), "utf8"))
 const publishedOnly = process.env.REGISTRY_PUBLISHED === "1";
 const stableOnly = process.env.REGISTRY_PUBLISHED === "stable";
 const npmOnly = publishedOnly || stableOnly;
-const engineExamples = ["example-code-block", "example-code-view", "example-file-tree", "example-agent-session"];
-const engineItems = new Set([...engineExamples, "code-view", "file-tree", "agent-session"]);
+const engineExamples = ["example-code-block", "example-code-view", "example-file-tree", "example-markdown", "example-markdown-editor", "example-chat", "example-chat-message", "example-message-parts", "example-chat-session", "chat-app", "example-agent-session"];
+const engineItems = new Set([...engineExamples, "code-view", "file-tree", "markdown", "markdown-editor", "chat", "chat-message", "message-parts", "chat-session", "agent-session"]);
 const items = publishedOnly ? engineExamples : index.items.map((item) => item.name).filter((name) => !stableOnly || !engineItems.has(name));
-const examples = items.filter((name) => name.startsWith("example-"));
+const examples = items.filter((name) => name.startsWith("example-") || name === "chat-app");
 
 function exampleImports() {
   return examples.map((name, position) => {
@@ -132,7 +132,6 @@ const nuxtFiles = (modules = []) => ({
     ? `export default defineNuxtConfig({
   modules: ["@nuxt/ui"],
   css: ["~/assets/css/main.css"],
-  build: { transpile: ["@vite-hub/ui"] },
   compatibilityDate: "2026-11-01",
 });
 `
@@ -544,7 +543,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
           assert.deepEqual(roots.filter((slot) => !slot), [], `every root in ${example} has a data-slot: ${roots.join(", ")}`);
         }
         assert.equal(await page.locator("[data-slot=status]").count(), 6);
-        assert.equal(await page.locator("[data-slot=copy-button]").count(), 4);
+        assert.equal(await page.locator("[data-slot=copy-button]").count(), 5);
         assert.ok((await page.locator("[data-slot=status-indicator]").first().boundingBox())?.width > 0, "the status dot has a size");
         assert.match(await page.locator("[data-slot=copy-button]").first().evaluate((element) => getComputedStyle(element).display), /^(?:inline-)?flex$/);
         const solid = await page.locator("[data-slot=copy-button][data-variant=solid]").evaluate((element) => {
@@ -568,10 +567,10 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         assert.equal(await page.locator("[data-slot=bubble-content]").evaluateAll((elements) => elements.filter((element) => element.tagName === "BUTTON").length), 1, "the render slot makes a button");
         assert.equal(await page.locator("[data-slot=attachment]").count(), 4);
         assert.equal(await page.getByRole("button", { name: "Remove release-notes.pdf" }).count(), 1);
-        const submit = page.locator("[data-slot=prompt-input-submit]");
+        const submit = page.locator("[data-slot=example-prompt-input] [data-slot=prompt-input-submit]");
         assert.equal((await submit.boundingBox())?.width, 28, "the send button is 28px wide");
         assert.equal(await submit.isDisabled(), true, "the send button waits for text");
-        const textarea = page.locator("[data-slot=prompt-input-textarea]");
+        const textarea = page.locator("[data-slot=example-prompt-input] [data-slot=prompt-input-textarea]");
         await textarea.fill("Hello");
         await textarea.press("Enter");
         await page.getByText("Sent: Hello").waitFor();
@@ -581,7 +580,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         assert.equal(await page.locator("[data-slot=progress]").count(), 3);
         assert.equal(await page.locator("[data-slot=hold-to-delete]").count(), 2);
         assert.equal(await page.locator("[data-slot=drop-field]").count(), 1);
-        assert.equal(await page.locator("[data-slot=avatar-stack]").count(), 3);
+        assert.equal(await page.locator("[data-slot=avatar-stack]").evaluateAll((stacks) => stacks.filter((stack) => !stack.closest("[data-slot=example-comments]")).length), 3);
         assert.equal(await page.locator("[data-slot=marker]").count(), 4);
         assert.equal(await page.locator("[data-slot=marker-separator]").count(), 1);
         assert.equal(await page.locator("a[data-slot=marker]").count(), 1, "the render slot sets the element of a marker");
@@ -615,13 +614,70 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await tree.locator("[data-item-path='package.json']").click();
         await page.locator("[data-slot=example-file-tree-selection]", { hasText: "package.json" }).waitFor();
 
+        const markdown = page.locator("[data-slot=example-markdown] [data-slot=markdown]");
+        await markdown.locator("h2", { hasText: "Deploy notes" }).waitFor();
+        await markdown.locator(".katex").first().waitFor({ timeout: 15_000 });
+        const fence = markdown.locator("[data-slot=code-block]");
+        assert.equal(await fence.locator("[data-slot=code-block-title]").textContent(), "server/api/chat.post.ts");
+        assert.equal(await fence.locator("[data-slot=code-block-line]").count(), 4);
+        await fence.locator("[data-slot=copy-button]").click();
+        assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^export default defineEventHandler/);
+        await markdown.getByRole("button", { name: "Preview Preview of the deploy" }).click();
+        const preview = page.locator("[data-slot=dialog-content][data-markdown-image]");
+        await preview.waitFor();
+        assert.equal(await preview.evaluate((element) => getComputedStyle(element).position), "fixed");
+        await preview.getByRole("button", { name: "Close image preview" }).click();
+        await preview.waitFor({ state: "detached" });
+
+        const editor = page.locator("[data-slot=example-markdown-editor]");
+        const prose = editor.locator("[data-slot=markdown-editor-content] .ProseMirror");
+        await prose.waitFor();
+        await prose.click();
+        await page.keyboard.press("Control+End");
+        await page.keyboard.type(" Saved.");
+        await editor.locator("[data-slot=example-markdown-editor-output]", { hasText: "Saved." }).waitFor();
+
+        const comments = page.locator("[data-slot=example-comments]");
+        const pin = comments.locator("[data-slot=comment-pin]");
+        assert.ok((await pin.boundingBox())?.width > 0, "the comment pin has a size");
+        await pin.click();
+        await comments.locator("[data-slot=comment-pin][data-active]").waitFor();
+        await comments.getByRole("button", { name: "Suggest" }).click();
+        await comments.locator("[data-slot=example-comments-last]", { hasText: "Suggest" }).waitFor();
+        await comments.locator("[data-slot=comment-list-item]", { hasText: "Check the price" }).waitFor();
+        assert.notEqual(await comments.locator("[data-slot=comment-filter]").first().evaluate((element) => getComputedStyle(element).paddingLeft), "0px", "the comment filter has its padding");
+        assert.equal(await comments.locator("[data-slot=comment-toolbar] [data-slot=comment-icon]").count(), 3);
+
+        const chat = page.locator("[data-slot=example-chat] [data-slot=chat]");
+        assert.equal(await chat.locator("[data-slot=chat-message]").count(), 2);
+        assert.equal(await chat.locator("[data-slot=message-scroller-viewport][role=region]").count(), 1);
+        await chat.locator("[data-slot=markdown] strong", { hasText: "4,000 pages" }).waitFor();
+        await chat.locator("[data-slot=prompt-input-textarea]").fill("Show the log");
+        await chat.locator("[data-slot=prompt-input-textarea]").press("Enter");
+        await chat.locator("[data-slot=chat-message][data-role=user]", { hasText: "Show the log" }).waitFor();
+        assert.equal(await page.locator("[data-slot=example-chat-message] [data-slot=chat-message]").count(), 2);
+        assert.equal(await page.locator("[data-slot=example-message-parts] [data-slot=message-parts]").count(), 1);
+        assert.equal(await page.locator("[data-slot=example-chat-session] [data-slot=chat-session] [data-slot=chat]").count(), 1);
+
+        const tools = page.locator("[data-slot=example-tool-list]");
+        assert.equal(await tools.locator("[data-slot=tool-list-disclosure], [data-slot=tool-list-item]").count(), 2);
+        await tools.locator("button[data-slot=tool-list-count]").first().click();
+        await tools.locator("[data-slot=example-tool-list-selected]", { hasText: "Selected: read_file" }).waitFor();
+
+        const chatApp = page.locator("[data-slot=chat-app]");
+        assert.equal(await chatApp.locator("[data-slot=chat-app-sessions] button").count(), 3);
+        await chatApp.locator("[data-slot=chat-app-sessions] button").nth(1).click();
+        await chatApp.locator("[data-slot=chat-session-title]", { hasText: "Release readiness" }).waitFor();
+        assert.equal(await chatApp.locator("[data-slot=chat-session]").count(), 1);
+
         await page.locator("[data-slot=example-motion-toggle]").click();
         await page.locator("[data-slot=motion-list] li", { hasText: "saved.md" }).waitFor();
 
-        const time = page.locator("time[data-slot=relative-time]");
+        const times = page.locator("[data-slot=example-relative-time]");
+        const time = times.locator("time[data-slot=relative-time]");
         assert.equal(await time.count(), 4);
-        await page.locator("time[data-slot=relative-time][data-mode=relative]").nth(2).waitFor();
-        assert.equal(await page.locator("time[data-slot=relative-time][data-mode=relative]").count(), 3);
+        await times.locator("time[data-slot=relative-time][data-mode=relative]").nth(2).waitFor();
+        assert.equal(await times.locator("time[data-slot=relative-time][data-mode=relative]").count(), 3);
         await time.first().hover();
         await page.getByRole("tooltip").filter({ hasText: /\d{4}/ }).waitFor();
         await page.mouse.move(0, 0);
