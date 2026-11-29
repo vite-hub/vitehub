@@ -55,7 +55,7 @@ export function createTaskSandbox(
         }
         catch (error) {
           options.signal?.throwIfAborted()
-          throw new TaskOutputError(error)
+          throw outputListenerError(error)
         }
         return result
       }
@@ -81,10 +81,15 @@ export function createTaskSandbox(
 
 type OutputListener = NonNullable<SandboxTaskExecutionOptions['onOutput']>
 
-export class TaskOutputError extends Error {
-  constructor(cause: unknown) {
-    super('Sandbox Task output delivery failed.', { cause })
-  }
+const outputListenerFailed = 'SANDBOX_TASK_OUTPUT_LISTENER_FAILED'
+
+function outputListenerError(cause: unknown) {
+  return sandboxTaskErrorDiagnostics[outputListenerFailed]({ cause })
+}
+
+/** True for the error that wraps a failed `onOutput` callback or output stream. Its `cause` is the original error. */
+export function isOutputListenerError(error: unknown): error is Error & { cause: unknown } {
+  return error instanceof Error && (error as { code?: unknown }).code === outputListenerFailed
 }
 
 async function execWithOutput(
@@ -111,7 +116,7 @@ async function execWithOutput(
     void stderrReader.cancel().catch(() => undefined)
     await Promise.allSettled([Promise.resolve().then(() => process.kill('KILL')), exit])
     signal?.throwIfAborted()
-    throw new TaskOutputError(error)
+    throw outputListenerError(error)
   }
   finally {
     stdoutReader.releaseLock()

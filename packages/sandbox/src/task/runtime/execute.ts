@@ -24,7 +24,7 @@ import {
   recoverExecOutput,
   tryParseSandboxTaskOutput,
 } from './output-recovery'
-import { TaskOutputError, type TaskSandbox } from './task-sandbox'
+import { isOutputListenerError, type TaskSandbox } from './task-sandbox'
 
 import type { SandboxTaskDefinitionOptions, SandboxTaskExecutionOptions } from '../module-types'
 
@@ -145,7 +145,7 @@ async function executeSandboxTaskDefinitionOnce<TPayload>(
     }
     catch (error) {
       throwIfAborted()
-      if (error instanceof TaskOutputError)
+      if (isOutputListenerError(error))
         throw error.cause
       if (readSandboxTaskErrorMetadata(error)?.details?.operation === 'createSession')
         throw error
