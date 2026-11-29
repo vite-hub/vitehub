@@ -99,7 +99,9 @@ export default defineChannel({
 })
 ```
 
-A handler gets the event, `{ name, id, data }`, where `data` is the parsed body, and `{ channel }`. With a queue-capable Agent State, such as SQLite in `vite dev` or `VITEHUB_AGENT_STATE_URL` on a Node server, the webhook answers when the delivery is stored, and the handler runs from the webhook queue. A handler that throws or returns a failed `Result` runs again, also after a restart. Deliveries of one event run one at a time. Without a queue-capable State, the handler runs before the webhook answers, and a failure answers 500 so that the provider retries.
+A handler gets the event, `{ name, id, data }`, where `data` is the parsed body, and `{ channel }`. With a queue-capable Agent State, such as SQLite in `vite dev` or SQLite configured with `VITEHUB_AGENT_STATE_URL` on a Node server, the webhook answers when the delivery is stored, and the handler runs from the webhook queue. A handler that throws or returns a failed `Result` runs again, also after a restart. Deliveries of one event run one at a time.
+
+If the configured State does not support queues, the handler runs before the webhook answers, and a failure answers 500 so that the provider retries. If a Node build has no State configured, the webhook fails before the handler runs and the server logs `AGENT_R0893`. See [Run the build on Node](/docs/channels/get-started#run-the-build-on-node) for setup.
 
 An event without a target answers 200 with `{ accepted: false, reason }`, so the provider does not retry it.
 

@@ -147,14 +147,18 @@ The handler runs once. Because `webhook()` hashes the body to make the delivery 
 
 ## Run the build on Node
 
-A Channel that receives webhooks keeps its deliveries in Agent State. `vite dev` uses a SQLite file in `.vitehub`. A Node server needs a State URL, or the webhook answers 500 and the server logs `AGENT_R0893`. Point it at a SQLite file on a disk that survives a restart:
+A Channel that receives webhooks keeps its deliveries in Agent State. `vite dev` uses a SQLite file in `.vitehub`. This app's Node build has no State configured by default, so without a State URL the webhook answers 500 and the server logs `AGENT_R0893`.
 
-```bash [commands/start]
+Stop the dev server to free port `3000`, then build and start the app. Point State at a SQLite file on a disk that survives a restart:
+
+```bash [commands/build-node]
 pnpm build
 VITEHUB_AGENT_STATE_URL=file:.data/agent-state.db BUILDS_WEBHOOK_SECRET=local-secret node .output/server/index.mjs
 ```
 
-A Node build with a Postgres Database named `default` uses that Database instead. On Cloudflare, the State is a Durable Object and needs no URL.
+If your Node build uses the automatic State provider and has a Postgres Database named `default`, leave `VITEHUB_AGENT_STATE_URL` unset to use that Database. Setting the variable selects libSQL instead. An explicit State configuration can also supply the backend. See [Agent State defaults by host](/docs/agents/chat-history-sessions#partition-transcripts).
+
+On Cloudflare, the default State is a Durable Object and needs no URL.
 
 ## Connect a real service
 
