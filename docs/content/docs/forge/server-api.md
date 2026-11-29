@@ -24,7 +24,8 @@ Import `useForge()` and `checkForge()` from `vite-hub/forge`. It re-exports `@vi
 Use `checkForge()` on a Setup page or before a job, so a missing key shows its fix instead of a thrown error.
 
 ```ts [server/api/setup.get.ts]
-import { checkForge } from "vite-hub/forge"
+import { defineEventHandler } from 'h3'
+import { checkForge } from 'vite-hub/forge'
 
 export default defineEventHandler(async () => {
   const [error, forge] = await checkForge()
