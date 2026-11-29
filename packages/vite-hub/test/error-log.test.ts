@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { defineErrors, isRuntimeDiagnostic, isViteHubError, normalizeRuntimeDiagnosticError, toResponse, ViteHubError } from "@vite-hub/runtime"
@@ -297,6 +298,71 @@ describe("generated result error Nitro handler", () => {
       expect(page.headers.get("x-error-handler")).toBe("custom")
       expect(await page.text()).toBe("custom error page")
     }
+  }, 30_000)
+
+  it.each([true, false])("answers a ViteHub error that a route throws with its status and code on Nitro and on Nuxt (dev: %s)", async (dev) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-result-error-frameworks-"))
+    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    const nuxtRequire = createRequire(createRequire(import.meta.url).resolve("nuxt/package.json"))
+    const legacyHandler = join(dirname(nuxtRequire.resolve("@nuxt/nitro-v3-server/package.json")), "dist/runtime/compat/legacy-handler.mjs")
+    await writeFile(join(root, "entry.mjs"), `import { useNitroApp } from "nitro/app"; export const fetch = useNitroApp().fetch`)
+    await writeFile(join(root, "read-note.mjs"), [
+      `import { defineEventHandler } from "h3"`,
+      `import { kvErrorDiagnostics } from "@vite-hub/kv/error-diagnostics"`,
+      `export default defineEventHandler(() => { throw kvErrorDiagnostics.KV_INVALID_KEY({ key: "notes/../secrets" }) })`,
+    ].join("\n"))
+    await writeFile(join(root, "nuxt-read-note.mjs"), [
+      `import { wrapLegacyHandler } from ${JSON.stringify(legacyHandler)}`,
+      `import _handler from "./read-note.mjs"`,
+      `export default wrapLegacyHandler(_handler)`,
+    ].join("\n"))
+    const config: { root: string, nitro: Record<string, unknown> } = { root, nitro: {} }
+    for (const plugin of [errorLogVitePlugin(), resultErrorVitePlugin()]) {
+      if (typeof plugin.config !== "function") throw new TypeError("Expected a config hook.")
+      await plugin.config.call({} as never, config, { command: dev ? "serve" : "build", mode: dev ? "development" : "production" })
+    }
+    const nitro = await createNitro({
+      ...config.nitro,
+      rootDir: root,
+      dev,
+      preset: "node-middleware",
+      entry: join(root, "entry.mjs"),
+      logLevel: 0,
+      alias: {
+        "vite-hub/runtime": fileURLToPath(import.meta.resolve("@vite-hub/runtime")),
+        "@vite-hub/kv/error-diagnostics": fileURLToPath(new URL("../../kv/src/error-diagnostics.ts", import.meta.url)),
+        "h3": fileURLToPath(import.meta.resolve("h3")),
+      },
+      handlers: [
+        { route: "/api/nitro/note", handler: join(root, "read-note.mjs") },
+        { route: "/api/nuxt/note", handler: join(root, "nuxt-read-note.mjs") },
+      ],
+    })
+    onTestFinished(() => nitro.close())
+    if (dev) {
+      const compiled = new Promise<void>((resolve, reject) => {
+        nitro.hooks.hookOnce("compiled", () => resolve())
+        nitro.hooks.hookOnce("dev:error", reject)
+      })
+      await Promise.all([build(nitro), compiled])
+      await nitro.close()
+    }
+    else await build(nitro)
+    const app: { fetch(request: Request): Promise<Response> } = await import(pathToFileURL(join(nitro.options.output.serverDir, "index.mjs")).href)
+    vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const answers = await Promise.all(["nitro", "nuxt"].map(async (framework) => {
+      const response = await app.fetch(json(`https://app.test/api/${framework}/note`).req)
+      return { framework, status: response.status, body: await response.json() }
+    }))
+
+    const body = dev
+      ? { code: "KV_INVALID_KEY", why: expect.stringContaining("notes/../secrets"), fix: expect.stringContaining("users:alice") }
+      : { code: "KV_INVALID_KEY" }
+    expect(answers).toEqual([
+      { framework: "nitro", status: 400, body },
+      { framework: "nuxt", status: 400, body },
+    ])
   }, 30_000)
 })
 
