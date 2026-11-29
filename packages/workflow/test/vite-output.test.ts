@@ -1615,7 +1615,16 @@ describe("Vite workflow provider outputs", () => {
     const agentDir = join(rootDir, "server", "agents", "reviewer")
     await mkdir(join(agentDir, "workspace"), { recursive: true })
     await mkdir(join(rootDir, "notes"), { recursive: true })
-    await writeFile(join(agentDir, "agent.ts"), `export default { run: () => "review" }\n`)
+    await writeFile(join(agentDir, "agent.ts"), `import { agentWorkflow, defineAgent } from "@vite-hub/agent"\nexport default defineAgent({ runtime: agentWorkflow() })\n`)
+    await writeFile(join(rootDir, "server", "agents", "docs-reader.ts"), [
+      `import { agentWorkflow, defineAgent } from "@vite-hub/agent"`,
+      `import { glob } from "vite-hub/source"`,
+      `export default defineAgent({ runtime: agentWorkflow(), workspace: { sources: { docs: glob({ cwd: "docs", include: "**/*.md" }) } } })`,
+      "",
+    ].join("\n"))
+    await mkdir(join(rootDir, "docs"), { recursive: true })
+    await writeFile(join(rootDir, "docs", "guide.md"), "Deployed guide.\n")
+    await writeFile(join(rootDir, "docs", "draft.txt"), "not a Source file\n")
     await writeFile(join(agentDir, "workspace", "context.md"), "Deployed workspace context.\n")
     await writeFile(join(agentDir, "workspace", ".env"), "WORKSPACE_SECRET=fake-test-value\n")
     for (const dir of [rootDir, workspaceDir]) {
@@ -1640,6 +1649,9 @@ describe("Vite workflow provider outputs", () => {
       const contexts = (await listOutputEntries(sources)).filter(entry => entry.endsWith(join("reviewer", "workspace", "context.md")))
       expect(contexts).toHaveLength(1)
       await expect(readFile(join(sources, contexts[0]!), "utf8")).resolves.toBe("Deployed workspace context.\n")
+      const docs = (await listOutputEntries(sources)).filter(entry => entry.includes(join("agent-sources", "server", "agents", "docs-reader")))
+      expect(docs.filter(entry => entry.endsWith(join("docs", "guide.md")))).toHaveLength(1)
+      expect(docs.filter(entry => entry.endsWith("draft.txt"))).toEqual([])
     }
   }, buildOutputTestTimeout * 2)
 
