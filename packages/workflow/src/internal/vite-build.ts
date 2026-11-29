@@ -1585,7 +1585,7 @@ export async function writeProviderEntries(
   retainedAgentInstructions?: ReadonlyMap<string, string | undefined>,
   requireVercelNative = false,
   projectRoot = definitionRootDir,
-  sourceProjectRoot?: string,
+  flatAgentSources?: { projectRoot: string, sourcesDir: string },
 ) {
   await mkdir(generatedDir, { recursive: true })
 
@@ -1593,11 +1593,11 @@ export async function writeProviderEntries(
   const discovered = discoverWorkflowDefinitions({ projectRoot, rootDir: definitionRootDir, serverDirs })
   // A retained build ships its Source root. A flat Agent reads Sources from the project root, so it gets a folder
   // with only the files that its literal Sources name, and not the whole project.
-  const definitions = sourceProjectRoot
+  const definitions = flatAgentSources
     ? await Promise.all(discovered.map(async (definition) => {
         if (definition.source !== "agent-workflow" || !definition.sourceRootDir || resolveColocatedAgentWorkspaceRoot(definition.handler)) return definition
-        const sourceRootDir = flatAgentSourceSnapshotDir(definitionRootDir, productName, definition.handler, projectRoot)
-        await snapshotFlatAgentSources(definition.handler, sourceProjectRoot, sourceRootDir)
+        const sourceRootDir = flatAgentSourceSnapshotDir(flatAgentSources.sourcesDir, definition.handler, projectRoot)
+        await snapshotFlatAgentSources(definition.handler, flatAgentSources.projectRoot, sourceRootDir)
         return { ...definition, sourceRootDir }
       }))
     : discovered

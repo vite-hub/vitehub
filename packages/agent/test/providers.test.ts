@@ -1356,9 +1356,9 @@ describe("agent Vite plugin", () => {
     const { hubAgent } = await import("../src/vite.ts")
     const root = await mkdtemp(join(tmpdir(), "vitehub-agent-netlify-workspace-sources-"))
     const agentPath = layout === "folder" ? "server/agents/support/agent.ts" : "server/agents/support.ts"
-    const sourcePath = layout === "folder" ? "server/agents/support/workspace" : ""
-    const sourceRoot = join(root, sourcePath)
-    const docsRoot = join(sourceRoot, "docs")
+    const docsRoot = join(root, layout === "folder" ? "server/agents/support/workspace" : "", "docs")
+    // A flat Agent reads Sources from the project root. The deployment ships a folder with only the Sources it names.
+    const sourcePath = layout === "folder" ? "0/server/agents/support/workspace" : "agent-sources/server/agents/support"
     // Bound this consumer independently of Git metadata above the temporary root.
     await mkdir(join(root, ".git"))
     try {
@@ -1393,8 +1393,8 @@ describe("agent Vite plugin", () => {
 
       await runProviderOutputHooks(plugin)
 
-      const publishedAgentRoot = join(root, ".vitehub", "agent", "sources", "0", sourcePath)
-      const deployedAgentRoot = join(root, ".netlify", "v1", "agent", "sources", "0", sourcePath)
+      const publishedAgentRoot = join(root, ".vitehub", "agent", "sources", sourcePath)
+      const deployedAgentRoot = join(root, ".netlify", "v1", "agent", "sources", sourcePath)
       await expect(readFile(join(publishedAgentRoot, "docs/context.md"), "utf8")).resolves.toBe("Retained Workspace context.\n")
       await expect(readFile(join(deployedAgentRoot, "docs/context.md"), "utf8")).resolves.toBe("Retained Workspace context.\n")
       const wrapper = await readFile(join(root, ".vitehub", "agent", "netlify-function.mjs"), "utf8")

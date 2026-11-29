@@ -45,11 +45,11 @@ describe("flat Agent Source snapshots", () => {
       "notes/private.txt": "private",
     })
     const handler = join(root, "server/agents/support.ts")
-    const target = flatAgentSourceSnapshotDir(join(root, ".out"), "agent", handler, root)
+    const target = flatAgentSourceSnapshotDir(join(root, ".out"), handler, root)
 
     await snapshotFlatAgentSources(handler, root, target)
 
-    expect(target).toBe(join(root, ".out/.vitehub/agent/agent-sources/server/agents/support"))
+    expect(target).toBe(join(root, ".out/agent-sources/server/agents/support"))
     expect(readFileSync(join(target, "guide.md"), "utf8")).toBe("guide")
     expect(readFileSync(join(target, "docs/intro.md"), "utf8")).toBe("intro")
     expect(readFileSync(join(target, "docs/nested/deep.md"), "utf8")).toBe("deep")
@@ -59,6 +59,37 @@ describe("flat Agent Source snapshots", () => {
     }
   })
 
+  it("copies literal entries of a sources object", async () => {
+    const root = project({
+      "server/agents/support.ts": [
+        "export default {",
+        "  workspace: {",
+        "    sources: {",
+        "      context: 'context.md',",
+        "      docs: { cwd: 'docs', include: '*.md' },",
+        "      bound: { source: { path: 'bound.md' }, workspacePath: 'bound.md' },",
+        "      inline: { path: 'inline.md', content: 'inline' },",
+        "      remote: { url: 'https://example.com/remote.md' },",
+        "    },",
+        "  },",
+        "}",
+      ].join("\n"),
+      "bound.md": "bound",
+      "context.md": "context",
+      "docs/guide.md": "guide",
+      "docs/nested/skip.md": "nested",
+      "inline.md": "not read",
+      "notes/private.txt": "private",
+    })
+    const handler = join(root, "server/agents/support.ts")
+    const target = flatAgentSourceSnapshotDir(join(root, ".out"), handler, root)
+
+    await snapshotFlatAgentSources(handler, root, target)
+
+    expect(readdirSync(target).sort()).toEqual(["bound.md", "context.md", "docs"])
+    expect(readdirSync(join(target, "docs"))).toEqual(["guide.md"])
+  })
+
   it("ignores Sources outside the project root", async () => {
     const parent = project({
       "app/server/agents/outside.ts": "import { file } from 'vite-hub/source'\nexport const sources = { secret: file('../secret.txt') }",
@@ -66,7 +97,7 @@ describe("flat Agent Source snapshots", () => {
     })
     const root = join(parent, "app")
     const handler = join(root, "server/agents/outside.ts")
-    const target = flatAgentSourceSnapshotDir(join(root, ".out"), "agent", handler, root)
+    const target = flatAgentSourceSnapshotDir(join(root, ".out"), handler, root)
 
     await snapshotFlatAgentSources(handler, root, target)
 

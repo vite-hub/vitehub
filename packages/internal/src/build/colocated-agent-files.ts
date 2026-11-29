@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import { Minimatch } from "minimatch"
 
-import { argumentExpression, dynamic, findCalls, scanModule, staticValue } from "./scan-module.ts"
+import { argumentExpression, dynamic, findCalls, findProperty, objectProperties, scanModule, staticValue, walk } from "./scan-module.ts"
 
 export function flatAgentProjectSourceRoot(handler: string, serverDir: string | undefined, projectRoot: string | undefined): string | undefined {
   if (!serverDir || !projectRoot) return
@@ -40,7 +40,39 @@ function stringList(value: unknown): string[] | undefined {
   if (Array.isArray(value) && value.every(item => typeof item === "string")) return value
 }
 
-/** The local Sources that an Agent file names with literal `file()` and `glob()` options from `vite-hub/source`. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/**
+ * The local Source that a literal Source input names. `kind` is the helper that takes the input. Without a helper,
+ * the kind is inferred as Workspace does: a string is a file, an object with `include` is a glob, and an object with
+ * `path` is a file.
+ */
+function literalLocalSource(input: unknown, kind?: "file" | "glob"): LiteralLocalSource | undefined {
+  if (isRecord(input) && !kind && "source" in input) return literalLocalSource(input.source)
+  if (isRecord(input) && ("repo" in input || "url" in input || "server" in input || "content" in input)) return
+  if (typeof input === "string" && kind === "glob") {
+    // The same split as `glob()`: the folders before the first wildcard are its folder.
+    const parts = input.replaceAll("\\", "/").replace(/^\.\//, "").split("/").filter(Boolean)
+    const wild = parts.findIndex(part => /[*?[\]{}()!]/.test(part))
+    return wild === -1
+      ? { path: parts.join("/") || "." }
+      : { include: [parts.slice(wild).join("/")], path: parts.slice(0, wild).join("/") || "." }
+  }
+  if (typeof input === "string") return { path: input }
+  if (!isRecord(input)) return
+  const include = stringList(input.include)
+  if (include && kind !== "file") {
+    return { dot: input.dot === true, ignore: stringList(input.ignore), include, path: typeof input.cwd === "string" ? input.cwd : "." }
+  }
+  if (typeof input.path === "string" && kind !== "glob") return { path: input.path }
+}
+
+/**
+ * The local Sources that an Agent file names with literal options: `file()` and `glob()` calls from `vite-hub/source`,
+ * and literal entries of a `sources` object, such as `sources: { docs: { cwd: "docs", include: "*.md" } }`.
+ */
 function literalLocalSources(handler: string): LiteralLocalSource[] {
   const module = scanModule(readFileSync(handler, "utf8"), handler)
   const helpers = new Map<string, "file" | "glob">()
@@ -52,33 +84,25 @@ function literalLocalSources(handler: string): LiteralLocalSource[] {
       if (name === "file" || name === "glob") helpers.set(specifier.local.name, name)
     }
   }
-  return findCalls(module, helpers.keys()).flatMap((call): LiteralLocalSource[] => {
+  const sources: LiteralLocalSource[] = []
+  for (const call of findCalls(module, helpers.keys())) {
     const argument = argumentExpression(call.arguments[0])
     const input = argument ? staticValue(argument) : undefined
-    if (input === dynamic || input === undefined || input === null) return []
-    if (call.callee.type !== "Identifier") return []
-    if (helpers.get(call.callee.name) === "file") {
-      const path = typeof input === "string" ? input : typeof input === "object" && !Array.isArray(input) ? input.path : undefined
-      return typeof path === "string" ? [{ path }] : []
+    const kind = call.callee.type === "Identifier" ? helpers.get(call.callee.name) : undefined
+    const source = input === dynamic ? undefined : literalLocalSource(input, kind)
+    if (source) sources.push(source)
+  }
+  walk(module.program, (node) => {
+    if (node.type !== "ObjectExpression") return
+    const entries = findProperty(node, "sources")?.value
+    if (entries?.type !== "ObjectExpression") return
+    for (const entry of objectProperties(entries)) {
+      const input = entry.value ? staticValue(entry.value) : dynamic
+      const source = input === dynamic ? undefined : literalLocalSource(input)
+      if (source) sources.push(source)
     }
-    if (typeof input === "string") {
-      // The same split as `glob()`: the folders before the first wildcard are its folder.
-      const parts = input.replaceAll("\\", "/").replace(/^\.\//, "").split("/").filter(Boolean)
-      const wild = parts.findIndex(part => /[*?[\]{}()!]/.test(part))
-      return wild === -1
-        ? [{ path: parts.join("/") || "." }]
-        : [{ include: [parts.slice(wild).join("/")], path: parts.slice(0, wild).join("/") || "." }]
-    }
-    if (typeof input !== "object" || Array.isArray(input)) return []
-    const include = stringList(input.include)
-    if (!include) return []
-    return [{
-      dot: input.dot === true,
-      ignore: stringList(input.ignore),
-      include,
-      path: typeof input.cwd === "string" ? input.cwd : ".",
-    }]
   })
+  return sources
 }
 
 function contains(root: string, path: string): boolean {
@@ -86,10 +110,13 @@ function contains(root: string, path: string): boolean {
   return !isAbsolute(nested) && nested !== ".." && !nested.startsWith(`..${sep}`)
 }
 
-/** The folder that holds the snapshot of a flat Agent's local Sources inside a retained build tree. */
-export function flatAgentSourceSnapshotDir(retainedRoot: string, product: string, handler: string, projectRoot: string): string {
+/**
+ * The folder that holds the snapshot of a flat Agent's local Sources in a retained sources folder. It sits beside the
+ * numbered source trees and has no dot folder, so globs such as Netlify's `includedFiles` package it.
+ */
+export function flatAgentSourceSnapshotDir(sourcesDir: string, handler: string, projectRoot: string): string {
   const name = contains(projectRoot, handler) ? relative(projectRoot, handler) : basename(handler)
-  return join(retainedRoot, ".vitehub", product, "agent-sources", name.replace(/\.(?:c|m)?[jt]s$/i, ""))
+  return join(sourcesDir, "agent-sources", name.replace(/\.(?:c|m)?[jt]s$/i, ""))
 }
 
 const localSecretFile = /^(?:\.env|\.dev\.vars)(?:\..*)?$/

@@ -2752,23 +2752,23 @@ async function writeAgentDenoServer(
       roots: [options.sourceRootDir ?? resolve(root, "..")],
     })
     await prepareRetainedAgentSources(retainedSources, sourceDefinitions, channels, resolveModule)
-    const retainedRoot = retainedSources.resolve(options.sourceRootDir ?? resolve(root, ".."))
-    definitions = await Promise.all(definitions.map(async definition => await retainAgentDefinition(definition, retainedSources, retainedRoot)))
-    await writeAgentRuntimeRegistry(root, await Promise.all(sourceDefinitions.map(async definition => await retainAgentDefinition(definition, retainedSources, retainedRoot))))
+    const sourcesDir = join(root, "agent/deno-sources")
+    definitions = await Promise.all(definitions.map(async definition => await retainAgentDefinition(definition, retainedSources, sourcesDir)))
+    await writeAgentRuntimeRegistry(root, await Promise.all(sourceDefinitions.map(async definition => await retainAgentDefinition(definition, retainedSources, sourcesDir))))
   }
   await mkdir(dirname(handlerPath), { recursive: true })
   await writeFileIfChanged(handlerPath, await generateAgentDenoServer(definitions, handlerPath, options))
 }
 
 /**
- * Names a definition by its retained copy. A flat Agent reads Sources from the project root, so `retainedRoot` gets a
+ * Names a definition by its retained copy. A flat Agent reads Sources from the project root, so `sourcesDir` gets a
  * folder with only the files that its literal Sources name. The deployment ships that folder, not the whole project.
  */
-async function retainAgentDefinition(definition: DiscoveredAgentDefinition, sources: { resolve: (path: string) => string } | undefined, retainedRoot: string): Promise<DiscoveredAgentDefinition> {
+async function retainAgentDefinition(definition: DiscoveredAgentDefinition, sources: { resolve: (path: string) => string } | undefined, sourcesDir: string): Promise<DiscoveredAgentDefinition> {
   if (!sources) return definition
   const handler = sources.resolve(definition.handler)
   if (!definition.sourceRootDir || resolveColocatedAgentWorkspaceRoot(definition.handler)) return { ...definition, handler }
-  const sourceRootDir = flatAgentSourceSnapshotDir(retainedRoot, "agent", definition.handler, definition.sourceRootDir)
+  const sourceRootDir = flatAgentSourceSnapshotDir(sourcesDir, definition.handler, definition.sourceRootDir)
   await snapshotFlatAgentSources(definition.handler, definition.sourceRootDir, sourceRootDir)
   return { ...definition, handler, sourceRootDir }
 }
@@ -3911,7 +3911,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
             })
           : undefined
         const retainedDefinitions = await Promise.all(definitionSources.map(async source => ({
-          ...await retainAgentDefinition(source.definition, retainedSources, retainedSources?.resolve(config.root) ?? config.root),
+          ...await retainAgentDefinition(source.definition, retainedSources, resolve(contributionArtifactDir ?? config.root, "sources")),
           [retainedColocatedInstructions]: source.instructions,
         })))
         if (retainedSources && normalized) {
