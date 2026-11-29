@@ -2190,6 +2190,61 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await application.runCloseHook()
   })
 
+  it.each([
+    ["no Definition", false, "my-app"],
+    ["a Definition", true, undefined],
+  ] as const)("names the default Cloudflare D1 after the deployment with %s", async (_label, definition, databaseName) => {
+    if (definition) {
+      await mkdir(`${tmp}/vitehub-nuxt/custom-server/databases`, { recursive: true })
+      await writeFile(`${tmp}/vitehub-nuxt/custom-server/databases/default.ts`, "export default defineDatabase({ schema: {} })\n")
+    }
+    const application = createNuxt(false)
+    await viteHubNuxtModule({ host: "cloudflare", name: "My App", database: true }, application.nuxt)
+
+    expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBe(databaseName)
+    await application.runCloseHook()
+  })
+
+  it("keeps the deployment name when `databaseName` is set to undefined", async () => {
+    const application = createNuxt(false)
+    await viteHubNuxtModule({ host: "cloudflare", name: "My App", database: { databaseName: undefined } }, application.nuxt)
+
+    expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBe("my-app")
+    await application.runCloseHook()
+  })
+
+  it("keeps a complete Nitro Wrangler D1 binding instead of naming a new D1", async () => {
+    const application = createNuxt(false)
+    application.nuxt.options.nitro = { cloudflare: { wrangler: { d1_databases: [{ binding: "DB", database_id: "existing-id", database_name: "existing-db" }] } } }
+    await viteHubNuxtModule({ host: "cloudflare", name: "My App", database: true }, application.nuxt)
+
+    expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBeUndefined()
+    await application.runCloseHook()
+  })
+
+  it("does not name a D1 when a Nuxt layer owns the Database Definition", async () => {
+    const layer = await mkdtemp(resolve(tmp, "d1-layer-"))
+    await mkdir(resolve(layer, "server/databases"), { recursive: true })
+    await writeFile(resolve(layer, "server/databases/default.ts"), "export default defineDatabase({ schema: {} })\n")
+    const application = createNuxt(false)
+    Object.assign(application.nuxt.options, { _layers: [{ config: { rootDir: layer }, cwd: layer }] })
+    await viteHubNuxtModule({ host: "cloudflare", name: "My App", database: true }, application.nuxt)
+
+    expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBeUndefined()
+    await application.runCloseHook()
+  })
+
+  it("names the default D1 from the package of the Vite root like the Worker", async () => {
+    await mkdir(`${tmp}/vitehub-nuxt/frontend`, { recursive: true })
+    await writeFile(`${tmp}/vitehub-nuxt/frontend/package.json`, JSON.stringify({ name: "frontend-name" }))
+    const application = createNuxt(false)
+    application.nuxt.options.vite.root = "frontend"
+    await viteHubNuxtModule({ host: "cloudflare", database: true }, application.nuxt)
+
+    expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBe("frontend-name")
+    await application.runCloseHook()
+  })
+
   it.each(["", 'dialect: "postgresql",'])("does not invent a separate Nuxt Content resource for discovered Definitions: %s", async (dialect) => {
     await mkdir(`${tmp}/vitehub-nuxt/custom-server/databases`, { recursive: true })
     await writeFile(`${tmp}/vitehub-nuxt/custom-server/databases/default.ts`, `export default defineDatabase({ ${dialect} schema: {} })\n`)
@@ -3199,7 +3254,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       expect(generated).toContain(`import(${JSON.stringify(generatedModules.consoleDefinitions)})`)
       expect(generated).not.toContain(`from "vite-hub/console/server"`)
       expect(generated).toContain(`installConsoleSections("${tmp}/vitehub-nuxt", ["setup","env","schedules"])`)
-      expect(generated).toContain(`installConsoleDefinitions("${tmp}/vitehub-nuxt", {"schedules":{"kind":"record-table","records":[{"cells":{"manual":"Disabled","schedule":"daily","timing":"0 9 * * *"},"fields":[{"label":"Kind","value":"Static schedule"},{"label":"Cron","value":"0 9 * * *"},{"label":"Time zone","value":"UTC"},{"label":"File","value":"custom-server/schedules/daily.ts"},{"label":"Source","value":"server-schedules"},`)
+      expect(generated).toContain(`installConsoleDefinitions("${tmp}/vitehub-nuxt", {"schedules":{"kind":"record-table","records":[{"cells":{"manual":"Enabled","schedule":"daily","timing":"0 9 * * *"},"fields":[{"label":"Kind","value":"Static schedule"},{"label":"Cron","value":"0 9 * * *"},{"label":"Time zone","value":"UTC"},{"label":"Manual","value":"Enabled"},{"label":"File","value":"custom-server/schedules/daily.ts"},{"label":"Source","value":"server-schedules"},`)
       expect(generated).toContain(`{ readScheduleConsoleRecords: vitehubConsoleRuntimeReader0 }`)
       expect(generated).toMatch(/import\("[^"]*[\\/]schedule[\\/](?:src|dist)[\\/]runtime[\\/]console\.(?:ts|js)"\)/)
       expect(generated).toContain(`{ "schedules": vitehubConsoleRuntimeReader0 }`)
@@ -4130,7 +4185,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   it("keeps Sandbox Console metadata disabled when replay runs on an unsupported preset", async () => {
     const development = createNuxt(true)
 
-    await viteHubNuxtModule({ console: { auth: false }, host: "node", sandboxTask: true }, development.nuxt)
+    await viteHubNuxtModule({ console: { auth: false }, host: "netlify", sandboxTask: true }, development.nuxt)
     const nitroConfig = nitroOptions(development.nuxt)
     await development.runNitroConfigHook(nitroConfig)
 
@@ -5040,7 +5095,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
   it("lets an inline `true` replace a nested option that is an object", async () => {
     const { nuxt } = createNuxt()
-    const declaration = { mode: "build", default: false }
+    const declaration = { default: false }
     Object.assign(nuxt.options, { vitehub: { env: { define: { FEATURE_ENABLED: declaration }, server: { FLAG: declaration } } } })
     await viteHubNuxtModule({ host: "node", env: { define: { FEATURE_ENABLED: true }, server: { FLAG: true } } } as Parameters<typeof viteHubNuxtModule>[0], nuxt)
 

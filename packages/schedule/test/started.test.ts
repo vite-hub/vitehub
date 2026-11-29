@@ -65,7 +65,7 @@ describe("discovery of Definitions without cron", () => {
     const tickFile = definitions[1]!.handler
     expect(tickFile).toBe(join(rootDir, ".vitehub", "schedule-started", "tick.mjs"))
     expect(definitions[1]).toMatchObject({ contributor: "@vite-hub/schedule", manual: true, source: "vite-plugin-contribution" })
-    expect(await readFile(tickFile, "utf8")).toContain("export default defineSchedule({ cron: \"* * * * *\", handler: runStartedSchedules, manual: true })")
+    expect(await readFile(tickFile, "utf8")).toContain("export default defineSchedule({ cron: \"* * * * *\", handler: runStartedSchedules })")
 
     expect(discoverStartableScheduleDefinitions({ rootDir })).toMatchObject([{ name: "reminder", startable: true }])
   })

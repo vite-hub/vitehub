@@ -53,6 +53,16 @@ it("reads the repository as the GitHub App installation when VITEHUB_GITHUB_APP_
   expect(fake.requests.some(request => request.path === "/repos/onmax/repo/installation")).toBe(false)
 })
 
+it("mints the App token at GitHub.com when VITEHUB_GITHUB_BASE_URL names another host", async () => {
+  vi.stubEnv("VITEHUB_GITHUB_INSTALLATION_ID", "176")
+  vi.stubEnv("VITEHUB_GITHUB_APP_OWNER", "onmax")
+  vi.stubEnv("VITEHUB_GITHUB_BASE_URL", "https://github.example.test/api/v3")
+  fake.commit("main", { "docs/a.md": "A\n" })
+  await store().readFile("docs/a.md")
+  const hosts = vi.mocked(fetch).mock.calls.map(([input]) => new URL(input instanceof Request ? input.url : String(input)).hostname)
+  expect(new Set(hosts)).toEqual(new Set(["api.github.com"]))
+})
+
 it("finds the installation of the repository without VITEHUB_GITHUB_INSTALLATION_ID", async () => {
   // Installation tokens are cached per App, so this test uses another one.
   vi.stubEnv("VITEHUB_GITHUB_APP_ID", "5678")
