@@ -24,6 +24,7 @@ A team feedback hub: customers send feedback and read the blog, and the team tri
 npx giget@latest gh:vite-hub/vitehub/templates/nuxt/dashboard my-dashboard
 cd my-dashboard
 pnpm install
+pnpm exec nuxt prepare
 pnpm db:migrate
 pnpm dev
 ```
@@ -62,7 +63,7 @@ Set `VITEHUB_SECRET` and `VITEHUB_ADMIN_CLAIM` on every host, then claim the cod
 
 1. Create a Turso database. Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` for the build and the deployment.
 2. Connect Upstash KV to the project. KV holds the cache, the preferences, and the rate limits.
-3. Run `pnpm db:migrate` with the Turso variables.
+3. Run `pnpm exec nuxt prepare`, then run `pnpm db:migrate` with the Turso variables.
 4. Run `pnpm exec vitehub deploy --host vercel`. It creates the Blob store and connects it to the project.
 
 ### Cloudflare
