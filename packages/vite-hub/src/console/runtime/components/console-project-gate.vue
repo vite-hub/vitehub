@@ -127,8 +127,8 @@ onMounted(() => {
         </ConsoleCopyPrompt>
         <div class="flex flex-wrap gap-2">
           <UButton
-            :color="problemPrompt ? 'neutral' : 'primary'"
-            :variant="problemPrompt ? 'outline' : 'solid'"
+            color="primary"
+            variant="solid"
             :icon="gate.home ? 'i-lucide-arrow-left' : 'i-lucide-refresh-cw'"
             :label="gate.home ? 'Back to the Console' : 'Try again'"
             :loading="busy"
@@ -199,7 +199,6 @@ onMounted(() => {
 
 .vitehub-project-gate__host {
   align-items: center;
-  border-top: 1px solid var(--border);
   color: var(--ui-text-dimmed);
   display: flex;
   font-size: 0.75rem;
