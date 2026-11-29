@@ -43,6 +43,8 @@ Also check the browser. Send a message, refresh, and select another saved chat. 
 
 In `.env`, set `CHAT_MODE=model`, keep or change `CHAT_MODEL=openai/gpt-4.1-mini`, and set `AI_GATEWAY_API_KEY` to a Vercel AI Gateway key. Restart the server. Keep the key on the server. This path needs a network connection and a funded provider account. Input history and generated output can incur charges. Check current gateway model availability and pricing before use.
 
+To try model mode with no key, set `agent.models.emulate` rules in `nuxt.config.ts` and install `@emulators/core`, `@emulators/ai`, and `@ai-sdk/openai`. `nuxt dev` then starts the AI emulator and sets `VITEHUB_MODELS=emulate`, and the chat route accepts the request with an empty `AI_GATEWAY_API_KEY`. See [Run Agents with no AI key](https://vitehub.dev/docs/agents/no-ai-key).
+
 The model Driver allows one step, no automatic retry, at most 800 output tokens, and a 60-second application timeout. The app allows 20 sends per minute and two active replies in its one Node process. These are teaching limits, not a billing cap. Set a provider budget too. No model call is part of the tests.
 
 ## Node deployment and storage

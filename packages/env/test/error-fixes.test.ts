@@ -15,7 +15,7 @@ it("gives each raised Env code a fix and its own docs page", () => {
   for (const code of Object.keys(envErrorDiagnostics) as InferDiagnosticCodes<typeof envErrorDiagnostics>[]) {
     const create = envErrorDiagnostics[code]
     if (unused.has(code)) continue
-    const error = create({ accessor: "useServerEnv", message: "message" })
+    const error = create({ accessor: "useServerEnv", message: "message", values: "env.server.token" })
     expect(error.fix, code).toMatch(/\S/)
     expect(error.docs, code).toBe(`https://vitehub.dev/docs/env/diagnostics/${code.toLowerCase()}`)
   }

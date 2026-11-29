@@ -332,6 +332,61 @@ describe("KV Vite output", () => {
     `], { cwd: rootDir })
   })
 
+  it("returns KV_INVALID_KEY from a Cloudflare build before the binding sees the key", async () => {
+    const rootDir = await createConsumerRoot()
+    const entry = join(rootDir, "src", "worker.ts")
+    const workersModule = join(rootDir, "src", "workers.mjs")
+    const [{ build }, { hubKV }] = await Promise.all([import("vite"), import("../src/vite.ts")])
+    await writeFile(entry, `export { kv } from '@vite-hub/kv'\n`)
+    await writeFile(workersModule, `
+      export const calls = []
+      export const env = { KV: {
+        get: async (key) => { calls.push(key); return null },
+        put: async (key) => { calls.push(key) },
+        delete: async (key) => { calls.push(key) },
+        list: async () => ({ keys: [], list_complete: true }),
+      } }
+    `)
+    await build({
+      appType: "custom",
+      build: {
+        outDir: "dist",
+        rolldownOptions: { input: entry, output: { entryFileNames: "worker.js" } },
+        ssr: entry,
+      },
+      configFile: false,
+      logLevel: "silent",
+      plugins: [hubKV({ driver: "cloudflare", namespaceId: "namespace-id" })],
+      root: rootDir,
+    })
+
+    await execFileAsync(process.execPath, ["--input-type=module", "--eval", `
+      import assert from 'node:assert/strict'
+      import { registerHooks } from 'node:module'
+      registerHooks({
+        resolve(specifier, context, nextResolve) {
+          if (specifier === 'cloudflare:workers') return { shortCircuit: true, url: ${JSON.stringify(pathToFileURL(workersModule).href)} }
+          return nextResolve(specifier, context)
+        },
+      })
+      const { calls } = await import('cloudflare:workers')
+      const { kv } = await import('./dist/worker.js')
+      const results = [
+        await kv.get('a/../b'),
+        await kv.has(''),
+        await kv.delete('a:.:b'),
+        await kv.set('a/../b', 1),
+        await kv.getMany(['ok', 'a/../b']),
+        await kv.setMany([{ key: 'ok', value: 1 }, { key: '..', value: 2 }]),
+      ]
+      for (const [error, data] of results) {
+        assert.equal(error?.code, 'KV_INVALID_KEY')
+        assert.equal(data, undefined)
+      }
+      assert.deepEqual(calls, [])
+    `], { cwd: rootDir })
+  })
+
   it("bundles selected runtime config into server output", async () => {
     const rootDir = await createConsumerRoot()
     const entry = join(rootDir, "src", "worker.ts")

@@ -95,16 +95,22 @@ function isDeclarationGroup(value: unknown): value is EnvRuntimeConfigOptions {
     && Reflect.get(Object(value), "kind") !== "env-variable"
 }
 
+function mergeDeclarationGroups(base: EnvRuntimeConfigOptions, overrides: EnvRuntimeConfigOptions): EnvRuntimeConfigOptions {
+  return {
+    ...base,
+    ...Object.fromEntries(Object.entries(overrides).map(([key, value]) => {
+      const inherited = Object.hasOwn(base, key) ? base[key] : undefined
+      return [key, isDeclarationGroup(inherited) && isDeclarationGroup(value) ? mergeDeclarationGroups(inherited, value) : value]
+    })),
+  }
+}
+
 function resolveDeclarations(options: EnvDeclarations, config: object): EnvDeclarations | undefined {
   const contributed: unknown = Reflect.get(config, VITEHUB_ENV_SERVER)
   let server = options.server
   if (isDeclarationGroup(contributed)) {
     markBuiltInServerEnv(contributed)
-    server = { ...contributed }
-    for (const [key, value] of Object.entries(options.server ?? {})) {
-      const base = server[key]
-      server[key] = isDeclarationGroup(base) && isDeclarationGroup(value) ? { ...base, ...value } : value
-    }
+    server = mergeDeclarationGroups(contributed, options.server ?? {})
   }
   if (!options.define && !options.public && !server) return undefined
   return {
@@ -267,7 +273,6 @@ export function hubEnv(options: EnvOptions = {}): EnvVitePlugin {
     },
     vitehub: {
       cli: () => createEnvCliContributor({ resolveProjectRoot }),
-      // The Console, `vitehub env list --url <app>`, and agents run these on the signed RPC endpoint of the app.
       operations: [{ export: "envOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).envOperations, module: operationsModule }],
     },
     configEnvironment(name, config) {
@@ -672,6 +677,22 @@ function createPublicEnvModuleTypes(publicTypes: Record<string, string>): string
   ].join("\n")
 }
 
+/** Keep only the source metadata that a server startup presence check needs. */
+export function serverEnvStartCheckRegistry(registry: EnvRuntimeRegistry): EnvRuntimeRegistry {
+  const entries: [string, EnvRuntimeRegistryValue][] = []
+  for (const [key, entry] of Object.entries(registry)) {
+    if (isEnvEntry(entry)) {
+      if (entry.required && entry.default === undefined) {
+        entries.push([key, { required: true, secret: entry.secret, source: { ...entry.source, serializable: true } }])
+      }
+    } else if (!isProviderEntry(entry) && !isLiteralEntry(entry)) {
+      const nested = serverEnvStartCheckRegistry(entry as EnvRuntimeRegistry)
+      if (Object.keys(nested).length) entries.push([key, nested])
+    }
+  }
+  return Object.fromEntries(entries)
+}
+
 function createServerEnvModule(
   serverRegistry: EnvRuntimeRegistry,
   runtimeImports: Required<EnvRuntimeImportSpecifiers>,
@@ -836,17 +857,11 @@ function createViteTypes(
 function createServerEnvInspectionTypes(indent: number): string[] {
   const prefix = " ".repeat(indent)
   return [
-    `${prefix}export interface ServerEnvDescriptionEntry { path?: string; names?: readonly string[]; source: "env" | "literal" | "provider"; provider?: string; secret: boolean; required: boolean; hasDefault: boolean; type?: string }`,
+    `${prefix}export interface ServerEnvDescriptionEntry { path?: string; description?: string; names?: readonly string[]; source: "env" | "literal" | "provider"; provider?: string; secret: boolean; required: boolean; hasDefault: boolean; type?: string }`,
     `${prefix}export interface ServerEnvDescription { entries: readonly ServerEnvDescriptionEntry[] }`,
     `${prefix}export function describeServerEnv(): ServerEnvDescription`,
-    `${prefix}export interface ServerEnvInspectionEntry {`,
-    `${prefix}  masked: boolean`,
-    `${prefix}  names?: readonly string[]`,
+    `${prefix}export interface ServerEnvInspectionEntry extends ServerEnvDescriptionEntry {`,
     `${prefix}  name?: string`,
-    `${prefix}  path?: string`,
-    `${prefix}  provider?: string`,
-    `${prefix}  required: boolean`,
-    `${prefix}  source: "env" | "literal" | "provider"`,
     `${prefix}  status: "available" | "defaulted" | "error" | "invalid" | "missing"`,
     `${prefix}  via?: "canonical" | "conventional"`,
     `${prefix}  conflict?: true`,

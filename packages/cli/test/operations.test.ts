@@ -185,6 +185,27 @@ describe("generated operation commands", () => {
     expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { limit: 5, tags: ["a", "b", "c"], team: "acme" }, operation: "reports.list" })
   })
 
+  it("leaves out a leading optional positional when the arguments fill only the required ones", async () => {
+    const deliveries = defineOperation({ cli: { positional: ["agent", "channel"] }, description: "List the deliveries.", input: v.strictObject({ agent: v.optional(v.string()), channel: v.string() }), kind: "read", name: "channels.deliveries", run: input => input, section: "channels" })
+    const operations = [deliveries]
+    const options = { fetch: server("http://localhost:5173", {}, operations), operations }
+
+    const alone = await run(["channels", "deliveries", "builds"], options)
+    expect(alone.code).toBe(0)
+    expect(operationRpcRequest(alone.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { channel: "builds" }, operation: "channels.deliveries" })
+    const both = await run(["channels", "deliveries", "support", "slack"], options)
+    expect(operationRpcRequest(both.fetch.mock.calls.at(-1)![1]!.body)).toEqual({ input: { agent: "support", channel: "slack" }, operation: "channels.deliveries" })
+    for (const args of [["support", "--channel", "portal"], ["--channel=portal", "support"], ["support", "slack", "--channel", "portal"], ["support", "--input", '{"channel":"portal"}']]) {
+      const mixed = await run(["channels", "deliveries", ...args], options)
+      expect(mixed.code).toBe(0)
+      expect(operationRpcRequest(mixed.fetch.mock.calls.at(-1)![1]!.body)).toEqual({ input: { agent: "support", channel: "portal" }, operation: "channels.deliveries" })
+    }
+    const extra = await run(["channels", "deliveries", "support", "slack", "more"], options)
+    expect(extra.code).toBe(1)
+    expect(extra.stderr).toContain('Unexpected argument "more".')
+    expect((await run(["channels", "deliveries", "--help"], options)).stdout).toContain("Usage: vitehub channels deliveries [agent] <channel>")
+  })
+
   it("lists the command in the namespace help and prints usage from the schema", async () => {
     expect((await run(["reports"])).stdout).toContain("list")
     const help = await run(["reports", "list", "--help"])
@@ -575,7 +596,7 @@ describe("generated operation commands", () => {
     const result = await run(["reports", "list", "acme"], { env: {} })
     expect(result.code).toBe(1)
     expect(result.stderr).toContain("CLI_R0005: No dev server is running for /app.")
-    expect(result.stderr).toContain("Fix: Start `vite dev`")
+    expect(result.stderr).toContain("Fix: Start the dev server in this project (`nuxt dev` or `vite dev`)")
     expect(result.fetch).not.toHaveBeenCalled()
   })
 
