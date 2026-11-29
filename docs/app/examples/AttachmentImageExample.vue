@@ -20,13 +20,11 @@ const images = [
         <AttachmentActions>
           <AttachmentAction :label="`Remove ${image.name}`" />
         </AttachmentActions>
-        <AttachmentTrigger
-          as="a"
-          :href="image.src"
-          target="_blank"
-          rel="noreferrer"
-          :aria-label="`Open ${image.name}`"
-        />
+        <AttachmentTrigger>
+          <template #render="{ props }">
+            <a v-bind="props" :href="image.src" target="_blank" rel="noreferrer" :aria-label="`Open ${image.name}`" />
+          </template>
+        </AttachmentTrigger>
       </Attachment>
     </AttachmentGroup>
   </div>
