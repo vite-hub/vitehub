@@ -32,6 +32,7 @@
   let exit
   let toolWindow
   let cases = 0
+  let boxes = 0
   // The pill folds into its hexagon before the off mark takes its place.
   const stop = async () => {
     exit?.()
@@ -312,6 +313,77 @@
           await rest()
           assert(state() === "right 100 false", `mark page: hiding the window opens the pill again, got ${state()}`)
         }
+        // Beside and above the open pill, the window takes the box that viteHubPageWindowRoom gives it, inside the safe
+        // area and below the island or the safe top, and the pill folds where neither box meets its minimum. The cases
+        // sit at both sides of the 300px and 240px thresholds where the screen can reach them.
+        const host = document.querySelector("vitehub-window")
+        if (!host.hidden) toolWindow.hide()
+        await rest()
+        const coarse = matchMedia("(any-pointer: coarse)").matches
+        const phone = innerWidth <= 640
+        const upright = { width: toolbar.offsetWidth, height: toolbar.offsetHeight }
+        const viewport = { width: innerWidth, height: innerHeight }
+        const none = { top: 0, right: 0, bottom: 0, left: 0 }
+        const inset = async (safe) => {
+          for (const element of [pill, host]) for (const [side, value] of Object.entries(safe)) element.style.setProperty(`--safe-${side}`, `${value}px`)
+          dispatchEvent(new Event("resize"))
+          await rest()
+        }
+        const sidesFor = (width) => {
+          const total = innerWidth - upright.width - 8 - width
+          return total >= 32 ? { left: Math.floor(total / 2), right: Math.ceil(total / 2) } : undefined
+        }
+        const topFor = (height) => {
+          const top = innerHeight - 16 - upright.height - 8 - height - (phone ? 0 : 40)
+          return top >= (phone ? 0 : 12) ? top : undefined
+        }
+        const narrow = sidesFor(299) ?? {}
+        const thresholds = [{ safe: none }, { safe: { ...none, left: 44, right: 44 } }]
+        if (sidesFor(300)) thresholds.push({ safe: { ...none, ...sidesFor(300) }, fit: ["beside"] })
+        if (sidesFor(299)) thresholds.push({ safe: { ...none, ...sidesFor(299) }, fit: ["above", "fold"] })
+        if (topFor(240) !== undefined) thresholds.push({ safe: { ...none, ...narrow, top: topFor(240) }, fit: ["above"] })
+        if (topFor(239) !== undefined) thresholds.push({ safe: { ...none, ...narrow, top: topFor(239) }, fit: ["fold"] })
+        for (const { safe, fit } of thresholds) {
+          await inset(safe)
+          const room = viteHubPageWindowRoom(viewport, upright, coarse, safe)
+          const label = `mark page with safe area ${JSON.stringify(safe)} and fit ${room.fit}`
+          assert(!fit || fit.includes(room.fit), `${label}: expected ${fit}`)
+          toolWindow.show()
+          await rest()
+          assert(pill.hasAttribute("collapsed") === (room.fit === "fold"), `${label}: the pill is ${state()}`)
+          const window = panel()
+          const expected = { width: phone ? room.width : Math.min(600, room.width), height: phone ? room.height : Math.min(640, room.height) }
+          assert(Math.abs(window.width - expected.width) < 1 && Math.abs(window.height - expected.height) < 1, `${label}: the window renders ${window.width}x${window.height}, the rule gives ${expected.width}x${expected.height}`)
+          const shape = room.fit === "fold" ? mark.getBoundingClientRect() : pill.getBoundingClientRect()
+          assert(!meets(window, shape), `${label}: the window (${box(window)}) meets the pill (${box(shape)})`)
+          if (room.fit === "beside") assert(window.width >= 299.5 && window.right <= shape.left - 7, `${label}: the window (${box(window)}) is not 300px wide beside the pill (${box(shape)})`)
+          if (room.fit === "above") assert(window.height >= 239.5 && window.bottom <= shape.top - 7, `${label}: the window (${box(window)}) is not 240px high above the pill (${box(shape)})`)
+          const top = phone ? safe.top : Math.max(12, safe.top) + 40
+          assert(window.left >= Math.max(16, safe.left) - 1 && window.right <= innerWidth - Math.max(16, safe.right) + 1 && window.top >= top - 1, `${label}: the window (${box(window)}) leaves the safe area`)
+          boxes++
+          toolWindow.hide()
+          await rest()
+          assert(state() === "right 100 false", `${label}: hiding the window opens the pill again, got ${state()}`)
+        }
+        // A fold that the screen forces moves the focus from a hidden pill button to the mark, and leaves it in the window.
+        const crowded = { ...none, ...narrow, top: topFor(239) ?? 0 }
+        if (viteHubPageWindowRoom(viewport, upright, coarse, none).fit !== "fold" && viteHubPageWindowRoom(viewport, upright, coarse, crowded).fit === "fold") {
+          await inset(none)
+          toolWindow.show()
+          await rest()
+          await inset(crowded)
+          assert(pill.hasAttribute("collapsed") && document.activeElement === host, `mark page: the fold keeps the focus in the window, got ${state()} and ${document.activeElement?.localName}`)
+          await inset(none)
+          assert(state() === "right 100 false", `mark page: the pill opens when the window has room again, got ${state()}`)
+          const button = [...pill.querySelectorAll("button")].find(button => button.textContent === "Comments")
+          button.focus()
+          await inset(crowded)
+          assert(pill.hasAttribute("collapsed") && pill.shadowRoot.activeElement === mark, `mark page: the fold moves the focus from a hidden button to the mark, got ${state()} and ${document.activeElement?.localName}`)
+          boxes++
+          toolWindow.hide()
+          await rest()
+        }
+        await inset(none)
         mark.click()
         await rest()
         await new Promise(resolve => setTimeout(resolve, 50))
@@ -325,7 +397,7 @@
         document.documentElement.removeAttribute("data-vitehub-pill")
       }
     }
-    result.textContent = `PASS: ${cases} dock states keep tabs reachable and windows aligned at default and oversized sizes, with zero, low and asymmetric safe areas; expanded windows stay within safe bounds; the hexagon fold keeps the bar size on every edge; on a page that asks for the mark the open pill goes up the side edge, clear of its bar, and its window stands beside it`
+    result.textContent = `PASS: ${cases} dock states keep tabs reachable and windows aligned at default and oversized sizes, with zero, low and asymmetric safe areas; expanded windows stay within safe bounds; the hexagon fold keeps the bar size on every edge; on a page that asks for the mark the open pill goes up the side edge, clear of its bar, and its window takes the box of the rule beside or above it, or the pill folds with the focus on its mark (${boxes} window boxes and focus checks)`
   } catch (error) {
     result.textContent = `FAIL: ${error.stack}`
     throw error

@@ -189,18 +189,29 @@ export interface ViteHubPagePillPlace extends ViteHubPageToolsDock {
   collapsed: boolean
 }
 
+/** The safe-area insets of the screen, in pixels. */
+export interface ViteHubPageSafeArea {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+
 /**
- * Where a tool window goes next to the open pill that stands upright in the bottom corner, and its room there. It
- * stands `beside` the pill when 300px fit there, else `above` it when 240px fit, else the pill folds to its mark (`fold`)
- * while the window is shown. `coarse`: the bar is 54px high instead of 38px.
+ * Where a tool window goes next to the open pill that stands upright in the bottom corner, and the most room that the
+ * window styles of `page-tools-window.ts` give it there: inside the safe area, 16px from the sides, 8px above the bar,
+ * and below the whole-page comments island, or below the safe top on the phone sheet up to 640px wide. It stands `beside`
+ * the pill when it is 300px wide there, else `above` it when it is 240px high there, else the pill folds to its mark
+ * (`fold`) while the window is shown. Beside the pill and folded, the window stands on the default bar, 54px high when
+ * `coarse` and 38px otherwise, so it keeps all the height above the bar; above the pill it keeps the full width.
  */
-export function viteHubPageWindowRoom(viewport: { width: number, height: number }, pill: { width: number, height: number }, coarse: boolean): { fit: "beside" | "above" | "fold", width: number, height: number } {
-  const width = viewport.width - 32
-  const height = viewport.height - 24
-  const bar = coarse ? 54 : 38
-  if (width - pill.width - 8 >= 300) return { fit: "beside", width: width - pill.width - 8, height: height - bar }
-  if (height - pill.height >= 240) return { fit: "above", width, height: height - pill.height }
-  return { fit: "fold", width, height: height - bar }
+export function viteHubPageWindowRoom(viewport: { width: number, height: number }, pill: { width: number, height: number }, coarse: boolean, safe: ViteHubPageSafeArea = { top: 0, right: 0, bottom: 0, left: 0 }): { fit: "beside" | "above" | "fold", width: number, height: number } {
+  const width = viewport.width - Math.max(16, safe.left) - Math.max(16, safe.right)
+  const top = viewport.width > 640 ? Math.max(12, safe.top) + 40 : safe.top
+  const height = (bar: number) => viewport.height - top - Math.max(16, safe.bottom) - bar - 8
+  if (width - pill.width - 8 >= 300) return { fit: "beside", width: width - pill.width - 8, height: height(coarse ? 54 : 38) }
+  if (height(pill.height) >= 240) return { fit: "above", width, height: height(pill.height) }
+  return { fit: "fold", width, height: height(coarse ? 54 : 38) }
 }
 
 export interface ViteHubPagePillOptions {
@@ -406,17 +417,20 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   collapse(folded())
   const foldTo = (collapsed: boolean) => {
     const from = shown
+    // A fold hides the focused button of a segment. The focus moves to the mark, which stays, and not to the page.
+    const focused = collapsed && pill.contains(document.activeElement)
     foldingFromSide = undefined
     if (collapsed && from.edge !== "bottom" && bottomMarkDock(dock)) foldingFromSide = from
     // Folding waits 40ms, so the ends of the bar fade before the shape cuts through them.
     void fold.move(() => {
       collapse(collapsed)
       place(dock)
-    }, collapsed ? 40 : 0).then(() => {
+    }, collapsed && !pill.hasAttribute("collapsed") ? 40 : 0).then(() => {
       if (!foldingFromSide) return
       foldingFromSide = undefined
       if (pill.hasAttribute("collapsed")) place(dock)
     })
+    if (focused) mark.focus({ preventScroll: true })
   }
   mark.addEventListener("click", () => {
     if (dragged()) return
@@ -473,8 +487,12 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   const coarse = matchMedia("(any-pointer: coarse)")
   let upright = { width: 0, height: 0 }
   let crowded = false
-  const cramped = () => options.windows?.shown() === true && bottomMarkDock(dock) !== undefined
-    && viteHubPageWindowRoom({ width: innerWidth, height: innerHeight }, upright, coarse.matches).fit === "fold"
+  const windowRoom = () => {
+    const style = getComputedStyle(pill)
+    const inset = (side: keyof ViteHubPageSafeArea) => Number.parseFloat(style.getPropertyValue(`--safe-${side}`)) || 0
+    return viteHubPageWindowRoom({ width: innerWidth, height: innerHeight }, upright, coarse.matches, { top: inset("top"), right: inset("right"), bottom: inset("bottom"), left: inset("left") })
+  }
+  const cramped = () => options.windows?.shown() === true && bottomMarkDock(dock) !== undefined && windowRoom().fit === "fold"
   const refit = () => {
     const next = !folded() && cramped()
     if (next === crowded || pill.hasAttribute("dragging")) return
@@ -492,7 +510,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     const hexagon = viteHubPageHexagonSize(pill)
     const thickness = collapsed ? vertical() ? hexagon.width : hexagon.height : vertical() ? toolbar.offsetWidth : toolbar.offsetHeight
     if (corner && !collapsed) upright = { width: toolbar.offsetWidth, height: toolbar.offsetHeight }
-    const besidePill = corner && !collapsed && viteHubPageWindowRoom({ width: innerWidth, height: innerHeight }, upright, coarse.matches).fit === "beside" ? { beside: upright.width + 8 } : { thickness: toolbar.offsetHeight }
+    const besidePill = corner && !collapsed && windowRoom().fit === "beside" ? { beside: upright.width + 8 } : { thickness: toolbar.offsetHeight }
     options.onPlace?.(corner ? { ...corner, collapsed: false, ...besidePill } : { ...shown, collapsed, thickness })
     // Collapsed, the mark moves to the hexagon at the bar's center. It only translates, so the bar keeps its size and
     // the clip morph is not cut short by the resize animation below.
@@ -593,14 +611,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     options.markOnly?.watch(() => {
       opened = false
       crowded = false
-      // A fold hides the focused button of a segment. The focus moves to the mark, which stays, and not to the page.
-      const focused = pill.contains(document.activeElement)
-      const collapsed = folded()
-      void fold.move(() => {
-        collapse(collapsed)
-        place(dock)
-      }, collapsed && !pill.hasAttribute("collapsed") ? 40 : 0)
-      if (focused && pill.hasAttribute("collapsed")) mark.focus({ preventScroll: true })
+      foldTo(folded())
     }, signal)
   }
   return pill
