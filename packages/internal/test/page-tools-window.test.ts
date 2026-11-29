@@ -140,6 +140,20 @@ describe("page tool window", () => {
     expect([link.hidden, link.hasAttribute("href")]).toEqual([true, false])
   })
 
+  it.each([
+    ["bottom", "--far", "max(52px,0px)"],
+    ["left", "--start", "max(52px,0px)"],
+    ["right", "--start", "max(52px,0px)"],
+    ["top", "--far", "max(16px,0px)"],
+  ] as const)("keeps the window below the whole-page island at the top when docked %s", (edge, property, value) => {
+    dockViteHubPageWindows({ edge, at: 50 })
+    const window = createViteHubPageWindow({ id: "content", title: "Content", trigger: document.createElement("button"), signal: new AbortController().signal })
+    const host = document.querySelector<HTMLElement>("vitehub-window")!
+    for (const side of ["top", "right", "bottom", "left"]) host.style.setProperty(`--safe-${side}`, "0px")
+    expect(getComputedStyle(host).getPropertyValue(property)).toBe(value)
+    window.destroy()
+  })
+
   it("opens from the edge where the pill docks, follows it, and grows from the side away from the pill", () => {
     const signal = new AbortController().signal
     const first = createViteHubPageWindow({ id: "content", title: "Content", trigger: document.createElement("button"), signal })
