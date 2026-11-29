@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { closeViteHubPagePill, mountViteHubPagePill, readViteHubPageDock, viteHubPageSvgIcon } from "../src/runtime/page-pill.ts"
+import { closeViteHubPagePill, mountViteHubPagePill, readViteHubPageDock, storedViteHubPageDock, viteHubPageSvgIcon } from "../src/runtime/page-pill.ts"
 
 import type { ViteHubPagePillOptions, ViteHubPagePillPlace } from "../src/runtime/page-pill.ts"
 
@@ -131,17 +131,37 @@ describe("pill while the page asks for the mark", () => {
   ] as const)("opens up the side edge at the corner of its folded mark, clear of a bar centered on the bottom (dock %j)", async (dock, side, corner) => {
     const { element, mark, places } = mount({ initial: { dock }, markOnly })
     expect(shown(element)).toEqual(["bottom", corner, true])
+    const windowDock = places.at(-1)
 
     mark.click()
     expect(shown(element)).toEqual([side, "100", false])
     expect(element.shadowRoot!.querySelector("[role=toolbar]")!.getAttribute("aria-orientation")).toBe("vertical")
-    expect(places.at(-1)).toMatchObject({ edge: side, at: 100, collapsed: false })
+    expect(places.at(-1)).toEqual(windowDock)
 
     mark.click()
     expect(shown(element)).toEqual([side, "100", true])
     await vi.waitFor(() => expect(shown(element)).toEqual(["bottom", corner, true]))
-    expect(places.at(-1)).toMatchObject({ edge: "bottom", at: Number(corner), collapsed: true })
+    expect(places.at(-1)).toEqual(windowDock)
     expect([localStorage.getItem(storage.dock), localStorage.getItem(storage.collapsed)]).toEqual([null, null])
+  })
+
+  it("measures the bottom layout on the first drag move from a temporary side dock", () => {
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1200)
+    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(676)
+    const { element, mark, controller } = mount({ markOnly })
+    mark.click()
+    const toolbar = element.shadowRoot!.querySelector<HTMLElement>("[role=toolbar]")!
+    const bottom = () => element.getAttribute("edge") === "bottom"
+    vi.spyOn(toolbar, "offsetWidth", "get").mockImplementation(() => bottom() ? 518 : 40)
+    vi.spyOn(mark, "offsetLeft", "get").mockReturnValue(0)
+    vi.spyOn(mark, "offsetWidth", "get").mockReturnValue(40)
+    vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(1144, 120, 40, 40))
+    vi.spyOn(mark, "setPointerCapture").mockImplementation(() => {})
+    mark.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, clientX: 1164, clientY: 140 }))
+    mark.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 505, clientY: 650 }))
+    mark.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }))
+    controller.abort()
+    expect(storedViteHubPageDock(storage.dock)).toEqual({ edge: "bottom", at: 72.2 })
   })
 
   it("keeps a dock on another edge where the person put it", () => {

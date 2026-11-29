@@ -181,7 +181,7 @@ function placeAlong(center: number, size: number, start: number, end: number, le
   return at < 2 ? 0 : at > 98 ? 100 : Math.abs(at - 50) < 3 ? 50 : Math.round(at * 10) / 10
 }
 
-/** Where the pill is: its edge, its place along it, whether it is collapsed, and how far it reaches from the edge. */
+/** The pill's anchor for tool windows, which stays at the bottom corner during a temporary side placement. */
 export interface ViteHubPagePillPlace extends ViteHubPageToolsDock {
   collapsed: boolean
   thickness: number
@@ -227,7 +227,7 @@ export interface ViteHubPagePillOptions {
      */
     menu?: (button: HTMLButtonElement) => Node[]
   }
-  /** Runs when the pill docks somewhere or changes size, so windows and cards can open from it. */
+  /** Reports the anchor for tool windows when the pill docks or changes size. */
   onPlace?: (place: ViteHubPagePillPlace) => void
   /** The node that holds the pill. Default: the root element, so a router that replaces the body keeps it. */
   parent?: ParentNode
@@ -383,7 +383,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     const collapsed = !pill.hasAttribute("collapsed")
     const from = shown
     foldingFromSide = undefined
-    if (collapsed && aside(dock, true).edge !== from.edge) foldingFromSide = from
+    if (collapsed && from.edge !== "bottom" && bottomMarkDock(dock)) foldingFromSide = from
     // Folding waits 40ms, so the ends of the bar fade before the shape cuts through them.
     void fold.move(() => {
       collapse(collapsed)
@@ -434,23 +434,22 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   let dock = storedViteHubPageDock(options.storage.dock) ?? options.initial?.dock ?? { edge: "bottom", at: 50 }
   let shown = dock
   let foldingFromSide: ViteHubPageToolsDock | undefined
-  // While the page asks for the mark, a bottom pill steps aside: folded to the nearer corner, open up the side edge there.
-  const aside = (next: ViteHubPageToolsDock, collapsed = pill.hasAttribute("collapsed")): ViteHubPageToolsDock => {
-    if (!markOnly() || pill.hasAttribute("dragging") || next.edge !== "bottom") return next
-    const end = next.at < 50 ? 0 : 100
-    if (collapsed) return foldingFromSide ?? { edge: "bottom", at: end }
-    return { edge: end === 0 ? "left" : "right", at: 100 }
-  }
+  const bottomMarkDock = (next: ViteHubPageToolsDock): ViteHubPageToolsDock | undefined =>
+    markOnly() && !pill.hasAttribute("dragging") && next.edge === "bottom"
+      ? { edge: "bottom", at: next.at < 50 ? 0 : 100 }
+      : undefined
   const vertical = () => shown.edge === "left" || shown.edge === "right"
   const place = (next: ViteHubPageToolsDock) => {
     dock = next
-    shown = aside(next)
+    const collapsed = pill.hasAttribute("collapsed")
+    const corner = bottomMarkDock(next)
+    shown = corner ? collapsed ? foldingFromSide ?? corner : { edge: corner.at === 0 ? "left" : "right", at: 100 } : next
     pill.setAttribute("edge", shown.edge)
     toolbar.setAttribute("aria-orientation", shown.edge === "left" || shown.edge === "right" ? "vertical" : "horizontal")
     pill.style.setProperty("--at", String(shown.at))
-    const collapsed = pill.hasAttribute("collapsed")
-    const thickness = collapsed ? vertical() ? viteHubPageHexagonSize(pill).width : viteHubPageHexagonSize(pill).height : vertical() ? toolbar.offsetWidth : toolbar.offsetHeight
-    options.onPlace?.({ ...shown, collapsed, thickness })
+    const hexagon = viteHubPageHexagonSize(pill)
+    const thickness = collapsed ? vertical() ? hexagon.width : hexagon.height : vertical() ? toolbar.offsetWidth : toolbar.offsetHeight
+    options.onPlace?.(corner ? { ...corner, collapsed: false, thickness: hexagon.height } : { ...shown, collapsed, thickness })
     // Collapsed, the mark moves to the hexagon at the bar's center. It only translates, so the bar keeps its size and
     // the clip morph is not cut short by the resize animation below.
     mark.style.setProperty("--vitehub-mark-x", `${toolbar.clientWidth / 2 - mark.offsetLeft - mark.offsetWidth / 2}px`)
@@ -631,7 +630,7 @@ export function dragViteHubPageDock(options: ViteHubPageDragOptions): () => bool
       const x = moved.clientX - grip.x
       const y = moved.clientY - grip.y
       const edge = viteHubPageToolsEdgeAt(x, y, width, height)
-      if (edge !== options.dock().edge) options.place({ edge, at: options.dock().at })
+      if (edge !== host.getAttribute("edge")) options.place({ edge, at: options.dock().at })
       const side = edge === "left" || edge === "right"
       const { size, lead, part, margin } = options.shape(side)
       const center = (side ? y : x) - lead + size / 2
