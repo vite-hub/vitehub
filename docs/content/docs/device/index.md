@@ -9,26 +9,33 @@ icon: i-lucide-hard-drive
 
 ::product-hero{tagline="A reload shows the last project list at once, not a spinner. Then the page asks the server again and shows the new list."}
   :::code-tree
+  ```vue [app/components/ProjectList.vue] fragment
+  <script setup lang="ts">
+  interface Project { id: string, name: string }
+
+  // Same shape as useFetch(): the last answer at once, then the new one
+  const { data: projects, storedAt } = useStoredFetch<Project[]>(
+    '/api/projects',
+    { default: () => [] },
+  )
+  </script>
+
+  <template>
+    <p v-if="storedAt">Saved {{ storedAt.toLocaleString() }}. Checking…</p>
+    <ul>
+      <li v-for="project in projects" :key="project.id">
+        {{ project.name }}
+      </li>
+    </ul>
+  </template>
+  ```
+
   ```ts [nuxt.config.ts]
   export default defineNuxtConfig({
     // Opens the device and auto-imports useStoredFetch()
     modules: ['vite-hub/nuxt'],
     vitehub: { device: { version: '1' } },
   })
-  ```
-
-  ```vue [app/components/ProjectList.vue] fragment
-  <script setup lang="ts">
-  // Same shape as useFetch(): the last answer at once, then the new one
-  const { data: projects, storedAt } = useStoredFetch<{ id: string, name: string }[]>('/api/projects', { default: () => [] })
-  </script>
-
-  <template>
-    <p v-if="storedAt">Saved {{ storedAt.toLocaleString() }}. Checking for changes.</p>
-    <ul>
-      <li v-for="project in projects" :key="project.id">{{ project.name }}</li>
-    </ul>
-  </template>
   ```
   :::
 ::
