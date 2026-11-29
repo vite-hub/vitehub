@@ -17,11 +17,11 @@ const driverLabels: Record<RealtimeInspectionDriver, string> = {
   unsupported: "none: this host has no Realtime driver",
 }
 
-function propertyName(property: ESTree.ObjectProperty | ESTree.SpreadElement | ESTree.Node): string | undefined {
-  if (property.type !== "Property") return
+function propertyName(property: ESTree.ObjectProperty): string | undefined {
   const key = property.key
-  if (key.type === "Identifier") return key.name
-  if (key.type === "Literal" && typeof key.value === "string") return key.value
+  if (!property.computed && key.type === "Identifier") return key.name
+  if (key.type === "Literal") return String(key.value)
+  if (key.type === "TemplateLiteral" && key.expressions.length === 0) return key.quasis[0]?.value.cooked ?? undefined
 }
 
 function findDefinitionObject(program: ESTree.Program): ESTree.ObjectExpression | undefined {
@@ -36,10 +36,29 @@ function findDefinitionObject(program: ESTree.Program): ESTree.ObjectExpression 
 function properties(object: ESTree.ObjectExpression): Map<string, ESTree.Node> {
   const values = new Map<string, ESTree.Node>()
   for (const property of object.properties) {
+    if (property.type !== "Property") continue
     const name = propertyName(property)
-    if (name && property.type === "Property") values.set(name, property.value)
+    if (name !== undefined) values.set(name, property.value)
   }
   return values
+}
+
+const unresolved = Symbol("unresolved property")
+
+function effectiveProperty(object: ESTree.ObjectExpression, name: string): ESTree.Node | typeof unresolved | undefined {
+  for (const property of object.properties.toReversed()) {
+    if (property.type === "SpreadElement") {
+      if (property.argument.type === "Literal") continue
+      if (property.argument.type !== "ObjectExpression") return unresolved
+      const value = effectiveProperty(property.argument, name)
+      if (value !== undefined) return value
+    }
+    else {
+      const key = propertyName(property)
+      if (key === undefined) return unresolved
+      if (key === name) return property.kind === "init" ? property.value : unresolved
+    }
+  }
 }
 
 function literal(node: ESTree.Node | undefined): unknown {
@@ -99,30 +118,35 @@ function describeRealtimeDefinitionSource(parse: typeof parseSync, file: string,
   }
   const values = properties(object)
   const editor = values.get("editor")
-  const authorize = values.get("authorize")
-  const accessRule = values.get("access")
-  const signedIn = literal(authorize) === true
-  const callback = authorize?.type === "ArrowFunctionExpression" || authorize?.type === "FunctionExpression"
-  const unresolvedAuthorize = (authorize !== undefined && authorize.type !== "Literal" && !callback)
-    || object.properties.some(property => property.type === "SpreadElement" || !propertyName(property))
-  const unresolvedAccess = accessRule !== undefined && accessRule.type !== "Literal"
+  const authorize = effectiveProperty(object, "authorize")
+  const accessRule = effectiveProperty(object, "access")
+  const identify = effectiveProperty(object, "identify")
+  const signedIn = authorize !== unresolved && literal(authorize) === true
+  const callback = authorize !== unresolved && (authorize?.type === "ArrowFunctionExpression" || authorize?.type === "FunctionExpression")
+  const unresolvedAuthorize = authorize === unresolved || (authorize !== undefined && authorize.type !== "Literal" && !callback)
+  const unresolvedAccess = accessRule === unresolved || (accessRule !== undefined && accessRule.type !== "Literal")
   const unknown = "unknown: not statically inspectable"
-  const access = (rule: string) => callback
-    ? rule
-    : unresolvedAuthorize ? unknown
-      : literal(accessRule) === "public" ? "public: anyone may read and write"
-        : unresolvedAccess ? unknown
-          : signedIn ? "every identified user" : "missing: the server rejects this definition"
-  const perDocument = editor?.type === "ArrowFunctionExpression" || editor?.type === "FunctionExpression"
-  const identity = {
-    label: "Identity",
-    value: values.has("identify")
-      ? `identify()${signedIn ? ", required" : ""}`
-      : signedIn ? "ViteHub Auth session, required"
-        : callback ? "ViteHub Auth session when signed in"
-          : unresolvedAuthorize ? "ViteHub Auth session; whether it is required is not statically inspectable"
-            : "anonymous; presence names are client-asserted",
+  const access = (rule: string) => {
+    if (unresolvedAuthorize || unresolvedAccess) return unknown
+    if (callback) return rule
+    if (literal(accessRule) === "public") return "public: anyone may read and write"
+    if (signedIn) return "every identified user"
+    return "missing: the server rejects this definition"
   }
+  const identityValue = () => {
+    if (identify === unresolved) return unknown
+    if (identify?.type === "ArrowFunctionExpression" || identify?.type === "FunctionExpression") {
+      if (unresolvedAuthorize) return "identify(); whether it is required is not statically inspectable"
+      return signedIn ? "identify(), required" : "identify()"
+    }
+    if (identify && identify.type !== "Literal") return unknown
+    if (unresolvedAuthorize) return "whether a session is used or required is not statically inspectable"
+    if (signedIn) return "ViteHub Auth session, required"
+    if (callback) return "ViteHub Auth session when signed in"
+    return "anonymous; presence names are client-asserted"
+  }
+  const perDocument = editor?.type === "ArrowFunctionExpression" || editor?.type === "FunctionExpression"
+  const identity = { label: "Identity", value: identityValue() }
   if (literal(values.get("document")) === false) {
     return [
       { label: "Document", value: "none: presence only, nothing stored" },
