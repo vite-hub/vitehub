@@ -179,7 +179,7 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Outside Vercel, such as `vite preview` or `node .output/server/index.mjs`, run `npx vercel link` and `npx vercel env pull` in the app and load `.env.local` into the server env, so the server reads `VERCEL_OIDC_TOKEN`. Or set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID`. On a Vercel deployment, turn on OIDC Federation in the project settings.",
     },
     SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD: {
-      why: "Sandbox Tasks use Vercel Sandbox, and this build found no Vercel credentials: no `token`, `teamId`, and `projectId` in `sandboxTask`, and no `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `VERCEL_PROJECT_ID`, or `VERCEL_OIDC_TOKEN` in the env. On a Vercel deployment the Sandbox signs in with the deployment's OIDC token. Anywhere else, each run fails with `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`.",
+      why: "Sandbox Tasks use Vercel Sandbox, but this build found no credentials in the `sandboxTask` options or the env. On Vercel, the deployment supplies an OIDC token. Outside Vercel, a run without credentials fails with `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`.",
       fix: "To run this build outside Vercel, such as with `vite preview`, run `npx vercel link` and `npx vercel env pull` in the app and load `.env.local` into the server env. Or set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID` where the server runs. On Vercel you need nothing more.",
     },
     SANDBOX_TASK_VERCEL_TIMEOUT_LIMIT: {

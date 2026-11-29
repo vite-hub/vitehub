@@ -193,8 +193,8 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Find the processes of the trusted-host Sandbox that still run, for example with `ps -ef`, end them, and open a new Sandbox.",
     },
     SANDBOX_VERCEL_CREDENTIALS_MISSING: {
-      why: "Vercel Sandbox has no credentials. The options and the server env set no Vercel token, team ID, and project ID, and the server has no Vercel OIDC token.",
-      fix: "Outside Vercel, run `npx vercel link` and `npx vercel env pull` in the app and load `.env.local` into the server env, so the server reads `VERCEL_OIDC_TOKEN`. Or set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID`. On a Vercel deployment, turn on OIDC Federation in the project settings.",
+      why: "Vercel Sandbox could not sign in with OIDC and did not receive a token, team ID, and project ID in the runtime options.",
+      fix: "Outside Vercel, run `npx vercel link` and `npx vercel env pull` in the app and load `.env.local` into the server env, so the server reads `VERCEL_OIDC_TOKEN`. Or pass `token`, `teamId`, and `projectId` in the `vercel` runtime options. On a Vercel deployment, turn on OIDC Federation in the project settings.",
     },
   },
 })

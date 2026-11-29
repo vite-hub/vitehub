@@ -3,6 +3,7 @@ import { createNoExternalAddition, getResolvedFeatureOptions, hasNitroConfigCont
 import { reportViteHubHint, startViteHubHints } from '@vite-hub/internal/hints'
 import { getHostingProvider } from '@vite-hub/internal/hosting'
 import { isPlainObject, isPlainRecord } from '@vite-hub/internal/object'
+import { loadAllEnv } from '@vite-hub/internal/vite-stage'
 import { realpath } from 'node:fs/promises'
 import { basename, normalize, relative, resolve } from 'pathe'
 
@@ -382,13 +383,15 @@ export function hubSandboxTask(options?: SandboxTaskOptions): SandboxTaskVitePlu
   }
 
   async function reportVercelCredentialsHint(config: ResolvedConfig, prepared: Awaited<ReturnType<typeof prepareCurrentSandboxTaskRuntime>>) {
+    const command = config.command ?? rawEnv.command
     const driver = prepared.driverOptions
-    if (config.command !== 'build' || !sandboxTaskEnabled || !prepared.definitions.length || driver?.driver !== 'vercel')
+    if (command !== 'build' || !sandboxTaskEnabled || !prepared.definitions.length || driver?.driver !== 'vercel')
       return
-    const envDir = config.envDir === false ? undefined : config.envDir ?? config.root
-    const env = envDir ? (await import('vite')).loadEnv(config.mode, envDir, '') : process.env
+    const env = config.envDir === false
+      ? process.env
+      : loadAllEnv((await import('vite')).loadEnv, config.mode ?? rawEnv.mode, resolve(config.root, config.envDir ?? '.'))
     if (lacksVercelCredentialsAtBuild(driver, env))
-      reportViteHubHint(config, sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD())
+      reportViteHubHint({ ...config, command }, sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD())
   }
 
   return {
