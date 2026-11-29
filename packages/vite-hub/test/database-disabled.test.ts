@@ -54,10 +54,13 @@ async function runDb(root: string, plugins: PluginOption[], args: string[]) {
   const exitCode = await runViteHubCli({
     args,
     cwd: root,
-    loadConfig: async (directory, command) => ({
-      ...await resolveConfig(serverBuild(directory, plugins), command),
-      vitehubConfigResolved: true,
-    }),
+    loadConfig: async (directory, command) => {
+      const config = await resolveConfig(serverBuild(directory, plugins), command)
+      const database = config.plugins.find(plugin => plugin.name === "@vite-hub/database/vite")
+      const api = database?.api as ReturnType<typeof hubDatabase>["api"] | undefined
+      await api?.refresh()
+      return { ...config, vitehubConfigResolved: true }
+    },
     stderr: { write: chunk => (stderr += String(chunk), true) },
     stdout: { write: chunk => (stdout += String(chunk), true) },
   })
