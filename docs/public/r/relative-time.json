@@ -1,0 +1,37 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "relative-time",
+  "type": "registry:component",
+  "title": "Relative time",
+  "description": "When something happened as words that stay current, such as 5 minutes ago, with the full date in a tooltip.",
+  "dependencies": [
+    "@ui-sdk/vue@0.1.0-beta.19",
+    "@vite-hub/ui@^0.6.1"
+  ],
+  "registryDependencies": [
+    "@vitehub/core",
+    "@vitehub/tooltip"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/relative-time/RelativeTime.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./relative-time.css\";\nimport { useRelativeTime } from \"@vite-hub/ui/headless\";\nimport { TooltipTrigger } from \"@ui-sdk/vue/tooltip\";\nimport { computed, useAttrs } from \"vue\";\nimport { Tooltip } from \"../tooltip/index.ts\";\nimport type { RelativeTimeProps } from \"./types.ts\";\n\ndefineOptions({ inheritAttrs: false });\nconst { at, threshold = \"3w\", format = \"long\", locale = \"en\", plain = false } = defineProps<RelativeTimeProps>();\nconst attrs = useAttrs();\nconst { time, tip } = useRelativeTime(() => ({ at, threshold, format, locale }));\nconst slot = computed(() => attrs[\"data-slot\"] ?? \"relative-time\");\nconst trigger = (part: Record<string, unknown>) => {\n  if (!tip.value) return attrs;\n  const { type: _type, ...rest } = part;\n  return { ...rest, ...attrs };\n};\n</script>\n\n<template>\n  <time v-if=\"!time\" v-bind=\"attrs\" :data-slot=\"slot\">{{ String(at) }}</time>\n  <time v-else-if=\"plain\" v-bind=\"attrs\" :data-mode=\"time.mode\" :data-slot=\"slot\" :datetime=\"time.datetime\">{{ time.label }}</time>\n  <Tooltip v-else :label=\"tip\">\n    <TooltipTrigger>\n      <template #render=\"{ props: part, children }\">\n        <time v-bind=\"trigger(part)\" :data-mode=\"time.mode\" :data-slot=\"slot\" :datetime=\"time.datetime\"><component :is=\"children\" /></time>\n      </template>{{ time.label }}</TooltipTrigger>\n  </Tooltip>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/relative-time/index.ts",
+      "type": "registry:component",
+      "content": "export { default as RelativeTime } from \"./RelativeTime.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/relative-time/relative-time.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  :is([data-slot=\"relative-time\"], [data-slot=\"comment-reply-time\"]) {\n    font-variant-numeric: tabular-nums;\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/relative-time/types.ts",
+      "type": "registry:component",
+      "content": "import type { RelativeTimeFormat, RelativeTimeValue } from \"@vite-hub/ui/headless\";\n\nexport interface RelativeTimeProps {\n  at: RelativeTimeValue;\n  threshold?: string;\n  format?: RelativeTimeFormat;\n  locale?: string;\n  plain?: boolean;\n}\n"
+    }
+  ]
+}

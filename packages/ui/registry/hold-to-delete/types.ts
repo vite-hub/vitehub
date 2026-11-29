@@ -19,6 +19,10 @@ export interface HoldToDeleteEmits {
   "update:status": [status: HoldToDeleteStatus];
 }
 
+export interface HoldToDeleteSlots {
+  icon?: () => unknown;
+}
+
 export interface HoldToDeleteExposed {
   undo: () => void;
 }

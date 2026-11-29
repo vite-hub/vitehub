@@ -603,6 +603,32 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await page.locator("[data-slot=example-motion-toggle]").click();
         await page.locator("[data-slot=motion-list] li", { hasText: "saved.md" }).waitFor();
 
+        const time = page.locator("time[data-slot=relative-time]");
+        assert.equal(await time.count(), 4);
+        await page.locator("time[data-slot=relative-time][data-mode=relative]").nth(2).waitFor();
+        assert.equal(await page.locator("time[data-slot=relative-time][data-mode=relative]").count(), 3);
+        await time.first().hover();
+        await page.getByRole("tooltip").filter({ hasText: /\d{4}/ }).waitFor();
+        await page.mouse.move(0, 0);
+
+        const search = page.getByRole("textbox", { name: "Filter suppliers" });
+        assert.equal(await search.getAttribute("data-slot"), "filter-search-input");
+        assert.notEqual(await search.evaluate((element) => getComputedStyle(element).paddingLeft), "0px", "the filter input has its padding");
+        await search.fill("suppliers except vak");
+        await search.press("Enter");
+        await page.locator("[data-slot=filter-search-spinner]").waitFor();
+        await page.locator("[data-slot=example-filter-search-shown]", { hasText: "Acme, Nordic Parts" }).waitFor();
+        await page.locator("[data-slot=example-filter-search]").getByRole("button", { name: "Clear" }).click();
+        assert.equal(await search.inputValue(), "");
+
+        const frame = page.locator("[data-slot=device-frame][data-on]");
+        assert.equal(await frame.count(), 1);
+        assert.equal(await frame.getByRole("toolbar", { name: "Device" }).count(), 1);
+        const framePage = frame.locator("[data-slot=device-frame-page]");
+        assert.equal(await framePage.evaluate((element) => element.style.width), "393px");
+        await frame.getByRole("button", { name: "Rotate" }).click();
+        assert.equal(await framePage.evaluate((element) => element.style.width), "852px");
+
         if (screenshots) {
           await mkdir(screenshots, { recursive: true });
           await page.mouse.move(0, 0);

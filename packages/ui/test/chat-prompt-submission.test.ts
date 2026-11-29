@@ -6,7 +6,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type DefineComponent, h } from "vue";
 import * as attachments from "../registry/prompt-input/files.ts";
-import { PromptInput as PromptInputSFC, PromptInputTextarea } from "../src/components/prompt-input.ts";
+import { PromptInput as PromptInputSFC, PromptInputAttach, PromptInputSubmit, PromptInputTextarea } from "../src/components/prompt-input.ts";
 import type { PromptInputProps } from "../registry/prompt-input/types.ts";
 
 const PromptInput = PromptInputSFC as DefineComponent<PromptInputProps>;
@@ -41,7 +41,6 @@ afterEach(() => vi.restoreAllMocks());
 describe("PromptInput submission with Nuxt UI", () => {
   it("blocks custom submit buttons and form submission while read-only, then resumes", async () => {
     const wrapper = mount(PromptInput, {
-      // Native submit-button clicks only submit forms connected to the document.
       attachTo: document.body,
       props: { modelValue: "Sending", readonly: true },
       slots: {
@@ -216,6 +215,32 @@ describe("PromptInput submission with Nuxt UI", () => {
     expect(wrapper.get('button[aria-label="Send prompt"]').attributes("disabled")).toBeUndefined();
     await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
     expect(wrapper.emitted("submit")).toEqual([[{ text: "Read these notes", files: [filePart] }]]);
+    wrapper.unmount();
+  });
+
+  it("keeps the custom submit icon mounted while a file is preparing", async () => {
+    const pending = Promise.withResolvers<FileUIPart>();
+    vi.spyOn(attachments, "fileToUIPart").mockReturnValue(pending.promise);
+    const wrapper = mount(PromptInput, {
+      props: { modelValue: "Read these notes" },
+      slots: {
+        default: () => [
+          h(PromptInputAttach),
+          h(PromptInputSubmit, {}, { default: ({ preparing }: { preparing: boolean }) => h("span", preparing ? "Preparing" : "Send") }),
+        ],
+      },
+    });
+    const button = wrapper.get('button[aria-label="Send prompt"]');
+    expect(button.text()).toBe("Send");
+
+    await pickFile(wrapper);
+    expect(button.text()).toBe("Preparing");
+    expect(button.element).toHaveProperty("disabled", true);
+
+    pending.resolve(filePart);
+    await flushPromises();
+    expect(button.text()).toBe("Send");
+    expect(button.element).toHaveProperty("disabled", false);
     wrapper.unmount();
   });
 
