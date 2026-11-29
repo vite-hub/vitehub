@@ -1174,7 +1174,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
           ? ["@vitejs/devtools-core", "@vitejs/devtools-kit", "@vitejs/devtools-rolldown"]
           : undefined
         contributeProviderDeploymentOutput(providerOutput, {
-          discard: async () => await removeProviderOutputArtifactDir(contributionArtifactDir),
+          discard: async failure => await removeProviderOutputArtifactDir(contributionArtifactDir, failure),
           owner: "schedule",
           rootDir,
           write: async ({ signal }) => {
@@ -1202,7 +1202,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
         }, providerOutputGenerations.get(this))
       }
       catch (error) {
-        if (artifactDir) await removeProviderOutputArtifactDir(artifactDir)
+        if (artifactDir) await removeProviderOutputArtifactDir(artifactDir, error)
         await providerOutputGenerations.reset(this, providerOutput, error)
         throw error
       }
