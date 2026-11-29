@@ -252,7 +252,7 @@ const comments = useComments({
 });
 ```
 
-`CommentLayer`, `CommentPanel`, and `CommentThread` also take a `can` prop, which wins over the state. `readOnly` hides every control. Set `canComment` to `false` on `CommentLayer` to hide the new whole-page draft without changing what a reader can do in an existing thread.
+`CommentLayer`, `CommentPanel`, and `CommentThread` also take a `can` prop, which wins over the state. `readOnly` hides every built-in control. What you put in a slot such as `footer` or `actions` still shows, so check `readOnly` or `can` yourself before rendering actions there. Set `canComment` to `false` on `CommentLayer` to hide the new whole-page draft without changing what a reader can do in an existing thread.
 
 > [!WARNING]
 > These rules only hide controls. The server must still check each request.
@@ -342,6 +342,7 @@ In read-only threads and previews, the slot receives the delivery state but no a
 | `CommentThread` | `after` | `{ thread }` | Below the messages, above the reply box. |
 | `CommentReply` | `body` | `{ message }` | Instead of the Markdown body. |
 | `CommentReply` | `attachments` | `{ message }` | Instead of the default attachments. |
+| `CommentReply` | `footer` | `{ message }` | Below the text and attachments, such as actions on the message. Hidden while editing and in previews. |
 | `CommentReply` | `status` | `{ message, delivery, retry, dismiss, edit }` | Below a message that waits in the outbox. Nothing renders without it. |
 | `CommentComposer` | `extra` | | Above the text field, such as a suggested-change field. |
 | `CommentComposer` | `mention-item` | `{ person, active }` | Each person of the mention menu. |
@@ -352,7 +353,7 @@ In read-only threads and previews, the slot receives the delivery state but no a
 | `CommentPanel` | `group-header` | `{ group, threads }` | A row group heading. See `group`. |
 | `CommentPanel` | `list-actions` | | At the end of the list's top row, beside Open and Resolved. |
 
-`CommentThread` passes `body`, `attachments`, `status`, `extra`, `mention-item`, and `mention-empty` to its messages and reply box. `CommentPanel` passes every slot to its thread, and `extra`, `mention-item`, and `mention-empty` to its page box.
+`CommentThread` passes `body`, `attachments`, `footer`, `status`, `extra`, `mention-item`, and `mention-empty` to its messages and reply box. `CommentPanel` passes every slot to its thread, and `extra`, `mention-item`, and `mention-empty` to its page box.
 
 ::example{name="CommentThreadSlotsExample" height=8}
 ::
@@ -663,7 +664,7 @@ The component ref exposes `close()`. Call it when a parent dialog or panel wants
 | `actions` | `{ thread }` | More header buttons, before Resolve. |
 | `anchor` | `{ thread }` | What the thread is about. Replaces the selected-text quote. |
 | `after` | `{ thread }` | Below the messages, above the reply box. |
-| `body`, `attachments` | `{ message }` | Passed on to each `CommentReply`. |
+| `body`, `attachments`, `footer` | `{ message }` | Passed on to each `CommentReply`. |
 | `status` | `{ message, delivery, retry, dismiss, edit }` | Passed on to each `CommentReply`. |
 | `extra`, `mention-item`, `mention-empty` | | Passed on to the reply box. |
 
@@ -696,6 +697,7 @@ Edit and Delete show when you give their handlers. An unchanged edit keeps its m
 | --- | --- | --- |
 | `body` | `{ message }` | Replaces the Markdown body. |
 | `attachments` | `{ message }` | Replaces the default attachment list. |
+| `footer` | `{ message }` | Below the text and attachments, such as actions on the message. Hidden while editing and in `compact`. |
 | `status` | `{ message, delivery, retry, dismiss, edit }` | Below the message while it waits in the outbox. `delivery` has `status` (`pending` or `failed`) and `error`. |
 | `mention-item` | `{ person, active }` | Passed on to the edit box. |
 | `mention-empty` | `{ query, failed }` | Passed on to the edit box. |

@@ -42,6 +42,7 @@ type RuntimeErrorCode =
   | "RUNTIME_EXECUTION_BUDGET_EXCEEDED"
   | "RUNTIME_EXECUTION_BUDGET_LIMIT_INVALID"
   | "RUNTIME_HIDDEN_ERROR"
+  | "RUNTIME_PUBLIC_URL_INVALID"
   | "RUNTIME_SERIALIZED_RESPONSE_INVALID"
 
 const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
@@ -89,6 +90,10 @@ const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
   RUNTIME_HIDDEN_ERROR: {
     why: () => "The server failed. The error is not a ViteHub error, so its message and stack stay on the server.",
     fix: "Read the server logs for the error. To send a code, a why, and a fix to the client, return a `ResultError` from `defineErrors()` and pass it to `toResponse()`.",
+  },
+  RUNTIME_PUBLIC_URL_INVALID: {
+    why: () => "`VITEHUB_PUBLIC_URL` must be an http or https origin without a path.",
+    fix: "Set `VITEHUB_PUBLIC_URL` on the server to the origin that serves the app, such as `https://shop.example.com`, with no path, query, or user name. Then restart or deploy the server.",
   },
   RUNTIME_SERIALIZED_RESPONSE_INVALID: {
     why: () => "Invalid serialized Response",
