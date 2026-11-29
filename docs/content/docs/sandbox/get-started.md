@@ -160,7 +160,7 @@ The route returns:
 { "pixels": 786432, "format": "webp" }
 ```
 
-This JSON is the response body, not a file that the Sandbox writes. If the run takes more than 30 seconds, the route answers 504, and `error.data.code` is `SANDBOX_TASK_TIMEOUT`. In dev, the process can access your filesystem and network. In a deployed app, the provider decides what the code can reach.
+This JSON is the response body, not a file that the Sandbox writes. If the run takes more than 30 seconds, the route answers 504, and `error.data.code` is `SANDBOX_TASK_TIMEOUT`. The first run also installs the packages of the task. The install does not count against the 30 seconds; it has its own limit of 5 minutes. In dev, the process can access your filesystem and network. In a deployed app, the provider decides what the code can reach.
 
 ::
 

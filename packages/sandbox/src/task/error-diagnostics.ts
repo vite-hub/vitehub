@@ -167,6 +167,11 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "`unsafeHostProcess: true` requires a POSIX shell and does not run on native Windows.",
       fix: "Remove `unsafeHostProcess` so that `vite dev` uses a Docker container, run the dev server in WSL, or set `remote: true` to use the host's Sandbox.",
     },
+    SANDBOX_TASK_PREPARATION_TIMEOUT: {
+      why: ({ timeout }: { timeout: number }) => `[vitehub] The Sandbox did not install the packages of the Sandbox Task within ${timeout / 60_000} minutes. The package install does not count against the task \`timeout\`.`,
+      data: ({ timeout }: { timeout: number }) => ({ timeout }),
+      fix: "Check that the Sandbox can reach the npm registry, and that the install works in a clean copy of the package with the lockfile. Remove dependencies that the task does not need, or set `project: false` in `defineSandboxTask()` so that ViteHub bundles the task and installs nothing. Later runs reuse the installed packages of the same project.",
+    },
     SANDBOX_TASK_RENAMED_PROVIDER_KEY: {
       why: ({ value }: { value: string }) => `\`sandboxTask.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so the Sandbox Task would not use the driver you chose.`,
       fix: ({ value }: { value: string }) => `Set \`sandboxTask: { driver: ${value} }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`,
@@ -185,7 +190,7 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SANDBOX_TASK_VERCEL_TIMEOUT_LIMIT: {
       why: ({ limit, timeout }: { limit: string; timeout: number }) => `Vercel rejected the Sandbox session timeout of ${timeout}ms: ${limit}.`,
-      fix: "Set a lower Sandbox Task `timeout`. Vercel allows up to 45 minutes on Hobby and 24 hours on Pro. The Vercel session gets the task timeout plus 30 seconds.",
+      fix: "Set a lower Sandbox Task `timeout`. Vercel allows up to 45 minutes on Hobby and 24 hours on Pro. The Vercel session gets the task timeout plus 30 seconds, and 5 more minutes when the task installs packages.",
     },
   },
 })

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { posix } from "node:path"
 import { runInNewContext } from "node:vm"
 import { unknownExecutionAuthority } from "@vite-hub/runtime"
@@ -129,7 +129,7 @@ function cloudflareExecError(cause: Error) {
   return sandboxErrorDiagnostics.SANDBOX_R0088({ message: `[vitehub] Cloudflare Sandbox exec failed: ${cause.message}`, cause, retryable: undefined })
 }
 
-function createFakeSandbox(options: { execError?: Error, execResult?: SandboxExecResult, holdExecution?: boolean, holdFileWrite?: boolean, holdInstall?: boolean, onExecute?: SandboxExecHook, provider?: "cloudflare" | "vercel" } = {}) {
+function createFakeSandbox(options: { execError?: Error, execResult?: SandboxExecResult, holdExecution?: boolean, holdFileWrite?: boolean, holdInstall?: boolean, installDelay?: number, onExecute?: SandboxExecHook, provider?: "cloudflare" | "vercel" } = {}) {
   const files = new Map<string, Uint8Array>()
   const directories = new Set<string>(["/"])
   const normalize = (path: string) => posix.resolve("/", path)
@@ -173,6 +173,7 @@ function createFakeSandbox(options: { execError?: Error, execResult?: SandboxExe
 
       if (cmd === "pnpm" && execOptions?.cwd) {
         if (options.holdInstall) await installGate
+        if (options.installDelay) await new Promise(resolve => setTimeout(resolve, options.installDelay))
         const installed = `${execOptions.cwd}/node_modules/.installed`
         addParents(installed)
         files.set(installed, new TextEncoder().encode("ready"))
@@ -1415,6 +1416,61 @@ describe("executeSandboxTaskDefinition", () => {
       modules: { "definition.mjs": "export default { handler() { return { ok: true } } }" },
     })).rejects.toBe(coldStart)
     expect(readFile).not.toHaveBeenCalled()
+  })
+
+  it("does not count a slow package install against the task timeout", async () => {
+    const { sandbox, execCalls } = createFakeSandbox({ installDelay: 300 })
+
+    await expect(executeSandboxTaskDefinition(sandbox, "image-optimizer", { timeout: 100 }, {
+      entry: ".vitehub-sandbox-task/definition.js",
+      modules: { ".vitehub-sandbox-task/definition.js": "export default { handler() { return { ok: true } } }" },
+      project: {
+        digest: "e".repeat(64),
+        files: {
+          "package.json": {
+            contents: Buffer.from(JSON.stringify({ private: true, type: "module" })).toString("base64"),
+            encoding: "base64",
+          },
+        },
+        install: { args: ["install"], command: "pnpm", cwd: "." },
+        packagePath: ".",
+      },
+    })).resolves.toEqual({ ok: true })
+    expect(execCalls.filter(call => call.cmd === "pnpm")).toHaveLength(1)
+  })
+
+  it("ends a package install that passes its own deadline with SANDBOX_TASK_PREPARATION_TIMEOUT", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const { sandbox, execCalls } = createFakeSandbox({ holdInstall: true })
+
+    const run = executeSandboxTaskDefinition(sandbox, "image-optimizer", { timeout: 1_000 }, {
+      entry: ".vitehub-sandbox-task/definition.js",
+      modules: { ".vitehub-sandbox-task/definition.js": "export default { handler() { return { ok: true } } }" },
+      project: {
+        digest: "f".repeat(64),
+        files: {
+          "package.json": {
+            contents: Buffer.from(JSON.stringify({ private: true, type: "module" })).toString("base64"),
+            encoding: "base64",
+          },
+        },
+        install: { args: ["install"], command: "pnpm", cwd: "." },
+        packagePath: ".",
+      },
+    })
+    const settled = run.catch((error: unknown) => error)
+    await vi.waitFor(() => expect(execCalls.some(call => call.cmd === "pnpm")).toBe(true))
+    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(240_000)
+
+    await expect(settled).resolves.toMatchObject({
+      code: "SANDBOX_TASK_PREPARATION_TIMEOUT",
+      fix: expect.stringContaining("npm registry"),
+    })
+    expect(execCalls.find(call => call.cmd === "pnpm")?.options).toMatchObject({ timeout: 300_000 })
   })
 
   it("marks the package install as a command before it starts", async () => {

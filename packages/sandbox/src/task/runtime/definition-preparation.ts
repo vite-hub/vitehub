@@ -1,3 +1,4 @@
+import { sandboxTaskErrorDiagnostics } from '../error-diagnostics'
 import { sandboxTaskError } from '../sandbox-task/errors'
 import { resolveSandboxTaskModulePath, writeSandboxTaskDefinitionBundle } from './execution-files'
 import type { SandboxTaskDefinitionBundle } from '../module-types'
@@ -5,18 +6,48 @@ import type { TaskSandbox } from './task-sandbox'
 
 const projectPreparations = new Map<string, Promise<void>>()
 
+export const SANDBOX_TASK_PREPARATION_TIMEOUT_MS = 300_000
+
+type PreparationOptions = { onCommandStart?: () => void, signal?: AbortSignal, timeout?: number }
+
 export async function prepareSandboxTaskDefinition(
   sandbox: TaskSandbox,
   bundle: SandboxTaskDefinitionBundle,
   baseDir: string,
-  options: { onCommandStart?: () => void, signal?: AbortSignal, timeout?: number },
+  options: { onCommandStart?: () => void, signal?: AbortSignal },
 ) {
-  const project = bundle.project
-  if (!project) {
+  if (!bundle.project) {
     await writeSandboxTaskDefinitionBundle(sandbox, baseDir, bundle, options.signal)
     return { directory: baseDir, cwd: baseDir }
   }
+  const timeout = SANDBOX_TASK_PREPARATION_TIMEOUT_MS
+  const deadline = new AbortController()
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+  const expired = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      const error = sandboxTaskErrorDiagnostics.SANDBOX_TASK_PREPARATION_TIMEOUT({ timeout })
+      deadline.abort(error)
+      reject(error)
+    }, timeout)
+  })
+  const signal = options.signal ? AbortSignal.any([options.signal, deadline.signal]) : deadline.signal
+  try {
+    return await Promise.race([
+      prepareProject(sandbox, { ...bundle, project: bundle.project }, { onCommandStart: options.onCommandStart, signal, timeout }),
+      expired,
+    ])
+  }
+  finally {
+    clearTimeout(timeoutId)
+  }
+}
 
+async function prepareProject(
+  sandbox: TaskSandbox,
+  bundle: SandboxTaskDefinitionBundle & { project: NonNullable<SandboxTaskDefinitionBundle['project']> },
+  options: PreparationOptions,
+) {
+  const project = bundle.project
   const projectDir = `${sandbox.tempDir}/vitehub-sandbox-task/projects/${project.digest}`
   const marker = `${projectDir}/.vitehub/prepared`
   const prepared = { directory: projectDir, cwd: resolveSandboxTaskModulePath(projectDir, project.packagePath) }
@@ -57,7 +88,7 @@ async function prepareSandboxTaskProjectAtomically(
   bundle: SandboxTaskDefinitionBundle & { project: NonNullable<SandboxTaskDefinitionBundle['project']> },
   projectDir: string,
   marker: string,
-  options: { onCommandStart?: () => void, signal?: AbortSignal, timeout?: number },
+  options: PreparationOptions,
 ) {
   if (await sandbox.exists(marker, { signal: options.signal })) return
   const staging = `${projectDir}.staging-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`

@@ -5,6 +5,7 @@ import { resolveVercelSandboxTaskVcpus } from '../../size.ts'
 import { readEnv } from '@vite-hub/internal/env'
 import { sandboxTaskErrorDiagnostics } from '../../error-diagnostics.ts'
 import { DEFAULT_SANDBOX_TASK_TIMEOUT_MS } from '../provider-resolution'
+import { SANDBOX_TASK_PREPARATION_TIMEOUT_MS } from '../definition-preparation'
 import { vercelCredentialEnv } from '../../vercel-credentials.ts'
 
 const VERCEL_TASK_SANDBOX_HEADROOM_MS = 30_000
@@ -62,7 +63,13 @@ export async function resolveVercelTaskSandbox(options: SandboxTaskOptions) {
   return {
     provider: 'vercel' as const,
     resolveSandbox: async (requirements: readonly string[]) => await resolveVercelSandbox(
-      { ...sandboxOptions, create: withPlanLimitError(await loadVercelSandbox()) },
+      {
+        ...sandboxOptions,
+        timeout: requirements.some(requirement => requirement !== 'node')
+          ? sandboxOptions.timeout + SANDBOX_TASK_PREPARATION_TIMEOUT_MS
+          : sandboxOptions.timeout,
+        create: withPlanLimitError(await loadVercelSandbox()),
+      },
       requirements,
     ),
   }
