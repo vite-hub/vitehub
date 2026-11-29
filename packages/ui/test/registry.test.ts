@@ -96,6 +96,7 @@ import { ref } from "vue";
 </script>`)).toEqual(["../core/vitehub.css", "./types.ts", "@ui-sdk/vue/button", "vue"]);
     expect(importsOf(`@import "@ui-sdk/core/web.css";\n@import url("./local.css");`)).toEqual(["@ui-sdk/core/web.css", "./local.css"]);
     expect(importsOf('const diffs = () => import("@vite-hub/ui/diffs");')).toEqual(["@vite-hub/ui/diffs"]);
+    expect(importsOf('export { a } from "../../src/a.ts";\nexport type * from "./types.ts";')).toEqual(["../../src/a.ts", "./types.ts"]);
     expect(dependenciesOf("a", ['import { B } from "../b/index.ts";\nimport x from "pkg/sub";\nimport "@scope/pkg/file.css";'], {})).toEqual({
       packages: ["@scope/pkg", "pkg"],
       registry: ["@vitehub/b"],
@@ -155,6 +156,6 @@ import { ref } from "vue";
 
   it("inlines every item stylesheet that styles.css imports, and the core stylesheet is not one of them", () => {
     const imports = [...read("styles.css").matchAll(/^@import "\.\/registry\/([\w-]+)\/[\w-]+\.css";$/gm)].map(([, name]) => name);
-    expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "avatar-stack", "marker", "tooltip", "relative-time", "filter-search", "device-frame", "code-block", "code-view", "file-tree", "markdown", "markdown-editor", "comments"]);
+    expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "avatar-stack", "marker", "tooltip", "relative-time", "filter-search", "device-frame", "code-block", "code-view", "file-tree", "markdown", "markdown-editor", "comments", "chat", "message-parts", "chat-message", "chat-session", "tool-list"]);
   });
 });

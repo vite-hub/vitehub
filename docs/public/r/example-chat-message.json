@@ -1,0 +1,20 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-chat-message",
+  "type": "registry:block",
+  "title": "Chat message example",
+  "description": "A user message and an assistant reply with Markdown and a tool call.",
+  "dependencies": [
+    "ai"
+  ],
+  "registryDependencies": [
+    "@vitehub/chat-message"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-chat-message/ChatMessageExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport type { UIMessage } from \"ai\";\nimport { ChatMessage } from \"../chat-message/index.ts\";\n\nconst question: UIMessage = { id: \"user-1\", role: \"user\", parts: [{ type: \"text\", text: \"Is the release ready to ship?\" }] };\nconst answer: UIMessage = {\n  id: \"assistant-1\",\n  role: \"assistant\",\n  parts: [\n    { type: \"tool-run_tests\", toolCallId: \"call-1\", state: \"output-available\", input: { filter: \"ui\" }, output: { passed: 42 } },\n    { type: \"text\", state: \"done\", text: \"The build and the **42** focused tests pass. Check the preview at mobile widths before you publish.\" },\n  ],\n};\n</script>\n\n<template>\n  <div data-slot=\"example-chat-message\" style=\"display: flex; flex-direction: column; gap: 1.25rem; max-width: 36rem\">\n    <ChatMessage :message=\"question\" />\n    <ChatMessage :message=\"answer\" />\n  </div>\n</template>\n"
+    }
+  ]
+}

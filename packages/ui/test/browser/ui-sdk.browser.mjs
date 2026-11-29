@@ -148,13 +148,12 @@ test("AttachmentAction runs with Space", async () => {
 
 test("the image preview opens a dialog with Enter, traps Tab, and closes with Escape and with its button", async () => {
   const trigger = part("MessageParts").getByRole("button", { name: "Preview pixel.png" })
-  // The trigger keeps its own look, not the kit button's.
-  assert.equal(await trigger.getAttribute("data-slot"), null)
+  assert.equal(await trigger.getAttribute("data-markdown-image"), "")
   await trigger.focus()
   await page.keyboard.press("Enter")
   const dialog = page.getByRole("dialog", { name: "pixel.png" })
   await dialog.waitFor()
-  assert.equal(await dialog.getAttribute("class"), "vh-image-dialog")
+  assert.equal(await dialog.getAttribute("data-markdown-image"), "")
   const inside = await page.evaluate(() => !!document.activeElement?.closest("[role=dialog]"))
   assert.ok(inside, `focus is on ${await focused()}, outside the dialog`)
   for (let step = 0; step < 4; step++) {
@@ -208,12 +207,12 @@ test("CommentToolbar and CommentList toggle their buttons", async () => {
 })
 
 test("the Chat scroll button shows above the end and scrolls back with Enter", async () => {
-  const button = part("Chat").locator(".vh-chat__scroll-button")
-  await part("Chat").locator("[data-slot=message-scroller-viewport], .vh-chat [data-slot*=scroller]").first().evaluate(element => element.scrollTo({ top: 0 }))
-  await page.waitForFunction(() => !document.querySelector("[data-part-name=Chat] .vh-chat__scroll-button")?.hidden)
+  const button = part("Chat").locator("[data-slot=message-scroller-button]")
+  await part("Chat").locator("[data-slot=message-scroller-viewport]").first().evaluate(element => element.scrollTo({ top: 0 }))
+  await page.waitForFunction(() => !document.querySelector("[data-part-name=Chat] [data-slot=message-scroller-button]")?.hidden)
   await button.focus()
   await page.keyboard.press("Enter")
-  await page.waitForFunction(() => document.querySelector("[data-part-name=Chat] .vh-chat__scroll-button")?.hidden)
+  await page.waitForFunction(() => document.querySelector("[data-part-name=Chat] [data-slot=message-scroller-button]")?.hidden)
 })
 
 test("ConnectPanel focuses its token field, which types and closes with Escape", async () => {

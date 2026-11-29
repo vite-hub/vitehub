@@ -38,17 +38,17 @@ describe("ChatMessage", () => {
     const userMessage = mount(ChatMessage, { global, props: { message: user } });
     const assistantMessage = mount(ChatMessage, { global, props: { message: assistant } });
 
-    expect(userMessage.get("[data-slot=message]").attributes()).toMatchObject({
+    expect(userMessage.get("[data-slot=chat-message]").attributes()).toMatchObject({
       "aria-label": "User message",
-      "data-align": "end",
       "data-role": "user",
       id: "u",
     });
+    expect(userMessage.get("[data-slot=chat-message] > [data-slot=message]").attributes("data-align")).toBe("end");
     expect(userMessage.get("[data-slot=bubble]").attributes()).toMatchObject({ "data-align": "end", "data-variant": "soft" });
-    expect(userMessage.get("[data-slot=bubble]").classes()).toContain("vh-chat-message-bubble");
     expect(userMessage.get("[data-slot=bubble-content] [data-slot=message-parts]").text()).toBe("Hi");
 
-    expect(assistantMessage.get("[data-slot=message]").attributes()).toMatchObject({ "aria-label": "Assistant message", "data-align": "start" });
+    expect(assistantMessage.get("[data-slot=chat-message]").attributes()).toMatchObject({ "aria-label": "Assistant message", "data-role": "assistant" });
+    expect(assistantMessage.get("[data-slot=message]").attributes("data-align")).toBe("start");
     expect(assistantMessage.find("[data-slot=bubble]").exists()).toBe(false);
     expect(assistantMessage.get("[data-slot=message-content] > [data-slot=message-parts]").text()).toBe("Hello");
   });
@@ -61,7 +61,6 @@ describe("ChatMessage", () => {
 
     const bubble = wrapper.get("[data-slot=bubble]");
     expect(bubble.attributes("data-tone")).toBe("info");
-    expect(bubble.classes()).not.toContain("vh-chat-message-bubble");
   });
 
   it("replaces the body with the default slot and places the header, avatar, and actions", () => {
@@ -85,7 +84,7 @@ describe("ChatMessage", () => {
 
   it("lets attributes override the accessible name and add classes", () => {
     const wrapper = mount(ChatMessage, { attrs: { "aria-label": "Your question", class: "mt-4" }, global, props: { message: user } });
-    expect(wrapper.get("[data-slot=message]").attributes()).toMatchObject({ "aria-label": "Your question", class: "mt-4" });
+    expect(wrapper.get("[data-slot=chat-message]").attributes()).toMatchObject({ "aria-label": "Your question", class: "mt-4" });
   });
 
   it("groups reasoning, tool calls, and sources of a turn into one trace", () => {
