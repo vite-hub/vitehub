@@ -146,7 +146,7 @@ describe("@vite-hub/ui package contract", () => {
     const sources = ["index.js", ...readdirSync(dist).filter((name) => /^code-view-[^/]+\.js$/.test(name))]
       .map((name) => readFileSync(new URL(name, dist), "utf8"));
     const rendererImport = sources
-      .map((source) => source.match(/import\("\.\/(pierre-code-view-[^"]+\.js)"\)/)?.[1])
+      .map((source) => source.match(/import\("\.\/(diffs\.js)"\)/)?.[1])
       .find((name): name is string => name !== undefined);
 
     expect(rendererImport).toBeDefined();

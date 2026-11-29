@@ -2,7 +2,11 @@
 
 import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
-import { FileTree, type FileTreeModel, useFileTree } from "../src/components/file-tree.ts";
+import type { DefineComponent } from "vue";
+import { FileTree as FileTreeSFC, type FileTreeModel, useFileTree } from "../src/components/file-tree.ts";
+import type { FileTreeProps } from "../registry/file-tree/types.ts";
+
+const FileTree = FileTreeSFC as DefineComponent<FileTreeProps>;
 
 describe("FileTree", () => {
   it("names the tree and its search input, and keeps the names when Pierre re-renders", async () => {

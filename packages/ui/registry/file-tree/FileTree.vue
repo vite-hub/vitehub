@@ -7,7 +7,7 @@ import type { FileTreeEmits, FileTreeExposed, FileTreeProps } from "./types.ts";
 
 defineOptions({ name: "FileTree" });
 
-const { model, options, paths, searchLabel, selectedPath, defaultSelectedPath } = defineProps<FileTreeProps>();
+const { model, options, paths = [], searchLabel = "Search files", selectedPath, defaultSelectedPath } = defineProps<FileTreeProps>();
 const emit = defineEmits<FileTreeEmits>();
 const viewerPath = shallowRef(defaultSelectedPath);
 const tree = useTemplateRef<{ getModel: () => FileTreeModel }>("tree");

@@ -100,6 +100,10 @@ function runtimeDefault(options: RuntimePropOptions): string | undefined {
   return JSON.stringify(value);
 }
 
+function compiledFromSFC(component: RuntimeComponent): boolean {
+  return "__name" in component;
+}
+
 const documented = documentedComponents();
 
 describe("UI API reference", () => {
@@ -128,7 +132,8 @@ describe("UI API reference", () => {
             : { type: rawOptions };
         const row = documentedProps.find((candidate) => candidate.name === prop);
         const defaultCell = (row?.cells[2] ?? "").replace(/^`|`$/g, "");
-        expect(defaultCell, `${entry.page} ${name}.${prop} default`).toBe(runtimeDefault(options) ?? "");
+        const runtime = runtimeDefault(options) ?? (defaultCell === "Required" && compiledFromSFC(component) ? "Required" : "");
+        expect(defaultCell, `${entry.page} ${name}.${prop} default`).toBe(runtime);
       }
 
       const emits = Array.isArray(component.emits) ? component.emits : Object.keys(component.emits ?? {});

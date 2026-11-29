@@ -2,13 +2,19 @@
 
 import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
-import { reactive } from "vue";
+import { type DefineComponent, reactive } from "vue";
 import {
-  FileDiff,
-  FileView,
-  MultiFileDiff,
-  PatchDiff,
+  FileDiff as FileDiffSFC,
+  FileView as FileViewSFC,
+  MultiFileDiff as MultiFileDiffSFC,
+  PatchDiff as PatchDiffSFC,
 } from "../src/components/code-view.ts";
+import type { FileDiffProps, FileViewProps, MultiFileDiffProps, PatchDiffProps } from "../registry/code-view/types.ts";
+
+const FileDiff = FileDiffSFC as DefineComponent<FileDiffProps>;
+const FileView = FileViewSFC as DefineComponent<FileViewProps>;
+const MultiFileDiff = MultiFileDiffSFC as DefineComponent<MultiFileDiffProps>;
+const PatchDiff = PatchDiffSFC as DefineComponent<PatchDiffProps>;
 
 const patch = "--- a/ready.ts\n+++ b/ready.ts\n@@ -5 +5 @@\n-false\n+true\n";
 const oldFile = { contents: "first\nsecond\nthird\nfourth\nfalse\nsixth\nlast\n", name: "ready.ts" };

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { mount } from "@vue/test-utils";
-import { nextTick, reactive, toRaw } from "vue";
+import { type DefineComponent, nextTick, reactive, toRaw } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 interface TreeModelStub {
@@ -143,13 +143,16 @@ import {
   parseDiffFromFile,
 } from "@pierre/diffs";
 import { FileTree as PierreFileTree } from "@pierre/trees";
-import { FileTree } from "../src/components/file-tree.ts";
+import { FileTree as FileTreeSFC } from "../src/components/file-tree.ts";
+import type { FileTreeProps } from "../registry/file-tree/types.ts";
 import {
   PierreCodeView,
   PierreDiff,
   PierreFile,
   PierreUnresolvedFile,
 } from "../src/internal/pierre-code-view.ts";
+
+const FileTree = FileTreeSFC as DefineComponent<FileTreeProps>;
 
 async function flushRender(): Promise<void> {
   await nextTick();

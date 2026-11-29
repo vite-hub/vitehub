@@ -30,7 +30,7 @@ function kindOf(line: string): CodeBlockLineKind | undefined {
 </script>
 
 <template>
-  <div data-slot="example-code-block" style="display: flex; flex-direction: column; gap: 1rem; max-width: 36rem">
+  <div data-slot="example-code-block" style="display: flex; flex-direction: column; gap: 1rem; min-width: 0; max-width: 36rem">
     <CodeBlock>
       <CodeBlockHeader>
         <CodeBlockTitle>server/api/chat.post.ts</CodeBlockTitle>

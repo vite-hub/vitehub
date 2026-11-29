@@ -597,10 +597,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await tree.waitFor();
         assert.equal(await tree.evaluate((element) => getComputedStyle(element).borderTopStyle), "solid");
         await page.waitForFunction(() => document.querySelector("[data-slot=example-file-tree] [data-slot=file-tree]")?.shadowRoot?.querySelector("[role=tree]"), undefined, { timeout: 15_000 });
-        await tree.evaluate((element) => {
-          const row = [...element.shadowRoot.querySelectorAll("[data-type=item]")].find((item) => item.textContent?.includes("package.json"));
-          row?.click();
-        });
+        await tree.locator("[data-item-path='package.json']").click();
         await page.locator("[data-slot=example-file-tree-selection]", { hasText: "package.json" }).waitFor();
 
         await page.locator("[data-slot=example-motion-toggle]").click();
