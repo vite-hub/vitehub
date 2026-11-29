@@ -98,7 +98,7 @@ if (selectedMode !== "url" && selectedTemplates.some(template => template.name =
 
   templateEnv.jobs = {
     DIGEST_TO: "team@example.com",
-    APP_URL: `http://127.0.0.1:${process.env.VITEHUB_TEMPLATE_PORT || 29643}`,
+    VITEHUB_PUBLIC_URL: `http://127.0.0.1:${process.env.VITEHUB_TEMPLATE_PORT || 29643}`,
     VITEHUB_GITHUB_BASE_URL: `http://${lan.address}:${address.port}/api/v3`,
     VITEHUB_GITHUB_TOKEN: "fake-github-token",
   }
@@ -277,7 +277,7 @@ export const jobs: Record<string, Flow> = {
   },
   sandbox: async (app) => {
     const { run } = await nightlyRun(app)
-    const setup = await json<{ sandbox?: { status: string } }>(await api(app, "/api/setup"))
+    const setup = await json<{ sandbox: { ready: boolean } }>(await api(app, "/api/setup"))
 
     if (sandboxRuns) {
       expect(run.sandbox).toEqual({ status: "ran" })
@@ -289,7 +289,7 @@ export const jobs: Record<string, Flow> = {
       expect(run.sandbox?.status, JSON.stringify(run.sandbox)).toBe("not-configured")
       expect(step(run, "checks")?.detail).toBe("Sandbox not configured. See Setup.")
     }
-    expect(setup.sandbox?.status).toBe(run.sandbox?.status)
+    expect(setup.sandbox.ready).toBe(sandboxRuns)
   },
   forge: async (app) => {
     const { run } = await nightlyRun(app)
@@ -301,6 +301,7 @@ export const jobs: Record<string, Flow> = {
       expect(clones.length).toBeGreaterThan(0)
       expect(clones.every(request => !request.authorization)).toBe(true)
       expect(requests.find(request => request.url === `/api/v3/repos/acme/fixture/statuses/${commit}`)?.body).toMatchObject({ context: "jobs/nightly-review", state: "success" })
+      expect(requests.find(request => request.url === `/api/v3/repos/acme/fixture/statuses/${commit}`)?.body).toMatchObject(selectedMode === "dev" ? {} : { target_url: `${templateEnv.jobs?.VITEHUB_PUBLIC_URL}/runs/${run.id}` })
       expect(run.forge?.status).toBe("posted")
     }
     else {
@@ -321,8 +322,13 @@ export const jobs: Record<string, Flow> = {
 
     expect(digest?.to).toBe("team@example.com")
     expect(digest?.subject).toBe(`Nightly review: ${sandboxRuns ? 1 : 2} of 2 repositories need attention`)
-    expect(digest?.delivery.driver, JSON.stringify(digest?.delivery)).toBe(selectedMode === "dev" ? "outbox" : "log")
-    expect(digest?.delivery.id).toBeTruthy()
+    if (selectedMode === "dev") {
+      expect(digest?.delivery.driver, JSON.stringify(digest?.delivery)).toBe("outbox")
+      expect(digest?.delivery.id).toBeTruthy()
+    }
+    else {
+      expect(digest?.delivery.skipped).toBe("Set RESEND_API_KEY to send the digest.")
+    }
     expect(digest?.text).toContain("acme/fixture")
     expect(digest?.text).toContain("**acme/inaccessible**: failed")
   },

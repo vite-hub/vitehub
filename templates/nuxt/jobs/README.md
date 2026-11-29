@@ -38,16 +38,16 @@ To make yourself the owner of a deployed app:
 
 ## Environment variables
 
-Jobs runs without any key. The Setup page lists each key and shows if it is set. The descriptions come from the `env` declarations in `nuxt.config.ts`.
+Jobs runs without any key. The Setup page checks the Sandbox, GitHub, Email and links, and lists each key with its status. The key descriptions come from the `env` declarations in `nuxt.config.ts`.
 
 | Name | What it unlocks | Required |
 | --- | --- | --- |
 | `VITEHUB_SECRET` | Signs sessions. Generate it with `vitehub secret generate`. | In production |
 | `VITEHUB_ADMIN_CLAIM` | The hash from `vitehub auth claim`. The account that enters the code becomes the owner. | In production |
-| `APP_URL` | The public URL of this app, such as `https://jobs.example.com`. Links in the digest and in GitHub commit statuses use it. | No |
+| `VITEHUB_PUBLIC_URL` | The public URL of this app, such as `https://jobs.example.com`. Links in the digest and in GitHub commit statuses use it. Vercel uses the deployment URL without it. | No |
 | `DIGEST_TO` | Where the nightly digest goes. Without it, the digest is saved but not sent. | No |
 | `DIGEST_FROM` | The sender of the digest. Defaults to `Jobs <jobs@example.com>`. | No |
-| `RESEND_API_KEY` | Real email through Resend. Set it at build time. Without it, each digest is printed to the server log (dev keeps an outbox). | No |
+| `RESEND_API_KEY` | Sends the digest through Resend. Without it, the digest is saved but not sent (dev keeps an outbox). | No |
 | `VITEHUB_GITHUB_TOKEN` | Private repository archives and GitHub commit statuses. Public repositories clone without credentials. | No |
 | `VITEHUB_GITHUB_APP_ID` | The same as a token, but through a GitHub App installation. | No |
 | `VITEHUB_GITHUB_PRIVATE_KEY` | The GitHub App private key, together with the app id. | No |
@@ -57,7 +57,7 @@ Jobs runs without any key. The Setup page lists each key and shows if it is set.
 | `TURSO_DATABASE_URL` | A libSQL or Turso database URL. Without it, Node keeps a SQLite file in .vitehub/data, and Cloudflare uses D1. | No |
 | `TURSO_AUTH_TOKEN` | The Turso token for TURSO_DATABASE_URL. | No |
 
-For private repositories, the server downloads a source archive (up to 64 MiB) at the branch's commit and passes only the archive and the SHA to the Sandbox. Archive checkouts have no Git history. Use Resend for delivery retries: its idempotency key protects real mail if a send succeeds but saving the receipt fails. The log driver and the dev outbox are for diagnosis only.
+For private repositories, the server downloads a source archive (up to 64 MiB) at the branch's commit and passes only the archive and the SHA to the Sandbox. Archive checkouts have no Git history. Resend gets an idempotency key per batch, so a retried digest step does not send the mail twice.
 
 ## Deploy
 
@@ -70,7 +70,7 @@ mkdir -p .vitehub/data && pnpm db:migrate
 docker run -p 3000:3000 \
   -v "$PWD/.vitehub/data:/app/.vitehub/data" \
   -v /var/run/docker.sock:/var/run/docker.sock \
-  -e VITEHUB_SECRET=... -e VITEHUB_ADMIN_CLAIM=... -e APP_URL=https://jobs.example.com \
+  -e VITEHUB_SECRET=... -e VITEHUB_ADMIN_CLAIM=... -e VITEHUB_PUBLIC_URL=https://jobs.example.com \
   jobs
 ```
 

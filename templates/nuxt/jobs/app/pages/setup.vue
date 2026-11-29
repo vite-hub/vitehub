@@ -5,12 +5,25 @@ useSeoMeta({ title: "Setup" })
 
 const { data: setup, error, refresh } = await useFetch("/api/setup")
 const missing = computed(() => setup.value?.keys.filter(key => key.status === "missing").length ?? 0)
-const sandbox = computed(() => {
-  const last = setup.value?.sandbox
-  if (!last) return { badge: "default" as const, label: "Unknown", text: "No run has used the Sandbox yet. Start a run to check it." }
-  if (last.status === "ran") return { badge: "success" as const, label: "Ready", text: "The last run cloned and tested its repository in the Sandbox." }
-  if (last.status === "not-configured") return { badge: "warning" as const, label: "Not configured", text: `This host has no Sandbox, so runs skip the checks. Use Docker in dev and on Node. ${last.message}` }
-  return { badge: "error" as const, label: "Failed", text: last.message }
+const status = computed(() => {
+  if (!setup.value) return []
+  const { sandbox, forge, email, publicUrl, dev } = setup.value
+  return [
+    sandbox.ready
+      ? { name: "Sandbox", badge: "success" as const, label: "Ready", text: `Runs test and lint scripts with the ${sandbox.provider} provider.` }
+      : { name: "Sandbox", badge: "warning" as const, label: "Not configured", text: `Runs skip the checks. Use Docker in dev and on Node. ${sandbox.message}` },
+    forge.ready
+      ? { name: "GitHub", badge: "success" as const, label: "Ready", text: `Signs in with a ${forge.auth === "app" ? "GitHub App" : "token"}, reads private repositories and posts commit statuses.` }
+      : { name: "GitHub", badge: forge.missing ? "default" as const : "error" as const, label: forge.missing ? "Not configured" : "Invalid", text: forge.missing ? "Public repositories clone without credentials. Commit statuses are off." : forge.message },
+    !email.to
+      ? { name: "Email", badge: "default" as const, label: "Not configured", text: "Set DIGEST_TO to send the digest. Each digest is still saved." }
+      : email.canSend
+        ? { name: "Email", badge: "success" as const, label: "Ready", text: dev ? "The dev outbox keeps each digest. It sends no email." : "Sends the digest through Resend." }
+        : { name: "Email", badge: "warning" as const, label: "Not configured", text: "Set RESEND_API_KEY to send the digest. Each digest is still saved." },
+    publicUrl
+      ? { name: "Links", badge: "success" as const, label: "Ready", text: `The digest and commit statuses link to ${publicUrl}.` }
+      : { name: "Links", badge: "default" as const, label: dev ? "Dev" : "Not configured", text: dev ? "In dev, the digest and commit statuses have no links." : "Set VITEHUB_PUBLIC_URL so the digest and commit statuses link to Jobs." },
+  ]
 })
 </script>
 
@@ -31,16 +44,16 @@ const sandbox = computed(() => {
         Status
       </h2>
       <ul class="divide-y rounded-lg border">
-        <li class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
-          <span class="font-medium">Sandbox</span>
-          <span class="min-w-0 flex-1 text-sm text-muted-foreground text-pretty">{{ sandbox.text }}</span>
-          <Badge :variant="sandbox.badge">
-            {{ sandbox.label }}
+        <li v-for="row in status" :key="row.name" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
+          <span class="w-20 shrink-0 font-medium">{{ row.name }}</span>
+          <span class="min-w-0 flex-1 basis-48 text-sm text-muted-foreground text-pretty">{{ row.text }}</span>
+          <Badge :variant="row.badge">
+            {{ row.label }}
           </Badge>
         </li>
         <li class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
-          <span class="font-medium">Schedule</span>
-          <span class="min-w-0 flex-1 text-sm text-muted-foreground">Every day at 03:00 UTC.</span>
+          <span class="w-20 shrink-0 font-medium">Schedule</span>
+          <span class="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">Every day at 03:00 UTC.</span>
           <code class="font-mono text-xs text-muted-foreground">0 3 * * *</code>
         </li>
       </ul>

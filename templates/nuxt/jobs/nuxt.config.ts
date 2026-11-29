@@ -1,11 +1,6 @@
 import tailwindcss from "@tailwindcss/vite"
 import { env } from "vite-hub/env"
 
-const resend = {
-  driver: "resend" as const,
-  options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) },
-}
-
 export default defineNuxtConfig({
   modules: ["vite-hub/nuxt", "@ui-sdk/vue/nuxt"],
   css: ["~/assets/css/main.css"],
@@ -14,16 +9,15 @@ export default defineNuxtConfig({
   vite: { plugins: [tailwindcss()] },
   vitehub: {
     sandboxTask: true,
-    email: process.env.RESEND_API_KEY ? resend : { driver: "log" },
+    email: { driver: "resend", options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) } },
     env: {
       server: {
-        appUrl: env({ optional: true, description: "The public URL of this app, such as https://jobs.example.com. Links in the digest and in GitHub commit statuses use it.", source: env.source("APP_URL") }),
         digest: {
           to: env({ optional: true, description: "Where the nightly digest goes. Without it, the digest is saved but not sent.", source: env.source("DIGEST_TO") }),
           from: env({ default: "Jobs <jobs@example.com>", description: "The sender of the digest.", source: env.source("DIGEST_FROM") }),
         },
         resend: {
-          key: env({ optional: true, secret: true, description: "Real email through Resend. Set it at build time. Without it, each digest is printed to the server log (dev keeps an outbox).", source: env.source("RESEND_API_KEY") }),
+          key: env({ optional: true, secret: true, description: "Sends the digest through Resend. Without it, the digest is saved but not sent (dev keeps an outbox).", source: env.source("RESEND_API_KEY") }),
         },
         github: {
           token: env({ optional: true, secret: true, description: "Private repository archives and GitHub commit statuses. Public repositories clone without credentials.", source: env.source("VITEHUB_GITHUB_TOKEN") }),

@@ -1,7 +1,6 @@
-import { useServerEnv } from "vite-hub/env"
-import { repoRef } from "vite-hub/forge"
+import { checkForge, repoRef, useForge } from "vite-hub/forge"
+import { resolvePublicUrl } from "vite-hub/runtime"
 
-import { configuredForge } from "../../utils/forge"
 import { log, readRun, saveRun, setStep } from "../../utils/runs"
 import renderReport from "./report.template.md"
 
@@ -10,8 +9,8 @@ export default async function report(input: { runId: string }) {
   await setStep(run, "report", { status: "running" })
   const failed = run.checks.filter(check => check.exitCode !== 0)
   const passed = run.sandbox?.status === "ran" && failed.length === 0
-  const { appUrl } = useServerEnv()
-  const url = appUrl ? `${appUrl}/runs/${run.id}` : undefined
+  const publicUrl = resolvePublicUrl()
+  const url = publicUrl ? new URL(`/runs/${run.id}`, publicUrl).href : undefined
 
   const report = await renderReport({
     source: run.source,
@@ -25,11 +24,11 @@ export default async function report(input: { runId: string }) {
     url: url ?? "",
   })
 
-  const forge = configuredForge()
-  let result: { status: "posted" | "skipped", detail: string } = { status: "skipped", detail: forge ? "No commit to report on." : "No forge key." }
-  if (forge && run.commit) {
+  const [unconfigured] = await checkForge()
+  let result: { status: "posted" | "skipped", detail: string } = { status: "skipped", detail: unconfigured ? "No forge key." : "No commit to report on." }
+  if (!unconfigured && run.commit) {
     try {
-      const [error, provider] = await forge.provider({ repository: run.source })
+      const [error, provider] = await useForge().provider({ repository: run.source })
       if (error) throw error
       await provider.checks.report(repoRef(provider, run.source), run.commit, {
         name: "jobs/nightly-review",

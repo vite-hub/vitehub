@@ -3,6 +3,7 @@ import { and, eq, isNull, lt } from "drizzle-orm"
 import { useDatabase } from "vite-hub/database"
 import { email } from "vite-hub/email"
 import { useServerEnv } from "vite-hub/env"
+import { resolvePublicUrl } from "vite-hub/runtime"
 
 import type { Digest, StepName } from "#shared/jobs"
 
@@ -46,16 +47,16 @@ export async function digest(input: { runId: string, failure?: { step: StepName,
     return { runId: run.id, status: run.status }
   }
 
-  const { appUrl, digest: config } = useServerEnv()
+  const config = useServerEnv().digest
   const message = await renderDigest({
     batch: run.batch,
     total: batchRuns.length,
     failed: batchRuns.filter(item => item.status === "failed").length,
     rows: batchRuns.map(item => `- **${item.source}**: ${item.status}${item.commit ? ` at \`${item.commit.slice(0, 7)}\`` : ""}`).join("\n"),
-    url: appUrl ?? "",
+    url: resolvePublicUrl() ?? "",
   })
-  let delivery: Digest["delivery"] = { skipped: "Set DIGEST_TO to send the digest." }
-  if (config.to) {
+  let delivery: Digest["delivery"] = { skipped: config.to ? "Set RESEND_API_KEY to send the digest." : "Set DIGEST_TO to send the digest." }
+  if (config.to && email.canSend) {
     const [error, sent] = await email.send({ from: config.from, to: config.to, subject: message.subject, html: message.html, text: message.text, idempotencyKey: `jobs-digest-${run.batch}` })
     if (error) throw error
     delivery = { driver: sent.driver, id: sent.id }

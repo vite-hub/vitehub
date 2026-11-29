@@ -1,10 +1,9 @@
-import { forgeArchive, repoRef } from "vite-hub/forge"
-import { runSandboxTask } from "vite-hub/sandbox/task"
+import { forgeArchive, repoRef, useForge } from "vite-hub/forge"
+import { checkSandboxTask, runSandboxTask } from "vite-hub/sandbox/task"
 import type { WorkflowStepContext } from "vite-hub/workflow"
 
 import type { SandboxResult } from "#shared/jobs"
 
-import { configuredForge } from "../../utils/forge"
 import { log, readRun, saveRun, setStep } from "../../utils/runs"
 
 export const retries = { limit: 0 }
@@ -14,10 +13,18 @@ export default async function checks(input: { runId: string, cloneUrl: string, r
   const run = await readRun(input.runId)
   await setStep(run, "checks", { status: "running" })
 
+  const [unavailable] = await checkSandboxTask("review", { signal })
+  if (unavailable) {
+    const sandbox: SandboxResult = { status: "not-configured", code: typeof unavailable.data?.code === "string" ? unavailable.data.code : unavailable.code, message: unavailable.message }
+    await saveRun(run, { sandbox })
+    await log(run, "checks", `Sandbox not configured: ${sandbox.message}`)
+    await setStep(run, "checks", { status: "skipped", detail: "Sandbox not configured. See Setup." })
+    return { runId: run.id }
+  }
+
   let source: { cloneUrl: string, ref?: string } | { archive: Uint8Array, commit: string } = { cloneUrl: input.cloneUrl, ref: input.ref }
   if (input.archive) {
-    const forge = configuredForge()!
-    const [error, provider] = await forge.provider({ repository: run.source })
+    const [error, provider] = await useForge().provider({ repository: run.source })
     if (error) throw error
     if (!input.ref) throw new Error("No branch to archive.")
     const repo = repoRef(provider, run.source)
@@ -43,13 +50,10 @@ export default async function checks(input: { runId: string, cloneUrl: string, r
 
   const [error, result] = await runSandboxTask("review", source, { signal })
   if (error) {
-    const code = typeof error.data?.code === "string" ? error.data.code : error.code
     const message = error.cause instanceof Error ? error.cause.message : error.message
-    const hostHasNoSandbox = /NOT_CONFIGURED|UNAVAILABLE|MISSING|CREDENTIAL|DOCKER/i.test(code) || /\bSANDBOX_\w*(?:NOT_CONFIGURED|UNAVAILABLE|MISSING|CREDENTIAL)\b/.test(message)
-    const sandbox: SandboxResult = { status: hostHasNoSandbox ? "not-configured" : "failed", code, message }
-    await saveRun(run, { sandbox })
-    await log(run, "checks", `Sandbox ${sandbox.status}: ${message}`)
-    await setStep(run, "checks", { status: hostHasNoSandbox ? "skipped" : "failed", detail: hostHasNoSandbox ? "Sandbox not configured. See Setup." : message })
+    await saveRun(run, { sandbox: { status: "failed", code: typeof error.data?.code === "string" ? error.data.code : error.code, message } })
+    await log(run, "checks", `Sandbox failed: ${message}`)
+    await setStep(run, "checks", { status: "failed", detail: message })
     return { runId: run.id }
   }
 
