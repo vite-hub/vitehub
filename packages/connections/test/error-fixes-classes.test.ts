@@ -27,5 +27,5 @@ it("prints the fix of an unknown option and of a server that does not answer", a
   stderr = ""
   const offline = (async () => { throw new TypeError("fetch failed") }) as typeof fetch
   expect(await runConnectionsCli("list", ["--url", "http://localhost:9"], context, { fetch: offline, openBrowser: false, timeout: 1 })).toBe(1)
-  expect(stderr).toContain("Fix: Start the development server")
+  expect(stderr).toContain("Fix: Start the dev server of the app (`nuxt dev` or `vite dev`)")
 })
