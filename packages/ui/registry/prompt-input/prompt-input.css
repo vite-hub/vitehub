@@ -143,12 +143,12 @@
     background: color-mix(in oklab, var(--vh-bg-accented) 75%, transparent);
   }
 
-  [data-slot="prompt-input-submit"][data-loading] > svg {
+  [data-slot="prompt-input-submit"] > .vh-prompt-input-spinner {
     animation: vh-prompt-input-spin 1s linear infinite;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    [data-slot="prompt-input-submit"][data-loading] > svg {
+    [data-slot="prompt-input-submit"] > .vh-prompt-input-spinner {
       animation-duration: 3s;
     }
   }

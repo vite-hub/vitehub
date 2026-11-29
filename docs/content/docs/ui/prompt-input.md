@@ -19,10 +19,20 @@ Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub
 import { PromptInput, PromptInputAttach, PromptInputAttachments, PromptInputSubmit, PromptInputTextarea, PromptInputToolbar, type PromptInputSubmitEvent } from "vite-hub/ui";
 ```
 
-To own the source, add the item with shadcn-vue. It installs to `components/vitehub/prompt-input/`:
+To own the source, register `@vitehub` in your shadcn-vue app. Add this entry under `registries` in `components.json` if the ViteHub preset has not added it:
+
+```json
+{
+  "registries": {
+    "@vitehub": "https://vitehub.dev/r/{name}.json"
+  }
+}
+```
+
+Then install PromptInput and its dependencies. PromptInput installs to `components/vitehub/prompt-input/`:
 
 ```bash
-npx shadcn-vue@latest add https://vitehub.dev/r/prompt-input.json
+npx shadcn-vue@latest add @vitehub/prompt-input
 ```
 
 ## Usage

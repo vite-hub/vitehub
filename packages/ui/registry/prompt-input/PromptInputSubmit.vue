@@ -32,9 +32,9 @@ const scope = computed(() => ({ canSubmit: context?.canSubmit.value ?? false, pr
       :disabled="inactive || loading"
       @click="context.press()"
     >
-      <LoaderCircle v-if="loading" data-slot="prompt-input-submit-icon" aria-hidden="true" />
-      <slot v-else v-bind="scope">
-        <ArrowUp v-if="status === 'ready'" data-slot="prompt-input-submit-icon" aria-hidden="true" />
+      <slot v-bind="scope">
+        <LoaderCircle v-if="loading" class="vh-prompt-input-spinner" data-slot="prompt-input-submit-icon" aria-hidden="true" />
+        <ArrowUp v-else-if="status === 'ready'" data-slot="prompt-input-submit-icon" aria-hidden="true" />
         <RefreshCw v-else-if="status === 'error'" data-slot="prompt-input-submit-icon" aria-hidden="true" />
         <Square v-else data-slot="prompt-input-submit-icon" aria-hidden="true" />
       </slot>
