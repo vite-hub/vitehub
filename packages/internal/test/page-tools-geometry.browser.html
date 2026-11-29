@@ -419,6 +419,34 @@
           dispatchEvent(new Event("resize"))
           await rest()
         }
+        // A page bar that grows or shrinks while a window shows, with no resize, refits the pill at once.
+        const sides = innerWidth - upright.width - 8 - Math.max(16, narrow.left ?? 0) - Math.max(16, narrow.right ?? 0) >= 300 ? none : { ...none, ...narrow }
+        const growTo = Array.from({ length: innerHeight }, (_, top) => top).find(top => viteHubPageWindowRoom(viewport, upright, coarse, sides, top).fit === "fold" && viteHubPageWindowRoom(viewport, upright, coarse, sides, top).height >= 140)
+        if (viteHubPageWindowRoom(viewport, upright, coarse, sides, 0).fit === "above" && growTo !== undefined) {
+          const label = `mark page with safe area ${JSON.stringify(sides)} and a page bar that moves between 0px and ${growTo}px`
+          try {
+            await inset(sides)
+            toolWindow.show()
+            await rest()
+            assert(state() === "right 100 false", `${label}: the pill is open above the window first, got ${state()}`)
+            document.documentElement.style.setProperty("--vitehub-page-bar", `${growTo}px`)
+            await rest()
+            assert(state() === "bottom 100 true", `${label}: the taller page bar folds the pill, got ${state()}`)
+            assert(Math.abs(innerHeight - growTo - 8 - panel().bottom) < 1, `${label}: the window bottom ${panel().bottom} is not 8px above the page bar top ${innerHeight - growTo}`)
+            assert(!meets(panel(), mark.getBoundingClientRect()), `${label}: the window (${box(panel())}) meets the folded mark (${box(mark.getBoundingClientRect())})`)
+            document.documentElement.style.removeProperty("--vitehub-page-bar")
+            await rest()
+            assert(state() === "right 100 false", `${label}: the shorter page bar opens the pill again, got ${state()}`)
+            assert(!meets(panel(), pill.getBoundingClientRect()), `${label}: the window (${box(panel())}) meets the open pill (${box(pill.getBoundingClientRect())})`)
+            boxes++
+            toolWindow.hide()
+            await rest()
+          }
+          finally {
+            document.documentElement.style.removeProperty("--vitehub-page-bar")
+            await inset(none)
+          }
+        }
         mark.click()
         await rest()
         await new Promise(resolve => setTimeout(resolve, 50))

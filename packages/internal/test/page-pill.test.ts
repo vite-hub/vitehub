@@ -245,6 +245,42 @@ describe("pill while the page asks for the mark", () => {
     expect(windows.hide).not.toHaveBeenCalled()
   })
 
+  it("folds and opens again when the page bar moves under a shown window, without a resize", async () => {
+    vi.stubGlobal("innerWidth", 360)
+    vi.stubGlobal("innerHeight", 440)
+    const observers = new Set<FakeResizeObserver>()
+    class FakeResizeObserver implements ResizeObserver {
+      targets = new Set<Element>()
+      constructor(readonly callback: ResizeObserverCallback) { observers.add(this) }
+      observe(target: Element) { this.targets.add(target) }
+      unobserve(target: Element) { this.targets.delete(target) }
+      disconnect() { this.targets.clear() }
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver)
+    const windows = { shown: () => true, hide: vi.fn(), watch: () => {} }
+    const { element, mark } = mount({ initial: { dock: { edge: "bottom", at: 50 } }, markOnly, windows })
+    const toolbar = element.shadowRoot!.querySelector<HTMLElement>("[role=toolbar]")!
+    vi.spyOn(toolbar, "offsetHeight", "get").mockImplementation(() => element.getAttribute("edge") === "bottom" ? 38 : 164)
+    vi.spyOn(toolbar, "offsetWidth", "get").mockImplementation(() => element.getAttribute("edge") === "bottom" ? 300 : 111)
+    const layout = () => {
+      for (const observer of observers) {
+        const entries = [...observer.targets].filter(target => target !== toolbar).map(target => ({ target }) as ResizeObserverEntry)
+        if (entries.length) observer.callback(entries, observer)
+      }
+    }
+    mark.click()
+    expect(shown(element)).toEqual(["right", "100", false])
+
+    document.documentElement.style.setProperty("--vitehub-page-bar", "200px")
+    layout()
+    await vi.waitFor(() => expect(shown(element)).toEqual(["bottom", "100", true]))
+
+    document.documentElement.style.setProperty("--vitehub-page-bar", "56px")
+    layout()
+    await vi.waitFor(() => expect(shown(element)).toEqual(["right", "100", false]))
+    expect(windows.hide).not.toHaveBeenCalled()
+  })
+
   it("measures the bottom layout on the first drag move from a temporary side dock", () => {
     vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1200)
     vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(676)

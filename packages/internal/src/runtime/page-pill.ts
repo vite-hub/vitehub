@@ -88,6 +88,7 @@ div{position:relative;box-sizing:border-box;max-width:calc(100vw - 32px);max-hei
 :host(:is([edge=left],[edge=right])) ::slotted(*){grid-column:1/-1;align-items:stretch}
 ::slotted([hidden]){display:none!important}
 :host([collapsed]) ::slotted(*),:host([collapsed]) .exit{opacity:0;visibility:hidden}
+.page-bar{position:absolute;bottom:0;width:0;height:var(--vitehub-page-bar,0px);visibility:hidden;pointer-events:none}
 .tabs{position:absolute;display:flex;width:max-content;height:max-content;max-width:calc(100vw - max(16px,var(--safe-left)) - max(16px,var(--safe-right)));max-height:calc(100dvh - max(16px,var(--safe-top)) - max(16px,var(--safe-bottom)));gap:4px;overflow:auto;pointer-events:auto}
 :host([collapsed]) .tabs{visibility:hidden}
 :host(:is([edge=top],[edge=bottom])) .tabs{left:calc(var(--at) * 1%);translate:calc(var(--at) * -1%) 0;max-height:calc(100dvh - max(16px,var(--safe-top)) - max(16px,var(--safe-bottom)) - 100%)}
@@ -470,7 +471,9 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   const tabs = document.createElement("slot")
   tabs.name = "tab"
   tabs.className = "tabs"
-  shadow.append(style, tabs, toolbar)
+  const pageBar = document.createElement("span")
+  pageBar.className = "page-bar"
+  shadow.append(style, tabs, toolbar, pageBar)
   if (button && exit?.menu) shadow.append(...exit.menu(button))
   for (const name of options.slots) {
     const slot = document.createElement("slot")
@@ -491,8 +494,8 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   const windowRoom = () => {
     const style = getComputedStyle(pill)
     const inset = (side: keyof ViteHubPageSafeArea) => Number.parseFloat(style.getPropertyValue(`--safe-${side}`)) || 0
-    const pageBar = Number.parseFloat(style.getPropertyValue("--vitehub-page-bar")) || 0
-    return viteHubPageWindowRoom({ width: innerWidth, height: innerHeight }, upright, coarse.matches, { top: inset("top"), right: inset("right"), bottom: inset("bottom"), left: inset("left") }, pageBar)
+    const barTop = Number.parseFloat(getComputedStyle(pageBar).height) || 0
+    return viteHubPageWindowRoom({ width: innerWidth, height: innerHeight }, upright, coarse.matches, { top: inset("top"), right: inset("right"), bottom: inset("bottom"), left: inset("left") }, barTop)
   }
   const cramped = () => options.windows?.shown() === true && bottomMarkDock(dock) !== undefined && windowRoom().fit === "fold"
   const refit = () => {
@@ -566,11 +569,12 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     for (const stop of stopMotion) stop()
     return pill
   }
-  const resized = new ResizeObserver(() => {
-    const before = box
-    box = { width: toolbar.offsetWidth, height: toolbar.offsetHeight }
+  const resized = new ResizeObserver((entries) => {
     place(dock)
     refit()
+    if (!entries.some(entry => entry.target === toolbar)) return
+    const before = box
+    box = { width: toolbar.offsetWidth, height: toolbar.offsetHeight }
     // The first observation only measures: the pill must not move when the page loads. A folded or moving pill measures
     // when it comes to rest.
     if (pill.hasAttribute("collapsed") || pill.hasAttribute("dragging") || fold.moving) return
@@ -605,6 +609,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   // The initial placement callback can also end the owner's lifetime.
   if (!signal.aborted) {
     resized.observe(toolbar)
+    resized.observe(pageBar)
     addEventListener("resize", () => {
       place(dock)
       refit()
