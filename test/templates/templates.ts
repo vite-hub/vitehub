@@ -172,6 +172,15 @@ export interface TemplateServer {
   stop: () => Promise<void>
 }
 
+function requireDashboardVercelStorage(env: NodeJS.ProcessEnv) {
+  const missing = [
+    !env.TURSO_DATABASE_URL?.match(/^(https?|libsql|wss?):\/\//) && "TURSO_DATABASE_URL (remote libSQL)",
+    !(env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL) && "KV_REST_API_URL",
+    !(env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN) && "KV_REST_API_TOKEN",
+  ].filter(Boolean)
+  if (missing.length) throw new Error(`Dashboard Vercel smoke needs ${missing.join(", ")}. Use test-only libSQL and Upstash-compatible services.`)
+}
+
 export async function startTemplate(template: Template, mode: Mode): Promise<TemplateServer> {
   if (mode === "url") {
     const url = process.env.VITEHUB_TEMPLATE_URL
@@ -179,6 +188,7 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
     return { logs: () => "", origin: url.replace(/\/$/, ""), stop: async () => {} }
   }
 
+  if (template.name === "dashboard" && mode === "vercel") requireDashboardVercelStorage(process.env)
   const port = Number(process.env.VITEHUB_TEMPLATE_PORT) || ports[template.name] || 29644
   await waitForFreePort(port)
   const origin = `http://127.0.0.1:${port}`

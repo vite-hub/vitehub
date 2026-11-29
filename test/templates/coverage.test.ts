@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { viteHubPrimitiveIds } from "../consumer/packed-app.ts"
 import { flows } from "./flows.ts"
-import { templates } from "./templates.ts"
+import { startTemplate, templates } from "./templates.ts"
 
 const notInTemplates: Record<string, string> = {
   bundle: "Reports the size and startup cost of a build. It adds nothing that runs in the app.",
@@ -36,4 +36,17 @@ describe("template coverage", () => {
       expect(Object.keys(flows[template.name] ?? {}).sort(), template.name).toEqual([...template.primitives].sort())
     }
   })
+
+  it("reports missing Dashboard storage before starting Vercel smoke", async () => {
+    const dashboard = templates.find(template => template.name === "dashboard")!
+    for (const key of ["TURSO_DATABASE_URL", "KV_REST_API_URL", "KV_REST_API_TOKEN", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"]) {
+      vi.stubEnv(key, undefined)
+    }
+    try {
+      await expect(startTemplate(dashboard, "vercel")).rejects.toThrow("Dashboard Vercel smoke needs TURSO_DATABASE_URL (remote libSQL), KV_REST_API_URL, KV_REST_API_TOKEN.")
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  }, 15_000)
 })
