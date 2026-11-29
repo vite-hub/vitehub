@@ -252,7 +252,7 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
       operations: [{ export: "rateLimitOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).rateLimitOperations, module: operationsModule }],
       cli: async () => {
         const { createRateLimitCliContributor } = await import(/* @vite-ignore */ "./cli.js")
-        return createRateLimitCliContributor()
+        return createRateLimitCliContributor({}, inspectionRoot())
       },
       inspect: () => ({
         definitions: [{

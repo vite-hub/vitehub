@@ -210,6 +210,7 @@ async function runRateLimitCommand(
   args: string[],
   context: RateLimitCliContext,
   options: RateLimitCliOptions,
+  manifestRoot = context.rootDir,
 ): Promise<number> {
   let parsed: ParsedRateLimitArgs
   try {
@@ -243,7 +244,7 @@ async function runRateLimitCommand(
   if (!called.ok) return writeFailure(parsed, context, { code: called.code, message: called.message, ...(called.fix ? { fix: called.fix } : {}) })
   const result = parseInspection(command.name, called.value)
   if (!result) return writeFailure(parsed, context, { message: "The rate-limit operation answered with an invalid result." })
-  const declared = result.value.status === "unused" ? readDeclaredRateLimitIds(context.rootDir) : undefined
+  const declared = !parsed.url && result.value.status === "unused" ? readDeclaredRateLimitIds(manifestRoot) : undefined
   if (declared && !declared.includes(result.value.name)) {
     return writeFailure(parsed, context, { code: "RATE_LIMIT_UNKNOWN_ID", fix: "Pass the ID of a `requireRateLimit()` or `checkRateLimit()` call. `vitehub inspect definitions --kind rate-limit` lists them.", message: undeclaredNotice(redactInspectionText(result.value.name), declared).trimEnd() })
   }
@@ -267,14 +268,14 @@ export async function runRateLimitCli(args: string[], context: RateLimitCliConte
   return await runRateLimitCommand(command, rest, context, options)
 }
 
-export function createRateLimitCliContributor(options: RateLimitCliOptions = {}): ViteHubCliContributor {
+export function createRateLimitCliContributor(options: RateLimitCliOptions = {}, manifestRoot?: string): ViteHubCliContributor {
   return {
     namespaces: [{
       description: "Read and reset Rate Limit counters in the running app.",
       features: rateLimitCommands.map(command => ({
         description: command.description,
         name: command.name,
-        run: async (args: string[], context: ViteHubCliContext) => await runRateLimitCommand(command, args, context, options),
+        run: async (args: string[], context: ViteHubCliContext) => await runRateLimitCommand(command, args, context, options, manifestRoot),
         usage: commandUsage(command),
       })),
       name: "rate-limit",
