@@ -17,7 +17,8 @@ import type { AgentChannelSkippedMessage, AgentChannelStatus } from "./channel-s
 import type { AgentChannelSyncPlan, AgentChannelSyncProvider } from "./channel-sync.ts"
 
 const gmailApiBaseUrl = "https://gmail.googleapis.com/gmail/v1/users/me/"
-export const gmailConnectionHistory = new WeakMap<AgentChannelHistoryCollection, (context: AgentCallbackContext & { [agentEnvIdentity]: AgentHostIdentity }) => AgentChannelHistoryCollection<GmailMessage>>()
+type GmailConnectionHistoryFactory = (context: AgentCallbackContext & { [agentEnvIdentity]: AgentHostIdentity }) => AgentChannelHistoryCollection<GmailMessage>
+export const gmailConnectionHistory: WeakMap<AgentChannelHistoryCollection, GmailConnectionHistoryFactory> = new WeakMap()
 const googleTokenUrl = "https://oauth2.googleapis.com/token"
 const googleCertsUrl = "https://www.googleapis.com/oauth2/v3/certs"
 const googleIssuers = new Set(["https://accounts.google.com", "accounts.google.com"])
