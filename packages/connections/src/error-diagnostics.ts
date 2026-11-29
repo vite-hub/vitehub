@@ -186,19 +186,21 @@ const codes = {
     fix: "Reconnect the Connection. If the error stays, check that one app version writes the Connections tables.",
   },
   CONNECTIONS_NOT_CONFIGURED: {
-    why: ({ missing }: { missing: "bridge-revision" | "chatgpt-runtime" | "database" | "key" | "leases" | "revisions" | "rotation" }): string => {
+    why: ({ missing }: { missing: "bridge-revision" | "chatgpt-runtime" | "database" | "invalid-key" | "key" | "leases" | "revisions" | "rotation" }): string => {
       if (missing === "chatgpt-runtime") return "This Connections runtime does not support ChatGPT plan usage or credential transfer."
       if (missing === "bridge-revision") return "Connection revocation requires the Env Bridge to provide the leased token revision."
-      if (missing === "key") return "Connections need VITEHUB_CONNECTIONS_KEY, or VITEHUB_CONNECTIONS_KEYS as a comma list with the current key first. Each key is 32 random bytes as base64 or hex. Create one with `openssl rand -base64 32`."
-      if (missing === "database") return "Connections have no Database. `vitehub()` turns on `database` for Connections, so this runtime was set up without `vitehub()`."
-      if (missing === "rotation") return "The Connection store cannot re-encrypt stored tokens. Use createDatabaseConnectionStore() or add rotate() to the store."
+      if (missing === "key") return "Connections have no encryption key in `VITEHUB_CONNECTIONS_KEY` or `VITEHUB_CONNECTIONS_KEYS`."
+      if (missing === "invalid-key") return "An entry in `VITEHUB_CONNECTIONS_KEY` or `VITEHUB_CONNECTIONS_KEYS` does not decode to 32 bytes."
+      if (missing === "database") return "Connections have no Database."
+      if (missing === "rotation") return "The Connection store cannot re-encrypt stored tokens."
       if (missing === "leases") return "The Connection store must provide atomic token mutation leases."
       return "The Connection secret store must return token revisions."
     },
     fix: ({ missing }: { missing: string }): string => {
       if (missing === "key") return "Add `VITEHUB_CONNECTIONS_KEY=<key>` to `.env` (create the key with `openssl rand -base64 32`) and restart the server. On a host, set it as a secret."
-      if (missing === "database") return "Build the app with `vitehub()` or `vite-hub/nuxt`, which turn on `database` for Connections, or pass a runtime from `createConnectionsRuntime()` with a store to `setConnectionsRuntime()`."
-      return "Pass a runtime from `createConnectionsRuntime()` with a complete store to `setConnectionsRuntime()`, or use the default Database store."
+      if (missing === "invalid-key") return "Correct the invalid entry in the configured variable. Each key must encode 32 bytes as base64 or hex. Keep the keys that decrypt stored tokens, then restart the server."
+      if (missing === "database") return "Build the app with `vitehub()` or `vite-hub/nuxt`, which turn on `database` for Connections, or call `setConnectionsRuntime({ definitions, store })` with a custom store."
+      return "Use the default Database-backed Connections runtime, or call `setConnectionsRuntime({ definitions, store })` with a store that supports the operation."
     },
   },
   CONNECTIONS_NOT_FOUND: {

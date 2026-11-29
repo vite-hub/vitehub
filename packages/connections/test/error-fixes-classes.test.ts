@@ -18,6 +18,11 @@ it.each(codes)("gives %s a fix and its own docs page", (code) => {
   expect(error.docs).toBe(`https://vitehub.dev/docs/connections/diagnostics/${code.toLowerCase()}`)
 })
 
+it.each(["database", "rotation"] as const)("shows how to configure a custom store for %s", (missing) => {
+  const error = connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing })
+  expect(error.fix).toContain("setConnectionsRuntime({ definitions, store })")
+})
+
 it("prints the fix of an unknown option and of a server that does not answer", async () => {
   let stderr = ""
   const context = { env: {}, stderr: { write: (chunk: string | Uint8Array) => { stderr += String(chunk); return true } }, stdout: { write: () => true } }
