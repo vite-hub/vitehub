@@ -3,7 +3,7 @@ import type { Editor } from "@tiptap/vue-3";
 import { uploadFiles } from "@vite-hub/blob/client";
 import { chooseFiles, uploadKey, uploadPlugin, type UploadOptions } from "comark-ui/editor";
 import { useComarkEditor, type UseComarkEditorOptions } from "comark-ui/editor/vue";
-import { computed, type ComputedRef, type MaybeRefOrGetter, provide, type Ref, shallowRef, toValue, watch, watchEffect } from "vue";
+import { computed, type ComputedRef, type MaybeRef, provide, type Ref, shallowRef, unref, watch, watchEffect } from "vue";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { createEditorHandlers, editorHandlersKey, type EditorHandlers } from "../editor/handlers.ts";
 import type { EditorSuggestionMenuItem, EditorToolbarItem } from "../ui-sdk/editor.ts";
@@ -20,10 +20,10 @@ export interface MarkdownEditorError {
 export interface UseMarkdownEditorOptions {
   /** An editor the app made, such as a Realtime room's. It is read once, and `markdown` is not bound to it. */
   editor?: Editor;
-  /** A Blob upload route, such as `/api/uploads`, or a function that uploads one file and resolves with its URL. */
-  upload?: MaybeRefOrGetter<string | MarkdownEditorUpload | undefined>;
-  /** Which files to take. Images, video, and audio by default. */
-  accept?: MaybeRefOrGetter<((file: File) => boolean) | undefined>;
+  /** A Blob upload route or a callback that uploads one file. Pass a ref to change it later. */
+  upload?: MaybeRef<string | MarkdownEditorUpload | undefined>;
+  /** Which files to take. Images, video, and audio by default. Pass a ref to change the callback later. */
+  accept?: MaybeRef<((file: File) => boolean) | undefined>;
   /** Parse plugins the page renders with, so a document only they read opens read-only. */
   plugins?: NonNullable<UseComarkEditorOptions["plugins"]>;
   /** Extra Tiptap extensions for the editor bound to `markdown`. */
@@ -94,11 +94,11 @@ export function useMarkdownEditor(markdown: Ref<string>, options: UseMarkdownEdi
 
   const upload = shallowRef<UploadOptions>();
   watchEffect(() => {
-    const route = toValue(options.upload);
+    const route = unref(options.upload);
     const send = typeof route === "string" ? blobUpload(route) : route;
     upload.value = send && {
       upload: send,
-      accept: toValue(options.accept) ?? ((file) => /^(?:image|video|audio)\//.test(file.type)),
+      accept: unref(options.accept) ?? ((file) => /^(?:image|video|audio)\//.test(file.type)),
       onError: (error, file) => options.onError?.({ error, file }),
     };
   });

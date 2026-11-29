@@ -2,16 +2,16 @@
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { uploadKey } from "comark-ui/editor";
-import { defineComponent, h, inject, shallowRef, type ComputedRef } from "vue";
+import { defineComponent, h, inject, ref, shallowRef, type ComputedRef } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Editor } from "@tiptap/vue-3";
+import { Editor, EditorContent } from "@tiptap/vue-3";
 import StarterKit from "@tiptap/starter-kit";
 import { blobUpload, MarkdownEditor } from "../src/markdown-editor.ts";
+import { useMarkdownEditor } from "../src/editor.ts";
 
 interface Handler { execute: (editor: Editor) => { run: () => unknown }, isDisabled?: () => boolean }
 interface Item { kind?: string, label?: string }
 
-// The editor menus, reduced to what they receive: the editor, the items, and the handlers they run items through.
 const seen: { items?: Item[], handlers?: ComputedRef<Record<string, Handler>> } = {};
 const SuggestionMenu = defineComponent({
   props: { editor: Object, items: Array },
@@ -50,7 +50,38 @@ function pickFile(file: File) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   document.body.innerHTML = "";
+});
+
+it.each(["direct", "ref"])("calls %s upload and accept callbacks only with a selected file", async (mode) => {
+  const markdown = ref("Hello\n");
+  const upload = vi.fn(async (file: File) => `/f/${file.name}`);
+  const accept = vi.fn((file: File) => file.type.startsWith("image/"));
+  const Host = defineComponent({
+    setup() {
+      const { editor, menuItems } = useMarkdownEditor(markdown, {
+        upload: mode === "direct" ? upload : shallowRef(upload),
+        accept: mode === "direct" ? accept : shallowRef(accept),
+      });
+      return () => [h(EditorContent, { editor: editor.value }), h(SuggestionMenu, { editor: editor.value, items: menuItems.value })];
+    },
+  });
+  const wrapper = mount(Host, { attachTo: document.body });
+  try {
+    await vi.waitFor(() => expect(wrapper.findComponent(SuggestionMenu).props("editor")).toBeInstanceOf(Editor));
+    expect(accept).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    pickFile(png);
+    const editor = wrapper.findComponent(SuggestionMenu).props("editor");
+    if (!(editor instanceof Editor)) throw new Error("Missing editor");
+    seen.handlers!.value.image!.execute(editor).run();
+    await vi.waitFor(() => expect(markdown.value).toContain("![shot.png](/f/shot.png)"));
+    expect(accept).toHaveBeenCalledWith(png);
+    expect(upload).toHaveBeenCalledWith(png, expect.any(Function));
+  } finally {
+    wrapper.unmount();
+  }
 });
 
 describe("MarkdownEditor", () => {
@@ -93,7 +124,6 @@ describe("MarkdownEditor", () => {
     const wrapper = await mounted({ upload });
     expect(seen.items?.at(-1)).toMatchObject({ kind: "image", label: "Image" });
 
-    // The Image item opens the file picker; the picked file uploads at the cursor.
     pickFile(png);
     // SAFETY: the bound editor is the one MarkdownEditor renders; Tiptap keeps it on its EditorContent element.
     const editor = (wrapper.find(".ProseMirror").element as HTMLElement & { editor: Editor }).editor;
