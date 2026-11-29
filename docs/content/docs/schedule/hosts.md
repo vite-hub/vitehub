@@ -65,7 +65,7 @@ The CLI and the Console hide credentials in URLs, bearer tokens, and secret assi
 | Deployed runtime | `vitehub schedule runs list` and `runs get` call the Console with `--url` and Console credentials. `schedule run --url` needs `console.invoke` and signs with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` when it is set. | Definitions, when the Console is on. |
 
 ::warning
-Memory stores lose runs on restart. Use a KV store to keep them.
+Memory stores lose run records on restart. On a Node server, use a KV store to keep them. On Cloudflare, static cron runs are not recorded, so they do not appear in the CLI or Console, even in the same Worker isolate. Records for manual runs and runs of Schedules started with `startSchedule()` stay in the isolate that wrote them, even with KV. The build prints [`SCHEDULE_RUNS_IN_WORKER_MEMORY`](/docs/schedule/diagnostics/schedule_runs_in_worker_memory) to explain this limit.
 ::
 
 ## Production checks
