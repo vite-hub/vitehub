@@ -450,7 +450,7 @@ export const validScheduleCron: DoctorRule = createRule({
 export const manualScheduleRun: DoctorRule = createRule({
   meta: {
     id: "vitehub/manual-schedule-run",
-    title: "Run only manual Schedules by name",
+    title: "Run by name only Schedules that allow manual runs",
     category: "correctness",
     severity: "error",
     requires: { script: true },
@@ -465,10 +465,10 @@ export const manualScheduleRun: DoctorRule = createRule({
         const argument = callArguments(node)[0]
         const name = stringValue(argument)
         const schedule = schedules.find(definition => definition.name === name)
-        if (!schedule || schedule.manual === true) return
+        if (!schedule || schedule.manual !== false) return
         ctx.report(diagnostics.VHUB0022({
-          why: `\`runSchedule("${schedule.name}")\` runs a Schedule that does not set \`manual: true\`. It throws \`SCHEDULE_MANUAL_RUN_DISABLED\` when it runs.`,
-          fix: `Add \`manual: true\` to \`defineSchedule()\` in \`${schedule.file}\`.`,
+          why: `\`runSchedule("${schedule.name}")\` runs a Schedule that sets \`manual: false\`. It throws \`SCHEDULE_MANUAL_RUN_DISABLED\` when it runs.`,
+          fix: `Remove \`manual: false\` from \`defineSchedule()\` in \`${schedule.file}\`, or do not call \`runSchedule("${schedule.name}")\`.`,
         }), { range: ctx.range(argument) })
       },
     }

@@ -23,9 +23,9 @@ export async function loadScheduleRegistry(): Promise<ScheduleDefinitionRegistry
 }
 
 /**
- * Runs a Static Schedule Definition that sets `manual: true` now, as if its cron fired at `scheduledAt` (default: now).
+ * Runs a Static Schedule Definition now, as if its cron fired at `scheduledAt` (default: now).
  * It returns `[error, run]`. A failed handler is a run with `status: "failed"`, not an error. An invalid `scheduledAt`
- * or a failed run store is `error`. Definition loading errors, unknown names, and Definitions without `manual: true` throw.
+ * or a failed run store is `error`. Definition loading errors, unknown names, and Definitions with `manual: false` throw.
  */
 export async function runSchedule(name: string, options: RunScheduleOptions = {}): Promise<Result<ScheduleRunRecord, RunScheduleErrorCode>> {
   const registry = await loadScheduleRegistry()
