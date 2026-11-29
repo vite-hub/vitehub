@@ -303,7 +303,7 @@ export default defineHandler(async (event) => {
 })
 ```
 
-- It uses the rules of sign-in: a verified email or domain, a listed account, the accounts in `VITEHUB_ADMINS`, the admin role, or an active GitHub organization membership.
+- It uses the rules of sign-in: a verified email or domain, a listed account, the accounts and verified emails in `VITEHUB_ADMINS`, the admin role, or an active GitHub organization membership.
 - It returns `[undefined, undefined]` when the list lets the user in, or when `VITEHUB_MEMBERS` is not set.
 - It returns `AUTH_NOT_MEMBER` for a refused or unknown user, and `AUTH_GITHUB_UNAVAILABLE` when GitHub cannot confirm a membership.
 - It reuses a confirmed organization membership for five minutes, from the token that the user's GitHub account stores.

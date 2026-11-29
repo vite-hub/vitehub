@@ -179,14 +179,94 @@ describe("VITEHUB_ADMINS", () => {
     expect(description?.access).toContain("VITEHUB_ADMINS gives the admin role to github:22072217, google:1094 on sign-in.")
   })
 
+  describe("email entries", () => {
+    function emailAuth(sent: string[], options: { requireEmailVerification?: boolean } = {}) {
+      return createAuthForRequest(defineFixedAuth({
+        database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
+        emailAndPassword: { enabled: true, requireEmailVerification: options.requireEmailVerification ?? false },
+        emailVerification: { autoSignInAfterVerification: true, sendOnSignUp: true, sendVerificationEmail: async ({ url }) => void sent.push(url) },
+        session: { cookieCache: { enabled: true } },
+        socialProviders: { github },
+        plugins: [admin()],
+      }), new Request(origin))
+    }
+
+    async function verify(auth: ReturnType<typeof createAuthForRequest>, link: string, ...signedIn: Response[]) {
+      const url = new URL(link)
+      url.searchParams.delete("callbackURL")
+      const response = await auth.handler(new Request(url, { headers: { cookie: cookieHeader(...signedIn) } }))
+      expect(response.status).toBeLessThan(400)
+      return response
+    }
+
+    it("does not give the role to an unverified password sign-up with the listed email", async () => {
+      vi.stubEnv("VITEHUB_ADMINS", "Owner@Example.com")
+      const auth = emailAuth([])
+      expect((await signUp(auth, "owner@example.com")).role).toBe("user")
+      expect(await roleOf(auth, "owner@example.com")).toBe("user")
+    })
+
+    it("gives the role when the listed email is verified, and the session shows it", async () => {
+      vi.stubEnv("VITEHUB_ADMINS", "owner@example.com")
+      const sent: string[] = []
+      const auth = emailAuth(sent, { requireEmailVerification: true })
+      await signUp(auth, "owner@example.com")
+      expect(await roleOf(auth, "owner@example.com")).toBe("user")
+      const verified = await verify(auth, sent.at(-1)!)
+      expect(await roleOf(auth, "owner@example.com")).toBe("admin")
+      expect((await sessionOf(auth, verified)).user.role).toBe("admin")
+    })
+
+    it("gives the role when a signed-in user verifies the listed email", async () => {
+      vi.stubEnv("VITEHUB_ADMINS", "owner@example.com")
+      const sent: string[] = []
+      const auth = emailAuth(sent)
+      await signUp(auth, "owner@example.com")
+      const signedIn = await auth.handler(new Request(`${origin}/api/auth/sign-in/email`, {
+        body: JSON.stringify({ email: "owner@example.com", password: "correct-horse-battery" }),
+        headers: { "content-type": "application/json", origin },
+        method: "POST",
+      }))
+      expect((await sessionOf(auth, signedIn)).user.role).toBe("user")
+      const verified = await verify(auth, sent.at(-1)!, signedIn)
+      expect(await roleOf(auth, "owner@example.com")).toBe("admin")
+      expect((await sessionOf(auth, signedIn, verified)).user.role).toBe("admin")
+    })
+
+    it("gives the role to a social sign-in whose provider verified the listed email", async () => {
+      vi.stubEnv("VITEHUB_ADMINS", "owner@example.com")
+      stubGitHub({ id: 5, email: "owner@example.com" })
+      const auth = emailAuth([])
+      const response = await githubOAuth(auth)
+      expect(await roleOf(auth, "owner@example.com")).toBe("admin")
+      expect((await sessionOf(auth, response)).user.role).toBe("admin")
+    })
+
+    it("does not give the role to another verified email", async () => {
+      vi.stubEnv("VITEHUB_ADMINS", "owner@example.com")
+      stubGitHub({ id: 5, email: "guest@example.com" })
+      const auth = emailAuth([])
+      await githubOAuth(auth)
+      expect(await roleOf(auth, "guest@example.com")).toBe("user")
+    })
+
+    it("counts the emails in the Auth Console note", async () => {
+      vi.stubEnv("VITEHUB_ADMINS", "github:22072217, owner@example.com")
+      const auth = createAuthForRequest(defineAuth({ emailAndPassword: { enabled: true }, plugins: [admin()] }), new Request(origin))
+      const [error, description] = await createAuthConsole(auth).describe()
+      expect(error).toBeUndefined()
+      expect(description?.access).toContain("VITEHUB_ADMINS gives the admin role to github:22072217, 1 verified email on sign-in.")
+    })
+  })
+
   it("needs Better Auth's admin() plugin, which stores the role", () => {
     vi.stubEnv("VITEHUB_ADMINS", "github:22072217")
     expect(() => createAuthForRequest(defineAuth({ emailAndPassword: { enabled: true } }), new Request(origin))).toThrow(/AUTH_C0051|admin\(\)/)
   })
 
   it.each([
-    ["owner@example.com", /email/],
-    ["email:owner@example.com", /email/],
+    ["email:owner@example.com", /without a prefix/],
+    ["credential:owner@example.com", /without a prefix/],
     ["github:onmax", /numeric account id/],
     ["github", /no provider or no account id/],
   ])("refuses the entry %s", (entry, message) => {

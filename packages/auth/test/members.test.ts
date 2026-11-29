@@ -229,6 +229,15 @@ describe("VITEHUB_MEMBERS", () => {
     expect((await githubSignIn(auth())).error).toBeNull()
   })
 
+  it("lets in the verified emails of VITEHUB_ADMINS", async () => {
+    vi.stubEnv("VITEHUB_MEMBERS", "ada@example.com")
+    vi.stubEnv("VITEHUB_ADMINS", "owner@example.com")
+    stubGitHub({ id: 5, email: "owner@example.com" })
+    const { auth } = createMembersAuth({ plugins: [admin()] })
+
+    expect((await githubSignIn(auth())).error).toBeNull()
+  })
+
   it("lets a user sign up when an app hook gives the admin role", async () => {
     vi.stubEnv("VITEHUB_MEMBERS", "ada@example.com")
     const db: Record<string, Row[]> = { account: [], session: [], user: [], verification: [] }
