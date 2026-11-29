@@ -8,6 +8,7 @@ export default defineEventHandler(async (event) => {
   const keys = describeServerEnv().entries.flatMap(entry => entry.names?.length
     ? [{
         name: entry.names.at(-1)!,
+        description: entry.description,
         required: entry.required,
         secret: entry.secret,
         status: inspection.entries.find(inspected => inspected.path === entry.path)?.status ?? "missing",

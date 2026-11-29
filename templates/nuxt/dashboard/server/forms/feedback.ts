@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm"
 import { useDatabase } from "vite-hub/database"
 import { invalidateTag } from "vite-hub/cache"
 import { sendWebhook } from "vite-hub/webhooks"
@@ -10,10 +11,8 @@ export default defineForm({
   schema: FeedbackSchema,
   async onSubmit({ id, data, createdAt }) {
     const { db } = useDatabase()
-    const [customer] = await db.insert(customers)
-      .values({ id: crypto.randomUUID(), email: data.email, name: data.name, createdAt })
-      .onConflictDoUpdate({ target: customers.email, set: { name: data.name } })
-      .returning()
+    await db.insert(customers).values({ id: crypto.randomUUID(), email: data.email, name: data.name, createdAt }).onConflictDoNothing()
+    const [customer] = await db.select({ id: customers.id }).from(customers).where(eq(customers.email, data.email))
     await db.insert(feedback)
       .values({ id, customerId: customer!.id, name: data.name, email: data.email, message: data.message, topic: data.topic, createdAt })
       .onConflictDoNothing()

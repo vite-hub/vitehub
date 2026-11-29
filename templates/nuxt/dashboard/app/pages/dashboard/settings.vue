@@ -66,7 +66,7 @@ function changeTheme(value: string | undefined) {
           <p class="truncate text-sm font-medium">{{ user?.name }}</p>
           <p class="truncate text-sm text-muted-foreground">{{ user?.email }}</p>
         </div>
-        <input ref="file" type="file" accept="image/*" class="sr-only" :aria-label="t`Avatar image`" @change="upload">
+        <input ref="file" type="file" accept="image/png,image/jpeg,image/webp" class="sr-only" :aria-label="t`Avatar image`" @change="upload">
         <Button variant="outline" size="sm" class="ms-auto" :disabled="uploading" :aria-busy="uploading || undefined" @click="file?.click()">
           {{ uploading ? t`Uploading` : t`Change avatar` }}
         </Button>

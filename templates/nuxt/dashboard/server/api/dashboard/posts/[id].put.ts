@@ -1,4 +1,4 @@
-import { defineEventHandler, getRouterParam, HTTPError, readValidatedBody } from "h3"
+import { defineEventHandler, getValidatedRouterParams, HTTPError, readValidatedBody } from "h3"
 import * as v from "valibot"
 import content from "../../../content"
 
@@ -12,7 +12,7 @@ const PostSchema = v.object({
 })
 
 export default defineEventHandler(async (event) => {
-  const id = getRouterParam(event, "id")!
+  const { id } = await getValidatedRouterParams(event, v.object({ id: v.pipe(v.string(), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Use lowercase letters, digits, and dashes in the post id.")) }))
   const { body, publish, ifDigest, ...data } = await readValidatedBody(event, PostSchema)
   try {
     const post = await content.collection("posts").save(id, { data, body }, { ifDigest })

@@ -25,8 +25,8 @@ export const feedback = sqliteTable("feedback", {
 export default defineDatabase({
   cloudflare: { databaseName: "dashboard" },
   connection: {
-    url: env({ default: "file:.vitehub/data/database/sqlite.db", source: env.source("TURSO_DATABASE_URL") }),
-    authToken: env({ optional: true, secret: true, source: env.source("TURSO_AUTH_TOKEN") }),
+    url: env({ default: "file:.vitehub/data/database/sqlite.db", source: env.source("TURSO_DATABASE_URL"), description: "Stores the users, customers, and feedback in Turso. Without it, the app uses a SQLite file. Vercel needs it." }),
+    authToken: env({ optional: true, secret: true, source: env.source("TURSO_AUTH_TOKEN"), description: "The token of the Turso database." }),
   },
   schema: { customers, feedback },
 })

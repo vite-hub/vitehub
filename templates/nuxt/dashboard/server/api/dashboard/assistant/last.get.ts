@@ -1,12 +1,7 @@
 import { defineEventHandler } from "h3"
 import { requireAuth } from "vite-hub/auth/server"
 import { kv } from "vite-hub/kv"
-
-export interface AssistantAnswer {
-  prompt: string
-  text: string
-  at: number
-}
+import type { AssistantAnswer } from "../../../../shared/assistant"
 
 export default defineEventHandler(async (event) => {
   const { user } = await requireAuth(event)

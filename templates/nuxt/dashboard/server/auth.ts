@@ -14,6 +14,7 @@ export default defineAuth(({ requestOrigin }) => ({
     signIn: "/login",
     afterSignIn: "/dashboard",
     pages: { "/dashboard/**": "user", "/team-access": "user" },
-    routes: [{ route: "/api/dashboard/**", authorize: ({ user }) => isTeamMember(user) }],
+    routes: [{ route: "/api/**", authorize: ({ user }) => isTeamMember(user) }],
+    public: ["/api/blog/**", "/api/help/**", "/api/stats"],
   },
 }))

@@ -1,3 +1,4 @@
+import { invalidateTag } from "vite-hub/cache"
 import { defineSync } from "vite-hub/sync"
 import * as v from "valibot"
 import { statuses } from "../../shared/feedback"
@@ -11,10 +12,11 @@ export default defineSync({
   where: ({ user }) => isTeamMember(user) ? {} : false,
   write: false,
   actions: {
-    setStatus({ update, refuse }, args: v.InferInput<typeof statusChange>) {
+    async setStatus({ update, refuse }, args: v.InferInput<typeof statusChange>) {
       const parsed = v.safeParse(statusChange, args)
       if (!parsed.success) return refuse("Choose a valid feedback status.")
       update(parsed.output.id, { status: parsed.output.status })
+      await invalidateTag("feedback")
     },
   },
 })

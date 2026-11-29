@@ -55,7 +55,7 @@ function signIn(app: TemplateApp, name = "member") {
       }
       if (name === "limited") {
         const account = await response.json() as { user: { id: string } }
-        await json(await member(app, "/api/auth/admin/set-role", { method: "POST", body: JSON.stringify({ userId: account.user.id, role: "admin" }) }))
+        await json(await member(app, "/api/auth/admin/set-role", { method: "POST", body: JSON.stringify({ userId: account.user.id, role: "team" }) }))
       }
       return cookie
     })())
@@ -100,7 +100,7 @@ function feedback(app: TemplateApp) {
 
 async function setup(app: TemplateApp) {
   return json<{
-    keys: { name: string, secret: boolean, status: string }[]
+    keys: { name: string, secret: boolean, status: string, description?: string }[]
     observability: { configured: boolean, accepted: number, failed: number }
     deliveries: { id: string, event: string, state: string, createdAt: number }[]
   }>(await member(app, "/api/dashboard/setup"))
@@ -127,6 +127,11 @@ export const dashboard: Record<string, Flow> = {
       expect((await member(app, path, {}, "visitor")).status, path).toBe(403)
     }
     expect((await member(app, "/api/dashboard/assistant", { method: "POST", body: "{}" }, "visitor")).status).toBe(403)
+    expect((await app.fetch("/api/feedback.csv")).status).toBe(401)
+    expect((await member(app, "/api/feedback.csv", {}, "visitor")).status).toBe(403)
+    for (const path of ["/api/stats", "/api/blog", "/api/help/triage"]) {
+      expect((await app.fetch(path)).status, path).toBe(200)
+    }
     const me = await json(await member(app, "/api/dashboard/me"))
     expect(me.email).toBe(`member-${run}@example.com`)
     expect((await member(app, "/dashboard")).status).toBe(200)
@@ -136,6 +141,9 @@ export const dashboard: Record<string, Flow> = {
     const { email } = await feedback(app)
     const customers = await json<{ email: string, feedback: number }[]>(await member(app, "/api/dashboard/customers"))
     expect(customers.find(customer => customer.email === email)).toMatchObject({ feedback: 1 })
+    await json(await sendFeedback(app, { name: "Someone else", email, topic: "idea", message: "A second message from the same address." }), 201)
+    const after = await json<{ email: string, name: string, feedback: number }[]>(await member(app, "/api/dashboard/customers"))
+    expect(after.find(customer => customer.email === email)).toMatchObject({ name: "Ana", feedback: 2 })
   },
 
   async kv(app) {
@@ -156,6 +164,7 @@ export const dashboard: Record<string, Flow> = {
     const { keys } = await setup(app)
     expect(keys.map(key => key.name)).toEqual(expect.arrayContaining(["FEEDBACK_WEBHOOK_URL", "FEEDBACK_WEBHOOK_SECRET", "POSTHOG_API_KEY", "TYPESAFE_API_KEY"]))
     expect(keys.find(key => key.name === "POSTHOG_API_KEY")).toMatchObject({ secret: true, status: "missing" })
+    expect(keys.find(key => key.name === "AI_GATEWAY_API_KEY")?.description).toContain("AI Gateway")
     expect((await app.fetch("/api/dashboard/setup")).status).toBe(401)
   },
 
@@ -169,6 +178,9 @@ export const dashboard: Record<string, Flow> = {
     expect(avatar.headers.get("content-type")).toBe("image/png")
     expect(new Uint8Array(await avatar.arrayBuffer())).toEqual(png)
     expect((await json(await member(app, "/api/dashboard/me"))).image).toBe(image)
+    const svg = new FormData()
+    svg.set("avatar", new File(["<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>"], "avatar.svg", { type: "image/svg+xml" }))
+    expect((await member(app, "/api/dashboard/avatar", { method: "POST", body: svg })).status).toBe(400)
   },
 
   async "rate-limit"(app) {
@@ -321,6 +333,7 @@ export const dashboard: Record<string, Flow> = {
     const { digest } = await json<{ digest: string }>(await write(null))
     expect((await write(null)).status).toBe(409)
     expect((await write("0".repeat(64))).status).toBe(409)
+    expect((await member(app, "/api/dashboard/posts/Not%20an%20id", { method: "PUT", body: JSON.stringify({ ...draft, ifDigest: null }) })).status).toBe(400)
     expect((await json<{ id: string }[]>(await app.fetch("/api/blog"))).some(post => post.id === id)).toBe(false)
     await json(await write(digest, true))
     const posts = await json<{ id: string, title: string }[]>(await app.fetch("/api/blog"))

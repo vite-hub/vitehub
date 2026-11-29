@@ -18,21 +18,28 @@ export default defineNuxtConfig({
     },
     queue: true,
     rateLimit: true,
+    database: {
+      // The URL comes from the environment, so only a Node build applies the migrations when it starts.
+      migrateOnStart: process.env.NITRO_PRESET === "node-server",
+    },
     env: {
       public: {
         appName: env({ default: "Dashboard" }),
       },
       server: {
-        feedbackWebhookUrl: env({ optional: true, source: env.source("FEEDBACK_WEBHOOK_URL") }),
-        feedbackWebhookSecret: env({ optional: true, secret: true, source: env.source("FEEDBACK_WEBHOOK_SECRET") }),
+        ai: {
+          gatewayKey: env({ optional: true, secret: true, source: env.source("AI_GATEWAY_API_KEY"), description: "Real answers from the inbox assistant, through the Vercel AI Gateway. Without it, the AI emulator answers in dev." }),
+        },
+        feedbackWebhookUrl: env({ optional: true, source: env.source("FEEDBACK_WEBHOOK_URL"), description: "Posts each new feedback message to this URL, such as a Slack or Zapier webhook." }),
+        feedbackWebhookSecret: env({ optional: true, secret: true, source: env.source("FEEDBACK_WEBHOOK_SECRET"), description: "Signs the feedback webhook in the x-hub-signature-256 header." }),
       },
     },
     observability: {
       service: "dashboard",
-      posthog: { apiKey: env({ optional: true, secret: true, source: env.source("POSTHOG_API_KEY") }) },
+      posthog: { apiKey: env({ optional: true, secret: true, source: env.source("POSTHOG_API_KEY"), description: "Sends the app events to PostHog. Without it, events go to the server log." }) },
     },
     agent: {
-      models: {
+      models: process.env.AI_GATEWAY_API_KEY ? {} : {
         emulate: {
           rules: [
             { id: "stats", match: { textContains: "feedback", hasToolResult: false }, reply: [{ type: "tool_call", name: "mcp_app_feedback_stats", arguments: {} }] },

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "vite-hub/i18n"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -36,7 +37,7 @@ async function submit() {
     else await navigateTo(typeof route.query.redirect === "string" ? route.query.redirect : "/dashboard")
   }
   catch {
-    failure.value = "Sign-in failed. Check your details and try again."
+    failure.value = t`Sign-in failed. Check your details and try again.`
   }
   finally {
     pending.value = false

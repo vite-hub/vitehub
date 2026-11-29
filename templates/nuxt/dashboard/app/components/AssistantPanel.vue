@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { SparklesIcon } from "@lucide/vue"
-import type { AssistantAnswer } from "~~/server/api/dashboard/assistant/last.get"
+import type { AssistantAnswer } from "~~/shared/assistant"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader } from "@/components/ui/sheet"
 import SheetTitle from "@/components/ui/sheet/SheetTitle.vue"
