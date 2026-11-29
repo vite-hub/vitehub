@@ -142,9 +142,11 @@ function discordMessage(view: SimulatorView, index: number): string {
   const name = agent ? view.config.agent : view.config.user
   const initial = view.escape((name.trim().charAt(0) || "?").toUpperCase())
   const stamp = message.at.toISOString()
-  const divider = index === 0 ? `<div class="divider" role="separator"><span>${view.escape(message.at.toLocaleDateString("en-US", { dateStyle: "long" }))}</span></div>` : ""
+  const label = view.day(message.at)
+  const when = label === "Today" || label === "Yesterday" ? `${label} at ${view.time(message.at)}` : `${message.at.toLocaleDateString("en-US", { dateStyle: "short" })} ${view.time(message.at)}`
+  const divider = !previous || view.day(previous.at) !== label ? `<div class="divider" role="separator"><span>${view.escape(message.at.toLocaleDateString("en-US", { dateStyle: "long" }))}</span></div>` : ""
   const meta = head
-    ? `<div class="av${agent ? "" : " user"}" aria-hidden="true">${initial}</div><div><span class="name">${view.escape(name)}</span>${agent ? "<span class=\"tag\">APP</span>" : ""}<time datetime="${stamp}">Today at ${view.time(message.at)}</time></div>`
+    ? `<div class="av${agent ? "" : " user"}" aria-hidden="true">${initial}</div><div><span class="name">${view.escape(name)}</span>${agent ? "<span class=\"tag\">APP</span>" : ""}<time datetime="${stamp}">${when}</time></div>`
     : `<time class="gutter" datetime="${stamp}">${view.time(message.at)}</time>`
   return `${divider}<div class="row${head ? " head" : ""}">${meta}<div class="body">${view.markdown(message.text)}</div></div>`
 }

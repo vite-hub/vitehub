@@ -143,7 +143,7 @@ function body(config: SimulatorConfig): string {
       <div class="history">
         <div class="intro"><div class="av" aria-hidden="true">${agentInitial}</div><h2>${agent}<span class="tag">APP</span></h2>
           <p>This is the very beginning of your direct message history with <b>@${agent}</b>.</p></div>
-        <div class="day" id="day" hidden><span>Today</span></div>
+        <div class="day" id="day" hidden></div>
         <div id="list" role="log" aria-live="polite" aria-label="Messages"></div>
       </div>
     </div>
@@ -170,13 +170,18 @@ function slackMessage(view: SimulatorView, index: number): string {
   const meta = head
     ? `<div class="av${agent ? "" : " user"}" aria-hidden="true">${initial}</div><div><span class="name">${view.escape(name)}</span>${agent ? "<span class=\"tag\">APP</span>" : ""}<time datetime="${stamp}">${view.time(message.at)}</time></div>`
     : `<time class="gutter" datetime="${stamp}">${view.time(message.at)}</time>`
-  return `<div class="row${head ? " head" : ""}">${meta}<div class="body">${view.markdown(message.text)}</div></div>`
+  const divider = previous && view.day(previous.at) !== view.day(message.at) ? `<div class="day" role="separator"><span>${view.escape(view.day(message.at))}</span></div>` : ""
+  return `${divider}<div class="row${head ? " head" : ""}">${meta}<div class="body">${view.markdown(message.text)}</div></div>`
 }
 
 function slackUpdate(view: SimulatorView, document: SimulatorDocument): void {
   const day = document.getElementById("day")
   const typing = document.getElementById("typing")
-  if (day) day.hidden = view.messages.length === 0
+  const first = view.messages[0]
+  if (day) {
+    day.hidden = first === undefined
+    day.innerHTML = first ? `<span>${view.escape(view.day(first.at))}</span>` : ""
+  }
   if (typing) typing.innerHTML = view.busy ? `<b>${view.escape(view.config.agent)}</b> is typing…` : ""
 }
 

@@ -25,6 +25,8 @@ export interface SimulatorView {
   /** A chat request is in flight, so the Agent shows as typing. */
   busy: boolean
   config: SimulatorConfig
+  /** The day label of a date, such as `Today`, `Yesterday`, or `Monday, March 2`. */
+  day: (date: Date) => string
   escape: (text: string) => string
   markdown: (text: string) => string
   messages: readonly SimulatorMessage[]

@@ -261,6 +261,12 @@ ViteHub stores roots and receipts in KV under the channel name, such as `teams:`
 
 Pick a chat app above the page. In an iframe, the page shows only the chat, as here. Opened as its own page, it also shows the app's sidebars.
 
+`@vite-hub/channels` is an optional peer of `vite-hub`. Install it to import `vite-hub/channels/simulator`:
+
+```bash
+pnpm add @vite-hub/channels
+```
+
 ```ts [server/routes/demo/[platform].get.ts]
 import { defineEventHandler, getRouterParam, HTTPError } from 'h3'
 import { isSimulatorPlatform, renderSimulatorPage, simulatorPlatforms } from 'vite-hub/channels/simulator'
@@ -286,7 +292,7 @@ export default defineEventHandler((event) => {
 | `agent` | The name of the bot. |
 | `platform` | `"slack"`, `"discord"`, `"teams"`, or `"telegram"`. |
 | `messages` | Optional. The messages that the page shows when it opens, each with `role`, `text`, and an optional `at` date. Bold, italic, links, code, lists, and quotes render as Markdown. |
-| `route` | Optional. An AI SDK chat route. The page POSTs each message to it and streams the reply. Without it, the message box is off. |
+| `route` | Optional. An AI SDK chat route. The page POSTs the whole conversation to it, the opening messages first, and streams the reply. Without it, the message box is off. |
 | `links` | Optional. Links in the top bar, each with `platform`, `href`, an optional `name` shown in brackets, and `current` for this page. The bar shows with two or more links. |
 | `theme` | Optional. `"dark"` or `"light"`. Without it, the page follows the system theme. Set it for an iframe on a site with its own theme switch, as here, because a browser gives the iframe the system theme. |
 | `user` | Optional. The name of the person who chats. Defaults to `You`. |

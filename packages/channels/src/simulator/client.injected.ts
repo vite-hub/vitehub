@@ -2,7 +2,7 @@ import type { SimulatorConfig, SimulatorDocument, SimulatorElement, SimulatorFor
 
 /**
  * The browser client that every skin shares. The page embeds its source with `toString()`, so the function uses only
- * its parameters and browser globals. It keeps the messages, POSTs each user message to the Channel route as an AI SDK
+ * its parameters and browser globals. It keeps the messages, POSTs the whole conversation to the Channel route as an AI SDK
  * chat request, and reads the reply from the AI SDK UI message stream. In an iframe, it does not take the focus, and it
  * posts `{ type: "vitehub:channel-reply" }` to its parent at the end of each reply.
  */
@@ -102,8 +102,17 @@ export function channelSimulatorClient(
     return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
   }
 
+  function day(date: Date): string {
+    const midnight = (value: Date): number => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime()
+    const now = new Date()
+    const ago = Math.round((midnight(now) - midnight(date)) / 86_400_000)
+    if (ago === 0) return "Today"
+    if (ago === 1) return "Yesterday"
+    return date.toLocaleDateString("en-US", date.getFullYear() === now.getFullYear() ? { day: "numeric", month: "long", weekday: "long" } : { dateStyle: "long" })
+  }
+
   function render(from = 0): void {
-    const view: SimulatorView = { busy, config, escape, markdown, messages, time }
+    const view: SimulatorView = { busy, config, day, escape, markdown, messages, time }
     for (let index = Math.max(0, from); index < messages.length; index++) {
       const message = messages[index]
       const html = skin.message(view, index)
@@ -189,7 +198,7 @@ export function channelSimulatorClient(
     render(messages.length - 3)
     try {
       const response = await fetch(route, {
-        body: JSON.stringify({ id: conversationId, messages: [{ id: user.id, parts: [{ text, type: "text" }], role: "user" }] }),
+        body: JSON.stringify({ id: conversationId, messages: messages.filter(message => message !== reply).map(message => ({ id: message.id, parts: [{ text: message.text, type: "text" }], role: message.role })) }),
         headers: { accept: "text/event-stream", "content-type": "application/json" },
         method: "POST",
       })
