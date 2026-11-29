@@ -19,7 +19,6 @@ export default defineNuxtConfig({
     queue: true,
     rateLimit: true,
     database: {
-      // The URL comes from the environment, so only a Node build applies the migrations when it starts.
       migrateOnStart: process.env.NITRO_PRESET === "node-server",
     },
     env: {
