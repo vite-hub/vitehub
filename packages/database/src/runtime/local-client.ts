@@ -22,6 +22,12 @@ function libsqlProtocol(url: string) {
  */
 const localSqliteBusyTimeoutMs = 5_000
 
+const fileBackedWasmClients = new WeakSet<object>()
+
+export function isFileBackedWasmSqliteClient(client: object): boolean {
+  return fileBackedWasmClients.has(client)
+}
+
 /**
  * The libSQL client for a local SQLite database. It loads `@libsql/client` on the first query, so an app that reaches
  * its database through a D1 binding never loads libSQL. A StackBlitz WebContainer cannot load native libSQL or
@@ -31,15 +37,19 @@ const localSqliteBusyTimeoutMs = 5_000
  */
 export function createLocalSqliteClient(config: Config): Client {
   const protocol = libsqlProtocol(config.url)
-  return deferLibsqlClient(protocol, async () => {
+  const client = deferLibsqlClient(protocol, async () => {
     if (isWebContainer()) {
       const { createWasmSqliteClient, localSqliteFilePath } = await import("@vite-hub/internal/runtime/sqlite-wasm")
-      // SAFETY: The SQLite WASM client implements the libSQL `Client` methods that Drizzle and ViteHub call.
-      if (localSqliteFilePath(config.url)) return createWasmSqliteClient({ intMode: config.intMode, url: config.url }) as unknown as Client
+      if (localSqliteFilePath(config.url)) {
+        fileBackedWasmClients.add(client)
+        // SAFETY: The SQLite WASM client implements the libSQL `Client` methods that Drizzle and ViteHub call.
+        return createWasmSqliteClient({ intMode: config.intMode, url: config.url }) as unknown as Client
+      }
     }
     const { createClient } = await import("@libsql/client")
     return createClient(protocol === "file" ? { ...config, timeout: config.timeout ?? localSqliteBusyTimeoutMs } : config)
   })
+  return client
 }
 
 /** The libSQL factory for `createDrizzleSqliteAdapter()` on a local SQLite database. */

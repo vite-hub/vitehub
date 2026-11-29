@@ -127,7 +127,7 @@ export function renderShippedMigrationsModule(config: ResolvedDBViteConfig | und
  */
 export function renderMigrateOnStartPlugin(config: ResolvedDBViteConfig, options: RenderMigrateOnStartOptions): string | undefined {
   const databases = options.databases.filter(name => readShippedDatabaseMigrations(config, name, !options.dev))
-  const localDatabases = options.dev ? [] : (options.localDatabases ?? []).filter(name => !databases.includes(name) && readShippedDatabaseMigrations(config, name, true))
+  const localDatabases = options.dev ? [] : (options.localDatabases ?? []).filter(name => !databases.includes(name) && readShippedDatabaseMigrations(config, name, false))
   if (!databases.length && !localDatabases.length) return
   if (options.dev) {
     return [

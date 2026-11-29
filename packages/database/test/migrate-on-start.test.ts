@@ -21,7 +21,8 @@ import { readMigrationPlan } from "../src/internal/migration-plan.ts"
 import { findDataLoss } from "../src/internal/migration-sql.ts"
 import { hubDatabase } from "../src/nuxt.ts"
 import { createCloudflareD1HttpResolver } from "../src/runtime/d1-http.ts"
-import { ensureDatabaseMigrations, ensureLocalDatabaseMigrations, migrateOnStart, migratePostgres, postgresMigrationLock, readPostgresDatabaseKey } from "../src/runtime/migrate-on-start.ts"
+import { createLocalSqliteClient } from "../src/runtime/local-client.ts"
+import { ensureDatabaseMigrations, ensureLocalDatabaseMigrations, ensureStartDatabaseMigrations, migrateOnStart, migratePostgres, postgresMigrationLock, readPostgresDatabaseKey } from "../src/runtime/migrate-on-start.ts"
 import { hubDatabase as hubDatabaseVite } from "../src/vite.ts"
 
 import type { D1Query } from "../src/internal/d1-ledger.ts"
@@ -1379,6 +1380,29 @@ describe("migrate on start defaults", () => {
     expect(await setup({ preset: "cloudflare-module" })).toBeUndefined()
   })
 
+  it.each(["cloudflare-module", "vercel"])("does not validate startup migrations for a late Nitro %s preset", { timeout: 30_000 }, async (preset) => {
+    const root = await createProject()
+    await writeFile(join(root, "server/databases/default.ts"), [
+      'import { defineDatabase } from "@vite-hub/database"',
+      'import { integer, pgTable } from "drizzle-orm/pg-core"',
+      'export default defineDatabase({ dialect: "postgresql", schema: { users: pgTable("users", { id: integer("id").primaryKey() }) } })',
+    ].join("\n"))
+    const dir = join(root, "server/databases/default/migrations")
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, "0001_init.sql"), init.sql)
+    const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
+    await hubDatabase({})(undefined, {
+      hook: (event: string, callback: (config: Record<string, unknown>) => Promise<void> | void) => {
+        if (event === "nitro:config") hooks.push(callback)
+      },
+      options: { buildDir: join(root, ".nuxt"), dev: false, nitro: {}, rootDir: root },
+    })
+    const config: Record<string, unknown> & { plugins?: string[] } = {}
+    for (const hook of hooks) await hook(config)
+    await runNitroModules(config, preset)
+    expect(config.plugins).toBeUndefined()
+  })
+
   it("migrates a local SQLite file before a Node server handles requests when migrateOnStart is unset", { timeout: 60_000 }, async () => {
     const root = await createProject()
     await writeMigrations(root, [init, seed])
@@ -1432,6 +1456,34 @@ describe("migrate on start defaults", () => {
     const remote = await buildNodeServer(root, {}, [], false, ['console.log("started")'])
     expect((await remote.start({ DATABASE_URL: "http://127.0.0.1:9" })).stdout.trim().split("\n").at(-1)).toBe("started")
     expect((await buildNodeServer(root, { migrateOnStart: false })).config.plugins).toBeUndefined()
+  })
+
+  it("only reports shipped migration problems for runtime SQLite clients that open a file", async () => {
+    const root = await createProject()
+    const dir = join(root, "server/databases/default/migrations")
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, "0001_init.sql"), init.sql)
+    const config = { databaseNames: ["default"], databases: { default: { dialect: "sqlite", migrationsDir: dir } }, rootDir: root } as unknown as ResolvedDBViteConfig
+    const moduleSource = renderShippedMigrationsModule(config, undefined)
+    const { default: migrations } = await import(`data:text/javascript,${encodeURIComponent(moduleSource)}`)
+    const load = vi.fn(async () => migrations)
+    const start = async (url: string) => {
+      const client = createLocalSqliteClient({ url })
+      const execute = vi.spyOn(client, "execute")
+      try {
+        await ensureStartDatabaseMigrations({ databases: { default: { db: { $client: client } } }, load }, [], ["default"])
+        return execute.mock.calls.length
+      }
+      finally {
+        client.close()
+      }
+    }
+    expect(await start("http://127.0.0.1:9")).toBe(0)
+    await expect(start(`file:${root}`)).resolves.toBe(1)
+    await expect(start(":memory:")).resolves.toBe(1)
+    expect(load).not.toHaveBeenCalled()
+    expect(renderMigrateOnStartPlugin(config, { databases: [], localDatabases: ["default"], migrationsImport: "#migrations", registryImport: "#registry", runtimeImport: "#runtime" })).toContain('[], ["default"]')
+    await expect(start(`file:${join(root, "local.sqlite")}`)).rejects.toThrow("are flat `.sql` files")
   })
 })
 

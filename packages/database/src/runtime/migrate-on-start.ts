@@ -6,6 +6,7 @@ import { hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matc
 import { withoutNewTableDataLoss } from "../internal/migration-sql.ts"
 import { createPostgresLedger, defaultLedgerSchema, postgresLedgerTable, quotePostgresName, sqlString } from "../internal/postgres-ledger.ts"
 import { matchSqliteRecordedHistory, quoteSqliteIdentifier, recordedLedgerTables, sqliteMigrationsTable as migrationsTable } from "../internal/sqlite-ledger.ts"
+import { isFileBackedWasmSqliteClient } from "./local-client.ts"
 
 import type { D1Ledger } from "../internal/d1-ledger.ts"
 import type { LedgerMatch, LedgerMigration, LedgerRow, NamedMigration } from "../internal/migration-ledger.ts"
@@ -385,21 +386,22 @@ export function ensureDatabaseMigrations(context: EnsureMigrationsContext, names
 
 /**
  * Applies the pending migrations when the server starts. It migrates `names`, and each of `localNames` whose client is a
- * SQLite file or PGlite on this machine. A Database in `localNames` with remote libSQL, or a client that cannot open, is
- * skipped: its URL comes from the environment, and the app did not ask to migrate it in the server.
+ * SQLite file on this machine. Remote libSQL, in-memory databases, and clients that cannot open are skipped.
  */
-export function ensureStartDatabaseMigrations(context: EnsureMigrationsContext, names: readonly string[], localNames: readonly string[] = []): Promise<void> {
-  const local = localNames.filter((name) => {
-    if (!Object.hasOwn(context.databases, name)) return false
+export async function ensureStartDatabaseMigrations(context: EnsureMigrationsContext, names: readonly string[], localNames: readonly string[] = []): Promise<void> {
+  const selected = [...names]
+  for (const name of localNames) {
+    if (!Object.hasOwn(context.databases, name)) continue
     try {
-      return isLocalClient(Reflect.get(Object(context.databases[name]!.db), "$client"))
+      const client: unknown = Reflect.get(Object(context.databases[name]!.db), "$client")
+      if (!isLibsqlClient(client) || client.protocol !== "file") continue
+      if (await readMainSqliteFile(client) || isFileBackedWasmSqliteClient(client)) selected.push(name)
     }
     catch {
       // The first query reports the missing or invalid connection, as it does without migrate on start.
-      return false
     }
-  })
-  return ensureDatabaseMigrations(context, [...names, ...local])
+  }
+  return ensureDatabaseMigrations(context, selected)
 }
 
 function isLocalClient(client: unknown) {
@@ -441,6 +443,12 @@ export async function ensureLocalDatabaseMigrations(context: EnsureMigrationsCon
   }
 }
 
+async function readMainSqliteFile(client: LibsqlMigrationClient): Promise<string> {
+  const files = await client.execute("PRAGMA database_list")
+  const file = Array.from(files.rows).find(row => row[1] === "main")?.[2]
+  return typeof file === "string" ? file : ""
+}
+
 async function planSqlite(databases: StartMigrationDatabase[], options: MigrateOnStartOptions): Promise<StartMigrationPlan[]> {
   const plans = new Map<string | LibsqlMigrationClient, StartMigrationPlan>()
   for (const database of databases) {
@@ -450,14 +458,13 @@ async function planSqlite(databases: StartMigrationDatabase[], options: MigrateO
       throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: `It uses ${target}.` })
     }
     // Separate clients and URL spellings can open the same file. SQLite reports the actual main database path.
-    const files = await client.execute("PRAGMA database_list")
-    const file = Array.from(files.rows).find(row => row[1] === "main")?.[2]
-    if (options.backup && (typeof file !== "string" || !file)) {
+    const file = await readMainSqliteFile(client)
+    if (options.backup && !file) {
       throw databaseErrorDiagnostics.DATABASE_MIGRATION_BACKUP_UNSUPPORTED({ database: database.name, problem: "It is in memory." })
     }
     // In-memory databases have no file path and belong only to their client.
-    const target = typeof file === "string" && file ? file : client
-    const plan = plans.get(target) ?? { client, databases: [], file: typeof file === "string" ? file : "", pending: [], upgrade: [] }
+    const target = file || client
+    const plan = plans.get(target) ?? { client, databases: [], file, pending: [], upgrade: [] }
     plan.databases.push(database)
     plans.set(target, plan)
   }
