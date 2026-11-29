@@ -62,7 +62,7 @@ function opened(event: Event): void {
       <CodeBlockActions>
         <CodeBlockCopyButton :value="code" aria-label="Copy the Hosted Comments script" color="neutral" @error="toast.error('The browser blocked the clipboard. Select the script and copy it.')" />
       </CodeBlockActions>
-      <CodeBlockContent wrap class="break-all pr-10 text-[13px] text-highlighted">{{ code }}</CodeBlockContent>
+      <CodeBlockContent wrap class="break-all pr-10 pointer-coarse:pr-14 text-[13px] text-highlighted">{{ code }}</CodeBlockContent>
     </CodeBlock>
     <details class="group grid gap-3" @toggle="opened">
       <summary class="inline-flex cursor-pointer list-none items-center gap-1.5 justify-self-start rounded-md text-sm font-medium text-highlighted select-none [&::-webkit-details-marker]:hidden">
