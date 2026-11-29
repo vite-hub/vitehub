@@ -1901,6 +1901,7 @@
         "attachments",
         "body",
         "extra",
+        "footer",
         "group-header",
         "list-actions",
         "mention-empty",
@@ -2095,6 +2096,7 @@
       "slots": [
         "attachments",
         "body",
+        "footer",
         "mention-empty",
         "mention-item",
         "status"
@@ -2110,6 +2112,7 @@
         "comment-reply-content",
         "comment-reply-edited",
         "comment-reply-error",
+        "comment-reply-footer",
         "comment-reply-header",
         "comment-reply-status",
         "comment-reply-time"
@@ -2363,6 +2366,7 @@
         "attachments",
         "body",
         "extra",
+        "footer",
         "mention-empty",
         "mention-item",
         "status"

@@ -47,13 +47,3 @@ export function groupConsolePrimitives(primitives: readonly ConsolePrimitive[], 
 export function consoleAddCommand(primitive: Pick<ConsolePrimitive, "feature">): string | undefined {
   return primitive.feature && `npx vite-hub add ${primitive.feature.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`
 }
-
-/** A prompt for a coding agent that works in the app's repository. It names the command, when there is one, and the docs. */
-export function consoleAddPrompt(primitive: Pick<ConsolePrimitive, "docs" | "feature" | "label">): string {
-  const command = consoleAddCommand(primitive)
-  return [
-    `Add the ViteHub ${primitive.label} primitive to this app.`,
-    ...(command ? [`Run \`${command} --dry-run\` to see the change, then run it again with \`--yes\` to apply it.`] : []),
-    `Follow ${primitive.docs}`,
-  ].join(" ")
-}
