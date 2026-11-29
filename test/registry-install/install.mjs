@@ -574,7 +574,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         assert.equal(await page.locator("[data-slot=progress]").count(), 3);
         assert.equal(await page.locator("[data-slot=hold-to-delete]").count(), 2);
         assert.equal(await page.locator("[data-slot=drop-field]").count(), 1);
-        assert.equal(await page.locator("[data-slot=avatar-stack]").count(), 3);
+        assert.equal(await page.locator("[data-slot=avatar-stack]").evaluateAll((stacks) => stacks.filter((stack) => !stack.closest("[data-slot=example-comments]")).length), 3);
         assert.equal(await page.locator("[data-slot=marker]").count(), 4);
         assert.equal(await page.locator("[data-slot=marker-separator]").count(), 1);
         assert.equal(await page.locator("a[data-slot=marker]").count(), 1, "the render slot sets the element of a marker");
