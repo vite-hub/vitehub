@@ -31,6 +31,7 @@ export const nitroRuntimeResolverNames = new Set([
   "@vite-hub/i18n/vite",
   "@vite-hub/kv/vite",
   "@vite-hub/markdown-template/vite",
+  "@vite-hub/mcp/vite",
   "@vite-hub/realtime/vite",
   "@vite-hub/schedule/vite",
   "@vite-hub/source/vite",
