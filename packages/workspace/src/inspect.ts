@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs"
 import { isAbsolute } from "node:path"
 
+import { findDefaultExportCall, findProperty, objectProperties, scanModule } from "@vite-hub/internal/build/scan-module"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 
 import { collectWorkspaceContributions } from "./build/contributions.ts"
@@ -24,6 +26,32 @@ function workspaceDefinitionKind(definition: DiscoveredWorkspaceDefinition): str
   return "Workspace Definition"
 }
 
+function declaredSources(file: string): string | undefined {
+  if (!isAbsolute(file)) return
+  let source: string
+  try {
+    source = readFileSync(file, "utf8")
+  }
+  catch {
+    return
+  }
+  const options = findDefaultExportCall(scanModule(source, file), ["defineWorkspace"])?.options
+  const sources = options && findProperty(options, "sources")?.value
+  if (!sources) return
+  if (sources.type !== "ObjectExpression") return "set at runtime"
+  const names = objectProperties(sources).map(({ key, value }) => {
+    if (key === undefined) return "…"
+    const loader = value?.type === "CallExpression" && value.callee.type === "Identifier" ? value.callee.name : undefined
+    return loader ? `${key} (${loader})` : key
+  })
+  return names.length ? names.join(", ") : "none"
+}
+
+function sourcesField(file: string) {
+  const value = declaredSources(file)
+  return value ? [{ label: "Sources", value }] : []
+}
+
 /** Lists Workspace Definitions, Agent workspaces, and contributed Workspaces as serializable inspection summaries. */
 export async function inspectWorkspaceDefinitions(options: WorkspaceInspectionOptions): Promise<ViteHubDefinitionSummary[]> {
   const contributions = await collectWorkspaceContributions(options.plugins, {
@@ -43,8 +71,9 @@ export async function inspectWorkspaceDefinitions(options: WorkspaceInspectionOp
       ...(definition.export ? [{ label: "Export", value: definition.export }] : []),
       ...(definition.reason ? [{ label: "Reason", value: definition.reason }] : []),
       ...(definition.sourceRootDir
-        ? [{ label: "Source root", value: relativeDefinitionFile(options.projectRoot, definition.sourceRootDir) }]
+        ? [{ label: "Source root", value: relativeDefinitionFile(options.projectRoot, definition.sourceRootDir) || "." }]
         : []),
+      ...sourcesField(definition.handler),
     ],
     file: isAbsolute(definition.handler) ? relativeDefinitionFile(options.projectRoot, definition.handler) : definition.handler,
     name: definition.name,

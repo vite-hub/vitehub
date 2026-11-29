@@ -220,6 +220,25 @@ describe("inspectWorkspaceDefinitions contributions", () => {
   })
 })
 
+describe("inspectWorkspaceDefinitions fields", () => {
+  it("lists the Sources of a flat Workspace file and names the app root as the source root", async () => {
+    const root = await createRoot()
+    await writeFile(join(root, "server", "workspaces", "docs.ts"), [
+      "import { defineWorkspace, glob } from 'vite-hub/workspace'",
+      "export default defineWorkspace({ sources: { docs: glob({ cwd: 'docs', include: '**/*.md' }), notes: notesSource } })",
+      "",
+    ].join("\n"), "utf8")
+
+    const [summary] = await inspectWorkspaceDefinitions({ projectRoot: root, rootDir: root, serverRootDir: root })
+
+    expect(summary?.fields).toEqual([
+      { label: "Kind", value: "Workspace Definition" },
+      { label: "Source root", value: "." },
+      { label: "Sources", value: "docs (glob), notes" },
+    ])
+  })
+})
+
 describe("hubWorkspace contributions", () => {
   it.each(["vite", "nitro"] as const)("keeps package-imported Artifacts stores in %s dev config", async (host) => {
     const root = await createPackageStoreRoot(`export const store = { driver: "cloudflare", binding: "CONTENT_FILES", namespace: "content" }\n`)
