@@ -17,6 +17,7 @@ import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { scheduleDeploymentEnv } from "./deployment-env.ts"
 import { collectScheduleContributions } from "./contributions.ts"
 import { discoverScheduleDefinitions, discoverStartableScheduleDefinitions, isServerScheduleDefinition } from "./discovery.ts"
+import { writeScheduleTypes } from "./registry-types.ts"
 import { inspectScheduleDefinitions } from "./inspect.ts"
 import { getVercelSchedulePath } from "./integrations/vercel.ts"
 import { generateProviderOutputsWithinLock, netlifyScheduleFunctionNames, readDefinitionCrons, readRuntimeDefinitionCrons, readStaticScheduleTiming, readTimeZoneCrons, schedulePackageName } from "./internal/provider-output.ts"
@@ -986,6 +987,11 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
     return renderScheduleRegistryModule(discoverRegistrySchedules())
   }
 
+  async function writeRegistryTypes(roots: ReturnType<typeof resolveSchedulePluginRoots>, definitions: DiscoveredScheduleDefinition[]) {
+    const startable = discoverStartableScheduleDefinitions({ contributions, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot })
+    await writeScheduleTypes(roots.projectRoot, definitions, startable, internalOptions.importBase)
+  }
+
   const plugin: Plugin = {
     name: SCHEDULE_VITE_PLUGIN_NAME,
     enforce: "pre",
@@ -1000,6 +1006,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
         serverDirs,
         serverRootDir: roots.projectRoot,
       })
+      await writeRegistryTypes(roots, definitions)
       emitStandaloneProviderOutput = (options.runtime === undefined || options.providerOutput === "standalone") && shouldEmitStandaloneProviderOutput(definitions, options)
       standaloneProviderSource = selectStandaloneProviderSource(definitions, options)
       const nitroOptions: InternalScheduleNitroConfigOptions = {
@@ -1028,6 +1035,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
       viteRoot = roots.viteRoot
       contributions = await collectPluginScheduleContributions(config.plugins, roots)
       const definitions = discoverRegistrySchedules()
+      await writeRegistryTypes(roots, definitions)
       emitStandaloneProviderOutput = (options.runtime === undefined || options.providerOutput === "standalone") && shouldEmitStandaloneProviderOutput(definitions, options)
       standaloneProviderSource = selectStandaloneProviderSource(definitions, options)
       const storage = processStorageOptions(name => hasVitePlugin(config.plugins, name))
@@ -1074,9 +1082,11 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
 
       const environment = this.environment
       const registry = environment.moduleGraph.getModuleById(RESOLVED_SCHEDULE_REGISTRY_ID)
-      if (!registry) return
-      environment.moduleGraph.invalidateModule(registry)
-      if (environment.config.consumer === "server") environment.hot.send({ type: "full-reload" })
+      if (registry) {
+        environment.moduleGraph.invalidateModule(registry)
+        if (environment.config.consumer === "server") environment.hot.send({ type: "full-reload" })
+      }
+      if (projectRoot && viteRoot) return writeRegistryTypes({ projectRoot, viteRoot }, discoverRegistrySchedules())
     },
     resolveId: {
       filter: { id: /^#vitehub\/schedule\/registry$/ },
