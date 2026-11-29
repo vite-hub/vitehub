@@ -597,8 +597,6 @@ async function readSession(input: AuthRequestInput, auth: ViteHubAuth, headers: 
   return { refusal, session }
 }
 
-// A role check reads the stored session, so a role that changed after sign-in counts before the cookie cache expires.
-// The `stateless()` preset has no store, and its cookie is the session.
 function cachesSessions(options: Record<string, unknown>): boolean {
   const session = options.session
   return options.preset === undefined && isRecord(session) && isRecord(session.cookieCache) && session.cookieCache.enabled === true
@@ -888,8 +886,8 @@ async function checkAuthRequest(
     for (const [index, route] of routes.entries()) {
       const authorize = typeof route === "object" && route !== null ? route.authorize : undefined
       const role = typeof route === "object" && route !== null ? route.role : undefined
-      // The build found these checks. A runtime Definition without one of them refuses instead of skipping it.
-      if ((!authorize && requiredAuthorizeRoutes.has(routeIndexes[index]!)) || (role === undefined && requiredRoleRoutes.has(routeIndexes[index]!))) {
+      const missesBuiltCheck = (!authorize && requiredAuthorizeRoutes.has(routeIndexes[index]!)) || (role === undefined && requiredRoleRoutes.has(routeIndexes[index]!))
+      if (missesBuiltCheck) {
         return reject(input, createForbiddenResponse(request))
       }
       if (role !== undefined) {
