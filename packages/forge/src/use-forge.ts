@@ -150,16 +150,7 @@ function requestFailed(operation: string, cause: unknown, signal: AbortSignal | 
   return forgeErrors.FORGE_REQUEST_FAILED({ cause, operation, ...(status === undefined ? {} : { status }) })
 }
 
-/**
- * The Forge identity of this deployment, read from the same Server Env as Channels, Workspaces and Sources.
- * GitHub uses a GitHub App when `VITEHUB_GITHUB_APP_ID` is set, and `VITEHUB_GITHUB_TOKEN` otherwise.
- * Throws a config error when the env has no credentials. Runtime operations return `[error, data]`.
- *
- * ```ts
- * const [error, provider] = await useForge().provider({ repository: "acme/web" })
- * ```
- */
-export function useForge<TKind extends ForgeKind = "github">(options: UseForgeOptions<TKind> = {}): Forge<TKind> {
+function resolveForgeConfig<TKind extends ForgeKind>(options: UseForgeOptions<TKind>) {
   // SAFETY: Without `forge`, TKind is its "github" default.
   const kind = (options.forge ?? "github") as TKind
   const env = options.env ?? hostEnv
@@ -176,6 +167,20 @@ export function useForge<TKind extends ForgeKind = "github">(options: UseForgeOp
   }
   const baseUrl = options.baseUrl ?? readForgeEnv(forgeEnv[kind].baseUrl, env)
   const webhookSecret = kind === "gitea" ? readForgeEnv(forgeEnv.gitea.webhookSecret, env) : undefined
+  return { kind, credential, baseUrl, webhookSecret }
+}
+
+/**
+ * The Forge identity of this deployment, read from the same Server Env as Channels, Workspaces and Sources.
+ * GitHub uses a GitHub App when `VITEHUB_GITHUB_APP_ID` is set, and `VITEHUB_GITHUB_TOKEN` otherwise.
+ * Throws a config error when the env has no credentials. Runtime operations return `[error, data]`.
+ *
+ * ```ts
+ * const [error, provider] = await useForge().provider({ repository: "acme/web" })
+ * ```
+ */
+export function useForge<TKind extends ForgeKind = "github">(options: UseForgeOptions<TKind> = {}): Forge<TKind> {
+  const { kind, credential, baseUrl, webhookSecret } = resolveForgeConfig(options)
   const userAgent = options.userAgent ?? "vitehub"
 
   let credentials: Promise<GitHubAppCredentials> | undefined
@@ -273,8 +278,8 @@ export type ForgeCheckErrorCode = "FORGE_MISSING_ENV" | "FORGE_INVALID_ENV"
 
 /**
  * Checks the Forge env and sends no request, for example for a Setup page. It returns `[undefined, { kind, auth }]`
- * when `useForge()` can start, or `[error, undefined]` with the error that `useForge()` or its first token would get.
- * A GitHub App private key file must be readable and not empty. It does not check that the forge accepts the credentials.
+ * when local configuration is valid, or `[error, undefined]` with a configuration error. It checks the base URL
+ * and signs locally with the GitHub App private key, but does not check that the forge accepts the credentials.
  *
  * ```ts
  * const [error] = await checkForge()
@@ -283,10 +288,31 @@ export type ForgeCheckErrorCode = "FORGE_MISSING_ENV" | "FORGE_INVALID_ENV"
  */
 export async function checkForge<TKind extends ForgeKind = "github">(options: UseForgeOptions<TKind> = {}): Promise<Result<ForgeCheck<TKind>, ForgeCheckErrorCode>> {
   try {
-    const forge = useForge(options)
-    const app = forge.auth === "app" ? readGitHubApp(options.env ?? hostEnv) : undefined
-    if (app) await readAppPrivateKey(app)
-    return [undefined, { kind: forge.kind, auth: forge.auth }]
+    const { kind, credential, baseUrl } = resolveForgeConfig(options)
+    if (baseUrl) {
+      try {
+        await forgeProvider({ forge: kind, baseUrl, ...(options.fetch ? { fetch: options.fetch } : {}) })
+      }
+      catch (error) {
+        if (!(error instanceof TypeError)) throw error
+        const name = options.baseUrl === undefined ? primaryName(forgeEnv[kind].baseUrl) : "baseUrl"
+        throw forgeErrors.FORGE_INVALID_ENV({ name, problem: "must be a valid HTTP(S) base URL without credentials, a query, or a fragment" })
+      }
+    }
+    if (!("app" in credential)) return [undefined, { kind, auth: "token" }]
+
+    const { app } = credential
+    const privateKey = await readAppPrivateKey(app)
+    const { signRs256Jwt } = await import("forges/kit")
+    try {
+      const now = Math.floor(Date.now() / 1000)
+      await signRs256Jwt(privateKey, { iss: app.appId, iat: now, exp: now + 60 })
+    }
+    catch (cause) {
+      const name = primaryName(app.privateKey ? forgeEnv.github.privateKey : forgeEnv.github.privateKeyPath)
+      throw forgeErrors.FORGE_INVALID_ENV({ cause, name, problem: "must supply a PEM-encoded RSA private key that can sign a GitHub App JWT" })
+    }
+    return [undefined, { kind, auth: "app" }]
   }
   catch (error) {
     if (forgeErrors.FORGE_MISSING_ENV.is(error) || forgeErrors.FORGE_INVALID_ENV.is(error)) return [error, undefined]
