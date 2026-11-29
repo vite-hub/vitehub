@@ -6,7 +6,7 @@ import { join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { useForge } from "../src/index.ts"
+import { checkForge, useForge } from "../src/index.ts"
 
 import type { AddressInfo } from "node:net"
 import type { IncomingMessage, Server } from "node:http"
@@ -374,4 +374,42 @@ it("documents each Forge error code with a heading", async () => {
   const page = await readFile(new URL("../../../docs/content/docs/forge/limits-and-errors.md", import.meta.url), "utf8")
   const { forgeErrors } = await import("../src/errors.ts")
   for (const code of Object.keys(forgeErrors)) expect(page, code).toContain(`\n### ${code}\n`)
+})
+
+describe("checkForge()", () => {
+  it("returns how the Forge signs in and sends no request", async () => {
+    expect(await checkForge({ env: { VITEHUB_GITHUB_TOKEN: "ghp_token" } })).toEqual([undefined, { kind: "github", auth: "token" }])
+    expect(await checkForge({ forge: "gitlab", env: { VITEHUB_GITLAB_TOKEN: "glpat" } })).toEqual([undefined, { kind: "gitlab", auth: "token" }])
+    expect(await checkForge({ env: { VITEHUB_GITHUB_APP_ID: "1", VITEHUB_GITHUB_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----" } }))
+      .toEqual([undefined, { kind: "github", auth: "app" }])
+  })
+
+  it("returns the config error that useForge() throws", async () => {
+    const [missing, none] = await checkForge({ env: {} })
+    expect(none).toBeUndefined()
+    expect(missing).toMatchObject({ code: "FORGE_MISSING_ENV", fix: expect.any(String) })
+    const [noKey] = await checkForge({ env: { VITEHUB_GITHUB_APP_ID: "1" } })
+    expect(noKey?.code).toBe("FORGE_MISSING_ENV")
+    const [badRouting] = await checkForge({ env: { VITEHUB_GITHUB_APP_ID: "1", VITEHUB_GITHUB_PRIVATE_KEY: "key", VITEHUB_GITHUB_INSTALLATION_ID: "7" } })
+    expect(badRouting?.code).toBe("FORGE_INVALID_ENV")
+  })
+
+  it("reads the private key file that the first token would read", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "forge-check-"))
+    try {
+      const empty = join(dir, "empty.pem")
+      const key = join(dir, "app.pem")
+      await writeFile(empty, "")
+      await writeFile(key, "-----BEGIN PRIVATE KEY-----")
+      const [unreadable] = await checkForge({ env: { VITEHUB_GITHUB_APP_ID: "1", VITEHUB_GITHUB_PRIVATE_KEY_PATH: join(dir, "missing.pem") } })
+      expect(unreadable).toMatchObject({ code: "FORGE_INVALID_ENV", why: expect.stringContaining("cannot be read") })
+      const [blank] = await checkForge({ env: { VITEHUB_GITHUB_APP_ID: "1", VITEHUB_GITHUB_PRIVATE_KEY_PATH: empty } })
+      expect(blank).toMatchObject({ code: "FORGE_INVALID_ENV", why: expect.stringContaining("empty file") })
+      expect(await checkForge({ env: { VITEHUB_GITHUB_APP_ID: "1", VITEHUB_GITHUB_PRIVATE_KEY_PATH: key } }))
+        .toEqual([undefined, { kind: "github", auth: "app" }])
+    }
+    finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })

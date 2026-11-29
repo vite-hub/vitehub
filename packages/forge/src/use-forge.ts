@@ -135,6 +135,15 @@ function readGitHubApp(env: ForgeEnvSource): GitHubAppConfig | undefined {
   return { appId, installations, privateKey, privateKeyPath }
 }
 
+async function readAppPrivateKey(config: GitHubAppConfig): Promise<string> {
+  const name = primaryName(forgeEnv.github.privateKeyPath)
+  const privateKey = await readGitHubAppPrivateKey(config.privateKey, config.privateKeyPath).catch((cause: unknown) => {
+    throw forgeErrors.FORGE_INVALID_ENV({ cause, name, problem: `names a file that cannot be read: ${config.privateKeyPath}` })
+  })
+  if (!privateKey) throw forgeErrors.FORGE_INVALID_ENV({ name, problem: `names an empty file: ${config.privateKeyPath}` })
+  return privateKey
+}
+
 function requestFailed(operation: string, cause: unknown, signal: AbortSignal | undefined) {
   if (signal?.aborted) throw abortError(signal)
   const status = forgeErrorStatus(cause) ?? (isRuntimeDiagnostic(cause) ? forgeErrorStatus(cause.cause) : undefined)
@@ -171,15 +180,8 @@ export function useForge<TKind extends ForgeKind = "github">(options: UseForgeOp
 
   let credentials: Promise<GitHubAppCredentials> | undefined
   function appCredentials(config: GitHubAppConfig): Promise<GitHubAppCredentials> {
-    credentials ??= readGitHubAppPrivateKey(config.privateKey, config.privateKeyPath).then(
-      (privateKey) => {
-        if (!privateKey) throw forgeErrors.FORGE_INVALID_ENV({ name: primaryName(forgeEnv.github.privateKeyPath), problem: `names an empty file: ${config.privateKeyPath}` })
-        return githubAppCredentials({ appId: config.appId, privateKey, userAgent, ...(baseUrl ? { baseUrl } : {}), ...(options.fetch ? { fetch: options.fetch } : {}) })
-      },
-      (cause: unknown) => {
-        throw forgeErrors.FORGE_INVALID_ENV({ cause, name: primaryName(forgeEnv.github.privateKeyPath), problem: `names a file that cannot be read: ${config.privateKeyPath}` })
-      },
-    )
+    credentials ??= readAppPrivateKey(config).then(privateKey =>
+      githubAppCredentials({ appId: config.appId, privateKey, userAgent, ...(baseUrl ? { baseUrl } : {}), ...(options.fetch ? { fetch: options.fetch } : {}) }))
     credentials.catch(() => { credentials = undefined })
     return credentials
   }
@@ -258,4 +260,36 @@ export function useForge<TKind extends ForgeKind = "github">(options: UseForgeOp
     },
   }
   return forge
+}
+
+/** What `checkForge()` found: the Forge and how it signs in. */
+export interface ForgeCheck<TKind extends ForgeKind = ForgeKind> {
+  kind: TKind
+  auth: "app" | "token"
+}
+
+/** Codes that `checkForge()` returns. */
+export type ForgeCheckErrorCode = "FORGE_MISSING_ENV" | "FORGE_INVALID_ENV"
+
+/**
+ * Checks the Forge env and sends no request, for example for a Setup page. It returns `[undefined, { kind, auth }]`
+ * when `useForge()` can start, or `[error, undefined]` with the error that `useForge()` or its first token would get.
+ * A GitHub App private key file must be readable and not empty. It does not check that the forge accepts the credentials.
+ *
+ * ```ts
+ * const [error] = await checkForge()
+ * if (error) return { configured: false, fix: error.fix }
+ * ```
+ */
+export async function checkForge<TKind extends ForgeKind = "github">(options: UseForgeOptions<TKind> = {}): Promise<Result<ForgeCheck<TKind>, ForgeCheckErrorCode>> {
+  try {
+    const forge = useForge(options)
+    const app = forge.auth === "app" ? readGitHubApp(options.env ?? hostEnv) : undefined
+    if (app) await readAppPrivateKey(app)
+    return [undefined, { kind: forge.kind, auth: forge.auth }]
+  }
+  catch (error) {
+    if (forgeErrors.FORGE_MISSING_ENV.is(error) || forgeErrors.FORGE_INVALID_ENV.is(error)) return [error, undefined]
+    throw error
+  }
 }
