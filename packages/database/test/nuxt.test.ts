@@ -181,7 +181,7 @@ describe("Database Nuxt integration", () => {
           ],
         },
       },
-      modules: [expect.any(Function), expect.any(Function), expect.any(Function)],
+      modules: [expect.any(Function), expect.any(Function)],
       exportConditions: ["vitehub-hosted", "workerd"],
       handlers: [
         {
@@ -514,6 +514,7 @@ describe("Database Nuxt integration", () => {
       } as NitroConfig)
       return {
         rootDir,
+        serverDir: nitro.options.output.serverDir,
         async compile() {
           try {
             await nitro.hooks.callHook("compiled", nitro)
@@ -529,6 +530,24 @@ describe("Database Nuxt integration", () => {
     type NitroConfig = NonNullable<Parameters<typeof import("nitro/builder")["createNitro"]>[0]>
 
     const generated = { binding: "DB", database_id: "content-id", database_name: "content-db", migrations_dir: ".vitehub/database/migrations/DB" }
+
+    it("rejects a project-only binding that shares a managed migration directory before staging SQL", async () => {
+      const { compile, rootDir, serverDir } = await writeWrangler(
+        { d1_databases: [{ binding: "LEGACY", database_name: "legacy-db" }] },
+        { d1_databases: [{ binding: "DB", database_id: "content-id", database_name: "content-db", migrations_dir: "migrations" }] },
+        { databaseId: undefined },
+      )
+      try {
+        const source = join(rootDir, "server/databases/default/migrations")
+        await mkdir(source, { recursive: true })
+        await writeFile(join(source, "0001_init.sql"), "SELECT 1;\n")
+        await expect(compile()).rejects.toMatchObject({ code: "DATABASE_D1_MIGRATIONS_DIR_OVERLAP" })
+        await expect(readFile(join(serverDir, "migrations/0001_init.sql"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+      }
+      finally {
+        await rm(rootDir, { force: true, recursive: true })
+      }
+    })
 
     it.each([
       ["a full entry", { binding: "DB", database_id: "content-id", database_name: "content-db" }],
@@ -1206,7 +1225,7 @@ describe("Database Nuxt integration", () => {
     delete process.env.VITEHUB_TEST_NATIVE_APP_NAME
     const inherited = access === "inherited"
     const http = access === "http" || access === "vercel"
-    const cloudflare = inherited ? "" : `binding: 'APP_DB', databaseId: ${access === "missing-name" ? "'application-id'" : "process.env.VITEHUB_TEST_NATIVE_APP_ID"}, databaseName: ${access === "missing-name" ? "process.env.VITEHUB_TEST_NATIVE_APP_NAME" : "'application-db'"}, ${http ? "http: true," : ""}`
+    const cloudflare = inherited ? "" : `binding: '${access === "libsql" ? "DB" : "APP_DB"}', databaseId: ${access === "missing-name" ? "'application-id'" : "process.env.VITEHUB_TEST_NATIVE_APP_ID"}, databaseName: ${access === "missing-name" ? "process.env.VITEHUB_TEST_NATIVE_APP_NAME" : "'application-db'"}, ${http ? "http: true," : ""}`
     try {
       await mkdir(dirname(definition), { recursive: true })
       await writeFile(definition, `export default defineDatabase({ cloudflare: { ${cloudflare} }, ${access === "libsql" ? "connection: { url: 'libsql://application.example' }," : ""} schema: {} })\n`)
@@ -2250,7 +2269,7 @@ describe("Database Nuxt integration", () => {
         "#vitehub/database/definition-runtime": expect.stringMatching(/\/runtime\/d1\.(?:js|ts)$/),
         "@vite-hub/database/runtime/registry": join(projectRoot, ".vitehub/database/cloudflare-runtime.mjs"),
       })
-      expect(nitroConfig.modules).toHaveLength(3)
+      expect(nitroConfig.modules).toHaveLength(2)
       // The last module tells `@vite-hub/bundle` that this D1 Worker never runs libSQL at startup.
       const rules: Array<{ owner: string, packages: string[] }> = []
       const bundleModule = (nitroConfig.modules as Array<(nitro: unknown) => void>).at(-1)!
@@ -2306,6 +2325,50 @@ describe("Database Nuxt integration", () => {
       vite: {},
     })
   })
+})
+
+it.each([
+  { name: "explicit preset", preset: "vercel", code: "DATABASE_MISSING_HOSTED_CONNECTION" },
+  { name: "Nitro config file", configFile: true, code: "DATABASE_MISSING_HOSTED_CONNECTION" },
+  { name: "native-only D1", preset: "vercel", nativeD1: true, code: "DATABASE_MISSING_HOSTED_CONNECTION" },
+  { name: "libSQL", configFile: true, options: "connection: { url: 'libsql://database.example.com' }," },
+  { name: "deployment Env", preset: "vercel", options: "connection: { url: env({ source: env.source('VITEHUB_TEST_DEPLOYMENT_URL') }) }," },
+  { name: "computed URL", preset: "vercel", options: "connection: { url: ['libsql:', '//database.example.com'].join('') }," },
+  { name: "provisioned D1 HTTP", preset: "vercel", options: "cloudflare: { http: true },", provisioned: true },
+  { name: "inherited D1 HTTP", preset: "vercel", nativeD1: true, options: "cloudflare: { http: true }," },
+  { name: "prepare", configFile: true, prepare: true },
+  { name: "CLI discovery", configFile: true, discovery: true },
+  { name: "explicit migrateOnStart", configFile: true, options: "connection: { url: 'libsql://database.example.com' },", migrateOnStart: true, code: "DATABASE_MIGRATE_ON_START_UNSUPPORTED" },
+])("checks Vercel connections after Nitro resolves its preset: $name", async ({ preset, configFile, nativeD1, options, provisioned, prepare, discovery, migrateOnStart, code }) => {
+  const rootDir = await mkdtemp(join(process.cwd(), ".vitest-nuxt-vercel-connection-"))
+  try {
+    await mkdir(join(rootDir, "server/databases"), { recursive: true })
+    await writeFile(join(rootDir, "server/databases/default.ts"), `import { defineDatabase } from "@vite-hub/database"\nimport { env } from "@vite-hub/env"\nexport default defineDatabase({ ${options ?? ""} schema: {} })\n`)
+    if (provisioned) {
+      await mkdir(join(rootDir, ".vitehub"), { recursive: true })
+      await writeFile(join(rootDir, ".vitehub/provision.json"), JSON.stringify({ cloudflare: { d1: { default: "provisioned-id" } } }))
+    }
+    if (configFile) await writeFile(join(rootDir, "nitro.config.ts"), "export default { preset: 'vercel' }\n")
+    const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: {}, _prepare: prepare, vitehubCliDiscovery: discovery })
+    await hubDatabase({ ...(nativeD1 ? { projectRoot: ".", driver: "cloudflare", databaseId: "native-id", databaseName: "native-db" } : { projectRoot: "." }), ...(migrateOnStart ? { migrateOnStart } : {}) })(undefined, nuxt)
+    const { createNitro } = await import("nitro/builder")
+    const config = { rootDir, preset, alias: {} }
+    const result = callHook(hooks, "nitro:config", config).then(() => createNitro(config))
+    if (code) await expect(result).rejects.toMatchObject({ code })
+    else {
+      const nitro = await result
+      try {
+        expect(nitro.options.alias["@vite-hub/database/runtime/registry"]).toBe(join(rootDir, ".vitehub/database/vercel-runtime.mjs"))
+        await expect(readFile(nitro.options.alias["@vite-hub/database/runtime/registry"]!, "utf8")).resolves.toContain("createHostedDrizzleDb")
+      }
+      finally {
+        await nitro.close()
+      }
+    }
+  }
+  finally {
+    await rm(rootDir, { force: true, recursive: true })
+  }
 })
 
 it("builds a production named D1 resource without an id before provisioning and with the id after", async () => {

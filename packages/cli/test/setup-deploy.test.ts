@@ -228,6 +228,24 @@ describe("vitehub deploy on Cloudflare", () => {
     expect(await preview.calls()).toEqual([])
   })
 
+  it("does not apply top-level D1 ownership to an identically named Wrangler environment binding", async () => {
+    const bindings = [{ binding: "DB", database_name: "existing-db" }]
+    const root = await builtProject("cloudflare", {
+      ".output/server/wrangler.json": JSON.stringify({ name: "my-app", main: "index.mjs", d1_databases: bindings, env: { production: { d1_databases: bindings } } }),
+      ".output/server/.vitehub/d1-bindings.json": JSON.stringify(bindings),
+    })
+    const production = await fakeHosts({ ...cloudflareEnv, CLOUDFLARE_ENV: "production" })
+    const result = await deploy(["--no-build", "--no-provision", "--yes"], root, production.env)
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
+    expect((await production.calls()).map(call => call.argv[0])).toEqual(["deploy"])
+
+    const preview = await fakeHosts({ ...cloudflareEnv, CLOUDFLARE_ENV: "production" })
+    const rejected = await deploy(["--no-build", "--no-provision", "--yes", "--preview"], root, preview.env)
+    expect(rejected.json.error?.code).toBe("SETUP_DEPLOY_D1_DATABASE_ID_MISSING")
+    expect(rejected.json.error?.fix).toContain("Set `database_id`")
+    expect(await preview.calls()).toEqual([])
+  })
+
   it("deploys with quiet Wrangler logging when D1 has applied every migration of the build", async () => {
     const root = await builtProject("cloudflare", d1Output({ DB: ["0001_init.sql", "0002_draft_images.sql"] }))
     const hosts = await fakeHosts({ ...cloudflareEnv, WRANGLER_LOG: "error", FAKE_D1_APPLIED: JSON.stringify({ DB: ["0001_init.sql", "0002_draft_images.sql"] }) })

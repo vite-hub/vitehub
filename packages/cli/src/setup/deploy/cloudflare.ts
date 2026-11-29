@@ -228,7 +228,7 @@ export async function cloudflareAdapter(context: DeployContext): Promise<DeployA
         const config = isRecord(named) ? named : wranglerConfig
         const missingIds = d1BindingsWithoutId(config)
         if (missingIds.length) {
-          const managed = await readManagedD1Bindings(context.outputDir, command.config)
+          const managed = isRecord(named) ? [] : await readManagedD1Bindings(context.outputDir, command.config)
           const unprovisioned = missingIds.filter(entry => managed.some(item => isRecord(item) && item.binding === entry.binding && item.database_name === entry.database_name))
           if (unprovisioned.length) {
             throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_DATABASE_ID_MISSING({ bindings: unprovisioned.map(entry => entry.binding).join(", ") }), setupExitCodes.error)

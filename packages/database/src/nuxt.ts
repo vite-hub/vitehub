@@ -25,8 +25,8 @@ import { resolveSourceImport } from "./internal/source-dependencies.ts"
 import { assertDistinctLoadedSchemas, loadContributedDatabaseSchema, loadDefinitionSchemas, mergeLoadedSchemas } from "./internal/schema-tables.ts"
 import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
 import { collectDatabaseContributions, describeDatabaseContribution } from "./contributions.ts"
-import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, hasRemoteDefinitionRuntime, usesD1HttpOnly, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
-import { migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectMigrateOnStartDatabases, type MigrateOnStartSettings } from "./internal/migrate-on-start.ts"
+import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, hasRemoteDefinitionRuntime, usesD1HttpOnly, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
+import { assertMigrateOnStartSupported, migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectMigrateOnStartDatabases, type MigrateOnStartSettings } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy, type MigrateOnDeployNitro } from "./internal/migrate-on-deploy.ts"
 import { resolveConfigValue, withConfigValueFallback } from "./config-value.ts"
 import { assertDatabaseOptionsDriver, resolveDBViteConfig, serializeGeneratedRegistry } from "./config.ts"
@@ -342,7 +342,10 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           const nodeD1Http = runtime && runtimeProvider === "cloudflare" && !provider ? runtime : undefined
           const migrateOnStart = resolveMigrateOnStart(resolvedOptions)
           if (runtime && (runtimeProvider === "cloudflare" || runtimeProvider === "vercel")) {
-            if (building && !(isRecord(config.alias) && databaseRegistryImport in config.alias)) assertHostedDatabaseRuntimeResources(runtime, [runtimeProvider])
+            if (building && !(isRecord(config.alias) && databaseRegistryImport in config.alias)) {
+              if (runtimeProvider === "vercel") assertVercelDatabaseConnections(runtime, contributions)
+              else assertHostedDatabaseRuntimeResources(runtime, [runtimeProvider])
+            }
             const shipped = nodeD1Http ? resolve(root, ".vitehub", generatedNitroShippedMigrations) : undefined
             if (shipped) await writeFileIfChanged(shipped, renderShippedMigrationsModule(runtime, migrateOnStart))
             await writeHostedDatabaseRuntimeModules(resolve(root, ".vitehub/database"), runtime, [runtimeProvider], shipped)
@@ -361,6 +364,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           else if (nodeD1Http && migrateOnStart && startDatabases.length) await installNitroMigrateOnStart(config, root, nodeD1Http, migrateOnStart, startDatabases)
           // The D1 bindings whose migrations the build copies into the server output.
           const migratedBindings: string[] = []
+          const migrationCopies: Array<{ source: string, target: string }> = []
           if (provider === "cloudflare" && runtime) {
             mergeNitroConfigHyperdriveBindings(config, resolveCloudflareHyperdriveBindings(runtime))
             const { d1Databases, unresolved } = resolveCloudflareD1Bindings(runtime, { provisionState: readProvisionStateSync(provisionRoot) })
@@ -381,7 +385,6 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
             const inheritedSource = d1 && runtime.definitions.some(definition => definition.name === "default") && runtime.definitionDefaults.cloudflareProjections.default?.resource === "inherited"
               ? runtime.databases.default?.migrationsDir
               : undefined
-            const migrationCopies: Array<{ source: string, target: string }> = []
             if (d1 && inheritedSource) {
               const inheritedBinding = findNitroConfigD1Binding(config, d1.bindingName)
               if (inheritedBinding) {
@@ -399,12 +402,14 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
               migratedBindings.push(binding.binding)
             }
             assertD1MigrationTargets(merged, migrationCopies.map(copy => copy.target))
-            for (const copy of migrationCopies) installNitroCloudflareMigrations(config, copy.source, copy.target)
           }
-          if (provider === "cloudflare") installNitroCloudflareD1Output(config, managedD1Bindings)
+          if (provider === "cloudflare") installNitroCloudflareD1Output(config, managedD1Bindings, migrationCopies)
           if (building && resolvedOptions.migrateOnDeploy) installNitroMigrateOnDeploy(config, { bindings: migratedBindings, config: runtime })
           mergeNitroDatabaseRuntimeAlias(config, root, runtimeProvider)
-          if (runtime) installNitroBundleStartupRule(config, runtime)
+          if (runtime) {
+            if (!provider) installNitroVercelDatabase(config, root, runtime, contributions, building, migrateOnStart)
+            installNitroBundleStartupRule(config, runtime)
+          }
         }
         if (!nuxtOptions.dev && provider === "cloudflare") {
           await installNitroCloudflareEnvBridge(config, root)
@@ -806,6 +811,31 @@ function resolveNitroHostingProvider(config: Record<string, unknown>, nuxtOption
   return host === "node" ? undefined : host
 }
 
+function installNitroVercelDatabase(config: Record<string, unknown>, root: string, runtime: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions, building: boolean, migrateOnStart: MigrateOnStartSettings | undefined) {
+  const modules = Array.isArray(config.modules) ? [...config.modules] : []
+  modules.push(async ({ options }: { options: Record<string, unknown> }) => {
+    if (resolveHost({ nitro: options }) !== "vercel") return
+    if (migrateOnStart?.explicit) assertMigrateOnStartSupported("vercel")
+    const directory = resolve(root, ".vitehub/database")
+    const alias = ensureRecord(options, "alias")
+    const registry = alias[databaseRegistryImport]
+    if (registry && registry !== resolve(root, ".vitehub", generatedNitroLocalDatabaseRuntime)
+      && registry !== resolve(directory, "cloudflare-runtime.mjs") && registry !== resolve(directory, "vercel-runtime.mjs")) return
+    if (building) assertVercelDatabaseConnections(runtime, contributions)
+    await writeHostedDatabaseRuntimeModules(directory, runtime, ["vercel"])
+    alias[databaseRegistryImport] = resolve(directory, "vercel-runtime.mjs")
+    mergeNitroDatabaseRuntimeAlias(options, root, "vercel")
+    mergeNitroHostedCondition(options)
+    if (!usesRemoteLibsql(runtime)) {
+      alias["#vitehub/database/definition-runtime"] ??= resolveRuntimeModule(resolve(databaseRuntimeDir, "../.."), "runtime/d1")
+    }
+    if (Array.isArray(options.plugins)) {
+      options.plugins = options.plugins.filter(plugin => plugin !== resolve(root, migrateOnStartPluginFile))
+    }
+  })
+  config.modules = modules
+}
+
 async function installNitroCloudflareEnvBridge(config: Record<string, unknown>, root: string) {
   const file = resolve(root, generatedNitroDatabaseMiddleware)
   const kit = createNitroServerKit(config)
@@ -890,23 +920,6 @@ async function installNitroMigrateOnStart(config: Record<string, unknown>, root:
   config.modules = modules
 }
 
-function installNitroCloudflareMigrations(config: Record<string, unknown>, sourceDir: string, targetDir: string) {
-  const modules = Array.isArray(config.modules) ? [...config.modules] : []
-  modules.push((nitro: {
-    hooks: { hook: (name: "compiled", callback: () => Promise<void>) => void }
-    options: { output: { serverDir: string } }
-  }) => {
-    nitro.hooks.hook("compiled", async () => {
-      const outputDir = resolve(nitro.options.output.serverDir, targetDir)
-      if (resolve(outputDir).startsWith(`${resolve(nitro.options.output.serverDir, generatedNitroMigrationsDir)}${sep}`)) {
-        await rm(outputDir, { force: true, recursive: true })
-      }
-      await copyD1MigrationFiles(sourceDir, outputDir)
-    })
-  })
-  config.modules = modules
-}
-
 /** Puts the D1 migrations before the Cloudflare deploy command. Nitro checks the host when it builds. */
 function installNitroMigrateOnDeploy(config: Record<string, unknown>, target: { bindings: string[], config: ResolvedDBViteConfig | undefined }) {
   const modules = Array.isArray(config.modules) ? [...config.modules] : []
@@ -929,7 +942,7 @@ function installNitroBundleStartupRule(config: Record<string, unknown>, runtime:
   config.modules = modules
 }
 
-function installNitroCloudflareD1Output(config: Record<string, unknown>, bindings: Parameters<typeof writeManagedD1Bindings>[1]) {
+function installNitroCloudflareD1Output(config: Record<string, unknown>, bindings: Parameters<typeof writeManagedD1Bindings>[1], migrations: readonly { source: string, target: string }[]) {
   const modules = Array.isArray(config.modules) ? [...config.modules] : []
   modules.push((nitro: {
     hooks: { hook: (name: "compiled", callback: () => Promise<void>) => void }
@@ -937,8 +950,15 @@ function installNitroCloudflareD1Output(config: Record<string, unknown>, binding
   }) => {
     nitro.hooks.hook("compiled", async () => {
       const { serverDir } = nitro.options.output
-      await collapseGeneratedWranglerD1Bindings(serverDir)
+      await collapseGeneratedWranglerD1Bindings(serverDir, migrations.map(copy => copy.target))
       await writeManagedD1Bindings(serverDir, bindings)
+      await Promise.all(migrations.map(async ({ source, target }) => {
+        const outputDir = resolve(serverDir, target)
+        if (outputDir.startsWith(`${resolve(serverDir, generatedNitroMigrationsDir)}${sep}`)) {
+          await rm(outputDir, { force: true, recursive: true })
+        }
+        await copyD1MigrationFiles(source, outputDir)
+      }))
     })
   })
   config.modules = modules

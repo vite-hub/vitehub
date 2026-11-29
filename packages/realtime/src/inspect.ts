@@ -102,7 +102,7 @@ function describeRealtimeDefinitionSource(parse: typeof parseSync, file: string,
   const signedIn = literal(values.get("authorize")) === true
   const callback = values.has("authorize") && !signedIn
   const publicAccess = literal(values.get("access")) === "public"
-  const authorization = (rule: string) => callback
+  const access = (rule: string) => callback
     ? rule
     : publicAccess ? "public: anyone may read and write" : signedIn ? "every identified user" : "missing: the server rejects this definition"
   const perDocument = editor?.type === "ArrowFunctionExpression" || editor?.type === "FunctionExpression"
@@ -117,14 +117,14 @@ function describeRealtimeDefinitionSource(parse: typeof parseSync, file: string,
     return [
       { label: "Document", value: "none: presence only, nothing stored" },
       identity,
-      { label: "Authorization", value: authorization("authorize() per room, read only") },
+      { label: "Access", value: access("authorize() per room, read only") },
     ]
   }
   return [
     { label: "Document", value: describeDocument(values.get("document")) },
     { label: "Editor", value: editor ? perDocument ? "custom codec per document" : `custom codec${editor.type === "Identifier" ? ` (${editor.name})` : ""}` : "built-in Markdown kit" },
     identity,
-    { label: "Authorization", value: authorization("authorize() per document and mode") },
+    { label: "Access", value: access("authorize() per document and mode") },
     { label: "Persistence", value: describePersistence(values.get("persistence")) },
     { label: "History", value: values.has("history") ? "history.checkpoint() enabled" : "none" },
   ]

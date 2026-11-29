@@ -476,7 +476,14 @@ interface DefinitionCloudflareConfig {
   opaqueHttpOnly?: boolean
   /** For an opaque value: the binding that the source shows. */
   opaqueBinding?: string
+  opaqueHttp?: boolean
   value?: CloudflareD1BindingConfig
+}
+
+export function definitionMayUseUnreadD1Http(file: string): boolean {
+  if (!existsSync(file)) return false
+  const cloudflare = readDefinitionCloudflareConfig(file)
+  return cloudflare.resource === "opaque" ? cloudflare.opaqueHttpOnly !== false : cloudflare.opaqueHttp === true
 }
 
 function readDefinitionCloudflareConfig(file: string): DefinitionCloudflareConfig {
@@ -532,6 +539,7 @@ function readDefinitionCloudflareConfig(file: string): DefinitionCloudflareConfi
           url: readConfigValue(httpBody, "url"),
         } satisfies CloudflareD1HttpConfig
       : undefined
+  const opaqueHttp = httpExpression !== undefined && !isUndefinedIdentifier(httpExpression) && httpExpression.type !== "Literal" && !httpBody
   const readReplicationExpression = property("readReplication")
   const value: CloudflareD1BindingConfig = {
     binding: readStringExpression(property("binding")),
@@ -552,6 +560,7 @@ function readDefinitionCloudflareConfig(file: string): DefinitionCloudflareConfi
     resource,
     configured,
     ownsOpaqueResource: false,
+    ...(opaqueHttp ? { opaqueHttp } : {}),
     ...(readReplicationProjection ? { readReplication: readReplicationProjection } : {}),
     ...(Object.values(value).some(item => typeof item !== "undefined") ? { value } : {}),
   }
@@ -1024,6 +1033,7 @@ export function resolveDBViteConfig(
       ...(definitionCloudflare.readReplication ? { readReplication: definitionCloudflare.readReplication } : {}),
     }
     cloudflareProjections[definition.name] = projection
+    const connection = resolveDefinitionConnection(definition.handler, definition.name, options?.connection)
     const cloudflare = normalizeCloudflareConfig(mergeCloudflareConfig(cloudflareOptions(options), definitionCloudflare.value), definition.name, migrationsDir)
     if (cloudflare) {
       if (definitionCloudflare.resource !== "opaque" && definition.name !== "default" && !definitionCloudflare.value?.binding) {
@@ -1035,13 +1045,13 @@ export function resolveDBViteConfig(
       // native projection so their binding names may be reused safely.
       if (definitionCloudflare.resource !== "opaque" && !cloudflare.http) {
         cloudflare.databaseId = withConfigValueFallback(cloudflare.databaseId, projection.provisionedId)
-        const native = resolveCloudflareD1Binding({ ...cloudflare, database: definition.name }, { provisionState })
+        const native = resolveCloudflareD1Binding({ ...cloudflare, connectionUrl: connection?.url, database: definition.name }, { provisionState })
         if (native.d1Database) projection.binding = native.bindingName
       }
     }
     databases[definition.name] = {
       cloudflare,
-      connection: resolveDefinitionConnection(definition.handler, definition.name, options?.connection),
+      connection,
       dialect: "sqlite",
       generatedSchemaFile,
       migrationsDir,

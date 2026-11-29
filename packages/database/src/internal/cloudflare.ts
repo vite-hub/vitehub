@@ -1,3 +1,4 @@
+import { isPlaceholderCloudflareId } from "@vite-hub/internal/build/cloudflare"
 import { isPlainObject } from "@vite-hub/internal/object"
 
 import { resolveConfigValue, withConfigValueFallback } from "../config-value.ts"
@@ -107,6 +108,7 @@ interface CloudflareD1UnresolvedBinding {
 
 interface CloudflareD1BindingInput {
   binding?: string
+  connectionUrl?: DatabaseConfigValue
   database?: string
   databaseId?: DatabaseConfigValue
   databaseName?: DatabaseConfigValue
@@ -181,11 +183,14 @@ export function resolveCloudflareD1Binding(
   const database = input.database?.trim() || "default"
   const bindingName = resolveCloudflareD1BindingName(database, input.binding)
   const configuredId = resolveConfigValue(input.databaseId)
-  const databaseId = typeof configuredId !== "undefined"
-    ? (configuredId.trim() ? configuredId : undefined)
-    : resolveProvisionedD1Id(options.provisionState, database)
+  const effectiveId = configuredId === undefined || isPlaceholderCloudflareId(configuredId)
+    ? resolveProvisionedD1Id(options.provisionState, database)
+    : configuredId
+  const databaseId = effectiveId?.trim() && !isPlaceholderCloudflareId(effectiveId) ? effectiveId : undefined
   const databaseName = resolveNonEmptyConfigValue(input.databaseName)
   const previewDatabaseId = resolveNonEmptyConfigValue(input.previewDatabaseId)
+
+  if (!databaseId && isRemoteLibsqlUrl(input.connectionUrl)) return { bindingName }
 
   if (!databaseName?.trim()) {
     return {
@@ -198,7 +203,7 @@ export function resolveCloudflareD1Binding(
     bindingName,
     d1Database: {
       binding: bindingName,
-      ...(databaseId?.trim() ? { database_id: databaseId } : {}),
+      ...(databaseId ? { database_id: databaseId } : {}),
       database_name: databaseName,
       ...(input.migrationsDir ? { migrations_dir: input.migrationsDir } : {}),
       ...(input.migrationsTable ? { migrations_table: input.migrationsTable } : {}),
@@ -225,13 +230,13 @@ export function resolveCloudflareD1Bindings(
     const projection = resolveCloudflareD1Binding({
       database: name,
       binding: database.binding,
+      connectionUrl: config.databases[name]?.connection?.url,
       databaseId: database.databaseId,
       databaseName: database.databaseName,
       migrationsDir: database.migrationsDir,
       migrationsTable: database.migrationsTable,
       previewDatabaseId: database.previewDatabaseId,
     }, { provisionState: options.provisionState })
-    if (projection.d1Database && !projection.d1Database.database_id && isRemoteLibsqlUrl(config.databases[name]?.connection?.url)) continue
     if (projection.d1Database) {
       const previous = bindingDatabases.get(projection.bindingName)
       if (previous) {
@@ -272,7 +277,7 @@ export function mergeCloudflareD1Bindings(
     const current = bindings[index]
     if (!current) bindings.push(binding)
     else if (!binding.database_id && current.database_name === binding.database_name) {
-      const merged = { ...binding, ...current }
+      const merged = { ...current, ...binding }
       if (binding.migrations_dir) {
         merged.migrations_dir = current.migrations_dir || binding.migrations_dir
         delete merged.migrations_pattern

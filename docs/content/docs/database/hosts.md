@@ -238,7 +238,7 @@ Put D1 bindings, hosted libSQL URLs, and Nuxt host resources in Database config 
 
 Run `vitehub inspect definitions --kind database` to list the Definitions that ViteHub found.
 
-A Vite app with the Nitro Vite plugin and a Cloudflare host gets each Definition's `cloudflare` binding in `nitro.cloudflare.wrangler.d1_databases`, so you do not repeat it in Nitro config. The Definition's binding replaces one with the same name there, except that a binding without an id keeps the Nitro binding when both have the same `database_name`. Other bindings stay. A Definition is added when it has a `databaseName`. Its `database_id` comes from `databaseId` or provision state, and the binding has none until the database is provisioned. Its migration SQL is copied next to the generated Wrangler config.
+A Vite app with the Nitro Vite plugin and a Cloudflare host gets each Definition's `cloudflare` binding in `nitro.cloudflare.wrangler.d1_databases`, so you do not repeat it in Nitro config. The Definition's binding replaces one with the same name there, except that a binding without an id can use the id and migration directory from a Nitro binding with the same `database_name`. An explicit Definition migration table or preview ID still wins. Other bindings stay. A Definition is added when it has a `databaseName`. Its `database_id` comes from `databaseId` or provision state, and the binding has none until the database is provisioned. Its migration SQL is copied next to the generated Wrangler config.
 
 Cloudflare Nuxt output also copies D1 migration SQL next to the Wrangler config, so `.output/server` can apply migrations without the sources.
 

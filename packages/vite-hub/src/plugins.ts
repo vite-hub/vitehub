@@ -2130,8 +2130,9 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   // Lets request-scoped checks, such as Content preview, keep a request out of Nitro's cache.
   plugins.push(nitroCacheBypass())
   plugins.push(viteHubTypesPlugin({
-    additionalProjectRoots: options.connections && options.connections !== true && options.connections.projectRoot ? [options.connections.projectRoot] : [],
-    disabledTypeFiles: [...workflowEnabled ? [] : ["workflow.d.ts"], ...blobEnabled ? [] : ["types/blob.d.ts"]],
+    additionalProjectRoots: [options.connections, options.schedule]
+      .flatMap(feature => feature && feature !== true && feature.projectRoot ? [feature.projectRoot] : []),
+    disabledTypeFiles: [...workflowEnabled ? [] : ["workflow.d.ts"], ...options.schedule ? [] : ["schedule.d.ts"], ...blobEnabled ? [] : ["types/blob.d.ts"]],
     prepareSources: sourcePlugin.api.prepareSources,
   }))
   // Nitro is the host output. These plugins run its config hooks after ViteHub's, whether `vitehub()` includes Nitro
