@@ -622,10 +622,11 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await page.locator("[data-slot=example-motion-toggle]").click();
         await page.locator("[data-slot=motion-list] li", { hasText: "saved.md" }).waitFor();
 
-        const time = page.locator("time[data-slot=relative-time]");
+        const times = page.locator("[data-slot=example-relative-time]");
+        const time = times.locator("time[data-slot=relative-time]");
         assert.equal(await time.count(), 4);
-        await page.locator("time[data-slot=relative-time][data-mode=relative]").nth(2).waitFor();
-        assert.equal(await page.locator("time[data-slot=relative-time][data-mode=relative]").count(), 3);
+        await times.locator("time[data-slot=relative-time][data-mode=relative]").nth(2).waitFor();
+        assert.equal(await times.locator("time[data-slot=relative-time][data-mode=relative]").count(), 3);
         await time.first().hover();
         await page.getByRole("tooltip").filter({ hasText: /\d{4}/ }).waitFor();
         await page.mouse.move(0, 0);
