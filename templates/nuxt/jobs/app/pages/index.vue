@@ -72,7 +72,7 @@ async function runNightly() {
           Every night at 03:00 UTC, Jobs clones each repository, runs its test and lint scripts in a Sandbox, and emails a digest.
         </p>
       </div>
-      <Button variant="outline" :disabled="!repositories.length || nightly" :aria-busy="nightly || undefined" @click="runNightly">
+      <Button v-if="!error" variant="outline" :disabled="!repositories.length || nightly" :aria-busy="nightly || undefined" @click="runNightly">
         <MoonStarIcon aria-hidden="true" />
         Run nightly now
       </Button>
