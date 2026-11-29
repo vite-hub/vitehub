@@ -17,29 +17,27 @@ An **operation** is one named action of your app, such as `content.publish` or `
 
 ## Define an operation
 
-Create a file in `server/operations/`. Its default export holds one operation or a list:
+Create a file in `server/operations/` and export the operation as its default:
 
 ```ts [server/operations/reports.ts]
 import * as v from 'valibot'
 import { defineOperation } from 'vite-hub/operations'
 import { listReports } from './lib/reports'
 
-export default [
-  defineOperation({
-    name: 'reports.list',
-    description: 'List the reports of a team, newest first.',
-    section: 'reports',
-    kind: 'read',
-    input: v.object({
-      team: v.string(),
-      limit: v.optional(v.pipe(v.number(), v.integer())),
-    }),
-    cli: { positional: ['team'] },
-    run: async ({ team, limit }, { user }) => {
-      return await listReports(team, { limit: limit ?? 20, viewer: user?.id })
-    },
+export default defineOperation({
+  name: 'reports.list',
+  description: 'List the reports of a team, newest first.',
+  section: 'reports',
+  kind: 'read',
+  input: v.object({
+    team: v.string(),
+    limit: v.optional(v.pipe(v.number(), v.integer())),
   }),
-]
+  cli: { positional: ['team'] },
+  run: async ({ team, limit }, { user }) => {
+    return await listReports(team, { limit: limit ?? 20, viewer: user?.id })
+  },
+})
 ```
 
 ```ts [server/operations/lib/reports.ts]
@@ -50,6 +48,7 @@ export async function listReports(team: string, options: { limit: number, viewer
 ```
 
 - ViteHub reads each file directly in `server/operations/`. Files in subfolders, such as `server/operations/lib/`, are helpers.
+- A file with several operations exports them as a list: `export default [defineOperation({ ... }), defineOperation({ ... })]`.
 - The `vitehub` CLI and the build load the file with Vite, so `./lib/reports` needs no extension, and the aliases and `resolve.tsconfigPaths` of your Vite config work. Import modules that only the server build has, such as Nitro virtual modules, inside `run`.
 
 | Field | Meaning |
