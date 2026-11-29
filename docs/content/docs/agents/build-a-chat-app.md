@@ -28,7 +28,19 @@ This is a text-only app for one owner on one Node process, without public regist
 ::tutorial-step{title="Set up the project"}
 ## Set up the project
 
-Start in the Nuxt app from Installation. Use the ViteHub preview below until the Nuxt chat UI fix ships to npm. It replaces the `vite-hub` package from Installation and adds matching Agent and UI packages. The app and ViteHub use the same versions of `ai` and `zod`.
+Start in the Nuxt app from Installation. The chat components need a Nuxt rendering fix that is not in the npm release used by Installation. Use the same tested ViteHub preview for all three ViteHub packages.
+
+Before installing, add these settings to `pnpm-workspace.yaml` in your app root. Create the file if it does not exist. If you already have an `allowBuilds` section, add `vue-demi` to it and keep your other entries.
+
+```yaml [commands/pnpm-workspace]
+blockExoticSubdeps: false
+allowBuilds:
+  vue-demi: false
+```
+
+The preview packages depend on other ViteHub packages by URL, so pnpm must allow those dependencies in this app. Nuxt UI pulls in `vue-demi`, but the app does not need its build script.
+
+Run these commands to replace the ViteHub version from Installation and add the Agent, chat components, and their dependencies. The app and ViteHub use the same versions of `ai` and `zod`.
 
 ```sh [commands/install]
 pnpm add https://pkg.pr.new/vite-hub@7a2a4cb https://pkg.pr.new/@vite-hub/agent@7a2a4cb https://pkg.pr.new/@vite-hub/ui@7a2a4cb @nuxt/ui@4.13.0 @ai-sdk/vue@4.0.179 ai@7.0.179 zod@4.6.7 h3@2.0.8 tailwindcss@4.3.5 @iconify-json/lucide@1.2.158 @iconify-json/ph@1.2.2
