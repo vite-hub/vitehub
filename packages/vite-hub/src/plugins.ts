@@ -46,7 +46,7 @@ import { cloudflareNodeDevPlugin } from "./cloudflare-node-dev.ts"
 import { miniflareDevEnvPlugin } from "./miniflare-dev-env.ts"
 import { forgeBuildCheckPlugin } from "./internal/forge-build-check.ts"
 import { drizzleBuildCheckPlugin } from "./internal/drizzle-build-check.ts"
-import { errorLogVitePlugin } from "./error-log-vite.ts"
+import { errorLogVitePlugin, resultErrorVitePlugin } from "./error-log-vite.ts"
 import { evlogBridgeVitePlugin } from "./evlog-bridge-vite.ts"
 import { defaultHealthRoute, healthVitePlugin, type HealthOptions } from "./health-vite.ts"
 import { resolveDeployManifest, writeIndexNowKeyFile, type DeployOptions } from "./deploy-options.ts"
@@ -1747,6 +1747,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (logs) plugins.push(logsVitePlugin(logs))
   if (browserErrors) plugins.push(browserErrorsVitePlugin())
   if (!evlogRegistered || observabilityOptions.evlog?.enabled === false) plugins.push(errorLogVitePlugin())
+  plugins.push(resultErrorVitePlugin())
   plugins.push(evlogBridgeVitePlugin())
   const security = resolveSecurityPolicy(options.security)
   if (options.trustProxy || options.sameOriginWrites || security) plugins.push(requestPolicyVitePlugin(host, options, security))
@@ -2132,7 +2133,12 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   plugins.push(viteHubTypesPlugin({
     additionalProjectRoots: [options.connections, options.schedule]
       .flatMap(feature => feature && feature !== true && feature.projectRoot ? [feature.projectRoot] : []),
-    disabledTypeFiles: [...workflowEnabled ? [] : ["workflow.d.ts"], ...options.schedule ? [] : ["schedule.d.ts"], ...blobEnabled ? [] : ["types/blob.d.ts"]],
+    disabledTypeFiles: [
+      ...options.agent ? [] : ["types/agents.d.ts"],
+      ...workflowEnabled ? [] : ["workflow.d.ts"],
+      ...options.schedule ? [] : ["schedule.d.ts"],
+      ...blobEnabled ? [] : ["types/blob.d.ts"],
+    ],
     prepareSources: sourcePlugin.api.prepareSources,
   }))
   // Nitro is the host output. These plugins run its config hooks after ViteHub's, whether `vitehub()` includes Nitro
