@@ -179,12 +179,6 @@ onMounted(() => {
   text-wrap: pretty;
 }
 
-@media (pointer: coarse) {
-  .vitehub-project-gate :is(button:not([role="checkbox"], [role="radio"]), input) {
-    min-height: 44px;
-  }
-}
-
 .vitehub-project-gate__host {
   align-items: center;
   border-top: 1px solid var(--border);

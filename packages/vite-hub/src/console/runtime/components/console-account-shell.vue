@@ -300,34 +300,4 @@ async function retry(): Promise<void> {
 .vitehub-account-shell__dot[data-status="unreachable"] {
   background: var(--ui-error);
 }
-
-/* Touch screens get 44px rows and 16px fields, so taps land and iOS does not zoom into a field. */
-@media (pointer: coarse) {
-  /* Menus, dialogs, and the drawer of a small screen render under body, outside the shell. */
-  body:has(.vitehub-account-shell) :is([role="menuitem"], [role="menuitemcheckbox"], [role="option"]),
-  body:has(.vitehub-account-shell) [role="dialog"] :is(a, button, input, select) {
-    min-height: 2.75rem;
-  }
-
-  body:has(.vitehub-account-shell) [role="dialog"] button {
-    min-width: 2.75rem;
-  }
-
-  body:has(.vitehub-account-shell) [role="dialog"] :is(input, textarea) {
-    font-size: 1rem;
-  }
-
-  .vitehub-account-shell :is(input, select, textarea) {
-    font-size: 1rem;
-    min-height: 2.75rem;
-  }
-
-  .vitehub-account-shell :is(.vitehub-sidebar__item, button) {
-    min-height: 2.75rem;
-  }
-
-  .vitehub-account-shell button {
-    min-width: 2.75rem;
-  }
-}
 </style>
