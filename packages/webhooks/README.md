@@ -23,7 +23,23 @@ export default defineWebhook({
 | `debounce` | Optional. Waits this long after the last send, then delivers once. A duration such as `"30 minutes"` or `"10s"`, at most 24 hours, the longest delay of Cloudflare Queues. |
 | `events` | Optional. Events that ViteHub sends by itself: `"invocation.failed"`, `"workflow.failed"`, and `"schedule.failed"`. See [Failure alerts](#failure-alerts). |
 
-The build declares each variable in Server Env as `env.server.webhooks.<name>.url` and `.secret`, optional and secret, so the Console Env section, `inspectServerEnv()` and `vitehub env push` list them. Do not declare the names again. To change a description or make a variable required, declare the same path in `env.server`; your declaration wins. The build reads the names only when they are string literals.
+The build declares each variable in Server Env as `env.server.webhooks.<name>.url` and `.secret`, optional and secret, so the Console Env section, `inspectServerEnv()` and `vitehub env push` list them. The group key is the file name without its extension, including any dashes. The build reads the names only when they are string literals in the default webhook definition.
+
+To change a description or make a variable required, override only that field in `env.server`. Other fields stay in Server Env. For `feedback.ts`, this `env.server` config makes the signing secret required. Use the same variable name as `defineWebhook()` because the override replaces the whole field, not the name that delivery reads.
+
+```ts
+{
+  webhooks: {
+    feedback: {
+      secret: env({
+        secret: true,
+        source: env.source("FEEDBACK_WEBHOOK_SECRET", { canonical: false }),
+        description: "Signs feedback sent to the receiver.",
+      }),
+    },
+  },
+}
+```
 
 The file name is the webhook name: lowercase letters, digits, and dashes. The app needs `queue` and `database` in `vitehub()`, with a SQLite Default Database such as libSQL or D1. Without them, the build fails with `WEBHOOKS_QUEUE_OFF` or `WEBHOOKS_DATABASE_OFF`. Run `vitehub database generate` and `vitehub database migrate` to add the table.
 

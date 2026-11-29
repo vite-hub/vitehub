@@ -4,6 +4,7 @@ import { dirname, join, relative, resolve } from "node:path"
 
 import { env } from "@vite-hub/env/vite"
 import { resolveViteHubProjectRoot, VITEHUB_ENV_SERVER, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { findDefaultExportCall, objectProperties, scanModule, staticString } from "@vite-hub/internal/build/scan-module"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { isDefinitionSourceFile } from "@vite-hub/internal/definition-catalog"
@@ -63,18 +64,18 @@ const variableName = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
  * The variable names that a webhook file passes to `defineWebhook()` as string literals: `{ url?: "NAME", secret?: "NAME" }`.
  * A name that the build cannot read, such as one from a constant, is omitted.
  */
-export function readWebhookVariableNames(source: string): { url?: string, secret?: string } {
-  const start = source.search(/\bdefineWebhook\s*\(/)
-  if (start < 0) return {}
+export function readWebhookVariableNames(source: string, file?: string): { url?: string, secret?: string } {
+  const options = findDefaultExportCall(scanModule(source, file), ["defineWebhook"])?.options
+  if (!options) return {}
+  const properties = objectProperties(options)
   const names: { url?: string, secret?: string } = {}
-  for (const [, field, , name] of source.slice(start).matchAll(/\b(url|secret)\s*:\s*(["'`])([^"'`$]*)\2/g)) {
-    if ((field === "url" || field === "secret") && names[field] === undefined && name !== undefined && variableName.test(name)) names[field] = name
+  for (const field of ["url", "secret"] as const) {
+    const property = properties.findLast(property => property.key === field || property.key === undefined)
+    if (property?.key !== field) continue
+    const name = staticString(property.value)
+    if (name !== undefined && variableName.test(name)) names[field] = name
   }
   return names
-}
-
-function camelCase(name: string): string {
-  return name.replace(/-([a-z0-9])/g, (_, letter: string) => letter.toUpperCase())
 }
 
 /**
@@ -85,11 +86,11 @@ function camelCase(name: string): string {
 export function webhooksServerEnv(webhooks: readonly DiscoveredWebhook[]): EnvRuntimeConfigOptions | undefined {
   const group: EnvRuntimeConfigOptions = {}
   for (const webhook of webhooks) {
-    const names = readWebhookVariableNames(readFileSync(webhook.file, "utf8"))
+    const names = readWebhookVariableNames(readFileSync(webhook.file, "utf8"), webhook.file)
     const fields: EnvRuntimeConfigOptions = {}
     if (names.url) fields.url = env({ optional: true, secret: true, source: env.source(names.url, { canonical: false }), description: `The receiver URL of the ${webhook.name} webhook.` })
     if (names.secret) fields.secret = env({ optional: true, secret: true, source: env.source(names.secret, { canonical: false }), description: `Signs the ${webhook.name} webhook. The receiver checks the signature with it.` })
-    if (Object.keys(fields).length) group[camelCase(webhook.name)] = fields
+    if (Object.keys(fields).length) group[webhook.name] = fields
   }
   return Object.keys(group).length ? group : undefined
 }
@@ -341,8 +342,6 @@ export function hubWebhooks(options: HubWebhooksOptions = {}): Plugin & {
         : [],
     },
     vitehub: {
-      // The Console, `vitehub webhooks`, and MCP list, test, flush, cancel, and redeliver through these operations. Member
-      // endpoints use them too; the `config` hook finds those before anything collects the operations.
       operations: () => memberEndpointsOn || usesWebhooks(project({}))
         ? [{ export: "webhooksOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).webhooksOperations, module: imports.operations }]
         : [],

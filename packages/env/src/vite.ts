@@ -95,16 +95,22 @@ function isDeclarationGroup(value: unknown): value is EnvRuntimeConfigOptions {
     && Reflect.get(Object(value), "kind") !== "env-variable"
 }
 
+function mergeDeclarationGroups(base: EnvRuntimeConfigOptions, overrides: EnvRuntimeConfigOptions): EnvRuntimeConfigOptions {
+  return {
+    ...base,
+    ...Object.fromEntries(Object.entries(overrides).map(([key, value]) => {
+      const inherited = Object.hasOwn(base, key) ? base[key] : undefined
+      return [key, isDeclarationGroup(inherited) && isDeclarationGroup(value) ? mergeDeclarationGroups(inherited, value) : value]
+    })),
+  }
+}
+
 function resolveDeclarations(options: EnvDeclarations, config: object): EnvDeclarations | undefined {
   const contributed: unknown = Reflect.get(config, VITEHUB_ENV_SERVER)
   let server = options.server
   if (isDeclarationGroup(contributed)) {
     markBuiltInServerEnv(contributed)
-    server = { ...contributed }
-    for (const [key, value] of Object.entries(options.server ?? {})) {
-      const base = server[key]
-      server[key] = isDeclarationGroup(base) && isDeclarationGroup(value) ? { ...base, ...value } : value
-    }
+    server = mergeDeclarationGroups(contributed, options.server ?? {})
   }
   if (!options.define && !options.public && !server) return undefined
   return {
@@ -267,7 +273,6 @@ export function hubEnv(options: EnvOptions = {}): EnvVitePlugin {
     },
     vitehub: {
       cli: () => createEnvCliContributor({ resolveProjectRoot }),
-      // The Console, `vitehub env list --url <app>`, and agents run these on the signed RPC endpoint of the app.
       operations: [{ export: "envOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).envOperations, module: operationsModule }],
     },
     configEnvironment(name, config) {
