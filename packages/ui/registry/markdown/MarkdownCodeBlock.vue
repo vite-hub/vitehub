@@ -35,7 +35,7 @@ function flatten(children: unknown): Child[] {
 function textOf(child: Child): string {
   if (typeof child === "string") return child;
   if (child.type === Text) return String(child.children ?? "");
-  if (child.type === "summary") return "";
+  if (child.type === "summary" || (isLine(child) && kindOf(child) === "removed")) return "";
   return flatten(child.children).map(textOf).join("");
 }
 
@@ -53,8 +53,9 @@ function isText(child: Child): boolean {
 
 function kindOf(line: VNode): CodeBlockLineKind | undefined {
   const classes = classesOf(line);
-  if (classes.includes("ck-ins")) return "added";
-  if (classes.includes("ck-del")) return "removed";
+  const diff = classes.includes("diff");
+  if (classes.includes("ck-del") || (diff && classes.includes("remove"))) return "removed";
+  if (classes.includes("ck-ins") || (diff && classes.includes("add"))) return "added";
   if (classes.includes("highlight") || classes.includes("ck-mark")) return "highlighted";
   return undefined;
 }
@@ -70,7 +71,7 @@ function lineOf(line: VNode): VNode {
     const rest = textOf(last).slice(0, -1);
     parts.splice(-1, 1, ...(rest ? [rest] : []));
   }
-  return h(CodeBlockLine, { kind: kindOf(line) }, () => parts.map(vnodeOf));
+  return h(CodeBlockLine, { kind: kindOf(line), "data-line": line.props?.["data-line"] }, () => parts.map(vnodeOf));
 }
 
 function linesOf(children: Child[]): VNodeChild[] {
