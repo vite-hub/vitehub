@@ -10,6 +10,7 @@ import { useConsoleApp } from "../client/app-identity";
 import { canManageConsoleProjects, useConsoleProjects } from "../client/project-session";
 import { loadConsoleNavigation, resolveConsoleSectionDetails, subscribeConsoleNavigation } from "../client/sections";
 import { consoleAddPrimitiveOpen } from "../client/sidebar";
+import { hostedCommentsInstallInstructions } from "../client/site-access";
 import { resolveConsoleRouteName } from "../console-route";
 import { consoleSectionGroupLabels, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
@@ -87,7 +88,7 @@ const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute:
 const checkNote = computed(() => {
   if (checking.value) return "Checking…";
   if (!check.value) return "";
-  return `${checkFailed.value ? "Last successful check" : "Checked"} at ${timeFormat.format(check.value.at)}.`;
+  return `${checkFailed.value ? "Last completed check" : "Checked"} at ${timeFormat.format(check.value.at)}.`;
 });
 
 async function runCheck(): Promise<void> {
@@ -214,7 +215,7 @@ onBeforeUnmount(() => unsubscribe?.());
               <template #footer>Set as an environment variable of the app. Linking the app again makes a new key.</template>
             </ConsoleSettingsCard>
 
-            <ConsoleSettingsCard title="Hosted Comments" description="Add this script to the page at the app's URL and to each page you want to review. The page at the URL completes sign-in.">
+            <ConsoleSettingsCard title="Hosted Comments" :description="hostedCommentsInstallInstructions">
               <ConsoleHostedCommentsEmbed :project-id="link.id" />
               <template #footer>The Console serves the script at <code>/hosted-comments.js</code>.</template>
             </ConsoleSettingsCard>
@@ -248,7 +249,7 @@ onBeforeUnmount(() => unsubscribe?.());
                 <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-unlink" label="Unlink app" @click="unlinking = true" />
               </template>
             </ConsoleSettingsCard>
-            <ConsoleAccountUnlink v-model:open="unlinking" :project-id="link.id" :name="app.name" :keyed="Boolean(link.publicKey)" />
+            <ConsoleAccountUnlink v-model:open="unlinking" :project-id="link.id" :name="app.name" />
           </template>
         </ConsoleSettings>
       </main>
