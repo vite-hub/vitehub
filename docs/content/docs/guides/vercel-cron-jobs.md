@@ -93,6 +93,8 @@ Without `CRON_SECRET`, the cron route returns `401` for every request, so no sch
 
 Each path is a route of the app's server function, `.vercel/output/functions/__server.func/`. The route waits for the Nitro plugins, loads the Definition, runs the handler, and returns `204`. The handler runs in the same runtime as a request, so it uses the same modules, Webhooks, Connections, and Database. ViteHub replaces only entries under `/api/vitehub/schedules/vercel/` and keeps your other cron entries.
 
+With a Nitro `baseURL`, such as `/portal/`, the cron path starts with it: `/portal/api/vitehub/schedules/vercel/daily-report`. Cron routes are never cached: a `cache`, `swr`, or `isr` route rule does not apply to them.
+
 With `providerOutput: 'standalone'`, the build writes a separate function for each schedule in `.vercel/output/functions/api/vitehub/schedules/vercel/`. That function bundles the schedule alone and runs without the Nitro plugins.
 
 ## Cron rules on Vercel
