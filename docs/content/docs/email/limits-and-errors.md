@@ -138,4 +138,6 @@ Two template files under the `server/emails` roots have the same name, such as `
 
 ### The development outbox is empty
 
-The outbox exists only in `vite dev` and keeps messages in memory, so a restart clears it. Send a message after the dev server starts, then run `vitehub email outbox list`. `EMAIL_OUTBOX_DISABLED` means the app sets `outbox: false`. `EMAIL_OUTBOX_IN_BUILD` means the command reads a build, for example with `--url`: build output has no outbox, so read sent messages in the delivery logs of the provider.
+The outbox exists only in `vite dev` and keeps messages in memory, so a restart clears it. Send a message after the dev server starts, then run `vitehub email outbox list`. `EMAIL_OUTBOX_DISABLED` means the app sets `outbox: false`.
+
+`EMAIL_OUTBOX_IN_BUILD` means the command reads a build, for example with `--url`. Build output has no outbox. With `driver: 'log'`, check the server log. If you use a provider, check its delivery logs.
