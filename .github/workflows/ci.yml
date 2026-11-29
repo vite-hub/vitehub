@@ -484,6 +484,9 @@ jobs:
       - name: Install Chromium
         if: ${{ steps.changed.outputs.run == 'true' }}
         run: ./packages/ui/node_modules/.bin/playwright-core install --with-deps --only-shell chromium
+      - name: Build @vite-hub/ui, which the items install from this checkout
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --cache -t @vite-hub/ui#build
       - name: Install every item into four apps
         if: ${{ steps.changed.outputs.run == 'true' }}
         run: node --test --test-timeout=2400000 test/registry-install/install.mjs

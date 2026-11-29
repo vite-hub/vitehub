@@ -1,0 +1,65 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "code-view",
+  "type": "registry:component",
+  "title": "Code view",
+  "description": "Diffs and files with syntax highlighting: a patch, two files, a parsed diff, one file, a file with conflicts, and a list of files. The Pierre engine loads from @vite-hub/ui/diffs only when one renders.",
+  "dependencies": [
+    "@vite-hub/ui@^0.6.1"
+  ],
+  "registryDependencies": [
+    "@vitehub/core"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/code-view/CodeView.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./code-view.css\";\nimport { PierreCodeView } from \"./renderers.ts\";\nimport type { CodeViewProps } from \"./types.ts\";\n\ndefineOptions({ name: \"CodeView\" });\nconst props = defineProps<CodeViewProps>();\n</script>\n\n<template>\n  <PierreCodeView v-bind=\"props\" data-slot=\"code-view\" />\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/code-view/FileDiff.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./code-view.css\";\nimport { PierreDiff } from \"./renderers.ts\";\nimport type { FileDiffProps } from \"./types.ts\";\n\ndefineOptions({ name: \"FileDiff\" });\nconst props = defineProps<FileDiffProps>();\n</script>\n\n<template>\n  <PierreDiff v-bind=\"props\" data-slot=\"file-diff\" />\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/code-view/FileView.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./code-view.css\";\nimport { PierreFile } from \"./renderers.ts\";\nimport type { FileViewProps } from \"./types.ts\";\n\ndefineOptions({ name: \"FileView\" });\nconst props = defineProps<FileViewProps>();\n</script>\n\n<template>\n  <PierreFile v-bind=\"props\" data-slot=\"file-view\" />\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/code-view/MultiFileDiff.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./code-view.css\";\nimport { PierreDiff } from \"./renderers.ts\";\nimport type { MultiFileDiffProps } from \"./types.ts\";\n\ndefineOptions({ name: \"MultiFileDiff\" });\nconst props = defineProps<MultiFileDiffProps>();\n</script>\n\n<template>\n  <PierreDiff v-bind=\"props\" data-slot=\"multi-file-diff\" />\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/code-view/PatchDiff.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./code-view.css\";\nimport { PierreDiff } from \"./renderers.ts\";\nimport type { PatchDiffProps } from \"./types.ts\";\n\ndefineOptions({ name: \"PatchDiff\" });\nconst props = defineProps<PatchDiffProps>();\n</script>\n\n<template>\n  <PierreDiff v-bind=\"props\" data-slot=\"patch-diff\" />\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/code-view/UnresolvedFile.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./code-view.css\";\nimport { PierreUnresolvedFile } from \"./renderers.ts\";\nimport type { UnresolvedFileProps } from \"./types.ts\";\n\ndefineOptions({ name: \"UnresolvedFile\" });\nconst props = defineProps<UnresolvedFileProps>();\n</script>\n\n<template>\n  <PierreUnresolvedFile v-bind=\"props\" data-slot=\"unresolved-file\" />\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/code-view/code-view.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  :is([data-slot=\"code-view\"], [data-slot=\"file-diff\"], [data-slot=\"file-view\"], [data-slot=\"multi-file-diff\"], [data-slot=\"patch-diff\"], [data-slot=\"unresolved-file\"]) {\n    box-sizing: content-box;\n    --diffs-addition-base: var(--vh-success);\n    --diffs-bg: var(--vh-bg);\n    --diffs-bg-addition: color-mix(in oklab, var(--vh-success) 12%, var(--vh-bg));\n    --diffs-bg-addition-emphasis: color-mix(in oklab, var(--vh-success) 22%, var(--vh-bg));\n    --diffs-bg-buffer: var(--vh-bg-muted);\n    --diffs-bg-context: var(--vh-bg);\n    --diffs-bg-context-gutter: color-mix(in oklab, var(--vh-bg-muted) 72%, var(--vh-bg));\n    --diffs-bg-deletion: color-mix(in oklab, var(--vh-error) 12%, var(--vh-bg));\n    --diffs-bg-deletion-emphasis: color-mix(in oklab, var(--vh-error) 22%, var(--vh-bg));\n    --diffs-bg-separator: var(--vh-bg-muted);\n    --diffs-deletion-base: var(--vh-error);\n    --diffs-fg: var(--vh-text);\n    --diffs-fg-conflict-marker: var(--vh-muted);\n    --diffs-fg-number: var(--vh-dimmed);\n    --diffs-font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);\n    --diffs-font-size: 0.8125rem;\n    --diffs-header-font-family: var(--font-sans, ui-sans-serif, system-ui, sans-serif);\n    --diffs-modified-base: var(--vh-info);\n    background: var(--vh-bg);\n    border: 1px solid var(--vh-border);\n    border-radius: var(--vh-radius);\n    color: var(--vh-text);\n    display: block;\n    min-height: 4rem;\n    overflow: hidden;\n  }\n\n  [data-slot=\"code-view\"] {\n    min-height: 12rem;\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/code-view/index.ts",
+      "type": "registry:component",
+      "content": "export { default as CodeView } from \"./CodeView.vue\";\nexport { default as FileDiff } from \"./FileDiff.vue\";\nexport { default as FileView } from \"./FileView.vue\";\nexport { default as MultiFileDiff } from \"./MultiFileDiff.vue\";\nexport { default as PatchDiff } from \"./PatchDiff.vue\";\nexport { default as UnresolvedFile } from \"./UnresolvedFile.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/code-view/renderers.ts",
+      "type": "registry:component",
+      "content": "import { defineAsyncComponent } from \"vue\";\n\nconst diffs = () => import(\"@vite-hub/ui/diffs\");\n\nexport const PierreCodeView = defineAsyncComponent(() => diffs().then((module) => module.PierreCodeView));\nexport const PierreDiff = defineAsyncComponent(() => diffs().then((module) => module.PierreDiff));\nexport const PierreFile = defineAsyncComponent(() => diffs().then((module) => module.PierreFile));\nexport const PierreUnresolvedFile = defineAsyncComponent(() => diffs().then((module) => module.PierreUnresolvedFile));\n"
+    },
+    {
+      "path": "components/vitehub/code-view/types.ts",
+      "type": "registry:component",
+      "content": "import type {\n  CodeViewItem,\n  CodeViewLineSelection,\n  CodeViewOptions,\n  DiffLineAnnotation,\n  FileContents,\n  FileDiffMetadata,\n  FileDiffOptions,\n  FileOptions,\n  LineAnnotation,\n  SelectedLineRange,\n  UnresolvedFileOptions,\n} from \"@vite-hub/ui/diffs\";\n\nexport interface CodeViewProps {\n  items: readonly CodeViewItem<unknown>[];\n  options?: CodeViewOptions<unknown, unknown>;\n  scrollToSelectedLines?: boolean;\n  selectedLines?: CodeViewLineSelection | null;\n}\n\nexport interface PatchDiffProps {\n  patch: string;\n  lineAnnotations?: DiffLineAnnotation<unknown>[];\n  options?: FileDiffOptions<unknown, unknown>;\n  scrollToSelectedLines?: boolean;\n  selectedLines?: SelectedLineRange | null;\n}\n\nexport interface MultiFileDiffProps {\n  oldFile: FileContents | null;\n  newFile: FileContents | null;\n  lineAnnotations?: DiffLineAnnotation<unknown>[];\n  options?: FileDiffOptions<unknown, unknown>;\n  scrollToSelectedLines?: boolean;\n  selectedLines?: SelectedLineRange | null;\n}\n\nexport interface FileDiffProps {\n  fileDiff: FileDiffMetadata;\n  lineAnnotations?: DiffLineAnnotation<unknown>[];\n  options?: FileDiffOptions<unknown, unknown>;\n  scrollToSelectedLines?: boolean;\n  selectedLines?: SelectedLineRange | null;\n}\n\nexport interface FileViewProps {\n  file: FileContents;\n  lineAnnotations?: LineAnnotation<unknown>[];\n  options?: FileOptions<unknown, unknown>;\n  scrollToSelectedLines?: boolean;\n  selectedLines?: SelectedLineRange | null;\n}\n\nexport interface UnresolvedFileProps {\n  file: FileContents;\n  lineAnnotations?: DiffLineAnnotation<unknown>[];\n  options?: UnresolvedFileOptions<unknown>;\n  scrollToSelectedLines?: boolean;\n  selectedLines?: SelectedLineRange | null;\n}\n"
+    }
+  ]
+}

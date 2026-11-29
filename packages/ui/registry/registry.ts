@@ -74,6 +74,7 @@ export function importsOf(content: string): string[] {
   const specifiers = [
     ...content.matchAll(/^\s*import\s+(?:type\s+)?(?:[^"';]*?\s+from\s+)?["']([^"']+)["']/gm),
     ...content.matchAll(/^\s*@import\s+(?:url\()?["']([^"']+)["']/gm),
+    ...content.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g),
   ].map(([, specifier = ""]) => specifier);
   return [...new Set(specifiers)];
 }

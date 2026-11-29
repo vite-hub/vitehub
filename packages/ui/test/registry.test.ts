@@ -72,6 +72,12 @@ describe("@vitehub registry", () => {
     expect(item("base")?.registryDependencies).toEqual(["@vitehub/theme", "@vitehub/core"]);
     expect(item("motion")?.dependencies).toEqual([`@vite-hub/ui@^${JSON.parse(read("package.json")).version}`]);
     expect(item("avatar-stack")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/motion"]);
+    const ui = `@vite-hub/ui@^${JSON.parse(read("package.json")).version}`;
+    expect(item("code-block")?.registryDependencies).toEqual(["@vitehub/copy-button", "@vitehub/core"]);
+    expect(item("code-block")?.dependencies).toBeUndefined();
+    expect(item("code-view")?.dependencies).toEqual([ui]);
+    expect(item("file-tree")?.dependencies).toEqual([ui]);
+    expect(item("example-code-block")?.dependencies).toEqual([ui]);
   });
 
   it("reads import statements and CSS imports, and pins ui-sdk to the npm package's release", () => {
@@ -82,6 +88,7 @@ import { Button } from "@ui-sdk/vue/button";
 import { ref } from "vue";
 </script>`)).toEqual(["../core/vitehub.css", "./types.ts", "@ui-sdk/vue/button", "vue"]);
     expect(importsOf(`@import "@ui-sdk/core/web.css";\n@import url("./local.css");`)).toEqual(["@ui-sdk/core/web.css", "./local.css"]);
+    expect(importsOf('const diffs = () => import("@vite-hub/ui/diffs");')).toEqual(["@vite-hub/ui/diffs"]);
     expect(dependenciesOf("a", ['import { B } from "../b/index.ts";\nimport x from "pkg/sub";\nimport "@scope/pkg/file.css";'], {})).toEqual({
       packages: ["@scope/pkg", "pkg"],
       registry: ["@vitehub/b"],
@@ -133,6 +140,6 @@ import { ref } from "vue";
 
   it("inlines every item stylesheet that styles.css imports, and the core stylesheet is not one of them", () => {
     const imports = [...read("styles.css").matchAll(/^@import "\.\/registry\/([\w-]+)\/[\w-]+\.css";$/gm)].map(([, name]) => name);
-    expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "avatar-stack", "marker"]);
+    expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "avatar-stack", "marker", "code-block", "code-view", "file-tree"]);
   });
 });

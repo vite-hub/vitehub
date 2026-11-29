@@ -38,10 +38,25 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./diffs": {
+      "types": "./dist/diffs.d.ts",
+      "import": "./dist/diffs.js",
+      "default": "./dist/diffs.js"
+    },
+    "./file-tree": {
+      "types": "./dist/file-tree.d.ts",
+      "import": "./dist/file-tree.js",
+      "default": "./dist/file-tree.js"
+    },
     "./headless": {
       "types": "./dist/headless.d.ts",
       "import": "./dist/headless.js",
       "default": "./dist/headless.js"
+    },
+    "./highlight": {
+      "types": "./dist/highlight.d.ts",
+      "import": "./dist/highlight.js",
+      "default": "./dist/highlight.js"
     },
     "./markdown-editor": {
       "types": "./dist/markdown-editor.d.ts",

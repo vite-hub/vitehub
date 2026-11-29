@@ -1,0 +1,35 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "file-tree",
+  "type": "registry:component",
+  "title": "File tree",
+  "description": "A file tree with search and a selected path, on the Pierre tree engine of @vite-hub/ui/file-tree.",
+  "dependencies": [
+    "@vite-hub/ui@^0.6.1"
+  ],
+  "registryDependencies": [
+    "@vitehub/core"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/file-tree/FileTree.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./file-tree.css\";\nimport { type FileTreeModel, PierreFileTree } from \"@vite-hub/ui/file-tree\";\nimport { shallowRef, useTemplateRef } from \"vue\";\nimport type { FileTreeEmits, FileTreeExposed, FileTreeProps } from \"./types.ts\";\n\ndefineOptions({ name: \"FileTree\" });\n\nconst { model, options, paths, searchLabel, selectedPath, defaultSelectedPath } = defineProps<FileTreeProps>();\nconst emit = defineEmits<FileTreeEmits>();\nconst viewerPath = shallowRef(defaultSelectedPath);\nconst tree = useTemplateRef<{ getModel: () => FileTreeModel }>(\"tree\");\n\nfunction select(path: string) {\n  viewerPath.value = path;\n  emit(\"update:selectedPath\", path);\n}\n\ndefineExpose<FileTreeExposed>({ getModel: () => tree.value?.getModel() });\n</script>\n\n<template>\n  <PierreFileTree ref=\"tree\" data-slot=\"file-tree\" :model=\"model\" :options=\"options\" :paths=\"paths\" :search-label=\"searchLabel\" :selected-path=\"selectedPath ?? viewerPath\" @update:selected-path=\"select\" />\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/file-tree/file-tree.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  [data-slot=\"file-tree\"] {\n    border: 1px solid var(--vh-border);\n    border-radius: var(--vh-radius);\n    box-sizing: content-box;\n    display: block;\n    height: 24rem;\n    overflow: hidden;\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/file-tree/index.ts",
+      "type": "registry:component",
+      "content": "export { default as FileTree } from \"./FileTree.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/file-tree/types.ts",
+      "type": "registry:component",
+      "content": "import type { FileTreeModel, FileTreeOptions } from \"@vite-hub/ui/file-tree\";\n\nexport interface FileTreeProps {\n  model?: FileTreeModel;\n  options?: Omit<FileTreeOptions, \"paths\">;\n  paths?: readonly string[];\n  searchLabel?: string;\n  selectedPath?: string;\n  defaultSelectedPath?: string;\n}\n\nexport interface FileTreeEmits {\n  \"update:selectedPath\": [path: string];\n}\n\nexport interface FileTreeExposed {\n  getModel: () => FileTreeModel | undefined;\n}\n"
+    }
+  ]
+}

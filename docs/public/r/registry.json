@@ -1758,6 +1758,146 @@
       ]
     },
     {
+      "name": "code-block",
+      "type": "registry:component",
+      "title": "Code block",
+      "description": "A frame for code with a header, a title, actions, a copy button, numbered lines, and added, removed, or highlighted lines. It does not highlight syntax: give it HTML from useHighlightedCode of @vite-hub/ui/highlight.",
+      "registryDependencies": [
+        "@vitehub/copy-button",
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/code-block/CodeBlock.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/CodeBlockActions.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/CodeBlockContent.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/CodeBlockCopyButton.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/CodeBlockFooter.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/CodeBlockHeader.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/CodeBlockLine.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/CodeBlockTitle.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/code-block.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "code-view",
+      "type": "registry:component",
+      "title": "Code view",
+      "description": "Diffs and files with syntax highlighting: a patch, two files, a parsed diff, one file, a file with conflicts, and a list of files. The Pierre engine loads from @vite-hub/ui/diffs only when one renders.",
+      "dependencies": [
+        "@vite-hub/ui@^0.6.1"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/code-view/CodeView.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/FileDiff.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/FileView.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/MultiFileDiff.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/PatchDiff.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/UnresolvedFile.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/code-view.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/renderers.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "file-tree",
+      "type": "registry:component",
+      "title": "File tree",
+      "description": "A file tree with search and a selected path, on the Pierre tree engine of @vite-hub/ui/file-tree.",
+      "dependencies": [
+        "@vite-hub/ui@^0.6.1"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/file-tree/FileTree.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/file-tree/file-tree.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/file-tree/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/file-tree/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
       "name": "example-status",
       "type": "registry:block",
       "title": "Status example",
@@ -2353,6 +2493,54 @@
       "files": [
         {
           "path": "components/vitehub/example-marker/MarkerExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-code-block",
+      "type": "registry:block",
+      "title": "Code block example",
+      "description": "Highlighted code with a title and a copy button, and a numbered diff with added and removed lines.",
+      "dependencies": [
+        "@vite-hub/ui@^0.6.1"
+      ],
+      "registryDependencies": [
+        "@vitehub/code-block"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-code-block/CodeBlockExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-code-view",
+      "type": "registry:block",
+      "title": "Code view example",
+      "description": "A patch shown as a diff.",
+      "registryDependencies": [
+        "@vitehub/code-view"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-code-view/CodeViewExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-file-tree",
+      "type": "registry:block",
+      "title": "File tree example",
+      "description": "A file tree with a selected file and the path it selects.",
+      "registryDependencies": [
+        "@vitehub/file-tree"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-file-tree/FileTreeExample.vue",
           "type": "registry:component"
         }
       ]
