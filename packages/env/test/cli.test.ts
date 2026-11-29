@@ -47,17 +47,17 @@ function feature(name: "check" | "list", inspect?: (input: EnvCliInspectInput) =
 
 const healthy: ServerEnvInspection = {
   entries: [
-    { masked: true, path: "env.server.apiToken", required: true, source: "env", status: "available" },
-    { masked: false, path: "env.server.region", required: true, source: "env", status: "defaulted" },
-    { masked: false, path: "env.server.label", required: false, source: "env", status: "missing" },
-    { masked: true, path: "env.server.remote", provider: "vault", required: true, source: "provider", status: "available" },
+    { secret: true, hasDefault: false, path: "env.server.apiToken", required: true, source: "env", status: "available" },
+    { secret: false, path: "env.server.region", hasDefault: true, required: true, source: "env", status: "defaulted" },
+    { secret: false, hasDefault: false, path: "env.server.label", required: false, source: "env", status: "missing" },
+    { secret: true, hasDefault: false, path: "env.server.remote", provider: "vault", required: true, source: "provider", status: "available" },
   ],
 }
 
 const broken: ServerEnvInspection = {
   entries: [
-    { masked: true, path: "env.server.apiToken", required: true, source: "env", status: "missing" },
-    { masked: false, path: "env.server.label", required: false, source: "env", status: "missing" },
+    { secret: true, hasDefault: false, path: "env.server.apiToken", required: true, source: "env", status: "missing" },
+    { secret: false, hasDefault: false, path: "env.server.label", required: false, source: "env", status: "missing" },
   ],
 }
 
@@ -70,11 +70,11 @@ describe("env CLI", () => {
   })
 
   it("treats only failing loadServerEnv() conditions as blocking", () => {
-    expect(isBlockingServerEnvEntry({ masked: false, required: false, source: "env", status: "missing" })).toBe(false)
-    expect(isBlockingServerEnvEntry({ masked: false, required: true, source: "env", status: "missing" })).toBe(true)
-    expect(isBlockingServerEnvEntry({ masked: false, required: false, source: "env", status: "invalid" })).toBe(true)
-    expect(isBlockingServerEnvEntry({ masked: false, required: false, source: "provider", status: "error" })).toBe(true)
-    expect(isBlockingServerEnvEntry({ masked: false, required: true, source: "env", status: "defaulted" })).toBe(false)
+    expect(isBlockingServerEnvEntry({ secret: false, hasDefault: false, required: false, source: "env", status: "missing" })).toBe(false)
+    expect(isBlockingServerEnvEntry({ secret: false, hasDefault: false, required: true, source: "env", status: "missing" })).toBe(true)
+    expect(isBlockingServerEnvEntry({ secret: false, hasDefault: false, required: false, source: "env", status: "invalid" })).toBe(true)
+    expect(isBlockingServerEnvEntry({ secret: false, hasDefault: false, required: false, source: "provider", status: "error" })).toBe(true)
+    expect(isBlockingServerEnvEntry({ secret: false, hasDefault: false, required: true, source: "env", status: "defaulted" })).toBe(false)
   })
 
   it("prints a status table and passes the selected stage", async () => {
