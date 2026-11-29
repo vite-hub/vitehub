@@ -25,8 +25,9 @@ export default defineSync({
 | `identify` | `({ request }) => user \| null` for apps with their own sign-in. It replaces the ViteHub Auth user. The account of queued writes is `user.id`. |
 | `schema` | A Standard Schema that checks the whole row after each insert and update. |
 | `subsets` | Column names that clients may narrow a pull or live stream by, such as `["issueId"]`. Cannot include the primary key. |
-| `actions` | Named writes with server logic, such as `{ complete: async ({ get, update }, { id }: { id: string }) => update(id, { done: true }) }`. The browser calls them as `store.actions.complete({ id })`. `sync("comments")` in an action writes another definition, and `local.sync("comments")` in an optimistic function changes its open stores. |
+| `actions` | Named writes with server logic, such as `{ complete: { args: v.object({ id: v.string() }), run: ({ update }, { id }) => update(id, { done: true }) } }`. The server checks `args` with the schema before `run`; an action without arguments can be a function. The browser calls them as `store.actions.complete({ id })`. `sync("comments")` in an action writes another definition, and `local.sync("comments")` in an optimistic function changes its open stores. |
 | `live` | `true` (default) lets browsers keep a live stream open. `false` leaves only pulls. |
+| `onCommit` | `({ request, user, session, mutations }) => void`, after the writes of a push are in the Database, such as `() => invalidateTag("feedback")`. An error is logged and keeps the writes. |
 
 Sync uses the default Database, else the only one. `defineSync()` throws `SYNC_UNSUPPORTED_TABLE` for a Postgres table, an integer key, a composite key, or a `blob({ mode: "buffer" })` column, and `SYNC_INVALID_DEFINITION` for other wrong options.
 

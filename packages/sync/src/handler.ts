@@ -12,6 +12,7 @@ import { liveResponse, wakeLiveStreams } from "./live.ts"
 import { syncPushLimit } from "./protocol.ts"
 import { allows, column, decode, mergeSubset, readSubset, readWhere, rowInScope, scopeSql } from "./scope.ts"
 
+import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { SQL } from "drizzle-orm"
 import type { BatchItem, BatchResponse } from "drizzle-orm/batch"
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core"
@@ -716,6 +717,19 @@ function isAction(value: unknown): value is LooseAction {
   return typeof value === "function"
 }
 
+function isSchema(value: unknown): value is StandardSchemaV1 {
+  return Boolean(value) && typeof value === "object" && typeof Reflect.get(Object(Reflect.get(Object(value), "~standard")), "validate") === "function"
+}
+
+function actionOf(definition: SyncDefinition, name: string): { run: LooseAction, args?: StandardSchemaV1 } | undefined {
+  const actions: unknown = definition.options.actions
+  const action: unknown = actions && typeof actions === "object" && Object.hasOwn(actions, name) ? Reflect.get(actions, name) : undefined
+  if (isAction(action)) return { run: action }
+  const run: unknown = Reflect.get(Object(action), "run")
+  const args: unknown = Reflect.get(Object(action), "args")
+  return isAction(run) && isSchema(args) ? { run, args } : undefined
+}
+
 function errorIssues(error: unknown): SyncWireError["issues"] {
   const issues: unknown = error && typeof error === "object" ? Reflect.get(error, "issues") : undefined
   if (!Array.isArray(issues) || !issues.length) return undefined
@@ -765,9 +779,17 @@ function actionRefusal(name: string, error: unknown): Refusal {
  * tables that the writes change.
  */
 async function runAction(scoped: Scoped, mutation: Extract<SyncMutation, { op: "action" }>, reads: Reads): Promise<[Refusal, undefined] | [undefined, { statements: Statement[], result: unknown, tables: Set<string> }]> {
-  const actions: unknown = scoped.definition.options.actions
-  const action: unknown = actions && typeof actions === "object" && Object.hasOwn(actions, mutation.name) ? Reflect.get(actions, mutation.name) : undefined
-  if (!isAction(action)) return [invalid(`This Sync definition has no action named ${JSON.stringify(mutation.name)}.`), undefined]
+  const action = actionOf(scoped.definition, mutation.name)
+  if (!action) return [invalid(`This Sync definition has no action named ${JSON.stringify(mutation.name)}.`), undefined]
+  let args = mutation.args
+  if (action.args) {
+    const checked = await action.args["~standard"].validate(args)
+    if (checked.issues) {
+      const issues = checked.issues.map(issue => ({ message: issue.message, ...(issuePath(issue.path) ? { path: issuePath(issue.path) } : {}) }))
+      return [{ error: syncErrors.SYNC_ACTION_REFUSED({ message: `The arguments of the action "${mutation.name}" do not match its schema.` }), issues }, undefined]
+    }
+    args = checked.value
+  }
   // `undefined` is the definition of the action, with the subset of the push.
   const writes: { target: string | undefined, write: Write }[] = []
   // The scopes of other definitions, by name. Each one resolves once, when the action reads or writes it first.
@@ -813,7 +835,7 @@ async function runAction(scoped: Scoped, mutation: Extract<SyncMutation, { op: "
   }
   let result: unknown
   try {
-    result = await action(context, mutation.args)
+    result = await action.run(context, args)
   }
   catch (error) {
     if (error === deferred) throw error
@@ -895,6 +917,18 @@ async function apply(scoped: Scoped, mutation: SyncMutation, touched: Set<string
       if (message) return rejected(id, invalid(`The Database refused the row: ${message}`))
       throw error
     }
+  }
+}
+
+async function commitHook(scoped: Scoped, mutations: readonly SyncMutation[], results: readonly SyncMutationResult[]): Promise<void> {
+  const { onCommit } = scoped.definition.options
+  if (!onCommit) return
+  const applied = new Set(results.filter(result => result.status === "applied").map(result => result.id))
+  try {
+    await onCommit({ ...scoped.context, mutations: mutations.filter(mutation => applied.has(mutation.id)) })
+  }
+  catch (error) {
+    console.error(`[vitehub] \`onCommit\` of the Sync definition "${scoped.name}" failed. The writes are saved.`, error)
   }
 }
 
@@ -1190,6 +1224,7 @@ export async function handleSyncRequest<TTable, TRow, TArgs>(name: string, defin
   if (results.some(result => result.status === "applied")) {
     for (const name of [table.name, ...touched]) wakeLiveStreams(services.db, name)
     await maybeCompact(scoped, services)
+    await commitHook(scoped, mutations, results)
   }
   return json(200, { results, pull: await pull(scoped, { cursor, scope: clientScope, version, paged, after }) })
 }

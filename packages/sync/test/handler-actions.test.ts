@@ -10,7 +10,7 @@ import { handleSyncRequest } from "../src/runtime.ts"
 import { createHarness, readEvents, teamsOf } from "./handler-harness.ts"
 
 import type { SyncMutation } from "../src/protocol.ts"
-import type { SyncDefinition } from "../src/types.ts"
+import type { SyncCommitContext, SyncDefinition } from "../src/types.ts"
 
 const cards = sqliteTable("cards", {
   id: text("id").primaryKey(),
@@ -428,5 +428,74 @@ describe("actions across definitions", () => {
     expect(status).toBe(200)
     expect(body.results).toEqual([{ id: "m1", status: "applied" }])
     expect(await app.db.select().from(cards)).toMatchObject([{ id: "c1", title: "Card!", reviews: 1 }])
+  })
+})
+
+describe("action schemas and onCommit", () => {
+  const rating = v.object({ id: v.string(), rating: v.pipe(v.number(), v.integer(), v.minValue(1, "Rate from 1 to 5."), v.maxValue(5, "Rate from 1 to 5.")), title: v.optional(v.pipe(v.string(), v.trim())) })
+
+  async function schemaSetup(onCommit: (context: SyncCommitContext) => unknown) {
+    const app = await createHarness({
+      name: "cards",
+      ddl: [ddl],
+      definition: defineSync({
+        table: cards,
+        where: ({ user }) => user ? { teamId: teamsOf(user) } : false,
+        actions: {
+          rate: {
+            args: rating,
+            run: async ({ get, update }, { id, rating, title }) => {
+              const card = await get(id)
+              if (!card) throw new HttpError(404, "No such card.")
+              update(id, { rating: card.rating + rating, reviews: card.reviews + 1, ...(title ? { title } : {}) })
+            },
+          },
+        },
+        onCommit,
+      }),
+    })
+    await app.db.insert(cards).values({ id: "c1", teamId: "a", title: "Card" })
+    return app
+  }
+
+  it("checks the arguments with the schema, and passes its output to run", async () => {
+    const app = await schemaSetup(() => {})
+    const held = await app.start(dave)
+    const { body } = await app.push(dave, { ...as(held), cursor: held.cursor, mutations: [action("m1", "rate", { id: "c1", rating: 9 }), action("m2", "rate", { id: "c1", rating: 4, title: "  Trimmed  " })] })
+    expect(body.results).toEqual([
+      { id: "m1", status: "rejected", error: { code: "SYNC_ACTION_REFUSED", message: "The arguments of the action \"rate\" do not match its schema.", issues: [{ path: "rating", message: "Rate from 1 to 5." }] } },
+      { id: "m2", status: "applied" },
+    ])
+    expect(await app.db.select().from(cards)).toMatchObject([{ id: "c1", title: "Trimmed", rating: 4, reviews: 1 }])
+  })
+
+  it("runs onCommit once per push, after the writes are in the Database, with the applied mutations", async () => {
+    const seen: unknown[] = []
+    const app = await schemaSetup(async ({ mutations, user }) => {
+      seen.push({ user: user?.id, mutations, rows: await app.db.select().from(cards) })
+    })
+    const held = await app.start(dave)
+    const refused = await app.push(dave, { ...as(held), cursor: held.cursor, mutations: [action("m1", "rate", { id: "c1", rating: 0 })] })
+    expect(refused.body.results).toMatchObject([{ id: "m1", status: "rejected" }])
+    expect(seen).toEqual([])
+    await app.push(dave, { ...as(held), cursor: held.cursor, mutations: [action("m2", "rate", { id: "c1", rating: 0 }), action("m3", "rate", { id: "c1", rating: 3 }), { id: "m4", op: "update", key: "c1", patch: { title: "Renamed" } }] })
+    expect(seen).toEqual([{
+      user: "dave",
+      mutations: [action("m3", "rate", { id: "c1", rating: 3 }), { id: "m4", op: "update", key: "c1", patch: { title: "Renamed" } }],
+      rows: [expect.objectContaining({ id: "c1", title: "Renamed", rating: 3 })],
+    }])
+  })
+
+  it("keeps the writes when onCommit throws, and logs the error", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const app = await schemaSetup(() => {
+      throw new Error("cache down")
+    })
+    const held = await app.start(dave)
+    const { status, body } = await app.push(dave, { ...as(held), cursor: held.cursor, mutations: [action("m1", "rate", { id: "c1", rating: 2 })] })
+    expect(status).toBe(200)
+    expect(body.results).toEqual([{ id: "m1", status: "applied" }])
+    expect(await app.db.select().from(cards)).toMatchObject([{ id: "c1", rating: 2 }])
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("`onCommit` of the Sync definition \"cards\" failed"), expect.objectContaining({ message: "cache down" }))
   })
 })

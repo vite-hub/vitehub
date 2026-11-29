@@ -1,6 +1,6 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 
-import type { SyncKey } from "./protocol.ts"
+import type { SyncKey, SyncMutation } from "./protocol.ts"
 
 /**
  * The caller of a Sync request. `user` comes from `identify` when the definition has it, else from ViteHub Auth when the
@@ -75,8 +75,31 @@ export interface SyncActionContext<TRow> extends SyncContext, SyncActionRows<TRo
  */
 export type SyncActionFunction<TRow, TArgs> = (context: SyncActionContext<TRow>, args: TArgs) => unknown
 
+/**
+ * An action with a schema for its arguments, such as `{ args: v.object({ id: v.string() }), run: ({ update }, { id }) =>
+ * update(id, { done: true }) }`. The server checks the arguments before `run`, and refuses the call with
+ * `SYNC_ACTION_REFUSED` and the schema `issues` when they do not match. `run` gets the output of the schema.
+ */
+export interface SyncSchemaAction<TRow, TArgs> {
+  args: StandardSchemaV1<unknown, TArgs>
+  run: SyncActionFunction<TRow, TArgs>
+}
+
+/**
+ * An action: `{ args, run }` with a schema for the arguments, or a function. TypeScript infers the arguments of
+ * `{ args, run }` from the schema, so give every action that takes arguments a schema: an annotated function next to
+ * it gets `unknown` arguments.
+ */
+export type SyncAction<TRow, TArgs> = SyncActionFunction<TRow, TArgs> | SyncSchemaAction<TRow, TArgs>
+
 /** The actions of a definition, by name. `TArgs` maps each action name to the type of its arguments. */
-export type SyncActions<TRow, TArgs> = { [TName in keyof TArgs]: SyncActionFunction<TRow, TArgs[TName]> }
+export type SyncActions<TRow, TArgs> = { [TName in keyof TArgs]: SyncAction<TRow, TArgs[TName]> }
+
+/**
+ * What `onCommit` gets: the caller and the mutations of one push that the server applied, in order. An action is
+ * `{ op: "action", name, args }`.
+ */
+export type SyncCommitContext = SyncContext & { mutations: SyncMutation[] }
 
 /** Options of `defineSync()`. `TTable` is a Drizzle SQLite table with one text primary key column. */
 export interface DefineSyncOptions<TTable, TRow = InferSyncTableRow<TTable>, TArgs = Record<string, never>, TSubset extends string = keyof TRow & string> {
@@ -109,8 +132,17 @@ export interface DefineSyncOptions<TTable, TRow = InferSyncTableRow<TTable>, TAr
    * @experimental
    */
   identify?: (context: { request: Request }) => SyncUser | null | Promise<SyncUser | null>
-  /** Named writes with server logic, called from the browser as `todos.actions.<name>(args)`. */
+  /**
+   * Named writes with server logic, called from the browser as `todos.actions.<name>(args)`. Give an action
+   * `{ args, run }` to check its arguments with a schema.
+   */
   actions?: SyncActions<TRow, TArgs>
+  /**
+   * Runs after the writes of a push are in the Database, once for each push that applied a mutation of this
+   * definition, such as `onCommit: () => invalidateTag("feedback")`. The push answers after it returns. An error is
+   * logged and does not undo the writes.
+   */
+  onCommit?: (context: SyncCommitContext) => unknown
   /**
    * `true` (the default) lets browsers keep a live stream open, so changes show within a second. `false` leaves only
    * pulls on focus, on reconnect, on a timer and after writes.

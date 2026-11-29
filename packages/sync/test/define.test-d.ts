@@ -1,9 +1,10 @@
 import { blob, integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
+import * as v from "valibot"
 import { expectTypeOf, it } from "vitest"
 
 import { defineSync } from "../src/index.ts"
 
-import type { InferSyncActions, InferSyncRow, InferSyncSubsets, SyncDefinition, SyncJsonRow, SyncRowOf } from "../src/index.ts"
+import type { InferSyncActions, InferSyncRow, InferSyncSubsets, SyncDefinition, SyncJsonRow, SyncRowOf, SyncUser } from "../src/index.ts"
 
 const todos = sqliteTable("todos", { id: text("id").primaryKey(), ownerId: text("owner_id").notNull(), done: integer("done", { mode: "boolean" }).notNull() })
 
@@ -129,4 +130,43 @@ declare global {
 it("types two definitions whose actions write each other", () => {
   expectTypeOf<InferSyncActions<typeof issuesSync>>().toEqualTypeOf<{ open: { title: string, body: string } }>()
   expectTypeOf<SyncRowOf<"cycleComments">>().toEqualTypeOf<{ id: string, issueId: string, body: string }>()
+})
+
+it("infers the arguments of an action from its schema", () => {
+  const definition = defineSync({
+    table: todos,
+    where: () => ({}),
+    actions: {
+      complete: {
+        args: v.object({ id: v.string(), done: v.optional(v.boolean(), true) }),
+        run: ({ update }, args) => {
+          expectTypeOf(args).toEqualTypeOf<{ id: string, done: boolean }>()
+          update(args.id, { done: args.done })
+          // @ts-expect-error The rows of todos have no `title`.
+          update(args.id, { title: "x" })
+        },
+      },
+      reset: ({ update }) => update("all", { done: false }),
+    },
+    onCommit: ({ mutations, user }) => {
+      expectTypeOf(mutations[0]!.id).toEqualTypeOf<string>()
+      expectTypeOf(user).toEqualTypeOf<SyncUser | null>()
+    },
+  })
+  expectTypeOf<InferSyncActions<typeof definition>>().toEqualTypeOf<{ complete: { id: string, done: boolean }, reset: unknown }>()
+  defineSync({
+    table: todos,
+    where: () => ({}),
+    // @ts-expect-error `run` gets the output of the schema.
+    actions: { wrong: { args: v.object({ id: v.string() }), run: (_context, args: { id: number }) => args } },
+  })
+  defineSync({
+    table: todos,
+    where: () => ({}),
+    actions: {
+      complete: { args: v.object({ id: v.string() }), run: ({ update }, { id }) => update(id, { done: true }) },
+      // @ts-expect-error Next to `{ args, run }`, an action that takes arguments needs a schema too.
+      rename: ({ update }, { id }: { id: string }) => update(id, { done: false }),
+    },
+  })
 })
