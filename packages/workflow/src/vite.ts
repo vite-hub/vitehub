@@ -637,10 +637,12 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
             workspaceRuntime: internalOptions.workspaceRuntimeModule,
             workspaceDependencies: internalOptions.workspaceDependencyRuntimeImports,
           }, nitroServerDirs, internalOptions.includeUserAppEntry, agentWorkflowRegistryTransform(config.plugins), config.root, undefined, undefined, true)
+          const nitroAliases = nitro.options.alias ?? {}
           const aliases = {
-            ...nitro.options.alias,
+            ...nitroAliases,
             ...await providerImportAliases(config),
             ...providerRuntimeImportAliases("vercel", undefined, getProviderOutputCatalog(config)),
+            ...Object.fromEntries(Object.entries(nitroAliases).filter(([find]) => find.startsWith("@vite-hub/") || find.startsWith("#vitehub/"))),
           }
           await writeNitroVercelNativeWorkflowOutput(rootDir, artifacts, aliases, resolveViteHubBundleDefines(config))
         })
