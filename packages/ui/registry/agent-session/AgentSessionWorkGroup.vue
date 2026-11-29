@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { Brain, ChevronDown, CircleX, FileText, FilePenLine, Globe, ListChecks, Plug, Search, Sparkles, Terminal, Wrench } from "@lucide/vue";
-import { Comment, Fragment, computed, isVNode, ref, type Component, type VNode, type VNodeArrayChildren } from "vue";
+import { Comment, Fragment, computed, isVNode, ref, type Component, type PropType, type VNode, type VNodeArrayChildren } from "vue";
 import type { AgentSessionWorkEntry, AgentSessionWorkGroupProps, AgentSessionWorkGroupSlots, AgentSessionWorkKind } from "./types.ts";
 
 defineOptions({ name: "AgentSessionWorkGroup" });
-const { label, entries, defaultOpen = false } = defineProps<AgentSessionWorkGroupProps>();
+const { label, entries, defaultOpen } = defineProps({
+  label: String,
+  entries: { type: Array as PropType<AgentSessionWorkGroupProps["entries"]>, required: true },
+  defaultOpen: { type: Boolean, default: false },
+});
 const slots = defineSlots<AgentSessionWorkGroupSlots>();
 
 const icons: Record<AgentSessionWorkKind, Component> = {

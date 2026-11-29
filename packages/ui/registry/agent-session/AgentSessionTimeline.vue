@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { Markdown } from "@vite-hub/ui/markdown";
+import type { PropType } from "vue";
 import AgentSessionUserMessage from "./AgentSessionUserMessage.vue";
 import AgentSessionWorkGroup from "./AgentSessionWorkGroup.vue";
 import type { AgentSessionTimelineProps, AgentSessionTimelineSlots } from "./types.ts";
 
 defineOptions({ name: "AgentSessionTimeline" });
-const { items } = defineProps<AgentSessionTimelineProps>();
+const { items } = defineProps({
+  items: { type: Array as PropType<AgentSessionTimelineProps["items"]>, required: true },
+});
 defineSlots<AgentSessionTimelineSlots>();
 </script>
 

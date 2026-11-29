@@ -13,12 +13,12 @@ export interface TraceRunData {
   steps: TraceRunStep[];
 }
 
-export interface TraceRunProps {
-  run: TraceRunData;
+export interface TraceRunProps<Run extends TraceRunData = TraceRunData> {
+  run: Run;
   defaultOpen?: boolean;
 }
 
-export interface TraceRunSlots {
-  title?: (props: { run: TraceRunData }) => unknown;
-  step?: (props: { step: TraceRunStep }) => unknown;
+export interface TraceRunSlots<Run extends TraceRunData = TraceRunData> {
+  title?: (props: { run: Run }) => unknown;
+  step?: (props: { step: Run["steps"][number] }) => unknown;
 }

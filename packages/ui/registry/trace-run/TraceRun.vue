@@ -1,8 +1,8 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="Run extends TraceRunData">
 import "../core/vitehub.css";
 import "./trace-run.css";
 import { Circle, CircleCheck, CircleDashed, CircleMinus, CircleX } from "@lucide/vue";
-import type { Component } from "vue";
+import type { Component, PropType } from "vue";
 import { CodeBlock, CodeBlockContent } from "../code-block/index.ts";
 import {
   Trace,
@@ -15,11 +15,14 @@ import {
   TraceTitle,
 } from "../trace/index.ts";
 import { attributesOf, describeStatus, lineStatus, payloadText } from "./format.ts";
-import type { TraceRunProps, TraceRunSlots } from "./types.ts";
+import type { TraceRunData, TraceRunSlots } from "./types.ts";
 
 defineOptions({ name: "TraceRun" });
-const { run, defaultOpen = false } = defineProps<TraceRunProps>();
-defineSlots<TraceRunSlots>();
+const { run, defaultOpen } = defineProps({
+  run: { type: Object as PropType<Run>, required: true },
+  defaultOpen: { type: Boolean, default: false },
+});
+defineSlots<TraceRunSlots<Run>>();
 
 const icons: Record<string, Component> = { cancelled: CircleMinus, completed: CircleCheck, failed: CircleX, running: CircleDashed };
 const iconOf = (status: string) => (Object.hasOwn(icons, status) ? icons[status] : Circle);

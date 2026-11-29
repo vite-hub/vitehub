@@ -3,30 +3,30 @@ import "../core/vitehub.css";
 import "./agent-session.css";
 import { Bot, Maximize2, Minimize2, PanelRight, Plus, SquareMenu, X } from "@lucide/vue";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/vue/tabs";
-import { computed, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch, type PropType } from "vue";
 import AgentSessionTitle from "./AgentSessionTitle.vue";
 import { DETAILS_WIDTH, LANE_MAX_WIDTH, PANEL_MIN_WIDTH, readLayout, writeLayout } from "./layout.ts";
 import { agentSessionProviderLabel, providerLogo } from "./providers.ts";
 import type { AgentSessionEmits, AgentSessionExposed, AgentSessionProps, AgentSessionSlots } from "./types.ts";
 
 defineOptions({ name: "AgentSession", inheritAttrs: false });
-const {
-  title,
-  subtitle,
-  provider,
-  surfaces = [],
-  storageKey,
-  surface = undefined,
-  defaultSurface = null,
-  panelOpen: panelOpenProp = undefined,
-  defaultPanelOpen = false,
-  maximized: maximizedProp = undefined,
-  defaultMaximized = false,
-  defaultDetailsClosed = false,
-  defaultWidth = 560,
-} = defineProps<AgentSessionProps>();
+const { title, subtitle, provider, surfaces, storageKey, surface, defaultSurface, panelOpen: panelOpenProp, defaultPanelOpen, maximized: maximizedProp, defaultMaximized, defaultDetailsClosed, defaultWidth } = defineProps({
+  title: { type: String, required: true },
+  subtitle: String,
+  provider: String,
+  surfaces: { type: Array as PropType<AgentSessionProps["surfaces"]>, default: () => [] },
+  storageKey: String,
+  surface: { type: [String, null] as PropType<AgentSessionProps["surface"]> },
+  defaultSurface: { type: [String, null] as PropType<AgentSessionProps["defaultSurface"]>, default: null },
+  panelOpen: { type: Boolean, default: undefined },
+  defaultPanelOpen: { type: Boolean, default: false },
+  maximized: { type: Boolean, default: undefined },
+  defaultMaximized: { type: Boolean, default: false },
+  defaultDetailsClosed: { type: Boolean, default: false },
+  defaultWidth: { type: Number, default: 560 },
+});
 const emit = defineEmits<AgentSessionEmits>();
-const slots = defineSlots<AgentSessionSlots>();
+defineSlots<AgentSessionSlots>();
 
 const known = (id: string | null | undefined) => surfaces.some((item) => item.id === id);
 
@@ -222,7 +222,7 @@ function launcherKeys(event: KeyboardEvent) {
 }
 
 const open = computed(() => panelOpen.value && surfaces.length > 0);
-const showDetails = computed(() => Boolean(slots.details) && (detailsInline.value ? detailsOpen.value : popoverOpen.value));
+const showDetails = computed(() => detailsInline.value ? detailsOpen.value : popoverOpen.value);
 const current = computed(() => surfaces.find((item) => item.id === active.value));
 const surfaceById = computed(() => new Map(surfaces.map((item) => [item.id, item])));
 const closable = computed(() => visibleTabs.value.length > 1);
@@ -247,7 +247,7 @@ function closeWithMiddleClick(event: MouseEvent, id: string) {
     :aria-label="($attrs['aria-label'] as string | undefined) ?? title"
     :data-panel-open="open ? '' : undefined"
     :data-maximized="open && maximized ? '' : undefined"
-    :data-details="showDetails ? (detailsInline ? 'inline' : 'popover') : undefined"
+    :data-details="$slots.details && showDetails ? (detailsInline ? 'inline' : 'popover') : undefined"
     :style="{ '--vh-agent-panel-width': `${width}px` }"
   >
     <div data-slot="agent-session-main">

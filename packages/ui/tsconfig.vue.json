@@ -14,7 +14,8 @@
     "src/components/trace-run.ts",
     "src/components/agent-session.ts",
     "test/agent-session.test.ts",
-    "test/trace.test.ts"
+    "test/trace.test.ts",
+    "test/trace-run-consumer.vue"
   ],
   "exclude": ["dist", "node_modules"]
 }

@@ -2,7 +2,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
 import { Files, List } from "@lucide/vue";
-import { Comment, Fragment, h } from "vue";
+import { Comment, Fragment, h, nextTick, ref } from "vue";
 import { AgentSession, AgentSessionDetailsRow, AgentSessionTimeline, agentSessionProviderLabel } from "../src/agent-session.ts";
 
 const surfaces = [
@@ -174,6 +174,34 @@ it("starts with the inline details card open unless defaultDetailsClosed is set"
     open.unmount();
     closed.unmount();
   } finally {
+    width.mockRestore();
+  }
+});
+
+it("reserves timeline space when the details slot arrives after mount", async () => {
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private readonly callback: () => void) {}
+    observe() { this.callback(); }
+    disconnect() {}
+  });
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+  const loaded = ref(false);
+  const wrapper = mount({
+    render: () => h(AgentSession, { title: "Session" }, loaded.value ? { details: () => h("p", "Details") } : {}),
+  });
+  try {
+    await flushPromises();
+    expect(wrapper.attributes()).not.toHaveProperty("data-details");
+    loaded.value = true;
+    await nextTick();
+    expect(wrapper.get("[data-slot='agent-session-details']").text()).toBe("Details");
+    expect(wrapper.attributes("data-details")).toBe("inline");
+    loaded.value = false;
+    await nextTick();
+    expect(wrapper.find("[data-slot='agent-session-details']").exists()).toBe(false);
+    expect(wrapper.attributes()).not.toHaveProperty("data-details");
+  } finally {
+    wrapper.unmount();
     width.mockRestore();
   }
 });
