@@ -373,6 +373,18 @@ describe("vitehub remove", () => {
 
   it.each([
     {
+      config: '{ host: "vercel", rateLimit: true, kv: true }',
+      feature: "rateLimit",
+      packages: ["@vite-hub/rate-limit", "@vite-hub/kv", "@upstash/redis"],
+      uninstall: ["@vite-hub/rate-limit"],
+    },
+    {
+      config: '{ host: "vercel", rateLimit: true }',
+      feature: "rateLimit",
+      packages: ["@vite-hub/rate-limit", "@vite-hub/kv", "@upstash/redis"],
+      uninstall: ["@vite-hub/rate-limit", "@vite-hub/kv", "@upstash/redis"],
+    },
+    {
       config: '{ host: "netlify", agent: true, console: { auth: false } }',
       feature: "console",
       packages: ["@vite-hub/agent", "@libsql/client", "drizzle-orm"],
@@ -410,6 +422,8 @@ describe("vitehub remove", () => {
 
   it.each([
     { by: "cache", feature: "kv", options: 'host: "netlify", cache: { driver: "kv" }, kv: { driver: "upstash" }' },
+    { by: "rateLimit", feature: "kv", options: 'host: "vercel", rateLimit: true, kv: { driver: "redis" }' },
+    { by: "rateLimit", feature: "kv", options: 'host: "vercel", rateLimit: { driver: "kv" }' },
     { by: "agent", feature: "database", options: 'agent: { invocations: "database" }, database: true' },
     { by: "agent", feature: "database", options: 'agent: { invocations: { store: "database" } }, database: true' },
     { by: "observability", feature: "agent", options: 'observability: { service: "app", papercuts: true }, agent: true, console: { auth: false }' },
