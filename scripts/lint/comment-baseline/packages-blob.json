@@ -95,6 +95,5 @@
   "packages/blob/test/upload.test.ts": 3,
   "packages/blob/test/vercel-bundled-errors.test.ts": 1,
   "packages/blob/test/vercel-store-access.test.ts": 1,
-  "packages/blob/test/vite.test.ts": 12,
   "packages/blob/vite.config.ts": 4
 }

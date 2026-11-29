@@ -171,7 +171,6 @@
   "packages/ui/test/motion-spring.test.ts": 5,
   "packages/ui/test/motion-travel.test.ts": 1,
   "packages/ui/test/nuxt-ui-components.test.ts": 1,
-  "packages/ui/test/nuxt.test.ts": 4,
   "packages/ui/test/package.test.ts": 8,
   "packages/ui/test/parts.test.ts": 3,
   "packages/ui/test/playground.test.ts": 4,
