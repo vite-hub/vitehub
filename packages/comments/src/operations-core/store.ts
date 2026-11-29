@@ -141,10 +141,6 @@ function isUniqueViolation(error: unknown): boolean {
   return false
 }
 
-function escapeLike(value: string): string {
-  return value.replaceAll(/[%_\\]/g, "\\$&")
-}
-
 export interface NewMessage {
   actor?: CommentActor
   attachments: string[]
@@ -219,9 +215,13 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
   const db = database
   const postgres = is(messages, PgTable)
 
+  // D1 rejects LIKE patterns over 50 bytes, so text search uses instr/strpos.
+  function contains(text: SQLWrapper, value: string) {
+    return postgres ? sql`strpos(${text}, ${value}) > 0` : sql`instr(${text}, ${value}) > 0`
+  }
+
   function containsQuotedString(column: SQLWrapper, value: string) {
-    const quoted = JSON.stringify(value)
-    return postgres ? sql`strpos(${column}, ${quoted}) > 0` : sql`instr(${column}, ${quoted}) > 0`
+    return contains(column, JSON.stringify(value))
   }
 
   async function attach(rows: ThreadRow[]): Promise<CommentThread[]> {
@@ -401,7 +401,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
         ...(query.mine ? [query.userId ? eq(threads.authorId, query.userId) : sql`1 = 0`] : []),
         ...(query.mentions
           ? [query.userId
-              ? sql`exists (select 1 from ${messages} where ${messages.threadId} = ${threads.id} and ${messages.mentions} like ${`%${escapeLike(JSON.stringify(query.userId))}%`} escape '\\')`
+              ? sql`exists (select 1 from ${messages} where ${messages.threadId} = ${threads.id} and ${containsQuotedString(messages.mentions, query.userId)})`
               : sql`1 = 0`]
           : []),
         ...(before ? [or(lt(threads.updatedAt, before.updatedAt), and(eq(threads.updatedAt, before.updatedAt), lt(threads.id, before.id)))!] : []),
@@ -599,8 +599,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       return [...seen.values()]
     },
     async knownUsers(query, limit, canRead) {
-      const pattern = `%${escapeLike(query.toLowerCase())}%`
-      const matching = sql`lower(coalesce(${messages.authorName}, ${messages.authorId})) like ${pattern} escape '\\'`
+      const matching = contains(sql`lower(coalesce(${messages.authorName}, ${messages.authorId}))`, query.toLowerCase())
       const seen = new Map<string, CommentUser>()
       const readable = candidateThreadAccess(canRead)
       let before: { createdAt: number, messageId: string } | undefined

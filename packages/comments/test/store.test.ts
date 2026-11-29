@@ -174,6 +174,21 @@ describe("on a Database with the D1 limit of 50 bytes per LIKE pattern", () => {
     expect(page.cursor).toBeUndefined()
   })
 
+  it("lists the threads that mention a person with a long id, and not those of an id with the same end", async () => {
+    const store = createCommentsStore(createD1LimitedDatabase())
+    const person = `github:${end}`
+    const wanted = await store.createThread({ ...thread("Look, Ada"), mentions: [person] })
+    await store.createThread({ ...thread("Look, other"), mentions: [`gitlab:${end}`] })
+    expect((await store.list({ mentions: true, userId: person })).map(entry => entry.id)).toEqual([wanted.id])
+  })
+
+  it("finds people by a search longer than a LIKE pattern", async () => {
+    const store = createCommentsStore(createD1LimitedDatabase())
+    const name = `Ada ${"Lovelace ".repeat(6)}of Ockham`
+    await store.createThread({ ...thread("Look"), author: { id: "ada", name } })
+    expect(await store.knownUsers(name.toUpperCase(), 1, async () => true)).toEqual([{ id: "ada", name }])
+  })
+
   it("deletes a person with a long id who resolved a thread", async () => {
     const store = createCommentsStore(createD1LimitedDatabase())
     const person = { id: `github:${end}`, name: "Ada" }
