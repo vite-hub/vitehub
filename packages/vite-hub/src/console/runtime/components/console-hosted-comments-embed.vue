@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "@vite-hub/ui";
+import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from "@vite-hub/ui";
 import { computed, ref } from "vue";
 
 import { canManageConsoleProjects, useConsoleProjects } from "../client/project-session";
@@ -62,20 +62,16 @@ function opened(event: Event): void {
 <template>
   <div class="grid gap-5">
     <ConsoleCopyPrompt :prompt="prompt">
-      <p class="text-sm text-pretty text-muted">Add this script to the registered page and the pages you want to review. The registered page completes sign-in.</p>
       <CodeBlock size="sm">
-        <CodeBlockHeader>
-          <CodeBlockTitle>Hosted Comments script</CodeBlockTitle>
-          <CodeBlockActions>
-            <CodeBlockCopyButton :value="code" aria-label="Copy the Hosted Comments script" color="neutral" @error="toast.error('The browser blocked the clipboard. Select the script and copy it.')" />
-          </CodeBlockActions>
-        </CodeBlockHeader>
-        <CodeBlockContent wrap class="break-all text-[13px] text-highlighted">{{ code }}</CodeBlockContent>
+        <CodeBlockActions>
+          <CodeBlockCopyButton :value="code" aria-label="Copy the Hosted Comments script" color="neutral" @error="toast.error('The browser blocked the clipboard. Select the script and copy it.')" />
+        </CodeBlockActions>
+        <CodeBlockContent wrap class="break-all pr-10 pointer-coarse:pr-14 text-[13px] text-highlighted">{{ code }}</CodeBlockContent>
       </CodeBlock>
     </ConsoleCopyPrompt>
-    <details class="vitehub-guest-access group grid gap-3" @toggle="opened">
-      <summary class="inline-flex cursor-pointer items-center gap-1 rounded-sm text-sm font-medium text-highlighted">
-        <Icon name="i-lucide-chevron-right" class="size-4 shrink-0 transition-transform duration-150 ease-out group-open:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
+    <details class="group grid gap-3" @toggle="opened">
+      <summary class="inline-flex cursor-pointer list-none items-center gap-1.5 justify-self-start rounded-md text-sm font-medium text-highlighted select-none [&::-webkit-details-marker]:hidden">
+        <Icon name="i-lucide-chevron-right" class="size-4 text-muted group-open:rotate-90" aria-hidden="true" />
         Guest access
       </summary>
       <p v-if="!manage" class="mt-3 text-sm text-muted">Owners and admins of the team invite and remove guests.</p>
@@ -113,13 +109,3 @@ function opened(event: Event): void {
     </details>
   </div>
 </template>
-
-<style>
-.vitehub-guest-access > summary {
-  list-style: none;
-}
-
-.vitehub-guest-access > summary::-webkit-details-marker {
-  display: none;
-}
-</style>

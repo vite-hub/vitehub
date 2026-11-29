@@ -7,6 +7,7 @@ import { checkConsoleAccountProject } from "../client/account";
 import { consoleLinkPrompt } from "../client/prompts/connect";
 import { openAccountProject } from "../client/project-session";
 import { consoleProjectHost } from "../client/projects";
+import { hostedCommentsInstallInstructions } from "../client/site-access";
 import { useConsoleToast } from "../client/toast";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
@@ -49,7 +50,10 @@ async function check(): Promise<void> {
 
 <template>
   <div v-if="project.publicKey === null" class="grid max-w-2xl gap-6">
-    <ConsoleHostedCommentsEmbed :project-id="project.id" />
+    <div class="grid gap-3">
+      <p class="text-sm text-pretty text-muted">{{ hostedCommentsInstallInstructions }}</p>
+      <ConsoleHostedCommentsEmbed :project-id="project.id" />
+    </div>
     <div class="flex flex-wrap gap-2">
       <UButton icon="i-lucide-external-link" label="Open site" :to="`${project.url}?vitehub`" target="_blank" rel="noopener" />
       <UButton color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${name}`" @click="unlinking = true" />
