@@ -18,13 +18,13 @@ Provider output is the cron config that the build writes for your host.
 | --- | --- | --- |
 | `auto` | Picks the output for the current build. | Default for Vite projects. |
 | `standalone` | Writes the build host's wake output outside Nitro. | ViteHub writes the output. For another host, build for that host. |
-| `nitro` | Writes Nitro output: the Cloudflare module and plugin, or the Netlify scheduled functions. | Nitro sets up the host's cron. |
+| `nitro` | Writes Nitro output: the Cloudflare module and plugin, the Vercel cron routes, or the Netlify scheduled functions. | Nitro sets up the host's cron. |
 | `false` | Writes nothing. | Runtime helpers still work when you start runs yourself. |
 
 | Host | Static Schedule output |
 | --- | --- |
 | Cloudflare | Cron triggers and the Cloudflare schedule entry. |
-| Vercel | Vercel cron output. Set `CRON_SECRET` in the Vercel project: without it, the cron function returns `401` and no schedule runs. See [Vercel Cron Jobs](/docs/guides/vercel-cron-jobs#set-cron_secret). |
+| Vercel | One cron entry per schedule. In a Nitro build, `auto` and `nitro` add its route to Nitro's server function, so it has the same plugins, Database, and other primitives as a request. `standalone` bundles one function per schedule outside Nitro, without them. Set `CRON_SECRET` in the Vercel project: without it, the cron route returns `401` and no schedule runs. See [Vercel Cron Jobs](/docs/guides/vercel-cron-jobs#set-cron_secret). |
 | Netlify | One scheduled function per schedule. In a Nitro build, `auto` and `nitro` write each one next to Nitro's server function with its own server bundle copy, so it has the same plugins, Database, and other primitives as a request. `standalone` bundles it outside Nitro, without them. |
 | Deno | `.output/schedule/deno-cron.mjs` registers each Schedule with `Deno.cron`. The generated `.output/main.ts` loads it before the server. Like `standalone` output, it runs without Nitro plugins. |
 | Node or Docker | None. The Process Runtime (`runtime: { driver: 'process' }`) runs schedules in the server process. |
