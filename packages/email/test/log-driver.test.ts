@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { env } from "@vite-hub/env"
 
 import { createEmail } from "../src/client.ts"
 import logEmailDriver from "../src/drivers/log.ts"
@@ -19,6 +20,7 @@ const message: EmailMessage = { from: "team@example.com", subject: "Join the tea
 
 afterEach(async () => {
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
   vi.resetModules()
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.email.outbox"))
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.email.definition"))
@@ -77,6 +79,18 @@ describe("log Email driver", () => {
   it("marks provider definitions as able to send", async () => {
     const { definition } = await generatedDefinition({ driver: "resend", options: { apiKey: "re_test" } }, "build")
     expect(definition?.canSend).toBe(true)
+  })
+
+  it("keeps canSend for a provider in the vite dev outbox, also without its key", async () => {
+    vi.stubEnv("RESEND_API_KEY", undefined)
+    vi.stubEnv("VITEHUB_OPTIONS_API_KEY", undefined)
+    const { definition } = await generatedDefinition({ driver: "resend", options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) } }, "serve")
+    expect(definition?.canSend).toBe(true)
+  })
+
+  it("checks the Cloudflare EMAIL binding for canSend", async () => {
+    const { code } = await generatedDefinition({ driver: "cloudflare" }, "build", "cloudflare")
+    expect(code).toMatch(/canSend\(\) ?\{ ?try ?\{ ?resolveOptions\(\); ?return \w+\.EMAIL ?!== ?(void 0|undefined)/)
   })
 
   it("runs in vite dev with outbox: false and no remote, and prints no remote notice", async () => {

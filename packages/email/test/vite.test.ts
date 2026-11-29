@@ -1008,8 +1008,36 @@ describe("hubEmail", () => {
     await expect(send).rejects.toMatchObject({
       cause: { cause: { code: "ENV_REQUIRED_MISSING" }, code: "NOT_CONFIGURED", driver: "resend" },
       code: "EMAIL_NOT_CONFIGURED",
-      message: "The options of the resend Email driver are not valid.",
+      message: "The options of the resend Email driver are not valid. Required Env value env.server.apiKey is missing. Set VITEHUB_OPTIONS_API_KEY or RESEND_API_KEY.",
     })
+  })
+
+  it("reads the provider key at runtime, so one build sends when the host sets it", async () => {
+    const root = await createTempProject()
+    vi.stubEnv("RESEND_API_KEY", undefined)
+    vi.stubEnv("VITEHUB_OPTIONS_API_KEY", undefined)
+    const plugin = hubEmail({
+      driver: "resend",
+      options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) },
+    })
+    await resolvePlugin(plugin, root)
+    // SAFETY: the generated definition default-exports the createEmail definition shape with `canSend`.
+    const module = await import(pathToFileURL(plugin.api.getDefinition()!.handler).href) as { default: Parameters<typeof createEmail>[0] & { canSend: boolean } }
+    const message = { from: "app@example.com", subject: "hello", text: "Hi", to: "ada@example.com" }
+
+    expect(module.default.canSend).toBe(false)
+    await expect(createEmail(module.default).send(message)).rejects.toMatchObject({ code: "EMAIL_NOT_CONFIGURED", message: expect.stringContaining("RESEND_API_KEY") })
+
+    vi.stubEnv("RESEND_API_KEY", "re_runtime")
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ id: "sent-1" }))
+    try {
+      expect(module.default.canSend).toBe(true)
+      expect(await createEmail(module.default).send(message)).toEqual([undefined, { driver: "resend", id: "sent-1" }])
+      expect(new Headers(fetchSpy.mock.calls[0]![1]!.headers).get("authorization")).toBe("Bearer re_runtime")
+    }
+    finally {
+      fetchSpy.mockRestore()
+    }
   })
 
   it("resolves an extensionless driver module path", async () => {

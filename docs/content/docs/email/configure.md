@@ -143,7 +143,7 @@ export default defineConfig({
 :::
 ::
 
-Read `email.canSend` in server code to tell if a message reaches a mailbox. It is `false` with the `log` driver and without `email`. Use it to skip email verification, or to show a link on the page:
+Read `email.canSend` in server code to tell if a message reaches a mailbox. It is `false` with the `log` driver, without `email`, and while a required driver option, such as the API key, is not set on the host. Use it to skip email verification, or to show a link on the page:
 
 ```ts [server/api/invite.post.ts]
 import { defineEventHandler } from 'h3'
@@ -158,7 +158,9 @@ export default defineEventHandler(async () => {
 })
 ```
 
-`email.canSend` follows the configured driver. The [development outbox](/docs/email/hosts#development-outbox) of `vite dev` does not change it.
+ViteHub reads `env()` options when the app reads `email.canSend` or sends, not when it builds. So you do not need a build switch for a missing key: with `driver: 'resend'`, one build sends email when the host sets `RESEND_API_KEY`, and shows the link when it does not. On Cloudflare, `email.canSend` is also `false` without the `EMAIL` binding. A send without the key throws [`EMAIL_NOT_CONFIGURED`](/docs/email/diagnostics/email_not_configured), and its message names the variable to set.
+
+In the [development outbox](/docs/email/hosts#development-outbox) of `vite dev`, `email.canSend` is `true` for a provider driver, also without its key, because the outbox keeps the message.
 
 ViteHub writes the driver name, plain options, and `env()` declarations into a generated server-only module. A credential from an `env()` source without a default stays in the runtime environment.
 
