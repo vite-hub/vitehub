@@ -59,6 +59,7 @@ import type { DatabaseNuxtIntegrationOptions } from "@vite-hub/database"
 import type { CommentsVitePlugin } from "@vite-hub/comments/vite"
 import type { EnvDeclarations } from "@vite-hub/env"
 import type { resolveKVViteConfig } from "@vite-hub/kv/vite"
+import type { WorkflowVitePlugin } from "@vite-hub/workflow/vite"
 import type { ConfigEnv, HookHandler, Plugin, PluginOption, ResolvedConfig, UserConfig } from "vite"
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 import { assertViteHubOptionKeys } from "./removed-options.ts"
@@ -850,6 +851,10 @@ async function applyNitroConfig(
   await finalizeNitroReplayPlugins(plugins, config, environment.command, !nuxt.options.experimental?.nitroViteEnvironment)
 
   if (!nuxt.options.dev && !nuxt.options._prepare) {
+    if (!nuxt.options.experimental?.nitroViteEnvironment) {
+      const workflow = plugins.find(plugin => plugin.name === "@vite-hub/workflow/vite") as WorkflowVitePlugin | undefined
+      workflow?.vitehub?.workflow?.prepareSeparateNitroBuild?.(asReplayResolvedConfig(config))
+    }
     const rateLimit = plugins.find(plugin => plugin.name === "@vite-hub/rate-limit/vite")
     // SAFETY: The canonical Rate Limit owner exposes validation for Nitro-only builds.
     const api = rateLimit?.api as { validateNitroBuild?: (config: ResolvedConfig) => Promise<void> } | undefined

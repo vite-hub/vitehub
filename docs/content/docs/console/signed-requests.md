@@ -66,7 +66,7 @@ To rotate with no downtime, add the public key of a new pair under a new name an
 
 ## Set the app origin
 
-The signature covers the app origin, so a request signed for one app, such as a preview, fails on another app with the same key. The origin comes from `vitehub({ publicUrl })` when it is set. On Node.js it is required, because Node.js adapters build the request URL from the caller's `Host`, and signed requests without a matching origin fail with `500 CONSOLE_SIGNATURE_ORIGIN`. Use the string form for one deployment origin; the function form permits its configured Agent origins. Other hosts can use the request URL as the platform routed it. Forwarding headers never set the origin.
+The signature covers the app origin, so a request signed for one app, such as a preview, fails on another app with the same key. The origin comes from `vitehub({ publicUrl })` when it is set, else from the `VITEHUB_PUBLIC_URL` variable of the server. On Node.js one of them is required, because Node.js adapters build the request URL from the caller's `Host`, and signed requests without a matching origin fail with `500 CONSOLE_SIGNATURE_ORIGIN`. Set `VITEHUB_PUBLIC_URL` when one build, such as a Docker image, runs on several URLs; a change needs a restart, not a new build. Use the string form for one deployment origin; the function form permits its configured Agent origins. Other hosts can use the request URL as the platform routed it. Forwarding headers never set the origin.
 
 A signature is valid for 5 minutes, and within them the same request can run again on the same app. TLS keeps others from reading it.
 
