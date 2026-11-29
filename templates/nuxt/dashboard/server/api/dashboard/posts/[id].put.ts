@@ -7,7 +7,7 @@ const PostSchema = v.object({
   description: v.optional(v.pipe(v.string(), v.trim()), ""),
   date: v.pipe(v.string(), v.isoDate()),
   body: v.string(),
-  ifDigest: v.nullable(v.pipe(v.string(), v.regex(/^sha256-[0-9a-f]{64}$/))),
+  ifDigest: v.nullable(v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/))),
   publish: v.optional(v.boolean(), false),
 })
 

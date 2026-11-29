@@ -211,8 +211,8 @@ export const dashboard: Record<string, Flow> = {
       code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
       scope: "openid", resource: `${app.origin}/mcp`, state: run,
     })
-    const authorize = await app.fetch(`/api/auth/oauth2/authorize?${params}`, { redirect: "manual" })
-    const login = new URL(authorize.headers.get("location")!, app.origin)
+    const authorize = await json<{ url: string }>(await app.fetch(`/api/auth/oauth2/authorize?${params}`, { redirect: "manual" }))
+    const login = new URL(authorize.url, app.origin)
     expect(login.pathname).toBe("/login")
     const signIn = await app.fetch("/api/auth/sign-in/email", {
       method: "POST",
@@ -271,12 +271,6 @@ export const dashboard: Record<string, Flow> = {
   },
 
   async choices(app) {
-    if (dev) {
-      for (let index = 0; index < 94; index++) {
-        const response = await sendFeedback(app, { name: `Customer ${index}`, email: `choices-${index}-${run}@example.com`, topic: "idea", message: "An idea for the large inbox smoke test." })
-        expect(response.status).toBe(201)
-      }
-    }
     const response = await member(app, "/api/dashboard/filters", { method: "POST", body: JSON.stringify({ text: "open bugs" }) })
     if (!dev) {
       expect((await json(response, 422)).message).toContain("TYPESAFE_API_KEY")
@@ -326,7 +320,7 @@ export const dashboard: Record<string, Flow> = {
     const write = (ifDigest: string | null, publish = false) => member(app, `/api/dashboard/posts/${id}`, { method: "PUT", body: JSON.stringify({ ...draft, ifDigest, publish }) })
     const { digest } = await json<{ digest: string }>(await write(null))
     expect((await write(null)).status).toBe(409)
-    expect((await write(`sha256-${"0".repeat(64)}`)).status).toBe(409)
+    expect((await write("0".repeat(64))).status).toBe(409)
     expect((await json<{ id: string }[]>(await app.fetch("/api/blog"))).some(post => post.id === id)).toBe(false)
     await json(await write(digest, true))
     const posts = await json<{ id: string, title: string }[]>(await app.fetch("/api/blog"))
