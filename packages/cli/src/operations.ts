@@ -285,6 +285,7 @@ function parseCall(operation: AnyOperation, flags: readonly Flag[], args: readon
     }
     else assignments.push(arg)
   }
+  for (const key of Object.keys(whole)) named.add(key)
   const keys = positionalKeysSkippingLeadingOptionals(positional, flags, named, assignments.filter(value => typeof value === "string").length)
   let position = 0
   for (const assignment of assignments) {

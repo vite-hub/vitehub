@@ -195,8 +195,9 @@ describe("generated operation commands", () => {
     expect(operationRpcRequest(alone.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { channel: "builds" }, operation: "channels.deliveries" })
     const both = await run(["channels", "deliveries", "support", "slack"], options)
     expect(operationRpcRequest(both.fetch.mock.calls.at(-1)![1]!.body)).toEqual({ input: { agent: "support", channel: "slack" }, operation: "channels.deliveries" })
-    for (const args of [["support", "--channel", "portal"], ["--channel=portal", "support"], ["support", "slack", "--channel", "portal"]]) {
+    for (const args of [["support", "--channel", "portal"], ["--channel=portal", "support"], ["support", "slack", "--channel", "portal"], ["support", "--input", '{"channel":"portal"}']]) {
       const mixed = await run(["channels", "deliveries", ...args], options)
+      expect(mixed.code).toBe(0)
       expect(operationRpcRequest(mixed.fetch.mock.calls.at(-1)![1]!.body)).toEqual({ input: { agent: "support", channel: "portal" }, operation: "channels.deliveries" })
     }
     const extra = await run(["channels", "deliveries", "support", "slack", "more"], options)
