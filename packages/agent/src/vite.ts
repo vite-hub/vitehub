@@ -54,6 +54,7 @@ import {
 import { agentStateAuthTokenEnvNames, normalizeAgentOptions } from "./config.ts"
 import { agentDeploymentEnv } from "./deployment-env.ts"
 import { assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverProcessHostAgentNames, isFolderAgentDefinition } from "./discovery.ts"
+import { generatedAgentNameTypes, renderAgentNameTypes } from "./internal/agent-name-types.ts"
 import { removeAgentEvaliteConfig, resolveAgentEvalOptions, writeAgentEvaliteConfig } from "./internal/evalite-config.ts"
 import { resolveProviderRuntimePackages } from "./internal/provider-runtime-packages.ts"
 import { isPortableAgentWorkflowCapability } from "./internal/final-channel-output.ts"
@@ -3021,6 +3022,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     await writeAgentRuntimeRegistry(generatedRoot, registryDefinitions, {
       agentHost: normalized && hasHostedAgents && normalized.runtime !== "deno" ? generatedAgentHttpRoute : undefined,
     })
+    await writeFileIfChanged(resolve(viteHubProjectRoot(config), generatedAgentNameTypes), renderAgentNameTypes(registryDefinitions))
     if (normalized && config.command === "serve") {
       const registryEntry = agentRuntimeModule("server/registry")
       // Standalone hubAgent() also needs the app root in Node-loaded packages. Build the global's name at runtime
@@ -3890,6 +3892,11 @@ export function discoverAgentDefinitionEntries(
     handler: definition.handler,
     name: definition.name,
   }])).values()].sort((left, right) => left.name.localeCompare(right.name) || left.handler.localeCompare(right.handler))
+}
+
+/** Writes the discovered Agent names to `.vitehub/types/agents.d.ts`, so `useAgent()` rejects an unknown name. */
+export async function writeAgentNameTypes({ projectRoot, rootDir, serverDirs }: AgentInspectionOptions): Promise<void> {
+  await writeFileIfChanged(resolve(projectRoot, generatedAgentNameTypes), renderAgentNameTypes(discoverAgentDefinitionEntries(rootDir, serverDirs)))
 }
 
 export interface AgentInspectionOptions {
