@@ -129,8 +129,8 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
         : "Add a Default Database with `dialect: 'postgresql'` and build again, or set `QUEUE_POSTGRES_URL` on the server to the Postgres URL of the jobs.",
     },
     QUEUE_RUNTIME_NOT_INSTALLED: {
-      why: "The Queue runtime has no client factory. The generated server output installs it.",
-      fix: "Set `queue` in `vitehub()`, or add `hubQueue()` to the Vite plugins when you use `@vite-hub/queue` alone. Then build the app and run the built server.",
+      why: "The Queue runtime is not installed yet. The generated server plugin installs it when the server starts, so code that runs before that plugin cannot send or read `provider`.",
+      fix: "Read `provider` and send inside a request handler or a hook, not at the top level of a module or a Nitro plugin. If the error stays, set `queue` in `vitehub()`, or add `hubQueue()` to the Vite plugins when you use `@vite-hub/queue` alone. Then build the app and run the built server.",
     },
     QUEUE_VERCEL_SDK_INVALID: {
       why: "`@vercel/queue` does not have the client API that ViteHub uses.",
