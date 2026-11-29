@@ -4,16 +4,19 @@ import { computed, ref } from "vue";
 
 import type { ConsoleAccountAppStatus, ConsoleAccountProject } from "../client/account";
 import { checkConsoleAccountProject } from "../client/account";
-import { consoleKeyPrompt } from "../client/prompts/connect";
+import type { ConsoleProjectProblem } from "../client/project-link";
 import { openAccountProject } from "../client/project-session";
 import { consoleProjectHost } from "../client/projects";
+import { consoleKeyPrompt } from "../client/prompts/connect";
+import { consoleProjectProblemPrompt } from "../client/prompts/problem";
 import { hostedCommentsInstallInstructions } from "../client/site-access";
 import { useConsoleToast } from "../client/toast";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleDocsButton from "./console-docs-button.vue";
 import ConsoleHostedCommentsEmbed from "./console-hosted-comments-embed.vue";
 
-const props = defineProps<{ project: ConsoleAccountProject }>();
+const props = defineProps<{ project: ConsoleAccountProject; problem?: ConsoleProjectProblem }>();
 const emit = defineEmits<{ checked: [status: ConsoleAccountAppStatus] }>();
 
 const toast = useConsoleToast();
@@ -23,7 +26,8 @@ const unlinking = ref(false);
 const host = computed(() => consoleProjectHost(props.project));
 const name = computed(() => props.project.label || host.value);
 const line = computed(() => `${props.project.keyVariable}=${props.project.publicKey}`);
-const prompt = computed(() => consoleKeyPrompt(props.project.keyVariable));
+const problemPrompt = computed(() => props.problem && consoleProjectProblemPrompt(props.problem, true));
+const prompt = computed(() => problemPrompt.value ?? consoleKeyPrompt(props.project.keyVariable));
 
 async function check(): Promise<void> {
   if (busy.value) return;
@@ -60,13 +64,14 @@ async function check(): Promise<void> {
     </div>
   </div>
   <div v-else class="grid max-w-2xl gap-6">
-    <p class="text-sm text-pretty text-muted">
-      {{ host }} needs <code class="rounded-sm bg-elevated px-1 py-px font-mono text-[0.9em] whitespace-nowrap text-highlighted">console: true</code> in its config and the key of this link on its host.
-      After it redeploys, check the connection.
-    </p>
-
     <ConsoleCopyPrompt :prompt="prompt">
-      <p class="text-sm text-pretty text-muted">Add this environment variable to the deployment settings of {{ host }}, then redeploy.</p>
+      <p class="text-sm text-pretty text-muted">
+        <template v-if="!problemPrompt || problem?.kind === 'missing'">
+          {{ host }} needs <code class="rounded-sm bg-elevated px-1 py-px font-mono text-[0.9em] whitespace-nowrap text-highlighted">console: true</code> in its config.
+        </template>
+        Set this environment variable on the app's host, then restart or redeploy the app and check the connection.
+      </p>
+
       <CodeBlock size="sm">
         <CodeBlockHeader>
           <CodeBlockTitle>Environment variable</CodeBlockTitle>
@@ -81,11 +86,12 @@ async function check(): Promise<void> {
         </CodeBlockHeader>
         <CodeBlockContent wrap class="break-all text-[13px] text-highlighted">{{ line }}</CodeBlockContent>
       </CodeBlock>
+      <ConsoleDocsButton v-if="problem" :href="problem.docs" />
     </ConsoleCopyPrompt>
 
     <div class="grid gap-2">
       <div class="flex flex-wrap gap-2">
-        <UButton icon="i-lucide-refresh-cw" label="Check connection" :loading="busy" @click="check" />
+        <UButton :color="problemPrompt ? 'neutral' : 'primary'" :variant="problemPrompt ? 'outline' : 'solid'" icon="i-lucide-refresh-cw" label="Check connection" :loading="busy" @click="check" />
         <UButton color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${name}`" @click="unlinking = true" />
       </div>
       <p role="status" class="text-[13px] leading-5 text-muted">{{ result }}</p>

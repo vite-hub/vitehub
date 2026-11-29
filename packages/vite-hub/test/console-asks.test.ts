@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { relative } from "node:path";
+import { relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -29,12 +29,16 @@ interface NotAsk {
   file: string;
   ask: string;
   reason: string;
+  count?: number;
 }
 
 const runtimeDir = new URL("../src/console/runtime/", import.meta.url);
 const promptName = "ConsoleCopyPrompt";
 const askTags = new Set(["CodeBlock", "pre"]);
-const cliCommand = /(?:^|[\s`"'(>])((?:vitehub|npx|pnpm)(?: [a-z][\w:-]*){1,2})/;
+const cliCommand =
+  /((?:vitehub|npx|pnpm)(?:[ \t]+(?:@[\w.-]+\/[\w.-]+|--?[\w][\w-]*|[a-z][\w:-]*)){1,2})/;
+const templateCommand = new RegExp(`(?:^|[\\s\u0060"'(>])${cliCommand.source}`, "g");
+const scriptCommand = new RegExp(`["'\u0060]${cliCommand.source}`, "g");
 
 const parts: Record<string, string> = {
   "components/console-account-snippet.vue":
@@ -73,16 +77,19 @@ const notAsks: NotAsk[] = [
   {
     file: "components/console-mcp-content.vue",
     ask: "<pre>",
+    count: 8,
     reason: "Value viewer for MCP tool results. The Console runs the call.",
   },
   {
     file: "components/console-document-editor.vue",
     ask: "<pre>",
+    count: 3,
     reason: "Shows document source and diffs inside the editor.",
   },
   {
     file: "components/console-setup.vue",
     ask: "<pre>",
+    count: 2,
     reason: "Setup Apply: install output of a change the Console makes.",
   },
   {
@@ -103,7 +110,7 @@ const notAsks: NotAsk[] = [
   },
   {
     file: "components/console-add-primitive.vue",
-    ask: "vitehub add",
+    ask: "vitehub add can",
     reason:
       "The CLI badge tooltip in the primitive list. The chosen primitive shows its Copy prompt.",
   },
@@ -125,7 +132,7 @@ function* vueFiles(dir: URL): Generator<URL> {
 }
 
 function fileLabel(url: URL): string {
-  return relative(fileURLToPath(runtimeDir), fileURLToPath(url));
+  return relative(fileURLToPath(runtimeDir), fileURLToPath(url)).split(sep).join("/");
 }
 
 function partTags(script: string): Set<string> {
@@ -147,10 +154,6 @@ function nodeTexts(node: TemplateNode): string[] {
   );
 }
 
-function cli(text: string): string | undefined {
-  return cliCommand.exec(text)?.[1];
-}
-
 function templateAsks(file: string, root: TemplateNode, tags: Set<string>): Ask[] {
   const asks: Ask[] = [];
   const visit = (node: TemplateNode, covered: boolean): void => {
@@ -160,67 +163,69 @@ function templateAsks(file: string, root: TemplateNode, tags: Set<string>): Ask[
       return;
     }
     if (!covered) {
-      const command = nodeTexts(node).map(cli).find(Boolean);
-      if (command) asks.push({ file, line: node.loc.start.line, ask: command });
-    }
-    let prompted = covered || tag === promptName;
-    for (const child of node.children ?? []) {
-      if (child.type === 1 && child.tag && tagName(child.tag) === promptName) {
-        visit(child, true);
-        prompted = true;
-        continue;
+      for (const text of nodeTexts(node)) {
+        for (const match of text.matchAll(templateCommand)) {
+          asks.push({ file, line: node.loc.start.line, ask: match[1]! });
+        }
       }
-      visit(child, prompted);
     }
+    for (const child of node.children ?? []) visit(child, covered || tag === promptName);
   };
   visit(root, false);
   return asks;
 }
 
-function scriptAsks(file: string, source: string, script: string, rendersPrompt: boolean): Ask[] {
-  if (rendersPrompt) return [];
+function scriptAsks(file: string, script: string, firstLine: number): Ask[] {
   const code = script
     .replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\n]/g, " "))
     .replace(
       /(^|\s)(\/\/.*)$/gm,
       (_, space: string, comment: string) => space + " ".repeat(comment.length),
     );
-  return [...code.matchAll(/["'`]((?:vitehub|npx|pnpm)(?: [a-z][\w:-]*){1,2})/g)].map((match) => ({
+  return [...code.matchAll(scriptCommand)].map((match) => ({
     file,
-    line: source.slice(0, source.indexOf(script) + match.index!).split("\n").length,
+    line: firstLine + code.slice(0, match.index).split("\n").length - 1,
     ask: match[1]!,
   }));
 }
 
-function asksIn(url: URL): Ask[] {
-  const file = fileLabel(url);
+function asksIn(file: string, source: string, tags = new Set<string>()): Ask[] {
   if (file in parts) return [];
-  const source = readFileSync(url, "utf8");
-  const { descriptor } = parse(source);
+  const { descriptor, errors } = parse(source, { filename: file });
+  if (errors.length) throw new Error(`Cannot parse ${file}: ${errors.join("; ")}`);
   const script = [descriptor.script?.content, descriptor.scriptSetup?.content]
     .filter(Boolean)
     .join("\n");
   const template = descriptor.template?.ast as TemplateNode | undefined;
-  const rendersPrompt =
-    !!descriptor.template && /<ConsoleCopyPrompt[\s>]/.test(descriptor.template.content);
   return [
-    ...(template ? templateAsks(file, template, partTags(script)) : []),
-    ...[descriptor.script?.content, descriptor.scriptSetup?.content].flatMap((block) =>
-      block ? scriptAsks(file, source, block, rendersPrompt) : [],
+    ...(template ? templateAsks(file, template, new Set([...tags, ...partTags(script)])) : []),
+    ...[descriptor.script, descriptor.scriptSetup].flatMap((block) =>
+      block ? scriptAsks(file, block.content, block.loc.start.line) : [],
     ),
   ];
 }
 
 function exempt(ask: Ask): NotAsk | undefined {
-  return notAsks.find((entry) => entry.file === ask.file && ask.ask.startsWith(entry.ask));
+  return notAsks.find((entry) => entry.file === ask.file && entry.ask === ask.ask);
+}
+
+function unexempted(asks: Ask[]): Ask[] {
+  const used = new Map<NotAsk, number>();
+  return asks.filter((ask) => {
+    const exemption = exempt(ask);
+    if (!exemption) return true;
+    const count = (used.get(exemption) ?? 0) + 1;
+    used.set(exemption, count);
+    return count > (exemption.count ?? 1);
+  });
 }
 
 function instruction(ask: Ask): string {
-  return `${ask.file}:${ask.line} shows ${ask.ask} without a Copy prompt. If the user must run or paste it, add a prompt to the right client/prompts/<group>.ts with a sample in promptSamples that links the exact docs heading, then wrap the ask in <ConsoleCopyPrompt :prompt="..."> or render the ConsoleCopyPrompt before it in the same container. If it is not an ask (a value viewer, or a step the Console does itself), add { file: "${ask.file}", ask: "${ask.ask}", reason } to notAsks in packages/vite-hub/test/console-asks.test.ts.`;
+  return `${ask.file}:${ask.line} shows ${ask.ask} without a Copy prompt. If the user must run or paste it, add a prompt to the right client/prompts/<group>.ts with a sample in promptSamples that links the exact docs heading. Put the ask (including script command literals) in the template inside <ConsoleCopyPrompt :prompt="...">. If it is not an ask (a value viewer, or a step the Console does itself), record it with a reason in notAsks in packages/vite-hub/test/console-asks.test.ts.`;
 }
 
 const files = [...vueFiles(runtimeDir)];
-const asks = files.flatMap(asksIn);
+const asks = files.flatMap((url) => asksIn(fileLabel(url), readFileSync(url, "utf8")));
 
 describe("Console asks", () => {
   it("reads the Console components and account pages", () => {
@@ -234,14 +239,14 @@ describe("Console asks", () => {
   });
 
   it("leads every code or command the user must run with a Copy prompt", () => {
-    expect(asks.filter((ask) => !exempt(ask)).map(instruction)).toEqual([]);
+    expect(unexempted(asks).map(instruction)).toEqual([]);
   });
 
-  it.each(notAsks)("$file: $ask is still shown, so its exemption is needed", (entry) => {
+  it.each(notAsks)("$file: $ask still needs exactly its exemption count", (entry) => {
     expect(
-      asks.some((ask) => exempt(ask) === entry),
-      `${entry.file} no longer shows ${entry.ask}. Remove it from notAsks.`,
-    ).toBe(true);
+      asks.filter((ask) => exempt(ask) === entry).length,
+      `${entry.file}: Review the exemption count for ${entry.ask} in notAsks.`,
+    ).toBe(entry.count ?? 1);
   });
 
   it.each(Object.keys(parts))("%s is still a Console part", (file) => {
@@ -251,11 +256,9 @@ describe("Console asks", () => {
 
 describe("ask detection", () => {
   const check = (template: string) =>
-    templateAsks(
-      "x.vue",
-      parse(`<template>${template}</template>`).descriptor.template!.ast as TemplateNode,
-      new Set(["ConsoleAccountSnippet"]),
-    ).map((ask) => ask.ask);
+    asksIn("x.vue", `<template>${template}</template>`, new Set(["ConsoleAccountSnippet"])).map(
+      (ask) => ask.ask,
+    );
 
   it("finds code blocks, pre, parts, and CLI commands", () => {
     expect(
@@ -265,11 +268,47 @@ describe("ask detection", () => {
     ).toEqual(["<CodeBlock>", "<pre>", "<ConsoleAccountSnippet>", "vitehub link", "npx vite-hub"]);
   });
 
-  it("accepts an ask inside the Copy prompt or after it in the same container", () => {
+  it("accepts asks inside a Copy prompt", () => {
     expect(check(`<ConsoleCopyPrompt prompt="x"><CodeBlock /></ConsoleCopyPrompt>`)).toEqual([]);
     expect(
-      check(`<div><ConsoleCopyPrompt prompt="x" /><p>Run <code>pnpm dev</code>.</p></div>`),
+      check(
+        `<div><ConsoleCopyPrompt v-if="ready" prompt="x"><p>Run <code>pnpm dev</code>.</p></ConsoleCopyPrompt></div>`,
+      ),
     ).toEqual([]);
+  });
+
+  it("rejects an ask in a different branch from its sibling prompt", () => {
+    expect(
+      check(`<ConsoleCopyPrompt v-if="ready" prompt="x" /><code v-else>vitehub update</code>`),
+    ).toEqual(["vitehub update"]);
+  });
+
+  it("rejects displayed script commands even with an unrelated prompt", () => {
+    expect(
+      asksIn(
+        "x.vue",
+        `<script setup>const command = "vitehub update";</script>
+      <template><ConsoleCopyPrompt prompt="Other task" /><code>{{ command }}</code></template>`,
+      ),
+    ).toEqual([{ file: "x.vue", line: 1, ask: "vitehub update" }]);
+  });
+
+  it("finds scoped packages and leading flags in the template and script", () => {
+    expect(
+      check(`<code>npx @vite-hub/codemods --dry-run</code><code>pnpm --silent test</code>`),
+    ).toEqual(["npx @vite-hub/codemods --dry-run", "pnpm --silent test"]);
+    expect(
+      asksIn("x.vue", `<script setup>const command = 'npx --yes @vite-hub/codemods';</script>`),
+    ).toEqual([{ file: "x.vue", line: 1, ask: "npx --yes @vite-hub/codemods" }]);
+  });
+
+  it("does not share a value viewer exemption with another pre block", () => {
+    const file = "components/console-cache.vue";
+    expect(
+      unexempted(
+        asksIn(file, `<template><pre>{{ value }}</pre>\n<pre>vitehub deploy</pre></template>`),
+      ),
+    ).toEqual([{ file, line: 2, ask: "<pre>" }]);
   });
 
   it("rejects an ask before the Copy prompt or in another container", () => {
