@@ -151,6 +151,19 @@ describe("generated result error Nitro handler", () => {
     expect(await response?.json()).toEqual({ code: "EXAMPLE_BROKEN" })
   })
 
+  it("answers the ViteHub error that Nuxt wraps when a route of h3 throws it", async () => {
+    const thrown = errors.EXAMPLE_CONFLICT()
+    const scrubbed = Object.assign(new Error("Server Error"), { name: "HTTPError", status: 409, cause: thrown })
+    const response = await resultErrorHandler(false)(scrubbed, json())
+    expect(response?.status).toBe(409)
+    expect(await response?.json()).toEqual({ code: "EXAMPLE_CONFLICT" })
+  })
+
+  it("leaves an HTTPError that the app made from a ViteHub error to the next handler", async () => {
+    const explicit = Object.assign(new Error("Record is taken."), { name: "HTTPError", status: 422, cause: errors.EXAMPLE_CONFLICT() })
+    expect(await resultErrorHandler(false)(explicit, json())).toBeUndefined()
+  })
+
   it("leaves a serialized ViteHubError to the next handler", async () => {
     const snapshot = new ViteHubError("EXAMPLE_BROKEN", "Broken.").toJSON()
     expect(await resultErrorHandler(false)(unhandled(snapshot), json())).toBeUndefined()
