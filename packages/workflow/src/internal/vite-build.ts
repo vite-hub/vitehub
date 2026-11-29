@@ -1591,8 +1591,6 @@ export async function writeProviderEntries(
 
   const registryFile = resolve(generatedDir, generatedRegistryFileName)
   const discovered = discoverWorkflowDefinitions({ projectRoot, rootDir: definitionRootDir, serverDirs })
-  // A retained build ships its Source root. A flat Agent reads Sources from the project root, so it gets a folder
-  // with only the files that its literal Sources name, and not the whole project.
   const definitions = flatAgentSources
     ? await Promise.all(discovered.map(async (definition) => {
         if (definition.source !== "agent-workflow" || !definition.sourceRootDir || resolveColocatedAgentWorkspaceRoot(definition.handler)) return definition

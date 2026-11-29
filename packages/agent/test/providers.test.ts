@@ -1357,7 +1357,6 @@ describe("agent Vite plugin", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-agent-netlify-workspace-sources-"))
     const agentPath = layout === "folder" ? "server/agents/support/agent.ts" : "server/agents/support.ts"
     const docsRoot = join(root, layout === "folder" ? "server/agents/support/workspace" : "", "docs")
-    // A flat Agent reads Sources from the project root. The deployment ships a folder with only the Sources it names.
     const sourcePath = layout === "folder" ? "0/server/agents/support/workspace" : "agent-sources/server/agents/support"
     // Bound this consumer independently of Git metadata above the temporary root.
     await mkdir(join(root, ".git"))

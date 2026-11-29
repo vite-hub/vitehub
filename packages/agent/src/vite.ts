@@ -2760,10 +2760,6 @@ async function writeAgentDenoServer(
   await writeFileIfChanged(handlerPath, await generateAgentDenoServer(definitions, handlerPath, options))
 }
 
-/**
- * Names a definition by its retained copy. A flat Agent reads Sources from the project root, so `sourcesDir` gets a
- * folder with only the files that its literal Sources name. The deployment ships that folder, not the whole project.
- */
 async function retainAgentDefinition(definition: DiscoveredAgentDefinition, sources: { resolve: (path: string) => string } | undefined, sourcesDir: string): Promise<DiscoveredAgentDefinition> {
   if (!sources) return definition
   const handler = sources.resolve(definition.handler)

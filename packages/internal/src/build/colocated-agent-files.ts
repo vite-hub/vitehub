@@ -28,7 +28,6 @@ export function resolveDiscoveredAgentSourceRoot(definition: { handler: string, 
 const localSourceModule = /^(?:@vite-hub|vite-hub)\/source$/
 
 interface LiteralLocalSource {
-  /** The file, or the `glob()` folder, relative to the Source root. */
   path: string
   dot?: boolean
   ignore?: string[]
@@ -44,16 +43,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-/**
- * The local Source that a literal Source input names. `kind` is the helper that takes the input. Without a helper,
- * the kind is inferred as Workspace does: a string is a file, an object with `include` is a glob, and an object with
- * `path` is a file.
- */
 function literalLocalSource(input: unknown, kind?: "file" | "glob"): LiteralLocalSource | undefined {
   if (isRecord(input) && !kind && "source" in input) return literalLocalSource(input.source)
   if (isRecord(input) && ("repo" in input || "url" in input || "server" in input || "content" in input)) return
   if (typeof input === "string" && kind === "glob") {
-    // The same split as `glob()`: the folders before the first wildcard are its folder.
     const parts = input.replaceAll("\\", "/").replace(/^\.\//, "").split("/").filter(Boolean)
     const wild = parts.findIndex(part => /[*?[\]{}()!]/.test(part))
     return wild === -1
@@ -69,10 +62,6 @@ function literalLocalSource(input: unknown, kind?: "file" | "glob"): LiteralLoca
   if (typeof input.path === "string" && kind !== "glob") return { path: input.path }
 }
 
-/**
- * The local Sources that an Agent file names with literal options: `file()` and `glob()` calls from `vite-hub/source`,
- * and literal entries of a `sources` object, such as `sources: { docs: { cwd: "docs", include: "*.md" } }`.
- */
 function literalLocalSources(handler: string): LiteralLocalSource[] {
   const module = scanModule(readFileSync(handler, "utf8"), handler)
   const helpers = new Map<string, "file" | "glob">()
@@ -125,7 +114,6 @@ function skippedSourceEntry(name: string): boolean {
   return name === "node_modules" || name === ".git" || localSecretFile.test(name)
 }
 
-/** The files below `folder` that the `glob()` patterns match, as `glob()` keys them. */
 function matchedGlobFiles(folder: string, source: LiteralLocalSource & { include: string[] }): string[] {
   const include = source.include.map(pattern => new Minimatch(pattern.replaceAll("\\", "/"), { dot: source.dot }))
   const ignore = (source.ignore ?? []).map(pattern => new Minimatch(pattern.replaceAll("\\", "/"), { dot: true }))
