@@ -34,10 +34,6 @@ describe("defineSchedule", () => {
     expect(() => defineSchedule(undefined as never)).toThrow(/expects an object/)
     expect(() => defineSchedule({ cron: "", handler: () => {} })).toThrow(/cron string/)
     expect(() => defineSchedule({ cron: "0 9 * *", handler: () => {} })).toThrow(/five-field cron expression/)
-    expect(() => defineSchedule({ cron: "59 23 L * *", handler: () => {} })).toThrow(expect.objectContaining({
-      code: "SCHEDULE_CRON_UNSUPPORTED",
-      message: "`defineSchedule()` uses cron \"59 23 L * *\", which the Schedule runtime cannot read: Failed to parse L: L is NaN.",
-    }))
     expect(() => defineSchedule({ cron: " 0 9 * * *", handler: () => {} })).toThrow(/cron string/)
     expect(() => defineSchedule({ cron: "0 9 * * *", handler: "handler" as never })).toThrow(/schedule handler/)
     expect(() => defineSchedule({ cron: "0 9 * * *", handler: () => {}, id: "daily" } as never)).toThrow(/does not support the "id" option/)

@@ -148,17 +148,6 @@ describe("discoverScheduleDefinitions", () => {
     }])
   })
 
-  it("rejects a literal cron that the Schedule runtime cannot read", async () => {
-    const rootDir = await createTempDir("vitehub-schedule-unsupported-cron-")
-    const file = join(rootDir, "close-month.schedule.ts")
-    await writeFile(file, "export default defineSchedule({\n  cron: '59 23 L * *',\n  handler: () => {},\n})\n", "utf8")
-
-    expect(() => discoverScheduleDefinitions({ rootDir })).toThrow(expect.objectContaining({
-      code: "SCHEDULE_CRON_UNSUPPORTED",
-      message: `[vitehub] ${file}:2: \`defineSchedule()\` uses cron "59 23 L * *", which the Schedule runtime cannot read: Failed to parse L: L is NaN.`,
-    }))
-  })
-
   it("rejects a literal cron that is not five fields", async () => {
     const rootDir = await createTempDir("vitehub-schedule-six-field-cron-")
     await writeFile(join(rootDir, "daily.schedule.ts"), "export default defineSchedule({ cron: '0 0 9 * * *', handler: () => {} })\n", "utf8")

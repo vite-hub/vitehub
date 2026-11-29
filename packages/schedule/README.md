@@ -280,4 +280,4 @@ Static Schedule execution logs each failed handler as `[vitehub:schedule] Schedu
 - Check [runtime and host support](https://vitehub.dev/docs/frameworks-hosts/support-matrix) for current proof and host qualifications.
 - Report package problems in the [ViteHub issue tracker](https://github.com/vite-hub/vitehub/issues).
 
-Cron parsing uses [`cron-schedule`](https://github.com/P4sca1/cron-schedule). Discovery and `defineSchedule()` read each cron with the same parser, so a cron that the runtime cannot read, such as `L` or `?`, fails with `SCHEDULE_CRON_UNSUPPORTED` before the server starts.
+The Process Runtime uses [`cron-schedule`](https://github.com/P4sca1/cron-schedule). Vite uses the same parser to check literal crons for Schedules run by the Process Runtime in dev and at build time. The Process Runtime checks computed crons when it loads their Definitions. A cron the parser cannot read, such as one with `L` or `?`, fails with `SCHEDULE_CRON_UNSUPPORTED`. Provider builds check the host cron, including any override.

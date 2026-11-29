@@ -2,7 +2,7 @@ import { isIanaTimeZone } from "@vite-hub/internal/runtime/time-zone"
 import { isRecord as isPlainObject } from "@vite-hub/internal/object"
 
 import type { ScheduleDefinition, ScheduleDefinitionInput } from "./types.ts"
-import { assertScheduleCron } from "./cron.ts"
+import { assertScheduleCronFields } from "./cron.ts"
 import { scheduleErrorDiagnostics } from "./error-diagnostics.ts"
 
 const scheduleDefinitionKeys = new Set(["manual", "cron", "handler", "timeZone"])
@@ -23,7 +23,7 @@ function validateCron(cron: unknown): asserts cron is string {
     throw scheduleErrorDiagnostics.SCHEDULE_C0001({ message: "`defineSchedule()` requires a cron string." })
   }
 
-  assertScheduleCron(cron, "`defineSchedule()`")
+  assertScheduleCronFields(cron, "`defineSchedule()`")
 }
 
 const positionalFormMessage = "`defineSchedule(cron, handler)` was removed. Pass one object: `defineSchedule({ cron: \"0 9 * * *\", handler })`, with `manual` and `timeZone` in the same object."
