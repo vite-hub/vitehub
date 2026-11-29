@@ -156,9 +156,15 @@ const activityResponse = v.looseObject({ activity: v.array(v.looseObject({
   operation: v.optional(v.string()), outcome: v.string(), timestamp: v.string(),
 })) })
 
+const managementRouteFix = "If the management route is not mounted, configure `connections: { management: { actor } }` in the production build. See https://vitehub.dev/docs/connections/server-api#management-routes."
+
+function isUnservedPath(status: number, code: string | undefined): boolean {
+  return status === 404 && (!code || code === "CONSOLE_NOT_FOUND")
+}
+
 function statusFix(status: number, code: string | undefined): string | undefined {
   if (status === 401 || status === 403) return "Pass --cookie (or set VITEHUB_CONNECTIONS_COOKIE) with a session that the app's Connections actor accepts."
-  if (status === 404 && !code) return "If the management route is not mounted, configure `connections: { management: { actor } }` in the production build. See https://vitehub.dev/docs/connections/server-api#management-routes."
+  if (isUnservedPath(status, code)) return managementRouteFix
   return undefined
 }
 
@@ -200,7 +206,7 @@ async function request<T>(parsed: ParsedArgs, options: ConnectionsCliOptions, bo
     const parsedError = v.safeParse(v.object({ error: errorBody }), value)
     const topLevel = v.safeParse(errorBody, value)
     const error = parsedError.success ? parsedError.output.error : topLevel.success ? topLevel.output : undefined
-    const fix = error?.fix ?? statusFix(response.status, error?.code)
+    const fix = isUnservedPath(response.status, error?.code) ? managementRouteFix : error?.fix ?? statusFix(response.status, error?.code)
     throw connectionsErrorDiagnostics.CONNECTIONS_CLI_REQUEST_FAILED({ problem: `${error?.message ?? `Request failed with ${response.status}.`}${error?.code ? ` (${error.code})` : ""}${fix ? `\n${fix}` : ""}` })
   }
   const result = v.safeParse(schema, value)
