@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-markdown",
+  "type": "registry:block",
+  "title": "Markdown example",
+  "description": "Markdown with a heading, inline math, a code fence with a file name, an image, and a list.",
+  "registryDependencies": [
+    "@vitehub/markdown"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-markdown/MarkdownExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { Markdown } from \"../markdown/index.ts\";\n\nconst image = `data:image/svg+xml,${encodeURIComponent('<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 160 120\"><rect width=\"160\" height=\"120\" fill=\"#e4e4e7\"/><circle cx=\"56\" cy=\"48\" r=\"16\" fill=\"#a1a1aa\"/><path d=\"M0 120 60 70l30 24 28-20 42 46z\" fill=\"#71717a\"/></svg>')}`;\n\nconst value = `## Deploy notes\n\nThe **chat** route streams with \\`streamText\\`, and the cost grows as $O(n)$ in the message count.\n\n\\`\\`\\`ts [server/api/chat.post.ts]\nexport default defineEventHandler(async (event) => {\n  const { messages } = await readBody(event);\n  return streamText({ model, messages }).toUIMessageStreamResponse();\n});\n\\`\\`\\`\n\n![Preview of the deploy](${image})\n\n- Run \\`vitehub deploy\\` from the app folder.\n- Check the Console for the new version.\n`;\n</script>\n\n<template>\n  <div data-slot=\"example-markdown\" style=\"min-width: 0; max-width: 36rem\">\n    <Markdown :value=\"value\" />\n  </div>\n</template>\n"
+    }
+  ]
+}

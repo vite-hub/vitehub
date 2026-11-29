@@ -2696,6 +2696,118 @@
       ]
     },
     {
+      "name": "markdown",
+      "type": "registry:component",
+      "title": "Markdown",
+      "description": "Renders Markdown or a Comark tree with the comark-ui preset, KaTeX math, and streaming. Code fences use the code-block item, and an image opens in a dialog. The parser loads from @vite-hub/ui/markdown with the first Markdown that renders.",
+      "dependencies": [
+        "@lucide/vue",
+        "@ui-sdk/vue@0.1.0-beta.19",
+        "@vite-hub/ui@^0.6.1"
+      ],
+      "registryDependencies": [
+        "@vitehub/code-block",
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/markdown/Markdown.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/markdown/MarkdownCodeBlock.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/markdown/MarkdownImage.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/markdown/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/markdown/markdown.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/markdown/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "markdown-editor",
+      "type": "registry:component",
+      "title": "Markdown editor",
+      "description": "A Markdown editor on comark-ui's Tiptap editor, with a bubble toolbar, a \"/\" menu, a drag handle, and uploads. Bind it with v-model. The editor logic is useMarkdownEditor of @vite-hub/ui/editor.",
+      "dependencies": [
+        "@tiptap/core",
+        "@tiptap/pm",
+        "@tiptap/starter-kit",
+        "@tiptap/extension-image",
+        "@tiptap/extension-list",
+        "@tiptap/extension-table",
+        "@tiptap/extension-drag-handle",
+        "@tiptap/extension-drag-handle-vue-3",
+        "@tiptap/vue-3",
+        "@floating-ui/dom",
+        "@vite-hub/ui@^0.6.1"
+      ],
+      "registryDependencies": [
+        "@vitehub/core",
+        "@vitehub/markdown"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/markdown-editor/MarkdownEditor.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/markdown-editor/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/markdown-editor/markdown-editor.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/markdown-editor/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-markdown",
+      "type": "registry:block",
+      "title": "Markdown example",
+      "description": "Markdown with a heading, inline math, a code fence with a file name, an image, and a list.",
+      "registryDependencies": [
+        "@vitehub/markdown"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-markdown/MarkdownExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-markdown-editor",
+      "type": "registry:block",
+      "title": "Markdown editor example",
+      "description": "A Markdown editor bound with v-model, and the Markdown it writes.",
+      "registryDependencies": [
+        "@vitehub/markdown-editor"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-markdown-editor/MarkdownEditorExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
       "name": "vitehub-ui-skill",
       "type": "registry:item",
       "title": "ViteHub UI agent skill",
