@@ -13,6 +13,10 @@ A Skill owned by one Agent does not need this Capability. Make the Agent a folde
 
 ## Configure a Skill
 
+::copy-prompt
+Give an Agent of this app a Skill with the `skills()` Capability, and keep its other Capabilities. Follow https://vitehub.dev/docs/agents/capabilities/skills#configure-a-skill
+::
+
 The default path is `skills/SKILL.md`. Pass `path` for another location.
 
 ```ts [server/agents/support.ts] fragment

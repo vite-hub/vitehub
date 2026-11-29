@@ -7,8 +7,10 @@ import { describe, expect, it } from "vitest";
 type Node = Awaited<ReturnType<ReturnType<typeof createDocsParser>>>["nodes"][number];
 
 const docsRoot = resolve(import.meta.dirname, "../content/docs");
-const redirects = readFileSync(resolve(import.meta.dirname, "../modules/vitehub-docs/redirects.ts"), "utf8");
+const consoleRuntime = resolve(import.meta.dirname, "../../packages/vite-hub/src/console/runtime");
+const redirects = readFileSync(resolve(import.meta.dirname, "../modules/vitehub-docs/redirects.ts"), "utf8").split("export const docsLegacyFragmentRedirects")[0]!;
 const parse = createDocsParser();
+const noAppChange = new Set(["/docs/console/mcp-client"]);
 
 function pagePath(file: string): string {
   return `/docs/${file.replace(/\.md$/, "").replace(/(?:^|\/)index$/, "")}`.replace(/\/$/, "");
@@ -31,8 +33,8 @@ async function headings(file: string): Promise<{ ids: Set<string>, prompts: { pr
   const ids = new Set<string>();
   const prompts: { prompt: string, under?: string }[] = [];
   let under: string | undefined;
-  for (const node of nodes) {
-    if (typeof node === "string") continue;
+  const walk = (node: Node): void => {
+    if (typeof node === "string") return;
     const [tag, props, ...children] = node;
     const id = typeof props?.id === "string" ? props.id : undefined;
     if (/^h[2-6]$/.test(tag) && id) {
@@ -40,12 +42,23 @@ async function headings(file: string): Promise<{ ids: Set<string>, prompts: { pr
       under = id;
     }
     if (tag === "copy-prompt") prompts.push({ prompt: children.map(text).join("").replace(/\s+/g, " ").trim(), under });
-  }
+    else children.forEach(walk);
+  };
+  nodes.forEach(walk);
   return { ids, prompts };
 }
 
+function consoleSetupPages(): string[] {
+  const sections = readFileSync(resolve(consoleRuntime, "sections.ts"), "utf8");
+  const setups = [...sections.matchAll(/primitive\("[^"]+", "[^"]+", [^,]+, "([^"]+)", "[^"]*"(?:, \{([^}]*)\})?\)/g)]
+    .map(([, slug, options]) => options?.match(/setup: "([^"]+)"/)?.[1] ?? `${slug}/get-started`);
+  const prompts = globSync("client/prompts/*.ts", { cwd: consoleRuntime })
+    .flatMap(file => [...readFileSync(resolve(consoleRuntime, file), "utf8").matchAll(/(?:https:\/\/vitehub\.dev\/docs|\$\{consoleDocsBase\})\/([\w/-]+)/g)].map(([, page]) => page!));
+  return [...new Set([...setups, ...prompts].map(page => `/docs/${page.split("#")[0]}`.replace(/\/$/, "")))].sort();
+}
+
 const files = globSync("**/*.md", { cwd: docsRoot, exclude: ["**/diagnostics/**"] })
-  .filter(file => /^::copy-prompt\s*$/m.test(readFileSync(resolve(docsRoot, file), "utf8")))
+  .filter(file => /^:{2,}copy-prompt\s*$/m.test(readFileSync(resolve(docsRoot, file), "utf8")))
   .sort();
 const blocks = (await Promise.all(files.map(async (file) => {
   const { prompts } = await headings(file);
@@ -61,6 +74,15 @@ describe("docs Copy prompt blocks", () => {
       "console/get-started.md",
     ]));
     expect(blocks.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it("has a block on each setup page that a Console section or Console prompt links", () => {
+    const pages = consoleSetupPages();
+    expect(pages.length).toBeGreaterThanOrEqual(20);
+    const withPrompt = new Set(files.map(pagePath));
+    const missing = pages.filter(page => !noAppChange.has(page) && !withPrompt.has(page));
+    expect(missing).toEqual([]);
+    for (const page of pages) expect(docsFile(page), `${page} is not a file in docs/content/docs`).toBeDefined();
   });
 
   it.each(blocks)("$label follows the prompt rule", ({ prompt }) => {

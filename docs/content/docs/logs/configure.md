@@ -101,6 +101,10 @@ The server logs it with `browserError: { kind: 'handled', path, level: 'error', 
 
 ## Read an existing backend
 
+::copy-prompt
+Write a `LogSource` module that reads the existing log backend of this app with server credentials, and set `logs.source` to it. Follow https://vitehub.dev/docs/logs/configure#read-an-existing-backend
+::
+
 Set `logs.source` to a server module that exports a `LogSource` as its default export:
 
 ```ts fragment
