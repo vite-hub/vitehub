@@ -1,10 +1,12 @@
-import { execFileSync, spawn } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { mkdir, mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { promisify } from "node:util"
 
 type Input = { cloneUrl: string, ref?: string } | { archive: Uint8Array, commit: string }
+const git = promisify(execFile)
 
 export default async function review(input: Input) {
   const lines: string[] = []
@@ -36,7 +38,12 @@ export default async function review(input: Input) {
     const branch = input.ref ? ["--branch", input.ref] : []
     const cloned = await run("git", ["clone", "--depth", "1", ...branch, "--", input.cloneUrl, directory], work)
     if (cloned !== 0) throw new Error(`git clone exited with ${cloned}.\n${lines.slice(-20).join("\n")}`)
-    commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: directory, encoding: "utf8" }).trim()
+    if (input.ref) {
+      const { stdout } = await git("git", ["branch", "--show-current"], { cwd: directory })
+      if (stdout.trim() !== input.ref) throw new Error(`Branch ${input.ref} does not exist.`)
+    }
+    const { stdout } = await git("git", ["rev-parse", "HEAD"], { cwd: directory })
+    commit = stdout.trim()
   }
 
   const manifest = join(directory, "package.json")

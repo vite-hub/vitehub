@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { promisify } from "node:util"
+import { pathToFileURL } from "node:url"
 
 import { expect, it, vi } from "vitest"
 
@@ -55,6 +56,36 @@ it("reports a failed install without running repository scripts", async () => {
     expect(result.commit).toBe("fixture-sha")
     expect(result.checks).toEqual([{ name: "install", command: "npm install", exitCode: 1, durationMs: expect.any(Number) }])
     expect(result.log.some(line => line.includes("npm run test"))).toBe(false)
+  }
+  finally {
+    rmSync(fixture, { recursive: true, force: true })
+  }
+})
+
+it("reviews the selected branch, never a same-named tag", async () => {
+  const fixture = mkdtempSync(join(tmpdir(), "jobs-branch-"))
+  const cloneUrl = pathToFileURL(fixture).href
+  const git = async (...args: string[]) => {
+    const { stdout } = await promisify(execFile)("git", ["-c", "user.name=Jobs", "-c", "user.email=jobs@example.com", ...args], { cwd: fixture })
+    return stdout.trim()
+  }
+  try {
+    await git("init", "--initial-branch=main")
+    await git("commit", "--allow-empty", "-m", "Default commit")
+    const main = await git("rev-parse", "HEAD")
+    const ref = "release/next"
+    await git("tag", ref)
+    await git("switch", "-c", ref)
+    await git("commit", "--allow-empty", "-m", "Release commit")
+    const release = await git("rev-parse", "HEAD")
+    await git("switch", "main")
+
+    expect(release).not.toBe(main)
+    await expect(review({ cloneUrl })).resolves.toMatchObject({ commit: main })
+    await expect(review({ cloneUrl, ref })).resolves.toMatchObject({ commit: release })
+
+    await git("branch", "-D", ref)
+    await expect(review({ cloneUrl, ref })).rejects.toThrow(`Branch ${ref} does not exist.`)
   }
   finally {
     rmSync(fixture, { recursive: true, force: true })
