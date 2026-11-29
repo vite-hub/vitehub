@@ -195,6 +195,10 @@ The package manager exited with an error after ViteHub deleted the starter files
 
 ## Update ViteHub packages
 
+::copy-prompt
+Update every ViteHub package in this workspace with `vitehub update`, then run the build and tests. Follow https://vitehub.dev/docs/cli/project#update-vitehub-packages
+::
+
 ```bash [Terminal]
 pnpm vitehub update
 pnpm vitehub update --preview <commit> --dry-run
@@ -359,6 +363,10 @@ Provisioned 1 resource on cloudflare. Ids are in .vitehub/provision.json.
 ```
 
 ### Check Env before a deploy
+
+::copy-prompt
+Build this app and run `vitehub env diff`, then set each missing name in a git-ignored env file, asking me for secret values. Follow https://vitehub.dev/docs/cli/project#check-env-before-a-deploy
+::
 
 After provisioning and the build, before migrations, env writes, or publishing code, deploy checks the env names that the build wrote to `deployment.json`. The stage picks the local values and the host environment:
 

@@ -499,7 +499,7 @@ Lumen does not run on Node.js 22 or older.
 ::
 ```
 
-The package has `::tutorial-step`, `::product-features`, `:::product-feature-item`, `::agent-only`, and `::examples` with `:::example`, which show rendered Markdown next to its source. Every page also renders [comark-ui](https://comark-ui.onmax.me)'s blocks: callouts, tabs and code groups, steps, code with a copy bar, zoomable images, charts, Mermaid diagrams, file trees, cards, annotated screenshots, diffs, quizzes, and comments.
+The package has `::tutorial-step`, `::product-features`, `:::product-feature-item`, `::agent-only`, `::copy-prompt`, and `::examples` with `:::example`, which show rendered Markdown next to its source. Every page also renders [comark-ui](https://comark-ui.onmax.me)'s blocks: callouts, tabs and code groups, steps, code with a copy bar, zoomable images, charts, Mermaid diagrams, file trees, cards, annotated screenshots, diffs, quizzes, and comments.
 
 An example shows the first fenced block inside it, rendered with the page's plugins, and its source behind a Code switch:
 
@@ -612,6 +612,16 @@ Run `lumen check ./public --max-size 300kb` after the build. Exit code 1 means a
 ```
 
 The site renders nothing for `::agent-only`, and search skips it. The Markdown copy, llms-full.txt, and the MCP server keep it. Use it for CLI versions of UI steps and common agent mistakes, not for content people need too.
+
+### Prompts for coding agents
+
+```md [content/docs/guide/ci.md]
+::copy-prompt
+Add the Lumen check to the CI of this project. Follow https://lumen.dev/docs/guide/ci#check-images
+::
+```
+
+`::copy-prompt` shows its text with a **Copy prompt** button, so a reader can give the step to a coding agent. Put it at the top of a step that changes the reader's app, above the code. The Markdown copy, llms-full.txt, and the MCP server keep the text as a plain paragraph.
 
 ### Rewrite the agent copy
 
