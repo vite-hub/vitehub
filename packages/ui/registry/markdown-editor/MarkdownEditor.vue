@@ -5,7 +5,7 @@ import "./markdown-editor.css";
 import type { AnyExtension } from "@tiptap/core";
 import { type Editor, EditorContent } from "@tiptap/vue-3";
 import { EditorDragHandle, EditorSuggestionMenu, EditorToolbar, typesetCss, useMarkdownEditor } from "@vite-hub/ui/editor";
-import { ref, watch, type PropType } from "vue";
+import { ref, toRef, watch, type PropType } from "vue";
 import type { MarkdownEditorEmits, MarkdownEditorProps, MarkdownEditorSlots } from "./types.ts";
 
 defineOptions({ name: "MarkdownEditor", inheritAttrs: false });
@@ -31,8 +31,8 @@ watch(markdown, (value) => {
 
 const { editor, toolbarItems, menuItems } = useMarkdownEditor(markdown, {
   editor: props.editor,
-  upload: () => props.upload,
-  accept: () => props.accept,
+  upload: toRef(props, "upload"),
+  accept: toRef(props, "accept"),
   plugins: props.plugins,
   extensions: props.extensions,
   onError: event => emit("error", event),
