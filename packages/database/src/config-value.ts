@@ -29,6 +29,12 @@ export function unsetConfigValueEnvNames(value: DatabaseConfigValue | undefined,
   return names.some(name => env[name]) ? [] : names
 }
 
+export function isUnsetRuntimeEnvValue(value: DatabaseConfigValue | undefined, env: NodeJS.ProcessEnv = process.env) {
+  if (typeof value !== "object") return false
+  const names = getRuntimeEnvNames(value)
+  return names.length > 0 && names.every(name => !env[name])
+}
+
 export function renderConfigValueExpression(value: DatabaseConfigValue | undefined) {
   if (typeof value === "undefined") return
   if (typeof value === "string") return JSON.stringify(value)

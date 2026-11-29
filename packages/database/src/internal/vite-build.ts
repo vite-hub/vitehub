@@ -4,8 +4,8 @@ import { computePackageDir, createImportPath, resolveRuntimeModule as resolveRun
 import { readProvisionedId } from "@vite-hub/internal/provision-state"
 import { resolve } from "pathe"
 
-import { resolveConfigValue, unsetConfigValueEnvNames } from "../config-value.ts"
-import { isImplicitDefaultDatabase, isStaticD1HttpDefinition, mayUseRemoteLibsql, serializeGeneratedRegistry } from "../config.ts"
+import { isUnsetRuntimeEnvValue, resolveConfigValue, unsetConfigValueEnvNames, withConfigValueFallback } from "../config-value.ts"
+import { definitionMayUseUnreadD1Http, isImplicitDefaultDatabase, isStaticD1HttpDefinition, mayUseRemoteLibsql, readDatabaseDefinitionConnectionIsStatic, serializeGeneratedRegistry } from "../config.ts"
 import { implicitDefaultDatabaseContributions } from "../contributions.ts"
 import { resolveCloudflareD1Bindings } from "./cloudflare.ts"
 import { renderDatabaseRuntimeModule } from "./runtime-module.ts"
@@ -83,8 +83,8 @@ function renderRuntimeModule(file: string, runtimeConfig: ResolvedDBViteConfig, 
   })
 }
 
-/** Fails when a Cloudflare runtime module would hold a native D1 Database without a resolved resource. */
-export function assertHostedDatabaseRuntimeResources(runtimeConfig: ResolvedDBViteConfig, providers: readonly DBProvider[] = ["cloudflare", "vercel"]) {
+/** Fails when a Cloudflare runtime module would hold a native D1 Database without a resolved resource. Vercel uses `assertVercelDatabaseConnections`. */
+export function assertHostedDatabaseRuntimeResources(runtimeConfig: ResolvedDBViteConfig, providers: readonly DBProvider[] = ["cloudflare"]) {
   if (!providers.includes("cloudflare")) return
   const unprojectedNativeDatabases = runtimeConfig.databaseNames.filter((name) => {
     const database = runtimeConfig.databases[name]
@@ -180,10 +180,14 @@ function getVercelUnsupportedDatabases(runtimeConfig: ResolvedDBViteConfig) {
     const database = runtimeConfig.databases[name]
     // A Vercel Function runs on Node, so postgres.js reads the PG* variables when the Definition has no `connection.url`.
     if (database?.dialect === "postgresql") return false
+    const projection = runtimeConfig.definitionDefaults.cloudflareProjections[name]
+    const provisionedId = projection?.resource === "opaque" ? undefined : projection?.provisionedId
     const hasD1Http = Boolean(database?.cloudflare?.http)
-      && hasConfigValue(database.cloudflare?.databaseId)
-    return !hasD1Http
-      && !isRemoteLibsqlConnectionUrl(database?.connection?.url)
+      && hasConfigValue(withConfigValueFallback(database.cloudflare?.databaseId, provisionedId))
+    if (hasD1Http || isRemoteLibsqlConnectionUrl(database?.connection?.url)) return false
+    if (isUnsetRuntimeEnvValue(database?.connection?.url)) return false
+    const definition = runtimeConfig.definitions.find(item => item.name === name)
+    return !definition || (readDatabaseDefinitionConnectionIsStatic(definition.handler) && !definitionMayUseUnreadD1Http(definition.handler))
   })
 }
 
@@ -207,6 +211,15 @@ export function assertDefinitionD1Resources(runtimeConfig: ResolvedDBViteConfig,
 /** Lists the env variables of the `connection.url` values that the build shell does not set. */
 export function unsetConnectionUrlEnv(runtimeConfig: ResolvedDBViteConfig, databases: readonly string[]): string[] {
   return [...new Set(databases.flatMap(name => unsetConfigValueEnvNames(runtimeConfig.databases[name]?.connection?.url)))]
+}
+
+export function assertVercelDatabaseConnections(runtimeConfig: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions) {
+  const implicitDefaultUsed = implicitDefaultDatabaseContributions(contributions).length > 0
+  const unsupported = new Set(getVercelUnsupportedDatabases(runtimeConfig))
+  const databases = runtimeConfig.definitions
+    .filter(definition => unsupported.has(definition.name) && (implicitDefaultUsed || !isImplicitDefaultDatabase(definition)))
+    .map(definition => definition.name)
+  if (databases.length) throw databaseErrorDiagnostics.DATABASE_MISSING_HOSTED_CONNECTION({ databases })
 }
 
 /** Reports whether a Definition reaches its database over the network: D1 HTTP or a remote libSQL URL. */
