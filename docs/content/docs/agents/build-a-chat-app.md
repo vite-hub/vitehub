@@ -640,7 +640,7 @@ async function stopReply() {
 </template>
 ```
 
-The shell adds sign-in, the chat list (above the chat on narrow screens), and deletion. Local storage keeps only the selected ID, and the server still checks cookie and owner.
+The shell adds sign-in, the chat list (above the chat on narrow screens), and deletion. Local storage keeps only the selected ID, and the server still checks cookie and owner. The password field and **Sign in** button stay disabled until Vue mounts, so hydration cannot erase what you type and the browser cannot submit the form before Vue is ready.
 
 ```vue [app/app.vue]
 <script setup lang="ts">
@@ -649,6 +649,7 @@ import type { Thread, ThreadSummary } from "../shared/chat";
 const password = ref("");
 const notice = ref("");
 const busy = ref(false);
+const hydrated = ref(false);
 const loading = ref(false);
 const selected = ref<Thread>();
 const chats = ref<ThreadSummary[]>([]);
@@ -717,7 +718,10 @@ async function removeChat() {
   } catch { notice.value = "Could not delete the chat. Wait for its reply to finish."; }
 }
 
-onMounted(() => { if (session.value?.signedIn) void restore(); });
+onMounted(() => {
+  hydrated.value = true;
+  if (session.value?.signedIn) void restore();
+});
 </script>
 
 <template>
@@ -727,8 +731,8 @@ onMounted(() => { if (session.value?.signedIn) void restore(); });
       <p class="text-sm text-muted">Sign in with the owner password from your server's .env file.</p>
       <form class="flex flex-col gap-3" @submit.prevent="signIn">
         <label for="password">Owner password</label>
-        <UInput id="password" v-model="password" type="password" autocomplete="current-password" required />
-        <UButton type="submit" class="justify-center">Sign in</UButton>
+        <UInput id="password" v-model="password" type="password" autocomplete="current-password" :disabled="!hydrated" required />
+        <UButton type="submit" class="justify-center" :disabled="!hydrated">Sign in</UButton>
       </form>
       <p v-if="notice" role="alert">{{ notice }}</p>
     </main>

@@ -331,7 +331,11 @@ describe("Browser Definitions", () => {
       })
 
       const invocation = executeBrowserDefinition(definition, undefined, { client })
-      const result = expect(invocation).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+      const result = expect(invocation).rejects.toMatchObject({
+        code: "BROWSER_ATTACH_TIMEOUT",
+        message: expect.stringContaining("within 30 seconds"),
+        fix: expect.stringContaining("Downloading browser..."),
+      })
       await vi.advanceTimersByTimeAsync(30_000)
 
       await result
