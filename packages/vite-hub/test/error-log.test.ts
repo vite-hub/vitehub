@@ -24,7 +24,7 @@ function errorHook(): ErrorHook {
   return hook
 }
 
-function unhandled(thrown: Error) {
+function unhandled(thrown: unknown) {
   return Object.assign(new Error("HTTPError", { cause: thrown }), {
     status: 502,
     unhandled: true,
@@ -120,6 +120,11 @@ describe("generated result error Nitro handler", () => {
     expect(await response?.json()).toEqual({ code: "EXAMPLE_BROKEN" })
   })
 
+  it("leaves a serialized ViteHubError to the next handler", async () => {
+    const snapshot = new ViteHubError("EXAMPLE_BROKEN", "Broken.").toJSON()
+    expect(await resultErrorHandler(false)(unhandled(snapshot), json())).toBeUndefined()
+  })
+
   it("leaves other errors and HTML requests to the next handler", async () => {
     const handler = resultErrorHandler(true)
     expect(await handler(unhandled(new Error("secret db password")), json())).toBeUndefined()
@@ -127,6 +132,15 @@ describe("generated result error Nitro handler", () => {
     const page = { req: new Request("https://app.test/save", { headers: { accept: "text/html,application/xhtml+xml" } }) }
     expect(await handler(unhandled(errors.EXAMPLE_CONFLICT()), page)).toBeUndefined()
   })
+
+  it.each(["application/json, text/html;q=0", 'application/json;profile="foo,text/html,bar"', "text/*, */*"])(
+    "answers JSON without an explicit positive HTML range (%s)",
+    async (accept) => {
+      const req = new Request("https://app.test/save", { headers: { accept } })
+      const response = await resultErrorHandler(false)(unhandled(errors.EXAMPLE_CONFLICT()), { req })
+      expect(response?.status).toBe(409)
+    },
+  )
 
   it.each([
     { dev: true, observability: false, configForm: "string" },
@@ -152,11 +166,18 @@ describe("generated result error Nitro handler", () => {
       import { installStandardContext } from "@vite-hub/runtime/internal/h3"
       const errors = defineErrors({ docs: "https://example.test", codes: {
         EXAMPLE_CONFLICT: { why: "Conflict.", fix: "Retry.", status: 409 },
+        EXAMPLE_MISSING: { why: "Not found.", fix: "Check the ID.", status: 404 },
       } })
       export default event => {
         if (event.url.pathname === "/boom") throw new Error("ordinary error")
         installStandardContext(event)
         const headers = event["~standard"].res.headers
+        if (event.url.pathname === "/missing") throw errors.EXAMPLE_MISSING()
+        if (event.url.pathname === "/cacheable") {
+          headers.set("cache-control", "public, max-age=120")
+          headers.set("vary", "Origin")
+          throw errors.EXAMPLE_MISSING()
+        }
         headers.set("cache-control", "private, no-store")
         headers.set("content-type", "text/plain")
         headers.append("set-cookie", "first=; Max-Age=0")
@@ -205,8 +226,18 @@ describe("generated result error Nitro handler", () => {
     expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8")
     expect(response.headers.getSetCookie()).toEqual(["first=; Max-Age=0", "second=; Max-Age=0"])
 
+    const missing = await app.fetch(json("https://app.test/missing").req)
+    expect(missing.status).toBe(404)
+    expect(missing.headers.get("cache-control")).toBe("no-cache")
+    expect(missing.headers.get("vary")).toBe("Accept")
+
+    const cacheable = await app.fetch(new Request("https://app.test/cacheable", { headers: { accept: "application/json, text/html;Q=0.000" } }))
+    expect(cacheable.status).toBe(404)
+    expect(cacheable.headers.get("cache-control")).toBe("public, max-age=120")
+    expect(cacheable.headers.get("vary")).toBe("Origin, Accept")
+
     for (const route of ["/boom", "/conflict"]) {
-      const page = await app.fetch(new Request(`https://app.test${route}`, { headers: { accept: "text/html" } }))
+      const page = await app.fetch(new Request(`https://app.test${route}`, { headers: { accept: "TEXT/HTML;q=0.5" } }))
       expect(page.status).toBe(503)
       expect(page.headers.get("x-error-handler")).toBe("custom")
       expect(await page.text()).toBe("custom error page")
