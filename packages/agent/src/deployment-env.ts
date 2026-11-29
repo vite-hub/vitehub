@@ -19,8 +19,8 @@ function usesCloudflareState(options: ResolvedAgentModuleOptions, host: Deployme
 }
 
 /**
- * The libSQL Agent state: `VITEHUB_AGENT_STATE_URL` wins over `providers.state.url`, and is required without it,
- * unless the State uses a Postgres Database.
+ * The libSQL Agent state: `VITEHUB_AGENT_STATE_URL` wins over `providers.state.url`. It stays optional: a stateless
+ * Agent runs without it, and stateful traffic fails at runtime with its own diagnostic.
  */
 function stateEntries(options: ResolvedAgentModuleOptions, host: DeploymentEnvContext["host"], stateDatabase: boolean): DeploymentEnvEntry[] {
   const state = options.providers.state
@@ -28,7 +28,7 @@ function stateEntries(options: ResolvedAgentModuleOptions, host: DeploymentEnvCo
   const { url, authToken } = state
   if (usesCloudflareState(options, host)) return []
   return [
-    entry(["VITEHUB_AGENT_STATE_URL"], !url && !stateDatabase, true, Boolean(url) || stateDatabase),
+    entry(["VITEHUB_AGENT_STATE_URL"], false, true, Boolean(url) || stateDatabase),
     ...authToken ? [entry(agentStateAuthTokenEnvNames(authToken), false, true)] : [],
     entry(["VITEHUB_AGENT_STATE_AUTH_TOKEN"], false, true),
   ]

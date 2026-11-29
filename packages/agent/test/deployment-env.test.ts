@@ -8,9 +8,9 @@ const owners = ["agent"]
 const names = (entries: ReturnType<typeof agentDeploymentEnv>) => entries.map(entry => entry.names[0])
 
 describe("agentDeploymentEnv", () => {
-  it("requires VITEHUB_AGENT_STATE_URL on a Node server without a state URL", () => {
+  it("names VITEHUB_AGENT_STATE_URL as optional on a Node server without a state URL", () => {
     const entries = agentDeploymentEnv(normalizeAgentOptions({ routes: { discordGateway: true } }), { host: "node" }, { processDiscordGateway: true })
-    expect(entries[0]).toEqual({ names: ["VITEHUB_AGENT_STATE_URL"], required: true, secret: true, hasDefault: false, owners })
+    expect(entries[0]).toEqual({ names: ["VITEHUB_AGENT_STATE_URL"], required: false, secret: true, hasDefault: false, owners })
     expect(names(entries)).toEqual([
       "VITEHUB_AGENT_STATE_URL",
       "VITEHUB_AGENT_STATE_AUTH_TOKEN",
@@ -19,7 +19,15 @@ describe("agentDeploymentEnv", () => {
       "AI_GATEWAY_API_KEY",
       "VITEHUB_DISCORD_GATEWAY_DURATION_MS",
     ])
-    expect(entries.filter(entry => entry.required)).toHaveLength(1)
+    expect(entries.filter(entry => entry.required)).toHaveLength(0)
+  })
+
+  it("lets a stateless Agent deploy to Vercel or Netlify without a state URL", () => {
+    for (const host of ["vercel", "netlify"] as const) {
+      const entries = agentDeploymentEnv(normalizeAgentOptions({}), { host })
+      expect(entries[0]).toEqual({ names: ["VITEHUB_AGENT_STATE_URL"], required: false, secret: true, hasDefault: false, owners })
+      expect(entries.filter(entry => entry.required)).toEqual([])
+    }
   })
 
   it("keeps VITEHUB_AGENT_STATE_URL optional when the State uses a Postgres Database", () => {
