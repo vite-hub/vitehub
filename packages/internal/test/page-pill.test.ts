@@ -26,6 +26,7 @@ function mount(options: Partial<ViteHubPagePillOptions> = {}) {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   localStorage.clear()
   document.documentElement.replaceChildren(document.createElement("head"), document.createElement("body"))
 })
@@ -146,6 +147,21 @@ describe("pill while the page asks for the mark", () => {
     await vi.waitFor(() => expect(shown(element)).toEqual(["bottom", corner, true]))
     expect(places.at(-1)).toEqual(windowDock)
     expect([localStorage.getItem(storage.dock), localStorage.getItem(storage.collapsed)]).toEqual([null, null])
+  })
+
+  it.each([
+    [640, 280, { beside: 191 }],
+    [320, 360, { thickness: 244 }],
+    [390, 844, { thickness: 244 }],
+  ] as const)("at %ix%i puts the window where it has more room beside or above the open pill", (width, height, space) => {
+    vi.stubGlobal("innerWidth", width)
+    vi.stubGlobal("innerHeight", height)
+    const { element, mark, places } = mount({ initial: { dock: { edge: "bottom", at: 50 } }, markOnly })
+    const toolbar = element.shadowRoot!.querySelector<HTMLElement>("[role=toolbar]")!
+    vi.spyOn(toolbar, "offsetHeight", "get").mockReturnValue(244)
+    vi.spyOn(toolbar, "offsetWidth", "get").mockReturnValue(183)
+    mark.click()
+    expect(places.at(-1)).toEqual({ edge: "bottom", at: 100, collapsed: false, ...space })
   })
 
   it("measures the bottom layout on the first drag move from a temporary side dock", () => {
