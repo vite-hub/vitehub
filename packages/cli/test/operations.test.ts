@@ -575,7 +575,7 @@ describe("generated operation commands", () => {
     const result = await run(["reports", "list", "acme"], { env: {} })
     expect(result.code).toBe(1)
     expect(result.stderr).toContain("CLI_R0005: No dev server is running for /app.")
-    expect(result.stderr).toContain("Fix: Start `vite dev`")
+    expect(result.stderr).toContain("Fix: Start the dev server in this project (`nuxt dev` or `vite dev`)")
     expect(result.fetch).not.toHaveBeenCalled()
   })
 

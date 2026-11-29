@@ -10,7 +10,9 @@ import { useConsoleApp } from "../client/app-identity";
 import { canManageConsoleProjects, useConsoleProjects } from "../client/project-session";
 import { loadConsoleNavigation, resolveConsoleSectionDetails, subscribeConsoleNavigation } from "../client/sections";
 import { consoleAddPrimitiveOpen } from "../client/sidebar";
+import { hostedCommentsInstallInstructions } from "../client/site-access";
 import { resolveConsoleRouteName } from "../console-route";
+import { consoleSectionGroupLabels, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleHostedCommentsEmbed from "./console-hosted-comments-embed.vue";
 import ConsoleAppLogo from "./console-app-logo.vue";
@@ -19,11 +21,8 @@ import ConsoleSectionIcon from "./console-section-icon.vue";
 import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import ConsoleSettingsValue from "./console-settings-value.vue";
+import Icon from "./console-icon.vue";
 
-/**
- * The Settings page of an app: what the Console knows about the app, where each value comes from, the primitives that
- * the app turned on, and, in an `account` Console, the link to the app.
- */
 const props = defineProps<{ sectionsBase: string }>();
 
 const route = useRoute();
@@ -31,7 +30,6 @@ const router = useRouter();
 const projects = useConsoleProjects();
 const app = useConsoleApp();
 const current = computed(() => projects.current.value);
-// An `account` Console links the app with a key. An embedded Console runs in the app, so it has no link.
 const link = computed(() => projects.mode === "account" ? projects.account.value?.projects.find(project => project.id === current.value?.id) : undefined);
 const manage = computed(() => projects.account.value ? canManageConsoleProjects(projects.account.value) : false);
 const origin = computed(() => current.value ? new URL(current.value.url).origin : window.location.origin);
@@ -55,14 +53,13 @@ function select(id: string): void {
   void router.push(settingsRoute(id));
 }
 
-// The sidebar loads the same navigation, so the primitives are usually there when the page opens.
 const navigation = shallowRef<ConsoleNavigation>();
 const navigationFailed = ref(false);
-const primitives = computed(() =>
-  (navigation.value?.sections ?? []).flatMap((id) => {
-    const details = resolveConsoleSectionDetails(navigation.value, id);
-    return details ? [{ id, ...details }] : [];
-  }),
+const primitiveGroups = computed(() =>
+  groupConsoleSections((navigation.value?.sections ?? []).flatMap((id) => {
+    const details = id === "setup" ? undefined : resolveConsoleSectionDetails(navigation.value, id);
+    return details ? [{ id, ...details, to: { name: resolveConsoleRouteName(route.name, details.routeName) } }] : [];
+  })).map(items => ({ label: consoleSectionGroupLabels[resolveConsoleSectionGroup(items[0]!.id)], items })),
 );
 
 async function loadNavigation(): Promise<void> {
@@ -74,10 +71,6 @@ async function loadNavigation(): Promise<void> {
 
 function addPrimitive(): void {
   consoleAddPrimitiveOpen.value = true;
-}
-
-function openPrimitive(routeName: string): void {
-  void router.push({ name: resolveConsoleRouteName(route.name, routeName) });
 }
 
 const statusTones: Record<ConsoleAccountAppStatus, StatusTone> = {
@@ -92,8 +85,12 @@ const check = shallowRef<ConsoleAccountCheck & { at: Date }>();
 const checking = ref(false);
 const checkFailed = ref(false);
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const checkNote = computed(() => {
+  if (checking.value) return "Checking…";
+  if (!check.value) return "";
+  return `${checkFailed.value ? "Last completed check" : "Checked"} at ${timeFormat.format(check.value.at)}.`;
+});
 
-/** The Console server calls the app with a signed request, as Home does for every app. */
 async function runCheck(): Promise<void> {
   const id = link.value?.id;
   if (!id || checking.value) return;
@@ -129,10 +126,10 @@ onBeforeUnmount(() => unsubscribe?.());
     </template>
 
     <template #body>
-      <main class="px-5 pb-24 pt-8 sm:px-8 lg:pt-12">
+      <main class="vitehub-console-page">
         <ConsoleSettings label="App settings" :sections="sections" :current="section" @select="select">
           <template v-if="section === 'general'">
-            <ConsoleSettingsCard title="App name" description="The name that the Console shows for this app.">
+            <ConsoleSettingsCard title="App name">
               <ConsoleSettingsValue label="App name" :value="app.name" />
               <template #footer>
                 <template v-if="projects.info.value?.name || navigation?.projectName">Set by <code>name</code> in the app's <code>package.json</code>, or its folder name. Change it there and deploy.</template>
@@ -140,15 +137,14 @@ onBeforeUnmount(() => unsubscribe?.());
               </template>
             </ConsoleSettingsCard>
 
-            <ConsoleSettingsCard title="App icon" description="The Console shows the site's favicon. Without one, it shows the first letter of the name.">
-              <div class="flex items-center gap-3">
-                <ConsoleAppLogo :app="app" class="vitehub-app-settings__logo" />
-                <span class="truncate font-mono text-[0.8125rem] text-muted">{{ origin }}/favicon.ico</span>
-              </div>
-              <template #footer>The app serves it at <code>/favicon.ico</code>. Change that file and deploy.</template>
+            <ConsoleSettingsCard title="App icon">
+              <ConsoleAppLogo :app="app" class="vitehub-app-settings__logo" />
+              <template #footer>
+                <span>The site's <a :href="`${origin}/favicon.ico`" target="_blank" rel="noreferrer" class="hover:underline"><code>/favicon.ico</code></a>, or the first letter of the name. Replace the file and deploy.</span>
+              </template>
             </ConsoleSettingsCard>
 
-            <ConsoleSettingsCard title="URL" description="Where the app runs. The Console sends its calls to this address.">
+            <ConsoleSettingsCard title="URL">
               <ConsoleSettingsValue label="URL" :value="current?.url" copy>
                 <a :href="current?.url" target="_blank" rel="noreferrer" class="hover:underline">{{ app.host || current?.url }}</a>
               </ConsoleSettingsValue>
@@ -158,65 +154,75 @@ onBeforeUnmount(() => unsubscribe?.());
               </template>
             </ConsoleSettingsCard>
 
-            <ConsoleSettingsCard v-if="link" title="App ID" description="The ID of this app in the Console. Links such as ?app= use it.">
+            <ConsoleSettingsCard v-if="link" title="App ID">
               <ConsoleSettingsValue label="App ID" :value="link.id" mono copy />
-              <template #footer>The Console made it when the app was linked.</template>
+              <template #footer>Links such as <code>?app=</code> use it.</template>
             </ConsoleSettingsCard>
 
-            <ConsoleSettingsCard v-if="projects.info.value?.vitehub" title="ViteHub version" description="The version of the vite-hub package that the app runs.">
+            <ConsoleSettingsCard v-if="projects.info.value?.vitehub" title="ViteHub version">
               <ConsoleSettingsValue label="ViteHub version" :value="projects.info.value.vitehub" mono />
               <template #footer>The app reports it to the Console. Update <code>vite-hub</code> in <code>package.json</code> and deploy.</template>
             </ConsoleSettingsCard>
           </template>
 
           <template v-else-if="section === 'primitives'">
-            <ConsoleSettingsCard title="Primitives in this app" description="The app turns primitives on in its code. The Console shows each one that has a page.">
-              <ul class="vitehub-app-settings__list">
-                <template v-if="!navigation && !navigationFailed">
-                  <li v-for="index in 3" :key="index" class="vitehub-app-settings__row" aria-hidden="true">
-                    <USkeleton class="size-4 shrink-0 rounded-sm" />
-                    <USkeleton class="h-3 w-24" />
-                    <USkeleton class="h-3 flex-1" />
+            <ConsoleSettingsCard title="Primitives">
+              <template v-if="!navigation && !navigationFailed">
+                <div v-for="index in 3" :key="index" class="vitehub-app-settings__row" aria-hidden="true">
+                  <USkeleton class="size-4 shrink-0 rounded-sm" />
+                  <USkeleton class="h-3 w-24" />
+                </div>
+              </template>
+              <div v-else-if="navigationFailed" class="vitehub-app-settings__row">
+                <span class="flex-1 text-muted" role="alert">The primitives did not load.</span>
+                <UButton size="xs" color="neutral" variant="ghost" label="Retry" @click="loadNavigation" />
+              </div>
+              <p v-else-if="!primitiveGroups.length" class="text-sm text-muted">No primitive in this app has a Console page yet.</p>
+              <div v-for="group in primitiveGroups" :key="group.label" class="vitehub-app-settings__group">
+                <h3 class="vitehub-app-settings__group-label">{{ group.label }}</h3>
+                <ul>
+                  <li v-for="primitive in group.items" :key="primitive.id">
+                    <RouterLink :to="primitive.to" class="vitehub-app-settings__row vitehub-app-settings__link" data-focus-inset>
+                      <ConsoleSectionIcon :icon="primitive.icon" class="size-4 shrink-0 text-muted" />
+                      <span class="min-w-0 flex-1 truncate text-highlighted">{{ primitive.label }}</span>
+                      <Icon name="i-lucide-chevron-right" class="vitehub-app-settings__chevron size-4 shrink-0 text-dimmed" aria-hidden="true" />
+                    </RouterLink>
                   </li>
-                </template>
-                <li v-else-if="navigationFailed" class="vitehub-app-settings__row">
-                  <span class="flex-1 text-muted" role="alert">The primitives did not load.</span>
-                  <UButton size="xs" color="neutral" variant="ghost" label="Retry" @click="loadNavigation" />
-                </li>
-                <li v-else-if="!primitives.length" class="vitehub-app-settings__row text-muted">No primitive in this app has a Console page yet.</li>
-                <li v-for="primitive in primitives" :key="primitive.id" class="vitehub-app-settings__row">
-                  <ConsoleSectionIcon :icon="primitive.icon" class="size-4 shrink-0 text-muted" />
-                  <span class="w-32 shrink-0 truncate font-medium text-highlighted">{{ primitive.label }}</span>
-                  <span class="hidden min-w-0 flex-1 truncate text-muted sm:block" :title="primitive.description">{{ primitive.description }}</span>
-                  <UButton class="ms-auto" size="xs" color="neutral" variant="ghost" label="Open" :aria-label="`Open ${primitive.label}`" @click="openPrimitive(primitive.routeName)" />
-                </li>
-              </ul>
+                </ul>
+              </div>
               <template #footer>
                 <template v-if="navigation?.scoped">Your access shows some of the app's primitives.</template>
                 <template v-else>Set in the ViteHub config of the app, such as <code>vite.config.ts</code> or <code>nuxt.config.ts</code>.</template>
               </template>
               <template #action>
-                <UButton size="sm" icon="i-lucide-plus" label="Add a primitive" @click="addPrimitive" />
+                <UButton size="sm" icon="i-lucide-plus" label="Add primitive" @click="addPrimitive" />
               </template>
             </ConsoleSettingsCard>
           </template>
 
           <template v-else-if="section === 'connection' && link">
-            <ConsoleSettingsCard title="Console key" description="The app checks each Console call with this public key. The Console server keeps the private key.">
-              <div class="grid gap-2">
-                <ConsoleSettingsValue label="Variable name" :value="link.keyVariable ?? undefined" mono copy />
-                <ConsoleSettingsValue label="Public key" :value="link.publicKey ?? undefined" mono copy />
+            <ConsoleSettingsCard v-if="link.publicKey" title="Console key" description="The app checks each Console call with this public key. The Console server keeps the private key.">
+              <div class="grid grid-cols-[minmax(0,1fr)] gap-3">
+                <div class="grid grid-cols-[minmax(0,1fr)] gap-1.5">
+                  <span class="text-xs text-muted">Variable name</span>
+                  <ConsoleSettingsValue label="Variable name" :value="link.keyVariable ?? undefined" mono copy />
+                </div>
+                <div class="grid grid-cols-[minmax(0,1fr)] gap-1.5">
+                  <span class="text-xs text-muted">Public key</span>
+                  <ConsoleSettingsValue label="Public key" :value="link.publicKey" mono copy />
+                </div>
               </div>
               <template #footer>Set as an environment variable of the app. Linking the app again makes a new key.</template>
             </ConsoleSettingsCard>
 
-            <ConsoleSettingsCard title="Hosted Comments">
+            <ConsoleSettingsCard title="Hosted Comments" :description="hostedCommentsInstallInstructions">
               <ConsoleHostedCommentsEmbed :project-id="link.id" />
+              <template #footer>The Console serves the script at <code>/hosted-comments.js</code>.</template>
             </ConsoleSettingsCard>
 
-            <ConsoleSettingsCard title="Connection check" description="The Console server calls the app with a signed request. Home checks every app the same way.">
+            <ConsoleSettingsCard title="Connection check" description="The Console server calls the app with a signed request.">
               <p class="flex min-h-8 items-center gap-2 text-sm text-highlighted" role="status">
-                <USkeleton v-if="!check && !checkFailed" class="h-3 w-48" />
+                <USkeleton v-if="checking || (!check && !checkFailed)" class="h-3 w-48" />
                 <template v-else-if="checkFailed">
                   <Status tone="error" />
                   The Console server did not answer.
@@ -224,10 +230,10 @@ onBeforeUnmount(() => unsubscribe?.());
                 <template v-else-if="check">
                   <Status :tone="statusTones[check.status]" />
                   {{ accountAppStatusLabels[check.status] }}
-                  <span class="text-muted">· HTTP {{ check.code }}</span>
+                  <span v-if="check.code" class="text-muted tabular-nums">· HTTP {{ check.code }}</span>
                 </template>
               </p>
-              <template #footer>{{ check ? `Checked at ${timeFormat.format(check.at)}.` : "Checking…" }}</template>
+              <template #footer><span class="tabular-nums">{{ checkNote }}</span></template>
               <template #action>
                 <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-refresh-cw" label="Check again" :loading="checking" @click="runCheck" />
               </template>
@@ -235,10 +241,12 @@ onBeforeUnmount(() => unsubscribe?.());
           </template>
 
           <template v-else-if="section === 'danger' && link">
-            <ConsoleSettingsCard title="Unlink app" :description="`The Console forgets ${app.name} for the whole team. The site keeps running.`" danger>
-              <template #footer>After this, the key variable on the app stops working. Remove it from the app.</template>
+            <ConsoleSettingsCard title="Unlink app" :description="`Unlink ${app.name} for the whole team and permanently delete its hosted comments. The site keeps running.`" danger>
+              <template #footer>
+                <template v-if="link.keyVariable">After this, <code class="break-all">{{ link.keyVariable }}</code> stops working. Remove it from the app.</template>
+              </template>
               <template #action>
-                <UButton size="sm" color="error" variant="outline" icon="i-lucide-unlink" label="Unlink" @click="unlinking = true" />
+                <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-unlink" label="Unlink app" @click="unlinking = true" />
               </template>
             </ConsoleSettingsCard>
             <ConsoleAccountUnlink v-model:open="unlinking" :project-id="link.id" :name="app.name" />
@@ -251,27 +259,60 @@ onBeforeUnmount(() => unsubscribe?.());
 
 <style>
 .vitehub-app-settings__logo {
-  border-radius: 0.625rem;
+  border-radius: 0.5rem;
   font-size: 1.125rem;
   height: 3rem;
   width: 3rem;
 }
 
-.vitehub-app-settings__list {
-  border: 1px solid var(--border);
-  border-radius: 0.375rem;
-  font-size: 0.8125rem;
+.vitehub-app-settings__group + .vitehub-app-settings__group {
+  margin-top: 1rem;
+}
+
+.vitehub-app-settings__group-label {
+  color: var(--ui-text-dimmed);
+  font-size: 0.75rem;
+  font-weight: 500;
+  margin-bottom: 0.25rem;
 }
 
 .vitehub-app-settings__row {
   align-items: center;
   display: flex;
+  font-size: 0.875rem;
   gap: 0.75rem;
-  min-height: 2.5rem;
-  padding: 0.25rem 0.5rem 0.25rem 0.75rem;
+  min-height: 2.25rem;
 }
 
-.vitehub-app-settings__row + .vitehub-app-settings__row {
+.vitehub-app-settings__group li + li {
   border-top: 1px solid var(--border);
+}
+
+.vitehub-app-settings__link {
+  border-radius: 0.375rem;
+  margin-inline: -0.5rem;
+  padding-inline: 0.5rem;
+}
+
+.vitehub-app-settings__link:hover {
+  background: var(--muted);
+}
+
+.vitehub-app-settings__chevron {
+  opacity: 0;
+}
+
+.vitehub-app-settings__link:is(:hover, :focus-visible) .vitehub-app-settings__chevron {
+  opacity: 1;
+}
+
+@media (pointer: coarse) {
+  .vitehub-app-settings__row {
+    min-height: 2.75rem;
+  }
+
+  .vitehub-app-settings__chevron {
+    opacity: 1;
+  }
 }
 </style>
