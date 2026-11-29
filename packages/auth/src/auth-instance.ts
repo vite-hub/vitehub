@@ -1,7 +1,7 @@
 import discoveredDefinition from "#vitehub/auth/definition"
 import { configuredPublicOrigins } from "@vite-hub/runtime/internal/public-url"
-import { betterAuth } from "better-auth"
-import { resolveAuthOptions, trustsProxyHeaders } from "./runtime-options.ts"
+import { betterAuth, getBaseURL } from "better-auth"
+import { isDevelopmentServer, resolveAuthOptions, trustsProxyHeaders } from "./runtime-options.ts"
 import { throwAuthenticationProviderError } from "./errors.ts"
 import { getAuthRuntimeState } from "./runtime-state.ts"
 import { withSessionMarker } from "./session-marker.ts"
@@ -74,8 +74,6 @@ function cachedAuth<TAuth>(definition: AuthDefinition): TAuth {
   return state.auth as TAuth
 }
 
-// Better Auth builds its endpoints and context once per instance. Keep a few instances of one Definition, because a
-// callback that creates new functions or adapters on each request gives a new key on each request.
 const maxRequestProviders = 16
 
 /** The instance for these resolved options. Requests with an equal key share it; others get their own. */
@@ -98,7 +96,6 @@ export function requestProvider(
   const auth = createAuthenticationProvider<ViteHubAuth>(resolved.providerOptions)
   providers.set(key, auth)
   if (providers.size > maxRequestProviders) providers.delete(providers.keys().next().value!)
-  // A failed setup is not kept: the next request builds the instance again.
   const owner = providers
   void (async () => {
     try {
@@ -120,7 +117,7 @@ export function authForRequest(
   event?: ViteHubContext,
   definition: AuthDefinition = resolveDefaultDefinition(),
 ): RegisteredAuth {
-  if (!hasRequestRuntimeOptions(definition) && !hasConfiguredPublicUrl()) {
+  if (!hasRequestRuntimeOptions(definition) && !hasConfiguredPublicUrl() && (!isDevelopmentServer() || getBaseURL())) {
     return getAuthForDefinition(definition) as RegisteredAuth
   }
   return requestProvider(definition, resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })) as RegisteredAuth
