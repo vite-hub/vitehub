@@ -3,12 +3,13 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { describe, expect, it, vi } from "vitest"
 
 import { agentPromptProblems } from "../../ui/src/agent-prompt.ts"
+import { consoleGuide, consolePrimitives } from "../src/console/runtime/sections.ts"
 
 vi.mock("@vite-hub/ui", () => import("../../ui/src/agent-prompt.ts"))
 
 const promptsDir = new URL("../src/console/runtime/client/prompts/", import.meta.url)
 const docsRoot = new URL("../../../docs/content/docs/", import.meta.url)
-const redirects = readFileSync(new URL("../../../docs/modules/vitehub-docs/redirects.ts", import.meta.url), "utf8")
+const redirects = readFileSync(new URL("../../../docs/modules/vitehub-docs/redirects.ts", import.meta.url), "utf8").split("export const docsLegacyFragmentRedirects")[0]!
 
 function docsFile(pathname: string): URL | undefined {
   const page = pathname.replace(/^\/docs\/?/, "").replace(/\/$/, "")
@@ -68,5 +69,15 @@ describe("docs paths", () => {
     expect(docsFile("/docs/kv")?.pathname).toMatch(/docs\/content\/docs\/kv\/index\.md$/)
     expect(docsFile("/docs/development/console")).toBeUndefined()
     expect(redirects).toContain(`"/docs/development/console":`)
+  })
+})
+
+describe("Console docs links", () => {
+  const links = [consoleGuide.href, ...consolePrimitives.flatMap(primitive => [primitive.docs, primitive.setup])]
+
+  it.each(links)("%s is a docs page, not a redirect", (link) => {
+    const url = new URL(link)
+    expect(redirects, `${url.pathname} redirects`).not.toContain(`"${url.pathname.replace(/\/$/, "")}":`)
+    expect(docsFile(url.pathname), `${url.pathname} is not a file in docs/content/docs`).toBeDefined()
   })
 })
