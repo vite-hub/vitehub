@@ -23,6 +23,10 @@ A Channel is one connection in `server/channels/<name>.ts`, defined with `define
 
 ## Add a Channel
 
+::copy-prompt
+Add a Channel to this app in `server/channels/` and list it in the Agent that answers it. Follow https://vitehub.dev/docs/agents/channels#add-a-channel
+::
+
 Install the Channels package in the app. An Agent with a Channel needs it, also when the Channel is inline in the Agent file. Without it, the build stops with `VITE_HUB_R0136` and this command.
 
 ```bash pm
