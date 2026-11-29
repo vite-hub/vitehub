@@ -449,7 +449,10 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     pill.style.setProperty("--at", String(shown.at))
     const hexagon = viteHubPageHexagonSize(pill)
     const thickness = collapsed ? vertical() ? hexagon.width : hexagon.height : vertical() ? toolbar.offsetWidth : toolbar.offsetHeight
-    options.onPlace?.(corner ? { ...corner, collapsed: false, thickness: toolbar.offsetHeight } : { ...shown, collapsed, thickness })
+    // In the corner, the window keeps the folded bar's 38px above the bottom, which clears a page bar centered on that
+    // edge. While the pill stands upright on the side, the window stands beside it, 8px away, not above its full height.
+    const besidePill = corner && !collapsed ? { thickness: toolbar.offsetWidth, beside: toolbar.offsetWidth + 8 } : { thickness: toolbar.offsetHeight }
+    options.onPlace?.(corner ? { ...corner, collapsed: false, ...besidePill } : { ...shown, collapsed, thickness })
     // Collapsed, the mark moves to the hexagon at the bar's center. It only translates, so the bar keeps its size and
     // the clip morph is not cut short by the resize animation below.
     mark.style.setProperty("--vitehub-mark-x", `${toolbar.clientWidth / 2 - mark.offsetLeft - mark.offsetWidth / 2}px`)

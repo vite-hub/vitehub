@@ -252,6 +252,10 @@
           const window = panel()
           assert(!meets(window, pill.getBoundingClientRect()), `mark page: ${when}, the open window (${box(window)}) meets the pill (${box(pill.getBoundingClientRect())})`)
           assert(!meets(window, bar), `mark page: ${when}, the open window (${box(window)}) covers the page's bar (${box(bar)})`)
+          const island = new DOMRect(innerWidth / 2 - 100, 12, 200, 32)
+          assert(window.top >= island.bottom + 8 - 1, `mark page: ${when}, the open window top ${window.top} is not 8px below the island`)
+          // A short landscape screen, such as a phone on its side, still leaves room to read a list below the 44px header.
+          assert(window.height - 45 >= 100, `mark page: ${when}, the open window is ${window.height}px high, which leaves less than 100px for its body`)
         }
         if (innerWidth >= 700) {
           toolWindow.show()
@@ -283,7 +287,7 @@
         document.documentElement.removeAttribute("data-vitehub-pill")
       }
     }
-    result.textContent = `PASS: ${cases} dock states keep tabs reachable and windows aligned at default and oversized sizes, with zero, low and asymmetric safe areas; expanded windows stay within safe bounds; the hexagon fold keeps the bar size on every edge; on a page that asks for the mark the open pill goes up the side edge, clear of its bar`
+    result.textContent = `PASS: ${cases} dock states keep tabs reachable and windows aligned at default and oversized sizes, with zero, low and asymmetric safe areas; expanded windows stay within safe bounds; the hexagon fold keeps the bar size on every edge; on a page that asks for the mark the open pill goes up the side edge, clear of its bar, and its window stands beside it`
   } catch (error) {
     result.textContent = `FAIL: ${error.stack}`
     throw error

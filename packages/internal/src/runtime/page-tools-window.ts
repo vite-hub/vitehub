@@ -38,20 +38,23 @@ export type ViteHubPageToolsEdge = "top" | "right" | "bottom" | "left"
 /**
  * Where the pill docks, so windows open from it. `at` is the place along the edge, from 0 (the left or top end) to 100
  * (the right or bottom end): the pill and its windows move with it and stay inside the screen. `thickness` is the
- * visible pill's size across the edge, in pixels. `collapsed` selects the hexagon's 2px edge margin.
+ * visible pill's size across the edge, in pixels. `collapsed` selects the hexagon's 2px edge margin. `beside` is the
+ * space, in pixels, that a window at either end keeps free at that end, so it stands beside an open pill that sits
+ * upright in the corner instead of above it.
  */
 export interface ViteHubPageToolsDock {
   edge: ViteHubPageToolsEdge
   at: number
   thickness?: number
   collapsed?: boolean
+  beside?: number
 }
 
 // The window docks to the pill like Drop's review dock: 8px from the pill, on the screen side of it. It opens and closes
 // at once, because a person reads it, as a dialog does (docs/design/motion.md). Along the edge it takes the pill's place, so a pill at the left end opens its window at the
 // left end. The pill is 38px thick, or 54px with 44px touch buttons, until the loader reports its real thickness. Except on the top dock and the phone sheet, the window stays 8px below the whole-page comments island, 32px high at max(12px, safe top).
 const styles = `
-:host{all:initial;--surface:light-dark(#fff,#0a0a0a);--text:light-dark(#18181b,#fafafa);--muted:light-dark(#71717a,#a1a1aa);--line:light-dark(rgb(0 0 0/8%),rgb(255 255 255/9%));--hover:light-dark(rgb(0 0 0/5%),rgb(255 255 255/7%));--focus:light-dark(#18181b,#fafafa);--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px);--at:50;--margin:16px;--start:max(var(--margin),var(--safe-left));--end:max(var(--margin),var(--safe-right));--far:calc(max(12px,var(--safe-top)) + 40px);--along:calc(var(--start) + (100% - var(--start) - var(--end)) * var(--at) / 100);--shift:calc(var(--at) * -1%);--dock:calc(max(var(--margin),var(--safe-bottom)) + var(--thickness,38px) + 8px);--width:calc(100vw - var(--start) - var(--end));--height:calc(100dvh - var(--dock) - var(--far));position:fixed;inset:0;z-index:2147483000;pointer-events:none;color:var(--text);font:400 .875rem/1.5 system-ui,sans-serif;color-scheme:light dark}
+:host{all:initial;--surface:light-dark(#fff,#0a0a0a);--text:light-dark(#18181b,#fafafa);--muted:light-dark(#71717a,#a1a1aa);--line:light-dark(rgb(0 0 0/8%),rgb(255 255 255/9%));--hover:light-dark(rgb(0 0 0/5%),rgb(255 255 255/7%));--focus:light-dark(#18181b,#fafafa);--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px);--at:50;--margin:16px;--start:calc(max(var(--margin),var(--safe-left)) + var(--beside-start,0px));--end:calc(max(var(--margin),var(--safe-right)) + var(--beside-end,0px));--far:calc(max(12px,var(--safe-top)) + 40px);--along:calc(var(--start) + (100% - var(--start) - var(--end)) * var(--at) / 100);--shift:calc(var(--at) * -1%);--dock:calc(max(var(--margin),var(--safe-bottom)) + var(--thickness,38px) + 8px);--width:calc(100vw - var(--start) - var(--end));--height:calc(100dvh - var(--dock) - var(--far));position:fixed;inset:0;z-index:2147483000;pointer-events:none;color:var(--text);font:400 .875rem/1.5 system-ui,sans-serif;color-scheme:light dark}
 :host([collapsed]){--margin:2px}
 :host([edge=top]){--dock:calc(max(var(--margin),var(--safe-top)) + var(--thickness,38px) + 8px);--far:max(16px,var(--safe-bottom))}
 :host(:is([edge=left],[edge=right])){--start:calc(max(12px,var(--safe-top)) + 40px);--end:max(var(--margin),var(--safe-bottom));--width:calc(100vw - var(--dock) - var(--far));--height:calc(100dvh - var(--start) - var(--end))}
@@ -94,6 +97,10 @@ function placeHost(host: HTMLElement) {
   host.style.setProperty("--at", String(dock.at))
   if (dock.thickness) host.style.setProperty("--thickness", `${dock.thickness}px`)
   else host.style.removeProperty("--thickness")
+  for (const [end, at] of [["start", 0], ["end", 100]] as const) {
+    if (dock.beside && dock.at === at) host.style.setProperty(`--beside-${end}`, `${dock.beside}px`)
+    else host.style.removeProperty(`--beside-${end}`)
+  }
   for (const side of ["top", "right", "bottom", "left"] as const) {
     host.shadowRoot!.querySelector<HTMLElement>(`.grip.${side}`)!.hidden = resizeShare(side) === 0
   }
