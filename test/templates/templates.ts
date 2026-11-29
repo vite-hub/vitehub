@@ -28,8 +28,11 @@ const requested = process.env.VITEHUB_TEMPLATE?.split(",").filter(Boolean) ?? []
 for (const name of requested) {
   if (!templates.some(template => template.name === name)) throw new Error(`Unknown template "${name}". Use one of: ${templates.map(template => template.name).join(", ")}.`)
 }
-export const selectedTemplates = templates.filter(template => requested.length === 0 || requested.includes(template.name))
 export const selectedMode: Mode = parse(picklist(modes), process.env.VITEHUB_TEMPLATE_MODE || "dev")
+if (selectedMode === "vercel" && requested.includes("jobs")) {
+  throw new Error("Jobs does not support Vercel yet: it requires shared Realtime and an online Queue.")
+}
+export const selectedTemplates = templates.filter(template => (requested.length === 0 || requested.includes(template.name)) && (selectedMode !== "vercel" || template.name !== "jobs"))
 
 export const templateEnv: Record<string, Record<string, string>> = {}
 

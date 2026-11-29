@@ -1,4 +1,5 @@
 import tailwindcss from "@tailwindcss/vite"
+import { detectHost } from "vite-hub"
 import { env } from "vite-hub/env"
 
 const resend = {
@@ -13,7 +14,7 @@ export default defineNuxtConfig({
   app: { head: { title: "Jobs", htmlAttrs: { lang: "en" } } },
   vite: { plugins: [tailwindcss()] },
   vitehub: {
-    kv: true,
+    kv: detectHost() === "cloudflare" ? { driver: "upstash" } : true,
     sandboxTask: true,
     email: process.env.RESEND_API_KEY ? resend : { driver: "log" },
     env: {
@@ -39,6 +40,10 @@ export default defineNuxtConfig({
         },
         realtime: {
           redisUrl: env({ optional: true, secret: true, source: env.source("REDIS_URL") }),
+        },
+        storage: {
+          url: env({ optional: true, source: env.source("UPSTASH_REDIS_REST_URL") }),
+          token: env({ optional: true, secret: true, source: env.source("UPSTASH_REDIS_REST_TOKEN") }),
         },
       },
     },

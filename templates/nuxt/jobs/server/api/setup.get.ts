@@ -8,7 +8,7 @@ import { isAdmin } from "../utils/admin"
 
 const unlocks: Record<string, string> = {
   JOBS_ADMIN_TOKEN: "Opens the dashboard outside dev. Without it, a deployed app answers 401 to every request.",
-  VITEHUB_GITHUB_TOKEN: "Private repositories and a commit status on GitHub for each run. Without it, public repositories clone without credentials.",
+  VITEHUB_GITHUB_TOKEN: "Private repository archives and GitHub commit statuses. Public repositories clone without credentials.",
   VITEHUB_GITHUB_APP_ID: "The same as a token, but through a GitHub App installation.",
   VITEHUB_GITHUB_PRIVATE_KEY: "The GitHub App private key, together with the app id.",
   VITEHUB_GITHUB_BASE_URL: "GitHub Enterprise Server. Set it to the API URL, such as https://github.example.com/api/v3.",
@@ -17,6 +17,8 @@ const unlocks: Record<string, string> = {
   RESEND_API_KEY: "Real email through Resend. Set it at build time. Without it, each digest is printed to the server log (dev keeps an outbox).",
   VERCEL_TOKEN: "The Sandbox on Vercel outside a Vercel deployment. A Vercel deployment uses OIDC.",
   REDIS_URL: "Realtime across server instances on Node or Vercel. One instance needs no key.",
+  UPSTASH_REDIS_REST_URL: "Jobs state storage on Cloudflare. Required with the REST token.",
+  UPSTASH_REDIS_REST_TOKEN: "The Upstash REST token for Cloudflare Jobs state.",
 }
 
 export default defineEventHandler(async (event) => {

@@ -1,6 +1,6 @@
 # Templates
 
-Starter apps that developers copy. Each template is a full Nuxt app on ViteHub that works on every host.
+Starter apps that developers copy. Each template is a full Nuxt app on ViteHub.
 
 | Template | Path | App |
 | --- | --- | --- |
@@ -9,6 +9,10 @@ Starter apps that developers copy. Each template is a full Nuxt app on ViteHub t
 | Jobs | `templates/nuxt/jobs` | A nightly repository reviewer that runs on a schedule. |
 
 `template.json` in each template lists the primitives that it claims, with the package ids of this repository (`rate-limit`, `markdown-template`).
+
+Jobs supports dev and Node with Docker, and Cloudflare with a dedicated Upstash Redis database for run state and atomic digest claims. On Cloudflare set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`; Workers KV is not used. Without a Sandbox provider, Jobs records that checks did not run. Jobs does not support Vercel yet: it needs a shared Realtime driver, and the Vercel Queue cannot run in the offline bridge.
+
+Jobs clones public repositories anonymously. For private GitHub repositories, the server downloads a source archive (up to 64 MiB) at the selected branch's commit and passes only the archive and SHA to the Sandbox. Archive checkouts do not include Git history. Use Resend for delivery retries: its batch idempotency key protects real mail if a send succeeds but saving the receipt fails. The local log and development outbox are diagnostic sinks, not exactly-once delivery providers.
 
 ## Stack
 

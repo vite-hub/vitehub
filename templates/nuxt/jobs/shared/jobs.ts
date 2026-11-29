@@ -38,6 +38,7 @@ export interface Run {
   id: string
   repositoryId: string
   source: string
+  branch?: string
   trigger: "schedule" | "manual"
   batch?: string
   status: "queued" | "running" | "passed" | "failed"

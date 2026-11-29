@@ -1,7 +1,16 @@
 import { kv } from "vite-hub/kv"
 import { notifyRealtimeRoom } from "vite-hub/realtime/server"
+import { getWorkflowRun, startWorkflow } from "vite-hub/workflow"
 
 import { stepNames, type Repository, type Run, type RunNotice, type RunStep, type StepName } from "#shared/jobs"
+
+export async function startReview(runId: string): Promise<void> {
+  const id = `jobs-${runId}`
+  const [error] = await startWorkflow("review", { runId }, { id })
+  if (!error) return
+  const [readError, existing] = await getWorkflowRun("review", id)
+  if (readError || existing.status === "unknown") throw error
+}
 
 export async function listRepositories(): Promise<Repository[]> {
   const [listError, page] = await kv.list({ prefix: "repos:" })
@@ -16,6 +25,7 @@ export async function createRun(repository: Repository, trigger: Run["trigger"],
     id: `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`,
     repositoryId: repository.id,
     source: repository.source,
+    branch: repository.branch,
     trigger,
     ...(batch ? { batch } : {}),
     status: "queued",

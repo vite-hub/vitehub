@@ -1,8 +1,9 @@
-import { execFileSync, spawn } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
+import { promisify } from "node:util"
 
 import { afterAll, expect } from "vitest"
 
@@ -17,20 +18,23 @@ let commit = ""
 if (selectedMode !== "url" && selectedTemplates.some(template => template.name === "jobs")) {
   const root = mkdtempSync(join(tmpdir(), "vitehub-jobs-fixture-"))
   const work = join(root, "work")
-  const git = (args: string[], cwd = root) => execFileSync("git", args, {
+  const git = async (args: string[], cwd = root) => (await promisify(execFile)("git", args, {
     cwd,
     encoding: "utf8",
     env: { ...process.env, GIT_AUTHOR_EMAIL: "dev@example.com", GIT_AUTHOR_NAME: "Dev", GIT_COMMITTER_EMAIL: "dev@example.com", GIT_COMMITTER_NAME: "Dev", LC_ALL: "C" },
-  }).trim()
-  git(["init", "--quiet", "--initial-branch", "main", work])
+  })).stdout.trim()
+  await git(["init", "--quiet", "--initial-branch", "main", work])
   writeFileSync(join(work, "package.json"), JSON.stringify({ name: "fixture", private: true, scripts: { lint: "node lint.js", test: "node test.js" } }, null, 2))
   writeFileSync(join(work, "test.js"), "console.log('1 test passed')\n")
   writeFileSync(join(work, "lint.js"), "console.log('No lint problems')\n")
-  git(["add", "."], work)
-  git(["commit", "--quiet", "--message", "Add fixture"], work)
-  commit = git(["rev-parse", "HEAD"], work)
+  await git(["add", "."], work)
+  await git(["commit", "--quiet", "--message", "Add fixture"], work)
+  await git(["checkout", "-b", "release"], work)
+  await git(["commit", "--quiet", "--allow-empty", "--message", "Release fixture"], work)
+  commit = await git(["rev-parse", "HEAD"], work)
+  await git(["checkout", "main"], work)
   const bare = join(root, "acme/fixture.git")
-  git(["clone", "--quiet", "--bare", work, bare])
+  await git(["clone", "--quiet", "--bare", work, bare])
 
   const repository = { id: 1, name: "fixture", full_name: "acme/fixture", owner: { id: 1, login: "acme", type: "Organization" }, private: false, default_branch: "main" }
   const readBody = async (request: IncomingMessage) => {
@@ -165,7 +169,8 @@ function nightlyRun(app: TemplateApp) {
     for (const repository of await json<{ id: string }[]>(await api(app, "/api/repositories"))) {
       await json(await api(app, `/api/repositories/${repository.id}`, { method: "DELETE" }))
     }
-    const repository = await json<{ id: string }>(await api(app, "/api/repositories", { method: "POST", body: JSON.stringify({ source: "acme/fixture" }) }))
+    const repository = await json<{ id: string }>(await api(app, "/api/repositories", { method: "POST", body: JSON.stringify({ source: "acme/fixture", branch: "release" }) }))
+    await json(await api(app, "/api/repositories", { method: "POST", body: JSON.stringify({ source: "acme/inaccessible" }) }))
     const room = await listen(app, repository.id)
     try {
       await json(await api(app, "/api/nightly", { method: "POST" }))
@@ -173,8 +178,11 @@ function nightlyRun(app: TemplateApp) {
       while (Date.now() < deadline) {
         const [summary] = await json<Run[]>(await api(app, `/api/runs?repository=${repository.id}`))
         if (summary && (summary.status === "passed" || summary.status === "failed")) {
-          await new Promise(resolve => setTimeout(resolve, 500))
-          return { run: await json<Run>(await api(app, `/api/runs/${summary.id}`)), notices: room.notices.filter(notice => notice.runId === summary.id) }
+          const run = await json<Run>(await api(app, `/api/runs/${summary.id}`))
+          const digests = await json<{ batch: string }[]>(await api(app, "/api/digests"))
+          if (step(run, "digest")?.status === "passed" && digests.some(item => item.batch === run.batch)) {
+            return { run, notices: room.notices.filter(notice => notice.runId === summary.id) }
+          }
         }
         await new Promise(resolve => setTimeout(resolve, 1000))
       }
@@ -233,11 +241,12 @@ export const jobs: Record<string, Flow> = {
   forge: async (app) => {
     const { run } = await nightlyRun(app)
 
-    expect(step(run, "checkout")?.detail).toBe("Default branch main.")
+    expect(step(run, "checkout")?.detail).toBe("Branch release.")
     expect(requests.some(request => request.url === "/api/v3/repos/acme/fixture" && request.authorization === "Bearer fake-github-token")).toBe(true)
     if (sandboxRuns) {
-      const basic = Buffer.from("x-access-token:fake-github-token").toString("base64")
-      expect(requests.some(request => request.url.startsWith("/acme/fixture.git/") && request.authorization?.replace(/^basic /i, "") === basic)).toBe(true)
+      const clones = requests.filter(request => request.url.startsWith("/acme/fixture.git/"))
+      expect(clones.length).toBeGreaterThan(0)
+      expect(clones.every(request => !request.authorization)).toBe(true)
       expect(requests.find(request => request.url === `/api/v3/repos/acme/fixture/statuses/${commit}`)?.body).toMatchObject({ context: "jobs/nightly-review", state: "success" })
       expect(run.forge?.status).toBe("posted")
     }
@@ -258,10 +267,11 @@ export const jobs: Record<string, Flow> = {
     const digest = digests.find(item => item.batch === run.batch)
 
     expect(digest?.to).toBe("team@example.com")
-    expect(digest?.subject).toBe(`Nightly review: ${sandboxRuns ? 0 : 1} of 1 repositories need attention`)
+    expect(digest?.subject).toBe(`Nightly review: ${sandboxRuns ? 1 : 2} of 2 repositories need attention`)
     expect(digest?.delivery.driver, JSON.stringify(digest?.delivery)).toBe(selectedMode === "dev" ? "outbox" : "log")
     expect(digest?.delivery.id).toBeTruthy()
     expect(digest?.text).toContain("acme/fixture")
+    expect(digest?.text).toContain("**acme/inaccessible**: failed")
   },
   "markdown-template": async (app) => {
     const { run } = await nightlyRun(app)

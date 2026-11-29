@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { toast } from "@/components/ui/toast"
+import { Badge } from "../components/ui/badge"
+import { Button } from "../components/ui/button"
+import { Input } from "../components/ui/input"
+import { toast } from "../components/ui/toast"
 
 useSeoMeta({ title: "Setup" })
 
@@ -26,7 +26,7 @@ const sandbox = computed(() => {
   const last = setup.value?.sandbox
   if (!last) return { badge: "default" as const, label: "Unknown", text: "No run has used the Sandbox yet. Start a run to check it." }
   if (last.status === "ran") return { badge: "success" as const, label: "Ready", text: "The last run cloned and tested its repository in the Sandbox." }
-  if (last.status === "not-configured") return { badge: "warning" as const, label: "Not configured", text: `This host has no Sandbox, so runs skip the checks. Use Docker in dev and on Node, or set VERCEL_TOKEN on Vercel. ${last.message}` }
+  if (last.status === "not-configured") return { badge: "warning" as const, label: "Not configured", text: `This host has no Sandbox, so runs skip the checks. Use Docker in dev and on Node. ${last.message}` }
   return { badge: "error" as const, label: "Failed", text: last.message }
 })
 </script>

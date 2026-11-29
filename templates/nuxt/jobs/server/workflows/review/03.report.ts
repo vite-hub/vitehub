@@ -24,14 +24,19 @@ export default async function report(input: { runId: string }) {
 
   const forge = isGitHubSource(run.source) && run.commit ? configuredForge() : undefined
   if (forge && run.commit) {
-    const [error, provider] = await forge.provider({ repository: run.source })
-    if (error) throw error
-    await provider.checks.report(repoRef(provider, run.source), run.commit, {
-      name: "jobs/nightly-review",
-      state: passed ? "success" : "failure",
-      description: passed ? "All checks passed." : "The nightly review found problems.",
-    })
-    run.forge = { status: "posted", detail: `Commit status on ${run.commit.slice(0, 7)}.` }
+    try {
+      const [error, provider] = await forge.provider({ repository: run.source })
+      if (error) throw error
+      await provider.checks.report(repoRef(provider, run.source), run.commit, {
+        name: "jobs/nightly-review",
+        state: passed ? "success" : "failure",
+        description: passed ? "All checks passed." : "The nightly review found problems.",
+      })
+      run.forge = { status: "posted", detail: `Commit status on ${run.commit.slice(0, 7)}.` }
+    }
+    catch {
+      run.forge = { status: "skipped", detail: "Could not post a commit status. Check Forge permissions." }
+    }
   }
   else {
     run.forge = { status: "skipped", detail: forge ? "No commit to report on." : "No forge key or not a GitHub repository." }

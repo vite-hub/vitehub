@@ -3,15 +3,24 @@ import { email } from "vite-hub/email"
 import { useServerEnv } from "vite-hub/env"
 import { kv } from "vite-hub/kv"
 
-import type { Digest } from "#shared/jobs"
+import type { Digest, StepName } from "#shared/jobs"
 
-import { readRun, saveRun, setStep } from "../../utils/runs"
+import { readRun, setStep } from "../../utils/runs"
 
-export default async function digest(input: { runId: string }) {
+export const retries = { limit: 3, delay: "40 seconds", backoff: "constant" } as const
+export const timeout = "25 seconds"
+
+export default async function digest(input: { runId: string, failure?: { step: StepName, detail: string } }) {
   const run = await readRun(input.runId)
-  const failed = run.sandbox?.status !== "ran" || run.checks.some(check => check.exitCode !== 0)
+  const failed = Boolean(input.failure) || run.sandbox?.status !== "ran" || run.checks.some(check => check.exitCode !== 0)
   run.status = failed ? "failed" : "passed"
-  run.finishedAt = new Date().toISOString()
+  run.finishedAt ??= new Date().toISOString()
+  if (input.failure) {
+    for (const step of run.steps) {
+      if (step.name !== input.failure.step && step.name !== "digest" && step.status === "pending") step.status = "skipped"
+    }
+    await setStep(run, input.failure.step, { status: "failed", detail: input.failure.detail })
+  }
   if (!run.batch) {
     await setStep(run, "digest", { status: "skipped", detail: "Manual runs send no digest." })
     return { runId: run.id, status: run.status }
@@ -20,15 +29,18 @@ export default async function digest(input: { runId: string }) {
 
   const [batchError, batch] = await kv.get<{ batch: string, runIds: string[] }>(`batches:${run.batch}`)
   if (batchError) throw batchError
-  const runs = await Promise.all((batch?.runIds ?? [run.id]).map(id => id === run.id ? run : readRun(id)))
+  if (!batch?.runIds.includes(run.id)) throw new Error(`Run ${run.id} has no batch membership.`)
+  const runs = await Promise.all(batch.runIds.map(id => id === run.id ? run : readRun(id)))
   if (runs.some(item => !item.finishedAt)) {
     await setStep(run, "digest", { status: "passed", detail: "Other runs of the batch are not done yet." })
     return { runId: run.id, status: run.status }
   }
 
-  const [claimError, claimed] = await kv.setIfAbsent(`digest-claims:${run.batch}`, run.id)
-  if (!claimError && !claimed) {
-    await setStep(run, "digest", { status: "passed", detail: "Another run sent the digest." })
+  const recordKey = `digests:${run.batch}`
+  const [readError, delivered] = await kv.get<Digest>(recordKey)
+  if (readError) throw readError
+  if (delivered) {
+    await setStep(run, "digest", { status: "passed", detail: "Digest already recorded." })
     return { runId: run.id, status: run.status }
   }
 
@@ -41,14 +53,23 @@ export default async function digest(input: { runId: string }) {
     url: "/",
   }
   const message = await renderDigest(data)
+  const [claimError, claimed] = await kv.setIfAbsent(`digest-claims:${run.batch}`, run.id, { ttl: 30 })
+  if (claimError) throw claimError
+  if (!claimed) throw new Error(`Digest delivery for ${run.batch} is in progress.`)
+  const [confirmError, confirmed] = await kv.get<Digest>(recordKey)
+  if (confirmError) throw confirmError
+  if (confirmed) {
+    await setStep(run, "digest", { status: "passed", detail: "Digest already recorded." })
+    return { runId: run.id, status: run.status }
+  }
   const record: Digest = { batch: run.batch, createdAt: new Date().toISOString(), subject: message.subject, text: message.text, to: config.to, delivery: { skipped: "Set DIGEST_TO to send the digest." } }
   if (config.to) {
-    const [error, sent] = await email.send({ from: config.from, to: config.to, subject: message.subject, html: message.html, text: message.text })
-    record.delivery = error ? { error: error.message } : { driver: sent.driver, id: sent.id }
+    const [error, sent] = await email.send({ from: config.from, to: config.to, subject: message.subject, html: message.html, text: message.text, idempotencyKey: `jobs-digest-${run.batch}` })
+    if (error) throw error
+    record.delivery = { driver: sent.driver, id: sent.id }
   }
-  const [error] = await kv.set(`digests:${run.batch}`, record)
+  const [error] = await kv.set(recordKey, record)
   if (error) throw error
-  await saveRun(run)
-  await setStep(run, "digest", { status: "error" in record.delivery ? "failed" : "passed", detail: "skipped" in record.delivery ? record.delivery.skipped : `Digest for ${runs.length} repositories.` })
+  await setStep(run, "digest", { status: "passed", detail: "skipped" in record.delivery ? record.delivery.skipped : `Digest for ${runs.length} repositories.` })
   return { runId: run.id, status: run.status }
 }

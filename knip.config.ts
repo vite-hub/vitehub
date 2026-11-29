@@ -276,6 +276,7 @@ const config: KnipConfiguration = {
     },
     "playground/logs": { entry: appEntries("playground/logs"), vite: false },
     "templates/nuxt/*": { ignoreDependencies: ["vue-tsc"] },
+    "templates/nuxt/jobs": { entry: appEntries("templates/nuxt/jobs"), ignoreDependencies: ["vue-tsc"] },
   },
   ignoreWorkspaces: [
     "fixtures/tutorials/chat-app",

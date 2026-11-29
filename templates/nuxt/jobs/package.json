@@ -15,6 +15,7 @@
     "@tailwindcss/vite": "^4.3.5",
     "@ui-sdk/core": "0.1.0-beta.19",
     "@ui-sdk/vue": "0.1.0-beta.19",
+    "@upstash/redis": "^1.41.0",
     "@vercel/functions": "^3.11.3",
     "@vercel/sandbox": "4.0.0",
     "@vite-hub/email": "*",

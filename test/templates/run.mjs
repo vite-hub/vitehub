@@ -20,6 +20,7 @@ const mode = values.url ? "url" : values.mode
 if (mode === "url" && !values.template) throw new Error("--url needs --template, because one deployment serves one template.")
 
 const vp = resolve(root, "node_modules/.bin/vp")
+const testJobs = mode !== "url" && mode !== "vercel" && (!values.template || values.template.split(",").includes("jobs"))
 if (mode !== "url") {
   for (const target of ["vite-hub#build", "@vite-hub/kit#build"]) {
     const build = spawnSync(vp, ["run", "--cache", "-t", target], { cwd: root, stdio: "inherit" })
@@ -27,7 +28,13 @@ if (mode !== "url") {
   }
 }
 
-const files = ["test/templates/coverage.test.ts", ...values["no-gates"] || mode === "url" ? [] : ["test/templates/gates.test.ts"], "test/templates/smoke.test.ts"]
+if (testJobs) {
+  const cwd = resolve(root, "templates/nuxt/jobs")
+  const prepare = spawnSync(resolve(cwd, "node_modules/.bin/nuxt"), ["prepare"], { cwd, stdio: "inherit", env: { ...process.env, NUXT_TELEMETRY_DISABLED: "1" } })
+  if (prepare.status !== 0) process.exit(prepare.status ?? 1)
+}
+
+const files = ["test/templates/coverage.test.ts", ...(testJobs ? ["test/templates/jobs.test.ts"] : []), ...values["no-gates"] || mode === "url" ? [] : ["test/templates/gates.test.ts"], "test/templates/smoke.test.ts"]
 const result = spawnSync(vp, ["test", "run", "--config", "test/templates/vitest.config.ts", ...files], {
   cwd: root,
   env: {
