@@ -457,6 +457,10 @@ function inspectionNames(entry: RuntimeEnvEntry): { names?: readonly string[] } 
   return names.length ? { names } : {}
 }
 
+function inspectionDescription(entry: RuntimeEnvEntry | RuntimeProviderEntry): { description?: string } {
+  return typeof entry.description === "string" ? { description: entry.description } : {}
+}
+
 function inspectionProvider(entry: RuntimeProviderEntry): { provider?: string } {
   return /^[A-Za-z0-9_-]{1,64}$/.test(entry.source.provider) ? { provider: entry.source.provider } : {}
 }
@@ -476,7 +480,7 @@ async function inspectRegistryEntry(
   if (isRuntimeEnvEntry(value)) {
     const source = readRuntimeSource(value, env)
     const name = source.name !== undefined && hostVariableName.test(source.name) ? { name: source.name } : {}
-    entries.push({ masked: value.secret, ...inspectionNames(value), ...name, ...inspectionPath(path), required: value.required, source: "env", status: inspectionStatus(value, source.value, source.found, path), ...runtimeSourceOrigin(value, env, source) })
+    entries.push({ masked: value.secret, ...inspectionDescription(value), ...inspectionNames(value), ...name, ...inspectionPath(path), required: value.required, source: "env", status: inspectionStatus(value, source.value, source.found, path), ...runtimeSourceOrigin(value, env, source) })
     return
   }
   if (isRuntimeProviderEntry(value)) {
@@ -484,6 +488,7 @@ async function inspectRegistryEntry(
       const resolved = await providerValue(value, loads)
       entries.push({
         masked: value.secret,
+        ...inspectionDescription(value),
         ...inspectionPath(path),
         ...inspectionProvider(value),
         required: value.required,
@@ -493,7 +498,7 @@ async function inspectRegistryEntry(
     }
     catch (error) {
       if (isCancellation(error, options.signal)) throw error
-      entries.push({ masked: value.secret, ...inspectionPath(path), ...inspectionProvider(value), required: value.required, source: "provider", status: "error" })
+      entries.push({ masked: value.secret, ...inspectionDescription(value), ...inspectionPath(path), ...inspectionProvider(value), required: value.required, source: "provider", status: "error" })
     }
     return
   }
@@ -580,6 +585,7 @@ export function describeServerEnv(registry: EnvRuntimeRegistry): ServerEnvDescri
     if (isRuntimeEnvEntry(value) || isRuntimeProviderEntry(value)) {
       entries.push({
         ...inspectionPath(path),
+        ...inspectionDescription(value),
         ...(isRuntimeEnvEntry(value) ? inspectionNames(value) : {}),
         source: value.source.kind,
         ...(isRuntimeProviderEntry(value) ? inspectionProvider(value) : {}),
