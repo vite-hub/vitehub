@@ -130,10 +130,27 @@ async function waitForOrigin(origin: string, server: { exited: () => boolean, lo
 
 const redisImage = "redis:8-alpine"
 const upstashRestImage = "hiett/serverless-redis-http@sha256:65128347949bca511e448fd7238780d624573d74c22b79155a7563db19e9b678"
+const libsqlImage = "ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb276d9d3604e4a48ac4a999a2e267814732d57d7e94c04ba71482333a67"
 
-async function publishedPort(container: string, port: number) {
-  const { stdout } = await run("docker", ["port", container, String(port)], repoRoot)
-  return Number(stdout.trim().split("\n")[0].split(":").at(-1))
+async function freeHostPort() {
+  const server = createServer()
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+  const address = server.address()
+  await new Promise(resolve => server.close(resolve))
+  if (!address || typeof address === "string") throw new Error("The system did not give a free port.")
+  return address.port
+}
+
+async function startLibsql(name: string) {
+  const port = await freeHostPort()
+  await run("docker", ["run", "--detach", "--rm", "--name", `${name}-libsql`, "--network", name, "--publish", `127.0.0.1:${port}:8080`, libsqlImage], repoRoot)
+  const url = `http://127.0.0.1:${port}`
+  const deadline = Date.now() + 60_000
+  while ((await fetch(`${url}/health`).catch(() => undefined))?.ok !== true) {
+    if (Date.now() > deadline) throw new Error(`The local libSQL server ${url} did not answer in 60 seconds.`)
+    await new Promise(resolve => setTimeout(resolve, 500))
+  }
+  return { TURSO_DATABASE_URL: url }
 }
 
 async function startVercelServices(template: Template, port: number, origin: string) {
@@ -141,16 +158,19 @@ async function startVercelServices(template: Template, port: number, origin: str
   const token = "local-upstash-token"
   const workflowDataDir = mkdtempSync(join(tmpdir(), `vitehub-${template.name}-workflow-`))
   const stop = async () => {
-    await run("docker", ["rm", "--force", `${name}-redis`, `${name}-upstash`], repoRoot).catch(() => undefined)
+    await run("docker", ["rm", "--force", `${name}-redis`, `${name}-upstash`, `${name}-libsql`], repoRoot).catch(() => undefined)
     await run("docker", ["network", "rm", name], repoRoot).catch(() => undefined)
     rmSync(workflowDataDir, { force: true, recursive: true })
   }
   await stop()
   try {
     await run("docker", ["network", "create", name], repoRoot)
-    await run("docker", ["run", "--detach", "--rm", "--name", `${name}-redis`, "--network", name, "--publish", "127.0.0.1::6379", redisImage], repoRoot)
-    await run("docker", ["run", "--detach", "--rm", "--name", `${name}-upstash`, "--network", name, "--publish", "127.0.0.1::80", "--env", "SRH_MODE=env", "--env", `SRH_TOKEN=${token}`, "--env", `SRH_CONNECTION_STRING=redis://${name}-redis:6379`, upstashRestImage], repoRoot)
-    const kvUrl = `http://127.0.0.1:${await publishedPort(`${name}-upstash`, 80)}`
+    const redisPort = await freeHostPort()
+    await run("docker", ["run", "--detach", "--rm", "--name", `${name}-redis`, "--network", name, "--publish", `127.0.0.1:${redisPort}:6379`, redisImage], repoRoot)
+    const kvPort = await freeHostPort()
+    await run("docker", ["run", "--detach", "--rm", "--name", `${name}-upstash`, "--network", name, "--publish", `127.0.0.1:${kvPort}:80`, "--env", "SRH_MODE=env", "--env", `SRH_TOKEN=${token}`, "--env", `SRH_CONNECTION_STRING=redis://${name}-redis:6379`, upstashRestImage], repoRoot)
+    const kvUrl = `http://127.0.0.1:${kvPort}`
+    const database = hasDatabase(template) ? await startLibsql(name) : {}
     const deadline = Date.now() + 60_000
     while ((await fetch(kvUrl, { body: "[\"PING\"]", headers: { "authorization": `Bearer ${token}`, "content-type": "application/json" }, method: "POST" }).catch(() => undefined))?.ok !== true) {
       if (Date.now() > deadline) throw new Error(`The local Upstash REST endpoint ${kvUrl} did not answer in 60 seconds.`)
@@ -160,7 +180,8 @@ async function startVercelServices(template: Template, port: number, origin: str
       env: {
         KV_REST_API_TOKEN: token,
         KV_REST_API_URL: kvUrl,
-        REDIS_URL: `redis://127.0.0.1:${await publishedPort(`${name}-redis`, 6379)}`,
+        REDIS_URL: `redis://127.0.0.1:${redisPort}`,
+        ...database,
         WORKFLOW_LOCAL_BASE_URL: origin,
         WORKFLOW_LOCAL_DATA_DIR: workflowDataDir,
         WORKFLOW_TARGET_WORLD: "local",
@@ -196,9 +217,9 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
 
   if (mode === "vercel") {
     await nuxt(template, ["build"], "vercel")
-    if (hasDatabase(template)) await vitehub(template, ["database", "migrate"])
     const services = await startVercelServices(template, port, origin)
     Object.assign(process.env, productionEnv, services.env)
+    if (hasDatabase(template)) await vitehub(template, ["database", "migrate"])
     const bridge = await createVercelBridge({ outputDir: join(template.dir, ".vercel/output"), port })
     return { logs: () => "", origin, stop: async () => {
       await bridge.close()

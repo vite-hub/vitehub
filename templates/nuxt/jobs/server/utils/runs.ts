@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm"
 import { useDatabase } from "vite-hub/database"
 import { notifyRealtimeRoom } from "vite-hub/realtime/server"
-import { getWorkflowRun, startWorkflow } from "vite-hub/workflow"
+import { startWorkflow } from "vite-hub/workflow"
 
 import { stepNames, type Repository, type Run, type RunNotice, type RunStep, type StepName } from "#shared/jobs"
 
@@ -10,11 +10,13 @@ import { runLogs, runs } from "../databases/default"
 type StoredRun = Omit<Run, "log">
 
 export async function startReview(runId: string): Promise<void> {
-  const id = `jobs-${runId}`
-  const [error] = await startWorkflow("review", { runId }, { id })
+  const { db } = useDatabase()
+  const [claimed] = await db.update(runs).set({ status: "running" }).where(and(eq(runs.id, runId), eq(runs.status, "queued"))).returning({ id: runs.id })
+  if (!claimed) return
+  const [error] = await startWorkflow("review", { runId })
   if (!error) return
-  const [readError, existing] = await getWorkflowRun("review", id)
-  if (readError || existing.status === "unknown") throw error
+  await db.update(runs).set({ status: "queued" }).where(eq(runs.id, runId))
+  throw error
 }
 
 export async function createRun(repository: Repository, trigger: Run["trigger"], batch?: string): Promise<StoredRun> {

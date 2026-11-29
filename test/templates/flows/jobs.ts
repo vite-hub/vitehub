@@ -197,10 +197,13 @@ function nightlyRun(app: TemplateApp) {
     try {
       await json(await api(app, "/api/nightly", { method: "POST" }))
       const deadline = Date.now() + 100_000
+      let last: Run | undefined
       while (Date.now() < deadline) {
         const [summary] = await json<Run[]>(await api(app, `/api/runs?repository=${repository.id}`))
+        last = summary
         if (summary && (summary.status === "passed" || summary.status === "failed")) {
           const run = await json<Run>(await api(app, `/api/runs/${summary.id}`))
+          last = run
           const digests = await json<{ batch: string }[]>(await api(app, "/api/digests"))
           if (step(run, "digest")?.status === "passed" && digests.some(item => item.batch === run.batch)) {
             return { run, notices: room.notices.filter(notice => notice.runId === summary.id) }
@@ -208,7 +211,7 @@ function nightlyRun(app: TemplateApp) {
         }
         await new Promise(resolve => setTimeout(resolve, 1000))
       }
-      throw new Error(`The nightly run of acme/fixture did not finish in 100 seconds. Notices: ${JSON.stringify(room.notices)}`)
+      throw new Error(`The nightly run of acme/fixture did not finish in 100 seconds. Last run: ${JSON.stringify(last)}. Notices: ${JSON.stringify(room.notices)}`)
     }
     finally {
       room.close()

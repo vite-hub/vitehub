@@ -91,10 +91,8 @@ The deploy creates the `jobs` D1 database and stops if a migration is pending. A
 
 ### Vercel
 
-Jobs does not run on Vercel yet. It needs a shared Realtime driver and the Vercel Queue, which ViteHub does not support for this template yet. When it does, the deploy is:
-
 ```bash
 pnpm exec vitehub deploy --host vercel
 ```
 
-with `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and `REDIS_URL` set, and `pnpm db:migrate` run with the same variables.
+Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`, and run `pnpm db:migrate` with the same variables. Set `KV_REST_API_URL` and `KV_REST_API_TOKEN` from an Upstash Redis store, and `REDIS_URL` so Realtime works across Vercel instances. The nightly review runs as a Vercel Workflow, and the Sandbox signs in with the deployment's OIDC token.
