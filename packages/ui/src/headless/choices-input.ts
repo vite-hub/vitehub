@@ -197,7 +197,7 @@ export const ChoicesInputStatus = defineComponent({
       return renderPart(
         { ...attrs, "aria-atomic": "true", "aria-live": "polite", ...stateAttributes("choices-input-status", choices.value), role: "status" },
         slots.render,
-        () => slots.default?.({ message, state: status.value }) ?? message,
+        () => slots.default?.({ message, state: status.value }) ?? (message || null),
       );
     };
   },

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { RelativeTime } from "../relative-time/index.ts";
 
-const now = Date.now();
+const now = Math.floor(Date.now() / 3_600_000) * 3_600_000;
 const minute = 60_000;
 const day = 86_400_000;
 const deploys = [
