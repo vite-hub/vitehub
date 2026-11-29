@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { closeViteHubPagePill, mountViteHubPagePill, readViteHubPageDock, storedViteHubPageDock, viteHubPageSvgIcon } from "../src/runtime/page-pill.ts"
+import { closeViteHubPagePill, mountViteHubPagePill, readViteHubPageDock, storedViteHubPageDock, viteHubPageSvgIcon, viteHubPageWindowRoom } from "../src/runtime/page-pill.ts"
 
 import type { ViteHubPagePillOptions, ViteHubPagePillPlace } from "../src/runtime/page-pill.ts"
 
@@ -149,19 +149,53 @@ describe("pill while the page asks for the mark", () => {
     expect([localStorage.getItem(storage.dock), localStorage.getItem(storage.collapsed)]).toEqual([null, null])
   })
 
-  it.each([
-    [640, 280, { beside: 191 }],
-    [320, 360, { thickness: 244 }],
-    [390, 844, { thickness: 244 }],
-  ] as const)("at %ix%i puts the window where it has more room beside or above the open pill", (width, height, space) => {
-    vi.stubGlobal("innerWidth", width)
-    vi.stubGlobal("innerHeight", height)
-    const { element, mark, places } = mount({ initial: { dock: { edge: "bottom", at: 50 } }, markOnly })
+  it("folds to its mark while a shown window has no room next to it, and opens when the window hides", async () => {
+    vi.stubGlobal("innerWidth", 360)
+    vi.stubGlobal("innerHeight", 320)
+    let open = false
+    let change = () => {}
+    const windows = { shown: () => open, hide: vi.fn(() => { open = false; change() }), watch: (next: () => void) => { change = next } }
+    const { element, mark, places } = mount({ initial: { dock: { edge: "bottom", at: 50 } }, markOnly, windows })
+    const toolbar = element.shadowRoot!.querySelector<HTMLElement>("[role=toolbar]")!
+    vi.spyOn(toolbar, "offsetHeight", "get").mockImplementation(() => element.getAttribute("edge") === "bottom" ? 54 : 244)
+    vi.spyOn(toolbar, "offsetWidth", "get").mockImplementation(() => element.getAttribute("edge") === "bottom" ? 300 : 183)
+    const folded = { edge: "bottom", at: 100, collapsed: false, thickness: 54 }
+    mark.click()
+    expect(shown(element)).toEqual(["right", "100", false])
+
+    open = true
+    change()
+    await vi.waitFor(() => expect(shown(element)).toEqual(["bottom", "100", true]))
+    expect(places.at(-1)).toEqual(folded)
+
+    open = false
+    change()
+    expect(shown(element)).toEqual(["right", "100", false])
+
+    open = true
+    change()
+    await vi.waitFor(() => expect(shown(element)).toEqual(["bottom", "100", true]))
+    mark.click()
+    expect(windows.hide).toHaveBeenCalledOnce()
+    expect(shown(element)).toEqual(["right", "100", false])
+    await vi.waitFor(() => expect(element.style.translate).toBe(""))
+    expect(shown(element)).toEqual(["right", "100", false])
+    expect([localStorage.getItem(storage.dock), localStorage.getItem(storage.collapsed)]).toEqual([null, null])
+  })
+
+  it("keeps the open pill beside or above a window that has room there", () => {
+    vi.stubGlobal("innerWidth", 390)
+    vi.stubGlobal("innerHeight", 844)
+    const windows = { shown: () => true, hide: vi.fn(), watch: () => {} }
+    const { element, mark, places } = mount({ initial: { dock: { edge: "bottom", at: 50 } }, markOnly, windows })
     const toolbar = element.shadowRoot!.querySelector<HTMLElement>("[role=toolbar]")!
     vi.spyOn(toolbar, "offsetHeight", "get").mockReturnValue(244)
     vi.spyOn(toolbar, "offsetWidth", "get").mockReturnValue(183)
     mark.click()
-    expect(places.at(-1)).toEqual({ edge: "bottom", at: 100, collapsed: false, ...space })
+    dispatchEvent(new Event("resize"))
+    expect(shown(element)).toEqual(["right", "100", false])
+    expect(places.at(-1)).toEqual({ edge: "bottom", at: 100, collapsed: false, thickness: 244 })
+    expect(windows.hide).not.toHaveBeenCalled()
   })
 
   it("measures the bottom layout on the first drag move from a temporary side dock", () => {
@@ -205,6 +239,33 @@ describe("pill folds", () => {
     expect(element.inert).toBe(true)
     expect(mark.getAttribute("aria-expanded")).toBe("true")
     expect(localStorage.getItem(storage.collapsed)).toBeNull()
+  })
+})
+
+describe("viteHubPageWindowRoom", () => {
+  it.each([
+    [111, 164, false],
+    [183, 244, true],
+  ] as const)("leaves the window of a %ix%i pill its minimum size, or the whole screen, at every viewport", (width, height, coarse) => {
+    const bar = coarse ? 54 : 38
+    const short: string[] = []
+    for (let innerWidth = 240; innerWidth <= 1400; innerWidth += 10) {
+      for (let innerHeight = 200; innerHeight <= 1000; innerHeight += 10) {
+        const room = viteHubPageWindowRoom({ width: innerWidth, height: innerHeight }, { width, height }, coarse)
+        if (room.width < Math.min(300, innerWidth - 32) || room.height < Math.min(240, innerHeight - bar - 24)) short.push(`${innerWidth}x${innerHeight}: ${JSON.stringify(room)}`)
+      }
+    }
+    expect(short).toEqual([])
+  })
+
+  it.each([
+    [360, 320, 183, 244, true, { fit: "fold", width: 328, height: 242 }],
+    [320, 360, 183, 244, true, { fit: "fold", width: 288, height: 282 }],
+    [640, 280, 183, 244, true, { fit: "beside", width: 417, height: 202 }],
+    [390, 844, 183, 244, true, { fit: "above", width: 358, height: 576 }],
+    [780, 280, 111, 164, false, { fit: "beside", width: 629, height: 218 }],
+  ] as const)("at %ix%i next to a %ix%i pill gives %j", (innerWidth, innerHeight, width, height, coarse, room) => {
+    expect(viteHubPageWindowRoom({ width: innerWidth, height: innerHeight }, { width, height }, coarse)).toEqual(room)
   })
 })
 

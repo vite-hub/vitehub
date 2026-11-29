@@ -8,6 +8,7 @@
 <script type="module">
   import { forceReducedMotion } from "@vite-hub/ui/motion/core"
   import { loadViteHubPageTools } from "../src/runtime/page-tools-loader.ts"
+  import { viteHubPageWindowRoom } from "../src/runtime/page-pill.ts"
   import { createViteHubPageWindow } from "../src/runtime/page-tools-window.ts"
 
   function assert(condition, message) {
@@ -282,19 +283,34 @@
           await rest()
         }
         if (innerWidth <= 640) {
+          const bar = matchMedia("(any-pointer: coarse)").matches ? 54 : 38
+          const fit = viteHubPageWindowRoom({ width: innerWidth, height: innerHeight }, { width: toolbar.offsetWidth, height: toolbar.offsetHeight }, bar === 54).fit
           toolWindow.show()
           await rest()
-          assert(!meets(panel(), pill.getBoundingClientRect()), `mark page: the phone sheet (${box(panel())}) meets the open pill (${box(pill.getBoundingClientRect())})`)
-          // Beside the pill or above it, the sheet keeps the 300px minimum width or the screen width, and room for a list.
+          // Where neither beside nor above the open pill has room, the pill folds to its mark while the window shows.
+          assert(pill.hasAttribute("collapsed") === (fit === "fold"), `mark page: with the window shown and fit ${fit}, the pill is ${state()}`)
+          const shape = () => fit === "fold" ? mark.getBoundingClientRect() : pill.getBoundingClientRect()
+          assert(!meets(panel(), shape()), `mark page: the phone sheet (${box(panel())}) meets the pill (${box(shape())})`)
+          // The sheet keeps the 300px minimum width or the screen width, and 240px or all the height above the bar.
           assert(panel().width >= Math.min(300, innerWidth - 32) - 1, `mark page: the phone sheet is ${panel().width}px wide on a ${innerWidth}px screen`)
-          assert(panel().height - 45 >= 40, `mark page: the phone sheet is ${panel().height}px high on a ${innerHeight}px screen`)
+          assert(panel().height >= Math.min(240, innerHeight - bar - 24) - 1, `mark page: the phone sheet is ${panel().height}px high on a ${innerHeight}px screen`)
           // A window expanded on a wider screen stays expanded when the screen narrows, and the phone sheet hides Restore.
           const sheet = document.querySelector("vitehub-window").shadowRoot.querySelector(".window")
           sheet.classList.add("expanded")
           await rest()
-          assert(!meets(panel(), pill.getBoundingClientRect()), `mark page: the expanded phone sheet (${box(panel())}) meets the open pill (${box(pill.getBoundingClientRect())})`)
+          assert(!meets(panel(), shape()), `mark page: the expanded phone sheet (${box(panel())}) meets the pill (${box(shape())})`)
           sheet.classList.remove("expanded")
+          if (fit === "fold") {
+            mark.click()
+            await rest()
+            assert(state() === "right 100 false" && document.querySelector("vitehub-window").hidden, `mark page: pressing the folded mark hides the window and opens the pill, got ${state()}`)
+            toolWindow.show()
+            await rest()
+            assert(state() === "bottom 100 true", `mark page: showing the window folds the pill again, got ${state()}`)
+          }
           toolWindow.hide()
+          await rest()
+          assert(state() === "right 100 false", `mark page: hiding the window opens the pill again, got ${state()}`)
         }
         mark.click()
         await rest()
