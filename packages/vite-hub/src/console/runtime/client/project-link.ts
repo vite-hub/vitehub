@@ -1,6 +1,7 @@
 import { callOperationRpc, operationRpcPath, type OperationRpcOutcome } from "@vite-hub/internal/operation-rpc"
 import { viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-shared"
 
+import { consoleDiagnostic, isConsoleDiagnosticCode } from "../diagnostics"
 import { consoleRpcHeader } from "../rpc"
 import { githubAuthorLogin } from "../github-login"
 import { consoleErrorFields } from "./request"
@@ -208,10 +209,22 @@ export async function probeConsoleProject(
 
 /** What the Console says about a probe that did not open the project. */
 export interface ConsoleProjectProblem {
+  /** The kind of probe that failed, and its Console code when the project sent one. */
+  kind: Exclude<ConsoleProjectProbe, { kind: "ready" }>["kind"]
+  code?: string
   title: string
   message: string
   /** What to do, when the project said so. The Console shows it under the message. */
   fix?: string
+  /** The docs page that explains the problem and its fix. */
+  docs: string
+}
+
+const projectDocs = {
+  link: "https://vitehub.dev/docs/console/get-started#link-a-deployed-app",
+  update: "https://vitehub.dev/docs/cli/project#update-vitehub-packages",
+  failures: "https://vitehub.dev/docs/console/limits-and-errors#fix-common-failures",
+  codes: "https://vitehub.dev/docs/console/limits-and-errors#error-codes",
 }
 
 /** The words for a probe that did not open the project. `host` is the project host, such as `app.example.com`. */
@@ -219,26 +232,34 @@ export function consoleProjectProblem(probe: Exclude<ConsoleProjectProbe, { kind
   switch (probe.kind) {
     case "signed":
       return {
+        kind: probe.kind,
+        code: probe.code,
         title: `${context.host} takes signed requests only`,
         message: probe.message ?? `${context.host} refused the signature of this Console. Set the VITEHUB_CONSOLE_KEY_<NAME> line that the Console shows for this app.`,
         ...(probe.fix ? { fix: probe.fix } : {}),
+        docs: projectDocs.link,
       }
     case "protocol":
       return {
+        kind: probe.kind,
         title: "Update vite-hub",
         message: probe.vitehub
           ? `This project runs vite-hub ${probe.vitehub}. This Console needs protocol ${consoleProjectProtocol}. Update vite-hub.`
           : `This project runs an older vite-hub. This Console needs protocol ${consoleProjectProtocol}. Update vite-hub.`,
+        docs: projectDocs.update,
       }
     case "unreachable":
-      return { title: `Cannot reach ${context.host}`, message: `${context.host} did not answer this Console. Check that the app is online at ${context.url}.` }
+      return { kind: probe.kind, title: `Cannot reach ${context.host}`, message: `${context.host} did not answer this Console. Check that the app is online at ${context.url}.`, docs: projectDocs.failures }
     case "missing":
-      return { title: "No project found", message: `No ViteHub Console answers at ${context.url}. Check the URL, and check that the app sets \`console\` in \`vitehub()\`.` }
+      return { kind: probe.kind, title: "No project found", message: `No ViteHub Console answers at ${context.url}. Check the URL, and check that the app sets \`console\` in \`vitehub()\`.`, docs: projectDocs.link }
     case "failed":
       return {
+        kind: probe.kind,
+        ...(probe.code ? { code: probe.code } : {}),
         title: probe.status === 403 ? "Access denied" : `${context.host} answered with an error`,
         message: probe.message ?? `The project answered with status ${probe.status}.`,
         ...(probe.fix ? { fix: probe.fix } : {}),
+        docs: probe.code && isConsoleDiagnosticCode(probe.code) ? consoleDiagnostic(probe.code).docs : projectDocs.codes,
       }
   }
 }

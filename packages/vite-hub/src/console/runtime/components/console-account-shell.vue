@@ -8,6 +8,7 @@ import { consoleAccountViewsKey } from "../client/account-views";
 import { checkConsoleAccountProject, earlyConsoleSignInState, earlyConsoleTeam } from "../client/account";
 import { useConsoleApp } from "../client/app-identity";
 import { canManageConsoleProjects, consoleProjectDisplayName, openConsoleProject, rememberConsoleProjectName, showConsoleAccountPage, useConsoleProjects } from "../client/project-session";
+import { consoleProjectProblemPrompt } from "../client/prompts/problem";
 import { closeConsoleSidebarDrawer, consoleSidebarDrawer } from "../client/sidebar";
 import { useStoredData } from "@vite-hub/device/vue";
 import { consoleAppCheckKey } from "../client/stored";
@@ -18,6 +19,7 @@ import ConsoleAppLogo from "./console-app-logo.vue";
 import ConsoleAccountSetup from "./console-account-setup.vue";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleCodeText from "./console-code-text.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleProjectSwitcher from "./console-project-switcher.vue";
 import ConsoleSidebar from "./console-sidebar.vue";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
@@ -63,6 +65,7 @@ const page = computed(() => {
   if (gate.value.kind === "setup" || gate.value.kind === "problem" || gate.value.kind === "opening") return "app";
   return "home";
 });
+const problemPrompt = computed(() => gate.value.kind === "problem" ? consoleProjectProblemPrompt(gate.value.problem) : undefined);
 const currentApp = computed(() => page.value === "app" ? projects.current.value?.id : undefined);
 const title = computed(() => {
   if (page.value === "team") return "Members";
@@ -245,10 +248,15 @@ async function retry(): Promise<void> {
             <header class="grid gap-1" role="alert">
               <h2 class="text-xl font-semibold text-highlighted">{{ gate.problem.title }}</h2>
               <p class="text-sm text-pretty text-muted"><ConsoleCodeText :text="gate.problem.message" /></p>
-              <p v-if="gate.problem.fix" class="text-sm text-pretty text-default"><ConsoleCodeText :text="gate.problem.fix" /></p>
+              <p v-if="gate.problem.fix && !problemPrompt" class="text-sm text-pretty text-default"><ConsoleCodeText :text="gate.problem.fix" /></p>
             </header>
+            <ConsoleCopyPrompt v-if="problemPrompt" :prompt="problemPrompt">
+              <p v-if="gate.problem.fix" class="text-sm text-pretty text-muted"><ConsoleCodeText :text="gate.problem.fix" /></p>
+              <UButton color="neutral" variant="outline" size="sm" class="justify-self-start" label="Read the docs" trailing-icon="i-lucide-arrow-up-right" :to="gate.problem.docs" target="_blank" />
+            </ConsoleCopyPrompt>
             <div class="flex flex-wrap gap-2">
-              <UButton icon="i-lucide-refresh-cw" label="Try again" :loading="busy" @click="retry" />
+              <UButton :color="problemPrompt ? 'neutral' : 'primary'" :variant="problemPrompt ? 'outline' : 'solid'" icon="i-lucide-refresh-cw" label="Try again" :loading="busy" @click="retry" />
+              <UButton v-if="!problemPrompt" color="neutral" variant="ghost" label="Read the docs" trailing-icon="i-lucide-arrow-up-right" :to="gate.problem.docs" target="_blank" />
               <UButton v-if="projects.current.value?.id" color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${appName(projects.current.value)}`" @click="unlinking = true" />
             </div>
             <ConsoleAccountUnlink v-if="projects.current.value?.id" v-model:open="unlinking" :project-id="projects.current.value.id" :name="appName(projects.current.value)" />

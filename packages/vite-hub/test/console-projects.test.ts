@@ -232,10 +232,24 @@ describe("project.get probe", () => {
     // The fix stays its own field, so the Console shows it as its own paragraph.
     if (unset.kind !== "failed") throw new Error("expected a failed probe")
     expect(consoleProjectProblem(unset, { host: "app.example.com", url: "https://app.example.com" })).toEqual({
+      kind: "failed",
+      code: "CONSOLE_KEY_NOT_CONFIGURED",
       title: "app.example.com answered with an error",
       message: "The app needs a VITEHUB_CONSOLE_KEY_<NAME> variable in the server environment, and none is set.",
       fix: "Set VITEHUB_CONSOLE_KEY_<NAME>.",
+      docs: "https://vitehub.dev/docs/console/signed-requests",
     })
+  })
+
+  it("links the docs of every problem", () => {
+    const context = { host: "app.example.com", url: "https://app.example.com" }
+    const docs = (probe: Parameters<typeof consoleProjectProblem>[0]) => consoleProjectProblem(probe, context).docs
+    expect(docs({ kind: "signed", code: "CONSOLE_KEY_UNKNOWN" })).toBe("https://vitehub.dev/docs/console/get-started#link-a-deployed-app")
+    expect(docs({ kind: "missing" })).toBe("https://vitehub.dev/docs/console/get-started#link-a-deployed-app")
+    expect(docs({ kind: "protocol" })).toBe("https://vitehub.dev/docs/cli/project#update-vitehub-packages")
+    expect(docs({ kind: "unreachable" })).toBe("https://vitehub.dev/docs/console/limits-and-errors#fix-common-failures")
+    expect(docs({ kind: "failed", status: 403, code: "CONSOLE_ACCESS_DENIED" })).toBe("https://vitehub.dev/docs/console/access#who-can-call-the-endpoint")
+    expect(docs({ kind: "failed", status: 500, code: "OWNER_FAILED" })).toBe("https://vitehub.dev/docs/console/limits-and-errors#error-codes")
   })
 })
 
