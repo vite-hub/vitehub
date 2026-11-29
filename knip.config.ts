@@ -283,7 +283,6 @@ const config: KnipConfiguration = {
         ...appEntries("templates/nuxt/jobs"),
         "app/{pages,layouts,components}/**/*.vue",
         "app/composables/*.ts",
-        "app/assets/css/main.css",
       ],
       paths: { "@/*": ["./app/*"], "~/*": ["./app/*"], "#shared/*": ["./shared/*"] },
       ignoreDependencies: ["vue-tsc"],

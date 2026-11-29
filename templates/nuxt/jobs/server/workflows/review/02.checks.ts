@@ -15,7 +15,7 @@ export default async function checks(input: { runId: string, cloneUrl: string, r
 
   const [unavailable] = await checkSandboxTask("review", { signal })
   if (unavailable) {
-    const sandbox: SandboxResult = { status: "not-configured", code: typeof unavailable.data?.code === "string" ? unavailable.data.code : unavailable.code, message: unavailable.message }
+    const sandbox: SandboxResult = { status: "not-configured", code: unavailable.code, message: unavailable.message }
     await saveRun(run, { sandbox })
     await log(run, "checks", `Sandbox not configured: ${sandbox.message}`)
     await setStep(run, "checks", { status: "skipped", detail: "Sandbox not configured. See Setup." })
