@@ -99,6 +99,7 @@ vi.mock("@vite-hub/internal/build/deployment-plan-output", async importOriginal 
 vi.mock("@vite-hub/auth/vite", () => ({
   hubAuth: integrationMocks.hubAuth,
   resolveAuthViteConfig: integrationMocks.resolveAuthViteConfig,
+  usesAuthDatabase: () => false,
 }))
 vi.mock("@vite-hub/blob/vite", async () => ({
   hasS3BlobEnv: (await vi.importActual<typeof import("../../blob/src/config.ts")>("../../blob/src/config.ts")).hasS3BlobEnv,
