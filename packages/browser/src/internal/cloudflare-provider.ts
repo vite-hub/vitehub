@@ -1,5 +1,6 @@
 import { runtimeBinding } from "./runtime-binding.ts"
 
+import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
 import { cloudflareBrowserTerminated } from "./connections.ts"
 
@@ -45,7 +46,7 @@ export function createCloudflareBrowser(
         ? await options.resolveBinding?.(bindingOption) ?? await runtimeBinding(bindingOption)
         : bindingOption
       if (!binding) {
-        throw browserProviderError("cloudflare", `resolve Browser Run binding ${JSON.stringify(bindingOption)}`)
+        throw browserErrorDiagnostics.BROWSER_BINDING_MISSING({ binding: String(bindingOption) })
       }
       if (engine === "kitesurf") {
         if (openOptions.idleTimeoutMs !== undefined) {

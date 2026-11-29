@@ -137,6 +137,17 @@ With Browser on, the Cloudflare build adds a `browser` binding to the generated 
 
 ViteHub finds Browser Definitions in `server/browsers/` and in files that end in `.browser.ts`. It writes their names to `.vitehub/types/browser.d.ts`, so `runBrowser()` checks the name and the input type of each Definition.
 
+## Develop locally
+
+`vite dev` and `nuxt dev` run on Node.js, so they have no Browser Run binding. A Browser Definition or action there fails with `BROWSER_BINDING_MISSING`. To run Browser on your machine, build the app and start it with Wrangler:
+
+```bash [Terminal]
+pnpm vite build
+pnpm wrangler dev --config .output/server/wrangler.json
+```
+
+Local `wrangler dev` runs a local Chrome for both engines. The first session waits while Wrangler downloads Chrome and prints `Downloading browser...`. When the download takes more than 30 seconds, `browser.open()` fails with `BROWSER_ATTACH_TIMEOUT`. Send the request again after Wrangler prints `downloaded browser`.
+
 ## Develop against hosted Browser Run
 
 `remote: true` writes `remote: true` on the Wrangler `browser` binding. Local Wrangler development then uses Browser Run in your Cloudflare account, so local requests open hosted sessions and count toward your Browser Run usage. Sign in with `wrangler login` first.

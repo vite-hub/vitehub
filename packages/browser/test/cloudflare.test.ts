@@ -141,7 +141,7 @@ describe("cloudflareBrowser", () => {
     try {
       const provider = cloudflareBrowser({ engine: "kitesurf" })
 
-      await expect(provider.open()).rejects.toThrow("resolve Browser Run binding")
+      await expect(provider.open()).rejects.toMatchObject({ code: "BROWSER_BINDING_MISSING", fix: expect.stringContaining("`wrangler dev`") })
     }
     finally {
       delete runtime.__env__

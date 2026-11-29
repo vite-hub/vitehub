@@ -5,6 +5,7 @@ import runtimeConfig from "#vitehub/browser/runtime"
 
 import { browserUnavailableError, isBrowserAvailable } from "./availability.ts"
 export { isBrowserAvailable } from "./availability.ts"
+import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 import {
   browserProviderError,
   toBrowserError,
@@ -61,7 +62,7 @@ async function resolveBinding(): Promise<BrowserRunBinding> {
   if (!isBrowserAvailable() || runtimeConfig.driver !== "cloudflare" || !bindingOption) throw browserUnavailableError()
   const binding = await runtimeBinding(bindingOption)
   if (!binding || typeof (binding as BrowserRunBinding).quickAction !== "function") {
-    throw browserProviderError("cloudflare", `resolve Browser Run binding ${JSON.stringify(bindingOption)}`)
+    throw browserErrorDiagnostics.BROWSER_BINDING_MISSING({ binding: bindingOption })
   }
   return binding as BrowserRunBinding
 }

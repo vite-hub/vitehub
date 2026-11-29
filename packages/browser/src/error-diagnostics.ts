@@ -21,6 +21,14 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     BROWSER_B0001: { ...dynamicError, fix: "Set `browser: { binding }` in `vitehub()` to letters, digits, and `_` that do not start with a digit, such as `\"BROWSER\"`, or remove `binding`." },
     BROWSER_B0002: { ...dynamicError, fix: "Set `browser: { engine }` in `vitehub()` to `\"kitesurf\"` or `\"chromium\"`, or remove `engine` to use Kitesurf." },
     // Named errors.
+    BROWSER_ATTACH_TIMEOUT: {
+      why: ({ timeoutMs }: { timeoutMs: number }) => `The browser did not accept a Chrome DevTools Protocol connection within ${timeoutMs / 1000} seconds.`,
+      fix: "In local `wrangler dev`, the first session waits while Wrangler downloads Chrome and prints `Downloading browser...`. Send the request again after `downloaded browser`, or set `browser: { remote: true }` to use hosted Browser Run. On a deployed Worker, check that your account has a free Browser Run session.",
+    },
+    BROWSER_BINDING_MISSING: {
+      why: ({ binding }: { binding: string }) => `This runtime has no Browser Run binding named ${JSON.stringify(binding)}.`,
+      fix: "`vite dev` and `nuxt dev` run on Node.js and have no Browser Run binding. Build the app, then run `wrangler dev` from `.output` to use a local Chrome, or deploy it. In a Worker, check that the Wrangler config has the `browser` binding that `vitehub()` writes.",
+    },
     BROWSER_RENAMED_PROVIDER_KEY: {
       why: "`createBrowser()` got a `provider` option. ViteHub renamed this option to `driver`, and it does not read `provider`.",
       fix: "Pass the driver as `createBrowser({ driver: localBrowser() })`, or run `npx @vite-hub/codemods driver-key` to rename it in every file.",
