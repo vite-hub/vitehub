@@ -1,17 +1,16 @@
-<script setup lang="ts" generic="Part extends UIMessage['parts'][number]">
+<script setup lang="ts">
 import "../core/vitehub.css";
 import "./message-parts.css";
-import type { UIMessage } from "ai";
 import { MessagePartsRenderer } from "@vite-hub/ui/message-parts";
 import { Markdown, MarkdownImage } from "../markdown/index.ts";
 import type { MessagePartsProps, MessagePartsSlots } from "./types.ts";
 
 defineOptions({ name: "MessageParts" });
-const { parts, streaming = false } = defineProps<MessagePartsProps<Part>>();
-const slots = defineSlots<MessagePartsSlots<Part>>();
-const slotNames = () => Object.keys(slots) as (keyof MessagePartsSlots<Part>)[];
+const { parts, streaming = false } = defineProps<MessagePartsProps>();
+const slots = defineSlots<MessagePartsSlots>();
+const slotNames = () => Object.keys(slots) as (keyof MessagePartsSlots)[];
 
-function imageOf({ image, mediaType, part }: Parameters<NonNullable<MessagePartsSlots<Part>["file"]>>[0]): string | undefined {
+function imageOf({ image, mediaType, part }: Parameters<NonNullable<MessagePartsSlots["file"]>>[0]): string | undefined {
   if (image) return image;
   const url = "url" in part ? part.url : undefined;
   if (typeof url === "string" && url && !URL.canParse(url) && (mediaType === "image" || mediaType.startsWith("image/"))) return url;
