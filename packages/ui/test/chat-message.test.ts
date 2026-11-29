@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { mount } from "@vue/test-utils";
-import { defineComponent, h } from "vue";
+import { type DefineComponent, defineComponent, h } from "vue";
 import { describe, expect, it, vi } from "vitest";
 import type { UIMessage } from "ai";
 
@@ -15,7 +15,7 @@ const user: UIMessage = { id: "u", parts: [{ text: "Hi", type: "text" }], role: 
 const assistant: UIMessage = { id: "a", parts: [{ text: "Hello", type: "text" }], role: "assistant" };
 
 it.each([false, true])("updates conditional chat slots in place, initially visible: %s", async (show) => {
-  const wrapper = mount(ConditionalChatSlots, { props: { show } });
+  const wrapper = mount(ConditionalChatSlots as DefineComponent<{ show: boolean }>, { props: { show } });
   const viewport = wrapper.get("#chat [data-slot=message-scroller-viewport]").element;
   const names = ["actions", "composer", "scroll", "default", "text", "session-composer"];
   const visible = () => names.filter((name) => wrapper.find(`[data-test=${name}]`).exists());
