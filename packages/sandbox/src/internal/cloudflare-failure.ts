@@ -66,6 +66,7 @@ function readContainerFailure(value: unknown): CloudflareFailure["containerFailu
   if (!(value instanceof Error)) return
   const code = errorProperty(value, "code")
   if (isContainerFailureCode(code)) return { code, error: value }
+  // provider-message-match: Durable Object RPC drops the error class and its code property. The code is only the message prefix.
   const codeFromRpcName = /^(\w+): ([\s\S]*)$/.exec(value.message)
   if (!codeFromRpcName || !isContainerFailureCode(codeFromRpcName[1])) return
   if (codeFromRpcName[1] === "SANDBOX_CLOUDFLARE_CONTAINER_MISSING")
