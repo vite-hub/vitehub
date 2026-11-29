@@ -52,11 +52,16 @@ function discoverDefinitionFeatures(options: DefinitionFeatureOptions, project: 
   const channels = found.has("channels") || (options.channels !== undefined && options.channels !== false)
   if (channels && options.agent === undefined && !found.has("agent")) {
     const channelRoot = typeof options.channels === "object" ? options.channels.projectRoot : undefined
-    const inbound = ownerModules.channelsVite?.findWebhookChannel({
+    const discovery = {
       projectRoot: channelRoot ? resolve(project.viteRoot ?? project.projectRoot, channelRoot) : project.projectRoot,
       serverDirs: channelRoot ? undefined : project.serverDirs?.map(directory => resolve(project.projectRoot, directory)),
-    })
+    }
+    const inbound = ownerModules.channelsVite?.findWebhookChannel(discovery)
     if (inbound) found.set("agent", relative(project.projectRoot, inbound.handler))
+    else if (ownerModules.agentVite) {
+      const channel = ownerModules.channelsVite?.discoverChannelDefinitions?.({ rootDir: discovery.projectRoot, serverDirs: discovery.serverDirs })[0]
+      if (channel) found.set("agent", relative(project.projectRoot, channel.handler))
+    }
   }
   return found
 }
