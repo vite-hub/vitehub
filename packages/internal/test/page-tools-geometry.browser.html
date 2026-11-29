@@ -285,7 +285,9 @@
           toolWindow.show()
           await rest()
           assert(!meets(panel(), pill.getBoundingClientRect()), `mark page: the phone sheet (${box(panel())}) meets the open pill (${box(pill.getBoundingClientRect())})`)
-          assert(panel().width >= innerWidth - 32 - 1, `mark page: the phone sheet is ${panel().width}px wide on a ${innerWidth}px screen`)
+          // Beside the pill or above it, the sheet keeps the 300px minimum width or the screen width, and room for a list.
+          assert(panel().width >= Math.min(300, innerWidth - 32) - 1, `mark page: the phone sheet is ${panel().width}px wide on a ${innerWidth}px screen`)
+          assert(panel().height - 45 >= 40, `mark page: the phone sheet is ${panel().height}px high on a ${innerHeight}px screen`)
           toolWindow.hide()
         }
         mark.click()
