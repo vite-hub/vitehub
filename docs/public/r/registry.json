@@ -1758,6 +1758,111 @@
       ]
     },
     {
+      "name": "relative-time",
+      "type": "registry:component",
+      "title": "Relative time",
+      "description": "When something happened as words that stay current, such as 5 minutes ago, with the full date in a tooltip.",
+      "dependencies": [
+        "@ui-sdk/vue@0.1.0-beta.19",
+        "@vite-hub/ui@^0.6.1"
+      ],
+      "registryDependencies": [
+        "@vitehub/core",
+        "@vitehub/tooltip"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/relative-time/RelativeTime.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/relative-time/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/relative-time/relative-time.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/relative-time/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "filter-search",
+      "type": "registry:component",
+      "title": "Filter search",
+      "description": "A text box that turns typed words into filter choices through useChoices().",
+      "dependencies": [
+        "@lucide/vue",
+        "@vite-hub/ui@^0.6.1"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/filter-search/FilterSearch.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/filter-search/filter-search.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/filter-search/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/filter-search/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "device-frame",
+      "type": "registry:component",
+      "title": "Device frame",
+      "description": "A page at a phone's, a tablet's, or any size, with a device toolbar above it.",
+      "dependencies": [
+        "@lucide/vue"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/device-frame/DeviceFrame.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/device-frame/DeviceFrameToolbar.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/device-frame/context.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/device-frame/device-frame.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/device-frame/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/device-frame/presets.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/device-frame/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
       "name": "example-status",
       "type": "registry:block",
       "title": "Status example",
@@ -2353,6 +2458,51 @@
       "files": [
         {
           "path": "components/vitehub/example-marker/MarkerExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-relative-time",
+      "type": "registry:block",
+      "title": "Relative time example",
+      "description": "A list of deploys with the time of each one.",
+      "registryDependencies": [
+        "@vitehub/relative-time"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-relative-time/RelativeTimeExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-filter-search",
+      "type": "registry:block",
+      "title": "Filter search example",
+      "description": "A filter box over a list of suppliers, with a local resolver.",
+      "registryDependencies": [
+        "@vitehub/filter-search"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-filter-search/FilterSearchExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-device-frame",
+      "type": "registry:block",
+      "title": "Device frame example",
+      "description": "A page shown at the size of an iPhone.",
+      "registryDependencies": [
+        "@vitehub/device-frame"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-device-frame/DeviceFrameExample.vue",
           "type": "registry:component"
         }
       ]

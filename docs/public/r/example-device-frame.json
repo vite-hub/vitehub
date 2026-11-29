@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-device-frame",
+  "type": "registry:block",
+  "title": "Device frame example",
+  "description": "A page shown at the size of an iPhone.",
+  "registryDependencies": [
+    "@vitehub/device-frame"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-device-frame/DeviceFrameExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { ref } from \"vue\";\nimport { DeviceFrame, type DeviceFrameSize } from \"../device-frame/index.ts\";\n\nconst size = ref<DeviceFrameSize>({ on: true, id: \"iphone\", width: 393, height: 852, zoom: null });\n</script>\n\n<template>\n  <div data-slot=\"example-device-frame\" style=\"display: flex; flex-direction: column; height: 32rem\">\n    <DeviceFrame v-model=\"size\">\n      <div style=\"display: flex; flex-direction: column; gap: 0.75rem; height: 100%; padding: 1.5rem; font-size: 0.875rem\">\n        <p style=\"margin: 0; font-weight: 500\">{{ size.width }} × {{ size.height }}</p>\n        <p style=\"margin: 0\">This page gets exactly that many CSS pixels, so its media queries see the device.</p>\n      </div>\n    </DeviceFrame>\n    <button v-if=\"!size.on\" style=\"align-self: flex-start; margin: 0.75rem\" type=\"button\" @click=\"size = { ...size, on: true }\">Device mode</button>\n  </div>\n</template>\n"
+    }
+  ]
+}

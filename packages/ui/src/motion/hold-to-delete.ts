@@ -34,6 +34,8 @@ export interface HoldToDeleteOptions {
   onState?: (state: HoldToDeleteState) => void;
   /** The item that leaves toward the trash, such as the row of the button. */
   item?: () => Element | null | undefined;
+  /** The icon in place of the drawn trash can. Its `[data-part="lid"]` element lifts while the button is held. */
+  icon?: HTMLElement | SVGElement | null;
   /** The label before the hold. Defaults to "Hold to delete". An empty label shows only the trash can. */
   label?: string;
   /** The label of the Undo window. Defaults to "Undo". */
@@ -64,7 +66,14 @@ function svg<K extends keyof SVGElementTagNameMap>(tag: K, attributes: Record<st
   return element;
 }
 
-function trashCan(): { can: SVGSVGElement; lid: SVGGElement } {
+function trashCan(icon?: HTMLElement | SVGElement | null): { can: HTMLElement | SVGElement; lid: HTMLElement | SVGElement | null } {
+  if (icon) {
+    const lid = icon.querySelector<HTMLElement | SVGElement>('[data-part="lid"]');
+    icon.setAttribute("aria-hidden", "true");
+    Object.assign(icon.style, { flex: "none", overflow: "visible" });
+    if (lid) Object.assign(lid.style, { transformBox: "fill-box", transformOrigin: "0% 100%" });
+    return { can: icon, lid };
+  }
   const can = svg("svg", { "aria-hidden": "true", "data-part": "can", fill: "none", height: "16", stroke: "currentColor", "stroke-linecap": "round", "stroke-linejoin": "round", "stroke-width": "2", viewBox: "0 0 24 24", width: "16" });
   const lid = svg("g", { "data-part": "lid" });
   lid.append(svg("path", { d: "M3 6h18" }), svg("path", { d: "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" }));
@@ -105,7 +114,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
   const content = document.createElement("span");
   content.dataset.part = "label";
   Object.assign(content.style, { alignItems: "center", display: "inline-flex", gap: "inherit", position: "relative" });
-  const { can, lid } = trashCan();
+  const { can, lid } = trashCan(options.icon);
   const text = document.createElement("span");
   text.dataset.part = "text";
   Object.assign(text.style, { whiteSpace: "pre" });
@@ -182,7 +191,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
       letter.style.color = rect.left + rect.width / 2 < edge ? "var(--vh-error, var(--ui-error, currentColor))" : "";
     }
     can.style.color = hold > 0 ? `color-mix(in oklch, var(--vh-error, var(--ui-error, currentColor)) ${Math.min(100, hold * 600).toFixed(1)}%, currentColor)` : "";
-    writeMotionStyle(lid, { rotate: !still() && hold > 0 ? `${(lidHold * hold).toFixed(2)}deg` : null });
+    if (lid) writeMotionStyle(lid, { rotate: !still() && hold > 0 ? `${(lidHold * hold).toFixed(2)}deg` : null });
   }
 
   function run(next: number): void {
@@ -271,13 +280,15 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     options.onDelete?.();
     if (state !== "leaving") return;
     if (still()) return toUndo();
-    const open = playTween(0.22, p => writeMotionStyle(lid, { rotate: `${(lidHold + (lidOpen - lidHold) * p).toFixed(2)}deg` }), lidOpenEasing);
+    const open = playTween(0.22, (p) => {
+      if (lid) writeMotionStyle(lid, { rotate: `${(lidHold + (lidOpen - lidHold) * p).toFixed(2)}deg` });
+    }, lidOpenEasing);
     stopTweens.push(open.stop);
     await Promise.all([lettersLeave(), leaving]);
     if (state !== "leaving") return;
     const shut = playTween(0.3, (p) => {
       const angle = p <= 0.65 ? lidOpen + (5 - lidOpen) * (p / 0.65) : 5 - 5 * ((p - 0.65) / 0.35);
-      writeMotionStyle(lid, { rotate: p < 1 ? `${angle.toFixed(2)}deg` : null });
+      if (lid) writeMotionStyle(lid, { rotate: p < 1 ? `${angle.toFixed(2)}deg` : null });
     }, easeIn);
     stopTweens.push(shut.stop);
     await new Promise(resolve => setTimeout(resolve, 340 * getMotionSlowFactor()));
@@ -318,7 +329,7 @@ export function createHoldToDelete(button: HTMLElement, options: HoldToDeleteOpt
     can.style.color = "";
     text.style.opacity = "";
     button.style.setProperty("--vh-hold", "0");
-    writeMotionStyle(lid, { rotate: null });
+    if (lid) writeMotionStyle(lid, { rotate: null });
     for (const letter of text.children) if (letter instanceof HTMLElement) letter.style.color = "";
   }
 

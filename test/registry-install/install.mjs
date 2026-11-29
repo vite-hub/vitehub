@@ -205,6 +205,26 @@ async function exec(command, args, cwd, env = {}) {
   }
 }
 
+async function packUI(directory) {
+  const ui = join(root, "packages/ui");
+  if (!existsSync(join(ui, "dist/index.js"))) throw new Error("Build @vite-hub/ui first: vp run -t @vite-hub/ui#build");
+  await rm(directory, { force: true, recursive: true });
+  await mkdir(directory, { recursive: true });
+  await exec(join(root, "node_modules/.bin/vp"), ["pm", "pack", "--pack-destination", directory], ui);
+  const [file] = readdirSync(directory).filter((entry) => entry.endsWith(".tgz"));
+  assert.ok(file, `vp pm pack wrote a tarball to ${directory}`);
+  return join(directory, file);
+}
+
+async function useLocalUI(cwd, tarball) {
+  const path = join(cwd, "package.json");
+  const manifest = JSON.parse(await readFile(path, "utf8"));
+  assert.ok(manifest.dependencies?.["@vite-hub/ui"], "an item adds @vite-hub/ui");
+  manifest.dependencies["@vite-hub/ui"] = `file:${tarball}`;
+  await writeFile(path, JSON.stringify(manifest, null, 2));
+  await exec("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error"], cwd);
+}
+
 function serveRegistry() {
   return new Promise((done) => {
     const server = createServer((request, response) => {
@@ -432,6 +452,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
   let registry;
   let base;
   let browser;
+  let tarball;
   const keep = Boolean(process.env.REGISTRY_INSTALL_DIR);
 
   before(async () => {
@@ -439,6 +460,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
     base = process.env.REGISTRY_INSTALL_DIR ? resolve(process.env.REGISTRY_INSTALL_DIR) : await mkdtemp(join(tmpdir(), "vitehub-registry-install-"));
     await mkdir(base, { recursive: true });
     browser = await chromium.launch();
+    tarball = await packUI(join(base, "packages"));
   });
 
   after(async () => {
@@ -468,6 +490,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
       }
       if (name === "shadcn-reka") await checkStandaloneSheet({ browser, cwd });
       await exec("npx", ["--yes", shadcn, "add", ...items.map((item) => `@vitehub/${item}`), "--yes", "--overwrite", "--silent"], cwd);
+      await useLocalUI(cwd, tarball);
 
       const installed = join(cwd, existsSync(join(cwd, "app")) ? "app" : "src", "components/vitehub");
       for (const item of items.filter((entry) => entry !== "base" && entry !== "theme" && entry !== "vitehub-ui-skill")) {
@@ -559,6 +582,32 @@ describe("@vitehub registry install", { concurrency: false }, () => {
 
         await page.locator("[data-slot=example-motion-toggle]").click();
         await page.locator("[data-slot=motion-list] li", { hasText: "saved.md" }).waitFor();
+
+        const time = page.locator("time[data-slot=relative-time]");
+        assert.equal(await time.count(), 4);
+        await page.locator("time[data-slot=relative-time][data-mode=relative]").nth(2).waitFor();
+        assert.equal(await page.locator("time[data-slot=relative-time][data-mode=relative]").count(), 3);
+        await time.first().hover();
+        await page.locator("[data-slot=tooltip-content][role=tooltip]").first().waitFor();
+        await page.mouse.move(0, 0);
+
+        const search = page.getByRole("textbox", { name: "Filter suppliers" });
+        assert.equal(await search.getAttribute("data-slot"), "filter-search-input");
+        assert.notEqual(await search.evaluate((element) => getComputedStyle(element).paddingLeft), "0px", "the filter input has its padding");
+        await search.fill("suppliers except vak");
+        await search.press("Enter");
+        await page.locator("[data-slot=filter-search-spinner]").waitFor();
+        await page.locator("[data-slot=example-filter-search] p", { hasText: "Acme, Nordic Parts" }).waitFor();
+        await page.locator("[data-slot=example-filter-search]").getByRole("button", { name: "Clear" }).click();
+        assert.equal(await search.inputValue(), "");
+
+        const frame = page.locator("[data-slot=device-frame][data-on]");
+        assert.equal(await frame.count(), 1);
+        assert.equal(await frame.getByRole("toolbar", { name: "Device" }).count(), 1);
+        const framePage = frame.locator("[data-slot=device-frame-page]");
+        assert.equal(await framePage.evaluate((element) => element.style.width), "393px");
+        await frame.getByRole("button", { name: "Rotate" }).click();
+        assert.equal(await framePage.evaluate((element) => element.style.width), "852px");
 
         if (screenshots) {
           await mkdir(screenshots, { recursive: true });

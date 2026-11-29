@@ -255,6 +255,24 @@
       "description": "A short inline label with an icon, such as a branch or a step, and a separator."
     },
     {
+      "name": "relative-time",
+      "type": "registry:component",
+      "title": "Relative time",
+      "description": "When something happened as words that stay current, such as 5 minutes ago, with the full date in a tooltip."
+    },
+    {
+      "name": "filter-search",
+      "type": "registry:component",
+      "title": "Filter search",
+      "description": "A text box that turns typed words into filter choices through useChoices()."
+    },
+    {
+      "name": "device-frame",
+      "type": "registry:component",
+      "title": "Device frame",
+      "description": "A page at a phone's, a tablet's, or any size, with a device toolbar above it."
+    },
+    {
       "name": "example-status",
       "type": "registry:block",
       "title": "Status example",
@@ -475,6 +493,24 @@
       "type": "registry:block",
       "title": "Marker example",
       "description": "Markers with icons, a separator, an outline marker, and a link."
+    },
+    {
+      "name": "example-relative-time",
+      "type": "registry:block",
+      "title": "Relative time example",
+      "description": "A list of deploys with the time of each one."
+    },
+    {
+      "name": "example-filter-search",
+      "type": "registry:block",
+      "title": "Filter search example",
+      "description": "A filter box over a list of suppliers, with a local resolver."
+    },
+    {
+      "name": "example-device-frame",
+      "type": "registry:block",
+      "title": "Device frame example",
+      "description": "A page shown at the size of an iPhone."
     },
     {
       "name": "vitehub-ui-skill",

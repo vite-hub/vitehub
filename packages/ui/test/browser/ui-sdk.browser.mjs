@@ -112,8 +112,7 @@ test("CopyButton copies with Enter", async () => {
 
 test("FilterSearch types, submits with Enter, and clears with Escape and with its clear button", async () => {
   const input = part("FilterSearch").getByRole("textbox", { name: "Filter sessions" })
-  assert.equal(await input.getAttribute("data-slot"), "input")
-  assert.equal(await input.getAttribute("data-part"), "choices-input-field")
+  assert.equal(await input.getAttribute("data-slot"), "filter-search-input")
   await input.focus()
   await page.keyboard.type("kv")
   assert.equal(await part("FilterSearch").locator("output").textContent(), "kv")

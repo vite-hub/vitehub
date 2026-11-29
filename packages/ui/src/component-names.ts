@@ -69,6 +69,7 @@ export const componentNames = [
   "FileDiff",
   "FileTree",
   "DeviceFrame",
+  "DeviceFrameToolbar",
   "Markdown",
   "MessageParts",
   "MultiFileDiff",

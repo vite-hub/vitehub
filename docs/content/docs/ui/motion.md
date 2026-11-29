@@ -231,6 +231,12 @@ Renders a `button` with `data-slot="hold-to-delete"`. Hold it to delete. A click
 | `error`         | `{ error: unknown }` | `commit` failed.                                      |
 | `update:status` | `HoldToDeleteStatus` | The phase of the button changed: `idle`, `holding`, `leaving`, `undo`, or `committing`. |
 
+#### Slots
+
+| Slot   | Description                                              |
+| ------ | -------------------------------------------------------- |
+| `icon` | The icon in the button. The default is a trash can.        |
+
 ## Related
 
 - [Copy Button](/docs/ui/copy-button) uses `SwapIcon`, `MorphText`, and `ring`.

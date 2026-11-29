@@ -3,7 +3,7 @@ import "../core/vitehub.css";
 import "./hold-to-delete.css";
 import { createHoldToDelete, type HoldToDelete } from "@vite-hub/ui/motion";
 import { onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
-import type { HoldToDeleteEmits, HoldToDeleteExposed, HoldToDeleteProps, HoldToDeleteStatus } from "./types.ts";
+import type { HoldToDeleteEmits, HoldToDeleteExposed, HoldToDeleteProps, HoldToDeleteSlots, HoldToDeleteStatus } from "./types.ts";
 
 const props = withDefaults(defineProps<HoldToDeleteProps>(), {
   label: "Hold to delete",
@@ -11,6 +11,7 @@ const props = withDefaults(defineProps<HoldToDeleteProps>(), {
   undoFor: 5000,
 });
 const emit = defineEmits<HoldToDeleteEmits>();
+defineSlots<HoldToDeleteSlots>();
 
 const root = useTemplateRef<HTMLButtonElement>("root");
 const status = ref<HoldToDeleteStatus>("idle");
@@ -21,6 +22,7 @@ onMounted(() => {
   hold = createHoldToDelete(root.value, {
     commit: () => props.commit(),
     confirm: confirm ? () => confirm() : undefined,
+    icon: root.value.querySelector<HTMLElement | SVGElement>(":scope > *"),
     item: () => props.item?.(),
     label: props.label,
     onDelete: () => emit("delete"),
@@ -39,6 +41,12 @@ defineExpose<HoldToDeleteExposed>({ undo: () => hold?.undo() });
 </script>
 
 <template>
-  <!-- The engine draws the fill, the trash can and the label inside the button, so the button has no Vue children. -->
-  <button ref="root" data-slot="hold-to-delete" type="button" :data-status="status" :data-icon-only="label ? undefined : ''" />
+  <button ref="root" data-slot="hold-to-delete" type="button" :data-status="status" :data-icon-only="label ? undefined : ''">
+    <slot name="icon">
+      <svg data-part="can" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" width="16">
+        <g data-part="lid"><path d="M3 6h18" /><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" /></g>
+        <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
+      </svg>
+    </slot>
+  </button>
 </template>

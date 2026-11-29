@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-filter-search",
+  "type": "registry:block",
+  "title": "Filter search example",
+  "description": "A filter box over a list of suppliers, with a local resolver.",
+  "registryDependencies": [
+    "@vitehub/filter-search"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-filter-search/FilterSearchExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { ref } from \"vue\";\nimport { FilterSearch } from \"../filter-search/index.ts\";\n\nconst suppliers = [\"Acme\", \"Nordic Parts\", \"Vakuum AG\"];\nconst text = ref(\"\");\nconst status = ref<\"idle\" | \"thinking\" | \"ready\" | \"error\">(\"idle\");\nconst error = ref<Error>();\nconst shown = ref<string[]>(suppliers);\nlet timer: ReturnType<typeof setTimeout> | undefined;\n\nconst choices = {\n  text,\n  status,\n  error,\n  abort: () => {\n    clearTimeout(timer);\n    status.value = \"idle\";\n  },\n  clear: () => {\n    clearTimeout(timer);\n    text.value = \"\";\n    error.value = undefined;\n    status.value = \"idle\";\n    shown.value = suppliers;\n  },\n  submit: () => {\n    status.value = \"thinking\";\n    timer = setTimeout(() => {\n      if (/error/i.test(text.value)) {\n        error.value = new Error(\"The gateway timed out. Try again.\");\n        status.value = \"error\";\n        return;\n      }\n      const [, rest = \"\"] = text.value.split(/except/i);\n      shown.value = suppliers.filter((name) => !rest.toLowerCase().includes(name.slice(0, 3).toLowerCase()));\n      status.value = \"ready\";\n    }, 800);\n  },\n};\n</script>\n\n<template>\n  <div data-slot=\"example-filter-search\" style=\"display: flex; flex-direction: column; gap: 0.75rem; max-width: 28rem\">\n    <FilterSearch :choices=\"choices\" label=\"Filter suppliers\" placeholder=\"Try: suppliers except vak\" />\n    <p style=\"margin: 0; font-size: 0.875rem\">{{ shown.join(\", \") }}</p>\n  </div>\n</template>\n"
+    }
+  ]
+}
