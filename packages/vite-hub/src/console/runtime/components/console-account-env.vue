@@ -25,8 +25,7 @@ watch(apps, (list) => {
   if (!list.some(app => app.value === appId.value)) appId.value = list[0]?.value;
 });
 const stage = ref("production");
-const pullCommand = computed(() => consoleEnvPullCommand(stage.value));
-const pullPrompt = computed(() => consoleEnvPullPrompt(stage.value));
+const pullPrompt = consoleEnvPullPrompt();
 const state = shallowRef<ConsoleEnvStage>();
 const loadProblem = ref<string>();
 const stages = computed(() => {
@@ -35,6 +34,7 @@ const stages = computed(() => {
 });
 const variables = computed<ConsoleEnvVariable[]>(() => state.value && !state.value.off ? state.value.variables : []);
 const canWrite = computed(() => state.value !== undefined && !state.value.off && state.value.canReveal);
+const pullCommand = computed(() => canWrite.value && appId.value ? consoleEnvPullCommand(appId.value, stage.value, window.location.origin) : undefined);
 
 const editing = ref<{ name: string, replace: boolean }>();
 const editName = ref("");
@@ -219,7 +219,7 @@ async function copyRevealed(): Promise<void> {
           {{ loadProblem }}
           <UButton size="xs" color="neutral" variant="ghost" label="Retry" @click="load()" />
         </div>
-        <ConsoleCopyPrompt :prompt="pullPrompt" class="mt-2">
+        <ConsoleCopyPrompt v-if="pullCommand" :prompt="pullPrompt" class="mt-2">
           <CodeBlock size="sm">
             <CodeBlockHeader>
               <CodeBlockTitle>Run in the app folder</CodeBlockTitle>

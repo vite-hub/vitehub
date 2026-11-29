@@ -5,7 +5,7 @@ import * as v from "valibot";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 
 import { consoleEnvName, groupConsoleEnv } from "../client/env-groups";
-import { envPushNeeded, envStatusFix, indexEnvStatuses, parseEnvInspect } from "../client/env-status";
+import { envStatusFix, indexEnvStatuses, parseEnvInspect } from "../client/env-status";
 import type { ConsoleEnvInspect, ConsoleEnvStatus } from "../client/env-status";
 import { ConsoleRequestError, requestConsole, requestConsoleOperation } from "../client/request";
 import { querySelection, queryText, useConsoleQuery } from "../client/route-query";
@@ -66,8 +66,7 @@ const statuses = computed<ReadonlyMap<ServerEnvDescriptionEntry, ConsoleEnvStatu
   inspection.value ? indexEnvStatuses(entries.value, inspection.value.entries) : undefined,
 );
 const fix = computed(() => (inspection.value ? envStatusFix(inspection.value) : undefined));
-const pushCommand = computed(() => (inspection.value ? envPushNeeded(inspection.value) : undefined));
-const pushPrompt = computed(() => (pushCommand.value ? consoleEnvPushPrompt(pushCommand.value) : undefined));
+const pushPrompt = computed(() => (fix.value?.pushCommand ? consoleEnvPushPrompt(fix.value.pushCommand) : undefined));
 const statusFailed = ref(false);
 const checking = ref(false);
 const checkedAt = ref<Date>();
