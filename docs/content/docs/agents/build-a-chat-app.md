@@ -13,14 +13,14 @@ icon: i-lucide-messages-square
 
 Build a chat app that keeps conversations after a refresh or restart, with sign-in, streaming, saved chats, Stop, and delete. Nuxt serves the app, a ViteHub Agent writes each reply, and `@vite-hub/ui` shows the messages and prompt. Your app owns sign-in, transport, and the SQLite database.
 
-You start with an offline Driver, the part of the Agent that makes a fixed reply, so you can test without a model. `Hello` gets `Offline reply 1: Hello`, word by word. After a restart, `Still here?` gets `Offline reply 2: Still here?`. Then one setting switches to a real model through AI Gateway.
+You start with an offline Driver, the part of the Agent that makes a fixed reply, so you can test without a model. `Hello` gets `Offline reply 1: Hello`, word by word. After a restart, `Still here?` gets `Offline reply 2: Still here?`. Then try model mode with the AI emulator before you connect a real model through AI Gateway.
 
 The [complete source](https://github.com/vite-hub/vitehub/tree/main/fixtures/tutorials/chat-app) has the app, a sample environment, and tests. The repository runs it on Nuxt 5 with its own packages; the app files are the same. It follows the finished app of the [Nuxt UI chat tutorial](https://ui.nuxt.com/blog/how-to-build-an-ai-chat) with the [ViteHub chat components](/docs/ui/blocks/chat-app).
 
-You need Node.js 24.15 or newer on 24.x, or 26 or newer, pnpm, and the Nuxt app from [Installation](/docs/getting-started/installation): Nuxt 4.7 with the `nitro` package, or Nuxt 5. The first install and build take some time. Offline mode needs no account, key, or paid request. Model mode needs a Vercel AI Gateway account and key, a network, and a model the account can use.
+You need Node.js 24.15 or newer on 24.x, or 26 or newer, pnpm, and the Nuxt app from [Installation](/docs/getting-started/installation): Nuxt 4.7 with the `nitro` package, or Nuxt 5. The first install and build take some time. Offline mode and the AI emulator need no provider account or key. Only the real-model step needs a Vercel AI Gateway account and key, a network connection, and a model the account can use.
 
 ::warning
-Provider calls can cost money. Check model prices and set a provider budget before you use model mode.
+Provider calls can cost money. Check model prices and set a provider budget before you connect a real model.
 ::
 
 This is a text-only app for one owner on one Node process, without public registration, attachments, tools, or resumable replies. A completed turn saves the user message and answer together. A failed, stopped, or interrupted turn is not saved.
@@ -486,7 +486,7 @@ export default defineEventHandler(async (event) => {
   if (activeChats.size >= 2 || ++requests > 20) throw new HTTPError({ status: 429, message: "Wait before sending another message." });
   const mode = process.env.CHAT_MODE || "offline";
   if (!["offline", "model"].includes(mode)) throw new HTTPError({ status: 503, message: "Invalid CHAT_MODE." });
-  if (mode === "model" && !process.env.AI_GATEWAY_API_KEY) {
+  if (mode === "model" && !process.env.AI_GATEWAY_API_KEY && process.env.VITEHUB_MODELS !== "emulate") {
     throw new HTTPError({ status: 503, message: "Set AI_GATEWAY_API_KEY on the server." });
   }
 
@@ -787,6 +787,34 @@ node --test test/journey.test.mjs
 The journey test runs the built server twice on `127.0.0.1:4319` in offline mode, with temporary credentials and database. It checks rejected unauthenticated and cross-origin requests, blocked generated routes, streaming, history after a real restart, a second turn, cancel, and delete. Then it stops the server and removes its data.
 
 Checkpoint: all checks pass, port 4319 is free, and your browser chat still exists, because the test uses its own database. HTTP tests cover the server; your browser checks cover layout and interaction.
+::
+
+::tutorial-step{title="Try model mode with no key"}
+## Try model mode with no key
+
+Stop the server. The [AI emulator](/docs/agents/no-ai-key) answers model requests from rules that you write. It runs only in `nuxt dev` and sends no request to a provider. Install its packages, and `@ai-sdk/openai` for the `openai/*` model ID:
+
+```sh [commands/install-emulator]
+pnpm add -D @emulators/core@0.14.0 @emulators/ai@0.14.0
+pnpm add @ai-sdk/openai
+```
+
+In `nuxt.config.ts`, replace `agent: true` with one emulator rule:
+
+```diff
+-    agent: true,
++    agent: {
++      models: {
++        emulate: {
++          rules: [{ id: "hello", match: { textContains: "Hello" }, reply: [{ type: "text", text: "Hello from the emulator." }] }],
++        },
++      },
++    },
+```
+
+In `.env`, set `CHAT_MODE` to `model` and keep `AI_GATEWAY_API_KEY` empty. Run `pnpm dev`. The log shows the emulator URL. The chat route accepts the request with no key, because the emulator sets `VITEHUB_MODELS=emulate`.
+
+Checkpoint: in a new chat, `Hello` gets the reply `Hello from the emulator.` While `emulate` is set, the emulator answers every model request in dev, also when a key is set. Remove it before you connect a real model.
 ::
 
 ::tutorial-step{title="Connect a real model"}
