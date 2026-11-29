@@ -218,7 +218,7 @@ async function link(): Promise<void> {
             <tr>
               <th scope="col">App</th>
               <th scope="col" class="max-sm:hidden">Last deploy</th>
-              <th scope="col"><span class="max-sm:sr-only">Status</span></th>
+              <th scope="col" class="max-sm:hidden">Status</th>
               <th scope="col"><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
@@ -230,7 +230,11 @@ async function link(): Promise<void> {
                   <ConsoleAppLogo :app="row.identity" class="vitehub-apps__logo" />
                   <span class="grid min-w-0">
                     <span class="truncate font-medium text-highlighted">{{ row.identity.name }}</span>
-                    <span v-if="row.identity.host !== row.identity.name" class="truncate font-mono text-xs text-muted">{{ row.identity.host }}</span>
+                    <span v-if="row.identity.host !== row.identity.name" class="font-mono text-xs text-muted max-sm:wrap-anywhere sm:truncate">{{ row.identity.host }}</span>
+                    <span class="inline-flex items-center gap-1.5 text-xs text-muted sm:hidden">
+                      <span class="vitehub-account-shell__dot" :data-status="status[row.app.id] ?? 'checking'" aria-hidden="true" />
+                      {{ accountAppStatusLabels[status[row.app.id] ?? "checking"] }}
+                    </span>
                   </span>
                 </a>
               </td>
@@ -248,10 +252,10 @@ async function link(): Promise<void> {
                 </span>
                 <span v-else class="text-dimmed">{{ status[row.app.id] === "connected" ? "No build recorded" : "" }}</span>
               </td>
-              <td class="whitespace-nowrap">
+              <td class="whitespace-nowrap max-sm:hidden">
                 <span class="inline-flex items-center gap-1.5 text-muted">
                   <span class="vitehub-account-shell__dot" :data-status="status[row.app.id] ?? 'checking'" aria-hidden="true" />
-                  <span class="max-sm:sr-only">{{ accountAppStatusLabels[status[row.app.id] ?? "checking"] }}</span>
+                  {{ accountAppStatusLabels[status[row.app.id] ?? "checking"] }}
                 </span>
               </td>
               <td>
