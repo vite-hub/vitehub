@@ -149,7 +149,7 @@ export function createAdminsPlugin(admins: readonly AdminEntry[], plugins: reado
           databaseHooks: {
             user: {
               update: {
-                after: (user, endpoint) => {
+                after: async (user, endpoint) => {
                   if (endpoint?.path && emailVerificationPaths.has(endpoint.path) && verifiedListed(user)) {
                     verifiedUsers.set(endpoint.context, user.id)
                   }
