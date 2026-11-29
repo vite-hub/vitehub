@@ -109,7 +109,15 @@ The provider failed. `error.why` names the operation and the store. `error.cause
 
 `deleteIfEquals()`, `getAndDelete()`, `increment()`, and `lock()` need atomic operations. The `redis`, `database`, and `upstash` drivers support them. Deno KV, Cloudflare KV, and `fs-lite` return this code. For request budgets, use the [Rate Limit primitive](/docs/rate-limit).
 
-`setIfAbsent()` works on `redis`, `database`, `upstash`, `deno-kv`, and `fs-lite`. Cloudflare KV returns this code, because Workers KV is eventually consistent and cannot write a key only when it is missing. On Cloudflare, keep single-use tokens in D1 with `INSERT ... ON CONFLICT DO NOTHING`, or in a Durable Object.
+`setIfAbsent()` works on `redis`, `database`, `upstash`, `deno-kv`, and `fs-lite`. Cloudflare KV returns this code, because Workers KV is eventually consistent and cannot write a key only when it is missing. On Cloudflare, add a store with the `database` driver, which runs on D1, and use it for single-use tokens and locks:
+
+```ts [vite.config.ts]
+vitehub({ kv: { stores: { default: { driver: 'cloudflare' }, claims: { driver: 'database' } } } })
+```
+
+```ts
+const [error, claimed] = await kv.store('claims').setIfAbsent(`digest:${batch}`, runId, { ttl: '1d' })
+```
 
 ### KV_VALUE_TOO_LARGE
 
@@ -119,7 +127,7 @@ The serialized value is larger than 25 MiB, the Cloudflare KV limit. Store large
 
 ### KV_DATABASE_UNAVAILABLE
 
-A `database` store cannot reach its Database. The app has no Database with the name in `database` (default `"default"`), or the Database is on D1. The `database` driver works on Postgres and libSQL. Add a Database Definition, such as `server/database.ts` with `defineDatabase({ dialect: 'postgresql', schema: {} })`, or select another driver. On Cloudflare, use `cloudflare`.
+A `database` store cannot reach its Database. The app has no Database with the name in `database` (default `"default"`), or its client is not Postgres, libSQL, or D1. Add a Database Definition, such as `server/database.ts` with `defineDatabase({ dialect: 'postgresql', schema: {} })`, or select another driver.
 
 ### KV_DENO_KV_UNAVAILABLE
 
