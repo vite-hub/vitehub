@@ -224,7 +224,8 @@ export interface AgentChannelWebhookRouteHandler {
    */
   declaredPathMatcher(request: Request, options?: AgentChannelWebhookRouteOptions): Promise<(pathname: string) => boolean>
   /** The Channels of the Agent that receive webhooks, with how long each keeps its history. For a trusted caller, such as the Console. */
-  channels(request: Request, options?: AgentChannelWebhookRouteOptions): Promise<AgentChannelInfo[]>
+  channels(request: Request, options?: AgentChannelWebhookRouteOptions, channel?: string): Promise<AgentChannelInfo[]>
+  channelIds(request: Request, options?: AgentChannelWebhookRouteOptions): Promise<string[]>
   /**
    * Read one thread of a Channel as a conversation: the provider messages, the durable transcripts, and the Invocations
    * that answered, stitched in time order. It checks nothing about the caller, so only trusted code may call it, but
@@ -10536,7 +10537,20 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
     })
   }
   handler.declaredPathMatcher = createDeclaredWebhookPathMatcher(agent)
-  handler.channels = async (request, handlerOptions = {}) => {
+  handler.channelIds = async (request, handlerOptions = {}) => {
+    const context = createRuntimeContext(
+      request,
+      undefined,
+      await resolveRuntimeWaitUntil(handlerOptions.waitUntil),
+      handlerOptions.cloudflare,
+      handlerOptions.runtime,
+      handlerOptions.capabilities,
+      routeAgentIdentity(handlerOptions),
+    )
+    return await runWithRuntimeCloudflareEnv(context, async () => (await agentWebhookRegistrations(agent, context))
+      .map(({ registration }) => registration.channelId || registration.id || registration.provider))
+  }
+  handler.channels = async (request, handlerOptions = {}, channel) => {
     const context = createRuntimeContext(
       request,
       undefined,
@@ -10552,7 +10566,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       const agentName = routeAgentIdentity(handlerOptions)?.name
       for (const { registration, trigger } of await agentWebhookRegistrations(agent, context)) {
         const id = registration.channelId || registration.id || registration.provider
-        if (channels.has(id)) continue
+        if ((channel !== undefined && channel !== id) || channels.has(id)) continue
         const chatOptions = getChannelChatOptions(agent, registration.channelId, getAgentChatOptions(agent))
         const state = await resolveChatState(chatOptions, context, registration, handlerOptions)
         const custom = Boolean(agentChannelOptions(agent)[id]?.history)

@@ -42,7 +42,7 @@
   "packages/vite-hub/src/console/runtime/components/console-document-history.vue": 7,
   "packages/vite-hub/src/console/runtime/components/console-document-list.vue": 34,
   "packages/vite-hub/src/console/runtime/components/console-document-preview.vue": 11,
-  "packages/vite-hub/src/console/runtime/components/console-document-settings.vue": 3,
+  "packages/vite-hub/src/console/runtime/components/console-document-settings.vue": 2,
   "packages/vite-hub/src/console/runtime/components/console-documents.vue": 20,
   "packages/vite-hub/src/console/runtime/components/console-env.vue": 10,
   "packages/vite-hub/src/console/runtime/components/console-frame.vue": 1,

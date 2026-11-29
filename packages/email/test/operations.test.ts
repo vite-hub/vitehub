@@ -70,6 +70,19 @@ describe("email outbox operations", () => {
     expect(await call("email.outbox-list")).toMatchObject({ code: "EMAIL_OUTBOX_DISABLED", fix: expect.stringContaining("outbox: false"), ok: false, status: 409 })
   })
 
+  it("reports that build output has no outbox", async () => {
+    Reflect.set(globalThis, captureState, "build")
+    const result = await call("email.outbox-list")
+    expect(result).toMatchObject({
+      code: "EMAIL_OUTBOX_IN_BUILD",
+      fix: "Run the command against the `vite dev` server. With `driver: 'log'`, check the server log. If you use a provider, check its delivery logs.",
+      message: expect.stringContaining("Build output has no outbox."),
+      ok: false,
+      status: 409,
+    })
+    expect(result).not.toMatchObject({ fix: expect.stringContaining("outbox: false") })
+  })
+
   it("answers only to a call whose access includes the email section", async () => {
     await capture()
     expect(await call("email.outbox-list", {}, ["kv"])).toMatchObject({ code: "INTERNAL_R0023", ok: false, status: 403 })

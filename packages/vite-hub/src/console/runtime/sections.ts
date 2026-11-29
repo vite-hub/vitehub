@@ -193,10 +193,10 @@ export const consolePrimitives: readonly ConsolePrimitive[] = [
   primitive("env", "Env", consoleSectionDetails.env.icon, "env", "Declare public, build-time, server runtime, and secret values behind typed accessors.", { feature: "env" }),
   primitive("agents", "Agents", consoleSectionDetails.agents.icon, "agents", "Define a server-side Agent, choose how it runs, and connect it to your application.", { feature: "agent", setup: "getting-started/first-agent" }),
   primitive("skills", "Skills", consoleSectionDetails.skills.icon, "agents/capabilities/skills", "Inspect the bundled Skill files that each Agent receives.", { setup: "agents/capabilities/skills" }),
-  primitive("logs", "Logs", consoleSectionDetails.logs.icon, "logs", "Read structured logs and diagnostic guidance from your existing pipeline."),
-  primitive("usage", "Usage", consoleSectionDetails.usage.icon, "development/console", "Review the token use and cost that Agent Invocations record.", { setup: "agents" }),
+  primitive("logs", "Logs", consoleSectionDetails.logs.icon, "logs", "Read structured logs from local capture or an existing backend.", { setup: "logs/configure" }),
+  primitive("usage", "Usage", consoleSectionDetails.usage.icon, "console/agents", "Review the token use and cost that Agent Invocations record.", { setup: "agents" }),
   primitive("channels", "Channels", consoleSectionDetails.channels.icon, "agents/channels", "Read and export the conversations that Agents have in Telegram, Slack, and other Channels.", { setup: "agents/channels" }),
-  primitive("mcp-client", "MCP client", consoleSectionDetails["mcp-client"].icon, "development/console", "Connect to MCP servers as one or more accounts, and call their tools, resources, and prompts.", { setup: "development/console" }),
+  primitive("mcp-client", "MCP client", consoleSectionDetails["mcp-client"].icon, "console/mcp-client", "Connect to MCP servers as one or more accounts, and call their tools, resources, and prompts.", { setup: "console/mcp-client" }),
   primitive("content", "Content", "i-vitehub-content", "content", "Edit Markdown documents with validated fields, drafts, publishing, and revision history."),
   primitive("comments", "Comments", "i-vitehub-comments", "comments", "Pin comments to any page of the site, reply, resolve, and edit Content text in place.", { feature: "comments" }),
   primitive("blob", "Blob", consoleSectionDetails.blob.icon, "blob", "Store uploads, generated files, binary objects, and metadata with one object-storage API.", { feature: "blob" }),
@@ -205,11 +205,11 @@ export const consolePrimitives: readonly ConsolePrimitive[] = [
   primitive("kv", "KV", consoleSectionDetails.kv.icon, "kv", "Store and read small values by key through one key-value API.", { feature: "kv" }),
   primitive("cache", "Cache", consoleSectionDetails.cache.icon, "reference/config-options", "Keep the results of cached functions and handlers in a store of your host.", { feature: "cache", setup: "kv/configure" }),
   primitive("rate-limits", "Rate Limits", "i-vitehub-rate-limit", "rate-limit", "Require request budgets through an H3 guard and atomic drivers.", { feature: "rateLimit" }),
-  primitive("sandbox-tasks", "Sandbox Tasks", "i-vitehub-sandbox", "sandbox", "Run named package projects as Sandbox Tasks in an isolated Cloudflare or Vercel Sandbox.", { feature: "sandboxTask" }),
+  primitive("sandbox-tasks", "Sandbox Tasks", "i-vitehub-sandbox", "sandbox", "Run named package projects as Sandbox Tasks in an isolated Cloudflare or Vercel Sandbox.", { feature: "sandboxTask", setup: "sandbox/get-started#create-the-package-project" }),
   primitive("workspaces", "Workspaces", "i-vitehub-workspace", "workspace", "Build persistent file-tree state with rules, Source Bindings, snapshots, and diffs.", { feature: "workspace" }),
   primitive("workflows", "Workflows", "i-vitehub-workflow", "workflows", "Start provider-tracked long-running work with run ids, durable state, and steps.", { feature: "workflow" }),
-  primitive("queues", "Queues", "i-vitehub-queue", "queue", "Define Queue Definitions, enqueue jobs, and choose a Cloudflare or Vercel driver.", { feature: "queue" }),
-  primitive("schedules", "Schedules", "i-vitehub-schedule", "schedule", "Declare cron schedules and inspect the schedules that code starts.", { feature: "schedule" }),
+  primitive("queues", "Queues", "i-vitehub-queue", "queue", "Define Queue Definitions, enqueue jobs, and choose a Cloudflare or Vercel driver.", { feature: "queue", setup: "queue/configure#define-a-queue" }),
+  primitive("schedules", "Schedules", "i-vitehub-schedule", "schedule", "Declare cron schedules and inspect the schedules that code starts.", { feature: "schedule", setup: "schedule/get-started#write-the-schedule" }),
 ]
 
 /**
@@ -218,7 +218,7 @@ export const consolePrimitives: readonly ConsolePrimitive[] = [
  */
 export const consoleGuide: { readonly description: string, readonly href: string, readonly icon: string, readonly label: string } = {
   description: "What each page of this Console does, and who can open it.",
-  href: `${consoleDocsBase}/development/console`,
+  href: `${consoleDocsBase}/console`,
   icon: "i-vitehub-docs",
   label: "Console guide",
 }
@@ -360,7 +360,6 @@ export function resolveConsoleSectionIds(options: {
     ...(options.env ? ["env"] : []),
     ...(options.agent ? ["agents", "skills", "usage", "channels"] : []),
     ...(options.blob ? ["blob"] : []),
-    // Without the option, `server/comments.ts` turns the section on through discovery.
     ...(options.comments ? ["comments"] : []),
     ...(options.connections ? ["connections"] : []),
     ...(options.database ? ["databases"] : []),
@@ -404,7 +403,5 @@ export function rememberConsoleSection(
     const target = storage ?? globalThis.localStorage
     target?.setItem(lastConsoleSectionStorageKey, section)
   }
-  catch {
-    // Browser privacy settings can disable local storage. Navigation must still work.
-  }
+  catch {}
 }
