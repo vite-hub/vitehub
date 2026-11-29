@@ -4,7 +4,6 @@ import * as headless from "@vite-hub/ui/headless";
 import * as ui from "@vite-hub/ui";
 import { describe, expect, it } from "vitest";
 
-// Compare the hand-written API tables with the runtime component options, so the docs cannot drift.
 const uiDocsRoot = resolve(import.meta.dirname, "../content/docs/ui");
 
 interface RuntimePropOptions {
@@ -94,14 +93,9 @@ function runtimeDefault(options: RuntimePropOptions): string | undefined {
   if (options.required) return "Required";
   let value = options.default;
   if (typeof value === "function" && options.type !== Function) value = Reflect.apply(value, undefined, []);
-  // Vue casts a missing Boolean prop to `false`, unless the prop declares `default: undefined`.
   if (value === undefined) return options.type === Boolean && !("default" in options) ? "false" : undefined;
   if (typeof value === "string") return `"${value}"`;
   return JSON.stringify(value);
-}
-
-function compiledFromSFC(component: RuntimeComponent): boolean {
-  return "__name" in component;
 }
 
 const documented = documentedComponents();
@@ -132,8 +126,7 @@ describe("UI API reference", () => {
             : { type: rawOptions };
         const row = documentedProps.find((candidate) => candidate.name === prop);
         const defaultCell = (row?.cells[2] ?? "").replace(/^`|`$/g, "");
-        const runtime = runtimeDefault(options) ?? (defaultCell === "Required" && compiledFromSFC(component) ? "Required" : "");
-        expect(defaultCell, `${entry.page} ${name}.${prop} default`).toBe(runtime);
+        expect(defaultCell, `${entry.page} ${name}.${prop} default`).toBe(runtimeDefault(options) ?? "");
       }
 
       const emits = Array.isArray(component.emits) ? component.emits : Object.keys(component.emits ?? {});

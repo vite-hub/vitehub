@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { mount } from "@vue/test-utils";
-import { type DefineComponent, nextTick, reactive, toRaw } from "vue";
+import { nextTick, reactive, toRaw } from "vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 interface TreeModelStub {
@@ -143,16 +143,13 @@ import {
   parseDiffFromFile,
 } from "@pierre/diffs";
 import { FileTree as PierreFileTree } from "@pierre/trees";
-import { FileTree as FileTreeSFC } from "../src/components/file-tree.ts";
-import type { FileTreeProps } from "../registry/file-tree/types.ts";
+import { FileTree } from "../src/components/file-tree.ts";
 import {
   PierreCodeView,
   PierreDiff,
   PierreFile,
   PierreUnresolvedFile,
 } from "../src/internal/pierre-code-view.ts";
-
-const FileTree = FileTreeSFC as DefineComponent<FileTreeProps>;
 
 async function flushRender(): Promise<void> {
   await nextTick();
@@ -414,7 +411,6 @@ describe("Pierre lifecycle adapters", () => {
     const instance = codeViewState.instances.at(-1)!;
     expect(instance.scrollTo).toHaveBeenCalledExactlyOnceWith({ align: "center", id: "status", range, type: "range" });
 
-    // The same lines in a new object are not a new selection.
     await wrapper.setProps({ selectedLines: { id: "status", range: { ...range } } });
     await flushRender();
     expect(instance.scrollTo).toHaveBeenCalledOnce();

@@ -13,7 +13,7 @@ const viewerPath = shallowRef(defaultSelectedPath);
 const tree = useTemplateRef<{ getModel: () => FileTreeModel }>("tree");
 
 function select(path: string) {
-  viewerPath.value = path;
+  if (!model || defaultSelectedPath !== undefined) viewerPath.value = path;
   emit("update:selectedPath", path);
 }
 
@@ -21,5 +21,5 @@ defineExpose<FileTreeExposed>({ getModel: () => tree.value?.getModel() });
 </script>
 
 <template>
-  <PierreFileTree ref="tree" data-slot="file-tree" :model="model" :options="options" :paths="paths" :search-label="searchLabel" :selected-path="selectedPath ?? viewerPath" @update:selected-path="select" />
+  <PierreFileTree ref="tree" data-slot="file-tree" :model="model" :options="options" :paths="paths" :search-label="searchLabel" :selected-path="selectedPath ?? (model && defaultSelectedPath === undefined ? undefined : viewerPath)" @update:selected-path="select" />
 </template>

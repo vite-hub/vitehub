@@ -2,19 +2,8 @@
 
 import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
-import { type DefineComponent, reactive } from "vue";
-import {
-  FileDiff as FileDiffSFC,
-  FileView as FileViewSFC,
-  MultiFileDiff as MultiFileDiffSFC,
-  PatchDiff as PatchDiffSFC,
-} from "../src/components/code-view.ts";
-import type { FileDiffProps, FileViewProps, MultiFileDiffProps, PatchDiffProps } from "../registry/code-view/types.ts";
-
-const FileDiff = FileDiffSFC as DefineComponent<FileDiffProps>;
-const FileView = FileViewSFC as DefineComponent<FileViewProps>;
-const MultiFileDiff = MultiFileDiffSFC as DefineComponent<MultiFileDiffProps>;
-const PatchDiff = PatchDiffSFC as DefineComponent<PatchDiffProps>;
+import { reactive } from "vue";
+import { FileDiff, FileView, MultiFileDiff, PatchDiff } from "../src/components/code-view.ts";
 
 const patch = "--- a/ready.ts\n+++ b/ready.ts\n@@ -5 +5 @@\n-false\n+true\n";
 const oldFile = { contents: "first\nsecond\nthird\nfourth\nfalse\nsixth\nlast\n", name: "ready.ts" };
@@ -145,7 +134,6 @@ describe("lazy Pierre renderer", () => {
       await vi.waitFor(() => expect(scrolled).toEqual(["30"]));
       expect(scrollIntoView).toHaveBeenCalledWith({ block: "center", inline: "nearest" });
 
-      // The same range and file in new objects is not a new selection.
       await wrapper.setProps({ file: { ...file }, selectedLines: { start: 30, end: 31 } });
       await wrapper.setProps({ selectedLines: { start: 5, end: 5 } });
       await vi.waitFor(() => expect(scrolled).toEqual(["30", "5"]));
@@ -177,7 +165,6 @@ describe("lazy Pierre renderer", () => {
     });
 
     try {
-      // The row is 400px below the scroller's top. Its center goes to the scroller's center.
       await vi.waitFor(() => expect(scroller.scrollTop).toBe(310));
       expect(scrollIntoView).not.toHaveBeenCalled();
     } finally {
@@ -208,7 +195,6 @@ describe("lazy Pierre renderer", () => {
       expect(scrolled[0]).toContain("before target");
       await wrapper.setProps({
         file: { name: "after.css", contents: ".after {\n  color: red;\n}" },
-        // Loading a new theme keeps Pierre's previous source in the DOM until it is ready.
         options: { onPostRender, theme: "github-dark-high-contrast" },
       });
       await vi.waitFor(() => expect(scrolled).toHaveLength(2));

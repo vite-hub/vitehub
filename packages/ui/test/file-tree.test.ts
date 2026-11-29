@@ -2,13 +2,30 @@
 
 import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
-import type { DefineComponent } from "vue";
-import { FileTree as FileTreeSFC, type FileTreeModel, useFileTree } from "../src/components/file-tree.ts";
-import type { FileTreeProps } from "../registry/file-tree/types.ts";
-
-const FileTree = FileTreeSFC as DefineComponent<FileTreeProps>;
+import { FileTree, type FileTreeModel, useFileTree } from "../src/components/file-tree.ts";
 
 describe("FileTree", () => {
+  it("keeps the replacement model's selection when only model is bound", async () => {
+    const paths = ["a.ts", "b.ts"];
+    const model = useFileTree({ paths });
+    const replacement = useFileTree({ paths });
+    replacement.getItem("a.ts")?.select();
+    const wrapper = mount(FileTree, { props: { model } });
+
+    try {
+      model.getItem("b.ts")?.select();
+      await vi.waitFor(() => expect(wrapper.emitted("update:selectedPath")).toEqual([["b.ts"]]));
+
+      await wrapper.setProps({ model: replacement });
+      expect(replacement.getSelectedPaths()).toEqual(["a.ts"]);
+      expect(wrapper.emitted("update:selectedPath")).toEqual([["b.ts"]]);
+    } finally {
+      wrapper.unmount();
+      model.cleanUp();
+      replacement.cleanUp();
+    }
+  });
+
   it("names the tree and its search input, and keeps the names when Pierre re-renders", async () => {
     const model = useFileTree({ paths: ["src/index.ts", "README.md"], search: true });
     const wrapper = mount(FileTree, { attrs: { "aria-label": "Skill files" }, props: { model } });
@@ -109,7 +126,6 @@ describe("FileTree", () => {
       expect(model.getSelectedPaths()).toEqual(["README.md"]);
       expect(wrapper.emitted("update:selectedPath")).toBeUndefined();
 
-      // The viewer selects another file. A folder is not a file, so it reports nothing.
       model.getItem("README.md")?.deselect();
       model.getItem("src")?.select();
       model.getItem("src/index.ts")?.select();
@@ -120,7 +136,6 @@ describe("FileTree", () => {
       await wrapper.setProps({ selectedPath: "deleted.ts" });
       expect(model.getSelectedPaths()).toEqual([]);
 
-      // New paths can bring the selected file.
       await wrapper.setProps({ paths: ["deleted.ts", "README.md"] });
       expect(model.getSelectedPaths()).toEqual(["deleted.ts"]);
     } finally {

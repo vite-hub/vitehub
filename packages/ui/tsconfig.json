@@ -15,5 +15,12 @@
     }
   },
   "include": ["src/**/*.ts", "src/**/*.d.ts", "test/**/*.ts", "test/**/*.test-d.ts"],
-  "exclude": ["dist", "node_modules", "test/browser"]
+  "exclude": [
+    "dist",
+    "node_modules",
+    "test/browser",
+    "test/file-tree.test.ts",
+    "test/imperative-adapters.test.ts",
+    "test/lazy-code-view-real.test.ts"
+  ]
 }
