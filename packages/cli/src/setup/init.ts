@@ -11,7 +11,7 @@ import { minVersion, satisfies, subset, validRange } from "semver"
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { confirmSetupChange, flattenOptions, mergeValue, planSetupAdd, readAddArgs, setupDiff, shellQuote } from "./add.ts"
 import { setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
-import { gitignoreWithViteHub, ignoredFolders } from "./link.ts"
+import { gitignoreWith, ignoredFolders } from "./link.ts"
 import { declaresNuxt5, detectPackageManager, nuxtReleases, pnpmWorkspaceFile, readSetupProject } from "./project.ts"
 import { deriveSetupStack, setupStackLabels } from "./stack.ts"
 import { formatInstallCommand, installArgs, installCommand, setupStatus } from "./status.ts"
@@ -188,9 +188,13 @@ function packageNameOf(root: string): string {
   return basename(root).trim().toLowerCase().replace(/[^a-z0-9]+/gu, "-").replace(/^-|-$/gu, "") || "vitehub-app"
 }
 
+function appGitignore(host: InitHost): string[] {
+  return ["node_modules", ".output", ...ignoredFolders(host), ".env*", "!.env.example"]
+}
+
 function viteAppFiles(name: string, host: InitHost): Record<string, string> {
   return {
-    ".gitignore": ["node_modules", ".output", ...ignoredFolders(host), ".env*", "!.env.example", ""].join("\n"),
+    ".gitignore": [...appGitignore(host), ""].join("\n"),
     "package.json": `${JSON.stringify({
       name,
       private: true,
@@ -387,7 +391,7 @@ async function planInit(args: InitInputs, root: string, state: DirState, context
 
   if (state.kind === "adopt") {
     const gitignore = await readOptional(join(root, ".gitignore"))
-    base.set(".gitignore", { ...(gitignore === undefined ? {} : { before: gitignore }), after: gitignoreWithViteHub(gitignore ?? "", args.host) ?? gitignore ?? "" })
+    base.set(".gitignore", { ...(gitignore === undefined ? {} : { before: gitignore }), after: gitignoreWith(gitignore ?? "", appGitignore(args.host)) ?? gitignore ?? "" })
   }
 
   const workspaceFile = allowsNuxt4 && packageManager === "pnpm" ? pnpmWorkspaceFile(root) : undefined

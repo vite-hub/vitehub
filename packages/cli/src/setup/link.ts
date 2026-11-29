@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { matchesGlob } from "node:path"
 
 import { abortable } from "@vite-hub/internal/abort"
 import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
@@ -303,12 +304,29 @@ export function ignoredFolders(host?: ViteHubHost): string[] {
   return [".vitehub", ...(folder ? [folder] : [])]
 }
 
+const gitignoreSamples: Record<string, string[]> = { ".env*": [".env", ".env.local"] }
+
+function gitignoreIgnores(lines: string[], entry: string): boolean {
+  const patterns = lines.filter(line => line && !line.startsWith("#") && !line.startsWith("!")).map(line => line.replace(/^\/|\/$/gu, "").replace(/^\*\*\//u, ""))
+  return (gitignoreSamples[entry] ?? [entry]).every(name => patterns.some(pattern => matchesGlob(name, pattern)))
+}
+
+/** `content` of a `.gitignore` with each of `entries` that it does not cover yet, or undefined when it covers all. A `!` entry is added only after the entry before it. */
+export function gitignoreWith(content: string, entries: readonly string[]): string | undefined {
+  const lines = content.split(/\r?\n/u).map(line => line.trim())
+  const missing: string[] = []
+  let addedPrevious = false
+  for (const entry of entries) {
+    addedPrevious = entry.startsWith("!") ? addedPrevious : !gitignoreIgnores(lines, entry)
+    if (addedPrevious) missing.push(entry)
+  }
+  if (!missing.length) return
+  return `${content}${content === "" || content.endsWith("\n") ? "" : "\n"}${missing.map(entry => `${entry}\n`).join("")}`
+}
+
 /** `content` of a `.gitignore` with a line for each of `ignoredFolders(host)` that it does not ignore yet, or undefined when it ignores all. */
 export function gitignoreWithViteHub(content: string, host?: ViteHubHost): string | undefined {
-  const lines = content.split(/\r?\n/u).map(line => line.trim())
-  const missing = ignoredFolders(host).filter(folder => !lines.some(line => line.replace(/^\/|\/$/gu, "").replace(/^\*\*\//u, "") === folder))
-  if (!missing.length) return
-  return `${content}${content === "" || content.endsWith("\n") ? "" : "\n"}${missing.map(folder => `${folder}\n`).join("")}`
+  return gitignoreWith(content, ignoredFolders(host))
 }
 
 /** Appends `.vitehub` and the local folder of the host CLI to the project `.gitignore` when they are missing. */
