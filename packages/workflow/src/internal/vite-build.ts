@@ -720,6 +720,7 @@ export async function buildVercelNativeWorkflowOutput(rootDir: string, definitio
           keepNames: true,
           platform: "node",
           plugins: [
+            createViteHubEntrySideEffectsPlugin(),
             createVercelStepAliasPlugin(aliases),
             createPseudoPackagePlugin(),
             createOptionalPackagesEsbuildPlugin(rootDir),
@@ -822,6 +823,25 @@ function createVercelStepAliasPlugin(aliases: Record<string, string>): EsbuildPl
           resolveDir: args.resolveDir,
           pluginData: { ...args.pluginData, vitehubWorkflowAliasResolved: true },
         })
+      })
+    },
+  }
+}
+
+function createViteHubEntrySideEffectsPlugin(): EsbuildPlugin {
+  return {
+    name: "vitehub-workflow-entry-side-effects",
+    setup(build) {
+      build.onResolve({ filter: /^vite-hub(?:\/|$)/ }, async (args) => {
+        if (args.pluginData?.vitehubWorkflowEntryResolved) return
+        const result = await build.resolve(args.path, {
+          importer: args.importer,
+          kind: args.kind,
+          namespace: args.namespace,
+          resolveDir: args.resolveDir,
+          pluginData: { ...args.pluginData, vitehubWorkflowEntryResolved: true },
+        })
+        return result.errors.length ? result : { ...result, sideEffects: true }
       })
     },
   }
