@@ -96,6 +96,7 @@ export type EnvSource =
 
 export interface EnvVariableDeclaration {
   default?: unknown
+  description?: string
   kind: "env-variable"
   required: boolean
   schema: unknown
@@ -105,6 +106,7 @@ export interface EnvVariableDeclaration {
 }
 
 interface EnvVariableBaseOptions {
+  description?: string
   schema?: unknown
   secret?: boolean
   source?: EnvSource | EnvSourceResolver
@@ -261,6 +263,7 @@ export type ServerEnvInspectionStatus = "available" | "defaulted" | "error" | "i
 export interface ServerEnvInspectionEntry {
   /** The declaration is secret. Inspection never returns values. */
   masked: boolean
+  description?: string
   /** The host variable names of an env declaration, in read order. See `ServerEnvDescriptionEntry.names`. */
   names?: readonly string[]
   /** The host variable name that supplied the value, one of `names`. Omitted when no name is set. */
@@ -279,6 +282,7 @@ export interface ServerEnvInspectionEntry {
 
 export interface ServerEnvDescriptionEntry {
   path?: string
+  description?: string
   /**
    * The host variable names of an env declaration, in read order: the canonical name such as `VITEHUB_CLIPROXY_API_KEY`
    * first, unless `canonical: false` or `prefix: false` disables it, then the `env.source()` names or the unprefixed path
