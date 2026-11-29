@@ -61,7 +61,7 @@ const sourceStylesheet = readFileSync(new URL("../styles.css", import.meta.url),
 
 // The root holds every component. An entry of its own is only for parts whose dependencies a chat page must not load, and
 // for modules that load without the components: the theme, which apps import from nuxt.config, and the share links.
-const publicEntries = [".", "./diffs", "./file-tree", "./headless", "./highlight", "./markdown-editor", "./motion", "./motion/core", "./nuxt", "./playground", "./theme", "./vite", "./workspace"];
+const publicEntries = [".", "./diffs", "./file-tree", "./headless", "./highlight", "./markdown-editor", "./motion", "./motion/core", "./nuxt", "./playground", "./theme", "./vite", "./workspace", "./markdown"];
 
 describe("@vite-hub/ui package contract", () => {
   it("exposes the documented entrypoints", () => {
@@ -98,17 +98,17 @@ describe("@vite-hub/ui package contract", () => {
   });
 
   it("ships flat console surfaces that fill their containers", () => {
-    for (const block of [".vh-chat", ".vh-session", ".vh-agent-session"]) {
-      expect(stylesheet, block).toMatch(new RegExp(`\\n\\s*${block.replace(".", "\\.")}\\s*\\{[^}]*height: 100%;[^}]*min-height: 0;`));
+    for (const block of [".vh-chat", ".vh-session", '[data-slot="agent-session"]']) {
+      expect(stylesheet, block).toMatch(new RegExp(`\\n\\s*${block.replace(/[.[\]]/g, "\\$&")}\\s*\\{[^}]*height: 100%;[^}]*min-height: 0;`));
     }
     // Folded text fades to signal more content; the surrounding surfaces stay flat.
-    const surfaces = stylesheet.replace(/\.vh-agent-session__bubble\[data-folded\] \.vh-agent-session__bubble-text\s*\{[^}]*\}/g, "");
+    const surfaces = stylesheet.replace(/\[data-slot="agent-session-bubble"\]\[data-folded\] \[data-slot="agent-session-bubble-text"\]\s*\{[^}]*\}/g, "");
     expect(surfaces).not.toMatch(/backdrop-filter|mask-image|linear-gradient/);
   });
 
   it("keeps AgentSession as a private component module", () => {
     expect(existsSync(new URL("../dist/parts/components/agent-session.js", import.meta.url))).toBe(true);
-    expect(readFileSync(new URL("../dist/index.js", import.meta.url), "utf8")).toContain("./parts/components/agent-session.js");
+    expect(readFileSync(new URL("../dist/index.js", import.meta.url), "utf8")).toMatch(/from "\.\/(parts\/components\/agent-session|agent-session-[\w-]+)\.js"/);
   });
 
   it("keeps WebContainer, CodeMirror, and xterm out of the root barrel, and loads the editor and terminal on demand", () => {

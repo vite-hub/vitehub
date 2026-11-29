@@ -77,6 +77,7 @@ export default defineConfig({
       playground: "src/playground.ts",
       // Outside the root barrel, so pages that only render Markdown never load Tiptap.
       "markdown-editor": "src/markdown-editor.ts",
+      markdown: "src/markdown.ts",
       // The motion layer has no Vue, so plain TypeScript surfaces such as the page pill load it alone.
       motion: "src/motion.ts",
       // The same layer, where `installMotion` runs only the effects it is given, so a surface bundles only those.

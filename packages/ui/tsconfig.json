@@ -11,6 +11,7 @@
       "@vite-hub/ui/diffs": ["./src/diffs.ts"],
       "@vite-hub/ui/file-tree": ["./src/file-tree.ts"],
       "@vite-hub/ui/highlight": ["./src/highlight.ts"],
+      "@vite-hub/ui/markdown": ["./src/markdown.ts"],
       "@vite-hub/ui/motion": ["./src/motion.ts"]
     }
   },
@@ -21,6 +22,8 @@
     "test/browser",
     "test/file-tree.test.ts",
     "test/imperative-adapters.test.ts",
-    "test/lazy-code-view-real.test.ts"
+    "test/lazy-code-view-real.test.ts",
+    "test/agent-session.test.ts",
+    "test/trace.test.ts"
   ]
 }

@@ -44,7 +44,7 @@ it("hydrates AgentSession, then opens the stored panel at the stored width", asy
   });
   expect(mismatches).toEqual([]);
   expect(container.querySelector("[data-slot='agent-session-panel']")).not.toBeNull();
-  expect(container.querySelector<HTMLElement>(".vh-agent-session")?.style.getPropertyValue("--vh-agent-panel-width")).toBe("480px");
+  expect(container.querySelector<HTMLElement>("[data-slot=\"agent-session\"]")?.style.getPropertyValue("--vh-agent-panel-width")).toBe("480px");
 });
 
 it("hydrates DeviceFrame, then shows the stored device size", async () => {

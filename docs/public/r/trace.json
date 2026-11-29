@@ -1,0 +1,71 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "trace",
+  "type": "registry:component",
+  "title": "Trace",
+  "description": "Lines of a run or a tool call, with a status, a title, a description, and parts that fold.",
+  "dependencies": [
+    "@lucide/vue",
+    "@ui-sdk/vue@0.1.0-beta.19"
+  ],
+  "registryDependencies": [
+    "@vitehub/core"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/trace/Trace.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./trace.css\";\nimport type { TraceSlots } from \"./types.ts\";\n\ndefineOptions({ name: \"Trace\" });\ndefineSlots<TraceSlots>();\n</script>\n\n<template>\n  <div data-slot=\"trace\"><slot /></div>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/trace/TraceCollapsible.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { Collapsible } from \"@ui-sdk/vue/collapsible\";\nimport { computed } from \"vue\";\nimport type { TraceCollapsibleEmits, TraceCollapsibleProps, TraceCollapsibleSlots } from \"./types.ts\";\n\ndefineOptions({ name: \"TraceCollapsible\" });\nconst { open = undefined, defaultOpen = false } = defineProps<TraceCollapsibleProps>();\nconst emit = defineEmits<TraceCollapsibleEmits>();\ndefineSlots<TraceCollapsibleSlots>();\n\nconst state = computed(() => (open === undefined ? { defaultOpen } : { open }));\n</script>\n\n<template>\n  <Collapsible v-bind=\"state\" @update:open=\"emit('update:open', $event)\">\n    <template #render=\"{ props: part, children }\">\n      <div v-bind=\"part\" data-slot=\"trace-collapsible\"><component :is=\"children\" /></div>\n    </template>\n    <slot />\n  </Collapsible>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/trace/TraceCollapsibleContent.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { CollapsiblePanel } from \"@ui-sdk/vue/collapsible\";\nimport type { TraceCollapsibleContentSlots } from \"./types.ts\";\n\ndefineOptions({ name: \"TraceCollapsibleContent\", inheritAttrs: false });\ndefineSlots<TraceCollapsibleContentSlots>();\n</script>\n\n<template>\n  <CollapsiblePanel>\n    <template #render=\"{ props: part, children }\">\n      <div v-bind=\"part\" data-slot=\"trace-collapsible-content\"><component :is=\"children\" /></div>\n    </template>\n    <div v-bind=\"$attrs\" data-slot=\"trace-collapsible-content-inner\"><slot /></div>\n  </CollapsiblePanel>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/trace/TraceCollapsibleTrigger.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { ChevronRight } from \"@lucide/vue\";\nimport { CollapsibleTrigger } from \"@ui-sdk/vue/collapsible\";\nimport type { TraceCollapsibleTriggerSlots } from \"./types.ts\";\n\ndefineOptions({ name: \"TraceCollapsibleTrigger\" });\ndefineSlots<TraceCollapsibleTriggerSlots>();\n</script>\n\n<template>\n  <CollapsibleTrigger>\n    <template #render=\"{ props: part, children }\">\n      <button v-bind=\"part\" data-slot=\"trace-collapsible-trigger\"><component :is=\"children\" /></button>\n    </template>\n    <slot />\n    <span data-slot=\"trace-icon\" data-trace-chevron aria-hidden=\"true\"><slot name=\"icon\"><ChevronRight /></slot></span>\n  </CollapsibleTrigger>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/trace/TraceDescription.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport type { TraceDescriptionSlots } from \"./types.ts\";\n\ndefineOptions({ name: \"TraceDescription\" });\ndefineSlots<TraceDescriptionSlots>();\n</script>\n\n<template>\n  <span data-slot=\"trace-description\"><slot /></span>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/trace/TraceIcon.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport type { TraceIconSlots } from \"./types.ts\";\n\ndefineOptions({ name: \"TraceIcon\" });\ndefineSlots<TraceIconSlots>();\n</script>\n\n<template>\n  <span data-slot=\"trace-icon\" aria-hidden=\"true\"><slot /></span>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/trace/TraceLine.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport type { TraceLineProps, TraceLineSlots } from \"./types.ts\";\n\ndefineOptions({ name: \"TraceLine\" });\nconst { status } = defineProps<TraceLineProps>();\ndefineSlots<TraceLineSlots>();\n</script>\n\n<template>\n  <span data-slot=\"trace-line\" :data-status=\"status\"><slot /></span>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/trace/TraceTitle.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport type { TraceTitleSlots } from \"./types.ts\";\n\ndefineOptions({ name: \"TraceTitle\" });\ndefineSlots<TraceTitleSlots>();\n</script>\n\n<template>\n  <span data-slot=\"trace-title\"><slot /></span>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/trace/index.ts",
+      "type": "registry:component",
+      "content": "export { default as Trace } from \"./Trace.vue\";\nexport { default as TraceCollapsible } from \"./TraceCollapsible.vue\";\nexport { default as TraceCollapsibleContent } from \"./TraceCollapsibleContent.vue\";\nexport { default as TraceCollapsibleTrigger } from \"./TraceCollapsibleTrigger.vue\";\nexport { default as TraceDescription } from \"./TraceDescription.vue\";\nexport { default as TraceIcon } from \"./TraceIcon.vue\";\nexport { default as TraceLine } from \"./TraceLine.vue\";\nexport { default as TraceTitle } from \"./TraceTitle.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/trace/trace.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  [data-slot=\"trace\"] {\n    display: flex;\n    flex-direction: column;\n    gap: 0.5rem;\n    min-width: 0;\n    width: 100%;\n  }\n\n  [data-slot=\"trace\"] > :has(> [data-slot=\"trace-line\"]) {\n    border-radius: calc(var(--vh-radius) * 0.75);\n    display: flex;\n    max-width: 100%;\n    min-width: 0;\n    text-align: left;\n    width: fit-content;\n  }\n\n  [data-slot=\"trace-line\"] {\n    align-items: center;\n    color: var(--vh-muted);\n    display: flex;\n    font-size: 0.875rem;\n    gap: 0.5rem;\n    line-height: 1.25rem;\n    max-width: 100%;\n    min-width: 0;\n    transition: color 150ms;\n    width: fit-content;\n  }\n\n  :is(a, button) [data-slot=\"trace-line\"] {\n    cursor: pointer;\n  }\n\n  @media (hover: hover) {\n    :is(a, button):hover [data-slot=\"trace-line\"] {\n      color: var(--vh-highlighted);\n    }\n  }\n\n  [data-slot=\"trace-line\"][data-status=\"error\"],\n  :is(a, button):hover [data-slot=\"trace-line\"][data-status=\"error\"] {\n    color: var(--vh-error);\n  }\n\n  [data-slot=\"trace-line\"][data-status=\"pending\"] {\n    opacity: 0.6;\n  }\n\n  [data-slot=\"trace-icon\"] {\n    align-items: center;\n    display: flex;\n    flex-shrink: 0;\n    height: 1rem;\n    justify-content: center;\n    width: 1rem;\n  }\n\n  [data-slot=\"trace-icon\"] svg {\n    pointer-events: none;\n  }\n\n  [data-slot=\"trace-icon\"] :is(svg, .iconify):not([class*=\"size-\"]) {\n    height: 1rem;\n    width: 1rem;\n  }\n\n  [data-slot=\"trace-title\"] ~ [data-slot=\"trace-icon\"] {\n    margin-left: -0.25rem;\n  }\n\n  [data-slot=\"trace-title\"] {\n    min-width: 0;\n    overflow: hidden;\n    text-overflow: ellipsis;\n    white-space: nowrap;\n  }\n\n  [data-slot=\"trace-description\"] {\n    color: color-mix(in oklab, var(--vh-muted) 70%, transparent);\n    flex-shrink: 0;\n    font-variant-numeric: tabular-nums;\n  }\n\n  [data-slot=\"trace-collapsible\"] {\n    display: flex;\n    flex-direction: column;\n    min-width: 0;\n    width: 100%;\n  }\n\n  [data-slot=\"trace-collapsible-trigger\"] {\n    align-items: center;\n    background: transparent;\n    border: 0;\n    border-radius: calc(var(--vh-radius) * 0.75);\n    color: var(--vh-muted);\n    cursor: pointer;\n    display: flex;\n    font: inherit;\n    gap: 0.25rem;\n    max-width: 100%;\n    min-width: 0;\n    padding: 0;\n    text-align: left;\n    transition: color 150ms;\n    width: fit-content;\n  }\n\n  @media (hover: hover) {\n    [data-slot=\"trace-collapsible-trigger\"]:hover {\n      color: var(--vh-highlighted);\n    }\n  }\n\n  [data-slot=\"trace-collapsible-trigger\"]:has([data-status=\"error\"]) {\n    color: var(--vh-error);\n  }\n\n  [data-trace-chevron] svg {\n    stroke: currentColor;\n    stroke-width: 2;\n  }\n\n  [data-slot=\"trace-collapsible-trigger\"][aria-expanded=\"true\"] [data-trace-chevron] svg {\n    rotate: 90deg;\n  }\n\n  [data-slot=\"trace-collapsible-content\"] {\n    min-width: 0;\n    overflow: hidden;\n  }\n\n  [data-slot=\"trace-collapsible-content-inner\"] {\n    border-left: 1px solid var(--vh-border);\n    color: var(--vh-muted);\n    line-height: 1.625;\n    margin: 0.5rem 0 0.25rem calc(0.5rem - 1px);\n    min-width: 0;\n    overflow-wrap: break-word;\n    padding-left: 1rem;\n    padding-right: 0.25rem;\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/trace/types.ts",
+      "type": "registry:component",
+      "content": "export type TraceLineStatus = \"running\" | \"error\" | \"pending\";\n\nexport interface TraceSlots {\n  default?: () => unknown;\n}\n\nexport interface TraceLineProps {\n  status?: TraceLineStatus;\n}\n\nexport interface TraceLineSlots {\n  default?: () => unknown;\n}\n\nexport interface TraceIconSlots {\n  default?: () => unknown;\n}\n\nexport interface TraceTitleSlots {\n  default?: () => unknown;\n}\n\nexport interface TraceDescriptionSlots {\n  default?: () => unknown;\n}\n\nexport interface TraceCollapsibleProps {\n  open?: boolean;\n  defaultOpen?: boolean;\n}\n\nexport interface TraceCollapsibleEmits {\n  \"update:open\": [open: boolean];\n}\n\nexport interface TraceCollapsibleSlots {\n  default?: () => unknown;\n}\n\nexport interface TraceCollapsibleTriggerSlots {\n  default?: () => unknown;\n  icon?: () => unknown;\n}\n\nexport interface TraceCollapsibleContentSlots {\n  default?: () => unknown;\n}\n"
+    }
+  ]
+}

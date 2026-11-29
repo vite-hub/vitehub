@@ -549,6 +549,42 @@
       "description": "A file tree with a selected file and the path it selects."
     },
     {
+      "name": "trace",
+      "type": "registry:component",
+      "title": "Trace",
+      "description": "Lines of a run or a tool call, with a status, a title, a description, and parts that fold."
+    },
+    {
+      "name": "trace-run",
+      "type": "registry:component",
+      "title": "Trace run",
+      "description": "A run and its steps as a trace, with each step's attributes in a code block."
+    },
+    {
+      "name": "agent-session",
+      "type": "registry:component",
+      "title": "Agent session",
+      "description": "An agent session: a timeline, a details card, and a right panel of surfaces in tabs."
+    },
+    {
+      "name": "example-trace",
+      "type": "registry:block",
+      "title": "Trace example",
+      "description": "A trace with a done line, a running line that folds, and a failed line."
+    },
+    {
+      "name": "example-trace-run",
+      "type": "registry:block",
+      "title": "Trace run example",
+      "description": "A completed run with two steps."
+    },
+    {
+      "name": "example-agent-session",
+      "type": "registry:block",
+      "title": "Agent session example",
+      "description": "An agent session with a timeline, a details card, and two surfaces."
+    },
+    {
       "name": "vitehub-ui-skill",
       "type": "registry:item",
       "title": "ViteHub UI agent skill",

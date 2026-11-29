@@ -7,7 +7,6 @@ import {
   MultiFileDiff,
   PatchDiff,
   UnresolvedFile,
-  TraceRun,
   createViteHubUI,
   getSingularPatch,
   type CodeViewItem,
@@ -15,6 +14,7 @@ import {
   type MotionPressMode,
   type ViteHubUIMotionOptions,
   type TraceEventLogEntry,
+  type TraceRunProps,
   type TraceRunView,
   type TraceStepView,
 } from "../src/index.ts";
@@ -55,7 +55,7 @@ test("types the diff views, chat messages and trace runs", () => {
   expectTypeOf(codeViewItems).toEqualTypeOf<CodeViewItem<unknown>[]>();
   expectTypeOf(message).toExtend<UIMessage>();
   expectTypeOf(session).toExtend<ViteHubUISession<typeof message>>();
-  expectTypeOf(traceRun).toExtend<InstanceType<typeof TraceRun>["$props"]["run"]>();
+  expectTypeOf(traceRun).toExtend<TraceRunProps["run"]>();
   expectTypeOf(traceRun.events).toExtend<TraceEventLogEntry[]>();
 });
 

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "trace-run",
+  "type": "registry:component",
+  "title": "Trace run",
+  "description": "A run and its steps as a trace, with each step's attributes in a code block.",
+  "dependencies": [
+    "@lucide/vue"
+  ],
+  "registryDependencies": [
+    "@vitehub/code-block",
+    "@vitehub/core",
+    "@vitehub/trace"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/trace-run/TraceRun.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./trace-run.css\";\nimport { Circle, CircleCheck, CircleDashed, CircleMinus, CircleX } from \"@lucide/vue\";\nimport type { Component } from \"vue\";\nimport { CodeBlock, CodeBlockContent } from \"../code-block/index.ts\";\nimport {\n  Trace,\n  TraceCollapsible,\n  TraceCollapsibleContent,\n  TraceCollapsibleTrigger,\n  TraceDescription,\n  TraceIcon,\n  TraceLine,\n  TraceTitle,\n} from \"../trace/index.ts\";\nimport { attributesOf, describeStatus, lineStatus, payloadText } from \"./format.ts\";\nimport type { TraceRunProps, TraceRunSlots } from \"./types.ts\";\n\ndefineOptions({ name: \"TraceRun\" });\nconst { run, defaultOpen = false } = defineProps<TraceRunProps>();\ndefineSlots<TraceRunSlots>();\n\nconst icons: Record<string, Component> = { cancelled: CircleMinus, completed: CircleCheck, failed: CircleX, running: CircleDashed };\nconst iconOf = (status: string) => (Object.hasOwn(icons, status) ? icons[status] : Circle);\n</script>\n\n<template>\n  <div data-slot=\"trace-run\" :data-run-status=\"run.status\">\n    <TraceCollapsible :default-open=\"defaultOpen\">\n      <TraceCollapsibleTrigger>\n        <TraceLine :status=\"lineStatus(run.status)\">\n          <TraceIcon><component :is=\"iconOf(run.status)\" /></TraceIcon>\n          <TraceTitle><slot name=\"title\" :run=\"run\">Trace {{ run.id }}</slot></TraceTitle>\n          <TraceDescription>{{ describeStatus(run.status, run.durationMs) }}</TraceDescription>\n        </TraceLine>\n      </TraceCollapsibleTrigger>\n      <TraceCollapsibleContent>\n        <TraceLine v-if=\"run.steps.length === 0\" status=\"pending\"><TraceTitle>No steps recorded.</TraceTitle></TraceLine>\n        <Trace v-else>\n          <template v-for=\"step in run.steps\" :key=\"step.id\">\n            <div v-if=\"$slots.step\" :aria-label=\"step.name\" :data-trace-step=\"step.status\" role=\"group\"><slot name=\"step\" :step=\"step\" /></div>\n            <TraceCollapsible v-else-if=\"attributesOf(step)\" :aria-label=\"step.name\" :data-trace-step=\"step.status\" role=\"group\">\n              <TraceCollapsibleTrigger>\n                <TraceLine :status=\"lineStatus(step.status)\">\n                  <TraceIcon><component :is=\"iconOf(step.status)\" /></TraceIcon>\n                  <TraceTitle>{{ step.name }}</TraceTitle>\n                  <TraceDescription>{{ describeStatus(step.status, step.durationMs) }}</TraceDescription>\n                </TraceLine>\n              </TraceCollapsibleTrigger>\n              <TraceCollapsibleContent>\n                <CodeBlock size=\"sm\"><CodeBlockContent wrap>{{ payloadText(attributesOf(step)) }}</CodeBlockContent></CodeBlock>\n              </TraceCollapsibleContent>\n            </TraceCollapsible>\n            <div v-else :aria-label=\"step.name\" :data-trace-step=\"step.status\" role=\"group\">\n              <TraceLine :status=\"lineStatus(step.status)\">\n                <TraceIcon><component :is=\"iconOf(step.status)\" /></TraceIcon>\n                <TraceTitle>{{ step.name }}</TraceTitle>\n                <TraceDescription>{{ describeStatus(step.status, step.durationMs) }}</TraceDescription>\n              </TraceLine>\n            </div>\n          </template>\n        </Trace>\n      </TraceCollapsibleContent>\n    </TraceCollapsible>\n  </div>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/trace-run/format.ts",
+      "type": "registry:component",
+      "content": "import type { TraceLineStatus } from \"../trace/types.ts\";\n\nconst labels: Record<string, string> = { cancelled: \"Cancelled\", completed: \"Completed\", failed: \"Failed\", running: \"Working\" };\n\nexport function formatDuration(ms: number): string {\n  const whole = Math.round(ms);\n  if (whole < 1_000) return `${whole}ms`;\n  const elapsed = Math.max(ms, 1_000);\n  const seconds = Math.floor(elapsed / 1_000);\n  if (seconds < 10) return `${seconds}.${Math.floor((elapsed % 1_000) / 100)}s`;\n  if (seconds < 60) return `${seconds}s`;\n  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;\n}\n\nexport function lineStatus(status: string): TraceLineStatus | undefined {\n  if (status === \"failed\") return \"error\";\n  if (status === \"running\") return \"running\";\n  return undefined;\n}\n\nexport function describeStatus(status: string, duration: number | undefined): string {\n  const label = Object.hasOwn(labels, status) ? labels[status] : String(status);\n  return [label, duration === undefined ? undefined : formatDuration(duration)].filter(Boolean).join(\" · \");\n}\n\nexport function attributesOf(step: { attributes?: Record<string, unknown> }): Record<string, unknown> | undefined {\n  try {\n    const candidate = step.attributes;\n    if (candidate && Object.keys(candidate).length > 0) return candidate;\n    return undefined;\n  }\n  catch {\n    try {\n      return step.attributes;\n    }\n    catch {\n      return undefined;\n    }\n  }\n}\n\nexport function payloadText(value: unknown): string {\n  if (typeof value === \"string\") return value;\n  const ancestors: object[] = [];\n  try {\n    return JSON.stringify(value, function (this: unknown, _key, item: unknown) {\n      if (typeof item === \"bigint\") return `${item}n`;\n      if (typeof item !== \"object\" || item === null) return item;\n      while (ancestors.length && ancestors.at(-1) !== this) ancestors.pop();\n      if (ancestors.includes(item)) return \"[Circular]\";\n      ancestors.push(item);\n      return item;\n    }, 2) ?? String(value);\n  }\n  catch (error) {\n    const message = errorMessage(error);\n    return message === undefined ? \"[Unable to display payload]\" : `[Unable to display payload: ${message}]`;\n  }\n}\n\nfunction errorMessage(error: unknown): string | undefined {\n  try {\n    const raw: unknown = (error as { message?: unknown } | null)?.message;\n    if (typeof raw === \"string\") return raw;\n    return raw === undefined ? undefined : String(raw);\n  }\n  catch {\n    return undefined;\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/trace-run/index.ts",
+      "type": "registry:component",
+      "content": "export { default as TraceRun } from \"./TraceRun.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/trace-run/trace-run.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  [data-slot=\"trace-run\"] {\n    display: flex;\n    flex-direction: column;\n    gap: 0.5rem;\n    min-width: 0;\n    width: 100%;\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/trace-run/types.ts",
+      "type": "registry:component",
+      "content": "export interface TraceRunStep {\n  id: string;\n  name: string;\n  status: string;\n  durationMs?: number;\n  attributes?: Record<string, unknown>;\n}\n\nexport interface TraceRunData {\n  id: string;\n  status: string;\n  durationMs?: number;\n  steps: TraceRunStep[];\n}\n\nexport interface TraceRunProps {\n  run: TraceRunData;\n  defaultOpen?: boolean;\n}\n\nexport interface TraceRunSlots {\n  title?: (props: { run: TraceRunData }) => unknown;\n  step?: (props: { step: TraceRunStep }) => unknown;\n}\n"
+    }
+  ]
+}

@@ -4,8 +4,10 @@ import {
   AgentSessionDetailsRow,
   AgentSessionDetailsSection,
   type AgentSessionSurface,
+  AgentSessionTitle,
 } from "@vite-hub/ui";
-import { computed, ref, watch } from "vue";
+import { computed, type FunctionalComponent, h, ref, watch } from "vue";
+import ConsoleIcon from "./console-icon.vue";
 import { AgentInvocation, invocationActivities, type AgentInvocationView } from "./invocation";
 import ConsolePageChanges from "./console-page-changes.vue";
 import ConsoleSessionCopyLink from "./console-session-copy-link.vue";
@@ -61,19 +63,29 @@ function selectSurface(id: string | null) {
 
 const session = ref<InstanceType<typeof AgentSession> & { openSurface: (id: string) => void }>();
 
+const iconComponents = new Map<string, FunctionalComponent>();
+function icon(name: string): FunctionalComponent {
+  let component = iconComponents.get(name);
+  if (!component) {
+    component = (_props, { attrs }) => h(ConsoleIcon, { ...attrs, name });
+    iconComponents.set(name, component);
+  }
+  return component;
+}
+
 const surfaces = computed<AgentSessionSurface[]>(() => {
   const invocation = props.invocation;
   const items: AgentSessionSurface[] = [];
-  if (props.workspaceBase) items.push({ id: "workspace", label: "Workspace", icon: "i-lucide-folder-tree", shortcut: "w" });
+  if (props.workspaceBase) items.push({ id: "workspace", label: "Workspace", icon: icon("i-lucide-folder-tree"), shortcut: "w" });
   if (invocation && invocationActivities(invocation).some(activity => activity.patches.length))
-    items.push({ id: "diff", label: "Changes", icon: "i-lucide-git-compare-arrows", shortcut: "c" });
+    items.push({ id: "diff", label: "Changes", icon: icon("i-lucide-git-compare-arrows"), shortcut: "c" });
   // What the Agent changed on a person's page through the `page()` Capability.
   if (invocation?.observations.some(observation => observation.name === "agent.page.change"))
-    items.push({ id: "page", label: "Page", icon: "i-lucide-mouse-pointer-click", shortcut: "p" });
-  items.push({ id: "trace", label: "Trace", icon: "i-lucide-list-tree", shortcut: "t" });
+    items.push({ id: "page", label: "Page", icon: icon("i-lucide-mouse-pointer-click"), shortcut: "p" });
+  items.push({ id: "trace", label: "Trace", icon: icon("i-lucide-list-tree"), shortcut: "t" });
   if (invocation?.configuration?.capabilities?.length)
-    items.push({ id: "capabilities", label: "Capabilities", icon: "i-lucide-blocks", shortcut: "a" });
-  items.push({ id: "details", label: "Details", icon: "i-lucide-info", shortcut: "d" });
+    items.push({ id: "capabilities", label: "Capabilities", icon: icon("i-lucide-blocks"), shortcut: "a" });
+  items.push({ id: "details", label: "Details", icon: icon("i-lucide-info"), shortcut: "d" });
   return items;
 });
 
@@ -131,8 +143,8 @@ const model = computed(() => configuration.value?.driver?.model?.id);
 const harness = computed(() => invocationBrand(configuration.value?.driver?.kind ?? configuration.value?.driver?.provider));
 const maker = computed(() => invocationModelMaker(model.value));
 // The brand marks are Vue nodes, so the rows take them as small render functions.
-const harnessMark = () => invocationBrandMark(harness.value, "vh-agent-session__row-icon");
-const makerMark = () => invocationBrandMark(maker.value, "vh-agent-session__row-icon");
+const harnessMark = () => invocationBrandMark(harness.value, "");
+const makerMark = () => invocationBrandMark(maker.value, "");
 const skills = computed(() => configuration.value?.skills ?? []);
 const mcpServers = computed(() => configuration.value?.mcpServers ?? []);
 const pageChanges = computed(() => props.invocation?.observations.filter(observation => observation.name === "agent.page.change").length ?? 0);
@@ -162,7 +174,7 @@ const changedFiles = computed(() => {
     <template #heading>
       <span v-if="project" class="hidden max-w-40 shrink-0 truncate text-sm text-muted sm:inline">{{ project }}</span>
       <span v-if="project" class="hidden text-sm text-dimmed sm:inline" aria-hidden="true">/</span>
-      <h2 class="vh-agent-session__title">{{ title }}</h2>
+      <AgentSessionTitle>{{ title }}</AgentSessionTitle>
     </template>
 
     <template #actions>
@@ -196,60 +208,79 @@ const changedFiles = computed(() => {
 
     <template v-if="invocation" #details>
       <AgentSessionDetailsSection title="Session">
-        <AgentSessionDetailsRow :icon="statusIcons[invocation.status]" label="Status" :value="statusLabels[invocation.status]" :tone="invocation.status === 'failed' ? 'error' : 'default'" />
-        <AgentSessionDetailsRow v-if="duration" icon="i-lucide-timer" label="Duration" :value="duration" />
+        <AgentSessionDetailsRow label="Status" :value="statusLabels[invocation.status]" :tone="invocation.status === 'failed' ? 'error' : 'neutral'">
+          <template #icon><ConsoleIcon :name="statusIcons[invocation.status]" /></template>
+        </AgentSessionDetailsRow>
+        <AgentSessionDetailsRow v-if="duration" label="Duration" :value="duration">
+          <template #icon><ConsoleIcon name="i-lucide-timer" /></template>
+        </AgentSessionDetailsRow>
         <AgentSessionDetailsRow
           v-if="changedFiles"
-          icon="i-lucide-file-diff"
           label="Changed files"
           :value="changedFiles"
           @click="session?.openSurface('diff')"
-        />
+        >
+          <template #icon><ConsoleIcon name="i-lucide-file-diff" /></template>
+        </AgentSessionDetailsRow>
         <AgentSessionDetailsRow
           v-if="pageChanges"
-          icon="i-lucide-mouse-pointer-click"
           label="Page changes"
           :value="pageChanges"
           @click="session?.openSurface('page')"
-        />
+        >
+          <template #icon><ConsoleIcon name="i-lucide-mouse-pointer-click" /></template>
+        </AgentSessionDetailsRow>
       </AgentSessionDetailsSection>
       <AgentSessionDetailsSection v-if="model || harness || skills.length || mcpServers.length" title="Agent">
-        <AgentSessionDetailsRow v-if="model" :icon="maker ? undefined : 'i-lucide-cpu'" :label="invocationModelName(model)" :title="model">
-          <template v-if="maker" #icon><component :is="makerMark" /></template>
+        <AgentSessionDetailsRow v-if="model" :label="invocationModelName(model)" :title="model">
+          <template #icon><component :is="makerMark" v-if="maker" /><ConsoleIcon v-else name="i-lucide-cpu" /></template>
         </AgentSessionDetailsRow>
-        <AgentSessionDetailsRow v-if="harness && harness.label !== maker?.label" :icon="harness.id === 'fallback' ? 'i-lucide-bot' : undefined" :label="harness.label" value="Harness">
-          <template v-if="harness.id !== 'fallback'" #icon><component :is="harnessMark" /></template>
+        <AgentSessionDetailsRow v-if="harness && harness.label !== maker?.label" :label="harness.label" value="Harness">
+          <template #icon><ConsoleIcon v-if="harness.id === 'fallback'" name="i-lucide-bot" /><component :is="harnessMark" v-else /></template>
         </AgentSessionDetailsRow>
         <AgentSessionDetailsRow
           v-if="skills.length"
-          icon="i-lucide-sparkles"
           label="Skills"
           :value="skills.length"
           :title="skills.map(skill => skill.name).join(', ')"
           @click="session?.openSurface('details')"
-        />
+        >
+          <template #icon><ConsoleIcon name="i-lucide-sparkles" /></template>
+        </AgentSessionDetailsRow>
         <AgentSessionDetailsRow
           v-if="mcpServers.length"
-          icon="i-lucide-plug"
           label="MCP servers"
           :value="mcpServers.map(server => server.name).join(', ')"
-        />
+        >
+          <template #icon><ConsoleIcon name="i-lucide-plug" /></template>
+        </AgentSessionDetailsRow>
       </AgentSessionDetailsSection>
       <AgentSessionDetailsSection v-if="usage" title="Usage">
         <AgentSessionDetailsRow
           v-if="cost"
-          icon="i-lucide-coins"
           :label="usage.cost?.estimated ? 'Estimated cost' : 'Cost'"
           :value="cost"
           :title="usage.cost?.source ? `Prices from ${usage.cost.source}` : undefined"
-        />
-        <AgentSessionDetailsRow v-if="tokens(usage.inputTokens)" icon="i-lucide-arrow-down-to-line" label="Input" :value="tokens(usage.inputTokens)" />
-        <AgentSessionDetailsRow v-if="tokens(usage.cachedInputTokens)" icon="i-lucide-database" label="Cached input" :value="tokens(usage.cachedInputTokens)" />
-        <AgentSessionDetailsRow v-if="tokens(usage.outputTokens)" icon="i-lucide-arrow-up-from-line" label="Output" :value="tokens(usage.outputTokens)" />
-        <AgentSessionDetailsRow v-if="tokens(usage.reasoningTokens)" icon="i-lucide-brain" label="Reasoning" :value="tokens(usage.reasoningTokens)" />
+        >
+          <template #icon><ConsoleIcon name="i-lucide-coins" /></template>
+        </AgentSessionDetailsRow>
+        <AgentSessionDetailsRow v-if="tokens(usage.inputTokens)" label="Input" :value="tokens(usage.inputTokens)">
+          <template #icon><ConsoleIcon name="i-lucide-arrow-down-to-line" /></template>
+        </AgentSessionDetailsRow>
+        <AgentSessionDetailsRow v-if="tokens(usage.cachedInputTokens)" label="Cached input" :value="tokens(usage.cachedInputTokens)">
+          <template #icon><ConsoleIcon name="i-lucide-database" /></template>
+        </AgentSessionDetailsRow>
+        <AgentSessionDetailsRow v-if="tokens(usage.outputTokens)" label="Output" :value="tokens(usage.outputTokens)">
+          <template #icon><ConsoleIcon name="i-lucide-arrow-up-from-line" /></template>
+        </AgentSessionDetailsRow>
+        <AgentSessionDetailsRow v-if="tokens(usage.reasoningTokens)" label="Reasoning" :value="tokens(usage.reasoningTokens)">
+          <template #icon><ConsoleIcon name="i-lucide-brain" /></template>
+        </AgentSessionDetailsRow>
       </AgentSessionDetailsSection>
       <AgentSessionDetailsSection>
-        <AgentSessionDetailsRow icon="i-lucide-sliders-horizontal" label="All details" @click="session?.openSurface('details')" />
+        <AgentSessionDetailsRow label="All details" @click="session?.openSurface('details')">
+          <template #icon><ConsoleIcon name="i-lucide-sliders-horizontal" /></template>
+        </AgentSessionDetailsRow>
       </AgentSessionDetailsSection>
     </template>
 

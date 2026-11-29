@@ -2696,6 +2696,213 @@
       ]
     },
     {
+      "name": "trace",
+      "type": "registry:component",
+      "title": "Trace",
+      "description": "Lines of a run or a tool call, with a status, a title, a description, and parts that fold.",
+      "dependencies": [
+        "@lucide/vue",
+        "@ui-sdk/vue@0.1.0-beta.19"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/trace/Trace.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/trace/TraceCollapsible.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/trace/TraceCollapsibleContent.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/trace/TraceCollapsibleTrigger.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/trace/TraceDescription.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/trace/TraceIcon.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/trace/TraceLine.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/trace/TraceTitle.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/trace/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/trace/trace.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/trace/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "trace-run",
+      "type": "registry:component",
+      "title": "Trace run",
+      "description": "A run and its steps as a trace, with each step's attributes in a code block.",
+      "dependencies": [
+        "@lucide/vue"
+      ],
+      "registryDependencies": [
+        "@vitehub/code-block",
+        "@vitehub/core",
+        "@vitehub/trace"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/trace-run/TraceRun.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/trace-run/format.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/trace-run/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/trace-run/trace-run.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/trace-run/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "agent-session",
+      "type": "registry:component",
+      "title": "Agent session",
+      "description": "An agent session: a timeline, a details card, and a right panel of surfaces in tabs.",
+      "dependencies": [
+        "@lucide/vue",
+        "@ui-sdk/vue@0.1.0-beta.19",
+        "@vite-hub/ui@^0.6.1"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/agent-session/AgentSession.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/agent-session/AgentSessionDetailsRow.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/agent-session/AgentSessionDetailsSection.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/agent-session/AgentSessionTimeline.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/agent-session/AgentSessionTitle.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/agent-session/AgentSessionUserMessage.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/agent-session/AgentSessionWorkGroup.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/agent-session/agent-session.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/agent-session/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/agent-session/layout.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/agent-session/providers.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/agent-session/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-trace",
+      "type": "registry:block",
+      "title": "Trace example",
+      "description": "A trace with a done line, a running line that folds, and a failed line.",
+      "registryDependencies": [
+        "@vitehub/trace"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-trace/TraceExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-trace-run",
+      "type": "registry:block",
+      "title": "Trace run example",
+      "description": "A completed run with two steps.",
+      "registryDependencies": [
+        "@vitehub/trace-run"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-trace-run/TraceRunExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-agent-session",
+      "type": "registry:block",
+      "title": "Agent session example",
+      "description": "An agent session with a timeline, a details card, and two surfaces.",
+      "dependencies": [
+        "@lucide/vue"
+      ],
+      "registryDependencies": [
+        "@vitehub/agent-session"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-agent-session/AgentSessionExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
       "name": "vitehub-ui-skill",
       "type": "registry:item",
       "title": "ViteHub UI agent skill",

@@ -58,6 +58,11 @@
       "import": "./dist/highlight.js",
       "default": "./dist/highlight.js"
     },
+    "./markdown": {
+      "types": "./dist/markdown.d.ts",
+      "import": "./dist/markdown.js",
+      "default": "./dist/markdown.js"
+    },
     "./markdown-editor": {
       "types": "./dist/markdown-editor.d.ts",
       "import": "./dist/markdown-editor.js",

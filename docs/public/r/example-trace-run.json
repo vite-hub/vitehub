@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-trace-run",
+  "type": "registry:block",
+  "title": "Trace run example",
+  "description": "A completed run with two steps.",
+  "registryDependencies": [
+    "@vitehub/trace-run"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-trace-run/TraceRunExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { TraceRun, type TraceRunData } from \"../trace-run/index.ts\";\n\nconst run: TraceRunData = {\n  id: \"run_8f2c\",\n  status: \"completed\",\n  durationMs: 1840,\n  steps: [\n    { id: \"read\", name: \"Read the schedule\", status: \"completed\", durationMs: 12 },\n    { id: \"send\", name: \"Send the digest\", status: \"completed\", durationMs: 1828, attributes: { to: \"team@example.com\", items: 4 } },\n  ],\n};\n</script>\n\n<template>\n  <div data-slot=\"example-trace-run\" style=\"max-width: 32rem\">\n    <TraceRun :run=\"run\" />\n  </div>\n</template>\n"
+    }
+  ]
+}

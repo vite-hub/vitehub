@@ -78,6 +78,11 @@ describe("@vitehub registry", () => {
     expect(item("code-view")?.dependencies).toEqual([ui]);
     expect(item("file-tree")?.dependencies).toEqual([ui]);
     expect(item("example-code-block")?.dependencies).toEqual([ui]);
+    expect(item("trace")?.registryDependencies).toEqual(["@vitehub/core"]);
+    expect(item("trace")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pins["@ui-sdk/vue"]}`]);
+    expect(item("trace-run")?.registryDependencies).toEqual(["@vitehub/code-block", "@vitehub/core", "@vitehub/trace"]);
+    expect(item("trace-run")?.dependencies).toEqual(["@lucide/vue"]);
+    expect(item("agent-session")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pins["@ui-sdk/vue"]}`, ui]);
   });
 
   it("reads import statements and CSS imports, and pins ui-sdk to the npm package's release", () => {
@@ -140,6 +145,6 @@ import { ref } from "vue";
 
   it("inlines every item stylesheet that styles.css imports, and the core stylesheet is not one of them", () => {
     const imports = [...read("styles.css").matchAll(/^@import "\.\/registry\/([\w-]+)\/[\w-]+\.css";$/gm)].map(([, name]) => name);
-    expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "avatar-stack", "marker", "tooltip", "relative-time", "filter-search", "device-frame", "code-block", "code-view", "file-tree"]);
+    expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "avatar-stack", "marker", "tooltip", "relative-time", "filter-search", "device-frame", "code-block", "code-view", "file-tree", "trace", "trace-run", "agent-session"]);
   });
 });

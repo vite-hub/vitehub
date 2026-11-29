@@ -1,0 +1,20 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-agent-session",
+  "type": "registry:block",
+  "title": "Agent session example",
+  "description": "An agent session with a timeline, a details card, and two surfaces.",
+  "dependencies": [
+    "@lucide/vue"
+  ],
+  "registryDependencies": [
+    "@vitehub/agent-session"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-agent-session/AgentSessionExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { FileText, GitCompare } from \"@lucide/vue\";\nimport { AgentSession, AgentSessionDetailsRow, AgentSessionDetailsSection, AgentSessionTimeline, type AgentSessionItem, type AgentSessionSurface } from \"../agent-session/index.ts\";\n\nconst surfaces: AgentSessionSurface[] = [\n  { id: \"files\", label: \"Files\", icon: FileText, shortcut: \"f\" },\n  { id: \"changes\", label: \"Changes\", icon: GitCompare, shortcut: \"c\" },\n];\nconst items: AgentSessionItem[] = [\n  { type: \"user\", id: \"u1\", text: \"Add a footer to the home page.\" },\n  {\n    type: \"work\",\n    id: \"w1\",\n    entries: [\n      { id: \"e1\", kind: \"read\", label: \"Read\", preview: \"app/pages/index.vue\" },\n      { id: \"e2\", kind: \"edit\", label: \"Edited\", preview: \"app/pages/index.vue\", trailing: \"+8 −0\" },\n    ],\n  },\n  { type: \"assistant\", id: \"a1\", text: \"I added a footer with the copyright line.\" },\n];\n</script>\n\n<template>\n  <div data-slot=\"example-agent-session\" style=\"height: 28rem\">\n    <AgentSession title=\"Add a footer\" provider=\"codex\" :surfaces=\"surfaces\" default-details-closed>\n      <AgentSessionTimeline :items=\"items\" />\n      <template #details>\n        <AgentSessionDetailsSection title=\"Session\">\n          <AgentSessionDetailsRow label=\"Status\" value=\"Done\" tone=\"success\" />\n          <AgentSessionDetailsRow label=\"Branch\" value=\"feat/footer\" />\n        </AgentSessionDetailsSection>\n      </template>\n      <template #surface=\"{ surface }\">\n        <p data-slot=\"example-agent-session-surface\">{{ surface.label }}</p>\n      </template>\n    </AgentSession>\n  </div>\n</template>\n"
+    }
+  ]
+}

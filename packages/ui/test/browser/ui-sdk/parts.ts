@@ -1,5 +1,6 @@
 // Every part of `@vite-hub/ui` that renders a Nuxt UI component by name, with fixtures. `main.ts` mounts them with the
 // ui-sdk set; `ui-sdk.browser.mjs` drives them. `window.events` records what the parts emit.
+import { Files } from "@lucide/vue";
 import { createCommentsClient, type CommentThread as CommentThreadModel, type CommentUser } from "@vite-hub/comments/client";
 import { createMemoryTransport } from "@vite-hub/comments/testing";
 import { defineConnect } from "@vite-hub/web-container/connect";
@@ -131,7 +132,7 @@ export const Parts: Component = defineComponent({
         defaultOpen: true,
         run: { events: [], id: "run-1", startTime: "2026-11-16T00:00:00.000Z", status: "completed", steps: [{ events: [], id: "step-1", name: "Fetch", startTime: "2026-11-16T00:00:00.000Z", status: "completed", type: "step" }] },
       })),
-      section("AgentSession", () => h("div", { style: "height: 320px" }, h(AgentSession, { surfaces: [{ icon: "i-lucide-files", id: "workspace", label: "Workspace" }], title: "Session" }))),
+      section("AgentSession", () => h("div", { style: "height: 320px" }, h(AgentSession, { surfaces: [{ icon: Files, id: "workspace", label: "Workspace" }], title: "Session" }))),
       section("CommentThread", () => h(CommentThread, { thread, user: ana, onResolve: () => record("thread:resolve") })),
       section("CommentPanel", () => h(CommentPanel, { client: commentsClient, subject: pricing })),
       // The list floats over the page. A transform keeps it inside its section.

@@ -127,6 +127,7 @@ const nuxtFiles = (modules = []) => ({
     ? `export default defineNuxtConfig({
   modules: ["@nuxt/ui"],
   css: ["~/assets/css/main.css"],
+  build: { transpile: ["@vite-hub/ui"] },
   compatibilityDate: "2026-11-01",
 });
 `
@@ -486,6 +487,12 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await writeFile(join(cwd, "components.json"), JSON.stringify(config, null, 2));
       }
       if (name === "shadcn-reka") await checkStandaloneSheet({ browser, cwd });
+      if (!app.reka) {
+        await exec("npx", ["--yes", shadcn, "add", "@vitehub/status", "@vitehub/trace", "--yes", "--overwrite", "--silent"], cwd);
+        const manifest = JSON.parse(await readFile(join(cwd, "package.json"), "utf8"));
+        assert.equal({ ...manifest.dependencies, ...manifest.devDependencies }["@vite-hub/ui"], undefined, "status and trace add no @vite-hub/ui");
+        assert.equal(existsSync(join(cwd, "node_modules/@codemirror")), false, "status and trace install no CodeMirror");
+      }
       await exec("npx", ["--yes", shadcn, "add", ...items.map((item) => `@vitehub/${item}`), "--yes", "--overwrite", "--silent"], cwd);
 
       const installed = join(cwd, existsSync(join(cwd, "app")) ? "app" : "src", "components/vitehub");
@@ -628,6 +635,31 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         assert.equal(await framePage.evaluate((element) => element.style.width), "393px");
         await frame.getByRole("button", { name: "Rotate" }).click();
         assert.equal(await framePage.evaluate((element) => element.style.width), "852px");
+
+        const trace = page.locator("[data-slot=example-trace]");
+        assert.equal(await trace.locator("[data-slot=trace-line]").count(), 4);
+        assert.equal(await trace.locator("[data-slot=trace-line][data-status=error]").count(), 1);
+        const traceContent = trace.locator("[data-slot=trace-collapsible-content-inner]");
+        assert.equal(await traceContent.isVisible(), true, "the default-open trace part shows its content");
+        await trace.locator("[data-slot=trace-collapsible-trigger]").click();
+        await traceContent.waitFor({ state: "hidden" });
+
+        const traceRun = page.locator("[data-slot=example-trace-run] [data-slot=trace-run]");
+        assert.equal(await traceRun.getAttribute("data-run-status"), "completed");
+        await traceRun.locator("[data-slot=trace-collapsible-trigger]").first().click();
+        assert.deepEqual(await traceRun.locator("[data-trace-step]").evaluateAll((steps) => steps.map((step) => step.getAttribute("aria-label"))), ["Read the schedule", "Send the digest"]);
+        await traceRun.locator("[data-trace-step][aria-label='Send the digest'] [data-slot=trace-collapsible-trigger]").click();
+        await traceRun.locator("[data-slot=code-block-content]", { hasText: "team@example.com" }).waitFor();
+
+        const agentSession = page.locator("[data-slot=example-agent-session] [data-slot=agent-session]");
+        assert.ok((await agentSession.boundingBox())?.height > 300, "the agent session fills its container");
+        assert.equal(await agentSession.locator("[data-slot=agent-session-provider]").innerText(), "Codex");
+        assert.equal(await agentSession.locator("[data-slot=agent-session-provider-logo]").count(), 1);
+        await agentSession.locator("[data-slot=agent-session-assistant]", { hasText: "I added a footer" }).waitFor();
+        await agentSession.getByRole("button", { name: "Open the right panel" }).click();
+        await agentSession.locator("[data-slot=agent-session-launcher-item]", { hasText: "Changes" }).click();
+        assert.equal(await agentSession.getByRole("tab", { selected: true }).innerText(), "Changes");
+        await agentSession.locator("[data-slot=example-agent-session-surface]", { hasText: "Changes" }).waitFor();
 
         if (screenshots) {
           await mkdir(screenshots, { recursive: true });

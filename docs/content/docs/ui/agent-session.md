@@ -20,14 +20,18 @@ import { AgentSession, AgentSessionDetailsRow, AgentSessionDetailsSection, Agent
 import "vite-hub/ui/styles.css";
 ```
 
-The same components are available at `vite-hub/ui`.
+To own the source, add the registry item instead: `npx shadcn-vue@2.9 add @vitehub/agent-session`. It writes the parts to `components/vitehub/agent-session/` and adds `@vite-hub/ui` for the Markdown of assistant turns. In a Nuxt app with Nuxt UI, add `@vite-hub/ui` to `build.transpile` in `nuxt.config.ts`, so that Nuxt builds its Nuxt UI imports for the server.
 
 ## Usage
 
 ```vue
+<script setup lang="ts">
+import { ListTree } from "@lucide/vue";
+</script>
+
 <AgentSession
   title="Update the docs"
-  :surfaces="[{ id: 'trace', label: 'Trace', icon: 'i-lucide-list-tree', shortcut: 't' }]"
+  :surfaces="[{ id: 'trace', label: 'Trace', icon: ListTree, shortcut: 't' }]"
   storage-key="my-app:session-layout"
 >
   <AgentSessionTimeline :items="items" />
@@ -40,9 +44,9 @@ The same components are available at `vite-hub/ui`.
 </AgentSession>
 ```
 
-The default slot scrolls with the timeline. Put a timeline that owns its scrolling in the `body` slot instead. `heading` replaces the title and subtitle; `actions` adds header actions. `details` fills the card, which becomes a popover when space is limited. Each surface uses `surface-<id>`, or the fallback `surface` slot with `{ surface }`.
+The default slot scrolls with the timeline. Put a timeline that owns its scrolling in the `body` slot instead. `heading` replaces the title and subtitle; put `AgentSessionTitle` in it for the default title style; `actions` adds header actions. `details` fills the card, which becomes a popover when space is limited. Each surface uses `surface-<id>`, or the fallback `surface` slot with `{ surface }`.
 
-Use `v-model:surface`, `v-model:panel-open`, and `v-model:maximized` to connect the view to a router. Controlled values take priority over saved layout values. Without these props, the layout owns its state. `storageKey` retains the panel width, open tabs, selected surface, panel state, and details card state in local storage. Surface shortcuts work while the empty panel has focus. The component instance exposes `openSurface(id)`, `closeSurface(id)`, and `togglePanel()`.
+Use `v-model:surface`, `v-model:panel-open`, and `v-model:maximized` to connect the view to a router. `defaultSurface`, `defaultPanelOpen`, and `defaultMaximized` set the first values when you do not control them. Controlled values take priority over saved layout values. Without these props, the layout owns its state. `storageKey` retains the panel width, open tabs, selected surface, panel state, and details card state in local storage. Surface shortcuts work while the empty panel has focus. The component instance exposes `openSurface(id)`, `closeSurface(id)`, and `togglePanel()`.
 
 `AgentSessionTimeline` accepts `AgentSessionItem[]`: user and assistant turns have `id`, `type`, and `text`; work turns have `entries`; dividers have `label`. Override a turn with an `item-user`, `item-assistant`, `item-work`, or `item-divider` slot, each receiving `{ item }`. The `work-detail` slot receives `{ entry }` and renders an open work row, for example an edit as a diff. Rows open only when the entry has `detail`. When the slot renders nothing for an entry, the row shows `detail` as plain text.
 
@@ -63,15 +67,16 @@ Header controls have accessible names and pressed states. Surface tabs expose th
 | `title` | `string` | Required | Session heading. |
 | `subtitle` | `string` | | Secondary heading text. |
 | `provider` | `string` | | Harness id of the session, such as `codex`, `claude-code`, `gemini`, or `opencode`. The header shows its name and mark; an unknown id shows as written with a neutral mark. `agentSessionProviderLabel(id)` returns the name. |
-| `surfaces` | `AgentSessionSurface[]` | `[]` | Panel surfaces, each with `id`, `label`, `icon`, and optional `shortcut`. |
+| `surfaces` | `AgentSessionSurface[]` | `[]` | Panel surfaces, each with `id`, `label`, `icon` (a component, such as a Lucide icon), and optional `shortcut`. |
 | `storageKey` | `string` | | Local storage key for the layout. |
 | `defaultPanelOpen` | `boolean` | `false` | Initial panel state without stored or controlled state. |
-| `defaultDetailsOpen` | `boolean` | `true` | Initial inline details card state. |
+| `defaultDetailsClosed` | `boolean` | `false` | Starts the inline details card closed. |
 | `defaultSurface` | `string` | | Initial surface without stored or controlled state. |
 | `defaultWidth` | `number` | `560` | Initial panel width in pixels. |
 | `surface` | `string \| null` | | Controlled surface; `null` shows the launcher. |
 | `panelOpen` | `boolean` | | Controlled panel visibility. |
 | `maximized` | `boolean` | | Controlled panel maximization. |
+| `defaultMaximized` | `boolean` | `false` | Initial panel maximization without stored or controlled state. |
 
 #### Events
 
@@ -95,12 +100,23 @@ Header controls have accessible names and pressed states. Surface tabs expose th
 
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
-| `icon` | `string` | | Iconify name. The `icon` slot can replace it. |
 | `label` | `string` | | Row label, replaced by the default slot when supplied. |
 | `value` | `string \| number` | | Row value, replaced by the `value` slot when supplied. |
 | `href` | `string` | | Link destination. An `onClick` handler makes a button when no link is set. |
-| `tone` | `"default" \| "muted" \| "success" \| "error" \| "info"` | `"default"` | Value color. |
+| `tone` | `"neutral" \| "success" \| "warning" \| "error" \| "info"` | `"neutral"` | Value color. |
 | `title` | `string` | | Browser tooltip. |
+
+#### Slots
+
+| Slot | Description |
+| --- | --- |
+| `icon` | The row icon, such as a Lucide icon. |
+| `default` | Replaces `label`. |
+| `value` | Replaces `value`. |
+
+### AgentSessionTitle
+
+The default heading of the session, for a custom `heading` slot.
 
 ### AgentSessionTimeline
 

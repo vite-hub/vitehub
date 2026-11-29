@@ -1,18 +1,19 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
+import { Files, List } from "@lucide/vue";
 import { Comment, Fragment, h } from "vue";
-import { AgentSession, AgentSessionTimeline, agentSessionProviderLabel } from "../src/agent-session.ts";
+import { AgentSession, AgentSessionDetailsRow, AgentSessionTimeline, agentSessionProviderLabel } from "../src/agent-session.ts";
 
 const surfaces = [
-  { id: "workspace", label: "Workspace", icon: "i-lucide-files" },
-  { id: "trace", label: "Trace", icon: "i-lucide-list" },
+  { id: "workspace", label: "Workspace", icon: Files },
+  { id: "trace", label: "Trace", icon: List },
 ];
 afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); });
 
 function session(props: Partial<InstanceType<typeof AgentSession>["$props"]> = {}) {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  return mount(AgentSession, { props: { title: "Session", surfaces, ...props }, global: { stubs: { UIcon: true } } });
+  return mount(AgentSession, { props: { title: "Session", surfaces, ...props } });
 }
 
 it("holds a controlled panel closed until the parent accepts the update", async () => {
@@ -120,7 +121,6 @@ it("renders an open work row through the detail slot and keeps the text when the
       "work-detail": ({ entry }: { entry: { id: string; detail?: string } }) =>
         empty[entry.id]?.() ?? [h("div", { class: "diff" }, entry.detail)],
     },
-    global: { stubs: { UIcon: true } },
   });
   for (const line of wrapper.findAll("[data-slot='agent-session-work-row'] button")) await line.trigger("click");
   const [edit, ...rest] = wrapper.findAll("[data-slot='agent-session-work-detail']");
@@ -137,7 +137,7 @@ it("names the session's harness in the header, with a brand logo only for Codex 
   const rendered = (["gemini", "opencode", "codex", "claude-code", "aider"] as const).map((provider) => {
     const wrapper = session({ provider });
     const badge = wrapper.get("[data-slot='agent-session-provider']");
-    const result = [badge.attributes("data-provider"), badge.text(), badge.find("svg").exists()];
+    const result = [badge.attributes("data-provider"), badge.text(), badge.find("[data-slot='agent-session-provider-logo']").exists()];
     wrapper.unmount();
     return result;
   });
@@ -153,4 +153,39 @@ it("names the session's harness in the header, with a brand logo only for Codex 
   const plain = session();
   expect(plain.find("[data-slot='agent-session-provider']").exists()).toBe(false);
   plain.unmount();
+});
+
+it("starts with the inline details card open unless defaultDetailsClosed is set", async () => {
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private readonly callback: () => void) {}
+    observe() { this.callback(); }
+    disconnect() {}
+  });
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+  try {
+    const details = { details: () => h("p", "Details") };
+    const open = mount(AgentSession, { props: { title: "Session" }, slots: details });
+    const closed = mount(AgentSession, { props: { title: "Session", defaultDetailsClosed: true }, slots: details });
+    await flushPromises();
+    expect(open.attributes("data-details")).toBe("inline");
+    expect(open.get("[data-slot='agent-session-details-toggle']").attributes("aria-pressed")).toBe("true");
+    expect(closed.attributes()).not.toHaveProperty("data-details");
+    expect(closed.get("[data-slot='agent-session-details-toggle']").attributes("aria-pressed")).toBe("false");
+    open.unmount();
+    closed.unmount();
+  } finally {
+    width.mockRestore();
+  }
+});
+
+it("draws a details row icon from its slot and leaves a neutral row without a tone", () => {
+  const neutral = mount(AgentSessionDetailsRow, { props: { label: "Branch", value: "main" }, slots: { icon: () => h("svg", { class: "mark" }) } });
+  expect(neutral.attributes()).not.toHaveProperty("data-tone");
+  expect(neutral.find("[data-slot='agent-session-row-icon'] .mark").exists()).toBe(true);
+  expect(neutral.get("[data-slot='agent-session-row-value']").text()).toBe("main");
+  const failed = mount(AgentSessionDetailsRow, { props: { label: "Status", value: "Failed", tone: "error" } });
+  expect(failed.attributes("data-tone")).toBe("error");
+  expect(failed.find("[data-slot='agent-session-row-icon']").exists()).toBe(false);
+  neutral.unmount();
+  failed.unmount();
 });

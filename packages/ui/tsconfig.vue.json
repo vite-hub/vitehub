@@ -9,7 +9,12 @@
     "src/components/file-tree.ts",
     "test/file-tree.test.ts",
     "test/imperative-adapters.test.ts",
-    "test/lazy-code-view-real.test.ts"
+    "test/lazy-code-view-real.test.ts",
+    "src/components/trace.ts",
+    "src/components/trace-run.ts",
+    "src/components/agent-session.ts",
+    "test/agent-session.test.ts",
+    "test/trace.test.ts"
   ],
   "exclude": ["dist", "node_modules"]
 }
