@@ -383,6 +383,25 @@ export function ensureDatabaseMigrations(context: EnsureMigrationsContext, names
   return Promise.all(selected.map(name => runs.get(name))).then(() => undefined)
 }
 
+/**
+ * Applies the pending migrations when the server starts. It migrates `names`, and each of `localNames` whose client is a
+ * SQLite file or PGlite on this machine. A Database in `localNames` with remote libSQL, or a client that cannot open, is
+ * skipped: its URL comes from the environment, and the app did not ask to migrate it in the server.
+ */
+export function ensureStartDatabaseMigrations(context: EnsureMigrationsContext, names: readonly string[], localNames: readonly string[] = []): Promise<void> {
+  const local = localNames.filter((name) => {
+    if (!Object.hasOwn(context.databases, name)) return false
+    try {
+      return isLocalClient(Reflect.get(Object(context.databases[name]!.db), "$client"))
+    }
+    catch {
+      // The first query reports the missing or invalid connection, as it does without migrate on start.
+      return false
+    }
+  })
+  return ensureDatabaseMigrations(context, [...names, ...local])
+}
+
 function isLocalClient(client: unknown) {
   return (isLibsqlClient(client) && client.protocol === "file") || (!isPostgresClient(client) && !isNodePostgresPool(client) && isPgliteClient(client))
 }

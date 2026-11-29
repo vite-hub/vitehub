@@ -26,7 +26,7 @@ import { assertDistinctLoadedSchemas, loadContributedDatabaseSchema, loadDefinit
 import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
 import { collectDatabaseContributions, describeDatabaseContribution } from "./contributions.ts"
 import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, hasRemoteDefinitionRuntime, usesD1HttpOnly, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
-import { assertMigrateOnStartSupported, migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectMigrateOnStartDatabases, type MigrateOnStartSettings } from "./internal/migrate-on-start.ts"
+import { assertMigrateOnStartSupported, migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases, type MigrateOnStartSettings } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy, type MigrateOnDeployNitro } from "./internal/migrate-on-deploy.ts"
 import { resolveConfigValue, withConfigValueFallback } from "./config-value.ts"
 import { assertDatabaseOptionsDriver, resolveDBViteConfig, serializeGeneratedRegistry } from "./config.ts"
@@ -352,12 +352,14 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           // Nitro module adds the plugin only when the detected host is Node. An explicit option treats it as Node.
           const startHost = preset ? resolveHost(host) ?? preset : migrateOnStart?.explicit ? undefined : "node"
           const startDatabases = migrateOnStart ? selectMigrateOnStartDatabases(runtime, migrateOnStart, startHost) : []
+          const localStartDatabases = migrateOnStart ? selectLocalStartDatabases(runtime, migrateOnStart, startHost) : []
+          const migratesOnStart = startDatabases.length > 0 || localStartDatabases.length > 0
           if (!runtimeProvider) {
             // Nuxt CLI clears buildDir after nitro:config, before compiling the generated runtime.
-            const localRuntime = await installNitroLocalDatabaseRuntime(config, root, provisionRoot, resolve(root, ".vitehub"), runtimeOptions, serverDirs, d1, contributions, startDatabases.length ? runtime : undefined)
-            if (migrateOnStart && startDatabases.length && localRuntime) await installNitroMigrateOnStart(config, root, localRuntime, migrateOnStart, startDatabases)
+            const localRuntime = await installNitroLocalDatabaseRuntime(config, root, provisionRoot, resolve(root, ".vitehub"), runtimeOptions, serverDirs, d1, contributions, migratesOnStart ? runtime : undefined)
+            if (migrateOnStart && migratesOnStart && localRuntime) await installNitroMigrateOnStart(config, root, localRuntime, migrateOnStart, startDatabases, { localDatabases: localStartDatabases })
           }
-          else if (nodeD1Http && migrateOnStart && startDatabases.length) await installNitroMigrateOnStart(config, root, nodeD1Http, migrateOnStart, startDatabases)
+          else if (nodeD1Http && migrateOnStart && migratesOnStart) await installNitroMigrateOnStart(config, root, nodeD1Http, migrateOnStart, startDatabases, { localDatabases: localStartDatabases })
           // The D1 bindings whose migrations the build copies into the server output.
           const migratedBindings: string[] = []
           if (provider === "cloudflare" && runtime) {
@@ -901,11 +903,12 @@ async function installNitroRequestStats(config: Record<string, unknown>, root: s
  * Applies pending migrations when the Node server or `nuxt dev` starts. `@vite-hub/database/runtime/registry` is the
  * local runtime alias here. `generatedRoot` is the folder of the shipped migrations module.
  */
-async function installNitroMigrateOnStart(config: Record<string, unknown>, root: string, runtime: ResolvedDBViteConfig, settings: MigrateOnStartSettings, databases: string[], { dev = false, generatedRoot = resolve(root, ".vitehub") }: { dev?: boolean, generatedRoot?: string } = {}) {
+async function installNitroMigrateOnStart(config: Record<string, unknown>, root: string, runtime: ResolvedDBViteConfig, settings: MigrateOnStartSettings, databases: string[], { dev = false, generatedRoot = resolve(root, ".vitehub"), localDatabases }: { dev?: boolean, generatedRoot?: string, localDatabases?: string[] } = {}) {
   const file = resolve(root, migrateOnStartPluginFile)
   const plugin = renderMigrateOnStartPlugin(runtime, {
     databases,
     dev,
+    localDatabases,
     registryImport: databaseRegistryImport,
     migrationsImport: pathToFileURL(resolve(generatedRoot, generatedNitroShippedMigrations)).href,
     runtimeImport: pathToFileURL(resolve(databaseRuntimeDir, "migrate-on-start.js")).href,

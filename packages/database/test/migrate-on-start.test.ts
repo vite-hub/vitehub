@@ -16,7 +16,7 @@ import { build } from "esbuild"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createD1QueryAt } from "../src/internal/d1-ledger.ts"
-import { renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectMigrateOnStartDatabases } from "../src/internal/migrate-on-start.ts"
+import { renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases } from "../src/internal/migrate-on-start.ts"
 import { readMigrationPlan } from "../src/internal/migration-plan.ts"
 import { findDataLoss } from "../src/internal/migration-sql.ts"
 import { hubDatabase } from "../src/nuxt.ts"
@@ -1301,6 +1301,14 @@ describe("migrate on start defaults", () => {
     expect(selectMigrateOnStartDatabases(sqlite({ connection: { url: "libsql://app.turso.io" } }), settings, "node")).toEqual([])
     expect(selectMigrateOnStartDatabases(sqlite({ connection: { url: { env: "DATABASE_URL" } } }), settings, "node")).toEqual([])
     expect(selectMigrateOnStartDatabases(sqlite({ cloudflare: { http: {} }, connection: { url: "file:app.db" } }), settings, "node")).toEqual([])
+    // A URL from the environment migrates when the started server finds a local file.
+    expect(selectLocalStartDatabases(sqlite({ connection: { url: { env: "DATABASE_URL" } } }), settings, "node")).toEqual(["default"])
+    expect(selectLocalStartDatabases(sqlite({ connection: { url: "file:app.db" } }), settings, "node")).toEqual([])
+    expect(selectLocalStartDatabases(sqlite({ connection: { url: "libsql://app.turso.io" } }), settings, "node")).toEqual([])
+    expect(selectLocalStartDatabases(sqlite({ cloudflare: { http: {} }, connection: { url: { env: "DATABASE_URL" } } }), settings, "node")).toEqual([])
+    expect(selectLocalStartDatabases(config, settings, "node")).toEqual(["default"])
+    for (const host of [undefined, "cloudflare", "vercel"]) expect(selectLocalStartDatabases(sqlite({ connection: { url: { env: "DATABASE_URL" } } }), settings, host)).toEqual([])
+    expect(selectLocalStartDatabases(config, resolveMigrateOnStart({ migrateOnStart: true })!, "node")).toEqual([])
     // An unknown host is not Node.
     expect(selectMigrateOnStartDatabases(config, settings, undefined)).toEqual([])
     for (const host of ["cloudflare", "vercel", "bun"]) expect(selectMigrateOnStartDatabases(config, settings, host)).toEqual([])
@@ -1412,14 +1420,18 @@ describe("migrate on start defaults", () => {
     }
   })
 
-  it("does not enable Node startup migrations for an unresolved Definition URL", async () => {
+  it("migrates a runtime Definition URL on a Node start only when it opens a local file", { timeout: 60_000 }, async () => {
     const root = await createProject()
-    await writeMigrations(root, [init])
-    await writeFile(join(root, "server/databases/default.ts"), [
-      'import { defineDatabase } from "@vite-hub/database"',
-      'export default defineDatabase({ connection: { url: process.env.DATABASE_URL?.trim() || "file:app.db" }, schema: {} })',
-    ].join("\n"))
-    expect((await buildNodeServer(root, {}, [], false, [])).config.plugins).toBeUndefined()
+    await writeMigrations(root, [init, seed])
+    const definition = readFileSync(join(root, "server/databases/default.ts"), "utf8")
+    await writeFile(join(root, "server/databases/default.ts"), definition.replace("defineDatabase({", "defineDatabase({ connection: { url: process.env.DATABASE_URL?.trim() || \"file:app.db\" },"))
+    const server = await buildNodeServer(root, {})
+    expect(server.config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    expect((await server.start({ DATABASE_URL: `file:${join(root, "data/runtime.sqlite")}` })).stdout.trim().split("\n").at(-1)).toBe(JSON.stringify([{ id: 7, name: "Ada" }]))
+    // Remote libSQL from the environment is not migrated on start, and the server still starts.
+    const remote = await buildNodeServer(root, {}, [], false, ['console.log("started")'])
+    expect((await remote.start({ DATABASE_URL: "http://127.0.0.1:9" })).stdout.trim().split("\n").at(-1)).toBe("started")
+    expect((await buildNodeServer(root, { migrateOnStart: false })).config.plugins).toBeUndefined()
   })
 })
 
