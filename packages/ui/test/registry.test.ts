@@ -104,6 +104,14 @@ import { ref } from "vue";
     expect(files).toEqual(built);
   });
 
+  it("uses the installed core announcer in HoldToDelete", () => {
+    const hold = item("hold-to-delete");
+    const engine = hold?.files?.find((file) => file.path.endsWith("/hold-to-delete.ts"));
+    expect(hold?.registryDependencies).toContain("@vitehub/core");
+    expect(importsOf(engine?.content ?? "")).toContain("../core/announce.ts");
+    expect(item("core")?.files).toContainEqual(expect.objectContaining({ path: "components/vitehub/core/announce.ts" }));
+  });
+
   it("puts fonts in theme and keeps light and dark tokens separate", () => {
     const css = `:root {
   --font-sans: sans-serif;
