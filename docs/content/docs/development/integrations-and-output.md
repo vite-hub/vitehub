@@ -245,12 +245,12 @@ Standalone provider bundles get the origin and app base from their own build con
 - It must be an `http(s)` origin without a path. ViteHub adds the app base path.
 - It applies to `vite build` only. In `vite dev`, Console links and Auth inside a request use the request origin.
 - GitHub activity and evlog session links have no request-origin fallback. In development, set `activity.publicUrl` on the GitHub Channel or the evlog `sessionUrl` callback.
-- Without `publicUrl`, links and Auth inside a request use the request origin. Links made outside a request are left out. Then the host or proxy in front of the app must send only requests for your own domains to it, because the `Host` header selects the origin. Set `publicUrl` for production builds.
+- Without `publicUrl`, links and Auth inside a request use the request origin. Links made outside a request use the Vercel deployment URL on Vercel, and are left out on other hosts. Then the host or proxy in front of the app must send only requests for your own domains to it, because the `Host` header selects the origin. Set `publicUrl` for production builds.
 - A configured origin always wins over the request Host. With the function form, request-bound code uses the origin of the Agent, else the configured origin whose host matches the request host, else the only configured origin. When the function gives several origins and the request host is none of them, Auth fails with `AUTH_R0022`, Connections returns `403` with `CONNECTIONS_ORIGIN_REJECTED`, and the Console's `/_vitehub/site` returns `403`.
 
 ### Read the public URL in server code
 
-`resolvePublicUrl()` from `vite-hub/runtime` returns the origin, or `undefined` when `publicUrl` is unset or in `vite dev`. It needs no request, so a Workflow step, a Schedule, or a Channel reply can build absolute links:
+`resolvePublicUrl()` from `vite-hub/runtime` returns the origin. It needs no request, so a Workflow step, a Schedule, a Queue job, or a Channel reply can build absolute links:
 
 ```ts
 import { resolvePublicUrl } from "vite-hub/runtime"
@@ -259,6 +259,16 @@ const dashboardUrl = new URL("/dashboard", resolvePublicUrl() ?? "http://localho
 ```
 
 With the function form, pass the Agent name: `resolvePublicUrl({ agentName: "bot" })`. In a request handler, pass `{ request }` to fall back to the request origin.
+
+Without `publicUrl` and without a request, the result depends on the host:
+
+| Host | Result |
+| --- | --- |
+| Vercel production | `https://` and `VERCEL_PROJECT_PRODUCTION_URL`, your shortest production domain |
+| Vercel preview | `https://` and `VERCEL_URL`, the URL of this deployment |
+| Cloudflare, Netlify, Deno Deploy, Node and Docker, `vite dev` | `undefined`. The host does not give the running code its URL, so set `publicUrl`. |
+
+`publicUrl` can come from a variable of the build, such as `publicUrl: process.env.APP_URL`. Pass `{ configuredOnly: true }` to ignore the Vercel URL.
 
 ### Register webhooks at the public URL
 

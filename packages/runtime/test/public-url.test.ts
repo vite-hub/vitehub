@@ -5,6 +5,7 @@ import { configuredPublicOrigins, consoleInvocationUrl, registerPublicUrlAgentNa
 describe("public URL", () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
     resetPublicUrlAgentNames()
   })
 
@@ -19,6 +20,25 @@ describe("public URL", () => {
   it("falls back to the request origin when no public URL is configured", () => {
     expect(resolvePublicUrl({ agentName: "bot" })).toBeUndefined()
     expect(resolvePublicUrl({ agentName: "bot", request: { url: "http://localhost:3000/api" } })).toBe("http://localhost:3000")
+  })
+
+  it("uses the Vercel deployment URL outside a request when no public URL is configured", () => {
+    vi.stubEnv("VERCEL_ENV", "preview")
+    vi.stubEnv("VERCEL_URL", "shop-git-feat-acme.vercel.app")
+    vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "shop.example.com")
+    expect(resolvePublicUrl()).toBe("https://shop-git-feat-acme.vercel.app")
+    expect(resolvePublicUrl({ agentName: "bot" })).toBe("https://shop-git-feat-acme.vercel.app")
+    expect(resolvePublicUrl({ request: { url: "https://shop-alias.vercel.app/api" } })).toBe("https://shop-alias.vercel.app")
+    expect(resolvePublicUrl({ configuredOnly: true })).toBeUndefined()
+    vi.stubEnv("VERCEL_ENV", "production")
+    expect(resolvePublicUrl()).toBe("https://shop.example.com")
+    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { url: "https://www.shop.example.com" })
+    expect(resolvePublicUrl()).toBe("https://www.shop.example.com")
+    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { bot: "https://agent.example.com" } })
+    expect(resolvePublicUrl({ agentName: "other" })).toBeUndefined()
+    vi.unstubAllGlobals()
+    vi.stubEnv("VERCEL_ENV", "development")
+    expect(resolvePublicUrl()).toBeUndefined()
   })
 
   it("can require a configured origin without trusting the request authority", () => {
