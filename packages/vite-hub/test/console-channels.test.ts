@@ -17,6 +17,7 @@ const thread = { invocationCount: 2, invokerIds: [], labels: ["Maxi"], lastActiv
 
 // A handler that answers like the webhook handler of one Agent with one Telegram Channel.
 const handler = {
+  channelIds: async () => ["telegram"],
   channels: async () => [{ conversations: true, id: "telegram", origin: "telegram", provider: "telegram", retention }],
   conversation: async () => ({ agent: "support", channel: "telegram", messages: [message], participants: ["1"], provider: "telegram", retention, threadId: "telegram:1", truncated: false }),
   threads: async () => [thread],

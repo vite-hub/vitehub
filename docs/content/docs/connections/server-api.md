@@ -12,9 +12,12 @@ icon: i-lucide-code-2
 | --- | --- |
 | `defineConnection`, `apiKey` from `vite-hub/connections` | Define a Connection or a [keyed Connection](/docs/connections/configure#keyed-connections), with an [OAuth provider object](/docs/connections/configure#oauth-provider-objects) or an API key. |
 | `google` from `vite-hub/connections/google` | Google OAuth preset with typed Gmail methods for messages, attachments, drafts, labels, threads, history, the profile, and filters. `fetch()` reaches the other Gmail endpoints. |
-| `useConnection`, `createConnectionsRuntime`, `getConnectionsRuntime`, `setConnectionsRuntime` from `vite-hub/connections/server` | Call a Connection from server code, and runtime access for hosts and tests. |
+| `useConnection` from `vite-hub/connections` | Call a Connection from server code. |
+| `createConnectionsRuntime`, `getConnectionsRuntime`, `setConnectionsRuntime` from `vite-hub/connections/server` | Runtime access for hosts and tests. |
 | `createConnectionsHandler` from `vite-hub/connections` | Management, connect, and callback routes. `connections.management` mounts them. It requires an `actor` access policy. |
 | `hubConnections` from `@vite-hub/connections/vite` | Standalone Vite integration. |
+
+Existing imports of `useConnection` from `vite-hub/connections/server` still work.
 
 The runtime methods that make a decision are `approve`, `deny`, `authorize`, `complete`, `revoke`, and `setKey`. Each one requires `actor`, such as `user:<id>`, and records it as the manager. There is no default actor. Pass the signed-in user of your app:
 
@@ -31,13 +34,28 @@ The routes are `POST /_vitehub/connections`, `GET /_vitehub/connections/connect/
 
 These routes are an API of your app. The development server mounts them with the `'development'` actor. A production build mounts them only with `connections: { management: { actor: './server/connections-actor.ts' } }`, a module whose default export is the actor policy below. Each route checks it before it reads or changes a Connection, and names the manager in activity.
 
+This actor module lets a signed-in admin connect and manage Connections in production. It uses the role from Better Auth's `admin()` plugin in `server/auth.ts`:
+
+```ts [server/connections-actor.ts] fragment
+import { withAuthorization } from 'vite-hub/auth/server'
+
+export default withAuthorization(
+  ({ user }) => user.role === 'admin',
+  (_request: Request, { user }) => `user:${user.id}`,
+)
+```
+
+- `withAuthorization()` returns `401` to signed-out visitors and `403` to signed-in users who are not admins. Use the check that identifies a manager in your app.
+- Register the exact deployed OAuth callback URL with the provider: `https://<app-host>/_vitehub/connections/callback`, or `https://<app-host>/portal/_vitehub/connections/callback` if your app's base path is `/portal/`.
+- Link to `/_vitehub/connections/connect/google?return=/settings` from your settings page. If your app has a base path, include it in both paths, for example `/portal/_vitehub/connections/connect/google?return=/portal/settings`.
+
 Without `management`, a production build mounts only `GET /_vitehub/connections/callback`, for the sign-ins that the [Console starts](/docs/console/sections#content-and-people). It completes no other flow.
 
-A rejected request returns `403` with `CONNECTIONS_FORBIDDEN`. `createConnectionsHandler()` returns a Fetchable route, `{ fetch(request) }`. Nitro mounts it as a route, and you can call `fetch()` with a Web `Request`. With `createConnectionsHandler()`, pass `actor`: a function that gets the `Request` and returns `user:<id>` for an authorized manager, `undefined` to reject the request with `CONNECTIONS_FORBIDDEN`, or a `Response` to reject it with that response. In a ViteHub app, the `Request` carries the [Standard Context](/docs/runtime/context#standard-context) of the event, so `getStandardContext(request)` and the Auth helpers accept it. You can also pass `'development'`. `'development'` allows `user:local` only when `NODE_ENV` is `development`, and returns `500` with `CONNECTIONS_AUTH_REQUIRED` elsewhere.
+`createConnectionsHandler()` returns a Fetchable route, `{ fetch(request) }`. Nitro mounts it as a route, and you can call `fetch()` with a Web `Request`. In a ViteHub app, the `Request` carries the [Standard Context](/docs/runtime/context#standard-context) of the event, so `getStandardContext(request)` and the Auth helpers accept it.
 
 With `createConnectionsHandler()`, pass `actor` as one of these:
 
-- a function that returns `user:<id>` to allow a manager, `undefined` to reject with `CONNECTIONS_FORBIDDEN`, or a `Response` to reject with it
+- a function that returns `user:<id>` to allow a manager, `undefined` to reject with `403` and `CONNECTIONS_FORBIDDEN`, or a `Response` to reject with that response
 - `'development'`, which allows `user:local` only when `NODE_ENV` is `development` and the request comes from this machine. A request from another machine returns `403` with `CONNECTIONS_FORBIDDEN`, and another runtime returns `500` with `CONNECTIONS_AUTH_REQUIRED`
 
 The provider redirects to the OAuth callback. It finishes the flow only for the browser that started it (the `state` cookie) and the same manager. The `state` works once and expires after 10 minutes. A `state` from another manager returns `403`.
@@ -53,7 +71,7 @@ The action route takes only `POST`.
 
 The `POST` route accepts only `application/json` from the app origin. It compares the browser `Origin` header with the `vitehub({ publicUrl })` origin and the request URL origin, when the request host is the public host. A request host that `publicUrl` does not configure cannot replace the configured origin. Another origin returns `403` with `CONNECTIONS_ORIGIN_REJECTED`. A request that is not JSON returns `403` with `CONNECTIONS_CONTENT_TYPE_REJECTED`.
 
-Behind a proxy that ends TLS, the server can see `http://` while the browser sends `https://`. Set `vitehub({ publicUrl })` to the public origin. The connect route then builds the OAuth `redirectUri` from it and marks cookies `Secure` for `https://`. Without `publicUrl`, both routes use the request URL, so the server must trust `X-Forwarded-Proto` and `X-Forwarded-Host`.
+Behind a proxy that ends TLS, the server can see `http://` while the browser sends `https://`. Set `vitehub({ publicUrl })` in the build, or the `VITEHUB_PUBLIC_URL` variable on the server, to the public origin. The connect route then builds the OAuth `redirectUri` from it and marks cookies `Secure` for `https://`. Without either, both routes use the request URL, so the server must trust `X-Forwarded-Proto` and `X-Forwarded-Host`.
 
 ## Calls
 

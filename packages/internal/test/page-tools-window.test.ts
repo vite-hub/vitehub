@@ -155,6 +155,19 @@ describe("page tool window", () => {
     window.destroy()
   })
 
+  it("keeps the space beside an upright corner pill free at the end the window aligns to", () => {
+    const window = createViteHubPageWindow({ id: "beside", title: "Comments", trigger: document.createElement("button"), signal: new AbortController().signal })
+    const host = document.querySelector<HTMLElement>("vitehub-window")!
+    const space = () => [host.style.getPropertyValue("--beside-start"), host.style.getPropertyValue("--beside-end"), host.style.getPropertyValue("--thickness")]
+    dockViteHubPageWindows({ edge: "bottom", at: 100, beside: 98 })
+    expect(space()).toEqual(["", "98px", ""])
+    dockViteHubPageWindows({ edge: "bottom", at: 0, beside: 46 })
+    expect(space()).toEqual(["46px", "", ""])
+    dockViteHubPageWindows({ edge: "bottom", at: 0, thickness: 40 })
+    expect(space()).toEqual(["", "", "40px"])
+    window.destroy()
+  })
+
   it("opens from the edge where the pill docks, follows it, and grows from the side away from the pill", () => {
     const signal = new AbortController().signal
     const first = createViteHubPageWindow({ id: "content", title: "Content", trigger: document.createElement("button"), signal })
