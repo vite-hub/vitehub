@@ -46,12 +46,14 @@ function logDate(timestamp: string) {
 }
 const entries = ref<LogEntry[]>([]);
 const phone = useMediaQuery("(max-width: 640px)");
+const coarse = useMediaQuery("(pointer: coarse)");
+const rowHeight = computed(() => (phone.value ? 52 : coarse.value ? 44 : 32));
 const {
   list: visibleEntries,
   containerProps,
   wrapperProps,
   scrollTo,
-} = useVirtualList(entries, { itemHeight: () => (phone.value ? 52 : 32), overscan: 8 });
+} = useVirtualList(entries, { itemHeight: () => rowHeight.value, overscan: 8 });
 const source = ref<LogSourceInfo>();
 const opened = shallowRef<LogEntry>();
 watch([entries, selectedId], () => {
@@ -278,6 +280,7 @@ onBeforeUnmount(() => {
                 :key="entry.id"
                 class="log-row w-full rounded-md text-left hover:bg-elevated"
                 :class="[{ 'bg-elevated': marked(entry) }, mode]"
+                :style="{ height: `${rowHeight}px` }"
                 data-focus-inset
                 :aria-pressed="marked(entry)"
                 @click="selectedId = entry.id"
@@ -385,8 +388,6 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 12px;
   align-items: center;
-  /* 32px rows, as in the other Console lists. The virtual list uses the same item height. */
-  height: 2rem;
   padding: 0 16px;
 }
 .log-row.explorer {
@@ -417,7 +418,6 @@ onBeforeUnmount(() => {
     gap: 2px 8px;
     grid-template-areas: "message message message" "level time service";
     grid-template-columns: auto auto minmax(0, 1fr);
-    height: 3.25rem;
   }
   .log-row.explorer > .log-service {
     display: block;
