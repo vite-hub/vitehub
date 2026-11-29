@@ -5,7 +5,7 @@ import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
 
-import { dynamicQueue } from "./client.ts"
+import { loadQueueClient } from "./client.ts"
 
 import type { QueueDefinition, VercelQueueCallbackOptions } from "../types.ts"
 
@@ -54,7 +54,7 @@ function createVercelCallbackOptions(name: string, options: VercelQueueCallbackO
 
 /** Handle one Vercel Queue delivery. The generated consumer route is a Fetchable module that passes its Request here. */
 export async function handleHostedVercelQueueCallback(request: Request, name: string, definition: QueueDefinition): Promise<Response> {
-  const queue = await dynamicQueue.use(name)
+  const queue = await loadQueueClient(name)
   if (queue.provider !== "vercel") {
     throw queueErrorDiagnostics.QUEUE_DRIVER_MISMATCH({ driver: queue.provider, expected: "vercel" })
   }
