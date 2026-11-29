@@ -51,6 +51,7 @@ import { evlogBridgeVitePlugin } from "./evlog-bridge-vite.ts"
 import { defaultHealthRoute, healthVitePlugin, type HealthOptions } from "./health-vite.ts"
 import { resolveDeployManifest, writeIndexNowKeyFile, type DeployOptions } from "./deploy-options.ts"
 import { viteHubSeoPlugin, type SeoOptions } from "./seo/vite.ts"
+import { envStartCheckVitePlugin } from "./env-start-check-vite.ts"
 import { requestPolicyVitePlugin, type SameOriginWritesOptions } from "./request-policy-vite.ts"
 import { resolveSecurityPolicy, type SecurityOptions } from "./security-vite.ts"
 import { redirectsVitePlugin, resolveRedirectsPolicy, type RedirectsOptions } from "./redirects-vite.ts"
@@ -1759,7 +1760,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       blob: blobStoreNames,
     }))
   }
-  if (envPlugin) plugins.push(envPlugin)
+  if (envPlugin) plugins.push(envPlugin, envStartCheckVitePlugin(plan.host, () => envPlugin.api.getServerEnvRegistry()))
   const redirects = resolveRedirectsPolicy(options.redirects)
   if (redirects) plugins.push(redirectsVitePlugin(redirects))
   if (options.webContainer) plugins.push(requireOptionalOwner(ownerModules.webContainerVite, "webContainer").webContainerVitePlugin(options.webContainer))

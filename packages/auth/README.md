@@ -285,6 +285,8 @@ export default defineHandler(async (event) => {
 });
 ```
 
+In development, `useAuth(event)` uses the request origin if no Auth URL is configured. Pass the event so that direct API calls can make absolute links, such as password reset links.
+
 ## Session refresh
 
 Better Auth extends a stored session when the session passes `session.updateAge`. Use `session.onRefresh` to check the user again at that time, for example against a ban list.

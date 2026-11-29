@@ -141,7 +141,7 @@ The default client has the user and session fields of your Auth Definition. See 
 
 Better Auth loads on the first Auth request, or the first request an access route matches. Importing `vite-hub/auth/server` also loads it, so import it in routes, not in a Nitro plugin or global middleware. A cold start then does not compile it.
 
-Server code reads the Better Auth instance of a request with `useAuth(event)`.
+Server code reads the Better Auth instance of a request with `useAuth(event)`. In development, if no Auth URL is configured, direct API calls use the request origin to make absolute links, such as password reset links.
 
 ```ts [server/api/session.get.ts]
 import { useAuth } from 'vite-hub/auth/server'
