@@ -1,8 +1,13 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { configuredPublicOrigins, consoleInvocationUrl, registerPublicUrlAgentName, resetPublicUrlAgentNames, resolvePublicUrl } from "../src/public-url.ts"
 
 describe("public URL", () => {
+  beforeEach(() => {
+    vi.stubEnv("VERCEL_ENV", undefined)
+    vi.stubEnv("VITEHUB_PUBLIC_URL", undefined)
+  })
+
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
@@ -18,7 +23,6 @@ describe("public URL", () => {
   })
 
   it("falls back to the request origin when no public URL is configured", () => {
-    vi.stubEnv("VERCEL_ENV", undefined)
     expect(resolvePublicUrl({ agentName: "bot" })).toBeUndefined()
     expect(resolvePublicUrl({ agentName: "bot", request: { url: "http://localhost:3000/api" } })).toBe("http://localhost:3000")
   })

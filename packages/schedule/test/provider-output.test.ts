@@ -45,7 +45,7 @@ afterAll(async () => {
 describe("schedule provider output", () => {
   it("inlines each build's public URL and mounted base in Netlify functions", async ({ onTestFinished }) => {
     vi.stubEnv("VERCEL_ENV", undefined)
-    onTestFinished(() => vi.unstubAllEnvs())
+    onTestFinished(() => { vi.unstubAllEnvs() })
     const projects = await Promise.all([
       { origin: "https://first.example", base: "/first/" },
       { origin: "https://second.example", base: "/second/" },
