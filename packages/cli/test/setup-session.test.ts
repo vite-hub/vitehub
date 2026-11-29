@@ -162,6 +162,27 @@ describe("createSetupSession", () => {
     expect(output).toEqual(["installed @vite-hub/workspace\n"])
   })
 
+  it("keeps a bounded tail of both install streams in the structured error", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig("{ host: \"node\" }") })
+    const progress = "early progress\n" + "more progress\n".repeat(50)
+    const session = createSetupSession({ env: {}, root, run: async (_command, _args, { onOutput }) => {
+      onOutput(progress, "stdout")
+      onOutput("ERR_PNPM_IGNORED_BUILDS Ignored build scripts: sha", "stdout")
+      onOutput("rp@0.34.5\n", "stdout")
+      onOutput("Install aborted\n", "stderr")
+      return { exitCode: 1 }
+    } })
+    const planned = await session.plan({ action: "add", features: ["workspace"] })
+    const output: string[] = []
+    const applied = await session.apply(planned.body.planId, text => output.push(text))
+    expect(applied.exitCode).toBe(1)
+    expect(output[0]).toBe(progress)
+    expect(applied.body.error?.why).toContain("Ignored build scripts: sharp@0.34.5")
+    expect(applied.body.error?.why).toContain("Install aborted")
+    expect(applied.body.error?.why).not.toContain("early progress")
+    expect(applied.body.error?.fix).toContain("`sharp`")
+  })
+
   it("plans and applies remove", async () => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig("{ host: \"node\", kv: true }") })
     const session = createSetupSession({ env: {}, root, run: fakeRunner().run })

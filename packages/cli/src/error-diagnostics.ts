@@ -109,7 +109,7 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SETUP_INSTALL_FAILED: {
       fix: ({ filesWritten, ignored, workspaceFile }: { filesWritten?: unknown, ignored?: readonly string[], workspaceFile?: string }) => `${ignored?.length && workspaceFile
-        ? `pnpm stopped at the build scripts of ${ignored.map(name => `\`${name}\``).join(", ")}. Add each one under \`allowBuilds\` in \`${workspaceFile}\`, set to \`false\` to skip its build script or \`true\` to run it, or run \`pnpm approve-builds\`. Then run the command again.`
+        ? `pnpm stopped at the build scripts of ${ignored.map(name => `\`${name}\``).join(", ")}. Review their \`allowBuilds\` entries in \`${workspaceFile}\`: use \`false\` to skip a build script or \`true\` to run it, or run \`pnpm approve-builds\`. Then run the command again.`
         : "Read the package manager error above, fix it, then run the command again."} ${filesWritten === "possible"
         ? "Scaffolding may have left new app files on disk; inspect the target folder before retrying."
         : filesWritten

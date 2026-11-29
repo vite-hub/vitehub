@@ -124,7 +124,7 @@ pnpm 11 and later stop an install when a dependency has a build script that is n
 | `@swc/core`, `cbor-extract` | Workflow |
 | `workerd` | Cloudflare, for Wrangler |
 
-The command edits the `pnpm-workspace.yaml` of the app, or of the pnpm workspace that contains the app, and creates one in the app when there is none. A value that you set stays as it is.
+The command edits the `pnpm-workspace.yaml` of the app, or of the pnpm workspace that includes the app. If the app is outside the workspace's package patterns, the command writes an app-local policy instead. Existing build decisions, including version-specific entries, stay as they are.
 
 ### `SETUP_FEATURE_UNSUPPORTED`
 
@@ -148,7 +148,7 @@ The CLI could not determine Nuxt's application server directory statically. For 
 
 ### `SETUP_INSTALL_FAILED`
 
-The package manager exited with an error. `why` ends with the last lines of its error output. ViteHub did not write starter or config files. The package manager may have changed package manifests or lockfiles, including during an earlier successful install. When pnpm stopped at a build script, `fix` names the packages and the `pnpm-workspace.yaml` to change: set each one to `false` in `allowBuilds` to skip its build script, or to `true` to run it.
+The package manager exited with an error. `why` ends with up to 20 lines from each of the package manager's output streams. ViteHub did not write starter or config files. The package manager may have changed package manifests or lockfiles, including during an earlier successful install. When pnpm stopped at a build script, `fix` names the packages and the `pnpm-workspace.yaml` to review: use `false` in `allowBuilds` to skip a build script, or `true` to run it.
 
 ### `SETUP_STALE_PLAN`
 

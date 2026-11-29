@@ -795,8 +795,8 @@ describe("vitehub add", () => {
     expect(exitCode).toBe(0)
     expect(json.install).toEqual({ command: 'pnpm add @vite-hub/database "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0" && pnpm add -D "drizzle-kit@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"', devPackages: ["drizzle-kit@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"], packages: ["@vite-hub/database", "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"] })
     expect(calls).toEqual([
-      { args: ["add", "@vite-hub/database", "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"], command: "pnpm", cwd: root, stderr: "pipe", stdout: "stderr" },
-      { args: ["add", "-D", "drizzle-kit@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"], command: "pnpm", cwd: root, stderr: "pipe", stdout: "stderr" },
+      { args: ["add", "@vite-hub/database", "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"], command: "pnpm", cwd: root, stderr: "pipe", stdout: "pipe" },
+      { args: ["add", "-D", "drizzle-kit@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"], command: "pnpm", cwd: root, stderr: "pipe", stdout: "pipe" },
     ])
   })
 
@@ -896,10 +896,24 @@ describe("vitehub add", () => {
     expect(parse(await readFile(join(root, "pnpm-workspace.yaml"), "utf8"))).toEqual({ allowBuilds: { "@swc/core": false, "cbor-extract": false, "esbuild": false } })
   })
 
-  it("shows the pnpm error and the build policy to change when the install fails", async () => {
+  it("does not shadow version-qualified build decisions", async () => {
+    const allowBuilds = { "esbuild@0.25.1": true, "@swc/core@^1.0.0 || ^2.0.0": true }
+    const root = await createProject({
+      "package.json": pnpmManifest,
+      "pnpm-workspace.yaml": "allowBuilds:\n  esbuild@0.25.1: true\n  '@swc/core@^1.0.0 || ^2.0.0': true\n",
+      "vite.config.ts": viteConfig(`{ host: "node" }`),
+    })
+    const result = await add(["workflow", "--yes", "--no-install"], root)
+    expect(result.exitCode, result.stdout).toBe(0)
+    expect(parse(await readFile(join(root, "pnpm-workspace.yaml"), "utf8"))).toEqual({ allowBuilds: { ...allowBuilds, "cbor-extract": false } })
+  })
+
+  it.each([
+    ["stdout", "\u001B[31mERR_PNPM_IGNORED_BUILDS\u001B[39m Ignored build scripts: sharp@0.34.5, @parcel/watcher@2.5.1\n\nRun \"pnpm approve-builds\" to pick which dependencies should be allowed to run scripts.\n"],
+    ["stderr", "Error: ERR_PNPM_IGNORED_BUILDS\n\n  × adding a new package\n  ╰─▶ Ignored build scripts: sharp@0.34.5, @parcel/watcher@2.5.1,\n      esbuild@0.25.1, workerd@1.0.0\n  help: Run \"pnpm approve-builds\" to pick which dependencies should be allowed to run scripts.\n"],
+  ] as const)("uses pnpm %s to show the install error and build policy", async (stream, pnpmError) => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "node" }`) })
-    const pnpmError = "Error: ERR_PNPM_IGNORED_BUILDS\n\n  × adding a new package\n  ╰─▶ Ignored build scripts: sharp@0.34.5, @parcel/watcher@2.5.1\n  help: Run \"pnpm approve-builds\" to pick which dependencies should be allowed to run scripts.\n"
-    const spawn: ViteHubCliSpawn = async (_command, _args, options) => ({ exitCode: 1, ...(options?.stderr === "pipe" ? { stderr: pnpmError } : {}) })
+    const spawn: ViteHubCliSpawn = async (_command, _args, options) => ({ exitCode: 1, ...(options?.[stream] === "pipe" ? { [stream]: pnpmError } : {}) })
 
     const { exitCode, json, stderr } = await add(["schedule", "--option", "runtime.driver=process", "--name", "cleanup", "--yes"], root, spawn)
 
@@ -907,7 +921,7 @@ describe("vitehub add", () => {
     expect(stderr).toContain(pnpmError)
     expect(json.error?.code).toBe("SETUP_INSTALL_FAILED")
     expect(json.error?.why).toContain("Ignored build scripts: sharp@0.34.5, @parcel/watcher@2.5.1")
-    expect(json.error?.fix).toContain("`sharp`, `@parcel/watcher`")
+    expect(json.error?.fix).toContain(stream === "stdout" ? "`sharp`, `@parcel/watcher`" : "`sharp`, `@parcel/watcher`, `esbuild`, `workerd`")
     expect(json.error?.fix).toContain(join(root, "pnpm-workspace.yaml"))
   })
 

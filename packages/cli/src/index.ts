@@ -18,30 +18,10 @@ import { createSeedNamespace } from "./seed.ts"
 
 import type { LoadProvision } from "./provision.ts"
 import type { InlineConfig } from "vite"
-import type { ViteHubCliCommand, ViteHubCliCommandNamespace, ViteHubCliContext, ViteHubCliProvision } from "@vite-hub/internal/cli"
+import type { ViteHubCliCommand, ViteHubCliCommandNamespace, ViteHubCliContext, ViteHubCliProvision, ViteHubCliSpawn, ViteHubCliSpawnOptions, ViteHubCliSpawnResult } from "@vite-hub/internal/cli"
 import type { HostCliRun } from "@vite-hub/internal/host-credentials"
 import type { ProvisionProvider } from "@vite-hub/internal/provision"
 import { cliErrorDiagnostics } from "./error-diagnostics.ts"
-
-interface ViteHubCliSpawnResult {
-  exitCode: number | null
-  signal?: NodeJS.Signals | null
-  stdout?: string
-}
-
-interface ViteHubCliSpawnOptions {
-  cwd?: string
-  env?: NodeJS.ProcessEnv
-  stderr?: "inherit" | "pipe"
-  stdin?: "ignore" | "inherit"
-  stdout?: "inherit" | "pipe" | "stderr"
-}
-
-type ViteHubCliSpawn = (
-  command: string,
-  args: string[],
-  options?: ViteHubCliSpawnOptions,
-) => Promise<ViteHubCliSpawnResult>
 
 interface ViteHubCliStreams {
   stderr: ViteHubCliStream
@@ -249,14 +229,21 @@ function defaultSpawn(command: string, args: string[], options: ViteHubCliSpawnO
     })
     const stdout: Buffer[] = []
     const stderr: Buffer[] = []
-    child.stdout?.on("data", (chunk: Buffer) => stdout.push(chunk))
-    child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk))
+    const onOutput = options.onOutput
+    if (onOutput) {
+      child.stdout?.setEncoding("utf8").on("data", (text: string) => onOutput(text, "stdout"))
+      child.stderr?.setEncoding("utf8").on("data", (text: string) => onOutput(text, "stderr"))
+    }
+    else {
+      child.stdout?.on("data", (chunk: Buffer) => stdout.push(chunk))
+      child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk))
+    }
     child.on("error", reject)
     child.on("close", (exitCode, signal) => resolveResult({
       exitCode,
       signal,
-      ...(child.stdout ? { stdout: Buffer.concat(stdout).toString("utf8") } : {}),
-      ...(child.stderr ? { stderr: Buffer.concat(stderr).toString("utf8") } : {}),
+      ...(child.stdout && !onOutput ? { stdout: Buffer.concat(stdout).toString("utf8") } : {}),
+      ...(child.stderr && !onOutput ? { stderr: Buffer.concat(stderr).toString("utf8") } : {}),
     }))
   })
 }

@@ -487,7 +487,23 @@ describe("vitehub init", () => {
       return { exitCode: 0 }
     })
     expect(result.exitCode, result.stdout).toBe(0)
-    expect(atInstall).toEqual([`${workspace}allowBuilds:\n  esbuild: false\n`])
+    expect(atInstall.map(text => parse(text))).toEqual([{ ...parse(workspace), allowBuilds: { esbuild: false } }])
+  })
+
+  it.each([
+    ["apps/site", "../../pnpm-workspace.yaml", "{ packages: [apps/*] }"],
+    ["examples/site", "pnpm-workspace.yaml", "packages: [apps/*]\nallowBuilds: { esbuild: false }\n"],
+    ["apps/site", "pnpm-workspace.yaml", "packages: [apps/*, '!apps/site']\n"],
+  ])("writes the policy for %s at %s (workspace: %j)", async (target, policyPath, workspace) => {
+    const parent = await createProject({ "pnpm-workspace.yaml": workspace })
+    const result = await init([target, "--host", "node", "--features", "workflow", "--pm", "pnpm", "--yes"], parent, async () => {
+      const policy = await readFile(join(parent, target, policyPath), "utf8")
+      expect(parse(policy)).toMatchObject({ allowBuilds: { "@swc/core": false, "cbor-extract": false, esbuild: false } })
+      return { exitCode: 0 }
+    })
+    expect(result.exitCode, result.stdout).toBe(0)
+    expect(result.json.changes).toContainEqual(expect.objectContaining({ path: policyPath }))
+    if (policyPath === "pnpm-workspace.yaml") expect(await readFile(join(parent, "pnpm-workspace.yaml"), "utf8")).toBe(workspace)
   })
 
   it.each([

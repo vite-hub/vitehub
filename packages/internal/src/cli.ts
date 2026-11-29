@@ -46,6 +46,7 @@ export interface ViteHubCliSpawnResult {
 export interface ViteHubCliSpawnOptions {
   cwd?: string
   env?: NodeJS.ProcessEnv
+  onOutput?: (text: string, stream: "stdout" | "stderr") => void
   stderr?: "inherit" | "pipe"
   /** `ignore` gives the child no terminal input, so a tool that asks questions on a terminal does not ask. */
   stdin?: "ignore" | "inherit"
