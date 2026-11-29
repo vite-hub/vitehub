@@ -71,7 +71,7 @@ Header controls have accessible names and pressed states. Surface tabs expose th
 | `storageKey` | `string` | | Local storage key for the layout. |
 | `defaultPanelOpen` | `boolean` | `false` | Initial panel state without stored or controlled state. |
 | `defaultDetailsClosed` | `boolean` | `false` | Starts the inline details card closed. |
-| `defaultSurface` | `string` | | Initial surface without stored or controlled state. |
+| `defaultSurface` | `string \| null` | `null` | Initial surface without stored or controlled state. `null` shows the launcher. |
 | `defaultWidth` | `number` | `560` | Initial panel width in pixels. |
 | `surface` | `string \| null` | | Controlled surface; `null` shows the launcher. |
 | `panelOpen` | `boolean` | | Controlled panel visibility. |

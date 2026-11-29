@@ -123,6 +123,8 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/ui/diffs",
   "@vite-hub/ui/file-tree",
   "@vite-hub/ui/highlight",
+  // The copied AgentSession registry item imports the npm Markdown renderer directly. Apps use the item, not a facade.
+  "@vite-hub/ui/markdown",
   "@vite-hub/web-container/vue",
   "@vite-hub/workspace/source-metadata",
 ]);
