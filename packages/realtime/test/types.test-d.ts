@@ -113,6 +113,7 @@ describe("realtime definition types", () => {
     defineRealtime({ authorize: true, document: { workspace: "docs" } })
     defineRealtime({ authorize: ({ mode }) => mode === "read", document: { workspace: "docs" } })
     defineRealtime({ authorize: ({ user }) => user?.id === "ana", document: false })
+    defineRealtime({ authorize: ({ user }) => user?.emailVerified === true, document: false })
     defineRealtime({ access: "public", document: { workspace: "docs" }, identify: () => null })
     // @ts-expect-error A definition must say who can read and write its rooms.
     defineRealtime({ document: { workspace: "docs" } })

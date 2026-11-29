@@ -15,6 +15,7 @@ import type { RealtimeRoomSql } from "../cloudflare-sql.ts"
 import type { RealtimeIdentity } from "../presence.ts"
 import type {
   RealtimeAuthorizeContext,
+  RealtimeAuthorizeUser,
   RealtimeCheckpoint,
   RealtimeDefinition,
   RealtimeDocumentAdapter,
@@ -530,6 +531,15 @@ function toRealtimeUser(value: unknown): RealtimeUser | null {
   return user
 }
 
+const realtimeUserFields = new Set(["email", "id", "image", "name"])
+
+function toRealtimeAuthorizeUser(value: unknown): RealtimeAuthorizeUser | null {
+  const user = toRealtimeUser(value)
+  if (!user || !(value instanceof Object)) return user
+  const fields = Object.fromEntries(Object.entries(value).filter(([key]) => !realtimeUserFields.has(key)))
+  return { ...fields, ...user }
+}
+
 type RealtimeRefusal = "path" | "definition" | "origin" | "session" | "identify" | "authorize" | "room"
 
 const refusals = new WeakMap<object, { reason: RealtimeRefusal, cause?: unknown }>()
@@ -557,7 +567,7 @@ function redactRealtimePath(event: H3Event): void {
   requestLog(event)?.set({ path: `${routePrefix}:definition/:room` })
 }
 
-async function identify(request: Request, event: H3Event, definitionName: string, definition: RealtimeDefinition): Promise<RealtimeUser | null> {
+async function identify(request: Request, event: H3Event, definitionName: string, definition: RealtimeDefinition): Promise<RealtimeAuthorizeUser | null> {
   if (definition.authorize === true && !definition.identify) {
     let auth
     try {
@@ -567,7 +577,7 @@ async function identify(request: Request, event: H3Event, definitionName: string
       throw refusal("origin", new HTTPError({ status: 403 }), error)
     }
     const session = await refusing("session", () => auth.api.getSession({ headers: request.headers }))
-    const user = toRealtimeUser(session?.user)
+    const user = toRealtimeAuthorizeUser(session?.user)
     if (!user) throw refusal("session", new HTTPError({ status: 401 }))
     return user
   }
@@ -579,7 +589,7 @@ async function identify(request: Request, event: H3Event, definitionName: string
   }
   const identifyUser = definition.identify
   if (identifyUser) {
-    const user = toRealtimeUser(await refusing("identify", () => identifyUser.call(definition, { definition: definitionName, event, request })))
+    const user = toRealtimeAuthorizeUser(await refusing("identify", () => identifyUser.call(definition, { definition: definitionName, event, request })))
     if (definition.authorize === true && !user) throw refusal("session", new HTTPError({ status: 401 }))
     return user
   }
@@ -596,7 +606,7 @@ async function identify(request: Request, event: H3Event, definitionName: string
     throw refusal("origin", new HTTPError({ status: 403 }), error)
   }
   const session = await refusing("session", () => auth.api.getSession({ headers: request.headers }))
-  return toRealtimeUser(session?.user)
+  return toRealtimeAuthorizeUser(session?.user)
 }
 
 function isMissingAuth(error: unknown): boolean {
@@ -1893,9 +1903,10 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     if (metadata.privateRoom) redactRealtimePath(event)
     fields.room = realtimeRoomLabel(documentId, metadata.privateRoom)
     const resolved = definition.document === false ? undefined : await refusing("definition", () => resolveRealtimeDefinition(definition))
-    const user = await identify(event.req, event, definitionName, definition)
+    const sessionUser = await identify(event.req, event, definitionName, definition)
+    const user = toRealtimeUser(sessionUser)
     const access = (mode: "read" | "write", id: string | null = workspaceEvents ? null : documentId) =>
-      allows(definition, { definition: definitionName, documentId: id, event, mode, request: event.req, user })
+      allows(definition, { definition: definitionName, documentId: id, event, mode, request: event.req, user: sessionUser })
     const scope = roomScope(definition, user?.id ?? null)
     const awareness = definition.document !== false || definition.awareness !== false
     return { access, awareness, definitionName, documentId, fields, resolved, scope, searchParams, user, workspaceEvents }

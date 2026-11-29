@@ -1,4 +1,5 @@
 import type { AnyExtension, JSONContent } from "@tiptap/core"
+import type { AuthAuthorization } from "@vite-hub/auth"
 import type { WorkspaceAuthor, WorkspaceSnapshot } from "@vite-hub/workspace"
 import type { ResultError, ViteHubContext } from "@vite-hub/runtime"
 import type { H3Event } from "h3"
@@ -171,11 +172,18 @@ export interface RealtimeOriginContext extends RealtimeRequestContext {
   origin: string
 }
 
+/**
+ * The user that `authorize()` checks. It has every field of the Auth session user, the same fields as the `user` of
+ * `requireAuth(event)`, such as `role` from the `admin()` plugin. With `identify()`, it has every field that
+ * `identify()` returns. Rooms, presence, and checkpoints get only the `RealtimeUser` fields.
+ */
+export type RealtimeAuthorizeUser = RealtimeUser & Partial<Omit<AuthAuthorization["user"], keyof RealtimeUser>>
+
 export interface RealtimeAuthorizeContext extends RealtimeRequestContext {
   /** Requested document, or `null` for the definition's Workspace event channel. */
   documentId: string | null
   mode: "read" | "write"
-  user: RealtimeUser | null
+  user: RealtimeAuthorizeUser | null
 }
 
 export interface RealtimePersistenceOptions {
