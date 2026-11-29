@@ -206,7 +206,7 @@ function stripViteHubOptions(
     ...(adminClaimPlugin ? { verification: { ...rest.verification, storeInDatabase: true } } : {}),
     ...(databaseHooks ? { databaseHooks } : {}),
     plugins: [...plugins, ...(eventPlugin ? [eventPlugin] : []), createRequestLogPlugin()],
-    logger: withRequestLogger(rest.logger),
+    logger: withRequestLogger(rest.logger, { developmentServer: isDevelopmentServer() }),
     advanced: withClientAddressHeaders(rest.advanced),
     rateLimit,
     ...(eventPlugin ? {

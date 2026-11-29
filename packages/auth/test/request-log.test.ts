@@ -4,9 +4,9 @@ import { memoryAdapter } from "better-auth/adapters/memory"
 import { createRequestLogger, initLogger } from "evlog"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createAuthForRequest, handleAuthRequest, resetAuth, withAuth } from "../src/internal/server.ts"
+import { createAuth, createAuthForRequest, handleAuthRequest, resetAuth, withAuth } from "../src/internal/server.ts"
 import { mcpOAuth } from "../src/mcp.ts"
-import { setAuthResponseOutcome } from "../src/request-log.ts"
+import { setAuthResponseOutcome, withRequestLogger } from "../src/request-log.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
 import { requestEvent } from "./request-event.ts"
 
@@ -256,5 +256,23 @@ describe("Auth outcomes on the request's wide event", () => {
     await expect(handleAuthRequest(definition, post("/api/auth/sign-in/email", credentials))).resolves.toMatchObject({ status: 401 })
     await expect(handleAuthRequest(definition, event("/api/auth/callback/github?code=provider-code&state=forged-state"))).resolves.toMatchObject({ status: 302 })
     await expect(withAuth(() => "orders", definition)(post("/api/orders", {}))).resolves.toMatchObject({ status: 401 })
+  })
+})
+
+describe("Better Auth's base URL warning", () => {
+  const warning = "[better-auth] Base URL is not set. Set the baseURL option or BETTER_AUTH_URL env."
+
+  it("is not logged on a development server, where Auth reads the base URL from each request", async () => {
+    const log = vi.fn()
+    const auth = createAuth(createDefinition({ baseURL: undefined, logger: { log } }))
+    await auth.$context
+    expect(log.mock.calls.filter(([level, message]) => level === "warn" && String(message).includes("Base URL is not set"))).toEqual([])
+  })
+
+  it("is still logged outside a development server", () => {
+    const log = vi.fn()
+    withRequestLogger({ log }).log?.("warn", warning)
+    withRequestLogger({ log }, { developmentServer: true }).log?.("warn", "[better-auth] Another warning.")
+    expect(log.mock.calls).toEqual([["warn", warning], ["warn", "[better-auth] Another warning."]])
   })
 })
