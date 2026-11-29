@@ -119,8 +119,9 @@ describe("Browser Run actions", () => {
       code: "BROWSER_CONTENT_FAILED",
       message: "The Browser content request failed.",
       cause: {
-        code: "BROWSER_PROVIDER_ERROR",
-        message: "[vitehub:browser] cloudflare could not resolve Browser Run binding \"BROWSER\".",
+        code: "BROWSER_BINDING_MISSING",
+        message: "This runtime has no Browser Run binding named \"BROWSER\".",
+        details: { fix: expect.stringContaining("`wrangler dev`") },
       },
     })
 
