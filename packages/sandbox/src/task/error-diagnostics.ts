@@ -174,6 +174,14 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ problem }: { problem: string }) => `[vitehub] The \`transfer\` option of the Sandbox Task Definition ${problem}.`,
       fix: "Set `transfer` in `defineSandboxTask()` or `vitehub.sandboxTask.transfer` in `package.json` to an object that uses only `maxInputBytes`, `maxOutputBytes`, `maxDepth`, `maxSidecars`, and `maxSidecarBytes`. Set each one to a whole number from 1 to 1073741824, or remove it.",
     },
+    SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING: {
+      why: "Vercel Sandbox has no credentials. The `sandboxTask` options and the server env set no Vercel token, team ID, and project ID, and the server has no Vercel OIDC token.",
+      fix: "Outside Vercel, such as `vite preview` or `node .output/server/index.mjs`, run `npx vercel link` and `npx vercel env pull` in the app and load `.env.local` into the server env, so the server reads `VERCEL_OIDC_TOKEN`. Or set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID`. On a Vercel deployment, turn on OIDC Federation in the project settings.",
+    },
+    SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD: {
+      why: "Sandbox Tasks use Vercel Sandbox, and this build found no Vercel credentials: no `token`, `teamId`, and `projectId` in `sandboxTask`, and no `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `VERCEL_PROJECT_ID`, or `VERCEL_OIDC_TOKEN` in the env. On a Vercel deployment the Sandbox signs in with the deployment's OIDC token. Anywhere else, each run fails with `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`.",
+      fix: "To run this build outside Vercel, such as with `vite preview`, run `npx vercel link` and `npx vercel env pull` in the app and load `.env.local` into the server env. Or set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID` where the server runs. On Vercel you need nothing more.",
+    },
     SANDBOX_TASK_VERCEL_TIMEOUT_LIMIT: {
       why: ({ limit, timeout }: { limit: string; timeout: number }) => `Vercel rejected the Sandbox session timeout of ${timeout}ms: ${limit}.`,
       fix: "Set a lower Sandbox Task `timeout`. Vercel allows up to 45 minutes on Hobby and 24 hours on Pro. The Vercel session gets the task timeout plus 30 seconds.",

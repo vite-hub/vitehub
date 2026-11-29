@@ -62,18 +62,20 @@ export async function resolveVercelTaskSandbox(options: SandboxTaskOptions) {
   return {
     provider: 'vercel' as const,
     resolveSandbox: async (requirements: readonly string[]) => await resolveVercelSandbox(
-      { ...sandboxOptions, create: withPlanLimitError(await loadVercelSandbox()) },
+      { ...sandboxOptions, create: withVercelTaskErrors(await loadVercelSandbox()) },
       requirements,
     ),
   }
 }
 
-function withPlanLimitError(create: (options: VercelSandboxCreateOptions) => Promise<VercelSandboxInstance>) {
+function withVercelTaskErrors(create: (options: VercelSandboxCreateOptions) => Promise<VercelSandboxInstance>) {
   return async (createOptions: VercelSandboxCreateOptions) => {
     try {
       return await create(createOptions)
     }
     catch (error) {
+      if (Reflect.get(Object(error), 'code') === 'SANDBOX_VERCEL_CREDENTIALS_MISSING')
+        throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING({ cause: error })
       const limit = error instanceof Error ? vercelTimeoutLimit(error.message) : undefined
       if (limit && createOptions.timeout !== undefined)
         throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_TIMEOUT_LIMIT({ cause: error, limit, timeout: createOptions.timeout })

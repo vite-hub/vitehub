@@ -71,6 +71,8 @@ export VERCEL_TEAM_ID='your-team-id'
 export VERCEL_PROJECT_ID='your-project-id'
 ```
 
+On Vercel, the deployment signs in with its OIDC token and needs no keys. A build that finds no keys prints `SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD`, and a run without keys outside Vercel fails with `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`. Instead of a token, you can run `npx vercel link` and `npx vercel env pull`, then load `.env.local` where you start the app.
+
 To use Cloudflare instead, you need more than `host: 'cloudflare'`. Install `@cloudflare/sandbox` and follow the [Cloudflare host integration](/docs/frameworks-hosts/cloudflare). See [Hosts](/docs/sandbox/hosts) for the steps.
 
 ::
