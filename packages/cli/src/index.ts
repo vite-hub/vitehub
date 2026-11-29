@@ -20,7 +20,6 @@ import type { LoadProvision } from "./provision.ts"
 import type { InlineConfig } from "vite"
 import type { ViteHubCliCommand, ViteHubCliCommandNamespace, ViteHubCliContext, ViteHubCliProvision } from "@vite-hub/internal/cli"
 import type { HostCliRun } from "@vite-hub/internal/host-credentials"
-import type { OperationModuleResolution } from "@vite-hub/internal/operations-vite"
 import type { ProvisionProvider } from "@vite-hub/internal/provision"
 import { cliErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -58,7 +57,10 @@ type ViteHubCliEntrypointStream =
   | { flush: () => unknown, write: (chunk: string | Uint8Array) => unknown }
   | { flush?: never, write: (chunk: string | Uint8Array) => void | PromiseLike<unknown> }
 
-type OperationResolveConfig = Pick<OperationModuleResolution, "alias" | "tsconfigPaths">
+interface OperationResolveConfig {
+  alias?: Readonly<Record<string, string>> | readonly { find: string | RegExp, replacement: string }[]
+  tsconfigPaths?: boolean
+}
 
 interface ViteHubCliLoadedConfig {
   nitro?: unknown
