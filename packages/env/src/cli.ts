@@ -97,7 +97,7 @@ function parseArgs(command: EnvCliCommand, args: string[]): ParsedEnvCliArgs {
 
 function isInspection(value: unknown): value is ServerEnvInspection {
   return v.is(v.object({ entries: v.array(v.object({
-    masked: v.boolean(), path: v.optional(v.string()), provider: v.optional(v.string()), required: v.boolean(),
+    secret: v.boolean(), hasDefault: v.boolean(), path: v.optional(v.string()), provider: v.optional(v.string()), required: v.boolean(),
     source: v.picklist(["env", "literal", "provider"]), status: v.picklist(["available", "defaulted", "error", "invalid", "missing"]),
   })) }), value)
 }
@@ -240,7 +240,7 @@ function writeReport(command: EnvCliCommand, report: EnvCliReport, context: Vite
         isBlockingServerEnvEntry(entry) ? `${entry.status} !` : entry.status,
         displaySource(entry),
         entry.required ? "yes" : "no",
-        entry.masked ? "yes" : "no",
+        entry.secret ? "yes" : "no",
       ]),
     ]))
   }
