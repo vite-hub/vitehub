@@ -78,6 +78,16 @@ export function emulatorUrl(context: BuiltInEnvContext = {}): string | undefined
   return typeof url === "string" ? url : undefined
 }
 
+/**
+ * The AI emulator origin for a model without an AI Gateway key, or undefined. `vite dev` sets `VITEHUB_EMULATE_URL`
+ * when the app sets no `agent.models.emulate` and no key. A production build, or a Vercel OIDC token, never falls back.
+ */
+export function missingKeyEmulatorUrl(context: BuiltInEnvContext = {}): string | undefined {
+  const host = hostContext(context)
+  if (isProduction(host) || readHostEnv(["VERCEL_OIDC_TOKEN"], host)) return
+  return emulatorUrl(context)
+}
+
 /** The route of a model from `languageModel()` or the ChatGPT plan, or undefined for any other model object. */
 export function languageModelRoute(model: unknown): AiGatewayLanguageModelRoute | undefined {
   if (typeof model !== "object" || model === null) return

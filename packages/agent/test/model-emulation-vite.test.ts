@@ -200,8 +200,8 @@ it("shares one emulator between apps whose seeds differ only in key order", asyn
 }, 30_000)
 
 it.each([
-  { name: "an app without emulate after an emulating app", first: hello, second: undefined },
-  { name: "an emulating app after an app without emulate", first: undefined, second: hello },
+  { name: "an app with emulate: false after an emulating app", first: hello, second: false },
+  { name: "an emulating app after an app with emulate: false", first: false, second: hello },
   { name: "an app with another seed", first: hello, second: reply("other", "Another app.") },
 ])("refuses $name in the same process", async ({ first, second }) => {
   await devServer(first)
@@ -247,9 +247,41 @@ it("does not start the emulator for an environment that a CLI creates from a dis
   expect(process.env.VITEHUB_MODELS).toBeUndefined()
 }, 30_000)
 
-it("does not start the emulator without the option", async () => {
-  await devServer(undefined)
+it("answers models without AI_GATEWAY_API_KEY from the emulator when the option is not set", async () => {
+  const { info, close } = await devServer(undefined)
+  const url = process.env.VITEHUB_EMULATE_URL!
+  expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
   expect(process.env.VITEHUB_MODELS).toBeUndefined()
+  expect(info.mock.calls.filter(([message]) => message.includes(url) && message.includes("AI_GATEWAY_API_KEY"))).toHaveLength(1)
+  expect(await invoke("hello there")).toEqual(expect.any(String))
+  const calls = await (await fetch(`${url}/_ai/calls`)).json() as unknown[]
+  expect(calls).toHaveLength(1)
+
+  await close()
+  expect(process.env.VITEHUB_EMULATE_URL).toBeUndefined()
+}, 30_000)
+
+it("keeps the AI Gateway when AI_GATEWAY_API_KEY is set", async () => {
+  vi.stubEnv("AI_GATEWAY_API_KEY", "test-key")
+  await devServer(undefined)
+  expect(process.env.VITEHUB_EMULATE_URL).toBeUndefined()
+  expect(process.env.VITEHUB_MODELS).toBeUndefined()
+}, 30_000)
+
+it("does not start the emulator when the option is false", async () => {
+  await devServer(false)
+  expect(process.env.VITEHUB_EMULATE_URL).toBeUndefined()
+  expect(process.env.VITEHUB_MODELS).toBeUndefined()
+}, 30_000)
+
+it("skips the fallback when the optional packages are missing", async () => {
+  vi.resetModules()
+  vi.doMock("@emulators/ai", () => {
+    throw new Error("Cannot find package '@emulators/ai'")
+  })
+  const { hubAgent: freshHubAgent } = await import("../src/vite.ts")
+  servers.push(await createServer(inline(await app(), freshHubAgent({ models: {} }))))
+  expect(process.env.VITEHUB_EMULATE_URL).toBeUndefined()
 }, 30_000)
 
 it("names the missing optional packages", async () => {

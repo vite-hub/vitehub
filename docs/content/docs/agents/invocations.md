@@ -447,7 +447,7 @@ The Invocation failed. The cause is the error from the Driver, a hook, a Capabil
 
 ### AGENT_MODEL_GATEWAY_UNAUTHENTICATED
 
-A model Driver called the Vercel AI Gateway with no key, or with a key that is not valid. Set `AI_GATEWAY_API_KEY`, or add `agent.models.emulate` rules for dev. See [Run Agents with no AI key](/docs/agents/no-ai-key).
+A model Driver called the Vercel AI Gateway with no key, or with a key that is not valid. Set `AI_GATEWAY_API_KEY` in the Server Env of the deployment. In dev, install `@emulators/core` and `@emulators/ai`, and `vite dev` answers models without a key from the AI emulator. See [Run Agents with no AI key](/docs/agents/no-ai-key).
 
 ### AGENT_RUN_CANCELLED
 

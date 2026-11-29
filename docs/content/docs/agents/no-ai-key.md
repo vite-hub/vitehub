@@ -12,6 +12,15 @@ The AI emulator (`@emulators/ai`) is a local server that speaks the OpenAI and A
 
 Without a key and without the emulator, a model Driver returns [`AGENT_MODEL_GATEWAY_UNAUTHENTICATED`](/docs/agents/diagnostics/agent_model_gateway_unauthenticated).
 
+## Fall back without a key
+
+When the emulator packages are installed and `AI_GATEWAY_API_KEY` is not set, `vite dev` starts the emulator with its default answers. You set no option and no condition in your config or Agent files:
+
+- A model ID without a key answers from the emulator. Set `AI_GATEWAY_API_KEY`, and the same Agent calls the AI Gateway after a restart.
+- Only `VITEHUB_EMULATE_URL` is set, not `VITEHUB_MODELS=emulate`. A model with its own `apiKey`, or a Vercel OIDC token, calls its gateway.
+- A production build never falls back. A model without a key returns `AGENT_MODEL_GATEWAY_UNAUTHENTICATED` with the fix.
+- `agent.models.emulate: false` turns the fallback off. Set `agent.models.emulate` to write your own rules, as below.
+
 ## Turn it on in dev
 
 Install the emulator packages, and `@ai-sdk/openai` for the `openai/*` model ID below:
