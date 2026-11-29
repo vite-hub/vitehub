@@ -16,7 +16,7 @@ icon: i-lucide-code-2
 | `defineEnvProvider` from `vite-hub/env` | Define a read-only provider for outside Env storage. |
 | `loadServerEnv` from `vite-hub/env` | Load one frozen Server Env snapshot, with provider values. |
 | `describeServerEnv` from `vite-hub/env` | List declaration metadata. Reads no values and calls no provider. |
-| `inspectServerEnv` from `vite-hub/env` | Report the status of each value, never the value. |
+| `inspectServerEnv` from `vite-hub/env` | List declaration metadata and the status of each value, never the value. |
 | `isBlockingServerEnvEntry` from `vite-hub/env` | Check if an inspection entry makes `loadServerEnv()` fail. |
 | `usePublicEnv` from `vite-hub/env`, or from `#vitehub/env/public` in browser code | Read generated Public Env. |
 | `useServerEnv` from `vite-hub/env` | Read Server Env in server code. |
@@ -278,10 +278,22 @@ This GitHub token lets the app fetch Sources. It is not the model or shell crede
 
 The Console Env section shows this metadata behind Console access. Host variables stay read-only.
 
-`inspectServerEnv()` loads providers the same way. It reports only paths, descriptions when set, variable names, the variable `name` that supplied an env value, source kinds, provider aliases, masking, required flags, and a status: `available`, `defaulted`, `missing`, `invalid`, or `error`. It never returns values, hashes, lengths, provider keys, or provider errors. Paths match `describeServerEnv()`. `isBlockingServerEnvEntry()` returns `true` when an entry makes `loadServerEnv()` fail: a missing required value, an invalid value, or a failed provider.
+`inspectServerEnv()` loads providers the same way. Each entry has every `describeServerEnv()` field, the variable `name` that supplied an env value, and a status: `available`, `defaulted`, `missing`, `invalid`, or `error`. A setup page needs only this call:
+
+```ts [server/api/setup.get.ts]
+import { defineEventHandler } from "h3"
+import { inspectServerEnv } from "vite-hub/env"
+
+export default defineEventHandler(async (event) => {
+  const { entries } = await inspectServerEnv(event)
+  return entries.map(({ names, description, secret, required, status }) => ({ name: names?.at(-1), description, secret, required, set: status === "available" }))
+})
+```
+
+Inspection never returns values, hashes, lengths, provider keys, or provider errors. Paths match `describeServerEnv()`. `isBlockingServerEnvEntry()` returns `true` when an entry makes `loadServerEnv()` fail: a missing required value, an invalid value, or a failed provider.
 
 From the terminal, run `vitehub env list` or `vitehub env check`. `env check` exits with `1` for any blocking entry, so CI can run it before a release. Both load the stage's Vite env files and never print values. See [CLI](/docs/cli/primitives#inspect-server-env) for options.
 
-To check a running app, such as a deployment, call the `env.inspect` [operation](/docs/console/operations) on its signed RPC endpoint: `vitehub env list --url <app URL>`. It needs the `env` Console section and returns the same entries with `secret`, `blocking`, an overall `ok`, and the `host` that the app runs on, never values. The Console Env section runs it when it opens, for an app in the app's Console and for each linked app in a hosted Console. It shows each entry's host variable names, the name that supplied the value, its status, and a fix for blocking values, such as `vitehub env push --host cloudflare` for a missing variable. An Agent connected to the ViteHub MCP of a Console calls `read_operation` with `env.inspect`.
+To check a running app, such as a deployment, call the `env.inspect` [operation](/docs/console/operations) on its signed RPC endpoint: `vitehub env list --url <app URL>`. It needs the `env` Console section and returns the same entries with `blocking`, an overall `ok`, and the `host` that the app runs on, never values. The Console Env section runs it when it opens, for an app in the app's Console and for each linked app in a hosted Console. It shows each entry's host variable names, the name that supplied the value, its status, and a fix for blocking values, such as `vitehub env push --host cloudflare` for a missing variable. An Agent connected to the ViteHub MCP of a Console calls `read_operation` with `env.inspect`.
 
 Provider reads are read-only and get the caller's abort signal. [Env Bridge](/docs/env/bridge) adds safe replacement, scoped access, and stored activity for managed credentials. Env adds no watches, leases, or caches between requests. A provider must not import the generated Server Env module. Use the `env` snapshot that `read()` gets for its first credential.
