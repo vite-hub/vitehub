@@ -1138,7 +1138,7 @@ describe("built-in Channel discovery", () => {
         export default defineAgent({ channels: { support: ${factory} } })
       `)
       expect(discoverAgentChannelEnv({ rootDir: root }).telegram?.botToken).toEqual({
-        names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true,
+        names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String),
       })
     }
     finally {
@@ -1157,7 +1157,7 @@ describe("built-in Channel discovery", () => {
         export default defineAgent({ channels: { telegram } })
       `)
       expect(discoverAgentChannelEnv({ rootDir: root }).telegram?.botToken).toEqual({
-        names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true,
+        names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String),
       })
     }
     finally {
@@ -1590,9 +1590,9 @@ describe("Forge Server Env discovery", () => {
 it.each(["gitlab", "forgejo"] as const)("discovers and reads the shared %s Channel Env", async kind => {
   expect(uses(`import { ${kind} } from "vite-hub/channels/adapters"; ${kind}({ token: "explicit" })`)).toEqual([{ kind, keys: ["token"] }])
   expect(builtInChannelEnv[kind]).toEqual({
-    baseUrl: { names: [`VITEHUB_${kind.toUpperCase()}_BASE_URL`, `FORGES_${kind.toUpperCase()}_BASE_URL`] },
-    token: { names: [`VITEHUB_${kind.toUpperCase()}_TOKEN`, `FORGES_${kind.toUpperCase()}_TOKEN`], secret: true },
-    webhookSecret: { names: [`VITEHUB_${kind.toUpperCase()}_WEBHOOK_SECRET`, `FORGES_${kind.toUpperCase()}_WEBHOOK_SECRET`], secret: true },
+    baseUrl: { names: [`VITEHUB_${kind.toUpperCase()}_BASE_URL`, `FORGES_${kind.toUpperCase()}_BASE_URL`], description: expect.any(String) },
+    token: { names: [`VITEHUB_${kind.toUpperCase()}_TOKEN`, `FORGES_${kind.toUpperCase()}_TOKEN`], secret: true, description: expect.any(String) },
+    webhookSecret: { names: [`VITEHUB_${kind.toUpperCase()}_WEBHOOK_SECRET`, `FORGES_${kind.toUpperCase()}_WEBHOOK_SECRET`], secret: true, description: expect.any(String) },
   })
   const context = { capabilities: {}, memo: vi.fn(), runtime: "unknown" as const, waitUntil: vi.fn(),
     cloudflare: { env: { [`FORGES_${kind.toUpperCase()}_TOKEN`]: "host-token", [`FORGES_${kind.toUpperCase()}_BASE_URL`]: "https://host.test" } } }
