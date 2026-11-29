@@ -114,8 +114,6 @@ observability.status() // { configured, accepted, failed, dropped, pending, clos
 
 `useObservability()` throws when `vitehub({ observability })` has no `service`.
 
-If you import from `vite-hub/agent/observability`, switch to `vite-hub/observability`. The old path still works as a compatibility alias.
-
 The Capability sends one terminal `$ai_trace` event per invocation, also when preparation fails, with duration, invocation identity, known usage and cost, and status. Streaming usage updates add no extra ones. With an exporter set, internal Agent events skip the global drain to avoid duplicates.
 
 Without `vitehub()`, call `installObservability(options)` from `@vite-hub/agent/observability/host` and pass the returned plugin the Nitro app. `posthog(options)` from `@vite-hub/agent/observability/posthog` creates the exporter.
