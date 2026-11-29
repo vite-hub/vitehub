@@ -13,10 +13,11 @@ export default defineSchedule({
     const { db } = useDatabase()
     const batch = scheduledAt.toISOString()
     const list = await db.select().from(repositories).orderBy(repositories.addedAt)
+    const members = await Promise.all(list.map(repository => createRun(repository, "schedule", batch)))
     await db.insert(batches).values({ id: batch, total: list.length }).onConflictDoNothing()
-    for (const repository of list) {
-      const [error] = await sendQueue("review", { batch, repository })
-      if (error) await digest({ runId: (await createRun(repository, "schedule", batch)).id, failure: { step: "checkout", detail: error.message } })
+    for (const run of members) {
+      const [error] = await sendQueue("review", { runId: run.id })
+      if (error) await digest({ runId: run.id, failure: { step: "checkout", detail: error.message } })
     }
     return { batch, repositories: list.length }
   },

@@ -9,7 +9,7 @@ import { expect, it, vi } from "vitest"
 import review from "../../templates/nuxt/jobs/server/sandbox-tasks/review/index.ts"
 import nightly from "../../templates/nuxt/jobs/server/schedules/nightly-review.ts"
 
-const { sendQueue, writes } = vi.hoisted(() => ({ sendQueue: vi.fn(), writes: [] as unknown[] }))
+const { sendQueue, createRun, writes } = vi.hoisted(() => ({ sendQueue: vi.fn(), createRun: vi.fn(), writes: [] as unknown[] }))
 
 vi.mock("vite-hub/database", () => ({
   useDatabase: () => ({
@@ -22,18 +22,28 @@ vi.mock("vite-hub/database", () => ({
 vi.mock("vite-hub/queue", () => ({ sendQueue }))
 vi.mock("vite-hub/schedule", () => ({ defineSchedule: (definition: unknown) => definition }))
 vi.mock("../../templates/nuxt/jobs/server/databases/default", () => ({ batches: {}, repositories: {} }))
-vi.mock("../../templates/nuxt/jobs/server/utils/runs", () => ({ createRun: vi.fn() }))
+vi.mock("../../templates/nuxt/jobs/server/utils/runs", () => ({ createRun }))
 vi.mock("../../templates/nuxt/jobs/server/utils/digest", () => ({ digest: vi.fn() }))
 
-it("stores the batch size before the first queue delivery", async () => {
+it("stores every batch member before the first queue delivery", async () => {
   const scheduledAt = new Date("2026-11-29T03:00:00Z")
   const batch = scheduledAt.toISOString()
-  sendQueue.mockImplementation(async () => {
-    expect(writes).toEqual([{ id: batch, total: 2 }])
+  createRun.mockImplementation(async (repository: { id: string }, trigger: string, batchId: string) => {
+    const run = { id: `run-${repository.id}`, trigger, batch: batchId }
+    writes.push(run)
+    return run
+  })
+  sendQueue.mockImplementation(async (_queue, { runId }: { runId: string }) => {
+    expect(writes).toEqual([
+      { id: "run-early", trigger: "schedule", batch },
+      { id: "run-late", trigger: "schedule", batch },
+      { id: batch, total: 2 },
+    ])
+    expect(writes).toContainEqual({ id: runId, trigger: "schedule", batch })
     return []
   })
   await expect(nightly.handler({ scheduledAt, id: "nightly-review", idempotencyKey: `schedule:nightly-review:${batch}`, waitUntil: vi.fn() })).resolves.toEqual({ batch, repositories: 2 })
-  expect(sendQueue.mock.calls).toEqual([["review", { batch, repository: { id: "early" } }], ["review", { batch, repository: { id: "late" } }]])
+  expect(sendQueue.mock.calls).toEqual([["review", { runId: "run-early" }], ["review", { runId: "run-late" }]])
 })
 
 it("reports a failed install without running repository scripts", async () => {
