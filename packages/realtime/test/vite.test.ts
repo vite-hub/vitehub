@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -243,24 +243,23 @@ describe("hubRealtime", () => {
     expect(config).toMatchObject({ environments: { nitro: { resolve: { noExternal: expect.arrayContaining([/^nitro/, "yjs", "y-protocols", "lib0", "@tiptap/y-tiptap"]) } } } })
   })
 
-  it("leaves unchanged generated files untouched, so a CLI command does not rebuild the running dev server", async () => {
+  it("generates build-mode CLI handlers without replacing the dev handler", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-vite-"))
     tempDirs.push(root)
     await mkdir(join(root, "server/realtime"), { recursive: true })
     await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
     const { hubRealtime } = await import("../src/vite.ts")
-    const hook = hubRealtime({ driver: "memory" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
-    await hook({ root })
-    const directory = join(root, ".vitehub/nitro/realtime")
-    const files = (await readdir(directory)).map(name => join(directory, name))
-    const written = new Date("2020-01-01T00:00:00Z")
-    await Promise.all(files.map(file => utimes(file, written, written)))
+    const dev = { root, configFile: false, plugins: [hubRealtime()] }
+    await resolveConfig(dev, "serve")
+    const handler = join(root, ".vitehub/nitro/realtime/handler.ts")
+    const before = await readFile(handler, "utf8")
 
-    await hook({ root })
+    const cli = { ...dev, plugins: [hubRealtime()], vitehubCliDiscovery: true }
+    await resolveConfig(cli, "build")
 
-    const modified = await Promise.all(files.map(async file => (await stat(file)).mtime.toISOString()))
-    expect(files.length).toBeGreaterThan(1)
-    expect(new Set(modified)).toEqual(new Set([written.toISOString()]))
+    expect(await readFile(handler, "utf8")).toBe(before)
+    const inspected = await readFile(join(root, ".vitehub/cli/nitro/realtime/handler.ts"), "utf8")
+    expect(inspected).not.toBe(before)
   })
 
   it("requires an explicit driver for a production host without a room driver", async () => {

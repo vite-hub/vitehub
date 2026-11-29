@@ -81,7 +81,7 @@ async function collectGeneratedTypeFiles(
       if (isUnresolvableDirectory(error)) return false
       throw error
     }))
-    if (isDirectory && !(directory === root && entry.name === "data") && !isRetainedSourceDirectory(entry.name)) {
+    if (isDirectory && !(directory === root && ["data", "cli", "test"].includes(entry.name)) && !isRetainedSourceDirectory(entry.name)) {
       for (const file of await collectGeneratedTypeFiles(path, root, visitedDirectories)) files.push(file)
     }
     else if (entry.isFile() && entry.name.endsWith(".d.ts")) {

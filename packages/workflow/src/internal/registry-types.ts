@@ -1,11 +1,9 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { dirname, relative, resolve } from "pathe"
+import { dirname, relative } from "pathe"
 
 import { toStepPropertyName } from "../runtime/execute.ts"
 
 import type { DiscoveredWorkflowDefinition } from "../types.ts"
-
-export const workflowTypesFile = ".vitehub/workflow.d.ts"
 
 const sourceFilePattern = /\.(?:c|m)?[jt]s$/i
 const javaScriptFilePattern = /\.(?:c|m)?js$/i
@@ -65,8 +63,7 @@ function isAgentWorkflow(definition: DiscoveredWorkflowDefinition): boolean {
  * Writes `.vitehub/workflow.d.ts` when its contents change. Keep an empty declaration before the first
  * folder step so ViteHub's types entry can reference it throughout a development session.
  */
-export async function writeWorkflowTypes(root: string, definitions: DiscoveredWorkflowDefinition[], importBase = "@vite-hub/workflow"): Promise<void> {
-  const file = resolve(root, workflowTypesFile)
+export async function writeWorkflowTypes(file: string, definitions: DiscoveredWorkflowDefinition[], importBase = "@vite-hub/workflow"): Promise<void> {
   const contents = createWorkflowTypes(file, definitions, importBase)
   const current = await readFile(file, "utf8").catch(() => undefined)
   if (current === contents) return

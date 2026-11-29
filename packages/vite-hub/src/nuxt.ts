@@ -206,6 +206,7 @@ type NuxtLike = {
     vite?: UserConfig & { vue?: Record<string, unknown> }
     vitehub?: ViteHubNuxtOptions
     vitehubCliDiscovery?: true
+    vitehubNodeTest?: true
     watch?: string[]
     typescript?: Record<string, unknown>
   }
@@ -781,6 +782,7 @@ async function applyNitroConfig(
     // A CLI command loads the project while its dev server may run. Plugins that see the flag do not rewrite the
     // generated files that the dev server watches, as they do when the CLI resolves a plain Vite config.
     if (nuxt.options.vitehubCliDiscovery) config.vitehubCliDiscovery = true
+    if (nuxt.options.vitehubNodeTest) Reflect.set(config, "vitehubNodeTest", true)
   }
   restoreReplayOwnership()
   config.build ??= {}
@@ -1179,6 +1181,8 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     [VITEHUB_SERVER_DIRS]?: string[]
     [VITEHUB_APP_BASE_URL]?: string
   }
+  if (nuxt.options.vitehubCliDiscovery) Reflect.set(viteConfig, "vitehubCliDiscovery", true)
+  if (nuxt.options.vitehubNodeTest) Reflect.set(viteConfig, "vitehubNodeTest", true)
   const secondaryProjectRoots = [...new Set([
     ...configuredProjectRoots(options, rootDir, viteRoot),
     ...(options.connections ? [viteRoot] : []),
@@ -1189,12 +1193,12 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     ...secondaryProjectRoots
       .map(root => relative(nuxt.options.buildDir, join(root, ".vitehub/**/*.d.ts"))),
   ]
-  const generatedData = secondaryProjectRoots
-    .map(root => relative(nuxt.options.buildDir, join(root, ".vitehub/data/**/*.d.ts")))
-  addTypeScriptDefaults(nuxt.options, generatedTypes, generatedData)
+  const excludedGeneratedTypes = secondaryProjectRoots.flatMap(root => ["data", "cli", "test"]
+    .map(directory => relative(nuxt.options.buildDir, join(root, ".vitehub", directory, "**/*.d.ts"))))
+  addTypeScriptDefaults(nuxt.options, generatedTypes, excludedGeneratedTypes)
   // Code under shared/ can type-import server files, such as server/auth.ts, which use the generated declarations.
-  addTypeScriptDefaults(nuxt.options, generatedTypes, generatedData, "sharedTsConfig")
-  addTypeScriptDefaults((nuxt.options.nitro ??= {}), generatedTypes, generatedData)
+  addTypeScriptDefaults(nuxt.options, generatedTypes, excludedGeneratedTypes, "sharedTsConfig")
+  addTypeScriptDefaults((nuxt.options.nitro ??= {}), generatedTypes, excludedGeneratedTypes)
   // Nuxt excludes `node_modules`, so it drops these declarations from `include` in an installed app.
   // A `/// <reference>` in the declaration files that Nuxt writes loads them anyway.
   if (plan.host === "cloudflare") {
@@ -1307,7 +1311,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const retainedKVPlugin = replayPlugins.find(plugin => plugin.name === "@vite-hub/kv/vite")
   const envPlugin = replayPlugins.find(plugin => plugin.name === "@vite-hub/env/vite") as Plugin & {
     api?: {
-      prepareTypes?: (declarations: EnvDeclarations | undefined, viteRoot: string) => Promise<void>
+      prepareTypes?: (declarations: EnvDeclarations | undefined, viteRoot: string, config: object) => Promise<void>
       resolveDeclarations?: (config: object) => EnvDeclarations | undefined
       resolveProjectRoot?: (viteRoot: string) => string
     }
@@ -1315,7 +1319,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   if (envPlugin) {
     for (const plugin of replayPlugins) deploymentOutputEnvPluginHandler(plugin)?.(envPlugin)
   }
-  if (options.env !== false && !nuxt.options.vitehubCliDiscovery) await envPlugin?.api?.prepareTypes?.(envPlugin.api.resolveDeclarations?.(viteConfig), viteRoot)
+  if (options.env !== false) await envPlugin?.api?.prepareTypes?.(envPlugin.api.resolveDeclarations?.(viteConfig), viteRoot, viteConfig)
   const emailPluginCandidate: unknown = replayPlugins.find(plugin => plugin.name === "@vite-hub/email/vite")
   // SAFETY: The plugin name identifies the ViteHub Email plugin and its public preparation API.
   const emailPlugin = emailPluginCandidate as
@@ -1463,7 +1467,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     }
   }
   const generatedAliases: Record<string, string> = {
-    ...(options.env === false ? {} : createEnvImportAliases({ projectRoot: envProjectRoot })),
+    ...(options.env === false ? {} : createEnvImportAliases({ projectRoot: envProjectRoot }, nuxt.options)),
     ...(!nuxt.options.dev ? Object.fromEntries(Object.entries(emailTemplatePaths).map(([name, path]) => [
         `#vitehub/emails/${name}`,
         path,
@@ -1497,7 +1501,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       hasReplayedDatabaseDiscoveryRoot,
       replayedDatabaseDiscoveryRoot,
     } = await applyNitroConfig(replayPlugins, config, nuxt, projectRoot, hint => nextHints.push(hint))
-    if (options.env !== false) await envPlugin?.api?.prepareTypes?.(envPlugin.api.resolveDeclarations?.(replayConfig), viteRoot)
+    if (options.env !== false) await envPlugin?.api?.prepareTypes?.(envPlugin.api.resolveDeclarations?.(replayConfig), viteRoot, replayConfig)
     // The replayed hooks can write declarations, such as the Blob store names. `nuxt prepare` builds nothing after this
     // hook, so reference them in `.vitehub/types.d.ts` now.
     await typesPlugin?.api?.prepareTypes?.({ projectRoot })

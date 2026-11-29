@@ -127,21 +127,22 @@ describe("Workflow dev registry", () => {
     expect(registry).toContain("server/workflows/welcome.ts")
   })
 
-  it("leaves the registry that the dev server wrote unchanged when a CLI command loads the project", async () => {
+  it.each(["cli", "test"])("generates a current %s registry without replacing the dev registry", async (scope) => {
     const projectRoot = await createApp()
     const directory = join(projectRoot, workflowDevGeneratedDir)
-    await mkdir(directory, { recursive: true })
     const registry = join(directory, "dev-registry.mjs")
-    const plugin = join(directory, "dev-plugin.mjs")
-    await writeFile(registry, "export default 'from the dev server'\n")
-    await writeFile(plugin, "export default () => {}\n")
-    const config: Record<string, unknown> = { nitro: {}, root: projectRoot, vitehubCliDiscovery: true }
+    await configHook({ driver: "vercel" })({ nitro: {}, root: projectRoot }, { command: "serve", mode: "development" })
+    const before = await readFile(registry, "utf8")
+    await writeFile(join(projectRoot, "server/workflows/second.ts"), workflowModule("second"))
+    const config: Record<string, unknown> = { nitro: {}, root: projectRoot, vitehubCliDiscovery: true, vitehubNodeTest: scope === "test" }
 
-    await configHook({ driver: "openworkflow" })(config, { command: "serve", mode: "development" })
+    const result = await configHook({ driver: "vercel" })(config, { command: "serve", mode: "test" })
 
-    expect(config.nitro).toMatchObject({ plugins: [plugin] })
-    expect(await readFile(registry, "utf8")).toBe("export default 'from the dev server'\n")
-    expect(await readFile(plugin, "utf8")).toBe("export default () => {}\n")
+    const isolated = join(projectRoot, ".vitehub", scope, "nitro/workflow")
+    expect(config.nitro).toMatchObject({ plugins: [join(isolated, "dev-plugin.mjs")] })
+    expect(result).toMatchObject({ test: { setupFiles: [join(isolated, "test-setup.mjs")] } })
+    expect(await readFile(join(isolated, "dev-registry.mjs"), "utf8")).toContain('"second"')
+    expect(await readFile(registry, "utf8")).toBe(before)
   })
 
   it("discovers Workflows from the resolved project root for a nested Vite root", async () => {

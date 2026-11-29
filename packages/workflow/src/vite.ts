@@ -10,7 +10,7 @@ import { resolve } from "node:path"
 import { encodeProviderOutputAliases, resolveViteHubBundleDefines } from "@vite-hub/internal/build/bundle-options"
 import { contributeProviderDeploymentOutput, createDefaultCloudflareOutputRoot, createDefaultVercelOutputRoot, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, getProviderOutputCatalog, getProviderRuntimeModule, getVercelRuntimePackages, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { providerOutputAliasSources, removeProviderOutputArtifactDir, retainProviderOutputAliases, retainProviderOutputSources } from "@vite-hub/internal/build/provider-output-sources"
-import { collectViteHubProviderImportAliases, createNoExternalAddition, createProviderOutputEnvironmentOwner, isServerEnvironment, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { collectViteHubProviderImportAliases, createNoExternalAddition, createProviderOutputEnvironmentOwner, isServerEnvironment, resolveNitroVercelFunctionName, resolveViteHubGeneratedDir, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { normalizeHosting } from "@vite-hub/internal/hosting"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { errorCode } from "@vite-hub/internal/runtime/request-log"
@@ -21,7 +21,7 @@ import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deploym
 import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { OperationContributionEntry } from "@vite-hub/internal/operations"
 import { inspectWorkflowDefinitions, inspectWorkflowResources } from "./inspect.ts"
-import { discoverWorkflowDevDefinitions, registersAgentWorkflows, workflowDevGeneratedDir, workflowTestSetupFile, writeWorkflowDevRegistryFiles } from "./internal/dev-registry.ts"
+import { discoverWorkflowDevDefinitions, registersAgentWorkflows, workflowTestSetupFile, writeWorkflowDevRegistryFiles } from "./internal/dev-registry.ts"
 import { writeWorkflowTypes } from "./internal/registry-types.ts"
 import { addVercelWorkflowNitroRoutes, assertVercelWorkflowsRunNatively, createCloudflareWorkflowNitroConfig, createOptionalPackagesPlugin, createVercelWorkflowModuleTransform, createVercelWorkflowTransformPlugin, discoverWorkflowProviderSources, generateWorkflowProviderOutputs, hasVercelNativeWorkflowEntry, resolveVercelWorkflowWorld, resolveWorkflowProviderOutputs, workflowPackageName, writeProviderEntries } from "./internal/vite-build.ts"
 
@@ -348,7 +348,8 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
   }
 
   let configPlugins: unknown
-  let cliDiscovery = false
+  let generationConfig: object = {}
+  const generatedDirectory = (root: string) => resolveViteHubGeneratedDir(root, generationConfig)
 
   async function writeDevRegistry(rootDir: string, workflow: false | ResolvedWorkflowOptions | undefined, vercel?: WorkflowVercelNitroRegistry) {
     return await writeWorkflowDevRegistryFiles({
@@ -359,8 +360,8 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
       dev: !startupBuild,
       importBase: internalOptions.importBase,
       projectRoot: rootDir,
+      directory: resolve(generatedDirectory(rootDir), "nitro/workflow"),
       pluginPath: devStartupPlugin,
-      keepExisting: cliDiscovery,
       vercel,
       workflow,
     })
@@ -404,7 +405,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         const buildConfig = config as typeof config & { __vitehubWorkflowServerDirs?: string[] }
         buildConfig.__vitehubWorkflowServerDirs = serverDirs
         startupBuild = env.command === "build"
-        cliDiscovery = Reflect.get(config, "vitehubCliDiscovery") === true
+        generationConfig = config
         configPlugins = config.plugins
         if (startupBuild && internalOptions.hosting) resolveWorkflow(workflow)
         devWorkflow = resolveDevWorkflow()
@@ -418,7 +419,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         Reflect.set(config, "nitro", kit.config)
         if (process.env.VITEST) {
           const testConfig: UserConfig & { test: { setupFiles: string[] } } = {
-            test: { setupFiles: [resolve(devRootDir, workflowDevGeneratedDir, workflowTestSetupFile)] },
+            test: { setupFiles: [resolve(generatedDirectory(devRootDir), "nitro/workflow", workflowTestSetupFile)] },
           }
           return testConfig
         }
@@ -429,12 +430,13 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
       const workflowConfig = devWorkflow
       if (!rootDir || !workflowConfig) return
       const watchedDirectories = (serverDirs ?? [resolve(rootDir, "server")]).map(directory => resolve(rootDir, directory))
+      const generatedDir = generatedDirectory(rootDir)
+      const registryPath = resolve(generatedDir, "nitro/workflow/dev-registry.mjs").replace(/\\/g, "/")
       server.watcher.add([...watchedDirectories, rootDir])
       const refresh = async (path: string) => {
         const file = path.replace(/\\/g, "/")
-        if (file.includes(`/${workflowDevGeneratedDir}/`)) return
+        if (file.startsWith(`${resolve(rootDir, ".vitehub").replace(/\\/g, "/")}/`)) return
         const environment = server.environments.nitro ?? server.environments.ssr
-        const registryPath = resolve(rootDir, workflowDevGeneratedDir, "dev-registry.mjs").replace(/\\/g, "/")
         const modules = [...(environment?.moduleGraph.getModulesByFile(file) ?? [])]
         const visited = new Set<typeof modules[number]>()
         let registryDependency = false
@@ -452,10 +454,10 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         const definitionFile = /\.(?:c|m)?[jt]s$/i.test(file) && /(?:\/workflows\/|\.workflow\.|\/agents\/|\.agent\.)/i.test(file)
         if (!definitionFile && !registryDependency) return
         const { changed } = await writeDevRegistry(rootDir, workflowConfig)
-        await writeWorkflowTypes(rootDir, discoverWorkflowDevDefinitions(rootDir, serverDirs, registersAgentWorkflows(workflowConfig)), internalOptions.importBase)
+        await writeWorkflowTypes(resolve(generatedDir, "workflow.d.ts"), discoverWorkflowDevDefinitions(rootDir, serverDirs, registersAgentWorkflows(workflowConfig)), internalOptions.importBase)
         const filesToInvalidate = new Set([
           ...changed,
-          resolve(rootDir, workflowDevGeneratedDir, "dev-registry.mjs"),
+          registryPath,
         ].map(file => file.replace(/\\/g, "/")))
         let invalidated = false
         for (const changedFile of filesToInvalidate) {
@@ -524,7 +526,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
       }
       const typesRoot = devRootDir ?? resolveViteHubProjectRoot(config.root)
       const typesWorkflow = devRootDir ? devWorkflow : resolveDevWorkflow()
-      await writeWorkflowTypes(typesRoot, workflow === false ? [] : discoverWorkflowDevDefinitions(typesRoot, buildServerDirs, registersAgentWorkflows(typesWorkflow)), internalOptions.importBase)
+      await writeWorkflowTypes(resolve(resolveViteHubGeneratedDir(typesRoot, config), "workflow.d.ts"), workflow === false ? [] : discoverWorkflowDevDefinitions(typesRoot, buildServerDirs, registersAgentWorkflows(typesWorkflow)), internalOptions.importBase)
     },
     configEnvironment(name, config) {
       if (!isServerEnvironment(name, config)) {

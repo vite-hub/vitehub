@@ -4,7 +4,7 @@ import { createRequire } from "node:module"
 import { dirname, join, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import type { InlineConfig } from "vite"
 
 import { createCliDiscoveryNitroCloser, viteCliProjectConfig } from "@vite-hub/internal/cli"
@@ -16,20 +16,23 @@ type LoadNuxt = (options: { overrides?: Record<string, unknown> }) => Promise<{ 
 const roots: string[] = []
 const settled = new Date("2020-01-01T00:00:00Z")
 const nuxtAppManifest = join(".nuxt", "manifest")
+const cliOutput = join(".vitehub", "cli")
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 const vitehubOptions = `{
   host: "node",
-  env: { server: { dryRun: env.boolean({ default: true }) } },
+  env: { server: { dryRun: env.boolean({ default: true }), theme: process.env.VITEHUB_DISCOVERY_TEST_THEME || "dev-theme" } },
   queue: true,
   realtime: true,
   workflow: true,
 }`
 
 const sources: Record<string, string> = {
+  ".env.preview": "VITEHUB_DISCOVERY_TEST_THEME=preview-theme\n",
   "package.json": `{ "type": "module" }\n`,
   "server/queues/welcome-email.ts": `import { defineQueue } from "vite-hub/queue"\nexport default defineQueue<{ email: string }>({ handler: async () => {} })\n`,
   "server/realtime/docs.ts": `import { defineRealtime } from "vite-hub/realtime"\nexport default defineRealtime({})\n`,
@@ -68,7 +71,10 @@ async function settle(root: string) {
 }
 
 async function snapshot(root: string) {
-  const files = (await projectFiles(root)).filter(file => !relative(root, file).startsWith(nuxtAppManifest))
+  const files = (await projectFiles(root)).filter((file) => {
+    const path = relative(root, file)
+    return !path.startsWith(nuxtAppManifest) && !path.startsWith(cliOutput)
+  })
   const entries = await Promise.all(files.map(async (file) => {
     const [contents, info] = await Promise.all([readFile(file), stat(file)])
     return [relative(root, file), `${createHash("sha256").update(contents).digest("hex")} ${info.mtimeMs}`] as const
@@ -98,7 +104,7 @@ async function loadDevServerNuxt(root: string): Promise<LoadNuxt> {
   return options => kit.loadNuxt({ ...options, overrides: { ...options.overrides, vitehubCliDiscovery: false } })
 }
 
-describe("CLI discovery writes no files", () => {
+describe("CLI discovery preserves dev-owned files", () => {
   it.each(Object.keys(forms) as (keyof typeof forms)[])("leaves every file of a %s project that the dev server prepared unchanged", async (form) => {
     const root = await createProject(form)
     await loadViteHubCliConfig(root, "serve", undefined, {
@@ -111,5 +117,26 @@ describe("CLI discovery writes no files", () => {
     await loadViteHubCliConfig(root, "serve")
 
     expect(await snapshot(root)).toEqual(before)
+    expect(await readFile(join(root, cliOutput, "nitro/realtime/handler.ts"), "utf8")).toBeTruthy()
+  }, 120_000)
+
+  it("isolates Nuxt build and stage-specific discovery from dev output", async () => {
+    vi.stubEnv("VITEHUB_DISCOVERY_TEST_THEME", undefined)
+    const root = await createProject("nuxt")
+    await loadViteHubCliConfig(root, "serve", undefined, {
+      loadNuxt: await loadDevServerNuxt(root),
+      resolveViteConfig: startDevServer,
+    })
+    await settle(root)
+    const before = await snapshot(root)
+    const devHandler = await readFile(join(root, ".vitehub/nitro/realtime/handler.ts"), "utf8")
+
+    await loadViteHubCliConfig(root, "build")
+    expect(await readFile(join(root, cliOutput, "nitro/realtime/handler.ts"), "utf8")).not.toBe(devHandler)
+    expect((await snapshot(root))[join(".vitehub", "nitro/realtime/handler.ts")]).toBe(before[join(".vitehub", "nitro/realtime/handler.ts")])
+
+    await loadViteHubCliConfig(root, "serve", "preview")
+    expect(await readFile(join(root, cliOutput, "env/server.mjs"), "utf8")).toContain("preview-theme")
+    expect((await snapshot(root))[join(".vitehub", "env/server.mjs")]).toBe(before[join(".vitehub", "env/server.mjs")])
   }, 120_000)
 })

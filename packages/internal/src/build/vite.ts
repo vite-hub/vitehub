@@ -392,6 +392,13 @@ export function resolveViteHubGeneratedRoot(config: {
     : resolve(resolveViteHubProjectRoot(config.root ?? process.cwd()), ".vitehub")
 }
 
+export function resolveViteHubGeneratedDir(projectRoot: string, config: object = {}): string {
+  const root = resolve(projectRoot, ".vitehub")
+  if (Reflect.get(config, "vitehubNodeTest") === true) return resolve(root, "test")
+  if (Reflect.get(config, "vitehubCliDiscovery") === true) return resolve(root, "cli")
+  return root
+}
+
 function hasProjectRootDirectoryMarker(root: string): boolean {
   for (const marker of projectRootDirectoryMarkers) {
     try {
@@ -438,35 +445,35 @@ export function installsPackage(root: string, name: string): boolean {
   }
 }
 
-export function viteHubEnvAmbientTypesPath(root: string): string {
-  return resolve(root, ".vitehub", "types", "env.d.ts")
+export function viteHubEnvAmbientTypesPath(root: string, config?: object): string {
+  return resolve(resolveViteHubGeneratedDir(root, config), "types", "env.d.ts")
 }
 
-export function viteHubEnvPublicModulePath(root: string): string {
-  return resolve(root, ".vitehub", "env", "public.mjs")
+export function viteHubEnvPublicModulePath(root: string, config?: object): string {
+  return resolve(resolveViteHubGeneratedDir(root, config), "env", "public.mjs")
 }
 
-export function viteHubEnvPublicModuleTypesPath(root: string): string {
-  return resolve(root, ".vitehub", "env", "public.d.ts")
+export function viteHubEnvPublicModuleTypesPath(root: string, config?: object): string {
+  return resolve(resolveViteHubGeneratedDir(root, config), "env", "public.d.ts")
 }
 
-export function viteHubEnvServerModulePath(root: string): string {
-  return resolve(root, ".vitehub", "env", "server.mjs")
+export function viteHubEnvServerModulePath(root: string, config?: object): string {
+  return resolve(resolveViteHubGeneratedDir(root, config), "env", "server.mjs")
 }
 
-export function viteHubEnvDescriptionModulePath(root: string): string {
-  return resolve(root, ".vitehub", "env", "description.mjs")
+export function viteHubEnvDescriptionModulePath(root: string, config?: object): string {
+  return resolve(resolveViteHubGeneratedDir(root, config), "env", "description.mjs")
 }
 
-export function viteHubEnvServerModuleTypesPath(root: string): string {
-  return resolve(root, ".vitehub", "env", "server.d.ts")
+export function viteHubEnvServerModuleTypesPath(root: string, config?: object): string {
+  return resolve(resolveViteHubGeneratedDir(root, config), "env", "server.d.ts")
 }
 
-export function createViteHubEnvImportAliases(root: string): Record<string, string> {
+export function createViteHubEnvImportAliases(root: string, config?: object): Record<string, string> {
   return {
-    [VITEHUB_ENV_PUBLIC_ID]: viteHubEnvPublicModulePath(root),
-    [VITEHUB_ENV_SERVER_ID]: viteHubEnvServerModulePath(root),
-    [VITEHUB_ENV_DESCRIPTION_ID]: viteHubEnvDescriptionModulePath(root),
+    [VITEHUB_ENV_PUBLIC_ID]: viteHubEnvPublicModulePath(root, config),
+    [VITEHUB_ENV_SERVER_ID]: viteHubEnvServerModulePath(root, config),
+    [VITEHUB_ENV_DESCRIPTION_ID]: viteHubEnvDescriptionModulePath(root, config),
   }
 }
 

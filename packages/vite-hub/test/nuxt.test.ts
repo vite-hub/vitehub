@@ -4524,7 +4524,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
 
     // SAFETY: The module initializes Nuxt's TypeScript options before setup completes.
     const tsConfig = {
-      exclude: ["../apps/api/.vitehub/data/**/*.d.ts"],
+      exclude: ["../apps/api/.vitehub/data/**/*.d.ts", "../apps/api/.vitehub/cli/**/*.d.ts", "../apps/api/.vitehub/test/**/*.d.ts"],
       include: ["../.vitehub/types.d.ts", "../apps/api/.vitehub/**/*.d.ts"],
     }
     expect((nuxt.options as typeof nuxt.options & { typescript: Record<string, unknown> }).typescript).toMatchObject({
@@ -4611,11 +4611,11 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await viteHubNuxtModule({ env: { server: { githubToken } }, host: "node" } as never, nuxt)
 
     expect(resolveDeclarations).toHaveBeenCalledWith(nuxt.options.vite)
-    expect(prepareEnvTypes).toHaveBeenCalledWith({ server: { githubToken } }, `${tmp}/vitehub-nuxt`)
+    expect(prepareEnvTypes).toHaveBeenCalledWith({ server: { githubToken } }, `${tmp}/vitehub-nuxt`, nuxt.options.vite)
     expect(steps).toEqual(["env", "types"])
   })
 
-  it("leaves the Env files that the dev server wrote alone during CLI discovery", async () => {
+  it("prepares Env types with CLI discovery ownership", async () => {
     const prepareEnvTypes = vi.fn()
     const githubToken = { source: "GITHUB_TOKEN" }
     mocks.vitehub.mockReturnValue([
@@ -4630,7 +4630,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     // SAFETY: The test exercises runtime support for an Env option not present in the Nuxt schema yet.
     await viteHubNuxtModule({ env: { server: { githubToken } }, host: "node" } as never, nuxt)
 
-    expect(prepareEnvTypes).not.toHaveBeenCalled()
+    expect(prepareEnvTypes).toHaveBeenCalledWith({ server: { githubToken } }, `${tmp}/vitehub-nuxt`, expect.objectContaining({ vitehubCliDiscovery: true }))
   })
 
   it("removes disabled Email types before collecting generated declarations", async () => {
@@ -4917,7 +4917,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     // SAFETY: The module initializes Nuxt's TypeScript options before setup completes.
     expect((nuxt.options as typeof nuxt.options & { typescript: Record<string, unknown> }).typescript).toMatchObject({
       tsConfig: {
-        exclude: ["../apps/api/.vitehub/data/**/*.d.ts", "../packages/config/.vitehub/data/**/*.d.ts"],
+        exclude: expect.arrayContaining(["../apps/api/.vitehub/data/**/*.d.ts", "../packages/config/.vitehub/data/**/*.d.ts"]),
         include: ["../.vitehub/types.d.ts", "../apps/api/.vitehub/**/*.d.ts", "../packages/config/.vitehub/**/*.d.ts"],
       },
     })
@@ -4934,7 +4934,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     // SAFETY: The module initializes Nuxt's TypeScript options before setup completes.
     expect((nuxt.options as typeof nuxt.options & { typescript: Record<string, unknown> }).typescript).toMatchObject({
       tsConfig: {
-        exclude: ["../app/packages/config/.vitehub/data/**/*.d.ts"],
+        exclude: expect.arrayContaining(["../app/packages/config/.vitehub/data/**/*.d.ts"]),
         include: ["../.vitehub/types.d.ts", "../app/packages/config/.vitehub/**/*.d.ts"],
       },
     })
@@ -4951,7 +4951,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     // SAFETY: The module initializes Nuxt's TypeScript options before setup completes.
     expect((nuxt.options as typeof nuxt.options & { typescript: Record<string, unknown> }).typescript).toMatchObject({
       tsConfig: {
-        exclude: ["../packages/db/.vitehub/data/**/*.d.ts"],
+        exclude: expect.arrayContaining(["../packages/db/.vitehub/data/**/*.d.ts"]),
         include: ["../.vitehub/types.d.ts", "../packages/db/.vitehub/**/*.d.ts"],
       },
     })

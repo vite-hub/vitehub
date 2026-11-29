@@ -106,9 +106,9 @@ function localDevWorkflowOptions(workflow: ResolvedWorkflowOptions): ResolvedWor
   return { ...workflow, sqlite: { ...workflow.sqlite, path: defaultOpenWorkflowSqlitePath } }
 }
 
-async function writeIfChanged(file: string, contents: string, keepExisting: boolean): Promise<boolean> {
+async function writeIfChanged(file: string, contents: string): Promise<boolean> {
   const current = await readFile(file, "utf8").catch(() => undefined)
-  if (current === contents || (keepExisting && current !== undefined)) return false
+  if (current === contents) return false
   await writeFile(file, contents, "utf8")
   return true
 }
@@ -127,8 +127,7 @@ export interface WorkflowDevRegistryFilesOptions {
   projectRoot: string
   /** Retain the startup path Nitro read before final Vite configuration. */
   pluginPath?: string
-  /** A CLI command loads the project while its dev server may run, so files that exist stay as the dev server wrote them. */
-  keepExisting?: boolean
+  directory?: string
   /** Undefined reserves an inert bootstrap until the final build configuration is known. */
   workflow: false | ResolvedWorkflowOptions | undefined
   /** A Nitro build for Vercel installs this registry. */
@@ -148,7 +147,7 @@ export interface WorkflowDevRegistryFiles {
  * not change are not written again.
  */
 export async function writeWorkflowDevRegistryFiles(options: WorkflowDevRegistryFilesOptions): Promise<WorkflowDevRegistryFiles> {
-  const directory = resolve(options.projectRoot, workflowDevGeneratedDir)
+  const directory = options.directory ?? resolve(options.projectRoot, workflowDevGeneratedDir)
   await mkdir(directory, { recursive: true })
   const names = generatedFilesSeparatePerCommand[options.dev ? "dev" : "build"]
   const registry = resolve(directory, names.registry)
@@ -181,7 +180,7 @@ export async function writeWorkflowDevRegistryFiles(options: WorkflowDevRegistry
   }
   const changed: string[] = []
   for (const [file, contents] of files) {
-    if (await writeIfChanged(file, contents, options.keepExisting === true)) changed.push(file)
+    if (await writeIfChanged(file, contents)) changed.push(file)
   }
   return { changed, plugin: options.pluginPath ?? plugin }
 }

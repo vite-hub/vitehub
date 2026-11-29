@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs"
-import { mkdir } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { basename, dirname, relative, resolve } from "node:path"
 
-import { createRuntimeRegistryContents, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
+import { createRuntimeRegistryContents } from "@vite-hub/internal/definition-catalog"
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
-import { VITEHUB_SERVER_DIRS, isProductionBuild, resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
+import { VITEHUB_SERVER_DIRS, isProductionBuild, resolveViteHubGeneratedDir, resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
@@ -213,7 +213,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
 
   async function writeHandlerFiles(files: NonNullable<typeof handlerFiles>) {
     const contents = renderNodeFiles({ ...files, database: files.postgres ? databaseImport : undefined })
-    await Promise.all(contents.map(([file, source]) => writeFileIfChanged(file, source)))
+    await Promise.all(contents.map(([file, source]) => writeFile(file, source)))
   }
 
   async function updateNodeHandler(shared: boolean) {
@@ -269,7 +269,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       const host = resolveHost({ nitro })
       const provider = getHostingProvider(host)
       const driver = options.driver || "auto"
-      const directory = resolve(root, ".vitehub/nitro/realtime")
+      const directory = resolve(resolveViteHubGeneratedDir(root, config), "nitro/realtime")
       const build = isProductionBuild(config, environment)
       const shared = host === "vercel"
       const node = !host || host === "node" || shared
@@ -323,7 +323,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       handlerFiles = { busPlugin, handlerFile, importBase, namespace, nodeDriver, postgres, registryFile, shared: false }
       await mkdir(directory, { recursive: true })
       await Promise.all([
-        writeFileIfChanged(registryFile, createRuntimeRegistryContents(registryFile, definitions)),
+        writeFile(registryFile, createRuntimeRegistryContents(registryFile, definitions)),
         writeHandlerFiles(handlerFiles),
       ])
 
@@ -335,7 +335,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
         inspectionDriver = "cloudflare"
         configureCloudflareRealtime(nitro)
         durablePlugin = resolve(directory, "durable-object.mjs")
-        await writeFileIfChanged(durablePlugin, [
+        await writeFile(durablePlugin, [
           "export default (nitroApp) => {",
           "  nitroApp.hooks.hook(\"cloudflare:durable:init\", (_durable, { state }) => {",
           "    // Answer the clients' keepalive without waking the Durable Object from hibernation.",

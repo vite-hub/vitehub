@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { cp, mkdtemp, rm } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -23,10 +23,14 @@ it("runs an app's route test against the vite-hub/test backends", async () => {
 }, 120_000)
 
 // The same app test under Node's own runner: `vite-hub/test/register` gives Node the modules that `vitehub()` generates.
-it("runs an app's route test with node --test", async () => {
+it("runs an app's route test with node --test without reusing its stale dev Workflow registry", async () => {
   const root = await mkdtemp(join(dirname(fixture), "app-test-node-"))
   try {
     await Promise.all(["server", "test", "vite.config.ts"].map(name => cp(join(fixture, name), join(root, name), { recursive: true })))
+    const devRegistry = join(root, ".vitehub/nitro/workflow/dev-registry.mjs")
+    const staleRegistry = "export default {}\n"
+    await mkdir(dirname(devRegistry), { recursive: true })
+    await writeFile(devRegistry, staleRegistry)
     const { stdout } = await promisify(execFile)(process.execPath, ["--import", "vite-hub/test/register", "--test", "test/node/signup.test.ts", "test/node/mode.test.ts"], {
       cwd: root,
       env: { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST") && name !== "NODE_ENV")), NO_COLOR: "1" },
@@ -35,6 +39,7 @@ it("runs an app's route test with node --test", async () => {
     expect(stdout).toContain("resolves the app config in test mode, as Vitest does")
     expect(stdout).toContain("ℹ pass 4")
     expect(stdout).toContain("ℹ fail 0")
+    expect(await readFile(devRegistry, "utf8")).toBe(staleRegistry)
   }
   finally {
     await rm(root, { force: true, recursive: true })
