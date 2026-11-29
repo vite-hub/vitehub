@@ -169,6 +169,27 @@ it("starts the Container again after the start failure expires", async () => {
   expect(container.starts).toBe(2);
 });
 
+it("reports a stopped Container when Cloudflare has no failure detail", async () => {
+  vi.useFakeTimers();
+  const container = readyContainer();
+  const start = container.start.bind(container);
+  const object = sandboxObject(Object.assign(container, {
+    exec: () => new Promise<never>(() => {}),
+    start() {
+      start();
+      setTimeout(() => { container.running = false; }, 20);
+    },
+  }));
+
+  const result = expect(object.exec("echo hi")).rejects.toMatchObject({
+    code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED",
+    data: { detail: "The Sandbox Container stopped before it ran a command.", retryable: false },
+  });
+  await vi.advanceTimersByTimeAsync(1_000);
+  await result;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("answers a slow start with a cold-start error that the client retries, and the retry waits for the same start", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setTimeout"] });
   const container = containerThatStopsWhileStarting();
