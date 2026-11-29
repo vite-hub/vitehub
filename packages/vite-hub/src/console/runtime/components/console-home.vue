@@ -256,7 +256,7 @@ onBeforeUnmount(() => {
               <dl>
                 <div v-if="app.host" class="vitehub-overview__detail">
                   <dt class="vitehub-overview__detail-key">Domain</dt>
-                  <dd class="vitehub-overview__detail-value"><a :href="siteUrl" target="_blank" rel="noreferrer" class="truncate hover:underline">{{ app.host }}</a></dd>
+                  <dd class="vitehub-overview__detail-value"><a :href="siteUrl" target="_blank" rel="noreferrer" class="truncate hover:underline" data-touch-exact>{{ app.host }}</a></dd>
                 </div>
                 <div v-if="!loading" class="vitehub-overview__detail">
                   <dt class="vitehub-overview__detail-key">Status</dt>
