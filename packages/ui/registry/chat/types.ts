@@ -12,7 +12,8 @@ export interface ChatProps {
   previousItemPeek?: number;
 }
 
-export interface ChatSlots extends ChatMessageSlots {
+export interface ChatSlots extends Omit<ChatMessageSlots, "default"> {
+  default?: () => unknown;
   message?: (props: { message: UIMessage; index: number }) => unknown;
   status?: (props: { label: string }) => unknown;
   "scroll-button"?: () => unknown;
