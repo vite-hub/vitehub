@@ -83,7 +83,7 @@ it.each([["serve", false], ["serve", undefined], ["build", false], ["build", und
         { ok: false, code: "EMAIL_OUTBOX_MESSAGE_NOT_FOUND", status: 404 },
         { ok: true, value: { cleared: 0 } },
       ]
-    : Array.from({ length: 3 }, () => ({ ok: false, code: "EMAIL_OUTBOX_DISABLED", status: 409 })))
+    : Array.from({ length: 3 }, () => ({ ok: false, code: command === "build" ? "EMAIL_OUTBOX_IN_BUILD" : "EMAIL_OUTBOX_DISABLED", status: 409 })))
   expect(results.previews).toMatchObject([
     { ok: true, value: { file: "app/server/emails/welcome.md", html: '<h1 id="hello-ada">Hello Ada</h1>', template: "welcome", text: "# Hello Ada" } },
     { ok: true, value: { file: "layer/server/emails/receipt.md", template: "receipt", text: "Receipt 42" } },
