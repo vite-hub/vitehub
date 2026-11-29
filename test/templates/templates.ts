@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process"
-import { readdirSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { join } from "node:path"
 
-import { array, object, parse, picklist, string } from "valibot"
+import { array, literal, number, object, parse, picklist, safeParse, string } from "valibot"
 
 import { createVercelBridge } from "../local/vercel-bridge.mjs"
-import { repoRoot, run, stopProcessGroup } from "../consumer/packed-app.ts"
+import { repoRoot, run, signalProcessGroup, stopProcessGroup } from "../consumer/packed-app.ts"
 
 export const templatesRoot = join(repoRoot, "templates/nuxt")
 export const modes = ["dev", "docker", "cloudflare", "vercel", "url"] as const
@@ -51,12 +51,86 @@ async function waitForFreePort(port: number) {
   throw new Error(`Port ${port} is in use. Stop the process that holds it, or pass --port.`)
 }
 
-export function nuxt(template: Template, args: string[], preset?: string) {
-  return run(join(template.dir, "node_modules/.bin/nuxt"), args, template.dir, {
-    ...process.env,
-    NUXT_TELEMETRY_DISABLED: "1",
-    ...(preset ? { NITRO_PRESET: preset } : {}),
+export function nuxt(template: Template, args: string[]) {
+  return run(join(template.dir, "node_modules/.bin/nuxt"), args, template.dir, { ...process.env, NUXT_TELEMETRY_DISABLED: "1" })
+}
+
+const nuxtLockSchema = object({ command: literal("build"), cwd: string(), pid: number() })
+const buildTimeoutMs = 840_000
+const runningBuilds = new Set<number>()
+process.once("exit", () => {
+  for (const pid of runningBuilds) signalProcessGroup(pid, "SIGKILL")
+})
+
+function processIsAlive(pid: number) {
+  try {
+    process.kill(pid, 0)
+    return true
+  }
+  catch {
+    return false
+  }
+}
+
+function leftoverBuildPids(dir: string) {
+  const cache = join(dir, "node_modules/.cache/nuxt")
+  const files = [join(dir, ".nuxt/nuxt.lock"), join(cache, ".nuxt/nuxt.lock"), ...(existsSync(cache) ? readdirSync(cache).filter(name => /^output-\w+\.lock$/.test(name)).map(name => join(cache, name)) : [])]
+  const pids = new Set<number>()
+  for (const file of files) {
+    if (!existsSync(file)) continue
+    const lock = safeParse(nuxtLockSchema, JSON.parse(readFileSync(file, "utf8")))
+    if (lock.success && lock.output.cwd === dir && lock.output.pid !== process.pid && processIsAlive(lock.output.pid)) pids.add(lock.output.pid)
+  }
+  return pids
+}
+
+export async function stopLeftoverNuxtBuild(dir: string) {
+  for (const pid of leftoverBuildPids(dir)) {
+    console.log(`[templates] Stopping nuxt build ${pid}, which an earlier run left in ${dir}.`)
+    if (signalProcessGroup(pid, 0)) {
+      await stopProcessGroup(pid)
+      continue
+    }
+    process.kill(pid, "SIGTERM")
+    for (let attempt = 0; attempt < 150 && processIsAlive(pid); attempt++) {
+      if (attempt === 100) process.kill(pid, "SIGKILL")
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+  }
+}
+
+export async function nuxtBuild(dir: string, preset: string, { command = join(dir, "node_modules/.bin/nuxt"), timeoutMs = buildTimeoutMs } = {}) {
+  await stopLeftoverNuxtBuild(dir)
+  console.log(`[templates] nuxt build (${preset}) in ${dir}`)
+  const child = spawn(command, ["build"], {
+    cwd: dir,
+    detached: true,
+    env: { ...process.env, NITRO_PRESET: preset, NUXT_TELEMETRY_DISABLED: "1" },
+    stdio: ["ignore", "pipe", "pipe"],
   })
+  const pid = child.pid!
+  runningBuilds.add(pid)
+  let logs = ""
+  child.stdout.on("data", chunk => { logs += String(chunk) })
+  child.stderr.on("data", chunk => { logs += String(chunk) })
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    void stopProcessGroup(pid)
+  }, timeoutMs)
+  try {
+    const code = await new Promise<number | null>((resolve, reject) => {
+      child.once("error", reject)
+      child.once("close", resolve)
+    })
+    if (timedOut) throw new Error(`nuxt build in ${dir} did not finish in ${timeoutMs / 1000} s, so the harness stopped it.\n${logs}`)
+    if (code !== 0) throw new Error(`nuxt build in ${dir} failed with exit code ${code}.\n${logs}`)
+  }
+  finally {
+    clearTimeout(timer)
+    await stopProcessGroup(pid)
+    runningBuilds.delete(pid)
+  }
 }
 
 function spawnServer(command: string, args: string[], cwd: string) {
@@ -109,7 +183,7 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
   const origin = `http://127.0.0.1:${port}`
 
   if (mode === "vercel") {
-    await nuxt(template, ["build"], "vercel")
+    await nuxtBuild(template.dir, "vercel")
     const bridge = await createVercelBridge({ outputDir: join(template.dir, ".vercel/output"), port })
     return { logs: () => "", origin, stop: () => bridge.close() }
   }
@@ -119,13 +193,13 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
     server = spawnServer(join(template.dir, "node_modules/.bin/nuxt"), ["dev", "--no-fork", "--host", "127.0.0.1", "--port", String(port)], template.dir)
   }
   else if (mode === "cloudflare") {
-    await nuxt(template, ["build"], "cloudflare_module")
+    await nuxtBuild(template.dir, "cloudflare_module")
     server = spawnServer(join(repoRoot, "node_modules/.bin/wrangler"), ["dev", "--config", ".output/server/wrangler.json", "--persist-to", ".wrangler/state", "--ip", "127.0.0.1", "--port", String(port), "--local", "--show-interactive-dev-session=false"], template.dir)
   }
   else {
     const image = `vitehub-template-${template.name}:test`
     const container = `vitehub-template-${template.name}-${port}`
-    await nuxt(template, ["build"], "node-server")
+    await nuxtBuild(template.dir, "node-server")
     await run("docker", ["build", "--tag", image, template.dir], template.dir)
     const docker = spawnServer("docker", ["run", "--rm", "--name", container, "--publish", `127.0.0.1:${port}:3000`, image], template.dir)
     server = { ...docker, stop: async () => {
