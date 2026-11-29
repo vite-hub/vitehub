@@ -15,8 +15,8 @@ In this tutorial, you create a `notes` table, add a note from one API route, and
 > [!NOTE] Before you start
 > Use the app from [Installation](/docs/getting-started/installation). You need no account or API key. The data goes in a SQLite file on your computer, at `.vitehub/data/database/sqlite.db`. Run every command from the app root, so the CLI and the server use the same file.
 
-::tutorial-step{title="Enable Database"}
-## Enable Database
+::tutorial-step{title="Install Database"}
+## Install Database
 
 Database is a separate package. Install it with [Drizzle](https://orm.drizzle.team) to write your tables, and Drizzle Kit to make migrations:
 
@@ -25,43 +25,7 @@ pnpm add @vite-hub/database drizzle-orm@1.0.0-rc.6
 pnpm add -D drizzle-kit@1.0.0-rc.6
 ```
 
-Then add `database: true` to your ViteHub options. Keep the other options of your app.
-
-:::tabs{sync="framework"}
-::::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { database: true },
-})
-```
-::::
-
-::::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  server: { port: 3000, strictPort: true },
-  plugins: [vitehub({ database: true }), nitro()],
-})
-```
-::::
-
-::::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  server: { port: 3000, strictPort: true },
-  plugins: [vitehub({ database: true })],
-})
-```
-::::
-:::
+You do not need a `database` option. The Definition file that you create in the next step turns on Database.
 
 ::
 
@@ -95,7 +59,7 @@ pnpm vitehub database migrate
 ```
 
 - `generate` writes the SQL for your tables to `server/databases/default/migrations/`.
-- `migrate` runs that SQL on the local SQLite file.
+- `migrate` runs that SQL on the local SQLite file. The dev server also applies pending migrations when it starts.
 
 These commands need no running server. Make sure both finish without an error before you go on.
 
@@ -182,7 +146,7 @@ The response has your note:
 
 Each `POST` adds a row with a new ID, and `GET` returns all rows. Restart the server and send the `GET` again. The note is still there.
 
-If the route fails and the server terminal shows `no such table: notes`, run `pnpm vitehub database migrate` again from the app root. Each time you change the schema, run `generate` and then `migrate`. Commit the schema file and the `migrations` folder.
+If the route fails and the server terminal shows `no such table: notes`, run `pnpm vitehub database migrate` again from the app root, or restart the dev server. The server terminal names a migration that it could not apply. Each time you change the schema, run `generate` and then `migrate`. Commit the schema file and the `migrations` folder.
 
 To test a Cloudflare build against local D1, see [Try the Cloudflare build with `wrangler dev`](/docs/database/hosts#try-the-cloudflare-build-with-wrangler-dev).
 

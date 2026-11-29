@@ -2,11 +2,12 @@ import { resolve } from "pathe"
 
 import { readFileSync } from "node:fs"
 
+import { readDatabaseDefinitionConnectionIsStatic } from "../config.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
-import { recordD1MigrationNames } from "./d1-migrations.ts"
+import { listD1Migrations, recordD1MigrationNames } from "./d1-migrations.ts"
 import { readMigrations, readPendingMigration } from "./migration-journal.ts"
 
-import type { MigrationBackup, StartD1Migrations, StartMigration } from "../runtime/migrate-on-start.ts"
+import type { MigrationBackup, ShippedMigrations, StartD1Migrations, StartMigration } from "../runtime/migrate-on-start.ts"
 import type { DatabaseDialect, DatabaseIntegrationOptions, MigrationBackupOptions, ResolvedDBViteConfig } from "../types.ts"
 
 /** The Nitro plugin that applies migrations at boot, relative to the Database project root. */
@@ -15,11 +16,11 @@ export const migrateOnStartPluginFile = ".vitehub/nitro/database/migrate-on-star
 export interface MigrateOnStartSettings {
   allowDataLoss: boolean
   backup?: MigrationBackup
-  /** The app set `migrateOnStart`. Without it, only Postgres databases of a Node build migrate on start. */
+  /** The app set `migrateOnStart`. Without it, a Node build migrates its Postgres databases and local SQLite files on start. */
   explicit: boolean
 }
 
-/** `false` turns migrate on start off. Unset turns it on for Postgres databases only. */
+/** `false` turns migrate on start off. Unset turns it on for Postgres databases and local SQLite files. */
 export function resolveMigrateOnStart(options: false | Pick<DatabaseIntegrationOptions, "migrateOnStart"> | undefined): MigrateOnStartSettings | undefined {
   if (options === false) return
   const value = options?.migrateOnStart
@@ -42,8 +43,9 @@ function resolveMigrationBackup(value: boolean | MigrationBackupOptions | undefi
 
 /**
  * Returns the databases that the server migrates when it starts. An explicit `migrateOnStart` takes every database and
- * fails the build when one cannot migrate in the server process. The default takes the Postgres databases of a build
- * whose host is known to be Node, and nothing when the host is another one or unknown.
+ * fails the build when one cannot migrate in the server process. The default takes the Postgres databases and the SQLite
+ * databases with a literal `file:` URL of a build whose host is known to be Node, and nothing when the host is another
+ * one or unknown.
  */
 export function selectMigrateOnStartDatabases(config: ResolvedDBViteConfig | undefined, settings: MigrateOnStartSettings, host: string | undefined): string[] {
   if (settings.explicit) {
@@ -52,12 +54,30 @@ export function selectMigrateOnStartDatabases(config: ResolvedDBViteConfig | und
     return config?.databaseNames ?? []
   }
   if (!config || host !== "node") return []
-  return config.databaseNames.filter(name => config.databases[name]!.dialect === "postgresql")
+  return config.databaseNames.filter((name) => {
+    const database = config.databases[name]!
+    return database.dialect === "postgresql" || (isLocalSqliteFile(database) && (config.definitions ?? []).every(definition => definition.name !== name || readDatabaseDefinitionConnectionIsStatic(definition.handler)))
+  })
+}
+
+/**
+ * Returns the databases that the development server migrates when it starts. The server checks each client and skips
+ * the databases that are not on this machine, so this list leaves out only D1 over HTTP.
+ */
+export function selectDevMigrateOnStartDatabases(config: ResolvedDBViteConfig | undefined): string[] {
+  if (!config) return []
+  return config.databaseNames.filter(name => !config.databases[name]!.cloudflare?.http)
+}
+
+function isLocalSqliteFile(database: ResolvedDBViteConfig["databases"][string]) {
+  const url = database.connection?.url
+  return database.dialect === "sqlite" && !database.cloudflare?.http && typeof url === "string" && /^file:/i.test(url.trim())
 }
 
 interface RenderMigrateOnStartOptions {
-  /** The names that `selectMigrateOnStartDatabases()` returned. */
+  /** The names that `selectMigrateOnStartDatabases()` or `selectDevMigrateOnStartDatabases()` returned. */
   databases: string[]
+  dev?: boolean
   /** Module that exports `databases` in the server build. */
   registryImport: string
   /** Module that `renderShippedMigrationsModule()` wrote. */
@@ -72,15 +92,10 @@ interface RenderMigrateOnStartOptions {
  * fails only the call that needs it, so a build that never migrates in the server does not fail.
  */
 export function renderShippedMigrationsModule(config: ResolvedDBViteConfig | undefined, settings: Pick<MigrateOnStartSettings, "allowDataLoss" | "backup"> | undefined): string {
-  const databases: Record<string, { d1?: StartD1Migrations, dialect: string, migrations: StartMigration[], migrationsSchema?: string } | { problem: string }> = {}
+  const databases: ShippedMigrations["databases"] = {}
   for (const name of config?.databaseNames ?? []) {
-    try {
-      const database = readShippedDatabaseMigrations(config!, name)
-      if (database) databases[name] = database
-    }
-    catch (error) {
-      databases[name] = { problem: error instanceof Error ? error.message : String(error) }
-    }
+    const database = readShippedDatabaseMigrations(config!, name, false)
+    if (database) databases[name] = database
   }
   return `export default ${JSON.stringify({ allowDataLoss: settings?.allowDataLoss ?? false, ...settings?.backup && { backup: settings.backup }, databases })}\n`
 }
@@ -91,8 +106,18 @@ export function renderShippedMigrationsModule(config: ResolvedDBViteConfig | und
  * when no database has migrations.
  */
 export function renderMigrateOnStartPlugin(config: ResolvedDBViteConfig, options: RenderMigrateOnStartOptions): string | undefined {
-  const databases = options.databases.filter(name => readShippedDatabaseMigrations(config, name))
+  const databases = options.databases.filter(name => readShippedDatabaseMigrations(config, name, !options.dev))
   if (!databases.length) return
+  if (options.dev) {
+    return [
+      `import { databases } from ${JSON.stringify(options.registryImport)}`,
+      `import { ensureLocalDatabaseMigrations } from ${JSON.stringify(options.runtimeImport)}`,
+      `import migrations from ${JSON.stringify(options.migrationsImport)}`,
+      "",
+      `export default () => ensureLocalDatabaseMigrations({ databases, load: async () => migrations }, ${JSON.stringify(databases)})`,
+      "",
+    ].join("\n")
+  }
   return [
     `import { databases } from ${JSON.stringify(options.registryImport)}`,
     `import { ensureDatabaseMigrations } from ${JSON.stringify(options.runtimeImport)}`,
@@ -148,7 +173,18 @@ function startMigrationsFromEntries(migrationsDir: string, entries: ReturnType<t
   })
 }
 
-function readShippedDatabaseMigrations(config: ResolvedDBViteConfig, name: string) {
+function readShippedDatabaseMigrations(config: ResolvedDBViteConfig, name: string, strict: boolean): ShippedMigrations["databases"][string] | undefined {
+  try {
+    return readDatabaseMigrations(config, name)
+  }
+  catch (error) {
+    if (strict) throw error
+    const fix: unknown = Reflect.get(Object(error), "fix")
+    return { ...typeof fix === "string" && { fix }, problem: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+function readDatabaseMigrations(config: ResolvedDBViteConfig, name: string) {
   const database = config.databases[name]!
   const migrationsDir = resolve(config.rootDir, database.migrationsDir)
   const mayUseD1 = database.dialect === "sqlite" && (database.cloudflare || config.definitionDefaults?.cloudflareProjections[name]?.resource === "opaque")
@@ -160,5 +196,10 @@ function readShippedDatabaseMigrations(config: ResolvedDBViteConfig, name: strin
       return { dataLoss, name: file.name, sql: readFileSync(file.source, "utf8"), statements, tag: file.tag }
     }),
   } : undefined
-  if (migrations.length || d1?.files.length) return { ...d1 && { d1 }, dialect: database.dialect, migrations, ...database.migrationsSchema !== undefined && { migrationsSchema: database.migrationsSchema } }
+  if (!migrations.length && !d1?.files.length) return
+  const sqliteHistory = database.dialect === "sqlite" && !database.cloudflare?.http ? {
+    files: listD1Migrations(migrationsDir).map(({ name, tag }) => ({ name, tag })),
+    table: database.cloudflare?.migrationsTable,
+  } : undefined
+  return { ...d1 && { d1 }, dialect: database.dialect, migrations, ...database.migrationsSchema !== undefined && { migrationsSchema: database.migrationsSchema }, ...sqliteHistory && { sqliteHistory } }
 }

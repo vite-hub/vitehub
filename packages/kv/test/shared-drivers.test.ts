@@ -65,6 +65,13 @@ const targets: Target[] = [
       })
     },
   },
+  {
+    name: "fs-lite",
+    async stores(count) {
+      const store: ResolvedKVStoreConfig = { driver: "fs-lite", base: join(sqliteRoot, randomUUID()) }
+      return Array.from({ length: count }, () => track(createHostedKVStorage({ store })))
+    },
+  },
   ...postgresUrl
     ? [{
         name: "database on Postgres",
@@ -191,7 +198,7 @@ for (const target of targets) describe(target.name, { ...target.options }, () =>
     await storage!.setItem("top", Number.MAX_SAFE_INTEGER)
     await storage!.setItem("almost", Number.MAX_SAFE_INTEGER - 1)
 
-    if (target.name.startsWith("database")) {
+    if (target.name !== "redis") {
       const [error, value] = await kvResult("increment", "default", () => storage!.incrementItem!("text", 30))
       expect(value).toBeUndefined()
       expect(error?.code).toBe("KV_OPERATION_FAILED")

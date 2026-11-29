@@ -785,13 +785,15 @@ it("bundles native Vercel steps that import a Markdown template and an optional 
   await mkdir(join(rootDir, "node_modules", "@vite-hub", "kv"), { recursive: true })
   await writeFile(join(rootDir, "node_modules", "@vite-hub", "kv", "package.json"), JSON.stringify({ name: "@vite-hub/kv", type: "module", exports: {} }))
   await writeFile(join(workflowDir, "prompt.md"), "Summarize the call from {{ data.name }}.\n")
+  await writeFile(join(workflowDir, "greeting.template.md"), "Hello {{ data.name }}.\n")
   await writeFile(join(workflowDir, "summary.ts"), `
 import { loadKV } from "agent-like"
 import renderPrompt from "./prompt.md?markdown-template"
+import renderGreeting from "./greeting.template.md"
 export async function promptStep(name: string) {
   "use step"
   if (name === "kv") await loadKV()
-  return await renderPrompt({ name })
+  return await renderGreeting({ name }) + await renderPrompt({ name })
 }
 export async function summary(name: string) {
   "use workflow"
@@ -805,9 +807,23 @@ export async function summary(name: string) {
   const output = await readFile(join(rootDir, ".vercel/output/functions/.well-known/workflow/v1/flow.func/index.mjs"), "utf8")
   const steps = output.slice(0, output.indexOf("workflowCode ="))
   expect(steps).toContain("Summarize the call from {{ data.name }}.")
+  expect(steps).toContain("Hello {{ data.name }}.")
   expect(steps).toContain('Cannot find package "@vite-hub/kv". Install it to use it in a Workflow.')
   expect(steps).not.toMatch(/import\(["']@vite-hub\/kv["']\)/)
   expect(steps).toContain('"step//./server/workflows/summary//promptStep"')
+})
+
+it("bundles a folder Workflow step that imports a Markdown template for Vercel", { timeout: buildOutputTestTimeout }, async () => {
+  const rootDir = await createWorkspaceTempDir("vitehub-workflow-native-folder-template-")
+  const workflowDir = join(rootDir, "server", "workflows", "review")
+  await mkdir(workflowDir, { recursive: true })
+  await writeFile(join(workflowDir, "report.template.md"), "# Report for {{ data.name }}\n")
+  await writeFile(join(workflowDir, "01.report.ts"), 'import renderReport from "./report.template.md"\nexport default async function report(input: { name: string }) { return await renderReport({ name: input.name }) }\n')
+
+  await generateWorkflowProviderOutputs({ clientOutDir: join(rootDir, "dist"), rootDir, workflow: { driver: "vercel" } })
+
+  const output = await readFile(join(rootDir, ".vercel/output/functions/.well-known/workflow/v1/flow.func/index.mjs"), "utf8")
+  expect(output.slice(0, output.indexOf("workflowCode ="))).toContain("# Report for {{ data.name }}")
 })
 
 it.each(["regular", "symlinked"])("uses the %s project tsconfig for native Vercel steps", { timeout: buildOutputTestTimeout }, async (config) => {
