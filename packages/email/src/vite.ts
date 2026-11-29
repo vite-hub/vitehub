@@ -345,7 +345,9 @@ function renderConfiguredEmailDefinitionModule(
     "",
     `const registry = JSON.parse(${JSON.stringify(JSON.stringify(definition.options))})`,
     "const createProviderDriver = () => {",
-    `  const options = ${cloudflare ? "runWithCloudflareEnv(vitehubEmailEnv, () => resolveServerEnv(registry))" : "resolveServerEnv(registry)"}`,
+    "  let options",
+    `  try { options = ${cloudflare ? "runWithCloudflareEnv(vitehubEmailEnv, () => resolveServerEnv(registry))" : "resolveServerEnv(registry)"} }`,
+    `  catch (cause) { throw Object.assign(new Error(String(cause?.message ?? cause), { cause }), { code: "NOT_CONFIGURED", driver: ${JSON.stringify(definition.driver)}, name: "EmailProviderError" }) }`,
     `  return createDriver(${cloudflareEmail
       ? `{ ...${renderResolvedOptions(definition.options, "options")}, binding: vitehubEmailEnv.EMAIL, EmailMessage }`
       : renderResolvedOptions(definition.options, "options")})`,
@@ -675,7 +677,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       updateTemplateRoots(resolveEmailProjectRoot(config))
       nuxtReplay = Reflect.get(config, VITEHUB_NITRO_CONFIG_CONTEXT) === true
       if (!nuxtReplay) viteVue = { alias: config.resolve?.alias, pluginOptions: hostVuePluginOptions(config.plugins ?? []) }
-      const discovery = Reflect.get(config, "vitehubCliDiscovery") === true
+      const discovery = Reflect.get(config, "vitehubCliDiscovery") === true && Reflect.get(config, "vitehubNodeTest") !== true
       await prepareTypes({ materialize: nuxtReplay || discovery ? false : materializationRequested || cloudflare || vercel ? !materialized : undefined, projectRoot, serverDirs })
       definition = {
         ...configured,
@@ -683,6 +685,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       }
       const entry = definition.handler.replace(/\.mjs$/, ".entry.mjs")
       if (command === "serve" && !outbox && !remote && configured.driver !== "log") throw emailErrorDiagnostics.EMAIL_REMOTE_REQUIRED()
+      if (discovery) return
       const dev = command === "serve"
         ? { outbox: outbox && { ...outbox, import: resolveOutboxImport(), runtimeId: outboxRuntimeId }, remote }
         : undefined

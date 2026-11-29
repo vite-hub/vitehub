@@ -105,13 +105,19 @@ The key is longer than 512 UTF-8 bytes, the Cloudflare KV limit. ViteHub measure
 
 The provider failed. `error.why` names the operation and the store. `error.cause` has the provider error. A retry can help when the provider is back.
 
-An invalid key also returns this code, before any provider call: an empty key such as `''` or `':'`, or a `.` or `..` segment such as `'a/../b'`. `error.cause.message` is `[unstorage] Invalid key: ""` with the key. Use another key; a retry cannot help.
-
 ### KV_UNSUPPORTED_OPERATION
 
-`deleteIfEquals()`, `getAndDelete()`, `increment()`, and `lock()` need atomic operations. The `redis`, `database`, and `upstash` drivers support them. Deno KV, Cloudflare KV, and `fs-lite` return this code. For request budgets, use the [Rate Limit primitive](/docs/rate-limit).
+`deleteIfEquals()`, `getAndDelete()`, `increment()`, and `lock()` need atomic operations. The `redis`, `database`, and `upstash` drivers support them across servers, and `fs-lite` across the processes of one host. Deno KV and Cloudflare KV return this code. For request budgets, use the [Rate Limit primitive](/docs/rate-limit).
 
-`setIfAbsent()` works on `redis`, `database`, `upstash`, `deno-kv`, and `fs-lite`. Cloudflare KV returns this code, because Workers KV is eventually consistent and cannot write a key only when it is missing. On Cloudflare, keep single-use tokens in D1 with `INSERT ... ON CONFLICT DO NOTHING`, or in a Durable Object.
+`setIfAbsent()` works on `redis`, `database`, `upstash`, `deno-kv`, and `fs-lite`. Cloudflare KV returns this code, because Workers KV is eventually consistent and cannot write a key only when it is missing.
+
+On Cloudflare Workers, follow the [D1 binding guide](/docs/guides/cloudflare-d1) to install Database, enable it with `database: true`, and configure a binding for `server/databases/default.ts`. In your [KV store configuration](/docs/kv/configure#configuration-options), keep `stores.default` on `cloudflare` and add `stores.claims` with `{ driver: 'database' }`. Use that store for single-use tokens and locks:
+
+```ts [server/api/digest.post.ts] fragment
+import { kv } from 'vite-hub/kv'
+
+const [error, claimed] = await kv.store('claims').setIfAbsent(`digest:${batch}`, runId, { ttl: '1d' })
+```
 
 ### KV_VALUE_TOO_LARGE
 
@@ -121,7 +127,7 @@ The serialized value is larger than 25 MiB, the Cloudflare KV limit. Store large
 
 ### KV_DATABASE_UNAVAILABLE
 
-A `database` store cannot reach its Database. The app has no Database with the name in `database` (default `"default"`), or the Database is on D1. The `database` driver works on Postgres and libSQL. Add a Database Definition, such as `server/database.ts` with `defineDatabase({ dialect: 'postgresql', schema: {} })`, or select another driver. On Cloudflare, use `cloudflare`.
+A `database` store cannot reach its Database. Add a [Database Definition](/docs/database/configure) for the name in `database` (default `"default"` uses `server/databases/default.ts`). The driver needs Postgres, libSQL, or a native D1 binding or session. It does not support D1 over HTTP, including with `remote: true` in development. Use a supported client or select another KV driver.
 
 ### KV_DENO_KV_UNAVAILABLE
 
@@ -133,7 +139,7 @@ The runtime has no KV config. Set `kv` in `vitehub()` to `true` or to a KV confi
 
 ### KV_INVALID_CONFIG
 
-`kv` or `kv.stores` is not a plain object.
+In `vitehub()`, set `kv: true` for the default store, `kv: { driver: 'redis' }` to choose a driver, or `kv: false` to turn KV off. In a standalone app, call `hubKV()` for the default store, or pass an options object or `false`. When you configure named stores, `stores` must be an object.
 
 ### KV_INVALID_DRIVER
 

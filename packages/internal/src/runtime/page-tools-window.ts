@@ -7,6 +7,8 @@ export interface ViteHubPageWindow {
   show(): void
   hide(): void
   destroy(): void
+  /** Reads `colorScheme` again, such as after the page switches its theme while the window is open. */
+  syncColorScheme(): void
 }
 
 export interface ViteHubPageWindowOptions {
@@ -26,6 +28,8 @@ export interface ViteHubPageWindowOptions {
    * follows navigation inside the window. Without it, or while it returns `undefined`, the header has no link.
    */
   href?: () => string | undefined
+  /** Whether the header has an **Expand window** button. Defaults to `true`. Set `false` for a short list that does not need the full screen. */
+  expand?: boolean
 }
 
 /** The screen edge that the pill docks to. */
@@ -45,12 +49,12 @@ export interface ViteHubPageToolsDock {
 
 // The window docks to the pill like Drop's review dock: 8px from the pill, on the screen side of it. It opens and closes
 // at once, because a person reads it, as a dialog does (docs/design/motion.md). Along the edge it takes the pill's place, so a pill at the left end opens its window at the
-// left end. The pill is 38px thick, or 54px with 44px touch buttons, until the loader reports its real thickness.
+// left end. The pill is 38px thick, or 54px with 44px touch buttons, until the loader reports its real thickness. Except on the top dock and the phone sheet, the window stays 8px below the whole-page comments island, 32px high at max(12px, safe top).
 const styles = `
-:host{all:initial;--surface:light-dark(#fff,#0a0a0a);--text:light-dark(#18181b,#fafafa);--muted:light-dark(#71717a,#a1a1aa);--line:light-dark(rgb(0 0 0/8%),rgb(255 255 255/9%));--hover:light-dark(rgb(0 0 0/5%),rgb(255 255 255/7%));--focus:light-dark(#18181b,#fafafa);--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px);--at:50;--margin:16px;--start:max(var(--margin),var(--safe-left));--end:max(var(--margin),var(--safe-right));--far:max(16px,var(--safe-top));--along:calc(var(--start) + (100% - var(--start) - var(--end)) * var(--at) / 100);--shift:calc(var(--at) * -1%);--dock:calc(max(var(--margin),var(--safe-bottom)) + var(--thickness,38px) + 8px);--width:calc(100vw - var(--start) - var(--end));--height:calc(100dvh - var(--dock) - var(--far));position:fixed;inset:0;z-index:2147483000;pointer-events:none;color:var(--text);font:400 .875rem/1.5 system-ui,sans-serif;color-scheme:light dark}
+:host{all:initial;--surface:light-dark(#fff,#0a0a0a);--text:light-dark(#18181b,#fafafa);--muted:light-dark(#71717a,#a1a1aa);--line:light-dark(rgb(0 0 0/8%),rgb(255 255 255/9%));--hover:light-dark(rgb(0 0 0/5%),rgb(255 255 255/7%));--focus:light-dark(#18181b,#fafafa);--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px);--at:50;--margin:16px;--start:max(var(--margin),var(--safe-left));--end:max(var(--margin),var(--safe-right));--far:calc(max(12px,var(--safe-top)) + 40px);--along:calc(var(--start) + (100% - var(--start) - var(--end)) * var(--at) / 100);--shift:calc(var(--at) * -1%);--dock:calc(max(var(--margin),var(--safe-bottom)) + var(--thickness,38px) + 8px);--width:calc(100vw - var(--start) - var(--end));--height:calc(100dvh - var(--dock) - var(--far));position:fixed;inset:0;z-index:2147483000;pointer-events:none;color:var(--text);font:400 .875rem/1.5 system-ui,sans-serif;color-scheme:light dark}
 :host([collapsed]){--margin:2px}
 :host([edge=top]){--dock:calc(max(var(--margin),var(--safe-top)) + var(--thickness,38px) + 8px);--far:max(16px,var(--safe-bottom))}
-:host(:is([edge=left],[edge=right])){--start:max(var(--margin),var(--safe-top));--end:max(var(--margin),var(--safe-bottom));--width:calc(100vw - var(--dock) - var(--far));--height:calc(100dvh - var(--start) - var(--end))}
+:host(:is([edge=left],[edge=right])){--start:calc(max(12px,var(--safe-top)) + 40px);--end:max(var(--margin),var(--safe-bottom));--width:calc(100vw - var(--dock) - var(--far));--height:calc(100dvh - var(--start) - var(--end))}
 :host([edge=right]){--dock:calc(max(var(--margin),var(--safe-right)) + var(--thickness,38px) + 8px);--far:max(16px,var(--safe-left))}
 :host([edge=left]){--dock:calc(max(var(--margin),var(--safe-left)) + var(--thickness,38px) + 8px);--far:max(16px,var(--safe-right))}
 :host([hidden]){display:none}
@@ -76,7 +80,7 @@ header a[hidden]{display:none}
 header :is(button,a):focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 @media(any-pointer:coarse){:host{--thickness:54px}.grip{display:none}header :is(button,a){width:44px;height:44px}}
 .body{flex:1;min-height:0;overflow:auto;position:relative}iframe{display:block;border:0;width:100%;height:100%;background:var(--surface)}
-@media(max-width:640px){:host([edge]) .window,:host([edge]) .window.expanded{inset:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);translate:none;width:auto!important;height:auto!important;max-width:none;max-height:none;min-width:0;min-height:0;border-radius:0}:host([edge=bottom]) :is(.window,.window.expanded){bottom:var(--dock)}:host([edge=top]) :is(.window,.window.expanded){top:var(--dock)}:host([edge=right]) :is(.window,.window.expanded){right:var(--dock)}:host([edge=left]) :is(.window,.window.expanded){left:var(--dock)}:host(:is([edge=top],[edge=bottom])) .window:not(.expanded){left:var(--start);right:var(--end)}:host(:is([edge=left],[edge=right])) .window:not(.expanded){top:var(--start);bottom:var(--end)}.grip{display:none}header :is(button,a){width:44px;height:44px}.expand{display:none}}
+@media(max-width:640px){:host(:is([edge=left],[edge=right])){--start:max(var(--margin),var(--safe-top))}:host([edge]) .window,:host([edge]) .window.expanded{inset:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);translate:none;width:auto!important;height:auto!important;max-width:none;max-height:none;min-width:0;min-height:0;border-radius:0}:host([edge=bottom]) :is(.window,.window.expanded){bottom:var(--dock)}:host([edge=top]) :is(.window,.window.expanded){top:var(--dock)}:host([edge=right]) :is(.window,.window.expanded){right:var(--dock)}:host([edge=left]) :is(.window,.window.expanded){left:var(--dock)}:host(:is([edge=top],[edge=bottom])) .window:not(.expanded){left:var(--start);right:var(--end)}:host(:is([edge=left],[edge=right])) .window:not(.expanded){top:var(--start);bottom:var(--end)}.grip{display:none}header :is(button,a){width:44px;height:44px}.expand{display:none}}
 @media(forced-colors:active){.window{border:1px solid CanvasText}header :is(button,a):focus-visible{outline-color:Highlight}}
 `
 
@@ -162,7 +166,7 @@ export function createViteHubPageWindow(options: ViteHubPageWindowOptions): Vite
   // Before a hover shows the URL, a click opens it, or a context menu copies it.
   for (const type of ["pointerenter", "pointerdown", "focus", "click", "contextmenu"]) tab.addEventListener(type, updateTab)
   updateTab()
-  header.append(title, ...options.href ? [tab] : [], expand, hideButton)
+  header.append(title, ...options.href ? [tab] : [], ...options.expand === false ? [] : [expand], hideButton)
   const frame = document.createElement("div")
   frame.className = "frame"
   frame.append(header, body)
@@ -223,7 +227,8 @@ export function createViteHubPageWindow(options: ViteHubPageWindowOptions): Vite
   })
   hideButton.addEventListener("click", hide)
   // The content may change its appearance while the window is open; same-origin pages report it as a storage change.
-  if (options.colorScheme) addEventListener("storage", () => { host.style.colorScheme = options.colorScheme?.() ?? "" }, { signal: options.signal })
+  const syncColorScheme = () => { host.style.colorScheme = options.colorScheme?.() ?? "" }
+  if (options.colorScheme) addEventListener("storage", syncColorScheme, { signal: options.signal })
   shadow.addEventListener("keydown", event => {
     if (event instanceof KeyboardEvent && event.key === "Escape" && !event.defaultPrevented) {
       event.preventDefault()
@@ -249,7 +254,7 @@ export function createViteHubPageWindow(options: ViteHubPageWindowOptions): Vite
     body,
     show() {
       if (options.signal.aborted) return
-      host.style.colorScheme = options.colorScheme?.() ?? ""
+      syncColorScheme()
       updateTab()
       host.hidden = false
       options.trigger.setAttribute("aria-expanded", "true")
@@ -258,5 +263,6 @@ export function createViteHubPageWindow(options: ViteHubPageWindowOptions): Vite
     },
     hide,
     destroy,
+    syncColorScheme,
   }
 }

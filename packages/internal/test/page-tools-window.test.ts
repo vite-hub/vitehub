@@ -110,6 +110,15 @@ describe("page tool window", () => {
     scheme = undefined
     dispatchEvent(new StorageEvent("storage", { key: "vitehub-console:appearance" }))
     expect(host.style.colorScheme).toBe("")
+    scheme = "light"
+    window.syncColorScheme()
+    expect(host.style.colorScheme).toBe("light")
+  })
+
+  it("leaves out the Expand window button when the tool sets expand: false", () => {
+    createViteHubPageWindow({ id: "comments", title: "Comments", trigger: document.createElement("button"), signal: new AbortController().signal, expand: false })
+    const header = document.querySelector<HTMLElement>("vitehub-window")!.shadowRoot!.querySelector("header")!
+    expect([...header.children].map(child => child.getAttribute("aria-label") ?? child.localName)).toEqual(["h2", "Minimize window"])
   })
 
   it("has an Open in new tab link only when the tool gives the window a URL", () => {
@@ -129,6 +138,21 @@ describe("page tool window", () => {
     href = undefined
     window.show()
     expect([link.hidden, link.hasAttribute("href")]).toEqual([true, false])
+  })
+
+  it.each([
+    ["bottom", "--far", "calc(max(12px,60px) + 40px)"],
+    ["left", "--start", "calc(max(12px,60px) + 40px)"],
+    ["right", "--start", "calc(max(12px,60px) + 40px)"],
+    ["top", "--far", "max(16px,0px)"],
+  ] as const)("keeps the window below the whole-page island at the top when docked %s", (edge, property, value) => {
+    dockViteHubPageWindows({ edge, at: 50 })
+    const window = createViteHubPageWindow({ id: "content", title: "Content", trigger: document.createElement("button"), signal: new AbortController().signal })
+    const host = document.querySelector<HTMLElement>("vitehub-window")!
+    for (const side of ["right", "bottom", "left"]) host.style.setProperty(`--safe-${side}`, "0px")
+    host.style.setProperty("--safe-top", "60px")
+    expect(getComputedStyle(host).getPropertyValue(property)).toBe(value)
+    window.destroy()
   })
 
   it("opens from the edge where the pill docks, follows it, and grows from the side away from the pill", () => {

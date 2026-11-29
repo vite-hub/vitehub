@@ -129,8 +129,8 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
         : "Add a Default Database with `dialect: 'postgresql'` and build again, or set `QUEUE_POSTGRES_URL` on the server to the Postgres URL of the jobs.",
     },
     QUEUE_RUNTIME_NOT_INSTALLED: {
-      why: "The Queue runtime has no client factory. The generated server output installs it.",
-      fix: "Set `queue` in `vitehub()`, or add `hubQueue()` to the Vite plugins when you use `@vite-hub/queue` alone. Then build the app and run the built server.",
+      why: "The Queue runtime is not installed yet. The generated server plugin installs it when the server starts, so code that runs before that plugin cannot send or read `provider`.",
+      fix: "Read `provider` and send inside a request handler or a hook, not at the top level of a module or a Nitro plugin. If the error stays, set `queue` in `vitehub()`, or add `hubQueue()` to the Vite plugins when you use `@vite-hub/queue` alone. Then build the app and run the built server.",
     },
     QUEUE_VERCEL_SDK_INVALID: {
       why: "`@vercel/queue` does not have the client API that ViteHub uses.",
@@ -163,8 +163,8 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Rename or remove one of the two Queue Definitions that the message lists. Each Queue name must have one file or one plugin contribution.",
     },
     QUEUE_INVALID_CONFIG: {
-      why: "`queue` must be a plain object or `false`.",
-      fix: "Pass an object, for example `queue: { driver: 'cloudflare' }`.",
+      why: "Queue options must be a plain object or `false`. Only `vitehub()` accepts `queue: true`.",
+      fix: "In `vitehub()`, set `queue: true` for the default driver, `queue: { driver: 'cloudflare' }` to choose a driver, or `queue: false` to turn Queue off. Call `hubQueue()` for the default driver in a standalone app, pass a plain object to choose a driver, or pass `false` to turn Queue off.",
     },
     QUEUE_INVALID_DEFINITION: {
       why: ({ reason }: { reason: string }) => reason,

@@ -29,7 +29,7 @@ import { loadEnv } from "vite"
 import { createEnvCliContributor } from "./cli.ts"
 import { formatDiagnostics } from "./core/diagnostics.ts"
 import { env, runtimeValueSchema } from "./core/declarations.ts"
-import { createRuntimeRegistry, createSourceContext, resolveBuildConfig, resolveEnvEntries, validateEnvConfigShape } from "./core/resolve.ts"
+import { createRuntimeRegistry, createSourceContext, markBuiltInServerEnv, resolveBuildConfig, resolveEnvEntries, validateEnvConfigShape } from "./core/resolve.ts"
 import { parseSchema } from "./schema.ts"
 import {
   isRuntimeEnvEntry as isEnvEntry,
@@ -99,6 +99,7 @@ function resolveDeclarations(options: EnvDeclarations, config: object): EnvDecla
   const contributed: unknown = Reflect.get(config, VITEHUB_ENV_SERVER)
   let server = options.server
   if (isDeclarationGroup(contributed)) {
+    markBuiltInServerEnv(contributed)
     server = { ...contributed }
     for (const [key, value] of Object.entries(options.server ?? {})) {
       const base = server[key]
@@ -835,11 +836,12 @@ function createViteTypes(
 function createServerEnvInspectionTypes(indent: number): string[] {
   const prefix = " ".repeat(indent)
   return [
-    `${prefix}export interface ServerEnvDescriptionEntry { path?: string; names?: readonly string[]; source: "env" | "literal" | "provider"; provider?: string; secret: boolean; required: boolean; hasDefault: boolean; type?: string }`,
+    `${prefix}export interface ServerEnvDescriptionEntry { path?: string; description?: string; names?: readonly string[]; source: "env" | "literal" | "provider"; provider?: string; secret: boolean; required: boolean; hasDefault: boolean; type?: string }`,
     `${prefix}export interface ServerEnvDescription { entries: readonly ServerEnvDescriptionEntry[] }`,
     `${prefix}export function describeServerEnv(): ServerEnvDescription`,
     `${prefix}export interface ServerEnvInspectionEntry {`,
     `${prefix}  masked: boolean`,
+    `${prefix}  description?: string`,
     `${prefix}  names?: readonly string[]`,
     `${prefix}  name?: string`,
     `${prefix}  path?: string`,
