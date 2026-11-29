@@ -205,26 +205,6 @@ async function exec(command, args, cwd, env = {}) {
   }
 }
 
-async function packUI(directory) {
-  const ui = join(root, "packages/ui");
-  if (!existsSync(join(ui, "dist/index.js"))) throw new Error("Build @vite-hub/ui first: vp run -t @vite-hub/ui#build");
-  await rm(directory, { force: true, recursive: true });
-  await mkdir(directory, { recursive: true });
-  await exec(join(root, "node_modules/.bin/vp"), ["pm", "pack", "--pack-destination", directory], ui);
-  const [file] = readdirSync(directory).filter((entry) => entry.endsWith(".tgz"));
-  assert.ok(file, `vp pm pack wrote a tarball to ${directory}`);
-  return join(directory, file);
-}
-
-async function useLocalUI(cwd, tarball) {
-  const path = join(cwd, "package.json");
-  const manifest = JSON.parse(await readFile(path, "utf8"));
-  assert.ok(manifest.dependencies?.["@vite-hub/ui"], "an item adds @vite-hub/ui");
-  manifest.dependencies["@vite-hub/ui"] = `file:${tarball}`;
-  await writeFile(path, JSON.stringify(manifest, null, 2));
-  await exec("npm", ["install", "--no-audit", "--no-fund", "--loglevel=error"], cwd);
-}
-
 function serveRegistry() {
   return new Promise((done) => {
     const server = createServer((request, response) => {
@@ -452,7 +432,6 @@ describe("@vitehub registry install", { concurrency: false }, () => {
   let registry;
   let base;
   let browser;
-  let tarball;
   const keep = Boolean(process.env.REGISTRY_INSTALL_DIR);
 
   before(async () => {
@@ -460,7 +439,6 @@ describe("@vitehub registry install", { concurrency: false }, () => {
     base = process.env.REGISTRY_INSTALL_DIR ? resolve(process.env.REGISTRY_INSTALL_DIR) : await mkdtemp(join(tmpdir(), "vitehub-registry-install-"));
     await mkdir(base, { recursive: true });
     browser = await chromium.launch();
-    tarball = await packUI(join(base, "packages"));
   });
 
   after(async () => {
@@ -490,7 +468,6 @@ describe("@vitehub registry install", { concurrency: false }, () => {
       }
       if (name === "shadcn-reka") await checkStandaloneSheet({ browser, cwd });
       await exec("npx", ["--yes", shadcn, "add", ...items.map((item) => `@vitehub/${item}`), "--yes", "--overwrite", "--silent"], cwd);
-      await useLocalUI(cwd, tarball);
 
       const installed = join(cwd, existsSync(join(cwd, "app")) ? "app" : "src", "components/vitehub");
       for (const item of items.filter((entry) => entry !== "base" && entry !== "theme" && entry !== "vitehub-ui-skill")) {

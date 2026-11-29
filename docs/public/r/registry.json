@@ -1673,6 +1673,10 @@
           "type": "registry:component"
         },
         {
+          "path": "components/vitehub/hold-to-delete/frame.ts",
+          "type": "registry:component"
+        },
+        {
           "path": "components/vitehub/hold-to-delete/hold-to-delete.css",
           "type": "registry:component"
         },
@@ -1682,6 +1686,22 @@
         },
         {
           "path": "components/vitehub/hold-to-delete/types.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/hold-to-delete/hold-to-delete.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/hold-to-delete/tween.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/hold-to-delete/visual-copy.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/hold-to-delete/announce.ts",
           "type": "registry:component"
         }
       ]
@@ -1764,7 +1784,7 @@
       "description": "When something happened as words that stay current, such as 5 minutes ago, with the full date in a tooltip.",
       "dependencies": [
         "@ui-sdk/vue@0.1.0-beta.19",
-        "@vite-hub/ui@^0.6.1"
+        "nostics"
       ],
       "registryDependencies": [
         "@vitehub/core",
@@ -1786,6 +1806,22 @@
         {
           "path": "components/vitehub/relative-time/types.ts",
           "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/relative-time/relative-time.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/relative-time/describe-time.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/relative-time/relative-now.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/relative-time/error-diagnostics.ts",
+          "type": "registry:component"
         }
       ]
     },
@@ -1796,7 +1832,7 @@
       "description": "A text box that turns typed words into filter choices through useChoices().",
       "dependencies": [
         "@lucide/vue",
-        "@vite-hub/ui@^0.6.1"
+        "nostics"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -1816,6 +1852,14 @@
         },
         {
           "path": "components/vitehub/filter-search/types.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/filter-search/choices-input.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/filter-search/error-diagnostics.ts",
           "type": "registry:component"
         }
       ]

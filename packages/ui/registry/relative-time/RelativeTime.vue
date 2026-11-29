@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./relative-time.css";
-import { useRelativeTime } from "@vite-hub/ui/headless";
+import { useRelativeTime } from "../../src/headless/relative-time.ts";
 import { TooltipTrigger } from "@ui-sdk/vue/tooltip";
 import { computed, useAttrs } from "vue";
 import { Tooltip } from "../tooltip/index.ts";

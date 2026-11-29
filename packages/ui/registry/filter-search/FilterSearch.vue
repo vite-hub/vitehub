@@ -2,7 +2,7 @@
 import "../core/vitehub.css";
 import "./filter-search.css";
 import { LoaderCircle, X } from "@lucide/vue";
-import { ChoicesInput, ChoicesInputClear, ChoicesInputError, ChoicesInputField, ChoicesInputStatus } from "@vite-hub/ui/headless";
+import { ChoicesInput, ChoicesInputClear, ChoicesInputError, ChoicesInputField, ChoicesInputStatus } from "../../src/headless/choices-input.ts";
 import { computed, useSlots } from "vue";
 import type { FilterSearchProps, FilterSearchSlots } from "./types.ts";
 
