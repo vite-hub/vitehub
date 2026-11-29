@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, gt, inArray, isNotNull, lt, lte, or, sql } from "drizzle-orm"
-import type { SQL } from "drizzle-orm"
+import { and, asc, desc, eq, gt, inArray, is, isNotNull, lt, lte, or, sql } from "drizzle-orm"
+import { PgTable } from "drizzle-orm/pg-core"
+import type { SQL, SQLWrapper } from "drizzle-orm"
 import type { LibSQLDatabase } from "drizzle-orm/libsql"
 
 import { guestIdPrefix } from "../identity.ts"
@@ -140,10 +141,6 @@ function isUniqueViolation(error: unknown): boolean {
   return false
 }
 
-function escapeLike(value: string): string {
-  return value.replaceAll(/[%_\\]/g, "\\$&")
-}
-
 export interface NewMessage {
   actor?: CommentActor
   attachments: string[]
@@ -216,6 +213,23 @@ export interface CommentsStore {
 export function createCommentsStore(database: CommentsDatabase, tables: CommentsTables = { commentCounters, commentMessages, commentThreads }): CommentsStore {
   const { commentCounters: counters, commentMessages: messages, commentThreads: threads } = tables
   const db = database
+  const postgres = is(messages, PgTable)
+
+  // D1 rejects LIKE patterns over 50 bytes, so text search uses instr/strpos. Mentions need
+  // exact membership: a substring match on a quoted id also matches an id that holds `"` plus it.
+  function contains(text: SQLWrapper, value: string) {
+    return postgres ? sql`strpos(${text}, ${value}) > 0` : sql`instr(${text}, ${value}) > 0`
+  }
+
+  function containsQuotedString(column: SQLWrapper, value: string) {
+    return contains(column, JSON.stringify(value))
+  }
+
+  function listIncludes(column: SQLWrapper, value: string) {
+    return postgres
+      ? sql`${column}::jsonb @> jsonb_build_array(${value}::text)`
+      : sql`exists (select 1 from json_each(${column}) where json_each.value = ${value})`
+  }
 
   async function attach(rows: ThreadRow[]): Promise<CommentThread[]> {
     const ids = rows.map(row => row.id)
@@ -394,7 +408,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
         ...(query.mine ? [query.userId ? eq(threads.authorId, query.userId) : sql`1 = 0`] : []),
         ...(query.mentions
           ? [query.userId
-              ? sql`exists (select 1 from ${messages} where ${messages.threadId} = ${threads.id} and ${messages.mentions} like ${`%${escapeLike(JSON.stringify(query.userId))}%`} escape '\\')`
+              ? sql`exists (select 1 from ${messages} where ${messages.threadId} = ${threads.id} and ${listIncludes(messages.mentions, query.userId)})`
               : sql`1 = 0`]
           : []),
         ...(before ? [or(lt(threads.updatedAt, before.updatedAt), and(eq(threads.updatedAt, before.updatedAt), lt(threads.id, before.id)))!] : []),
@@ -414,10 +428,8 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       return row ? find(row.threadId) : null
     },
     async getByAttachment(key, cursor) {
-      // `attachments` is a JSON list of strings, so the quoted key matches one whole entry. The parsed list decides.
-      const pattern = `%${JSON.stringify(key).replaceAll(/[\\%_]/g, character => `\\${character}`)}%`
       const rows = await db.select({ id: messages.id, threadId: messages.threadId, attachments: messages.attachments }).from(messages)
-        .where(and(sql`${messages.attachments} LIKE ${pattern} ESCAPE '\\'`, cursor === undefined ? undefined : gt(messages.id, cursor)))
+        .where(and(containsQuotedString(messages.attachments, key), cursor === undefined ? undefined : gt(messages.id, cursor)))
         .orderBy(asc(messages.id)).limit(candidateLimit)
       const ids = [...new Set(rows.filter(row => parseJson<string[]>(row.attachments, []).includes(key)).map(row => row.threadId))]
       const found = await Promise.all(ids.map(id => find(id)))
@@ -560,9 +572,8 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       // A thread that keeps replies keeps the id of the person who started it, but not their name and image.
       const started = await db.select({ id: threads.id }).from(threads)
         .where(and(eq(threads.authorId, userId), or(isNotNull(threads.authorName), isNotNull(threads.authorImage))))
-      // `resolvedBy` holds the JSON of the person, so the pattern finds candidates and the parsed id decides.
       const candidates = await db.select({ id: threads.id, resolvedBy: threads.resolvedBy }).from(threads)
-        .where(sql`${threads.resolvedBy} like ${`%${escapeLike(JSON.stringify(userId))}%`} escape '\\'`)
+        .where(containsQuotedString(threads.resolvedBy, userId))
       const resolved = candidates.flatMap(({ id, resolvedBy }) => resolvedBy !== null && parseJson<CommentUser | undefined>(resolvedBy, undefined)?.id === userId
         ? [{ id, resolvedBy }]
         : [])
@@ -595,8 +606,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       return [...seen.values()]
     },
     async knownUsers(query, limit, canRead) {
-      const pattern = `%${escapeLike(query.toLowerCase())}%`
-      const matching = sql`lower(coalesce(${messages.authorName}, ${messages.authorId})) like ${pattern} escape '\\'`
+      const matching = contains(sql`lower(coalesce(${messages.authorName}, ${messages.authorId}))`, query.toLowerCase())
       const seen = new Map<string, CommentUser>()
       const readable = candidateThreadAccess(canRead)
       let before: { createdAt: number, messageId: string } | undefined

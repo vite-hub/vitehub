@@ -802,7 +802,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     const runnable = scheduleRecords.some(record => record.cells.schedule === name
       && record.fields.some(field => field.label === "Manual" && field.value === "Enabled"))
     if (!runnable) {
-      json(response, { message: "Schedule run is not available. Set manual: true on the Schedule Definition and enable Console invocation." }, 404)
+      json(response, { message: "The app has no Static Schedule Definition with this name, or the Console cannot run Schedules because `console.invoke` is off." }, 404)
       return true
     }
     const startedAt = new Date()

@@ -1,5 +1,5 @@
 import type { CommentDelivery, CommentMessage, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
-import { type Component, computed, defineComponent, h, nextTick, type PropType, provide, ref, type Ref, type SlotsType, type VNode } from "vue";
+import { type Component, computed, defineComponent, h, inject, nextTick, type PropType, provide, ref, type Ref, type SlotsType, type VNode } from "vue";
 import { RollNumber } from "./motion.ts";
 import {
   commentThreadPortals,
@@ -11,7 +11,7 @@ import {
 } from "../internal/comment-outside.ts";
 import { mentionPlugin, mentionTag } from "../internal/comment-mentions.ts";
 import { displayName, writerName, writerPerson } from "../internal/comment-person.ts";
-import { commentTitle, deliveryAttributes, messagesSinceResolved } from "../internal/comment-status.ts";
+import { commentHeading, commentTitle, deliveryAttributes, messagesSinceResolved } from "../internal/comment-status.ts";
 import { injectComments } from "../internal/comments-context.ts";
 import { type CommentCan, type CommentThreadAction, defaultCommentCan } from "../headless/comments.ts";
 import { ImageGallery } from "../internal/image-gallery.ts";
@@ -410,7 +410,7 @@ export const CommentThread = defineComponent({
     const sending = ref(false);
     const failure = ref<string | undefined>();
     const composer = ref<{ focus: () => void } | null>(null);
-    const portals = new Set<Ref<HTMLElement | undefined>>();
+    const portals = inject(commentThreadPortals, undefined) ?? new Set<Ref<HTMLElement | undefined>>();
     provide(commentThreadPortals, portals);
 
     const user = computed(() => props.user ?? comments?.user.value);
@@ -523,7 +523,7 @@ export const CommentThread = defineComponent({
         [
           h("header", { "data-slot": "comment-thread-header" }, [
             back ? h(UButton, { "aria-label": "Back to comments", color: "neutral", icon: icons.value.arrowLeft, onClick: close, size: "xs", variant: "ghost" }) : null,
-            h("span", { "data-slot": "comment-thread-title" }, commentTitle(thread)),
+            h("span", { "data-slot": "comment-thread-title" }, commentHeading(thread)),
             h("span", { "data-slot": "comment-thread-spacer" }),
             slots.actions ? h("div", { "data-slot": "comment-thread-actions" }, slots.actions({ thread })) : null,
             !allowed("resolve") ? null : h(UButton, {

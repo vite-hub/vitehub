@@ -79,10 +79,10 @@ export const emailErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Pass a driver from `@vite-hub/email/drivers/*`, or an object with a `name` and a `send()` function.",
     },
     EMAIL_NOT_CONFIGURED: {
-      why: ({ driver }: { driver?: string }) => driver === undefined
+      why: ({ detail, driver }: { detail?: string, driver?: string }) => driver === undefined
         ? "No Email provider is configured."
-        : `The options of the ${driver} Email driver are not valid.`,
-      fix: "Set `vitehub({ email: { driver, options } })`, and check the driver options. `error.cause` tells which option is not valid.",
+        : `The options of the ${driver} Email driver are not valid.${detail ? ` ${detail}` : ""}`,
+      fix: "Set `vitehub({ email: { driver, options } })`, and check the driver options. Set a missing value, such as the API key, on the host. Read `email.canSend` to skip the send while it is not set.",
     },
 
     // Build errors.

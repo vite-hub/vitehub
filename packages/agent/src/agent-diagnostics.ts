@@ -4374,8 +4374,8 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Pass the Agent, the Channel, and the thread to `vitehub agent conversations export <agent> <channel> <thread>`, and only the options that `vitehub agent conversations export --help` lists. Add `--output <directory>` when you pass `--media`.",
     },
     AGENT_CONVERSATIONS_EXPORT_DEV_SERVER_MISSING: {
-      why: ({ root }: { root: string }) => `No dev server is running for ${root}. Start \`vite dev\` or pass --url <origin>.`,
-      fix: "Start `vite dev` in the app, or pass `--url <origin>` of a running app to `vitehub agent conversations export`.",
+      why: ({ root }: { root: string }) => `No dev server is running for ${root}.`,
+      fix: "Start the dev server of the app (`nuxt dev` or `vite dev`), or pass `--url <origin>` of a running app to `vitehub agent conversations export`.",
     },
     AGENT_CONVERSATIONS_EXPORT_OUTPUT_EXISTS: {
       why: ({ directory }: { directory: string }) => `The output directory already exists: ${directory}`,
@@ -4958,6 +4958,10 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_WEBHOOK_STATE_SCOPE_INVALID: {
       why: ({ id }: { id: string }) => `[vitehub] Webhook registration "${id}" stateScope must be a non-empty string.`,
       fix: "Set `stateScope` of the webhook registration to a non-empty string, or omit it.",
+    },
+    AGENT_WEBHOOK_UNVERIFIED: {
+      why: ({ message }: { message?: string }) => message ?? "The shared webhook check could not verify the request's secret or signature.",
+      fix: "For `signature: 'bearer'`, send `Authorization: Bearer <secret>` by default. If `secretHeader` changes the header name, keep the `Bearer` prefix. For other checks, send the raw secret in the configured header or sign the body as `signature` requires. Use the value of the server variable named by `secret`. Set `secret: false` only for a webhook that needs no verification.",
     },
     AGENT_WORKFLOW_REPLAY_UNSAFE: {
       why: ({ reason }: { reason: "The acknowledged Workflow run is unavailable" | "Workflow dispatch acknowledgement is unknown" | "Workflow dispatch identity changed" }) => `${reason}; replay cannot safely submit this Invocation again.`,

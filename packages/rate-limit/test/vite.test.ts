@@ -91,7 +91,10 @@ describe("hubRateLimit", () => {
     await runBuildStart(plugin)
     await runBuildStart(plugin)
     expect(warn).toHaveBeenCalledTimes(shared ? 0 : 1)
-    if (!shared) expect(warn).toHaveBeenCalledWith(expect.stringContaining("counts requests in the memory of each server process"))
+    if (!shared) {
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("because the KV store uses fs-lite"))
+      expect(warn).toHaveBeenCalledWith(expect.not.stringContaining("Enable KV"))
+    }
   })
 
   it("refreshes KV guarantees after Database resolves without an early memory warning", async () => {
