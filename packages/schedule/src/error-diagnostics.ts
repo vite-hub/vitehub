@@ -153,6 +153,10 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Set Schedule `runtime.leaseTtlMs` to a finite number greater than zero, or omit it to use the 60000 ms default.",
     },
+    SCHEDULE_CRON_UNSUPPORTED: {
+      why: ({ cron, reason, where }: { cron: string, reason: string, where: string }) => `${where} uses cron "${cron}", which the Schedule runtime cannot read: ${reason}`,
+      fix: "Write `cron` with numbers, `*`, `,`, `-`, `/`, and month or weekday names, such as `\"0 9 * * MON-FRI\"`. `L` and `?` are not supported. To run on the last day of a month, run on days 28-31 and return early in the handler when tomorrow is not the 1st.",
+    },
     SCHEDULE_DEFINITION_EXPORT_INVALID: {
       why: ({ name }: { name: string }) => `Schedule "${name}" has no default export of defineSchedule() with a cron and a handler.`,
       fix: "Default-export `defineSchedule({ cron, handler })` from the Schedule file that the message names, in `server/schedules/`.",

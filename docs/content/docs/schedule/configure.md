@@ -204,6 +204,8 @@ Cron uses UTC unless you set `timeZone`. The file name is the schedule name.
 | `manual` | `boolean` | No | Set `false` to stop `vitehub schedule run`, Console invocation, and `runSchedule()` from running this definition outside its cron. Defaults to `true`. |
 | `timeZone` | `string` | No | IANA time zone of `cron`, such as `Europe/Madrid`. Defaults to `UTC`. Works on every host. |
 
+Write `cron` with numbers, `*`, `,`, `-`, `/`, and month or weekday names, such as `0 9 * * MON-FRI`. The build reads a literal `cron` with the parser that the Schedule runtime uses, in dev too. It fails with [`SCHEDULE_CRON_UNSUPPORTED`](/docs/schedule/diagnostics/schedule_cron_unsupported) when that parser cannot read it, such as `L` for the last day of the month or `?`. To run on the last day of a month, run on days 28-31 and return early in the handler when tomorrow is not the 1st.
+
 Every Static Schedule Definition can run on demand. Set `manual: false` to allow only its cron:
 
 ```ts [server/schedules/daily-report.ts] fragment

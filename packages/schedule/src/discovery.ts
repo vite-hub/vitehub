@@ -11,9 +11,10 @@ import {
   normalizeSuffixDefinitionName,
   resolveDefinitionScanRoots,
 } from "@vite-hub/internal/definition-catalog"
-import { findCalls, findDefaultExportCall, objectProperties, scanModule } from "@vite-hub/internal/build/scan-module"
+import { findCalls, findDefaultExportCall, objectProperties, scanModule, staticString } from "@vite-hub/internal/build/scan-module"
 
 import { describeScheduleContribution, duplicateScheduleError } from "./contributions.ts"
+import { assertScheduleCron } from "./cron.ts"
 import { startedSchedulesTickName } from "./runtime/started-name.ts"
 
 import type { CollectedScheduleContribution } from "./contributions.ts"
@@ -63,7 +64,11 @@ function readScheduleDiscoveryMetadata(file: string, contribution?: string): Pic
     if (property.key === undefined || property.computed) {
       unsupported(start, "Schedule discovery cannot resolve spread, computed, or escaped option keys. Declare manual with an unescaped literal key and a literal true or false value.")
     }
-    if (property.key === "cron") startable = false
+    if (property.key === "cron") {
+      startable = false
+      const cron = staticString(property.value)
+      if (cron !== undefined) assertScheduleCron(cron, `[vitehub] ${file}:${source.slice(0, property.node.start).split("\n").length}: \`defineSchedule()\``)
+    }
     if (property.key !== "manual") continue
     const value = property.node.type === "Property" && property.node.kind === "init" && !property.node.method && property.value?.type === "Literal" && typeof property.value.value === "boolean"
       ? property.value.value
