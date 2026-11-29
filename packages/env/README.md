@@ -35,7 +35,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [hubEnv({
     public: {
-      appName: env({ default: "ViteHub App", mode: "build" }),
+      appName: env({ default: "ViteHub App" }),
     },
   })],
 });

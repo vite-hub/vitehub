@@ -607,6 +607,11 @@
       "import": "./dist/mcp.js",
       "default": "./dist/mcp.js"
     },
+    "./mcp/agent": {
+      "types": "./dist/mcp/agent.d.ts",
+      "import": "./dist/mcp/agent.js",
+      "default": "./dist/mcp/agent.js"
+    },
     "./mcp/eval": {
       "types": "./dist/mcp/eval.d.ts",
       "import": "./dist/mcp/eval.js",
@@ -1090,8 +1095,8 @@
     "@tiptap/starter-kit": "catalog:realtime",
     "@tiptap/vue-3": "catalog:realtime",
     "@tiptap/y-tiptap": "catalog:realtime",
-    "@ui-sdk/core": "0.1.0-beta.14",
-    "@ui-sdk/vue": "0.1.0-beta.14",
+    "@ui-sdk/core": "0.1.0-beta.19",
+    "@ui-sdk/vue": "0.1.0-beta.19",
     "@vercel/sandbox": "catalog:sandbox",
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/auth": "workspace:*",
