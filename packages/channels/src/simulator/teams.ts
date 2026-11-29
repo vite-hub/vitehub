@@ -2,7 +2,6 @@ import { escapeHtml, initialHtml } from "./html.ts"
 
 import type { SimulatorConfig, SimulatorDocument, SimulatorSkin, SimulatorView } from "./types.ts"
 
-// Inspired by a Microsoft Teams chat with a bot. It follows the system theme. No Microsoft logo, font, or asset is used.
 const css = `
 :root{--brand:#5b5fc7;--bar:#ebebeb;--list:#f5f5f5;--main:#fff;--line:#e0e0e0;--text:#242424;--muted:#616161;--soft:#707070;--in:#f5f5f5;--out:#e8ebfa;--sel:#fff;--hover:#e0e0e0;--code:#fafafa;--link:#4f52b2;--input:#fff;color-scheme:light;--sim-strip-bg:var(--bar);--sim-strip-text:var(--muted);--sim-surface:var(--main);--sim-text:var(--text);--sim-line:var(--line)}
 @media (prefers-color-scheme:dark){:root{--brand:#7f85f5;--bar:#0a0a0a;--list:#1f1f1f;--main:#292929;--line:#3d3d3d;--text:#fff;--muted:#adadad;--soft:#8f8f8f;--in:#333;--out:#3a3b66;--sel:#333;--hover:#2e2e2e;--code:#1f1f1f;--link:#a7abff;--input:#1f1f1f;color-scheme:dark}}

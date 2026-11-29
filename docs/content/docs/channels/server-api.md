@@ -252,6 +252,41 @@ ViteHub stores the new receipt, then deletes the old message. A failed delete re
 
 ViteHub stores roots and receipts in KV under the channel name, such as `teams:` or `slack:`, and keeps them until you remove them. Sends with the same key run one after another within one process. Two processes that send with the same new key at the same time can each post a root, so keep one sender per key or one replica.
 
+## Draw a chat page for a demo
+
+`renderSimulatorPage()` from `vite-hub/channels/simulator` returns a full HTML page that looks like a direct message with a bot in Slack, Discord, Microsoft Teams, or Telegram. [Simulated Agent Channels](/docs/agents/channels#try-channels-without-credentials) serve the same page. It needs no Vue and no Agent, so it also works for a demo on a landing page or in docs.
+
+```ts [server/routes/demo/[platform].get.ts]
+import { defineEventHandler, getRouterParam, HTTPError } from 'h3'
+import { isSimulatorPlatform, renderSimulatorPage, simulatorPlatforms } from 'vite-hub/channels/simulator'
+
+export default defineEventHandler((event) => {
+  const platform = getRouterParam(event, 'platform') ?? ''
+  if (!isSimulatorPlatform(platform)) throw new HTTPError({ status: 404 })
+  const page = renderSimulatorPage({
+    agent: 'Support Bot',
+    platform,
+    messages: [
+      { role: 'user', text: 'My invoice shows the wrong address.' },
+      { role: 'assistant', text: 'I updated it. The **new invoice** is in your inbox.' },
+    ],
+    links: simulatorPlatforms.map(name => ({ platform: name, href: `/demo/${name}`, current: name === platform })),
+  })
+  return new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+})
+```
+
+| Option | Value |
+| --- | --- |
+| `agent` | The name of the bot. |
+| `platform` | `"slack"`, `"discord"`, `"teams"`, or `"telegram"`. |
+| `messages` | Optional. The messages that the page shows when it opens, each with `role`, `text`, and an optional `at` date. Bold, italic, links, code, lists, and quotes render as Markdown. |
+| `route` | Optional. An AI SDK chat route. The page POSTs each message to it and streams the reply. Without it, the message box is off. |
+| `links` | Optional. Links in the top bar, each with `platform`, `href`, an optional `name` shown in brackets, and `current` for this page. The bar shows with two or more links. |
+| `user` | Optional. The name of the person who chats. Defaults to `You`. |
+
+The page uses no logo, font, or asset of the chat app and loads nothing from the network. A strip at the top says that it is an unofficial simulator. In an iframe, it hides the app chrome and posts `{ type: 'vitehub:channel-reply' }` to its parent when a reply ends.
+
 ## Errors
 
 `send()` returns these errors. Each one has `code`, `why`, `fix`, and `docs`. `error.cause` keeps the lower-level error. `JSON.stringify(error)` does not include `cause`, so an adapter error that contains private data does not leave the server.

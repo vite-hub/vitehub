@@ -2,7 +2,6 @@ import { escapeHtml, initialHtml } from "./html.ts"
 
 import type { SimulatorConfig, SimulatorDocument, SimulatorSkin, SimulatorView } from "./types.ts"
 
-// Inspired by a Slack direct message with an app. It follows the system theme. No Slack logo, font, or asset is used.
 const css = `
 :root { --frame:#350d36; --side:#3f0e40; --side-text:rgb(255 255 255 / .7); --side-strong:#fff; --side-hover:rgb(255 255 255 / .08); --sel:#1164a3;
   --main:#fff; --text:#1d1c1d; --muted:#616061; --line:rgb(29 28 29 / .13); --hover:#f8f8f8; --link:#1264a3; --tag:rgb(29 28 29 / .13);
@@ -143,7 +142,7 @@ function body(config: SimulatorConfig): string {
     <div class="scroll" id="scroll">
       <div class="history">
         <div class="intro"><div class="av" aria-hidden="true">${agentInitial}</div><h2>${agent}<span class="tag">APP</span></h2>
-          <p>This is the very beginning of your direct message history with <b>@${agent}</b>. Messages you send here go to the Agent through its Slack Channel.</p></div>
+          <p>This is the very beginning of your direct message history with <b>@${agent}</b>.</p></div>
         <div class="day" id="day" hidden><span>Today</span></div>
         <div id="list" role="log" aria-live="polite" aria-label="Messages"></div>
       </div>

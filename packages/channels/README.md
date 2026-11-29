@@ -132,6 +132,29 @@ export default defineChannel({
 
 `on` maps event names to targets: a handler, or a trigger from `defineChannelTrigger()` in `@vite-hub/agent/channels`. A handler that throws or returns a failed `Result` runs again. Chat adapters, such as `slack()` and `teams()`, come from `@vite-hub/agent/channels` because they need the Chat SDK.
 
+## Draw a chat page for a demo
+
+`@vite-hub/channels/simulator` renders a full HTML page that looks like a direct message in Slack, Discord, Microsoft Teams, or Telegram. It needs no Vue and no Agent. The page uses no logo, font, or asset of the chat app, loads nothing from the network, and shows a strip that says it is an unofficial simulator. Agent simulated Channels use the same page.
+
+Give it `messages` to show a fixed chat, such as a demo on a landing page:
+
+```ts
+import { renderSimulatorPage } from "@vite-hub/channels/simulator";
+
+const html = renderSimulatorPage({
+  agent: "Support Bot",
+  platform: "slack",
+  messages: [
+    { role: "user", text: "My invoice shows the wrong address." },
+    { role: "assistant", text: "I updated it. The **new invoice** is in your inbox." },
+  ],
+});
+```
+
+Add `route` to make it a live chat: the page POSTs each message to that route as an AI SDK chat request and streams the reply, so an AI SDK chat route, such as one that returns `toUIMessageStreamResponse()`, works as is. Without `route`, the message box is off. `links` adds a top bar to the other platform pages, such as `[{ platform: "slack", href: "/demo/slack", current: true }, { platform: "discord", href: "/demo/discord" }]`. `isSimulatorPlatform()` checks a value before you pass it as `platform`.
+
+In an iframe, the page hides the app chrome and posts `{ type: "vitehub:channel-reply" }` to its parent when a reply ends.
+
 ## Understand delivery and security limits
 
 `send()` waits for the adapter and returns a `Result` from `@vite-hub/runtime`: `[undefined, receipt]` or `[error, undefined]`. `error.code` is `CHANNEL_INVALID_SEND` for invalid input or an adapter without `send`, `CHANNEL_DEFINITION_FAILED` when the Channel is missing or fails to load, and `CHANNEL_SEND_FAILED` when the adapter fails. `error.cause` keeps the adapter error. Check the error before using the receipt. Outbound sends are not persisted or retried, and they have no timeout. Add those behaviors before `send()` or inside the adapter when the delivery contract requires them.

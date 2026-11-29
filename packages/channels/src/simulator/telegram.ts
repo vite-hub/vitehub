@@ -2,7 +2,6 @@ import { escapeHtml, initialHtml } from "./html.ts"
 
 import type { SimulatorConfig, SimulatorDocument, SimulatorSkin, SimulatorView } from "./types.ts"
 
-// Inspired by a Telegram Web chat with a bot. It follows the system theme. No Telegram logo, font, or asset is used.
 const css = `
 :root {
   --side: #fff; --text: #000; --muted: #707579; --accent: #1f74c9; --link: #1f74c9; --hover: #f4f4f5; --line: #dadce0;

@@ -2,7 +2,6 @@ import { escapeHtml, initialHtml } from "./html.ts"
 
 import type { SimulatorConfig, SimulatorDocument, SimulatorSkin, SimulatorView } from "./types.ts"
 
-// Inspired by a Discord direct message with an app, in the dark theme. No Discord logo, font, or asset is used.
 const css = `
 :root { --rail:#1e1f22; --side:#2b2d31; --chat:#313338; --input:#383a40; --panel:#232428; --hover:#2e3035; --sel:#404249; --side-hover:#35373c;
   --text:#dbdee1; --strong:#f2f3f5; --muted:#949ba4; --faint:#a3a6aa; --line:#3f4147; --code:#2b2d31; --code-line:#1e1f22; --quote:#4e5058;
