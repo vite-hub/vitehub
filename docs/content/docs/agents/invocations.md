@@ -166,8 +166,7 @@ The stream ends when the caller reads all of it, cancels it, or gets an error. A
 A Trigger is a named event that a Capability defines and shapes, such as `chat.message`. Send it with `runAgentTrigger()` or `streamAgentTrigger()`. This example invokes the Chat Capability's `chat.message` Trigger:
 
 ```ts [server/api/support-chat.post.ts]
-import { createUIMessageStreamResponse, type UIMessageChunk } from 'ai'
-import { defineEventHandler, HTTPError, readValidatedBody } from 'h3'
+import { defineEventHandler, readValidatedBody } from 'h3'
 import * as v from 'valibot'
 import { streamAgentTrigger } from 'vite-hub/agent'
 import { getRuntimeContext } from 'vite-hub/runtime'
@@ -177,7 +176,7 @@ export default defineEventHandler(async (event) => {
   const { text } = await readValidatedBody(event, body => v.parse(v.object({ text: v.string() }), body))
   const runId = crypto.randomUUID()
 
-  const output = await streamAgentTrigger(
+  return streamAgentTrigger(
     support,
     getRuntimeContext(event),
     'chat.message',
@@ -194,20 +193,24 @@ export default defineEventHandler(async (event) => {
         runId,
       },
     },
-    { output: 'ui-message-stream' },
   )
-  if (output instanceof Response) return output
-  if (!(output instanceof ReadableStream)) {
-    throw new HTTPError({ status: 500, message: 'Expected an Agent UI message stream.' })
-  }
-  return createUIMessageStreamResponse({
-    // The selected output mode emits AI SDK UI message chunks.
-    stream: output as ReadableStream<UIMessageChunk>,
-  })
 })
 ```
 
-The Agent must attach the [Chat Capability](/docs/agents/capabilities/chat) to register `chat.message`. The consumer supplies the product event. The Capability prepares the Agent input and policy before the Driver starts. A handled Trigger can return a `Response`; the route preserves it. Otherwise, `streamAgentTrigger()` returns the UI message chunk stream, which the route wraps with `createUIMessageStreamResponse()`. Read [Triggers](/docs/agents/triggers) for when to use this path instead of direct invocation.
+The Agent must attach the [Chat Capability](/docs/agents/capabilities/chat) to register `chat.message`. The consumer supplies the product event. The Capability prepares the Agent input and policy before the Driver starts. `streamAgentTrigger()` returns a `Response` that the route returns as it is: the AI SDK UI message stream, or the `Response` of a handled Trigger. Pass `output: 'events'` to get the typed Agent events instead.
+
+To save the chat when the reply ends, pass `onFinish`. Give `originalMessages` too, and `messages` holds the whole thread:
+
+```ts [server/api/support-chat.post.ts] fragment
+return streamAgentTrigger(support, getRuntimeContext(event), 'chat.message', { messages }, {
+  originalMessages: messages,
+  onFinish: async ({ messages }) => {
+    await saveChat(chatId, messages)
+  },
+})
+```
+
+`onFinish` receives the AI SDK finish event: `messages`, `responseMessage`, and `isAborted`. Read [Triggers](/docs/agents/triggers) for when to use this path instead of direct invocation.
 
 ## Validate input
 

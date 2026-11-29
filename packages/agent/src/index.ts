@@ -54,6 +54,7 @@ import { withAgentRuntimeMemo } from "./runtime/context.ts"
 import { installAgentRunners, type RunAgentInlineOptions } from "./internal/agent-run.ts"
 import { agentRunError, type AgentErrorCode } from "./run-errors.ts"
 import type { Result } from "@vite-hub/runtime"
+import type { UIMessage, UIMessageStreamOnEndCallback } from "ai"
 import { agentTelemetryWorkspaceSources, getAgentTelemetryConfiguration, observeAgentWorkspaceRevision, safeAgentTelemetryMetadata, setAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { getAgentInvocationRecoveryWorkflowName } from "@vite-hub/internal/agent-workflow"
@@ -3542,6 +3543,47 @@ export async function runAgentTrigger<
   return await runAgentTriggerWith<TRuntimeConfig, TInput, CALL_OPTIONS>(runAgentWithContext, agent, createResolvedRuntimeContext(await withAgentHostCapabilities(context)), triggerId, input)
 }
 
+export interface StreamAgentTriggerOptions<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+> {
+  onInvocation?: (invocation: ResolvedAgentTriggerInvocation<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void>
+  output?: "events" | "ui-message-stream"
+}
+
+export interface StreamAgentTriggerUIMessageStreamOptions<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+  TMessage extends UIMessage = UIMessage,
+> extends StreamAgentTriggerOptions<TRuntimeConfig, CALL_OPTIONS> {
+  output?: "ui-message-stream"
+  originalMessages?: TMessage[]
+  onFinish?: UIMessageStreamOnEndCallback<TMessage>
+}
+
+export function streamAgentTrigger<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  TInput = unknown,
+  CALL_OPTIONS = unknown,
+>(
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
+  context: AgentRuntimeContext<TRuntimeConfig>,
+  triggerId: string,
+  input: TInput,
+  options: StreamAgentTriggerOptions<TRuntimeConfig, CALL_OPTIONS> & { output: "events" },
+): Promise<Response | AsyncIterable<StreamEvent>>
+export function streamAgentTrigger<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  TInput = unknown,
+  CALL_OPTIONS = unknown,
+  TMessage extends UIMessage = UIMessage,
+>(
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
+  context: AgentRuntimeContext<TRuntimeConfig>,
+  triggerId: string,
+  input: TInput,
+  options?: StreamAgentTriggerUIMessageStreamOptions<TRuntimeConfig, CALL_OPTIONS, TMessage>,
+): Promise<Response>
 export async function streamAgentTrigger<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   TInput = unknown,
@@ -3551,12 +3593,39 @@ export async function streamAgentTrigger<
   context: AgentRuntimeContext<TRuntimeConfig>,
   triggerId: string,
   input: TInput,
-  options: {
-    onInvocation?: (invocation: ResolvedAgentTriggerInvocation<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void>
-    output?: "events" | "ui-message-stream"
-  } = {},
-): Promise<Response | AsyncIterable<StreamEvent> | unknown> {
-  return await streamAgentTriggerWith<TRuntimeConfig, TInput, CALL_OPTIONS>(streamAgentInlineWithContext, agent, createResolvedRuntimeContext(await withAgentHostCapabilities(context)), triggerId, input, options)
+  options: StreamAgentTriggerOptions<TRuntimeConfig, CALL_OPTIONS> & Omit<StreamAgentTriggerUIMessageStreamOptions<TRuntimeConfig, CALL_OPTIONS>, "output"> = {},
+): Promise<Response | AsyncIterable<StreamEvent>> {
+  const output = options.output ?? "ui-message-stream"
+  const result = await streamAgentTriggerWith<TRuntimeConfig, TInput, CALL_OPTIONS>(
+    streamAgentInlineWithContext,
+    agent,
+    createResolvedRuntimeContext(await withAgentHostCapabilities(context)),
+    triggerId,
+    input,
+    { onInvocation: options.onInvocation, output },
+  )
+  if (isResponse(result) && !isUIMessageStreamResponse(result)) return result
+  if (output === "events") return isResponse(result) ? result : toAgentEventStream(result)
+  if (!options.onFinish) return toUIMessageStreamResponse(result)
+  return await uiMessageStreamResponseWithFinish(result, options.originalMessages, options.onFinish)
+}
+
+async function uiMessageStreamResponseWithFinish<TMessage extends UIMessage>(
+  output: unknown,
+  originalMessages: TMessage[] | undefined,
+  onFinish: UIMessageStreamOnEndCallback<TMessage>,
+): Promise<Response> {
+  const { createUIMessageStream } = await import("ai")
+  const response = toUIMessageStreamResponse(output)
+  const stream = createUIMessageStream<TMessage>({
+    execute: ({ writer }) => {
+      // SAFETY: The Agent UI message stream Response carries AI SDK UI message chunks.
+      writer.merge(uiMessageStreamFromResponse(response as Response & { body: ReadableStream<Uint8Array> }) as ReadableStream<never>)
+    },
+    onEnd: onFinish,
+    ...(originalMessages ? { originalMessages } : {}),
+  })
+  return createAgentUIMessageStreamResponse({ headers: response.headers, status: response.status, statusText: response.statusText, stream })
 }
 
 async function withAgentHostCapabilities<TRuntimeConfig extends AgentRuntimeConfig>(context: AgentRuntimeContext<TRuntimeConfig>): Promise<AgentRuntimeContext<TRuntimeConfig>> {
