@@ -56,6 +56,11 @@ export interface SimulatorPageOptions {
    * request and shows the reply as it streams. Without a route, the page only shows `messages`.
    */
   route?: string
+  /**
+   * The color theme. Without it, the page follows the system light or dark theme. Set it when the page is in an iframe
+   * on a site with its own theme switch, because a browser gives the iframe the system theme. Discord is always dark.
+   */
+  theme?: "dark" | "light"
   /** The name of the person who chats with the Agent. Defaults to `You`. */
   user?: string
 }
@@ -94,6 +99,11 @@ form:has(#input:disabled) .send { visibility: hidden; }
 
 const embedScript = "<script>if(self!==top)document.documentElement.dataset.embed=\"\"</script>"
 
+function themedCss(css: string, theme: SimulatorPageOptions["theme"]): string {
+  if (!theme) return css
+  return css.replace(/@media\s*\(prefers-color-scheme:\s*dark\)/g, theme === "dark" ? "@media all" : "@media not all")
+}
+
 function switcherHtml(links: readonly SimulatorPageLink[]): string {
   if (links.length < 2) return ""
   const entries = links.map(({ current, href, name, platform }) => {
@@ -108,7 +118,7 @@ function switcherHtml(links: readonly SimulatorPageLink[]): string {
 /**
  * A full HTML page that looks like a direct message with `agent` in Slack, Discord, Microsoft Teams, or Telegram.
  * It uses no logo, font, or asset of the chat app, and a strip at the top says that it is an unofficial simulator.
- * It loads no network fonts, images, or scripts, and follows the system light or dark theme.
+ * It loads no network fonts, images, or scripts, and follows the system light or dark theme unless `theme` is set.
  *
  * With `route`, the page is a live chat: it POSTs each message as an AI SDK chat request and streams the reply. In an
  * iframe, it hides the app chrome and posts `{ type: "vitehub:channel-reply" }` to its parent when a reply ends.
@@ -133,7 +143,7 @@ export function renderSimulatorPage(options: SimulatorPageOptions): string {
 <meta name="robots" content="noindex">
 <title>${escapeHtml(`${options.agent} · ${skin.platform} simulator (unofficial)`)}</title>
 ${embedScript}
-<style>${sharedCss}${skin.css}</style>
+<style>${sharedCss}${themedCss(skin.css, options.theme)}</style>
 </head>
 <body>
 <div class="sim-strip"><span class="sim-label">Unofficial <span class="sim-optional">simulator </span>· not affiliated with ${escapeHtml(skin.platform)}</span>${switcherHtml(options.links ?? [])}</div>

@@ -46,6 +46,16 @@ it("keeps message text from closing the page script", () => {
   expect(pageConfig(html)).toMatchObject({ messages: [{ role: "user", text: "</script><img src=x>" }] })
 })
 
+it("keeps the theme that the page asks for, whatever the system theme", () => {
+  const css = (theme?: "dark" | "light") => /<style>([\s\S]*)<\/style>/.exec(renderSimulatorPage({ agent: "Support Bot", platform: "teams", theme }))?.[1] ?? ""
+
+  expect(css()).toMatch(/@media \(prefers-color-scheme:\s*dark\)/)
+  expect(css("dark")).not.toContain("prefers-color-scheme")
+  expect(css("dark")).toContain("@media all")
+  expect(css("light")).not.toContain("prefers-color-scheme")
+  expect(css("light")).toContain("@media not all")
+})
+
 it("links the other simulator pages and marks the current one", () => {
   const html = renderSimulatorPage({
     agent: "Support Bot",

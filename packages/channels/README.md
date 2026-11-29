@@ -151,7 +151,7 @@ const html = renderSimulatorPage({
 });
 ```
 
-Add `route` to make it a live chat: the page POSTs each message to that route as an AI SDK chat request and streams the reply, so an AI SDK chat route, such as one that returns `toUIMessageStreamResponse()`, works as is. Without `route`, the message box is off. `links` adds a top bar to the other platform pages, such as `[{ platform: "slack", href: "/demo/slack", current: true }, { platform: "discord", href: "/demo/discord" }]`. `isSimulatorPlatform()` checks a value before you pass it as `platform`.
+Add `route` to make it a live chat: the page POSTs each message to that route as an AI SDK chat request and streams the reply, so an AI SDK chat route, such as one that returns `toUIMessageStreamResponse()`, works as is. Without `route`, the message box is off. `links` adds a top bar to the other platform pages, such as `[{ platform: "slack", href: "/demo/slack", current: true }, { platform: "discord", href: "/demo/discord" }]`. `isSimulatorPlatform()` checks a value before you pass it as `platform`. The page follows the system light or dark theme. In an iframe on a site with its own theme switch, set `theme: "dark"` or `theme: "light"`, because a browser gives the iframe the system theme.
 
 In an iframe, the page hides the app chrome and posts `{ type: "vitehub:channel-reply" }` to its parent when a reply ends.
 

@@ -256,6 +256,11 @@ ViteHub stores roots and receipts in KV under the channel name, such as `teams:`
 
 `renderSimulatorPage()` from `vite-hub/channels/simulator` returns a full HTML page that looks like a direct message with a bot in Slack, Discord, Microsoft Teams, or Telegram. [Simulated Agent Channels](/docs/agents/channels#try-channels-without-credentials) serve the same page. It needs no Vue and no Agent, so it also works for a demo on a landing page or in docs.
 
+::example{name="ChatSimulatorExample" height=30 flush}
+::
+
+Pick a chat app above the page. In an iframe, the page shows only the chat, as here. Opened as its own page, it also shows the app's sidebars.
+
 ```ts [server/routes/demo/[platform].get.ts]
 import { defineEventHandler, getRouterParam, HTTPError } from 'h3'
 import { isSimulatorPlatform, renderSimulatorPage, simulatorPlatforms } from 'vite-hub/channels/simulator'
@@ -283,6 +288,7 @@ export default defineEventHandler((event) => {
 | `messages` | Optional. The messages that the page shows when it opens, each with `role`, `text`, and an optional `at` date. Bold, italic, links, code, lists, and quotes render as Markdown. |
 | `route` | Optional. An AI SDK chat route. The page POSTs each message to it and streams the reply. Without it, the message box is off. |
 | `links` | Optional. Links in the top bar, each with `platform`, `href`, an optional `name` shown in brackets, and `current` for this page. The bar shows with two or more links. |
+| `theme` | Optional. `"dark"` or `"light"`. Without it, the page follows the system theme. Set it for an iframe on a site with its own theme switch, as here, because a browser gives the iframe the system theme. |
 | `user` | Optional. The name of the person who chats. Defaults to `You`. |
 
 The page uses no logo, font, or asset of the chat app and loads nothing from the network. A strip at the top says that it is an unofficial simulator. In an iframe, it hides the app chrome and posts `{ type: 'vitehub:channel-reply' }` to its parent when a reply ends.
