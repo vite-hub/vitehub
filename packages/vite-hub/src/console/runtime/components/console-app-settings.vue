@@ -155,7 +155,7 @@ onBeforeUnmount(() => unsubscribe?.());
 
             <ConsoleSettingsCard v-if="link" title="App ID">
               <ConsoleSettingsValue label="App ID" :value="link.id" mono copy />
-              <template #footer>Links such as <code>?app=</code> use it. The Console made it when the app was linked.</template>
+              <template #footer>Links such as <code>?app=</code> use it.</template>
             </ConsoleSettingsCard>
 
             <ConsoleSettingsCard v-if="projects.info.value?.vitehub" title="ViteHub version">
