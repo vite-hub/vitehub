@@ -90,8 +90,8 @@
     "zod": "catalog:runtime"
   },
   "peerDependencies": {
-    "@ai-sdk/mcp": "catalog:ai",
-    "ai": "catalog:ai",
+    "@ai-sdk/mcp": "^2.0.103",
+    "ai": "^7.0.179",
     "nitro": "catalog:nitro-compat",
     "vite": "catalog:vite-compat"
   },
