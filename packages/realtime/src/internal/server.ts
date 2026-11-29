@@ -15,7 +15,6 @@ import type { RealtimeRoomSql } from "../cloudflare-sql.ts"
 import type { RealtimeIdentity } from "../presence.ts"
 import type {
   RealtimeAuthorizeContext,
-  RealtimeAuthorizeUser,
   RealtimeCheckpoint,
   RealtimeDefinition,
   RealtimeDocumentAdapter,
@@ -531,13 +530,21 @@ function toRealtimeUser(value: unknown): RealtimeUser | null {
   return user
 }
 
-const realtimeUserFields = new Set(["email", "id", "image", "name"])
-
-function toRealtimeAuthorizeUser(value: unknown): RealtimeAuthorizeUser | null {
-  const user = toRealtimeUser(value)
-  if (!user || !(value instanceof Object)) return user
-  const fields = Object.fromEntries(Object.entries(value).filter(([key]) => !realtimeUserFields.has(key)))
-  return { ...fields, ...user }
+function requestIdentity<User extends { id: string }>(
+  definition: { access?: "public", authorize?: true | ((context: RealtimeAuthorizeContext<User>) => boolean | Promise<boolean>) },
+  identity: User | null | undefined,
+) {
+  const user = toRealtimeUser(identity)
+  if (!user && definition.authorize === true) throw refusal("session", new HTTPError({ status: 401 }))
+  const authorize = definition.authorize
+  return {
+    user,
+    async allows(context: Omit<RealtimeAuthorizeContext, "user">) {
+      if (authorize === true) return true
+      if (authorize) return (await refusing("authorize", () => authorize.call(definition, { ...context, user: user ? identity ?? null : null }))) === true
+      return definition.access === "public"
+    },
+  }
 }
 
 type RealtimeRefusal = "path" | "definition" | "origin" | "session" | "identify" | "authorize" | "room"
@@ -567,7 +574,7 @@ function redactRealtimePath(event: H3Event): void {
   requestLog(event)?.set({ path: `${routePrefix}:definition/:room` })
 }
 
-async function identify(request: Request, event: H3Event, definitionName: string, definition: RealtimeDefinition): Promise<RealtimeAuthorizeUser | null> {
+async function identify(request: Request, event: H3Event, definitionName: string, definition: RealtimeDefinition) {
   if (definition.authorize === true && !definition.identify) {
     let auth
     try {
@@ -577,9 +584,7 @@ async function identify(request: Request, event: H3Event, definitionName: string
       throw refusal("origin", new HTTPError({ status: 403 }), error)
     }
     const session = await refusing("session", () => auth.api.getSession({ headers: request.headers }))
-    const user = toRealtimeAuthorizeUser(session?.user)
-    if (!user) throw refusal("session", new HTTPError({ status: 401 }))
-    return user
+    return requestIdentity(definition, session?.user)
   }
   const origin = request.headers.get("origin")
   const foreign = !!origin && origin !== forwardedRequestOrigin(request)
@@ -587,40 +592,29 @@ async function identify(request: Request, event: H3Event, definitionName: string
   if (foreign && !readsCallbackSession && !(await refusing("origin", () => definition.origins?.({ definition: definitionName, event, origin, request })))) {
     throw refusal("origin", new HTTPError({ status: 403, message: "Realtime requests must come from the application origin." }))
   }
-  const identifyUser = definition.identify
-  if (identifyUser) {
-    const user = toRealtimeAuthorizeUser(await refusing("identify", () => identifyUser.call(definition, { definition: definitionName, event, request })))
-    if (definition.authorize === true && !user) throw refusal("session", new HTTPError({ status: 401 }))
-    return user
+  if (definition.identify) {
+    const identifyUser = definition.identify
+    const user = await refusing("identify", () => identifyUser.call(definition, { definition: definitionName, event, request }))
+    return requestIdentity(definition, user)
   }
   const readsSession = typeof definition.authorize === "function"
     ? readsCallbackSession
     : definition.document === false && definition.scope === "user"
-  if (!readsSession) return null
+  if (!readsSession) return requestIdentity(definition, null)
   let auth
   try {
     auth = await assertAuthOrigin(request, event)
   }
   catch (error) {
-    if (!foreign && isMissingAuth(error)) return null
+    if (!foreign && isMissingAuth(error)) return requestIdentity(definition, null)
     throw refusal("origin", new HTTPError({ status: 403 }), error)
   }
   const session = await refusing("session", () => auth.api.getSession({ headers: request.headers }))
-  return toRealtimeAuthorizeUser(session?.user)
+  return requestIdentity(definition, session?.user)
 }
 
 function isMissingAuth(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "AUTH_R0005"
-}
-
-async function allows(
-  definition: RealtimeDefinition,
-  context: RealtimeAuthorizeContext,
-): Promise<boolean> {
-  if (definition.authorize === true) return true
-  const authorize = definition.authorize
-  if (authorize) return (await refusing("authorize", () => authorize.call(definition, context))) === true
-  return definition.access === "public"
 }
 
 function errorMessage(error: unknown): string {
@@ -1903,10 +1897,9 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     if (metadata.privateRoom) redactRealtimePath(event)
     fields.room = realtimeRoomLabel(documentId, metadata.privateRoom)
     const resolved = definition.document === false ? undefined : await refusing("definition", () => resolveRealtimeDefinition(definition))
-    const sessionUser = await identify(event.req, event, definitionName, definition)
-    const user = toRealtimeUser(sessionUser)
+    const { user, allows } = await identify(event.req, event, definitionName, definition)
     const access = (mode: "read" | "write", id: string | null = workspaceEvents ? null : documentId) =>
-      allows(definition, { definition: definitionName, documentId: id, event, mode, request: event.req, user: sessionUser })
+      allows({ definition: definitionName, documentId: id, event, mode, request: event.req })
     const scope = roomScope(definition, user?.id ?? null)
     const awareness = definition.document !== false || definition.awareness !== false
     return { access, awareness, definitionName, documentId, fields, resolved, scope, searchParams, user, workspaceEvents }

@@ -128,4 +128,23 @@ describe("realtime definition types", () => {
     // @ts-expect-error authorize() returns true to allow; a path that returns nothing would deny.
     defineRealtime({ authorize: ({ mode }) => { if (mode === "write") return true }, document: false })
   })
+
+  it("types the authorization user from its identity source", () => {
+    defineRealtime({
+      authorize: ({ user }) => {
+        expectTypeOf(user?.image).toEqualTypeOf<string | null | undefined>()
+        expectTypeOf(user?.createdAt).toEqualTypeOf<Date | undefined>()
+        return true
+      },
+      document: false,
+    })
+    defineRealtime({
+      authorize: ({ user }) => {
+        if (user && "createdAt" in user) expectTypeOf(user.createdAt).toBeUnknown()
+        return true
+      },
+      document: false,
+      identify: () => ({ createdAt: "2026-01-01T00:00:00Z", id: "member" }),
+    })
+  })
 })

@@ -311,7 +311,7 @@ describe("realtime server handler", () => {
     serverMocks.getSession.mockResolvedValue({ user: { email: "ana@example.com", emailVerified: true, id: "ana", image: null, name: "Ana", role: "user,owner" } })
     const memory = createMemoryAdapter({ page: { body: "Start" } })
     const hold = vi.fn(async () => {})
-    const authorize = vi.fn(({ mode, user }: RealtimeAuthorizeContext) => mode === "read" || (!!user && "role" in user && user.role === "user,owner"))
+    const authorize = vi.fn(({ mode, user }: RealtimeAuthorizeContext) => mode === "read" || (user?.image === null && "role" in user && user.role === "user,owner"))
     const server = createTestServer({ authorize, document: Object.assign(memory.adapter, { hold }), editor: createStubEditor().editor })
 
     const client = await server.connect("page", { headers: { origin: "https://example.com" } })
@@ -320,9 +320,20 @@ describe("realtime server handler", () => {
     expect(client.controls[0]).toMatchObject({ type: "session", access: "write" })
     expect(authorize).toHaveBeenCalledWith(expect.objectContaining({
       mode: "write",
-      user: { email: "ana@example.com", emailVerified: true, id: "ana", name: "Ana", role: "user,owner" },
+      user: { email: "ana@example.com", emailVerified: true, id: "ana", image: null, name: "Ana", role: "user,owner" },
     }))
     expect(hold).toHaveBeenLastCalledWith(expect.anything(), { users: [{ email: "ana@example.com", id: "ana", name: "Ana" }] })
+    client.close()
+  })
+
+  it("passes the custom identity unchanged to authorize()", async () => {
+    const identity = { createdAt: "2026-01-01T00:00:00Z", id: "member", name: "" }
+    const authorize = vi.fn(({ user }: RealtimeAuthorizeContext) => user === identity)
+    const server = createTestServer({ authorize, document: false, identify: () => identity })
+
+    const client = await server.connect("page")
+
+    expect(authorize.mock.calls[0]?.[0].user).toBe(identity)
     client.close()
   })
 
