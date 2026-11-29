@@ -1,5 +1,6 @@
 import { commentsClientDiagnostics } from "./client-diagnostics.ts"
 import { createOutbox } from "./client-outbox.ts"
+import { appCommentsBase } from "./api-can.ts"
 import { readCommentsGuest } from "./guest.ts"
 import { createRestTransport } from "./rest-transport.ts"
 
@@ -52,7 +53,9 @@ export type {
 export { createCommentSendTransport } from "./send-transport.ts"
 export type { CommentSendTransportOptions } from "./send-transport.ts"
 export { foldName } from "./fold-name.ts"
-export { commentsGuestUser, readCommentsGuest, saveCommentsGuest } from "./guest.ts"
+export { appCommentsBase, commentsApiCan } from "./api-can.ts"
+export type { CommentsPageCan } from "./api-can.ts"
+export { commentsGuestUser, onCommentsGuestSaved, readCommentsGuest, saveCommentsGuest } from "./guest.ts"
 export { replyMessageId } from "./reply-id.ts"
 export { commentAttachmentUrl, createCommentsRestRequest, createRestTransport } from "./rest-transport.ts"
 export type { CommentsGuest, CommentsRestAnswer, CommentsRestRequest, RestCommentThread, RestTransport, RestTransportOptions } from "./rest-transport.ts"
@@ -124,7 +127,7 @@ async function filesArrived<T extends CommentsClientFiles>({ files, deferredFile
 export function createCommentsClient(options: CommentsClientOptions & { outbox: CommentsOutboxOptions }): CommentsClient & { readonly outbox: CommentsOutbox }
 export function createCommentsClient(options?: CommentsClientOptions): CommentsClient
 export function createCommentsClient(options: CommentsClientOptions = {}): CommentsClient {
-  const transport = options.transport ?? createRestTransport({ guest: readCommentsGuest })
+  const transport = options.transport ?? createRestTransport({ base: appCommentsBase(), guest: readCommentsGuest })
   const listeners = new Set<() => void>()
   const byId = new Map<string, CommentThread>()
   let listed = new Set<string>()

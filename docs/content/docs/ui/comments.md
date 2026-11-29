@@ -247,7 +247,7 @@ Each row shows the number, author, start of the first message as plain text, and
 
 ## Permissions
 
-A thread shows Resolve, Reopen, Edit, Delete, and the reply box only to users who may use them. By default, a signed-in user may reply to and resolve any thread, and edit and delete their own messages. A reader without a user gets no controls. Give `useComments()` a `can` function with your own rules, and every part follows them:
+A thread shows Resolve, Reopen, Edit, Delete, and the reply box only to users who may use them. With a `client`, by default a signed-in user may reply to and resolve any thread, and edit and delete their own messages. Without a `client`, the parts show what the Comments API of the app allows for the page and each thread, and a guest never edits or deletes. A reader without a user gets no controls. Give `useComments()` a `can` function with your own rules, and every part follows them:
 
 ```ts fragment
 const comments = useComments({
@@ -558,7 +558,7 @@ The page overlay. Renders a `div` with `data-slot="comment-layer"`. Give it a `c
 
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
-| `client` | `CommentsClient` | `createCommentsClient()` | The client. Defaults to the Comments API of this app. |
+| `client` | `CommentsClient` | | The client. Without it and without `comments`, the layer uses `createCommentsClient()`, the Comments API of this app. |
 | `subject` | `CommentSubject` | | What the threads are about. Needed without `comments`. |
 | `user` | `CommentUser` | | The signed-in user. Defaults to the client's user. |
 | `comments` | `CommentsState` | | A state from `useComments()`, instead of `client` and `subject`. |

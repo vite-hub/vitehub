@@ -15,23 +15,40 @@ const thread = {
   status: "open",
   createdAt: 1,
   updatedAt: 1,
+  author: { id: "ana", name: "Ana Ruiz" },
   messages: [{ id: "msg_1", author: { id: "ana", name: "Ana Ruiz" }, body: "Looks good", createdAt: 1 }],
 };
 
 let requests: Request[] = [];
 let sessionUser: unknown = null;
+let sessionCan = { read: true, comment: true, resolve: false };
+let threads: unknown[] = [thread];
+
+function requestAuthor(request: Request) {
+  const id = request.headers.get("x-vitehub-comments-guest-id");
+  const name = decodeURIComponent(request.headers.get("x-vitehub-comments-guest-name") ?? "");
+  return id ? { id: `guest:${id}`, name, guest: true } : (sessionUser as { id: string; name: string });
+}
 
 beforeEach(() => {
   localStorage.clear();
   requests = [];
   sessionUser = null;
+  sessionCan = { read: true, comment: true, resolve: false };
+  threads = [thread];
   vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit) => {
     const request = new Request(new URL(input, "http://app.test"), init);
     requests.push(request);
     const { pathname } = new URL(request.url);
-    if (pathname === "/_vitehub/comments/session") return Response.json({ data: { user: sessionUser, can: { read: true, comment: true, resolve: false } } });
-    if (pathname === "/_vitehub/comments/threads" && request.method === "POST") return Response.json({ data: { ...thread, id: "thr_2", n: 2 } });
-    return Response.json({ data: [thread] });
+    const route = pathname.replace(/^\/portal(?=\/)/, "");
+    if (route === "/_vitehub/comments/session") return Response.json({ data: { user: sessionUser, can: sessionCan } });
+    if (route === "/_vitehub/comments/threads" && request.method === "POST") {
+      const author = requestAuthor(request);
+      const created = { ...thread, id: "thr_2", n: 2, author, messages: [{ ...thread.messages[0], id: "msg_2", author }] };
+      threads = [...threads, created];
+      return Response.json({ data: created });
+    }
+    return Response.json({ data: threads });
   }));
 });
 
@@ -81,5 +98,51 @@ describe("useComments without a client", () => {
     expect(sent.headers.get("x-vitehub-comments-guest-id")).toBe(guest.id);
     expect(sent.headers.get("x-vitehub-comments-guest-name")).toBe("Ben%20Soto");
     expect(await sent.json()).toMatchObject({ subject: post, anchor: { kind: "page" }, body: "Can we ship Friday?" });
+  });
+
+  it("calls the Comments API below the app base", async () => {
+    vi.stubGlobal("__VITEHUB_APP_BASE_URL__", "/portal/");
+    const comments = mountComments();
+    await flushPromises();
+
+    expect(requests.map(request => new URL(request.url).pathname)).toEqual(expect.arrayContaining(["/portal/_vitehub/comments/threads", "/portal/_vitehub/comments/session"]));
+    expect(requests.every(request => new URL(request.url).pathname.startsWith("/portal/"))).toBe(true);
+    expect(comments.pageThreads.value.map(item => item.id)).toEqual(["thr_1"]);
+  });
+
+  it("offers only the actions that the Comments API allows a signed-in reader", async () => {
+    sessionUser = { id: "ana", name: "Ana Ruiz" };
+    sessionCan = { read: true, comment: false, resolve: false };
+    const comments = mountComments();
+    await flushPromises();
+
+    const target = { thread: comments.pageThreads.value[0]!, message: comments.pageThreads.value[0]!.messages[0] };
+    expect(["reply", "resolve", "edit", "delete"].map(action => comments.can(action as "reply", target))).toEqual([false, false, true, false]);
+  });
+
+  it("does not offer a guest to edit or delete their own message", async () => {
+    const guest = saveCommentsGuest("Ben Soto");
+    const author = { id: `guest:${guest.id}`, name: "Ben Soto", guest: true };
+    threads = [{ ...thread, author, messages: [{ ...thread.messages[0], author }] }];
+    const comments = mountComments();
+    await flushPromises();
+
+    const target = { thread: comments.pageThreads.value[0]!, message: comments.pageThreads.value[0]!.messages[0] };
+    expect(comments.can("reply", target)).toBe(true);
+    expect(comments.can("edit", target)).toBe(false);
+    expect(comments.can("delete", target)).toBe(false);
+  });
+
+  it("writes as a guest that names itself after the state started", async () => {
+    const comments = mountComments();
+    await flushPromises();
+    expect(comments.user.value).toBeUndefined();
+
+    const guest = saveCommentsGuest("Ben Soto");
+    expect(comments.user.value).toEqual({ id: `guest:${guest.id}`, name: "Ben Soto", guest: true });
+    await comments.create({ body: "Can we ship Friday?" });
+    await flushPromises();
+    comments.filters.mine = true;
+    expect(comments.pageThreads.value.map(item => item.id)).toEqual(["thr_2"]);
   });
 });

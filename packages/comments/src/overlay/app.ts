@@ -9,6 +9,7 @@ import { computed, createApp, defineComponent, h, nextTick, onBeforeUnmount, onM
 
 import { createAnchor, fieldAttribute, fieldElementOf, selectorOf } from "../anchor.ts"
 import { anchorRange, createCommentsClient } from "../client.ts"
+import { commentsApiCan } from "../api-can.ts"
 import { commentsAgentPrompt, commentsPagePrompt, commentsT3CodeLink } from "../agent-prompt.ts"
 import { createCommentSend } from "../client-send.ts"
 import { commentNoticeRoom, commentRoom, commentsApiRoute, commentsNoticeDefinition, commentsRealtimeDefinition, commentsRoute, normalizeCommentPage } from "../page.ts"
@@ -27,9 +28,8 @@ import type { CommentCan, CommentVisibility } from "@vite-hub/ui/headless"
 import type { MotionList } from "@vite-hub/ui/motion"
 import type { App, VNode } from "vue"
 import type { CommentsClientFiles } from "../client.ts"
-import type { RestCommentThread } from "../rest-transport.ts"
 import type { CommentsAgentPromptInput, CommentsAgentPromptThread } from "../agent-prompt.ts"
-import type { CommentAnchor, CommentContext, CommentCreateInput, CommentEvent, CommentMessage, CommentStatus, CommentSubject, CommentThread, CommentUser } from "../types.ts"
+import type { CommentAnchor, CommentContext, CommentCreateInput, CommentEvent, CommentStatus, CommentSubject, CommentThread, CommentUser } from "../types.ts"
 import type { CommentsApiError, CommentsSession } from "./api.ts"
 import type { MarkerBox, MarkerColor, MarkerSession, MarkerTip } from "./marker.ts"
 
@@ -358,18 +358,11 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     },
   })
 
-  const can: CommentCan = (action, { thread, message }) => {
+  const can: CommentCan = (action, target) => {
     const user = me.value
     if (!user || needsName.value) return false
-    if (message?.delivery && (action === "edit" || action === "delete")) return true
-    const allowed = (thread as RestCommentThread).can ?? { comment: canComment.value, resolve: Boolean(pageCan.value?.resolve), delete: Boolean(pageCan.value?.delete) }
-    if (action === "reply") return thread.status === "open" && allowed.comment
-    if (action === "resolve") return allowed.resolve
-    const own = (entry: CommentMessage) => !user.guest && !entry.author.guest && entry.author.id === user.id
-    if (!message || pageCan.value?.change === false) return false
-    if (action === "edit") return own(message)
-    const owns = thread.messages[0]?.id === message.id ? thread.messages.every(own) : own(message)
-    return owns ? allowed.comment : allowed.delete === true && !user.guest
+    if (target.message?.delivery && (action === "edit" || action === "delete")) return true
+    return commentsApiCan(user, pageCan.value, action, target)
   }
 
   const transport = createOverlayTransport({

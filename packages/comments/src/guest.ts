@@ -12,11 +12,20 @@ export function readCommentsGuest(): CommentsGuest | undefined {
   catch {}
 }
 
+const savedListeners = new Set<(guest: CommentsGuest) => void>()
+
 /** Saves the name that a guest typed. The id stays when the guest saved a name before. */
 export function saveCommentsGuest(name: string): CommentsGuest {
   const guest = { id: readCommentsGuest()?.id ?? crypto.randomUUID(), name }
   localStorage.setItem(guestKey, JSON.stringify(guest))
+  for (const listener of savedListeners) listener(guest)
   return guest
+}
+
+/** Calls `listener` each time `saveCommentsGuest()` saves a guest on this page. Returns a function that stops it. */
+export function onCommentsGuestSaved(listener: (guest: CommentsGuest) => void): () => void {
+  savedListeners.add(listener)
+  return () => savedListeners.delete(listener)
 }
 
 export function commentsGuestUser(guest: CommentsGuest): CommentUser {
