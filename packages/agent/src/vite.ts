@@ -16,7 +16,7 @@ import { resolveDurabilityModule } from "@vite-hub/internal/durability"
 import { sqliteUrlInput } from "@vite-hub/runtime/durability"
 import { encodeProviderOutputAliases, resolveViteHubBundleDefines } from "@vite-hub/internal/build/bundle-options"
 import { scanModule } from "@vite-hub/internal/build/scan-module"
-import { resolveColocatedAgentWorkspaceRoot, resolveDiscoveredAgentSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
+import { flatAgentSourceSnapshotDir, resolveColocatedAgentWorkspaceRoot, resolveDiscoveredAgentSourceRoot, snapshotFlatAgentSources } from "@vite-hub/internal/build/colocated-agent-files"
 import { providerOutputAliasSources, rebasePublishedProviderSourceLinks, removeProviderOutputArtifactDir, retainProviderOutputAliases, retainProviderOutputSources, rewriteRetainedProviderSourcePaths } from "@vite-hub/internal/build/provider-output-sources"
 import { copyNodeRuntimePackages } from "@vite-hub/internal/build/vercel-runtime-packages"
 import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
@@ -2752,20 +2752,25 @@ async function writeAgentDenoServer(
       roots: [options.sourceRootDir ?? resolve(root, "..")],
     })
     await prepareRetainedAgentSources(retainedSources, sourceDefinitions, channels, resolveModule)
-    definitions = definitions.map(definition => retainAgentDefinition(definition, retainedSources))
-    await writeAgentRuntimeRegistry(root, sourceDefinitions.map(definition => retainAgentDefinition(definition, retainedSources)))
+    const retainedRoot = retainedSources.resolve(options.sourceRootDir ?? resolve(root, ".."))
+    definitions = await Promise.all(definitions.map(async definition => await retainAgentDefinition(definition, retainedSources, retainedRoot)))
+    await writeAgentRuntimeRegistry(root, await Promise.all(sourceDefinitions.map(async definition => await retainAgentDefinition(definition, retainedSources, retainedRoot))))
   }
   await mkdir(dirname(handlerPath), { recursive: true })
   await writeFileIfChanged(handlerPath, await generateAgentDenoServer(definitions, handlerPath, options))
 }
 
-function retainAgentDefinition(definition: DiscoveredAgentDefinition, sources?: { resolve: (path: string) => string }): DiscoveredAgentDefinition {
+/**
+ * Names a definition by its retained copy. A flat Agent reads Sources from the project root, so `retainedRoot` gets a
+ * folder with only the files that its literal Sources name. The deployment ships that folder, not the whole project.
+ */
+async function retainAgentDefinition(definition: DiscoveredAgentDefinition, sources: { resolve: (path: string) => string } | undefined, retainedRoot: string): Promise<DiscoveredAgentDefinition> {
   if (!sources) return definition
-  return {
-    ...definition,
-    handler: sources.resolve(definition.handler),
-    ...(definition.sourceRootDir ? { sourceRootDir: sources.resolve(definition.sourceRootDir) } : {}),
-  }
+  const handler = sources.resolve(definition.handler)
+  if (!definition.sourceRootDir || resolveColocatedAgentWorkspaceRoot(definition.handler)) return { ...definition, handler }
+  const sourceRootDir = flatAgentSourceSnapshotDir(retainedRoot, "agent", definition.handler, definition.sourceRootDir)
+  await snapshotFlatAgentSources(definition.handler, definition.sourceRootDir, sourceRootDir)
+  return { ...definition, handler, sourceRootDir }
 }
 
 async function writeAgentNetlifyFunctionRouteHandler(
@@ -3902,13 +3907,13 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
                     : []),
                 ...providerOutputAliasSources(providerImportAliases, [config.root]),
               ],
-              roots: [config.root, ...definitions.flatMap(definition => definition.sourceRootDir ? [definition.sourceRootDir] : [])],
+              roots: [config.root],
             })
           : undefined
-        const retainedDefinitions = definitionSources.map(source => ({
-          ...retainAgentDefinition(source.definition, retainedSources),
+        const retainedDefinitions = await Promise.all(definitionSources.map(async source => ({
+          ...await retainAgentDefinition(source.definition, retainedSources, retainedSources?.resolve(config.root) ?? config.root),
           [retainedColocatedInstructions]: source.instructions,
-        }))
+        })))
         if (retainedSources && normalized) {
           await prepareRetainedAgentSources(retainedSources, definitions, channelModules, namedChannelModuleResolver(config))
           const retainedGeneratedRoot = join(retainedSources.resolve(config.root), ".vitehub")

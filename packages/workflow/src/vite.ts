@@ -281,7 +281,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
       workspaceDependencies: internalOptions?.workspaceDependencyRuntimeImports,
     }, retainedServerDirs, internalOptions?.includeUserAppEntry, (config.plugins as AgentWorkflowRegistryPlugin[])
       .find(plugin => plugin.vitehub?.agent?.transformWorkflowRegistry)
-      ?.vitehub?.agent?.transformWorkflowRegistry, definitionRootDir, artifactDir ? resolve(artifactDir, "output") : undefined, retainedAgentInstructions, true, retainedSources?.resolve(rootDir) ?? rootDir)
+      ?.vitehub?.agent?.transformWorkflowRegistry, definitionRootDir, artifactDir ? resolve(artifactDir, "output") : undefined, retainedAgentInstructions, true, retainedSources?.resolve(rootDir) ?? rootDir, retainedSources ? rootDir : undefined)
     assertVercelWorkflowsRunNatively(artifacts.providerDefinitions)
     const retainedAliases = retainedSources ? retainProviderOutputAliases(aliases, retainedSources) : aliases
     const native = hasVercelNativeWorkflowEntry(rootDir, artifacts.providerDefinitions, retainedAliases, artifacts.vercelNativeFiles)
@@ -733,7 +733,8 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         // SAFETY: createNitroConfig installs the named Rollup plugin when Nitro owns the Workflow classes.
         const nitro = Reflect.get(config, "nitro") as { rollupConfig?: { plugins?: Array<{ name?: string }> } } | undefined
         const cloudflareInNitro = nitro?.rollupConfig?.plugins?.some(plugin => plugin?.name === "vitehub-workflow-cloudflare-exports") ?? false
-        const retainedSources = (!outputs.cloudflare && !outputs.vercel) || nitroServer ? { resolve: (path: string) => path } : await retainProviderOutputSources({
+        const retainsSources = Boolean(outputs.cloudflare || outputs.vercel) && !nitroServer
+        const retainedSources = !retainsSources ? { resolve: (path: string) => path } : await retainProviderOutputSources({
           aliases: importAliases,
           artifactDir: resolve(artifactDir, "sources"),
           paths: [
@@ -758,7 +759,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
           workflow: internalOptions?.importBase,
           workspaceRuntime: internalOptions?.workspaceRuntimeModule,
           workspaceDependencies: internalOptions?.workspaceDependencyRuntimeImports,
-        }, retainedServerDirs, internalOptions?.includeUserAppEntry, transformRegistry, retainedDefinitionRoot, resolve(artifactDir, "output"), retainedAgentInstructions, Boolean(outputs.vercel && outputs.vercel.driver === "vercel"), retainedSources.resolve(rootDir))
+        }, retainedServerDirs, internalOptions?.includeUserAppEntry, transformRegistry, retainedDefinitionRoot, resolve(artifactDir, "output"), retainedAgentInstructions, Boolean(outputs.vercel && outputs.vercel.driver === "vercel"), retainedSources.resolve(rootDir), retainsSources ? rootDir : undefined)
         stagedArtifactDirs.set(environment, artifactDir)
         contributeProviderDeploymentOutput(buildProviderOutput, {
           discard: async (failure) => {

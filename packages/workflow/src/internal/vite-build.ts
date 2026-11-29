@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { cloudflareRuntimeExternal, defaultCloudflareCompatibilityDate } from "@vite-hub/internal/build/cloudflare"
 import { getAgentInvocationRecoveryWorkflowName } from "@vite-hub/internal/agent-workflow"
-import { readColocatedAgentFiles, resolveColocatedAgentFilesRoot, resolveDiscoveredAgentSourceRoot } from "@vite-hub/internal/build/colocated-agent-files"
+import { flatAgentSourceSnapshotDir, readColocatedAgentFiles, resolveColocatedAgentFilesRoot, resolveColocatedAgentWorkspaceRoot, resolveDiscoveredAgentSourceRoot, snapshotFlatAgentSources } from "@vite-hub/internal/build/colocated-agent-files"
 import { createDefaultCloudflareOutputRoot, createDefaultVercelOutputRoot, withProviderDeploymentOutputLock } from "@vite-hub/internal/build/deployment-output"
 import { bundleEsbuildEntry } from "@vite-hub/internal/build/esbuild"
 import { encodedAliasExactMarker, encodedAliasPrefixMarker } from "@vite-hub/internal/build/bundle-options"
@@ -1585,11 +1585,22 @@ export async function writeProviderEntries(
   retainedAgentInstructions?: ReadonlyMap<string, string | undefined>,
   requireVercelNative = false,
   projectRoot = definitionRootDir,
+  sourceProjectRoot?: string,
 ) {
   await mkdir(generatedDir, { recursive: true })
 
   const registryFile = resolve(generatedDir, generatedRegistryFileName)
-  const definitions = discoverWorkflowDefinitions({ projectRoot, rootDir: definitionRootDir, serverDirs })
+  const discovered = discoverWorkflowDefinitions({ projectRoot, rootDir: definitionRootDir, serverDirs })
+  // A retained build ships its Source root. A flat Agent reads Sources from the project root, so it gets a folder
+  // with only the files that its literal Sources name, and not the whole project.
+  const definitions = sourceProjectRoot
+    ? await Promise.all(discovered.map(async (definition) => {
+        if (definition.source !== "agent-workflow" || !definition.sourceRootDir || resolveColocatedAgentWorkspaceRoot(definition.handler)) return definition
+        const sourceRootDir = flatAgentSourceSnapshotDir(definitionRootDir, productName, definition.handler, projectRoot)
+        await snapshotFlatAgentSources(definition.handler, sourceProjectRoot, sourceRootDir)
+        return { ...definition, sourceRootDir }
+      }))
+    : discovered
   const providerDefinitions = withAgentInvocationRecoveryDefinitions(definitions)
   const userAppEntry = includeUserAppEntry ? resolveWorkflowUserAppEntry(definitionRootDir, includeUserAppEntry) : undefined
   const cloudflareWorkflowConfig = resolveWorkflowConfig(workflow, "cloudflare")
