@@ -162,6 +162,7 @@ describe("Workflow Provider Output lifecycle", () => {
       expect(lifecycle.writeProviderEntries).toHaveBeenLastCalledWith(
         projectRoot, workflow, expect.anything(), configs[index]!.__vitehubServerDirs,
         undefined, undefined, projectRoot, expect.any(String), expect.any(Map), true, projectRoot,
+        { projectRoot, sourcesDir: expect.stringMatching(/[\\/]sources$/) },
       )
       expect(lifecycle.contribute).toHaveBeenLastCalledWith(catalogs[index], expect.anything(), undefined)
       await closeBundleHook(plugin).call(context)
@@ -298,7 +299,7 @@ describe("Workflow Provider Output lifecycle", () => {
     expect(lifecycle.retainSources).not.toHaveBeenCalled()
     expect(lifecycle.writeProviderEntries).toHaveBeenCalledWith(
       projectRoot, undefined, expect.anything(), undefined,
-      undefined, undefined, projectRoot, expect.any(String), expect.any(Map), false, projectRoot,
+      undefined, undefined, projectRoot, expect.any(String), expect.any(Map), false, projectRoot, undefined,
     )
     expect(lifecycle.contribute).toHaveBeenCalledOnce()
     expect(lifecycle.finalize).toHaveBeenCalledOnce()
