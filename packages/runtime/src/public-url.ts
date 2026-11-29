@@ -71,6 +71,12 @@ export function configuredPublicOrigins(): string[] {
   return config.url ? [config.url] : [...new Set(Object.values(config.agents ?? {}))]
 }
 
+function vercelDeploymentUrl(): string | undefined {
+  const env = globalThis.process?.env ?? {}
+  if (env.VERCEL_ENV !== "production" && env.VERCEL_ENV !== "preview") return undefined
+  return env.VERCEL_URL ? new URL(`https://${env.VERCEL_URL}`).origin : undefined
+}
+
 function configuredAgentUrl(config: PublicUrlConfig, name: string): string | undefined {
   return config.agents && Object.hasOwn(config.agents, name) ? config.agents[name] : undefined
 }
@@ -83,7 +89,8 @@ function configuredAgentUrl(config: PublicUrlConfig, name: string): string | und
  * `publicUrl` configures several origins and none of them fits, the result is `undefined`: the request Host cannot
  * name a new origin. When the build sets no `publicUrl`, the `VITEHUB_PUBLIC_URL` variable of the server sets the
  * single origin, except in `vite dev`. Only when nothing is configured, such as in `vite dev`, the request origin is
- * the result. Set `configuredOnly` when the request must not supply it in that case either.
+ * the result. When nothing is configured and there is no request, the result is the `VERCEL_URL` deployment origin
+ * if Vercel exposes it in production or preview. Set `configuredOnly` when the request or the host must not supply it.
  */
 export function resolvePublicUrl(options: { agentName?: string, request?: Pick<Request, "url">, configuredOnly?: boolean } = {}): string | undefined {
   const config = publicUrlConfig()
@@ -92,7 +99,8 @@ export function resolvePublicUrl(options: { agentName?: string, request?: Pick<R
   const agentUrl = options.agentName
     ? configuredAgentUrl(config, options.agentName) ?? (discoveredName ? configuredAgentUrl(config, discoveredName) : undefined)
     : undefined
-  if (agentUrl || !options.request) return agentUrl
+  if (agentUrl) return agentUrl
+  if (!options.request) return options.configuredOnly || configuredPublicOrigins().length ? undefined : vercelDeploymentUrl()
   const request = new URL(options.request.url)
   const configured = [...new Set(Object.values(config.agents ?? {}))]
   if (configured.length) return configured.find(url => new URL(url).host === request.host) ?? (configured.length === 1 ? configured[0] : undefined)

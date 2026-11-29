@@ -1218,8 +1218,8 @@ describe("vitehub", () => {
 
     vitehub({ host: "vercel", schedule: true, workflow: true })
 
-    expect(integrationMocks.hubSchedule).toHaveBeenLastCalledWith(expect.objectContaining({
-      providerOutput: "standalone",
+    expect(integrationMocks.hubSchedule).toHaveBeenLastCalledWith(expect.not.objectContaining({
+      providerOutput: expect.anything(),
     }))
     expect(integrationMocks.hubWorkflow).toHaveBeenLastCalledWith({}, expect.objectContaining({
       hosting: "vercel",
@@ -2508,9 +2508,9 @@ describe("vitehub", () => {
     for (const host of ["cloudflare", "netlify", "vercel", "deno"] as const) {
       vitehub({ host, schedule: true })
       expect(integrationMocks.hubSchedule, host).toHaveBeenLastCalledWith(expect.not.objectContaining({ runtime: expect.anything() }))
-      if (host === "vercel" || host === "deno") {
-        expect(integrationMocks.hubSchedule, host).toHaveBeenLastCalledWith(expect.objectContaining({ providerOutput: "standalone" }))
-      }
+      expect(integrationMocks.hubSchedule, host).toHaveBeenLastCalledWith(host === "deno"
+        ? expect.objectContaining({ providerOutput: "standalone" })
+        : expect.not.objectContaining({ providerOutput: expect.anything() }))
     }
   })
 

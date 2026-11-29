@@ -9,7 +9,7 @@ icon: i-lucide-scroll-text
 
 A Skill is a `SKILL.md` file that tells an Agent how to do a task. `skills()` gives an Agent a Skill from the [Workspace](/docs/workspace) (the Agent's files) or an external [Source](/docs/source). It adds no tools unless you set `shellExecution`, which gives model-backed Agents the Workspace Shell tools in that mode. App code uses the [Workspace server API](/docs/workspace/server-api) and [Source server API](/docs/source/server-api).
 
-A Skill owned by one Agent does not need this Capability. Make the Agent a folder with an `agent.ts`, `agent.js`, `index.ts`, or `index.js` entry file (`c` and `m` variants work), and put `skills/` next to it. ViteHub finds and materializes those files. A flat file such as `server/agents/support.ts` does not.
+A Skill for one Agent needs no Capability. See [Bundle Skills with one Agent](#bundle-skills-with-one-agent).
 
 ## Configure a Skill
 
@@ -54,6 +54,20 @@ export default defineAgent({
 ```
 
 For more Skills, give each extra `skills()` call a unique `id` starting with `skills.`, such as `skills.browser`. Duplicate ids fail at definition time. Inspection uses the `skills` id or `skills.` prefix to check instruction coverage.
+
+## Bundle Skills with one Agent
+
+A Skill owned by one Agent does not need this Capability. Make the Agent a folder with an `agent.ts`, `agent.js`, `index.ts`, or `index.js` entry file (`c` and `m` variants work), and put `skills/` next to it. ViteHub finds and materializes those files. A flat file such as `server/agents/support.ts` does not.
+
+```txt
+server/agents/support/
+  agent.ts
+  skills/
+    refunds/
+      SKILL.md
+```
+
+The Skills section of the Console lists these files for each Agent.
 
 ## How Skills are loaded
 
