@@ -895,7 +895,7 @@ interface GenerateProviderOutputsOptions {
   serverDirs?: string[]
   serverFunctionName?: string
   nitroServer?: boolean
-  deferVercelNativeOutput?: (write: () => Promise<void>) => void
+  nativeOutputInNitro?: boolean
   sourceRootDir?: string
   includeUserAppEntry?: boolean | string
   workflow: WorkflowOptions | undefined
@@ -1870,6 +1870,15 @@ export function assertVercelWorkflowsRunNatively(definitions: DiscoveredWorkflow
   }
 }
 
+export async function writeNitroVercelNativeWorkflowOutput(rootDir: string, artifacts: GeneratedWorkflowArtifacts, aliases: Record<string, string>, bundleDefines: Record<string, string>): Promise<void> {
+  await withProviderDeploymentOutputLock(rootDir, async () => {
+    assertVercelWorkflowsRunNatively(artifacts.providerDefinitions)
+    await assertVercelStepRetries(artifacts.providerDefinitions)
+    await buildVercelNativeWorkflowOutput(rootDir, artifacts.providerDefinitions, aliases, artifacts.vercelNativeFiles, await readVercelNativeWorkflowState(rootDir), bundleDefines)
+    await updateVercelWorkflowFunctionOwnership(rootDir, undefined, false)
+  })
+}
+
 async function generateProviderOutputsWithinLock(
   options: GenerateProviderOutputsOptions,
   writeProviderDeploymentOutputs: (options: ProviderDeploymentOutputOptions) => Promise<void>,
@@ -1989,7 +1998,7 @@ async function generateProviderOutputsWithinLock(
       ...options.providerImportAliases,
       ...options.providerRuntimeImportAliases?.vercel,
     }).map(([alias, target]) => [alias, publishedSource(target)]))
-    if (vercelWorkflow && hasVercelNativeWorkflowEntry(options.rootDir, nativeDefinitions, nativeAliases, artifacts.vercelNativeFiles)) {
+    if (!options.nativeOutputInNitro && vercelWorkflow && hasVercelNativeWorkflowEntry(options.rootDir, nativeDefinitions, nativeAliases, artifacts.vercelNativeFiles)) {
       assertNoExternalCanonicalWorkflowOutput(previousNativeOutput)
     }
     const deploymentOutput: ProviderDeploymentOutputOptions = {
@@ -2024,19 +2033,15 @@ async function generateProviderOutputsWithinLock(
             signal,
           })
         }
-        const writeVercelNativeOutput = async (previousState: VercelNativeWorkflowState) => {
+        if (!options.nativeOutputInNitro) {
           if (vercelWorkflow) {
-            await buildVercelNativeWorkflowOutput(options.rootDir, nativeDefinitions, nativeAliases, artifacts.vercelNativeFiles, previousState, options.bundleDefines)
+            await buildVercelNativeWorkflowOutput(options.rootDir, nativeDefinitions, nativeAliases, artifacts.vercelNativeFiles, previousNativeOutput, options.bundleDefines)
           }
           else {
             await cleanVercelNativeWorkflowOutput(options.rootDir)
           }
           await updateVercelWorkflowFunctionOwnership(options.rootDir, vercelOutput ? options.serverFunctionName ?? "__server.func" : undefined, Boolean(vercelOutput && !options.serverFunctionName))
         }
-        if (options.deferVercelNativeOutput) {
-          options.deferVercelNativeOutput(async () => await withProviderDeploymentOutputLock(options.rootDir, async () => await writeVercelNativeOutput(await readVercelNativeWorkflowState(options.rootDir))))
-        }
-        else await writeVercelNativeOutput(previousNativeOutput)
         signal?.throwIfAborted()
       },
       rootDir: options.rootDir,

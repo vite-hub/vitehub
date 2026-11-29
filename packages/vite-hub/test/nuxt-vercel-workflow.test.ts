@@ -4,7 +4,7 @@ import { join, resolve } from "node:path"
 
 import { expect, it } from "vitest"
 
-it("writes the native Vercel Workflow functions when Nuxt builds Nitro after Vite", async () => {
+it("writes native Vercel Workflow functions with and without a Nuxt Vue cache hit", async () => {
   const cache = resolve(import.meta.dirname, "../.cache")
   await mkdir(cache, { recursive: true })
   const root = await mkdtemp(join(cache, "nuxt-vercel-workflow-"))
@@ -12,7 +12,7 @@ it("writes the native Vercel Workflow functions when Nuxt builds Nitro after Vit
     const files: Record<string, string> = {
       "package.json": JSON.stringify({ private: true, type: "module" }),
       "app.vue": "<template><div /></template>\n",
-      "nuxt.config.ts": "export default defineNuxtConfig({ modules: [\"vite-hub/nuxt\"], experimental: { nitroViteEnvironment: false }, vitehub: { host: \"vercel\", env: false, workflow: true } })\n",
+      "nuxt.config.ts": "export default defineNuxtConfig({ modules: [\"vite-hub/nuxt\"], experimental: { buildCache: true, nitroViteEnvironment: false }, vitehub: { host: \"vercel\", env: false, workflow: true } })\n",
       "server/realtime/room.ts": "import { defineRealtime } from \"vite-hub/realtime\"\n\nexport default defineRealtime({ access: \"public\", document: false })\n",
       "server/workflows/welcome/index.ts": [
         "import { defineWorkflow } from \"vite-hub/workflow\"",
@@ -39,19 +39,25 @@ it("writes the native Vercel Workflow functions when Nuxt builds Nitro after Vit
       await writeFile(join(root, file), contents)
     }
     const { build, loadNuxt } = await import("nuxt")
-    const nuxt = await loadNuxt({ cwd: root, overrides: { dev: false, logLevel: "silent" } })
-    try {
-      await build(nuxt)
-    }
-    finally {
-      await nuxt.close()
-    }
     const output = join(root, ".vercel", "output")
-    expect(existsSync(join(output, "functions", ".well-known", "workflow", "v1", "flow.func", "index.mjs"))).toBe(true)
-    expect(existsSync(join(output, "functions", "__server.func", "index.mjs"))).toBe(true)
-    const config = JSON.parse(await readFile(join(output, "config.json"), "utf8")) as { routes: Array<{ src?: string, dest?: string }> }
-    expect(config.routes.some(route => route.dest === "/__server")).toBe(true)
-    expect(config.routes.filter(route => route.dest === "/.well-known/workflow/v1/webhook/[token]")).toHaveLength(1)
+    for (const cacheHit of [false, true]) {
+      let builtVue = false
+      const nuxt = await loadNuxt({ cwd: root, overrides: { dev: false, logLevel: "silent" } })
+      nuxt.hook("vite:extendConfig", () => { builtVue = true })
+      try {
+        await build(nuxt)
+      }
+      finally {
+        await nuxt.close()
+      }
+      expect(builtVue).toBe(!cacheHit)
+      expect(existsSync(join(output, "functions", "__server.func", "index.mjs"))).toBe(true)
+      expect(existsSync(join(output, "functions", ".well-known", "workflow", "v1", "flow.func", "index.mjs"))).toBe(true)
+      const config = JSON.parse(await readFile(join(output, "config.json"), "utf8")) as { routes: Array<{ src?: string, dest?: string }> }
+      expect(config.routes.some(route => route.dest === "/__server")).toBe(true)
+      expect(config.routes.filter(route => route.dest === "/.well-known/workflow/v1/webhook/[token]")).toHaveLength(1)
+      await rm(output, { force: true, recursive: true })
+    }
   }
   finally {
     await rm(root, { force: true, recursive: true, maxRetries: 3 })
