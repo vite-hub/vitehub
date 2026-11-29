@@ -3,6 +3,7 @@ import { resolveVercelSandbox } from '../../../internal/vercel.ts'
 import { loadVercelSandbox, type VercelSandboxCreateOptions, type VercelSandboxInstance } from '../../../vercel.ts'
 import { resolveVercelSandboxTaskVcpus } from '../../size.ts'
 import { readEnv } from '@vite-hub/internal/env'
+import { getVercelOidcToken } from '@vercel/oidc'
 import { sandboxTaskErrorDiagnostics } from '../../error-diagnostics.ts'
 import { DEFAULT_SANDBOX_TASK_TIMEOUT_MS } from '../provider-resolution'
 import { vercelCredentialEnv } from '../../vercel-credentials.ts'
@@ -60,6 +61,17 @@ export async function resolveVercelTaskSandbox(options: SandboxTaskOptions) {
     ...credentials,
   }
   return {
+    check: async () => {
+      await loadVercelSandbox()
+      if (!credentials) {
+        try {
+          await getVercelOidcToken()
+        }
+        catch (cause) {
+          throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING({ cause })
+        }
+      }
+    },
     provider: 'vercel' as const,
     resolveSandbox: async (requirements: readonly string[]) => await resolveVercelSandbox(
       { ...sandboxOptions, create: withVercelTaskErrors(await loadVercelSandbox()) },

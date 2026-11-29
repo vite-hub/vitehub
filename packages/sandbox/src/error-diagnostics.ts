@@ -143,6 +143,11 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "The Sandbox Durable Object has no Container. Add a containers entry for its class in wrangler.json.",
       fix: "Add a `containers` entry with the Sandbox Durable Object class name to the Wrangler config, then deploy again.",
     },
+    SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED: {
+      why: ({ detail }: { detail: string }) => `[vitehub] The Sandbox Container failed to start: ${detail}`,
+      fix: "Read the Container logs. In `wrangler dev`, Containers need a rootful Docker daemon: rootless Docker cannot bind the Container egress proxy. Use rootful Docker, or run `wrangler dev --enable-containers=false` to start the Worker without Sandbox. In production, check the Container image build and the Containers page of the Cloudflare dashboard. Calls to this Sandbox fail at once for 30 seconds after the failure.",
+      data: ({ detail }: { detail: string }) => ({ detail, retryable: false }),
+    },
     SANDBOX_CLOUDFLARE_LOG_STREAM_FAILED: {
       why: ({ detail }: { detail: string }) => `[vitehub] Cloudflare process log stream failed: ${detail}`,
       fix: "Read the Container error in the message, and check the Container logs of the Sandbox Durable Object in the Cloudflare dashboard. Start the process again to retry.",

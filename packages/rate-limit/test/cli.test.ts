@@ -1,8 +1,14 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
 import { describe, expect, it, vi } from "vitest"
+import { collectViteHubCliContribution } from "@vite-hub/internal/cli"
 
 import { createRateLimitCliContributor, runRateLimitCli } from "../src/cli.ts"
 import { checkRateLimit, peekRateLimit } from "../src/index.ts"
 import { setRateLimitRuntimeConfig } from "../src/runtime.ts"
+import { hubRateLimit } from "../src/vite.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 
 const rootDir = "/app"
@@ -204,6 +210,53 @@ describe("vitehub rate-limit", () => {
       "Scope: process. The counter exists only in this server process.",
       "",
     ].join("\n"))
+  })
+
+  it("says that an ID is unknown when the app manifest does not declare it", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-cli-"))
+    try {
+      await mkdir(join(root, ".vitehub/rate-limit"), { recursive: true })
+      await writeFile(join(root, ".vitehub/rate-limit/manifest.json"), JSON.stringify({ rateLimits: [{ name: "login" }, { name: "og" }], schemaVersion: 2 }))
+      const unused = (name: string) => devServer({ key: "a", name, provider: "memory", reason: "No request used this Rate Limit.", status: "unused" })
+
+      const unknown = context()
+      await expect(runRateLimitCli(["peek", "nope", "a"], { ...unknown.context, rootDir: root }, { fetch: unused("nope") })).resolves.toBe(1)
+      expect(unknown.stderr.output()).toContain("Rate Limit nope is unknown: no `requireRateLimit()` or `checkRateLimit()` call uses this ID. Declared IDs: login, og.")
+      expect(unknown.stdout.output()).toBe("")
+
+      const declared = context()
+      await expect(runRateLimitCli(["peek", "og", "a"], { ...declared.context, rootDir: root }, { fetch: unused("og") })).resolves.toBe(0)
+      expect(declared.stdout.output()).toContain("No counter: No request used this Rate Limit.")
+
+      const remote = context()
+      const fetch = unused("checkout")
+      await expect(runRateLimitCli(["peek", "checkout", "a", "--url", "https://app.example.com"], { ...remote.context, rootDir: root }, { fetch })).resolves.toBe(0)
+      expect(remote.stdout.output()).toContain("No counter: No request used this Rate Limit.")
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it("checks the manifest at the Rate Limit project root for a dev target", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-cli-"))
+    try {
+      const projectRoot = join(root, "limits")
+      await mkdir(projectRoot)
+      const plugin = hubRateLimit({ driver: "memory", projectRoot })
+      await (plugin.configResolved as (config: unknown) => Promise<void>)({
+        build: { outDir: "dist" }, command: "serve", plugins: [], resolve: { alias: [] }, root,
+      })
+      const contribution = await collectViteHubCliContribution([plugin])
+      const peek = contribution.namespaces[0]!.features[0]!
+      const output = context()
+      const fetch = devServer({ key: "a", name: "nope", provider: "memory", reason: "No request used this Rate Limit.", status: "unused" })
+      await expect(peek.run(["nope", "a"], { ...output.context, cwd: root, fetch, rootDir: root, spawn: vi.fn() })).resolves.toBe(1)
+      expect(output.stderr.output()).toContain("Rate Limit nope is unknown: this app declares no Rate Limit.")
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
   })
 
   it("exits with 1 when the provider cannot read or reset the counter", async () => {

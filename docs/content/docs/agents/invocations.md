@@ -114,6 +114,8 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
+The `support` Agent uses a model, so it needs an AI key. To run it in dev and tests with no key, see [Run Agents with no AI key](/docs/agents/no-ai-key).
+
 `requireAuthenticatedUser` is an application helper from `server/utils/auth.ts`, omitted here. Implement it with your authentication provider so it rejects unauthenticated requests and returns the trusted user's `id` and `email`. It is not a ViteHub export. Authenticate the request before passing trusted identity or access facts. `context.invoker` is the current input field for an [Agent Invoker](/docs/agents/trusted-invokers).
 
 The option is `runtimeContext`, not `context`, because `input.context` already holds the Invocation context values that instructions and hooks read, such as `context.customInstructions`.
@@ -445,7 +447,7 @@ The Invocation failed. The cause is the error from the Driver, a hook, a Capabil
 
 ### AGENT_MODEL_GATEWAY_UNAUTHENTICATED
 
-A model Driver called the Vercel AI Gateway with no key, or with a key that is not valid. Set `AI_GATEWAY_API_KEY`, or add `agent.models.emulate` rules for dev. See [Run Agents with no AI key](/docs/agents/no-ai-key).
+A model Driver called the Vercel AI Gateway with no key, or with a key that is not valid. Set `AI_GATEWAY_API_KEY` in the Server Env of the deployment. To use the AI emulator in `vite dev`, install `@emulators/core`, `@emulators/ai`, and the AI SDK adapter for your model ID. See [Run Agents with no AI key](/docs/agents/no-ai-key#fall-back-without-a-key).
 
 ### AGENT_RUN_CANCELLED
 

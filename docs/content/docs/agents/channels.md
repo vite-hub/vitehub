@@ -160,7 +160,7 @@ An ignored bot message is recorded as a `rejected` delivery with the reason `bot
 
 ### Why a message started no work
 
-Each message that a chat Channel receives has a delivery record. `vitehub channels deliveries <agent> <channel>` and the Console's Channels page list them. The webhook answer is `acknowledged`, because Chat handles the message after the answer. A message that starts no work ends `rejected` with a `reason`:
+Each message that a chat Channel receives has a delivery record. `vitehub channels deliveries [agent] <channel>` and the Console's Channels page list them. The webhook answer is `acknowledged`, because Chat handles the message after the answer. A message that starts no work ends `rejected` with a `reason`:
 
 | Reason | Message |
 | --- | --- |
@@ -546,12 +546,14 @@ operations({ include: ['channels.*', 'conversations.export'], conversations: 'pa
 
 | Operation | Input | Answer |
 | --- | --- | --- |
-| `channels.list` | none | Each Agent and Channel with its provider, retention, and `simulated`. A simulated Channel has its chat page path in `simulator`. |
-| `channels.threads` | `agent`, `channel`, `cursor?`, `limit?` | Journal threads, newest first, with title, people, last activity, and run count, but no message count. |
+| `channels.list` | none | Every Channel with its `agent`, provider, retention, and `simulated`. A Channel that runs without an Agent, such as a `webhook()` or a send-only Channel, has no `agent`. A Channel with no webhook, such as `webChat()`, has no retention. `deliveries` tells whether the Channel records received messages. A simulated Channel has its chat page path in `simulator`. |
+| `channels.threads` | `agent?`, `channel`, `cursor?`, `limit?` | Journal threads, newest first, with title, people, last activity, and run count, but no message count. |
 | `channels.conversation` | `agent`, `channel`, `thread`, `cursor?`, `limit?` | The messages in order, each with `role`, `author`, `text`, `attachments`, `at`, and `invocationId`, and the `messageCount`. |
 | `conversations.export` | `agent`, `channel`, `thread`, `format`, `media?` | `text` in `markdown` or `json`, and the attachment files when `media` is on. |
-| `channels.status` | `agent`, `channel` | Sync health of a cursor-reading Channel such as [Gmail](/docs/agents/gmail#failed-messages): `status`, `failures`, `error`, `syncedAt`, and `retrying` and `skipped` messages. Others answer `CHANNELS_NO_STATUS`. An Agent needs `conversations: 'all'`. |
-| `channels.deliveries` | `agent`, `channel`, `limit?` | The newest messages that the Channel received, each with `status`, `reason` or `error`, `events`, and the `invocationId` it started or steered. An Agent needs `conversations: 'all'`. |
+| `channels.status` | `agent?`, `channel` | Sync health of a cursor-reading Channel such as [Gmail](/docs/agents/gmail#failed-messages): `status`, `failures`, `error`, `syncedAt`, and `retrying` and `skipped` messages. Others answer `CHANNELS_NO_STATUS`. An Agent needs `conversations: 'all'`. |
+| `channels.deliveries` | `agent?`, `channel`, `limit?` | The newest messages that the Channel received, each with `status`, `reason` or `error`, `events`, and the `invocationId` it started or steered. An Agent needs `conversations: 'all'`. |
+
+`channels.threads`, `channels.status`, and `channels.deliveries` use the standalone webhook Channel if its name matches and you leave out `agent`. Otherwise, they find the Agent of the Channel. Pass the Agent to select its Channel with the same name or when more than one Agent hosts that name (`AGENT_CHANNELS_AGENT_REQUIRED`). `channels.conversation` and `conversations.export` need `agent`.
 
 A `cursor` names the previous page's last item by id and time, so pages stay stable when messages arrive or the window moves.
 
@@ -561,6 +563,7 @@ pnpm vitehub channels threads support telegram
 pnpm vitehub channels conversation support telegram telegram:456
 pnpm vitehub channels status labeller gmail
 pnpm vitehub channels deliveries support teams
+pnpm vitehub channels deliveries builds
 pnpm vitehub agent conversations export support telegram telegram:456 > chat.md
 pnpm vitehub agent conversations export support telegram telegram:456 --format json --output ./chat
 ```
@@ -575,7 +578,7 @@ Errors: `CHANNELS_EXPORT_TOO_LARGE` (413) over 35 MiB, `CHANNELS_ADAPTER_MISSING
 
 ### State
 
-The Console reads conversations with the State and the adapters that the webhook routes use. The generated webhook route module installs the reader when the server starts, for a libSQL State (the default in `vite dev`, or `VITEHUB_AGENT_STATE_URL` and `agent.providers.state`) and for a Cloudflare Durable Object State (`agent.providers.state.driver: 'cloudflare'`). On Cloudflare, the reader runs in a Worker that starts the webhook route module. A custom State that the generated code does not install makes the operations answer `CHANNELS_HOST_UNAVAILABLE` with the State options to use. A Channel with its own `history` collection has no per-thread conversation; use `channels history` and `channels replay` for it.
+The Console reads conversations with the State and the adapters that the webhook routes use. The generated webhook route module installs the reader when the server starts, for a libSQL State (the default in `vite dev` and in a Node build, or `VITEHUB_AGENT_STATE_URL` and `agent.providers.state`) and for a Cloudflare Durable Object State (`agent.providers.state.driver: 'cloudflare'`). On Cloudflare, the reader runs in a Worker that starts the webhook route module. A custom State that the generated code does not install makes the operations answer `CHANNELS_HOST_UNAVAILABLE` with the State options to use. A Channel with its own `history` collection has no per-thread conversation; use `channels history` and `channels replay` for it.
 
 ## Replay Channel history
 
@@ -1136,6 +1139,10 @@ const agent = useAgent('support')
 const { messages, status, sendMessage, stop } = useChat(agent)
 </script>
 ```
+
+`useAgent()` takes the name of a discovered Agent. ViteHub writes the names from `server/agents` and `*.agent.ts` files to `.vitehub/types/agents.d.ts` during `nuxt prepare`, `vitehub types prepare`, dev, and build, so `useAgent('suport')` fails the type check. Before the first of these runs, any name type checks.
+
+If the Agent name comes from runtime configuration rather than a literal, pass it directly to `useChat({ name })`.
 
 `useChat()` sends each message to the chat route of the Agent's `webChat()` Channel. When the Agent has no such Channel, the route answers 404 with a message that tells you to add `channels: { web: webChat() }`.
 

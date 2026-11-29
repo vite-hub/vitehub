@@ -204,17 +204,18 @@ describe("package manifest contracts", () => {
     expect(contact).not.toContain("/security/advisories/new")
   })
 
-  it("declares peers that the app also installs as ranges that accept the app's copy", () => {
-    const appPeers = ["@ai-sdk/provider", "@better-auth/oauth-provider", "@nuxt/ui", "@workflow/builders", "better-auth", "drizzle-kit", "drizzle-orm", "nuxt", "vite", "vue", "workflow"]
+  it("declares every peer as a range that accepts the app's copy", () => {
+    const exact: string[] = []
     for (const packageName of packageNames) {
       const peers = readPackageManifest(packageName).peerDependencies || {}
-      for (const peer of appPeers) {
-        const specifier = peers[peer]
-        if (!specifier) continue
+      for (const [peer, specifier] of Object.entries(peers)) {
+        if (specifier.startsWith("workspace:")) continue
         const range = catalogRange(peer, specifier)
-        expect(semver.validRange(range) !== null && semver.valid(range) === null, `${packageName} peer ${peer} (${specifier}) should be a range`).toBe(true)
+        const normalized = semver.validRange(range)
+        if (normalized === null || semver.valid(normalized) !== null) exact.push(`${packageName} peer ${peer} (${specifier} = ${range})`)
       }
     }
+    expect(exact, "Declare each peer as a range, such as ^1.2.3 or ^0.1.0-beta.19").toEqual([])
   })
 
   it("declares Drizzle peer ranges whose highest published match is the version that ViteHub tests", () => {
