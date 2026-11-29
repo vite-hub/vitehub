@@ -125,7 +125,7 @@ export default defineConfig({
 
 The deployment name comes from `name`, `WRANGLER_CI_OVERRIDE_NAME`, the `package.json` name, or the project directory, in that order.
 
-Cloudflare native enforcement is best-effort and has only 10-second and 60-second windows. It returns no portable quota metadata, and it cannot give back a request. A policy with `enforcement: 'strict'` and a `10s` or `1m` window fails the build with `RATE_LIMIT_R0015`.
+Cloudflare native enforcement is best-effort and has only 10-second and 60-second windows. It returns no portable quota metadata, so its `429` has no `Retry-After` header, and it cannot give back a request. A policy with `enforcement: 'strict'` and a `10s` or `1m` window fails the build with `RATE_LIMIT_R0015`.
 
 ### Windows longer than one minute
 
