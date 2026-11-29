@@ -84,6 +84,7 @@ describe("docs Copy prompt blocks", () => {
       "cli/project.md",
       "comments/configure.md",
       "console/get-started.md",
+      "queue/get-started.md",
     ]));
     expect(blocks.length).toBeGreaterThanOrEqual(5);
   });

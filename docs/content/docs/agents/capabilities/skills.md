@@ -14,7 +14,7 @@ A Skill owned by one Agent does not need this Capability. Make the Agent a folde
 ## Configure a Skill
 
 ::copy-prompt
-Give an Agent of this app a Skill with the `skills()` Capability, and keep its other Capabilities. Follow https://vitehub.dev/docs/agents/capabilities/skills#configure-a-skill
+Bundle a Skill with an Agent in this app by using an Agent folder and putting `skills/<name>/SKILL.md` next to its `agent.ts` or `index.ts` entry, without adding `skills()`. Follow https://vitehub.dev/docs/agents/capabilities/skills#configure-a-skill
 ::
 
 The default path is `skills/SKILL.md`. Pass `path` for another location.
