@@ -4080,6 +4080,32 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(warn.mock.calls.filter(([message]) => String(message).includes("AGENT_R0893"))).toHaveLength(mode === "prepare" ? 0 : 1)
   })
 
+  it("uses the same Postgres Agent State in routes and the Workflow registry on a Nuxt cache hit", async () => {
+    const root = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-postgres-agent-state-"))
+    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    const serverDir = resolve(root, "server")
+    const { viteHubPlugins } = await vi.importActual<typeof import("../src/plugins.ts")>("../src/plugins.ts")
+    mocks.vitehub.mockImplementation(options => viteHubPlugins(options).filter(plugin => isTestRecord(plugin) && [
+      "@vite-hub/agent/vite", "@vite-hub/database/vite", "@vite-hub/workflow/vite", "vite-hub/deployment-host",
+    ].includes(String(plugin.name))))
+    const app = createNuxt(false)
+    Object.assign(app.nuxt.options, { rootDir: root, serverDir, buildDir: resolve(root, ".nuxt"), experimental: { nitroViteEnvironment: false } })
+    await mkdir(resolve(serverDir, "agents"), { recursive: true })
+    await mkdir(resolve(serverDir, "databases"), { recursive: true })
+    await writeFile(resolve(serverDir, "agents/support.ts"), "export default {}\n")
+    await writeFile(resolve(serverDir, "databases/default.ts"), 'export default defineDatabase({ dialect: "postgresql", driver: "node-postgres", schema: {} })\n')
+    await viteHubNuxtModule({ agent: true, console: false, database: true, env: false, host: "node", workflow: true }, app.nuxt)
+    await app.runNitroConfigHook({ preset: "node-server" })
+
+    const route = await readFile(resolve(root, ".nuxt/vitehub/agent/chat-webhook-route.ts"), "utf8")
+    const registry = await readFile(resolve(root, ".vitehub/nitro/workflow/build-registry.mjs"), "utf8")
+    for (const artifact of [route, registry]) {
+      expect(artifact).toContain('createDatabaseAgentState({ ...viteHubChatStateOptions, database: "default" })')
+      expect(artifact).toContain("process.env.VITEHUB_AGENT_STATE_URL")
+      expect(artifact).not.toContain("agent-state.sqlite")
+    }
+  })
+
   it("writes primitive deployment env on a Nuxt Nitro-only cache hit", async () => {
     const { viteHubPlugins } = await vi.importActual<typeof import("../src/plugins.ts")>("../src/plugins.ts")
     mocks.vitehub.mockImplementation((options: Parameters<typeof viteHubPlugins>[0]) => viteHubPlugins(options).filter(
