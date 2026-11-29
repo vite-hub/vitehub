@@ -18,6 +18,10 @@ In this tutorial, you write `docs/intro.md`. Then you read it as a document from
 ::tutorial-step{title="Install and configure"}
 ## Install and configure
 
+:::copy-prompt
+Add ViteHub Content to this app with a `server/content.ts` file that defines one collection. Follow https://vitehub.dev/docs/content/get-started#install-and-configure
+:::
+
 Install Content in your app:
 
 ```bash pm [commands/install]
