@@ -278,22 +278,26 @@ This GitHub token lets the app fetch Sources. It is not the model or shell crede
 
 The Console Env section shows this metadata behind Console access. Host variables stay read-only.
 
-`inspectServerEnv()` loads providers the same way. Each entry has every `describeServerEnv()` field, the variable `name` that supplied an env value, and a status: `available`, `defaulted`, `missing`, `invalid`, or `error`. A setup page needs only this call:
+`inspectServerEnv()` loads providers the same way. Each entry has every `describeServerEnv()` field, the variable `name` that supplied an env value, and a status: `available`, `defaulted`, `missing`, `invalid`, or `error`.
 
-```ts [server/api/setup.get.ts]
-import { defineEventHandler } from "h3"
+For a host-variable checklist, call this server utility only after the setup route has verified the caller's permission to view setup. Check permission before inspection: it can read providers and returns metadata about secret declarations.
+
+```ts [server/utils/setup-checklist.ts]
 import { inspectServerEnv } from "vite-hub/env"
+import type { H3Event } from "h3"
 
-export default defineEventHandler(async (event) => {
+export async function getSetupChecklist(event: H3Event) {
   const { entries } = await inspectServerEnv(event)
-  return entries.map(({ names, description, secret, required, status }) => ({ name: names?.at(-1), description, secret, required, set: status === "available" }))
-})
+  return entries.flatMap(({ names, description, secret, required, status }) =>
+    names?.length ? [{ names, description, secret, required, status }] : [],
+  )
+}
 ```
 
 Inspection never returns values, hashes, lengths, provider keys, or provider errors. Paths match `describeServerEnv()`. `isBlockingServerEnvEntry()` returns `true` when an entry makes `loadServerEnv()` fail: a missing required value, an invalid value, or a failed provider.
 
 From the terminal, run `vitehub env list` or `vitehub env check`. `env check` exits with `1` for any blocking entry, so CI can run it before a release. Both load the stage's Vite env files and never print values. See [CLI](/docs/cli/primitives#inspect-server-env) for options.
 
-To check a running app, such as a deployment, call the `env.inspect` [operation](/docs/console/operations) on its signed RPC endpoint: `vitehub env list --url <app URL>`. It needs the `env` Console section and returns the same entries with `blocking`, an overall `ok`, and the `host` that the app runs on, never values. The Console Env section runs it when it opens, for an app in the app's Console and for each linked app in a hosted Console. It shows each entry's host variable names, the name that supplied the value, its status, and a fix for blocking values, such as `vitehub env push --host cloudflare` for a missing variable. An Agent connected to the ViteHub MCP of a Console calls `read_operation` with `env.inspect`.
+To check a running app, such as a deployment, call the `env.inspect` [operation](/docs/console/operations) on its signed RPC endpoint: `vitehub env list --url <app URL>`. It needs the `env` Console section and returns a status report with a `blocking` flag per entry, an overall `ok`, and the `host` when detected. The report omits local inspection fields such as `hasDefault` and `type` and never returns values. The Console Env section runs it when it opens, for an app in the app's Console and for each linked app in a hosted Console. It shows each entry's host variable names, the name that supplied the value, its status, and a fix for blocking values, such as `vitehub env push --host cloudflare` for a missing variable. An Agent connected to the ViteHub MCP of a Console calls `read_operation` with `env.inspect`.
 
 Provider reads are read-only and get the caller's abort signal. [Env Bridge](/docs/env/bridge) adds safe replacement, scoped access, and stored activity for managed credentials. Env adds no watches, leases, or caches between requests. A provider must not import the generated Server Env module. Use the `env` snapshot that `read()` gets for its first credential.
