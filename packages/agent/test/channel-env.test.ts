@@ -1036,10 +1036,10 @@ describe("built-in Channel discovery", () => {
       for (const kind of ["teams", "discord", "telegram"] as const) {
         expect(Object.keys(declared[kind] ?? {}).sort()).toEqual(Object.keys(builtInChannelEnv[kind]).sort())
       }
-      expect(declared.telegram?.botToken).toEqual({ names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true })
-      expect(declared.teams?.appPassword).toEqual({ names: ["TEAMS_APP_PASSWORD"], required: true, secret: true })
+      expect(declared.telegram?.botToken).toEqual({ names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String) })
+      expect(declared.teams?.appPassword).toEqual({ names: ["TEAMS_APP_PASSWORD"], required: true, secret: true, description: expect.any(String) })
       // The Teams SDK sends to the service URL of each conversation, so TEAMS_API_URL only pins a gateway or emulator.
-      expect(declared.teams?.apiUrl).toEqual({ names: ["TEAMS_API_URL"], required: false, secret: false })
+      expect(declared.teams?.apiUrl).toEqual({ names: ["TEAMS_API_URL"], required: false, secret: false, description: expect.any(String) })
     }
     finally {
       await rm(root, { force: true, recursive: true })
@@ -1057,8 +1057,8 @@ describe("built-in Channel discovery", () => {
         export default defineAgent({ channels: { slack: slack({ adapter: ${adapter} }) } })
       `)
       expect(discoverAgentChannelEnv({ rootDir: root }).slack).toEqual({
-        botToken: { names: ["SLACK_BOT_TOKEN"], required: false, secret: true, canonical: false },
-        signingSecret: { names: ["SLACK_SIGNING_SECRET"], required: false, secret: true, canonical: false },
+        botToken: { names: ["SLACK_BOT_TOKEN"], required: false, secret: true, canonical: false, description: expect.any(String) },
+        signingSecret: { names: ["SLACK_SIGNING_SECRET"], required: false, secret: true, canonical: false, description: expect.any(String) },
       })
     }
     finally {
@@ -1110,9 +1110,9 @@ describe("built-in Channel discovery", () => {
 
       expect(discoverAgentChannelEnv({ rootDir: root })).toEqual({
         telegram: {
-          apiBaseUrl: { names: ["TELEGRAM_API_BASE_URL"], required: false, secret: false },
-          botToken: { names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true },
-          webhookSecret: { names: ["TELEGRAM_WEBHOOK_SECRET_TOKEN"], required: false, secret: true },
+          apiBaseUrl: { names: ["TELEGRAM_API_BASE_URL"], required: false, secret: false, description: expect.any(String) },
+          botToken: { names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String) },
+          webhookSecret: { names: ["TELEGRAM_WEBHOOK_SECRET_TOKEN"], required: false, secret: true, description: expect.any(String) },
         },
       })
 

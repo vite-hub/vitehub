@@ -9,6 +9,8 @@ export interface BuiltInEnvField {
   names: readonly [string, ...string[]]
   secret?: true
   canonical?: false
+  /** What the value unlocks, in one sentence. Server Env shows it next to the declaration. */
+  description: string
   /**
    * The value is required when an Agent uses the factory without one of these option keys.
    * Omit it to keep the value optional.
