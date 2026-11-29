@@ -4,6 +4,7 @@ import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } 
 import { hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
 import { parseAst } from "vite"
 
+import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 import { checkDefinitionPackages } from "./definition-features.ts"
 import { ownerModules } from "./owner-modules.ts"
 
@@ -137,12 +138,7 @@ function selectsDatabaseOwner(config: CmsPresetConfig, comments: unknown): boole
   return (comments !== false && usesComments(project)) || usesForms(project) || usesSync(project)
 }
 
-function selectsDatabaseDefinition(config: CmsPresetConfig, env: ConfigEnv): boolean {
-  const directOwner = flattenPluginOptions(config.plugins, []).some(plugin =>
-    isPluginObject(plugin) && plugin.name === databasePluginName && !integratedDatabasePlugins.has(plugin)
-    && (typeof plugin.apply === "function" ? plugin.apply(config, env) : !plugin.apply || plugin.apply === env.command),
-  )
-  if (directOwner) return false
+function selectsDatabaseDefinition(config: CmsPresetConfig): boolean {
   const root = resolve(config.root ?? process.cwd())
   const directory = (config[VITEHUB_SERVER_DIRS] ?? [resolve(root, "server")])
     .map(server => resolve(server, "databases"))
@@ -228,10 +224,31 @@ function composeVariants(plain: unknown[], alt: unknown[], selects: SelectVarian
  */
 export function withCmsPresetPlugins<T extends CmsPresetFeatureOptions>(options: T, createPlain: (options: T) => PluginOption[]): PluginOption[] {
   if (resolvedFeatureOptions.has(options)) return createPlain(options)
+  const plugins = flattenPluginOptions(composeCmsPresetPlugins(options, createPlain), [])
+  for (const plugin of plugins) if (isPluginObject(plugin) && plugin.name === databasePluginName) integratedDatabasePlugins.add(plugin)
+  // SAFETY: The list holds the Vite plugin options of every build and the Database owner guard.
+  return [...plugins, databaseOwnerGuard()] as PluginOption[]
+}
+
+function databaseOwnerGuard(): Plugin {
+  return {
+    name: "vite-hub/database-owner",
+    apply(config, env) {
+      const directOwner = flattenPluginOptions(config.plugins, []).some(plugin =>
+        isPluginObject(plugin) && plugin.name === databasePluginName && !integratedDatabasePlugins.has(plugin)
+        && (typeof plugin.apply === "function" ? plugin.apply(config, env) : !plugin.apply || plugin.apply === env.command),
+      )
+      if (directOwner) throw viteHubErrorDiagnostics.VITE_HUB_DATABASE_PLUGIN_CONFLICT()
+      return false
+    },
+  }
+}
+
+function composeCmsPresetPlugins<T extends CmsPresetFeatureOptions>(options: T, createPlain: (options: T) => PluginOption[]): unknown[] {
   const create = (variant: T) => withContentKVPlugins(variant, createPlain)
   const cmsUnset = hasUnsetCmsPresetFeature(options)
   const databaseUnset = options.database === undefined
-  if (!cmsUnset && !databaseUnset) return create(options)
+  if (!cmsUnset && !databaseUnset) return flattenPluginOptions(create(options), [])
   const attempt = (variant: T): unknown[] | { error: unknown } => {
     try {
       return flattenPluginOptions(create(variant), [])
@@ -252,16 +269,14 @@ export function withCmsPresetPlugins<T extends CmsPresetFeatureOptions>(options:
     merged = composeVariants(merged, "error" in database ? failing(database.error) : database, (config, env) => {
       if (cmsUnset && selectedCmsPresetStore(config)) return false
       if (selectsDatabaseOwner(config, options.comments)) return true
-      const selected = discovery.get(env) ?? selectsDatabaseDefinition(config, env)
+      const selected = discovery.get(env) ?? selectsDatabaseDefinition(config)
       discovery.set(env, selected)
       return selected
     })
   }
   if (blob) merged = composeVariants(merged, "error" in blob ? failing(blob.error) : blob, config => selectedCmsPresetStore(config) === "blob-database")
   if (github) merged = composeVariants(merged, "error" in github ? failing(github.error) : github, config => selectedCmsPresetStore(config) === "github")
-  for (const plugin of merged) if (isPluginObject(plugin) && plugin.name === databasePluginName) integratedDatabasePlugins.add(plugin)
-  // SAFETY: The merged list holds the Vite plugin options of every build.
-  return merged as PluginOption[]
+  return merged
 }
 
 /**

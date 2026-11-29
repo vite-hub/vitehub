@@ -8,7 +8,7 @@ icon: i-lucide-sliders-horizontal
 
 ## Configure the integration
 
-Pass these options to `database`. `hubDatabase()` accepts the same options when you add it yourself.
+Pass these options to `database`. With `@vite-hub/database` alone, `hubDatabase()` accepts the same options. Do not add `hubDatabase()` next to `vitehub()`: the config then fails with `VITE_HUB_DATABASE_PLUGIN_CONFLICT`.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}

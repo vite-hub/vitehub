@@ -145,7 +145,7 @@ vitehub({
 
 See [Runtime and host support](https://vitehub.dev/docs/frameworks-hosts/support-matrix) for the providers, limitations, and proof available on each host.
 
-A Database Definition in `server/databases/` turns Database on when `database` is unset. `database: false` keeps it off. With Database off, importing `vite-hub/database` or `@vite-hub/database` fails the build, and `vitehub database` reports that Database is disabled. A directly composed `hubDatabase()` still provides Database when `database` is unset.
+A Database Definition in `server/databases/` turns Database on when `database` is unset. `database: false` keeps it off. With Database off, importing `vite-hub/database` or `@vite-hub/database` fails the build, and `vitehub database` reports that Database is disabled. Database has one owner: a separate `hubDatabase()` next to `vitehub()` fails the config with `VITE_HUB_DATABASE_PLUGIN_CONFLICT`. Remove it, and pass its options as `vitehub({ database: { ... } })`.
 
 If a build reports `INTERNAL_R0002`, the fix names the hosts that provide the capability and tells you how to turn it off or which import to remove. It also lists a driver option when one is available, such as `sandboxTask: { driver: "vercel" }` on Node or `blob: { driver: "s3", bucket: "my-bucket" }` on Deno.
 
