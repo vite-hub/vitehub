@@ -1,11 +1,16 @@
-import { normalizeRuntimeDiagnosticError } from "@vite-hub/runtime"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
-import { renderErrorLogNitroPlugin } from "../src/error-log-vite.ts"
+import { normalizeRuntimeDiagnosticError } from "@vite-hub/runtime"
+import { build, createNitro } from "nitro/builder"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
+
+import { errorLogVitePlugin, renderErrorLogNitroHandler, renderErrorLogNitroPlugin } from "../src/error-log-vite.ts"
 
 type ErrorHook = (error: unknown, context?: { event?: { req: { url: string, method: string } }, tags?: string[] }) => void
 
-/** Evaluates the generated plugin with the runtime normalizer and returns its `error` hook. */
 function errorHook(): ErrorHook {
   const source = renderErrorLogNitroPlugin()
     .replace(`import { normalizeRuntimeDiagnosticError } from "vite-hub/runtime"`, "")
@@ -18,7 +23,6 @@ function errorHook(): ErrorHook {
   return hook
 }
 
-/** An unhandled error as h3 passes it to Nitro: an HTTPError wrapper whose cause is the thrown error. */
 function unhandled(thrown: Error) {
   return Object.assign(new Error("HTTPError", { cause: thrown }), {
     status: 502,
@@ -60,10 +64,124 @@ describe("generated error log Nitro plugin", () => {
     expect(log).not.toHaveBeenCalled()
   })
 
+  it("answers with Nitro's default response and asks it not to log the error again", async () => {
+    const source = renderErrorLogNitroHandler().replace("export default async function", "return async function")
+    // eslint-disable-next-line no-new-func -- evaluates the generated module body without a loader.
+    const handler = new Function(source)() as (error: unknown, event: unknown, options: { defaultHandler: typeof defaultHandler }) => Promise<Response>
+    const defaultHandler = vi.fn(async (_error: unknown, _event: unknown, _options: { silent: boolean }) => ({
+      body: { error: true, status: 500, unhandled: true },
+      headers: new Headers({ "content-type": "application/json; charset=utf-8" }),
+      status: 500,
+      statusText: "",
+    }))
+    const error = unhandled(new Error("sync failed"))
+    const response = await handler(error, {}, { defaultHandler })
+    expect(defaultHandler).toHaveBeenCalledWith(error, {}, { silent: true })
+    expect(response.status).toBe(500)
+    expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8")
+    expect(await response.json()).toEqual({ error: true, status: 500, unhandled: true })
+  })
+
+  it("writes the logging plugin and defers installing its error handler", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-error-log-"))
+    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    const plugin = errorLogVitePlugin()
+    const config: { root: string, nitro: Record<string, unknown> } = { root, nitro: { errorHandler: "./server/error.ts" } }
+    if (typeof plugin.config !== "function") throw new TypeError("Expected a config hook.")
+    await plugin.config.call({} as never, config, { command: "serve", mode: "development" })
+    const handler = join(root, ".vitehub/nitro/error-log-handler.mjs")
+    expect(config.nitro.errorHandler).toBe("./server/error.ts")
+    expect(config.nitro.plugins).toEqual([join(root, ".vitehub/nitro/error-log.mjs")])
+    expect(await readFile(handler, "utf8")).toBe(renderErrorLogNitroHandler())
+  })
+
   it("names the Nitro phase for errors outside a request", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     errorHook()(new Error("plugin failed"), { tags: ["plugin"] })
     expect(log.mock.calls[0]?.[0]).toBe("[vitehub] Unhandled error in plugin")
     expect(log.mock.calls[0]?.[1]).toMatchObject({ message: "plugin failed" })
   })
+})
+
+describe("generated error log Nitro error handler", () => {
+  it.each([
+    { dev: true, configForm: "string" },
+    { dev: true, configForm: "array" },
+    { dev: true, configForm: "inline" },
+    { dev: false, configForm: "string" },
+  ])("keeps app error handlers first and H3 cleanup logs (%j)", async ({ dev, configForm }) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-error-log-"))
+    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    await writeFile(join(root, "entry.mjs"), `import { useNitroApp } from "nitro/app"; export const fetch = useNitroApp().fetch`)
+    await writeFile(join(root, "error.mjs"), `export default (_, event) => {
+      if (event.url.pathname === "/fallback") return
+      return new Response("custom error page", { status: 503, headers: { "x-error-handler": "custom" } })
+    }`)
+    if (configForm === "array") {
+      await writeFile(join(root, "decline.mjs"), `export default () => undefined`)
+    }
+    if (configForm !== "inline") {
+      const errorHandler = configForm === "array" ? ["./decline.mjs", "./error.mjs"] : "./error.mjs"
+      await writeFile(join(root, "nitro.config.mjs"), `export default ${JSON.stringify({ errorHandler })}`)
+    }
+    await writeFile(join(root, "route.mjs"), `
+      import { onDispose } from "h3"
+      export default event => {
+        if (event.url.pathname === "/cleanup") {
+          onDispose(event, () => { throw new Error("cleanup failed") })
+          return "ok"
+        }
+        throw new Error("ordinary error")
+      }
+    `)
+    const config: { root: string, nitro: Record<string, unknown> } = { root, nitro: {} }
+    const plugin = errorLogVitePlugin()
+    if (typeof plugin.config !== "function") throw new TypeError("Expected a config hook.")
+    await plugin.config.call({} as never, config, { command: dev ? "serve" : "build", mode: dev ? "development" : "production" })
+    const nitro = await createNitro({
+      ...config.nitro,
+      ...configForm === "inline" && { errorHandler: "./error.mjs" },
+      rootDir: root,
+      dev,
+      preset: "node-middleware",
+      entry: join(root, "entry.mjs"),
+      logLevel: 0,
+      alias: {
+        "vite-hub/runtime": fileURLToPath(import.meta.resolve("@vite-hub/runtime")),
+        "h3": fileURLToPath(import.meta.resolve("h3")),
+      },
+      handlers: [{ route: "/**", handler: join(root, "route.mjs") }],
+    })
+    onTestFinished(() => nitro.close())
+    if (dev) {
+      const compiled = new Promise<void>((resolve, reject) => {
+        nitro.hooks.hookOnce("compiled", () => resolve())
+        nitro.hooks.hookOnce("dev:error", reject)
+      })
+      await Promise.all([build(nitro), compiled])
+      await nitro.close()
+    }
+    else await build(nitro)
+    const app: { fetch(request: Request): Promise<Response> } = await import(pathToFileURL(join(nitro.options.output.serverDir, "index.mjs")).href)
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const page = await app.fetch(new Request("https://app.test/boom", { headers: { accept: "text/html" } }))
+    expect(page.status).toBe(503)
+    expect(page.headers.get("x-error-handler")).toBe("custom")
+    expect(await page.text()).toBe("custom error page")
+
+    const cleanup = await app.fetch(new Request("https://app.test/cleanup"))
+    expect(cleanup.status).toBe(200)
+    expect(await cleanup.text()).toBe("ok")
+    await vi.waitFor(() => expect(log).toHaveBeenCalledWith("[h3] onDispose:", expect.objectContaining({ message: "cleanup failed" })))
+
+    if (!dev) return
+    log.mockClear()
+    const fallback = await app.fetch(new Request("https://app.test/fallback", { headers: { accept: "application/json" } }))
+    expect(fallback.status).toBe(500)
+    expect(fallback.headers.get("content-type")).toBe("application/json; charset=utf-8")
+    expect(await fallback.json()).toMatchObject({ status: 500 })
+    expect(log).toHaveBeenCalledWith("[vitehub] Unhandled error in GET /fallback", expect.objectContaining({ message: "ordinary error" }))
+    expect(log.mock.calls.some(([message]) => typeof message === "string" && message.startsWith("[request error]"))).toBe(false)
+  }, 30_000)
 })
