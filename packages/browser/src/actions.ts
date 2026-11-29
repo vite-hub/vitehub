@@ -14,6 +14,7 @@ import type { Result } from "@vite-hub/runtime"
 import type {
   BrowserAction,
   BrowserActionInput,
+  BrowserContentOptions,
   BrowserRunResult,
 } from "./types.ts"
 
@@ -155,16 +156,19 @@ function parseQuickActionJson(text: string): { result?: unknown, success?: unkno
 }
 
 /**
- * Read a page as HTML text with the Browser Run `content` action. A failed request returns `BROWSER_CONTENT_FAILED`:
- * inspect `error.cause` on the server for the provider diagnostics or underlying error.
+ * Read a page as HTML, or as Markdown with `{ format: "markdown" }`, with the Browser Run `content` or `markdown`
+ * action. A failed request returns `BROWSER_CONTENT_FAILED`: inspect `error.cause` on the server for the provider
+ * diagnostics or underlying error.
  */
 export async function runBrowserContent(
   input: BrowserActionInput,
+  options: BrowserContentOptions = {},
 ): Promise<Result<string, "BROWSER_CONTENT_FAILED">> {
   const normalized = normalizeInput(input)
+  const action = options.format === "markdown" ? "markdown" : "content"
   let response: Response
   try {
-    response = await runQuickAction(await resolveBinding(), "content", normalized)
+    response = await runQuickAction(await resolveBinding(), action, normalized)
   }
   catch (error) {
     return [browserRunErrors.BROWSER_CONTENT_FAILED({ cause: toBrowserError(error) }), undefined]
@@ -175,7 +179,7 @@ export async function runBrowserContent(
   }
   let text: string
   try {
-    text = await readQuickActionText(response, "content", normalized)
+    text = await readQuickActionText(response, action, normalized)
   }
   catch (error) {
     return [browserRunErrors.BROWSER_CONTENT_FAILED({ cause: toBrowserError(error), status: response.ok ? undefined : response.status }), undefined]
