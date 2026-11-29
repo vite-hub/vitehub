@@ -177,7 +177,7 @@ export class ProviderOutputCatalog {
     this.#restoreDeploymentContribution(entry)
   }
 
-  resetDeploymentContributions(generation?: ProviderDeploymentOutputGeneration): void {
+  resetDeploymentContributions(generation?: ProviderDeploymentOutputGeneration, failure?: unknown): void {
     if (!generation) {
       for (const reference of this.#deploymentGenerations) {
         const current = reference.deref()
@@ -185,10 +185,10 @@ export class ProviderOutputCatalog {
       }
       this.#deploymentGenerations.clear()
       for (const entries of this.#deploymentContributions.values()) {
-        for (const entry of entries) this.#queueDeploymentDiscard(entry)
+        for (const entry of entries) this.#queueDeploymentDiscard(entry, failure)
       }
       for (const taken of this.#takenDeploymentContributions.values()) {
-        if (!taken.entryDiscarded) this.#queueDeploymentDiscard(taken.entry)
+        if (!taken.entryDiscarded) this.#queueDeploymentDiscard(taken.entry, failure)
         for (const fallback of taken.fallbacks) this.#queueDeploymentDiscard(fallback)
       }
       this.#deploymentContributions.clear()
@@ -199,7 +199,7 @@ export class ProviderOutputCatalog {
     this.#deleteDeploymentGeneration(generation)
     for (const [owner, entries] of this.#deploymentContributions) {
       for (const entry of entries) {
-        if (entry.generation === generation) this.#queueDeploymentDiscard(entry)
+        if (entry.generation === generation) this.#queueDeploymentDiscard(entry, failure)
       }
       const remaining = entries.filter(entry => entry.generation !== generation)
       if (remaining.length) this.#deploymentContributions.set(owner, remaining)
@@ -211,7 +211,7 @@ export class ProviderOutputCatalog {
       for (const fallback of invalidatedFallbacks) this.#queueDeploymentDiscard(fallback)
       if (taken.entry.generation !== generation) continue
       this.#takenDeploymentContributions.delete(contribution)
-      if (!taken.entryDiscarded) this.#queueDeploymentDiscard(taken.entry)
+      if (!taken.entryDiscarded) this.#queueDeploymentDiscard(taken.entry, failure)
       for (const fallback of taken.fallbacks) {
         if (taken.committed) this.#queueDeploymentDiscard(fallback)
         else this.#restoreDeploymentContribution(fallback)
@@ -263,7 +263,7 @@ export class ProviderOutputCatalog {
     if (failure) throw failure.reason
   }
 
-  async completeDeploymentContributions(contributions: ProviderDeploymentOutputContribution[]): Promise<void> {
+  async completeDeploymentContributions(contributions: ProviderDeploymentOutputContribution[], buildFailure?: unknown): Promise<void> {
     const discarded = this.#pendingDeploymentDiscards.splice(0)
     const completedGenerations = new Set<ProviderDeploymentOutputGeneration>()
     for (const contribution of contributions) {
@@ -273,7 +273,7 @@ export class ProviderOutputCatalog {
       const entries = taken.entryDiscarded ? taken.fallbacks : [...taken.fallbacks, taken.entry]
       for (const entry of entries) {
         if (entry.generation) completedGenerations.add(entry.generation)
-        if (entry.contribution.discard) discarded.push(entry.contribution.discard())
+        if (entry.contribution.discard) discarded.push(entry.contribution.discard(entry === taken.entry ? buildFailure : undefined))
       }
     }
     for (const generation of completedGenerations) this.#retireDeploymentGeneration(generation)
@@ -325,9 +325,9 @@ export class ProviderOutputCatalog {
     this.#deploymentGenerationRefs.delete(generation)
   }
 
-  #queueDeploymentDiscard(entry: ProviderDeploymentOutputEntry): void {
+  #queueDeploymentDiscard(entry: ProviderDeploymentOutputEntry, failure?: unknown): void {
     if (!entry.contribution.discard) return
-    const discard = Promise.resolve().then(entry.contribution.discard)
+    const discard = Promise.resolve().then(async () => await entry.contribution.discard?.(failure))
     void discard.catch(() => {})
     this.#pendingDeploymentDiscards.push(discard)
   }
