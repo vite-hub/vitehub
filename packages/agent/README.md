@@ -122,7 +122,7 @@ export default defineAgent({
 
 ## Direct invocations
 
-`runAgent(agent, input, options?)` runs the Agent in the calling process and returns `[error, result]`. It does not throw for a failed run. `result.text` has the final text, and `result.output` has the typed Agent output: the `driver.output` schema value, the `driver.ask` answers, the `intercept` value, or the value that a `run` Driver returns. `runAgent()` consumes streamed output and `Response` bodies before it returns. `error.code` is `AGENT_RUN_FAILED` or `AGENT_RUN_CANCELLED`, and `error.cause` has the original failure.
+`runAgent(agent, input, options?)` runs the Agent in the calling process and returns `[error, result]`. It does not throw for a failed run. `result.text` has the final text, and `result.output` has the typed Agent output: the `driver.output` schema value, the `driver.ask` answers, the `intercept` value, or the value that a `run` Driver returns. `runAgent()` consumes streamed output and `Response` bodies before it returns. `error.code` is `AGENT_RUN_FAILED`, `AGENT_RUN_CANCELLED`, or `AGENT_MODEL_GATEWAY_UNAUTHENTICATED`, and `error.cause` has the original failure.
 
 ```ts fragment
 const [error, result] = await runAgent(agent, { prompt: "Summarize the policy." }, {

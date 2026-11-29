@@ -999,9 +999,8 @@ export default {
       expect(migrationsDir).toBeDefined()
       expect(isAbsolute(migrationsDir!)).toBe(false)
       expect(existsSync(resolve(artifactDir, migrationsDir!))).toBe(true)
-      const migrations = await run("vp", [
-        "dlx",
-        "wrangler@4.147.0",
+      const migrations = await run(process.execPath, [
+        join(repoRoot, "node_modules/wrangler/bin/wrangler.js"),
         "d1",
         "migrations",
         "list",

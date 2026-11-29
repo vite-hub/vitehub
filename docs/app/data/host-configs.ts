@@ -85,7 +85,7 @@ export const hostConfigs: Partial<Record<FeatureId, HostConfigs>> = {
   },
   sandboxTask: {
     netlify: { options: { sandboxTask: { comment: "Run remotely with Vercel credentials", value: "{ driver: 'vercel' }" } } },
-    node: { options: { sandboxTask: { comment: "Run remotely with Vercel credentials", value: "{ driver: 'vercel' }" } } },
+    node: { options: { sandboxTask: { comment: "Each run starts a Docker container", value: "true" } } },
     cloudflare: { options: { sandboxTask: { comment: "Each run starts a Cloudflare Sandbox", value: "true" } } },
     vercel: { options: { sandboxTask: { comment: "Each run starts a Vercel Sandbox", value: "true" } } },
   },
