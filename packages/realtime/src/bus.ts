@@ -3,6 +3,7 @@ import { createHash } from "node:crypto"
 import { decodeRealtimeBusMessage, encodeRealtimeBusMessage } from "./bus-protocol.ts"
 import { realtimeErrorDiagnostics } from "./error-diagnostics.ts"
 import { logRealtime, realtimeRoomFields } from "./log.ts"
+import { readRealtimeRedisUrl } from "./redis-env.ts"
 
 import type { RealtimeBus, RealtimeBusMessage, RealtimeRoomRecord } from "./bus-protocol.ts"
 
@@ -53,18 +54,10 @@ export interface RealtimeNodeDriverChoice {
 }
 
 const postgresUrl = /^postgres(?:ql)?:\/\//i
-const redisUrl = /^rediss?:\/\//i
 
 function readVariable(env: Record<string, string | undefined>, name: string): string | undefined {
   const value = env[name]?.trim()
   return value || undefined
-}
-
-function readRedisUrl(env: Record<string, string | undefined>): { source: "KV_URL" | "REDIS_URL", url: string } | undefined {
-  const redis = readVariable(env, "REDIS_URL")
-  if (redis) return { source: "REDIS_URL", url: redis }
-  const kv = readVariable(env, "KV_URL")
-  return kv && redisUrl.test(kv) ? { source: "KV_URL", url: kv } : undefined
 }
 
 /**
@@ -78,7 +71,7 @@ export function resolveRealtimeNodeDriver(
   options: { database?: boolean, env?: Record<string, string | undefined>, shared?: boolean } = {},
 ): RealtimeNodeDriverChoice {
   const env = options.env ?? globalThis.process?.env ?? {}
-  const redis = readRedisUrl(env)
+  const redis = readRealtimeRedisUrl(env)
   const override = readVariable(env, realtimePostgresUrlVariable)
   if (driver === "redis" || (driver === "auto" && redis)) {
     if (!redis) throw realtimeErrorDiagnostics.REALTIME_MISSING_BUS_CONNECTION({ driver: "redis" })

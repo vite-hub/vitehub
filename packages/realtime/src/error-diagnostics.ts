@@ -180,12 +180,12 @@ export const realtimeErrorDiagnostics = /*#__PURE__*/ defineErrors({
     REALTIME_MISSING_BUS_CONNECTION: {
       why: ({ driver }: { driver: "postgres" | "redis" }) => driver === "redis"
         ? "Realtime driver \"redis\" shares rooms through Redis, and REDIS_URL and a Redis KV_URL are not set."
-        : "Realtime driver \"postgres\" shares rooms through Postgres, and the app has no Postgres Default Database and no REALTIME_POSTGRES_URL.",
-      fix: "Set REDIS_URL for Redis. For Postgres, define the Default Database with `dialect: \"postgresql\"`, or set REALTIME_POSTGRES_URL. Or set `realtime.driver` to \"auto\".",
+        : "Realtime driver \"postgres\" needs REALTIME_POSTGRES_URL or a Default Database that uses postgres.js.",
+      fix: "Set REDIS_URL for Redis. For Postgres, set REALTIME_POSTGRES_URL or use a Default Database with `dialect: \"postgresql\"` and no `driver` override. A Default Database with `driver: \"node-postgres\"` needs a separate REALTIME_POSTGRES_URL for the Postgres bus.",
     },
     REALTIME_MISSING_SHARED_BUS: {
-      why: "This host runs each request in one of many function instances, so Realtime shares rooms through Redis or Postgres. REDIS_URL, a Redis KV_URL, REALTIME_POSTGRES_URL, and a Postgres Default Database are all missing.",
-      fix: "Connect a Redis or Upstash Redis store to the project, which sets REDIS_URL or KV_URL. Or define the Default Database with `dialect: \"postgresql\"`, or set REALTIME_POSTGRES_URL.",
+      why: "This host runs each request in one of many function instances. Realtime must use Redis or Postgres to share rooms, but it found no bus connection.",
+      fix: "Set REDIS_URL, a Redis KV_URL, or REALTIME_POSTGRES_URL. Realtime can also use the Default Database with `dialect: \"postgresql\"` and no `driver` override.",
     },
     REALTIME_ROOM_LOCK_TIMEOUT: {
       why: "Realtime waited 30 seconds for the save lock of a room, and another instance still holds it.",

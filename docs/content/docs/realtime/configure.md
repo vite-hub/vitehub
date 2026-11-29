@@ -15,27 +15,25 @@ in the ViteHub options in `nuxt.config.ts` or `vite.config.ts`, as in
 
 | Driver | Use |
 | --- | --- |
-| `auto` | The default. Uses Cloudflare Durable Objects when the build resolves a Cloudflare host or hosting environment, such as `host: 'cloudflare'`. A Node server uses Redis with `REDIS_URL`, else Postgres with `REALTIME_POSTGRES_URL` or a Postgres Default Database, else `memory`. On the dev server, rooms run in memory. Other production builds fail. |
+| `auto` | The default. Uses Cloudflare Durable Objects on Cloudflare. On Node and Vercel, it picks Redis, then Postgres. Without a bus, Node uses `memory` and Vercel reports `REALTIME_MISSING_SHARED_BUS`. Other production hosts do not support Realtime. |
 | `cloudflare` | Generates a SQLite-backed Durable Object binding and migration, for durable, distributed rooms on Cloudflare. On the Vite dev server, it also picks Nitro's Cloudflare dev runtime for the whole app. Rooms still run in memory there. |
-| `redis` | Node only, Redis 6 or later. Each instance holds its rooms in memory and shares them with the other instances through Redis pub/sub. Needs `REDIS_URL` when the server starts. |
-| `postgres` | Node only. Each instance holds its rooms in memory and shares them through Postgres `LISTEN`/`NOTIFY`. Uses `REALTIME_POSTGRES_URL`, or the connection of a Postgres Default Database. |
+| `redis` | Node and Vercel, Redis 6 or later. Instances share rooms through Redis pub/sub. Needs `REDIS_URL` or a Redis `KV_URL`. |
+| `postgres` | Node and Vercel. Instances share rooms through Postgres `LISTEN`/`NOTIFY`. Uses `REALTIME_POSTGRES_URL` or the postgres.js client of the Default Database. |
 | `memory` | Keeps rooms in one process, for local development or one Node server. Room state is lost when the process stops. |
 
-With `auto`, a Node server uses Redis when `REDIS_URL` is set. Else it uses
-Postgres when `REALTIME_POSTGRES_URL` is set or when the app's Default Database
-is on Postgres: when borrowing the Default Database, the bus uses its
-postgres.js client, so it connects the way the Database Definition says,
-whatever variable it reads. `REALTIME_POSTGRES_URL` gives Realtime its own
-Postgres instead. Realtime does not read `DATABASE_URL` itself. The server
-prints its choice when it starts:
+On Node and Vercel, `auto` uses `REDIS_URL` first, then `KV_URL` if it starts
+with `redis://` or `rediss://`. Next it uses `REALTIME_POSTGRES_URL` or borrows
+the postgres.js client of a Default Database with `dialect: 'postgresql'` and
+no `driver` override. To use a Postgres bus with `driver: 'node-postgres'` on
+the Default Database, set `REALTIME_POSTGRES_URL` separately. Realtime does not
+read `DATABASE_URL` itself. The server prints its choice when it starts:
 
 ```txt
 [vitehub] Realtime shares rooms across instances through Postgres (Default Database), namespace "my-app".
 ```
 
-ViteHub rejects the `memory`, `postgres`, and `redis` drivers on other
-deploy hosts, and the `cloudflare` driver with a deploy host that is not
-Cloudflare.
+In production, `memory` works only on Node, `postgres` and `redis` work on
+Node and Vercel, and `cloudflare` works only on Cloudflare.
 
 ## Share rooms across Node instances
 
@@ -190,7 +188,7 @@ Vercel Functions serve WebSockets on [Fluid compute](https://vercel.com/docs/fun
 
 1. `REDIS_URL`, which the Redis integration of the Vercel Marketplace sets.
 2. `KV_URL` when it is a `redis://` or `rediss://` URL, which Upstash Redis sets.
-3. `REALTIME_POSTGRES_URL`, or a Default Database with `dialect: 'postgresql'`.
+3. `REALTIME_POSTGRES_URL`, or a Default Database with `dialect: 'postgresql'` and no `driver` override.
 
 With none of them, the first connection fails with `REALTIME_MISSING_SHARED_BUS`, because rooms in the memory of one instance would split the clients. `driver: 'memory'` fails the build with `REALTIME_DRIVER_CONFLICT`. Postgres needs a direct or session-mode connection for `LISTEN`.
 
