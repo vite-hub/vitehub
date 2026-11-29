@@ -2257,7 +2257,6 @@ describe("vitehub", () => {
       [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } },
     })
 
-    // Cloudflare KV has no shared atomic increment.
     expect(() => vitehub({ kv: true, host: "cloudflare", rateLimit: { driver: "kv" } })).toThrow(expect.objectContaining({ code: "VITE_HUB_R0144" }))
 
     integrationMocks.hubRateLimit.mockClear()
