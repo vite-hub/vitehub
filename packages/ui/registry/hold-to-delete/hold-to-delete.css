@@ -1,4 +1,19 @@
 @layer components {
+  [data-slot="hold-to-delete"] [data-part="icon"] {
+    display: inline-flex;
+    flex: none;
+  }
+
+  [data-slot="hold-to-delete"] [data-part="icon"] > svg {
+    overflow: visible;
+  }
+
+  [data-slot="hold-to-delete"] [data-part="icon"] [data-part="lid"] {
+    rotate: var(--vh-hold-lid, none);
+    transform-box: fill-box;
+    transform-origin: 0% 100%;
+  }
+
   /* HoldToDelete: an outline button whose border turns to the error color as the hold fills it. */
   [data-slot="hold-to-delete"] {
     align-items: center;

@@ -446,7 +446,6 @@ jobs:
 
   # Installs every @vitehub registry item with shadcn-vue into four new apps (Vite + Vue + Tailwind 4, Nuxt 5,
   # stock shadcn-vue with Reka UI, and Nuxt 5 with Nuxt UI), builds each one, and renders the examples in Chromium.
-  # The apps get @vite-hub/ui packed from this branch, so an item can use logic that is not on npm yet.
   registry:
     name: registry install
     runs-on: ubuntu-latest
@@ -485,7 +484,12 @@ jobs:
       - name: Install Chromium
         if: ${{ steps.changed.outputs.run == 'true' }}
         run: ./packages/ui/node_modules/.bin/playwright-core install --with-deps --only-shell chromium
-      - name: Build @vite-hub/ui, which the items install from this checkout
+      - name: Build stable registry examples with published npm dependencies
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        env:
+          REGISTRY_PUBLISHED: stable
+        run: node --test --test-timeout=600000 test/registry-install/install.mjs
+      - name: Build @vite-hub/ui for the code engine preview
         if: ${{ steps.changed.outputs.run == 'true' }}
         run: vp run --cache -t @vite-hub/ui#build
       - name: Install every item into four apps
