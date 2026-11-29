@@ -8881,6 +8881,7 @@ describe("server helpers", () => {
     expect(response.status).toBe(401)
     await expect(response.json()).resolves.toEqual({
       error: '[vitehub] Webhook secret header "x-test-secret" is required.',
+      code: "AGENT_WEBHOOK_UNVERIFIED",
     })
     expect(adapter.handleWebhook).not.toHaveBeenCalled()
     expect(run).not.toHaveBeenCalled()
@@ -8987,6 +8988,7 @@ describe("server helpers", () => {
     await expect(response.json()).resolves.toEqual({
       error:
         '[vitehub] Webhook registration "custom-support" declares secretHeader "x-test-secret" but no secret is configured. Set secret to the name of the server variable that holds it; secret: false explicitly disables verification.',
+      code: "AGENT_WEBHOOK_UNVERIFIED",
     })
     expect(adapter.handleWebhook).not.toHaveBeenCalled()
     expect(run).not.toHaveBeenCalled()
@@ -9024,6 +9026,7 @@ describe("server helpers", () => {
     expect(response.status).toBe(401)
     await expect(response.json()).resolves.toEqual({
       error: '[vitehub] Webhook secret header "x-telegram-bot-api-secret-token" is required.',
+      code: "AGENT_WEBHOOK_UNVERIFIED",
     })
     expect(adapter.handleWebhook).not.toHaveBeenCalled()
     expect(run).not.toHaveBeenCalled()
@@ -9212,6 +9215,7 @@ describe("server helpers", () => {
     await expect(response.json()).resolves.toEqual({
       error:
         '[vitehub] Webhook registration "github" declares secretHeader "x-hub-signature-256" but no secret is configured. Set secret to the name of the server variable that holds it; secret: false explicitly disables verification.',
+      code: "AGENT_WEBHOOK_UNVERIFIED",
     })
     expect(run).not.toHaveBeenCalled()
   })
@@ -9350,6 +9354,7 @@ describe("server helpers", () => {
     expect(rejected.status).toBe(401)
     await expect(rejected.json()).resolves.toEqual({
       error: "[vitehub] Webhook secret verification failed.",
+      code: "AGENT_WEBHOOK_UNVERIFIED",
     })
     expect(run).toHaveBeenCalledOnce()
 
@@ -9368,6 +9373,7 @@ describe("server helpers", () => {
     expect(unsigned.status).toBe(401)
     await expect(unsigned.json()).resolves.toEqual({
       error: '[vitehub] Webhook secret header "x-hub-signature-256" is required.',
+      code: "AGENT_WEBHOOK_UNVERIFIED",
     })
     expect(run).toHaveBeenCalledOnce()
   })
@@ -9725,6 +9731,7 @@ describe("server helpers", () => {
     expect(rejected.status).toBe(401)
     await expect(rejected.json()).resolves.toEqual({
       error: "[vitehub] Webhook secret verification failed.",
+      code: "AGENT_WEBHOOK_UNVERIFIED",
     })
     expect(run).not.toHaveBeenCalled()
   })

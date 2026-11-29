@@ -6,6 +6,25 @@ import { createChannel, defineChannel, useChannel } from "../src/index.ts"
 import { setChannelRuntimeRegistry } from "../src/runtime/state.ts"
 
 describe("createChannel", () => {
+  it("prints one readable line per delivery in development", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => {})
+    vi.stubEnv("NODE_ENV", "development")
+    try {
+      const sent = createChannel("release", { adapter: { kind: "slack", send: async () => ({ id: "m-1" }) } })
+      await sent.send("Build finished.")
+      const failing = createChannel("alerts", { adapter: { kind: "slack", send: async () => { throw new Error("provider unavailable") } } })
+      await failing.send("Build finished.")
+      expect(info.mock.calls.map(([line]) => String(line).replace(/delivery [^)]+/, "delivery <id>"))).toEqual([
+        "[channels] release: sent with slack, message m-1 (delivery <id>)",
+        "[channels] alerts: slack send failed (delivery <id>): provider unavailable",
+      ])
+    }
+    finally {
+      vi.unstubAllEnvs()
+      info.mockRestore()
+    }
+  })
+
   it("preserves provider errors from another realm", async () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {})
     const failure = runInNewContext("Object.assign(new Error('provider unavailable'), { code: 'RATE_LIMIT', cause: new Error('quota reached') })")
