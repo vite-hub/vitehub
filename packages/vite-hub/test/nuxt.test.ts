@@ -3693,7 +3693,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     Object.assign(nuxt.options, { nitro: { preset: "vercel" } })
 
     await expect(viteHubNuxtModule({ host: "cloudflare" }, nuxt)).rejects.toThrow(
-      'vitehub host "cloudflare" conflicts with nitro.preset "vercel"',
+      'vitehub host "cloudflare" conflicts with the effective Nitro preset "vercel"',
     )
   })
 
