@@ -568,7 +568,7 @@ await renderContentHtml(guide, {
 })
 ```
 
-An unknown component renders as an element with its tag name. Pass a document from `content.get()`, because list results have no `nodes`.
+An unknown component renders as an element with its tag name. Pass a document from `content.get(path)` or from a collection's `get(id)`, which returns the same `nodes` for the draft or the published version. `list()` items have no `nodes`, so `renderContentHtml()` throws `CONTENT_RENDER_NODES_MISSING` for them.
 
 ### Migrate an existing Comark setup
 
