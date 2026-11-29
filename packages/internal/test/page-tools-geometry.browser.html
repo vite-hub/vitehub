@@ -235,6 +235,8 @@
           await rest()
           assert(pageControlAtCenter() === pageBar, "mark page: the retained window starts clear of the page control")
         }
+        const panel = () => document.querySelector("vitehub-window")?.shadowRoot.querySelector(".window")?.getBoundingClientRect()
+        const kept = JSON.stringify(panel())
         mark.click()
         await rest()
         assert(state() === "right 100 false", `mark page: opens up the right edge, got ${state()}`)
@@ -243,6 +245,7 @@
         // Below about 670px wide the side pill still meets a bar this wide.
         if (innerWidth >= 700) {
           assert(!overlaps, `mark page: the open pill (${open.left}-${open.right}, ${open.top}-${open.bottom}) covers the page's bar (${bar.left}-${bar.right}, ${bar.top}-${bar.bottom})`)
+          assert(JSON.stringify(panel()) === kept, `mark page: the retained window stays where it was when the pill opens, ${kept} became ${JSON.stringify(panel())}`)
           assert(pageControlAtCenter() === pageBar, "mark page: opening the pill keeps the page control clickable with a retained window")
         }
         mark.click()
