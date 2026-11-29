@@ -5,11 +5,14 @@ import { pathToFileURL } from "node:url"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { env } from "@vite-hub/env"
+import { viteHubTestModeKey } from "@vite-hub/runtime/internal/test-mode"
+import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 
 import { createEmail } from "../src/client.ts"
 import logEmailDriver from "../src/drivers/log.ts"
 import { hubEmail } from "../src/vite.ts"
 
+import type { TestEmailClient } from "../src/test.ts"
 import type { EmailDefinition, EmailMessage } from "../src/types.ts"
 
 type ConfigHook = (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
@@ -22,6 +25,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
   vi.resetModules()
+  Reflect.deleteProperty(globalThis, viteHubTestModeKey)
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.email.outbox"))
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.email.definition"))
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
@@ -88,9 +92,14 @@ describe("log Email driver", () => {
     expect(definition?.canSend).toBe(true)
   })
 
-  it("checks the Cloudflare EMAIL binding for canSend", async () => {
-    const { code } = await generatedDefinition({ driver: "cloudflare" }, "build", "cloudflare")
-    expect(code).toMatch(/canSend\(\) ?\{ ?try ?\{ ?resolveOptions\(\); ?return \w+\.EMAIL ?!== ?(void 0|undefined)/)
+  it("checks a missing optional Env value used as a required driver option", async () => {
+    vi.stubEnv("RESEND_API_KEY", undefined)
+    vi.stubEnv("VITEHUB_OPTIONS_API_KEY", undefined)
+    const { definition } = await generatedDefinition({ driver: "resend", options: { apiKey: env({ optional: true, secret: true, source: env.source("RESEND_API_KEY") }) } }, "build")
+    await expect(createEmail(definition!).send(message)).rejects.toMatchObject({ code: "EMAIL_NOT_CONFIGURED" })
+    expect(definition?.canSend).toBe(false)
+    vi.stubEnv("RESEND_API_KEY", "re_runtime")
+    expect(definition?.canSend).toBe(true)
   })
 
   it("runs in vite dev with outbox: false and no remote, and prints no remote notice", async () => {
@@ -105,6 +114,24 @@ describe("log Email driver", () => {
 })
 
 describe("email.canSend", () => {
+  it("allows a guarded send to the test mailbox without a provider key", async () => {
+    vi.stubEnv("RESEND_API_KEY", undefined)
+    vi.stubEnv("VITEHUB_OPTIONS_API_KEY", undefined)
+    const { definition } = await generatedDefinition({ driver: "resend", options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) }, remote: true }, "serve")
+    vi.doMock("#vitehub/email/definition", () => ({ default: definition }))
+    const { email } = await import("../src/index.ts")
+    expect(email.canSend).toBe(false)
+
+    const test = enableViteHubTestMode()
+    if (email.canSend) await email.send(message)
+    expect(test.peek<TestEmailClient>("email")?.messages).toMatchObject([{ subject: message.subject }])
+
+    vi.resetModules()
+    const log = await generatedDefinition({ driver: "log" }, "serve")
+    vi.doMock("#vitehub/email/definition", () => ({ default: log.definition }))
+    expect((await import("../src/index.ts")).email.canSend).toBe(false)
+  })
+
   it("is false without an Email definition", async () => {
     vi.doMock("#vitehub/email/definition", () => ({ default: undefined }))
     const { email } = await import("../src/index.ts")

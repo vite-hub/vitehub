@@ -345,13 +345,19 @@ describe("hubEmail", () => {
     const root = await createTempProject()
     await mkdir(join(root, "node_modules"), { recursive: true })
     await symlink(fileURLToPath(new URL("../node_modules/nodemailer", import.meta.url)), join(root, "node_modules", "nodemailer"), "dir")
-    const plugin = hubEmail({ driver: "smtp", options: { host: env({ source: env.source("SMTP_HOST") }) } })
+    vi.stubEnv("SMTP_HOST", undefined)
+    vi.stubEnv("VITEHUB_OPTIONS_HOST", undefined)
+    const plugin = hubEmail({ driver: "smtp", options: { host: env({ optional: true, source: env.source("SMTP_HOST") }) } })
     await buildConfigHook(plugin)({ root })
     await resolvePlugin(plugin, root)
 
     const source = await loadConfiguredDefinition(plugin)
     expect(source).toMatch(/import\(["'`]nodemailer["'`]\)/)
     expect(source).not.toContain("etherealWeb")
+    const { default: definition } = await import(pathToFileURL(plugin.api.getDefinition()!.handler).href)
+    expect(definition.canSend).toBe(false)
+    vi.stubEnv("SMTP_HOST", "smtp.example.com")
+    expect(definition.canSend).toBe(true)
   })
 
   it("rejects the Cloudflare Email driver on non-Cloudflare hosts", async () => {
@@ -905,6 +911,37 @@ describe("hubEmail", () => {
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
     expect(await readFile(join(root, ".vitehub", "email", "templates", "monthly-recap.mjs"), "utf8"))
       .toContain("Updated template")
+  })
+
+  it("requires a callable send on the Cloudflare EMAIL binding", async () => {
+    const root = await createTempProject()
+    const cloudflareWorkers = join(root, "cloudflare-workers.ts")
+    const cloudflareEmail = join(root, "cloudflare-email.ts")
+    await writeFile(cloudflareWorkers, "export const env: Record<string, unknown> = {}\n")
+    await writeFile(cloudflareEmail, "export class EmailMessage {}\n")
+    const server = await createServer({
+      appType: "custom",
+      configFile: false,
+      nitro: { preset: "cloudflare-module" },
+      plugins: [hubEmail({ driver: "cloudflare", remote: true })],
+      resolve: { alias: { "cloudflare:workers": cloudflareWorkers, "cloudflare:email": cloudflareEmail } },
+      root,
+      server: { middlewareMode: true },
+    } as never)
+
+    try {
+      const { default: definition } = await server.ssrLoadModule(EMAIL_DEFINITION_ID)
+      const { env: bindings } = await server.ssrLoadModule(cloudflareWorkers)
+      expect(definition.canSend).toBe(false)
+      bindings.EMAIL = "not a binding"
+      expect(definition.canSend).toBe(false)
+      bindings.EMAIL = { send: vi.fn() }
+      expect(definition.canSend).toBe(true)
+      expect(bindings.EMAIL.send).not.toHaveBeenCalled()
+    }
+    finally {
+      await server.close()
+    }
   })
 
   it("resolves a fresh Cloudflare credential for every send", async () => {

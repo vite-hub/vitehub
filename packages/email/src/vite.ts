@@ -325,6 +325,8 @@ function renderConfiguredEmailDefinitionModule(
 ): string {
   const outbox = dev?.outbox
   const remote = dev?.remote === true
+  const checkProvider = definition.driver !== "log" && (!outbox || remote)
+  const checkOptions = isDriverModulePath(definition.driver) ? "resolveOptions()" : "createProviderDriver()"
   const remoteDriver = remote && definition.driver !== "log"
     ? [
         "let remoteNoticeShown = false",
@@ -338,6 +340,7 @@ function renderConfiguredEmailDefinitionModule(
   return [
     `import createDriver from ${JSON.stringify(driverImport)}`,
     `import { resolveServerEnv${cloudflare ? ", runWithCloudflareEnv" : ""} } from ${JSON.stringify(runtimeEnvImport)}`,
+    ...(checkProvider ? [`import { getViteHubTestMode } from ${JSON.stringify(resolvePackageImport("@vite-hub/runtime/internal/test-mode"))}`] : []),
     `export { emailPreview, renderEmailTemplate } from ${JSON.stringify(previewImport)}`,
     ...(outbox ? [`import { createEmailDevOutboxDriver } from ${JSON.stringify(outbox.import)}`] : []),
     ...(cloudflare ? ["import { env as vitehubEmailEnv } from \"cloudflare:workers\""] : []),
@@ -360,11 +363,9 @@ function renderConfiguredEmailDefinitionModule(
     outbox
       ? `  driver: () => createEmailDevOutboxDriver({ deliver: ${remote}, driver: ${devDriver}, limit: ${outbox.limit}, provider: ${JSON.stringify(definition.driver)}, runtimeId: ${JSON.stringify(outbox.runtimeId)} }),`
       : `  driver: ${devDriver},`,
-    definition.driver === "log"
-      ? "  canSend: false,"
-      : outbox && !remote
-        ? "  canSend: true,"
-        : `  get canSend() { try { resolveOptions(); return ${cloudflareEmail ? "vitehubEmailEnv.EMAIL !== undefined" : "true"} } catch { return false } },`,
+    checkProvider
+      ? `  get canSend() { if (getViteHubTestMode()) return true; try { ${checkOptions}; return true } catch { return false } },`
+      : `  canSend: ${definition.driver !== "log"},`,
     "}",
     "export default definition",
     "",

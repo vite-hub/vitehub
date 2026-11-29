@@ -143,7 +143,7 @@ export default defineConfig({
 :::
 ::
 
-Read `email.canSend` in server code to tell if a message reaches a mailbox. It is `false` with the `log` driver, without `email`, and while a required driver option, such as the API key, is not set on the host. Use it to skip email verification, or to show a link on the page:
+Read `email.canSend` in server code to check if Email is configured to send. It is `false` with the `log` driver, without `email`, and while a required driver option, such as the API key, is not set on the host. This check does not contact the provider. Use it to skip email verification, or to show a link on the page:
 
 ```ts [server/api/invite.post.ts]
 import { defineEventHandler } from 'h3'
@@ -160,7 +160,7 @@ export default defineEventHandler(async () => {
 
 ViteHub reads `env()` options when the app reads `email.canSend` or sends, not when it builds. So you do not need a build switch for a missing key: with `driver: 'resend'`, one build sends email when the host sets `RESEND_API_KEY`, and shows the link when it does not. On Cloudflare, `email.canSend` is also `false` without the `EMAIL` binding. A send without the key throws [`EMAIL_NOT_CONFIGURED`](/docs/email/diagnostics/email_not_configured), and its message names the variable to set.
 
-In the [development outbox](/docs/email/hosts#development-outbox) of `vite dev`, `email.canSend` is `true` for a provider driver, also without its key, because the outbox keeps the message.
+In `vite dev` with the capture-only [development outbox](/docs/email/hosts#development-outbox) (`remote: false`, the default), `email.canSend` is `true` for a provider driver even without its key. With `remote: true`, the outbox sends through the provider, so it still needs the provider options. In ViteHub test mode, the test mailbox captures messages instead, so `email.canSend` is `true` for a provider driver without a key.
 
 ViteHub writes the driver name, plain options, and `env()` declarations into a generated server-only module. A credential from an `env()` source without a default stays in the runtime environment.
 

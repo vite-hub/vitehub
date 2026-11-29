@@ -239,4 +239,6 @@ Set `driver` to `resend`, `smtp`, or `cloudflare` and declare its options in `hu
 
 `createEmail()` initializes a driver object once per client, shares pending initialization across concurrent sends, and retries after initialization fails. A driver factory resolves and initializes a driver for each send so request-scoped provider options stay current. The development outbox preserves these lifecycle rules.
 
+The capture-only development outbox (`remote: false`) and the ViteHub test mailbox do not need provider options. For a provider driver, `email.canSend` is `true` in these modes even without a key.
+
 Read the complete [Email guide and API reference](https://vitehub.dev/docs/email).
