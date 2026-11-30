@@ -6,7 +6,6 @@ describe("ViteHub UI defaults", () => {
     expect(
       resolveViteHubUIDefaults({ defaults: { messageScroller: { edgeThreshold: 16 } } }),
     ).toEqual({
-      markdown: { class: "vh-typeset vh-typeset-chat" },
       messageScroller: { edgeThreshold: 16, previousItemPeek: 64 },
     });
   });

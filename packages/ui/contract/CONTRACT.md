@@ -1,6 +1,6 @@
 # The ViteHub UI props contract
 
-Every component of `@vite-hub/ui` and every item of the `@vitehub` registry follows these rules. Read them before you build or change a component. `test/contract.test.ts` checks the rules marked **(test)** against `api.json`. The other rules are for review.
+Every styled component of `@vite-hub/ui` and every item of the `@vitehub` registry follows these rules. Read them before you build or change a component. `test/contract.test.ts` checks the rules marked **(test)** against `api.json`. The report also tracks the renderer and compatibility adapters exported only by the `./markdown` and `./editor` engines. The rules for styled components apply to the items that wrap these engines, not to the engines themselves. The other rules are for review.
 
 After you change a component, run `pnpm run contract:api` in `packages/ui` and commit `api.json`. When the change removes or renames a prop, an event, a slot, or a component, add a row to `migrations.ts`. When it fixes a listed violation, remove that row from `violations.json`. The test fails until you do.
 
