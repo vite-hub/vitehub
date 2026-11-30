@@ -638,7 +638,8 @@ export async function checkDeployEnv(options: DeployEnvOptions): Promise<DeployE
   if (!entries.length) return { apply: async () => {}, onHost: new Set(), output, upload: {} }
 
   const target: HostEnvTarget = options.preview && host !== "cloudflare" ? "preview" : "production"
-  const hostEnv = link ? hostEnvs[host]({ env: context.env, fetch: context.fetch ?? globalThis.fetch, link, root: options.root, run: options.run, secrets: options.secrets, target }) : undefined
+  const hostContext = link ? { env: context.env, fetch: context.fetch ?? globalThis.fetch, link, root: options.root, run: options.run, secrets: options.secrets, target } : undefined
+  const hostEnv = hostContext && (host === "cloudflare" ? cloudflareEnv(hostContext, "deploy") : hostEnvs[host](hostContext))
   const onHost = new Set(hostEnv ? await hostEnv.listSecretNames() : [])
   const values = await readLocalEnvValues(options.root, options.envDir, stage, context.env)
   for (const [name, value] of Object.entries(host === "cloudflare" ? options.consoleKeys ?? {} : {})) {

@@ -278,11 +278,10 @@ interface CloudflareVersion {
 /**
  * The secrets of the linked Worker. Wrangler 4.158 (`wrangler secret put --help`, `wrangler secret list --help`, in
  * test/fixtures/host-cli-help/). `secret put` reads the value from stdin when stdin is not a terminal, and creates a
- * draft Worker when the Worker does not exist. A Worker that was deleted on Cloudflare has no secrets, so the next deploy
- * creates it again. A Worker has one set of secrets for every version, so there is no
+ * draft Worker when the Worker does not exist. A Worker has one set of secrets for every version, so there is no
  * preview target. Every value becomes a secret: a plain var lives in the Wrangler config that the build writes.
  */
-export function cloudflareEnv(context: HostEnvContext): HostEnv {
+export function cloudflareEnv(context: HostEnvContext, purpose: "env" | "deploy" = "env"): HostEnv {
   const wrangler = hostCli("wrangler", "wrangler", context.root, context.env)
   const env: NodeJS.ProcessEnv = { ...context.env, ...(context.link.account ? { CLOUDFLARE_ACCOUNT_ID: context.link.account.id } : {}) }
   const worker = ["--name", context.link.project.name]
@@ -293,7 +292,7 @@ export function cloudflareEnv(context: HostEnvContext): HostEnv {
     async listSecretNames() {
       const result = await run(["secret", "list", "--format", "json", ...worker])
       if (result.exitCode !== 0) {
-        if (stripVTControlCharacters(result.stderr).includes(`Worker "${context.link.project.name}" not found.`)) return []
+        if (purpose === "deploy" && stripVTControlCharacters(result.stderr).includes(`Worker "${context.link.project.name}" not found.`)) return []
         throw hostListFailed("wrangler secret list", result, context.secrets)
       }
       const start = result.stdout.indexOf("[")
