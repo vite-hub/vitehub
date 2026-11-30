@@ -245,6 +245,42 @@ describe("pill while the page asks for the mark", () => {
     expect(windows.hide).not.toHaveBeenCalled()
   })
 
+  it("folds and opens again when the page bar moves under a shown window, without a resize", async () => {
+    vi.stubGlobal("innerWidth", 360)
+    vi.stubGlobal("innerHeight", 440)
+    const observers = new Set<FakeResizeObserver>()
+    class FakeResizeObserver implements ResizeObserver {
+      targets = new Set<Element>()
+      constructor(readonly callback: ResizeObserverCallback) { observers.add(this) }
+      observe(target: Element) { this.targets.add(target) }
+      unobserve(target: Element) { this.targets.delete(target) }
+      disconnect() { this.targets.clear() }
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver)
+    const windows = { shown: () => true, hide: vi.fn(), watch: () => {} }
+    const { element, mark } = mount({ initial: { dock: { edge: "bottom", at: 50 } }, markOnly, windows })
+    const toolbar = element.shadowRoot!.querySelector<HTMLElement>("[role=toolbar]")!
+    vi.spyOn(toolbar, "offsetHeight", "get").mockImplementation(() => element.getAttribute("edge") === "bottom" ? 38 : 164)
+    vi.spyOn(toolbar, "offsetWidth", "get").mockImplementation(() => element.getAttribute("edge") === "bottom" ? 300 : 111)
+    const layout = () => {
+      for (const observer of observers) {
+        const entries = [...observer.targets].filter(target => target !== toolbar).map(target => ({ target }) as ResizeObserverEntry)
+        if (entries.length) observer.callback(entries, observer)
+      }
+    }
+    mark.click()
+    expect(shown(element)).toEqual(["right", "100", false])
+
+    document.documentElement.style.setProperty("--vitehub-page-bar", "200px")
+    layout()
+    await vi.waitFor(() => expect(shown(element)).toEqual(["bottom", "100", true]))
+
+    document.documentElement.style.setProperty("--vitehub-page-bar", "56px")
+    layout()
+    await vi.waitFor(() => expect(shown(element)).toEqual(["right", "100", false]))
+    expect(windows.hide).not.toHaveBeenCalled()
+  })
+
   it("measures the bottom layout on the first drag move from a temporary side dock", () => {
     vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1200)
     vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(676)
@@ -324,6 +360,15 @@ describe("viteHubPageWindowRoom", () => {
     [530, 680, 183, 244, true, { top: 47, right: 0, bottom: 34, left: 0 }, { fit: "beside", width: 307, height: 537 }],
   ] as const)("at %ix%i next to a %ix%i pill (coarse %s, safe area %j) gives %j", (innerWidth, innerHeight, width, height, coarse, safe, room) => {
     expect(viteHubPageWindowRoom({ width: innerWidth, height: innerHeight }, { width, height }, coarse, safe)).toEqual(room)
+  })
+
+  it.each([
+    [320, 360, 111, 164, false, 84, { fit: "fold", width: 288, height: 268 }],
+    [320, 360, 183, 244, true, 116, { fit: "fold", width: 288, height: 236 }],
+    [1200, 676, 111, 164, false, 84, { fit: "beside", width: 1049, height: 532 }],
+    [1200, 676, 111, 164, false, 20, { fit: "beside", width: 1049, height: 562 }],
+  ] as const)("at %ix%i next to a %ix%i pill (coarse %s) keeps the window 8px above a %ipx page bar: %j", (innerWidth, innerHeight, width, height, coarse, pageBar, room) => {
+    expect(viteHubPageWindowRoom({ width: innerWidth, height: innerHeight }, { width, height }, coarse, none, pageBar)).toEqual(room)
   })
 
   it.each([
