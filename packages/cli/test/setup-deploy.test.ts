@@ -52,6 +52,22 @@ describe("vitehub deploy on Cloudflare", () => {
     expect(await readLink(root)).toMatchObject({ default: "cloudflare", schemaVersion: 2, targets: { cloudflare: { account: { id: "acc-1" }, project: { name: "my-app" }, verified: false } } })
   })
 
+  it("says that the link wins when the build names the app differently", async () => {
+    const root = await builtProject("cloudflare")
+    const hosts = await fakeHosts(cloudflareEnv)
+    const first = await deploy(["--no-build", "--yes"], root, hosts.env)
+    expect(first.exitCode, first.stdout + first.stderr).toBe(0)
+    expect(first.stderr).not.toContain("the link wins")
+
+    await writeFile(join(root, ".output/deployment.json"), JSON.stringify({ host: "cloudflare", identity: { name: "my-shop", source: "vitehub.name" } }))
+    const renamed = await deploy(["--no-build", "--yes"], root, { ...hosts.env, CLOUDFLARE_ACCOUNT_ID: "other-account" })
+    expect(renamed.exitCode, renamed.stdout + renamed.stderr).toBe(0)
+    expect((await hosts.calls()).at(-1)!.argv).toContain("my-app")
+    expect(renamed.stderr).toContain("the link wins")
+    expect(renamed.stderr).toContain("vitehub link --host cloudflare --project my-shop --account acc-1 --create")
+    expect(renamed.stderr).toContain("To keep \"my-app\", set `name: \"my-app\"` in the ViteHub options.")
+  })
+
   it("passes the flags of the build command through and rejects any other command", async () => {
     const root = await builtProject("cloudflare", buildOutput("cloudflare", "npx wrangler deploy --config './server/my wrangler.json' --containers-rollout=gradual"))
     await writeFile(join(root, ".output/server/my wrangler.json"), JSON.stringify({ main: "index.mjs", name: "my-app" }))
@@ -339,6 +355,7 @@ describe("vitehub deploy on Vercel", () => {
     const calls = await hosts.calls()
     expect(calls.map(call => call.argv.slice(0, 2))).toEqual([["deploy", "--prebuilt"]])
     expect(calls[0]!.argv).toEqual(["deploy", "--prebuilt", "--yes", "--json", "--prod", "--project", "prj_1", "--scope", "team_1", "--create-if-missing", "--meta", `vitehubCommit=${sha}`, "--meta", "vitehubDirty=false"])
+    expect(result.stderr).toContain("vitehub link --host vercel --project my-app --account team_1 --create")
     expectNoLeak(calls, result.stdout + result.stderr, tokens)
   })
 
@@ -370,6 +387,18 @@ describe("vitehub deploy on Vercel", () => {
 })
 
 describe("vitehub deploy on Netlify", () => {
+  it("asks for the team slug when giving relink instructions", async () => {
+    const root = await builtProject("netlify", {
+      ".vitehub/link.json": JSON.stringify({ account: { id: "account-1", name: "Team Name" }, host: "netlify", linkedAt: "", project: { id: "site-1", name: "linked-site" }, schemaVersion: 1, verified: true }),
+    })
+    const hosts = await fakeHosts(netlifyEnv)
+    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+
+    expect(result.exitCode, result.stderr).toBe(0)
+    expect((await hosts.calls())[0]!.argv).toEqual(expect.arrayContaining(["--site", "site-1"]))
+    expect(result.stderr).toContain("vitehub link --host netlify --project my-app --account <team-slug> --create")
+  })
+
   it("deploys a draft with --preview", async () => {
     const root = await builtProject("netlify")
     const hosts = await fakeHosts(netlifyEnv)
@@ -425,6 +454,8 @@ describe("vitehub deploy on Deno", () => {
     for (const call of calls) {
       expect(call.argv.slice(call.argv.indexOf("--org"), call.argv.indexOf("--org") + 4)).toEqual(["--org", "linked-org", "--app", "linked-app"])
     }
+    expect(result.stderr).toContain("create the app in Deno Deploy first")
+    expect(result.stderr).toContain("`vitehub link --host deno --project my-app --account linked-org`")
     expectNoLeak(calls, result.stdout + result.stderr, tokens)
   })
 
@@ -608,6 +639,7 @@ describe("vitehub deploy", () => {
     expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect((await hosts.calls())[0]!.accountId).toBeUndefined()
     expect((await hosts.calls())[0]!.argv).not.toContain("--name")
+    expect(result.stderr).not.toContain("the link wins")
   })
 
   it("exits 2 with a rerun without a terminal and without --yes", async () => {

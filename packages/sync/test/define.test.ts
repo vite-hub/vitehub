@@ -1,5 +1,6 @@
 import { integer as pgInteger, pgTable, text as pgText } from "drizzle-orm/pg-core"
 import { blob, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
+import * as v from "valibot"
 import { describe, expect, it } from "vitest"
 
 import { defineSync } from "../src/index.ts"
@@ -50,7 +51,13 @@ describe("defineSync", () => {
     const complete = ({ update }: { update: (key: string, patch: { title: string }) => void }, { id }: { id: string }) => update(id, { title: "done" })
     expect(defineSync({ table: todos, where, actions: { complete } }).options.actions).toEqual({ complete })
     // @ts-expect-error an action is a function.
-    expect(() => defineSync({ table: todos, where, actions: { complete: true } })).toThrow(expect.objectContaining({ code: "SYNC_INVALID_DEFINITION", message: expect.stringContaining("`complete` must be a function") }))
+    expect(() => defineSync({ table: todos, where, actions: { complete: true } })).toThrow(expect.objectContaining({ code: "SYNC_INVALID_DEFINITION", message: expect.stringContaining("`complete` must be `{ args, run }`") }))
+    const args = v.object({ id: v.string() })
+    expect(defineSync({ table: todos, where, actions: { complete: { args, run: complete } } }).options.actions).toEqual({ complete: { args, run: complete } })
+    // @ts-expect-error `args` is a Standard Schema.
+    expect(() => defineSync({ table: todos, where, actions: { complete: { args: { id: "string" }, run: complete } } })).toThrow("`complete` must be `{ args, run }`")
+    // @ts-expect-error `onCommit` is a function.
+    expect(() => defineSync({ table: todos, where, onCommit: true })).toThrow("`onCommit` must be a function")
     expect(() => defineSync({ table: todos, where, actions: { "mark-done": complete } })).toThrow("must start with a letter")
     expect(() => defineSync({ table: todos, where, actions: { _hidden: complete } })).toThrow("must start with a letter")
     expect(() => defineSync({ table: todos, where, actions: [complete] })).toThrow("`actions` must be an object")
