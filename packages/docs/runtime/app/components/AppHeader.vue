@@ -6,8 +6,8 @@ import { useDocsHeaderActionsTarget } from "../composables/headerActions"
 const route = useRoute()
 const { base, github, site, socials, start } = useDocsConfig()
 const docsHome = docsHomePath(useDocsManifest(), start)
-// Docs routes and the start links use the docs shell. There the brand opens the docs home, like a docs site logo,
-// and the menu shows the docs sidebar. Elsewhere the brand opens the home page.
+// Docs routes and the start links use the docs shell. There the menu shows the docs sidebar. The brand opens the home
+// page on every route, and the "Docs" link opens the docs home.
 // The header is the same on every page: the brand, search in the middle, and the site's links and controls.
 const shell = useDocsShell()
 const error = useError()
@@ -61,7 +61,7 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
           ignore-non-keyboard-focus
           :ui="{ content: 'h-auto max-w-64 whitespace-normal px-3 py-2 text-left leading-5' }"
         >
-          <ULink :to="isDocsRoute && docsHome ? docsHome : '/'" class="vh-brand" :aria-label="site.badge ? `${site.name} ${site.badge.label}` : site.name">
+          <ULink to="/" class="vh-brand" :aria-label="site.badge ? `${site.name} ${site.badge.label}` : site.name">
             <DocsBrandMark class="vh-brand-mark" />
             <span class="vh-brand-name">
               <span>{{ site.name }}</span>

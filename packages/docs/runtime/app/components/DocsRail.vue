@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { PrimitiveRail, PrimitiveRailGroup, PrimitiveRailItem, resolvePrimitiveIconName } from "#docs/primitive-rail"
 import { NuxtLink } from "#components"
-import { docsHomePath, docsPanelOf, docsRailEntries, docsRailTarget, docsStartPage, normalizeDocsPath } from "#docs/navigation"
+import { docsPanelOf, docsRailEntries, docsRailTarget, docsStartPage, normalizeDocsPath } from "#docs/navigation"
 
 import type { ComponentPublicInstance } from "vue"
 import type { DocsAppPage, DocsRailEntry, DocsSection } from "@vite-hub/docs"
@@ -46,7 +46,6 @@ function target(entry: DocsRailEntry<DocsAppPage>) {
   return opensStart ? startPage : docsRailTarget(entry.sections[0]!, currentPanel.value)
 }
 const brandLabel = site.badge ? `${site.name} ${site.badge.label}` : site.name
-const docsHome = docsHomePath(useDocsManifest(), start)
 const currentEntry = computed(() => groups.flat().find(({ entry }) => entry.sections.some(section => section.id === currentSection.value?.id)))
 
 // A section that the rail leaves out, such as a shared reference topic, marks the start section.
@@ -93,7 +92,7 @@ onBeforeUnmount(() => {
 <template>
   <!-- The expanded rail shows each label, so the tooltips turn off while it is open. -->
   <PrimitiveRail ref="rail" :label="`${site.name} navigation`" class="vh-docs-rail" :class="{ 'vh-docs-rail-labeled': labeled }">
-    <!-- Like the header brand on other pages, it opens the docs home. -->
+    <!-- Like the header brand, it opens the home page. -->
     <template v-if="brand || toggle" #header="{ expanded }">
       <UTooltip
         v-if="brand"
@@ -104,7 +103,7 @@ onBeforeUnmount(() => {
         ignore-non-keyboard-focus
         :ui="{ content: 'h-auto max-w-64 whitespace-normal px-3 py-2 text-left leading-5' }"
       >
-        <PrimitiveRailItem :as="NuxtLink" :to="docsHome ?? '/'" :label="brandLabel" class="vh-docs-rail-brand">
+        <PrimitiveRailItem :as="NuxtLink" :to="'/'" :label="brandLabel" class="vh-docs-rail-brand">
           <DocsBrandMark v-if="site.logo" />
           <span v-else class="vh-docs-rail-brand-initial">{{ site.name.charAt(0) }}</span>
           <template #label>

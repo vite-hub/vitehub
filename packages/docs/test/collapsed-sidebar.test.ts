@@ -53,8 +53,8 @@ it("collapses the sidebar to a strip on pages that opt in, from frontmatter or p
     // A page with `sidebar: collapsed` starts as the strip, with no page list, and the site header hides beside it.
     const wide = await page("guide/wide")
     expect({ strip: strip(wide), pages: pages(wide), headerHidden: headerHidden(wide) }).toEqual({ strip: true, pages: false, headerHidden: true })
-    // The collapsed brand follows the configured docs start page, as the open sidebar does.
-    expect(wide.match(/<a[^>]*class="[^"]*vh-docs-strip-brand[^"]*"[^>]*>/)?.[0]).toContain('href="/guide/plain"')
+    // The collapsed brand opens the home page, as the open sidebar does.
+    expect(wide.match(/<a[^>]*class="[^"]*vh-docs-strip-brand[^"]*"[^>]*>/)?.[0]).toContain('href="/"')
     // An app page sets the same in its page meta.
     const play = await page("play")
     expect({ strip: strip(play), pages: pages(play), headerHidden: headerHidden(play) }).toEqual({ strip: true, pages: false, headerHidden: true })
