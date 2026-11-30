@@ -199,9 +199,9 @@ Load the kit style family before the package styles:
 
 ```css
 /* assets/css/main.css */
-@layer theme, base, comark, ui-sdk, components, utilities;
+@layer theme, base, kit, comark, components, utilities;
 @import "@vite-hub/kit/styles/tokens.css";
-@import "@vite-hub/kit/styles/default.css";
+@import "@vite-hub/kit/styles/default.css" layer(kit);
 @import "@vite-hub/ui/styles.css";
 ```
 
@@ -365,11 +365,11 @@ The parts do not render Nuxt UI components. In an app that also renders Nuxt UI,
 
 ```css
 /* assets/css/main.css */
-@layer theme, base, comark, ui-sdk, components, utilities;
+@layer theme, base, kit, comark, components, utilities;
 @import "tailwindcss";
 @import "@nuxt/ui";
 @import "@vite-hub/kit/styles/tokens.css";
-@import "@vite-hub/kit/styles/default.scoped.css";
+@import "@vite-hub/kit/styles/default.scoped.css" layer(kit);
 @import "@vite-hub/ui/styles.css";
 ```
 

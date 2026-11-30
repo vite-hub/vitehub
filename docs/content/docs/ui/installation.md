@@ -166,11 +166,11 @@ Read the defaults in your components with `useViteHubUI()`.
 The parts render ui-sdk components, not Nuxt UI components. They do not use components that the app registers, such as `UButton`. In an app that also renders Nuxt UI, load the scoped kit family, `@vite-hub/kit/styles/default.scoped.css`, instead of `default.css`. It styles only the elements inside an element with the `ui-sdk` class, so Nuxt UI keeps its look outside it:
 
 ```css [nuxt/nuxt-ui/assets/css/main.css]
-@layer theme, base, comark, ui-sdk, components, utilities;
+@layer theme, base, kit, comark, components, utilities;
 @import "tailwindcss";
 @import "@nuxt/ui";
 @import "@vite-hub/kit/styles/tokens.css";
-@import "@vite-hub/kit/styles/default.scoped.css";
+@import "@vite-hub/kit/styles/default.scoped.css" layer(kit);
 @import "vite-hub/ui/styles.css";
 ```
 
