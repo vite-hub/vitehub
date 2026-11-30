@@ -289,6 +289,28 @@ describe("vitehub connections", () => {
     expect(output.stderr).toContain("Pass --cookie (or set VITEHUB_CONNECTIONS_COOKIE) with a session that the app's Connections actor accepts.")
   })
 
+  it.each([
+    ["Nitro JSON", () => Response.json({ error: true, message: "Cannot find any route matching [POST] https://app.example.com/_vitehub/connections", status: 404 }, { status: 404 }), "Cannot find any route matching"],
+    ["actor JSON", () => Response.json({ message: "Not Found" }, { status: 404 }), "Not Found"],
+    ["plain text", () => new Response("Not Found", { status: 404 }), "Request failed with 404"],
+  ])("shows a conditional management hint for an uncoded %s 404", async (_name, response, message) => {
+    const output = { stderr: "", stdout: "" }
+    const context = { env: { ...devServerEnv }, stderr: { write: (chunk: string | Uint8Array) => (output.stderr += String(chunk)) }, stdout: { write: () => true } }
+    const fetch = (async () => response()) as typeof globalThis.fetch
+    expect(await runConnectionsCli("list", ["--url", "https://app.example.com"], context, { fetch })).toBe(1)
+    expect(output.stderr).toContain(message)
+    expect(output.stderr).toContain("If the management route is not mounted")
+    expect(output.stderr).toContain("`connections: { management: { actor } }`")
+  })
+
+  it("shows the code and message of a ViteHub error from the app, such as a missing Env value", async () => {
+    const output = { stderr: "", stdout: "" }
+    const context = { env: { ...devServerEnv }, stderr: { write: (chunk: string | Uint8Array) => (output.stderr += String(chunk)) }, stdout: { write: () => true } }
+    const fetch = (async () => Response.json({ error: { code: "ENV_REQUIRED_MISSING", message: "[vitehub] Required Env value google.clientId is missing. Set GOOGLE_CLIENT_ID." } }, { status: 500 })) as typeof globalThis.fetch
+    expect(await runConnectionsCli("list", ["--url", "https://app.example.com"], context, { fetch })).toBe(1)
+    expect(output.stderr).toContain("Set GOOGLE_CLIENT_ID. (ENV_REQUIRED_MISSING)")
+  })
+
   it("lists, approves, and revokes", async () => {
     const harness = cli()
     await connect(harness.test)
@@ -376,7 +398,7 @@ describe("vitehub connections", () => {
       init?.signal?.addEventListener("abort", () => reject(init.signal?.reason))
     })) as typeof globalThis.fetch
     expect(await runConnectionsCli("list", ["--url", "http://127.0.0.1:4741"], context, { fetch, openBrowser: false, requestTimeout: 0.05 })).toBe(1)
-    expect(output.stderr).toBe("http://127.0.0.1:4741 did not answer in 0.05 seconds. If the server is restarting, wait until it is ready, then run the command again.\nFix: Start the development server with `vite dev`, or pass `--url <origin>` of an app that uses Connections. A retry helps when the server was restarting.\n")
+    expect(output.stderr).toBe("http://127.0.0.1:4741 did not answer in 0.05 seconds. If the server is restarting, wait until it is ready, then run the command again.\nFix: Start the dev server of the app (`nuxt dev` or `vite dev`), or pass `--url <origin>` of an app that uses Connections. A retry helps when the server was restarting.\n")
   })
 
   it("reports errors and unknown options", async () => {

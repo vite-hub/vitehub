@@ -183,7 +183,7 @@ describe("simulated chat Channels", () => {
     const result = await listChannels({ telegram: telegram() })
     expect(result.channels).toEqual([expect.objectContaining({ channel: "telegram", provider: "telegram", simulated: false })])
     expect(result.channels[0]).not.toHaveProperty("simulator")
-    expect(result.channels[0]?.retention.warning).toContain("older messages may be missing")
+    expect(result.channels[0]?.retention?.warning).toContain("older messages may be missing")
   })
 
   it.each([

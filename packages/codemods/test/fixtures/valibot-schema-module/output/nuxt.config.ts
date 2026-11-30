@@ -7,7 +7,7 @@ export default defineNuxtConfig({
     host: 'node',
     env: {
       public: {
-        apiBase: env({ default: 'https://api.example.com', mode: 'build', schema: publicApiBase, source: env.source('NUXT_PUBLIC_API_BASE') }),
+        apiBase: env({ default: 'https://api.example.com', schema: publicApiBase, source: env.source('NUXT_PUBLIC_API_BASE') }),
       },
       server: {
         apiSecret: env({ schema: env.schemaFrom('./server/env.schema.ts', 'apiSecret'), secret: true, source: env.source('NUXT_API_SECRET') }),

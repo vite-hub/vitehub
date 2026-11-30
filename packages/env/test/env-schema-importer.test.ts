@@ -76,7 +76,7 @@ describe("envSchema()", () => {
         type: "string",
       }),
     );
-    expect(config.server?.port).toMatchObject({ mode: "runtime", secret: false, default: 3000 });
+    expect(config.server?.port).toMatchObject({ secret: false, default: 3000 });
   });
 
   it("uses only prefixed PUBLIC_ names for browser exposure", () => {
@@ -86,20 +86,18 @@ describe("envSchema()", () => {
     expect(Object.keys(config.public ?? {})).toEqual(["siteName"]);
     expect(config.public?.siteName).toMatchObject({
       default: "Acme",
-      mode: "build",
       secret: false,
       source: { name: "VITEHUB_PUBLIC_SITE_NAME", canonical: false },
     });
     expect(Object.keys(config.server ?? {})).toEqual(["privateLabel", "publicLegacyName", "token"]);
-    expect(config.server?.privateLabel).toMatchObject({ mode: "runtime", secret: false });
+    expect(config.server?.privateLabel).toMatchObject({ secret: false });
   });
 
   it("supports an explicit custom prefix and an explicitly empty prefix", () => {
     expect(
       contract("# @public\nAPP_PUBLIC_NAME=Acme\nAPP_SECRET=", { prefix: "APP_" }).public?.name,
-    ).toMatchObject({ mode: "build", default: "Acme" });
+    ).toMatchObject({ default: "Acme" });
     expect(contract("# @public\nPUBLIC_NAME=Acme", { prefix: "" }).public?.name).toMatchObject({
-      mode: "build",
       default: "Acme",
     });
     expect(() => contract("TOKEN=", { prefix: "BAD-PREFIX" })).toThrow(

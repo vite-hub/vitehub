@@ -61,7 +61,10 @@ watch(activeId, async () => {
           <div class="flex flex-col border-t border-default lg:border-t-0 lg:border-l">
             <p class="flex min-h-11 items-center border-b border-default px-4 font-mono text-xs text-muted">Provider per host</p>
             <!-- A host that stays keeps its row and morphs its provider. A host that leaves folds, and a new one grows. -->
-            <MotionList tag="ul" class="provider-list flex-1 overflow-hidden" aria-label="Provider for each host">
+            <MotionList class="provider-list flex-1 overflow-hidden" aria-label="Provider for each host">
+              <template #render="{ props, children }">
+                <ul v-bind="props"><component :is="children" /></ul>
+              </template>
               <li v-for="host in activeExample.hosts" :key="host.name" class="flex min-h-12 items-center justify-between gap-4 border-b border-default px-4">
                 <span class="inline-flex items-center gap-2 text-sm text-highlighted">
                   <UIcon :name="host.icon" class="size-4 shrink-0 text-muted" aria-hidden="true" />

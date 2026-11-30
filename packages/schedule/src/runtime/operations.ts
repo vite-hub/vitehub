@@ -149,7 +149,7 @@ function withStatus<TError extends Error>(error: TError, status: number, fix?: s
 
 const errorFix: Readonly<Record<string, string>> = {
   SCHEDULE_INVALID_SCHEDULED_AT: "Pass `at` as an ISO 8601 date-time with a time zone, such as 2026-01-31T23:59:00Z or 2026-01-31T23:59:00+01:00.",
-  SCHEDULE_MANUAL_RUN_DISABLED: "Set `manual: true` in defineSchedule() to let `vitehub schedule run`, the Console, and `runSchedule()` start the Schedule.",
+  SCHEDULE_MANUAL_RUN_DISABLED: "Remove `manual: false` from defineSchedule() to let `vitehub schedule run`, the Console, and `runSchedule()` start the Schedule.",
 }
 
 const errorStatus: Readonly<Record<string, number>> = {
@@ -204,7 +204,7 @@ const consoleSchedulesKey = Symbol.for("vitehub.console.schedules")
 
 /**
  * Runs a Static Schedule as if its cron fired at `at` (default: now) when its Definition is in the Console registry.
- * A known Definition without `manual: true` fails with `SCHEDULE_MANUAL_RUN_DISABLED`. Other unavailable names fail with `SCHEDULE_DEFINITION_NOT_FOUND`.
+ * A known Definition with `manual: false` fails with `SCHEDULE_MANUAL_RUN_DISABLED`. Other unavailable names fail with `SCHEDULE_DEFINITION_NOT_FOUND`.
  */
 export async function runScheduleNow(input: { at?: string, name: string }, registry: ScheduleDefinitionRegistry = Reflect.get(globalThis, consoleSchedulesKey) ?? {}): Promise<ScheduleRunResult> {
   return await attempt(async () => {
@@ -213,7 +213,7 @@ export async function runScheduleNow(input: { at?: string, name: string }, regis
         throw scheduleErrorDiagnostics.SCHEDULE_DEFINITION_NOT_FOUND({ cause })
       })
       const definition = await loadStaticScheduleDefinition(input.name, definitions)
-      if (definition && definition.options?.manual !== true) throw createScheduleError("SCHEDULE_MANUAL_RUN_DISABLED")
+      if (definition && definition.options?.manual === false) throw createScheduleError("SCHEDULE_MANUAL_RUN_DISABLED")
       throw scheduleErrorDiagnostics.SCHEDULE_DEFINITION_NOT_FOUND()
     }
     return { run: summarizeManualScheduleRun(await runScheduleFrom(registry, input.name, { scheduledAt: input.at })) }

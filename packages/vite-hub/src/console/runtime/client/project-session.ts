@@ -39,7 +39,7 @@ export type ConsoleProjectGate =
    */
   | { kind: "account", invitation?: string, returnTo?: string }
   /** An `account` Console linked the project, but the project does not have the public key of the link yet. */
-  | { kind: "setup", project: ConsoleAccountProject }
+  | { kind: "setup", project: ConsoleAccountProject, problem?: ConsoleProjectProblem }
   /** A page of an `account` Console that belongs to no project: the onboarding, the team, or the account settings. */
   | { kind: "home", page: ConsoleAccountPage }
   /**
@@ -53,7 +53,7 @@ export type ConsoleProjectGate =
   | { kind: "ready" }
 
 /** The pages of an `account` Console outside the projects. Each one has its own path, such as `/team`. */
-export const consoleAccountPages = ["home", "team", "team-settings", "env", "settings"] as const
+export const consoleAccountPages = ["home", "team", "team-settings", "env-values", "settings"] as const
 export type ConsoleAccountPage = typeof consoleAccountPages[number]
 
 function accountPageOf(pathname: string): ConsoleAccountPage | undefined {
@@ -223,14 +223,12 @@ function gateOf(probe: ConsoleProjectProbe, target: ConsoleProjectTarget): Conso
   if (probe.kind === "ready") return undefined
   const projects = useState()
   if (projects.mode === "embedded") return undefined
-  // The project has no public key for this link yet, or another one: the person sets the variable of this link. An app
-  // without `console: true` yet has no Console route at all. The setup page asks for both, so the person gets the
-  // variable and the next step in one place instead of a retry.
-  if (probe.kind === "signed" || probe.kind === "missing" || (probe.kind === "failed" && probe.code === "CONSOLE_KEY_NOT_CONFIGURED")) {
+  const problem = consoleProjectProblem(probe, { host: consoleProjectHost(target), url: target.url })
+  if (probe.kind === "signed" || probe.kind === "missing" || (probe.kind === "failed" && (probe.code === "CONSOLE_KEY_NOT_CONFIGURED" || probe.code === "CONSOLE_KEY_MALFORMED"))) {
     const linked = projects.account.value?.projects.find(project => project.url === target.url)
-    if (linked) return { kind: "setup", project: linked }
+    if (linked) return { kind: "setup", project: linked, problem }
   }
-  return { kind: "problem", problem: consoleProjectProblem(probe, { host: consoleProjectHost(target), url: target.url }) }
+  return { kind: "problem", problem }
 }
 
 /**
@@ -384,23 +382,17 @@ export function consoleProjectDisplayName(project: { id: string, label?: string 
   return project.label || useState().names.value[project.id] || consoleProjectHost(project)
 }
 
-/**
- * The name of the open project. An `account` Console shows the label of the link first, like
- * `consoleProjectDisplayName()`. Otherwise it is `reported`, the name that the app reports, else the name in `project.get`.
- */
-export function consoleOpenProjectName(reported?: string): string | undefined {
+export function consoleOpenProjectName(reported?: string) {
   const projects = useState()
-  return (projects.mode === "account" ? projects.current.value?.label : undefined) || reported || projects.info.value?.name
-}
-
-/**
- * Where `consoleOpenProjectName()` takes the name from: `label` when the team renamed the app in the Console, `app` when
- * the app reports it, and `undefined` when the Console shows the address.
- */
-export function consoleOpenProjectNameSource(reported?: string): "label" | "app" | undefined {
-  const projects = useState()
-  if (projects.mode === "account" && projects.current.value?.label) return "label"
-  return reported || projects.info.value?.name ? "app" : undefined
+  const current = projects.current.value
+  const label = current?.label
+  if (projects.mode === "account" && label) return { name: label, nameSource: "label" as const }
+  const appName = projects.info.value?.name || reported
+  if (appName) return { name: appName, nameSource: "app" as const }
+  if (label) return { name: label, nameSource: "label" as const }
+  const cachedName = current && projects.names.value[current.id]
+  if (cachedName) return { name: cachedName, nameSource: "app" as const }
+  return { name: current ? consoleProjectHost(current) : "App" }
 }
 
 /** Only owners and admins of a team link and unlink its apps. */
