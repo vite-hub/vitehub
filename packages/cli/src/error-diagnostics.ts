@@ -188,8 +188,12 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ dir }: { dir?: unknown }) => `${String(dir)} does not declare a supported Nuxt version. ViteHub needs Nitro 3, which runs on Nuxt 4.7 with the nitro package, or on Nuxt 5. ViteHub did not adopt it.`,
     },
     SETUP_DEPLOY_HOST_UNSUPPORTED: {
-      fix: "Run the Node server yourself: a production build writes `.output/Dockerfile` by default, so run `docker build -t <name> .output`, or run `node .output/server/index.mjs`. Then run `vitehub apps link <url>` with its public URL to link it in the Console. Or set `host` in vitehub() to cloudflare, vercel, netlify, or deno.",
-      why: ({ host }: { host?: unknown }) => `\`vitehub deploy\` has no upload for the ${String(host)} host.`,
+      fix: ({ host }: { host?: unknown }) => host === "node"
+        ? "Run the Node server yourself. A production build writes `.output/Dockerfile` by default. Run `docker build -t <name> .output`, then start the container with `docker run` as shown in the Dockerfile. Or run `node .output/server/index.mjs` directly. Then run `vitehub apps link <url>` with the public URL to link the app in the Console. To use `vitehub deploy` instead, set `host` in vitehub() to cloudflare, vercel, netlify, or deno."
+        : "Run `vitehub deploy --host <host>` with your intended provider: cloudflare, vercel, netlify, or deno.",
+      why: ({ host }: { host?: unknown }) => host === "unknown"
+        ? "`vitehub deploy` could not determine the host from the project config."
+        : `\`vitehub deploy\` has no upload for the ${String(host)} host.`,
     },
     SETUP_DEPLOY_CREDENTIALS_MISSING: {
       fix: ({ fix }: { host?: unknown, fix?: unknown }) => fix === undefined ? "Log in with the host CLI, such as `npx wrangler login`, or set the host token, such as CLOUDFLARE_API_TOKEN, VERCEL_TOKEN, NETLIFY_AUTH_TOKEN, or DENO_DEPLOY_TOKEN, then run the command again." : String(fix),
