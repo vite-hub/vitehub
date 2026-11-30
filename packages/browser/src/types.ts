@@ -18,6 +18,11 @@ export type BrowserAction =
 
 export type BrowserActionInput = string | ({ url?: string } & Record<string, unknown>)
 
+export interface BrowserContentOptions {
+  /** `"html"` returns the rendered HTML. `"markdown"` returns the page as Markdown, for a model or a search index. Default `"html"`. */
+  format?: "html" | "markdown"
+}
+
 export interface BrowserFeatures {
   liveHandoff: boolean
 }
@@ -162,7 +167,7 @@ export interface BrowserPageSession {
 }
 
 export interface BrowserDefinitionBrowser {
-  content(input: BrowserActionInput): Promise<string>
+  content(input: BrowserActionInput, options?: BrowserContentOptions): Promise<string>
   open(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession>
   run(action: BrowserAction, input: BrowserActionInput): Promise<Response>
 }

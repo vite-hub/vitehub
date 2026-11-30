@@ -13,6 +13,7 @@ import { resolveConfiguredClient } from "./internal/configured-client.ts"
 import type {
   BrowserAction,
   BrowserActionInput,
+  BrowserContentOptions,
   BrowserClient,
   BrowserControl,
   BrowserController,
@@ -35,6 +36,8 @@ import type {
 import type { BrowserRunErrorCode } from "./run-errors.ts"
 import type { Result } from "@vite-hub/runtime"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
+
+const ATTACH_TIMEOUT_MS = 30_000
 
 async function boundedCleanup(cleanup: Promise<void>, operation = "close the browser after setup failure"): Promise<void> {
   await withBrowserTimeout(cleanup, () => browserProviderError("cdp", operation))
@@ -105,8 +108,8 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
 
   constructor(private readonly options: BrowserDefinitionRuntimeOptions) {}
 
-  async content(input: BrowserActionInput): Promise<string> {
-    const [error, content] = await runBrowserContent(input)
+  async content(input: BrowserActionInput, options?: BrowserContentOptions): Promise<string> {
+    const [error, content] = await runBrowserContent(input, options)
     if (error) throw error
     return content
   }
@@ -127,7 +130,11 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
     let control: BrowserControl<CDPClient> | undefined
     try {
       this.throwIfEnded()
-      control = await withBrowserTimeout(providerSession.attach(this.options.controller ?? cdp()), () => browserProviderError("cdp", "attach the browser controller"))
+      control = await withBrowserTimeout(
+        providerSession.attach(this.options.controller ?? cdp()),
+        () => browserErrorDiagnostics.BROWSER_ATTACH_TIMEOUT({ timeoutMs: ATTACH_TIMEOUT_MS }),
+        { timeoutMs: ATTACH_TIMEOUT_MS },
+      )
       const { page } = await attachCDPPage(control.client)
       this.throwIfEnded()
       const session = new ManagedBrowserPageSession(providerSession, control, page)

@@ -28,6 +28,17 @@ afterEach(() => {
 })
 
 describe("Browser Run actions", () => {
+  it.each(["local", "cdp"])("rejects Markdown on the %s driver instead of returning HTML", async (driver) => {
+    runtimeConfig.driver = driver
+    await expect(runBrowserContent("https://example.com", { format: "markdown" })).resolves.toEqual([
+      expect.objectContaining({
+        code: "BROWSER_CONTENT_FAILED",
+        cause: expect.objectContaining({ code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN" }),
+      }),
+      undefined,
+    ])
+  })
+
   it.each(["waitForSelector", "authenticate", "rejectRequestPattern"])("rejects the non-portable %s option rather than ignoring it", async (key) => {
     runtimeConfig.driver = "local"
     const [error] = await runBrowserContent({ url: "https://example.com", [key]: {} })
@@ -90,6 +101,14 @@ describe("Browser Run actions", () => {
     await expect(runBrowserContent("https://example.com")).resolves.toEqual([undefined, "<html><title>ok</title></html>"])
   })
 
+  it("reads a page as Markdown with the markdown quick action", async () => {
+    const quickAction = vi.fn(async () => Response.json({ success: true, result: "# Example Domain\n\nThis domain is for examples." }))
+    runtime.__env__ = { BROWSER: { quickAction } }
+
+    await expect(runBrowserContent("https://example.com", { format: "markdown" })).resolves.toEqual([undefined, "# Example Domain\n\nThis domain is for examples."])
+    expect(quickAction).toHaveBeenCalledWith("markdown", { url: "https://example.com" })
+  })
+
   it("keeps Browser Run diagnostics out of public errors", async () => {
     const url = "https://example.invalid?token=synthetic-secret"
     const diagnostics = { success: false, errors: [{ code: 5005, message: "DNS resolution failed", detail: `net::ERR_NAME_NOT_RESOLVED at ${url}` }] }
@@ -128,8 +147,9 @@ describe("Browser Run actions", () => {
       code: "BROWSER_CONTENT_FAILED",
       message: "The Browser content request failed.",
       cause: {
-        code: "BROWSER_PROVIDER_ERROR",
-        message: "[vitehub:browser] cloudflare could not resolve Browser Run binding \"BROWSER\".",
+        code: "BROWSER_BINDING_MISSING",
+        message: "This runtime has no Browser Run binding named \"BROWSER\".",
+        details: { fix: expect.stringContaining("`wrangler dev`") },
       },
     })
 

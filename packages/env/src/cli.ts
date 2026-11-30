@@ -97,7 +97,7 @@ function parseArgs(command: EnvCliCommand, args: string[]): ParsedEnvCliArgs {
 
 function isInspection(value: unknown): value is ServerEnvInspection {
   return v.is(v.object({ entries: v.array(v.object({
-    masked: v.boolean(), path: v.optional(v.string()), provider: v.optional(v.string()), required: v.boolean(),
+    secret: v.boolean(), hasDefault: v.boolean(), path: v.optional(v.string()), provider: v.optional(v.string()), required: v.boolean(),
     source: v.picklist(["env", "literal", "provider"]), status: v.picklist(["available", "defaulted", "error", "invalid", "missing"]),
   })) }), value)
 }
@@ -240,7 +240,7 @@ function writeReport(command: EnvCliCommand, report: EnvCliReport, context: Vite
         isBlockingServerEnvEntry(entry) ? `${entry.status} !` : entry.status,
         displaySource(entry),
         entry.required ? "yes" : "no",
-        entry.masked ? "yes" : "no",
+        entry.secret ? "yes" : "no",
       ]),
     ]))
   }
@@ -261,7 +261,7 @@ const appEnvResult = v.looseObject({
 async function listAppEnv(url: string, json: boolean, context: ViteHubCliContext): Promise<number> {
   const message = appUrlError(url)
   if (message) return writeCliFailure(json, context, { message })
-  const result = await callOperationFromCli({ env: context.env, ...(context.fetch ? { fetch: context.fetch } : {}), rootDir: context.rootDir, url }, "env.inspect", {})
+  const result = await callOperationFromCli({ consoleRoute: context.consoleRoute, env: context.env, ...(context.fetch ? { fetch: context.fetch } : {}), rootDir: context.rootDir, url }, "env.inspect", {})
   if (!result.ok) return writeCliFailure(json, context, { code: result.code, ...(result.fix ? { fix: result.fix } : {}), message: result.message })
   const parsed = v.safeParse(appEnvResult, result.value)
   if (!parsed.success) return writeCliFailure(json, context, { message: `The app at ${url} returned an env report that this CLI cannot read.` })

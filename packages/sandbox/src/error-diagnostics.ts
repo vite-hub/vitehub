@@ -143,6 +143,11 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "The Sandbox Durable Object has no Container. Add a containers entry for its class in wrangler.json.",
       fix: "Add a `containers` entry with the Sandbox Durable Object class name to the Wrangler config, then deploy again.",
     },
+    SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED: {
+      why: ({ detail }: { detail: string }) => `[vitehub] The Sandbox Container failed to start: ${detail}`,
+      fix: "Read the Container logs. In `wrangler dev`, Containers need a rootful Docker daemon: rootless Docker cannot bind the Container egress proxy. Use rootful Docker, or run `wrangler dev --enable-containers=false` to start the Worker without Sandbox. In production, check the Container image build and the Containers page of the Cloudflare dashboard. Calls to this Sandbox fail at once for 30 seconds after the failure.",
+      data: ({ detail }: { detail: string }) => ({ detail, retryable: false }),
+    },
     SANDBOX_CLOUDFLARE_LOG_STREAM_FAILED: {
       why: ({ detail }: { detail: string }) => `[vitehub] Cloudflare process log stream failed: ${detail}`,
       fix: "Read the Container error in the message, and check the Container logs of the Sandbox Durable Object in the Cloudflare dashboard. Start the process again to retry.",
@@ -191,6 +196,10 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SANDBOX_TRUSTED_HOST_KILL_TIMED_OUT: {
       why: "Timed out waiting for trusted-host processes to exit after SIGKILL.",
       fix: "Find the processes of the trusted-host Sandbox that still run, for example with `ps -ef`, end them, and open a new Sandbox.",
+    },
+    SANDBOX_VERCEL_CREDENTIALS_MISSING: {
+      why: "Vercel Sandbox could not sign in with OIDC and did not receive a token, team ID, and project ID in the runtime options.",
+      fix: "Outside Vercel, run `npx vercel link` and `npx vercel env pull` in the app and load `.env.local` into the server env, so the server reads `VERCEL_OIDC_TOKEN`. Or pass `token`, `teamId`, and `projectId` in the `vercel` runtime options. On a Vercel deployment, turn on OIDC Federation in the project settings.",
     },
   },
 })

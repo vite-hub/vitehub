@@ -18,6 +18,7 @@ import type { Result } from "@vite-hub/runtime"
 import type {
   BrowserAction,
   BrowserActionInput,
+  BrowserContentOptions,
   BrowserRunResult,
 } from "./types.ts"
 
@@ -65,7 +66,7 @@ async function resolveBinding(): Promise<BrowserRunBinding> {
   if (!isBrowserAvailable() || runtimeConfig.driver !== "cloudflare" || !bindingOption) throw browserUnavailableError()
   const binding = await runtimeBinding(bindingOption)
   if (!binding || typeof (binding as BrowserRunBinding).quickAction !== "function") {
-    throw browserProviderError("cloudflare", `resolve Browser Run binding ${JSON.stringify(bindingOption)}`)
+    throw browserErrorDiagnostics.BROWSER_BINDING_MISSING({ binding: bindingOption })
   }
   return binding as BrowserRunBinding
 }
@@ -195,19 +196,21 @@ function parseQuickActionJson(text: string): { result?: unknown, success?: unkno
 }
 
 /**
- * Read a page as HTML text: the Browser Run `content` action on Cloudflare, else the page HTML from a CDP session.
+ * Read a page as HTML through Browser Run or a CDP session. On Browser Run, `{ format: "markdown" }` reads Markdown instead.
  * A failed request returns `BROWSER_CONTENT_FAILED`: inspect `error.cause` on the server for the provider diagnostics or underlying error.
  */
 export async function runBrowserContent(
   input: BrowserActionInput,
+  options: BrowserContentOptions = {},
 ): Promise<Result<string, "BROWSER_CONTENT_FAILED">> {
   const normalized = normalizeInput(input)
+  const action = options.format === "markdown" ? "markdown" : "content"
   let response: Response
   try {
     if (!isBrowserAvailable()) throw browserUnavailableError()
     response = usesBrowserRun()
-      ? await runQuickAction(await resolveBinding(), "content", normalized)
-      : await runPageAction("content", normalized)
+      ? await runQuickAction(await resolveBinding(), action, normalized)
+      : await runPageAction(action, normalized)
   }
   catch (error) {
     return [browserRunErrors.BROWSER_CONTENT_FAILED({ cause: toBrowserError(error) }), undefined]
@@ -218,7 +221,7 @@ export async function runBrowserContent(
   }
   let text: string
   try {
-    text = await readQuickActionText(response, "content", normalized)
+    text = await readQuickActionText(response, action, normalized)
   }
   catch (error) {
     return [browserRunErrors.BROWSER_CONTENT_FAILED({ cause: toBrowserError(error), status: response.ok ? undefined : response.status }), undefined]

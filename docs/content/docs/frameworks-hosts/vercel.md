@@ -30,6 +30,7 @@ Vercel details stay in the config and output.
 | Vercel Queues | Queue provider config and generated callback output. |
 | Vercel Workflow | Workflow provider config and generated runtime output. |
 | Vercel Sandbox | Sandbox Provider config. Sandbox Identity only when a run reuses a sandbox. |
+| Realtime | WebSocket rooms in Vercel Functions, shared across instances through Redis (`REDIS_URL` or a Redis `KV_URL`) or Postgres. See [Deploy Realtime to Vercel](/docs/realtime/configure#deploy-to-vercel). |
 | External Database | A Database Definition on Cloudflare D1 over authenticated HTTP, or a Database integration `connection` to hosted libSQL. |
 | Credentials | `VERCEL_TOKEN` and `VERCEL_PROJECT_ID`, plus an optional team id, for Blob Provision. Server Env for runtime secrets. |
 
@@ -89,7 +90,7 @@ export default defineConfig({
 ::
 
 ::warning
-State on Vercel needs hosted stores. For Blob, use `driver: 'vercel'` with a connected store (`BLOB_STORE_ID`). For KV, use Upstash with `KV_REST_API_URL` and `KV_REST_API_TOKEN`, or set `kv: { driver: 'redis' }` for a Redis at `REDIS_URL`. Local filesystem stores work only in development.
+State on Vercel needs hosted stores. For Blob, use `driver: 'vercel'` with a connected store (`BLOB_STORE_ID`). For KV, use Upstash with `KV_REST_API_URL` and `KV_REST_API_TOKEN`, or set `kv: { driver: 'redis' }` for a Redis at `REDIS_URL`. `rateLimit: true` turns KV on and counts in that store, see [Rate Limit hosts](/docs/rate-limit/hosts#deploy-to-vercel). Local filesystem stores work only in development.
 ::
 
 Database Definitions own tables and identity. The Database integration selects the hosted connection for Vercel output. Declare Marketplace credentials as Runtime Env so the output reads them at runtime.

@@ -5,6 +5,7 @@ import { deriveViteHubSecret, readViteHubSecret, viteHubSecretMinimumLength } fr
 import { isViteHubError } from "@vite-hub/runtime"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { standardResultIssues } from "@vite-hub/internal/standard-schema"
+import { createConsoleReporter } from "nostics"
 
 import {
   asyncServerEnvRequired,
@@ -17,7 +18,7 @@ import { SecretEnv } from "./secret.ts"
 import { formatStandardIssues, hasResultValue, readStandardValidate } from "./schema.ts"
 import { cloudflareEnv, processEnv, runtimeEnv, type RuntimeEnv } from "./internal/runtime-env.ts"
 import { isRecord, isRuntimeEnvEntry, isRuntimeLiteralEntry, isRuntimeProviderEntry, runtimeRegistryEntries } from "./core/registry.ts"
-import type { RuntimeEnvEntry, RuntimeProviderEntry } from "./core/registry.ts"
+import type { RuntimeEnvEntry, RuntimeLiteralEntry, RuntimeProviderEntry } from "./core/registry.ts"
 import { envValueTypeName, parseEnvValue, readJsonInput, stringValueSchema } from "./core/values.ts"
 import type { EnvValueParseResult } from "./core/values.ts"
 
@@ -473,31 +474,23 @@ async function inspectRegistryEntry(
   entries: ServerEnvInspectionEntry[],
 ): Promise<void> {
   if (isRuntimeLiteralEntry(value)) {
-    entries.push({ masked: false, ...inspectionPath(path), required: false, source: "literal", status: "available" })
+    entries.push({ ...describeRegistryEntry(value, path), status: "available" })
     return
   }
   if (isRuntimeEnvEntry(value)) {
     const source = readRuntimeSource(value, env)
     const name = source.name !== undefined && hostVariableName.test(source.name) ? { name: source.name } : {}
-    entries.push({ masked: value.secret, ...inspectionDescription(value), ...inspectionNames(value), ...name, ...inspectionPath(path), required: value.required, source: "env", status: inspectionStatus(value, source.value, source.found, path), ...runtimeSourceOrigin(value, env, source) })
+    entries.push({ ...name, ...describeRegistryEntry(value, path), status: inspectionStatus(value, source.value, source.found, path), ...runtimeSourceOrigin(value, env, source) })
     return
   }
   if (isRuntimeProviderEntry(value)) {
     try {
       const resolved = await providerValue(value, loads)
-      entries.push({
-        masked: value.secret,
-        ...inspectionDescription(value),
-        ...inspectionPath(path),
-        ...inspectionProvider(value),
-        required: value.required,
-        source: "provider",
-        status: inspectionStatus(value, resolved, typeof resolved !== "undefined", path),
-      })
+      entries.push({ ...describeRegistryEntry(value, path), status: inspectionStatus(value, resolved, typeof resolved !== "undefined", path) })
     }
     catch (error) {
       if (isCancellation(error, options.signal)) throw error
-      entries.push({ masked: value.secret, ...inspectionDescription(value), ...inspectionPath(path), ...inspectionProvider(value), required: value.required, source: "provider", status: "error" })
+      entries.push({ ...describeRegistryEntry(value, path), status: "error" })
     }
     return
   }
@@ -577,25 +570,52 @@ export async function loadServerEnv<TServerEnv extends Record<string, unknown> =
 export function describeServerEnv(registry: EnvRuntimeRegistry): ServerEnvDescription {
   const entries: ServerEnvDescriptionEntry[] = []
   for (const { entry: value, path } of runtimeRegistryEntries(registry)) {
-    if (isRuntimeLiteralEntry(value)) {
-      entries.push({ ...inspectionPath(path), source: "literal", secret: false, required: false, hasDefault: false })
-      continue
-    }
-    if (isRuntimeEnvEntry(value) || isRuntimeProviderEntry(value)) {
-      entries.push({
-        ...inspectionPath(path),
-        ...inspectionDescription(value),
-        ...(isRuntimeEnvEntry(value) ? inspectionNames(value) : {}),
-        source: value.source.kind,
-        ...(isRuntimeProviderEntry(value) ? inspectionProvider(value) : {}),
-        secret: value.secret,
-        required: value.required,
-        hasDefault: value.default !== undefined,
-        type: value.schemaModule ? "unknown" : value.secret && value.schema?.kind === "enum" ? "enum" : envValueTypeName(value.schema ?? stringValueSchema),
-      })
-    }
+    if (isRuntimeLiteralEntry(value) || isRuntimeEnvEntry(value) || isRuntimeProviderEntry(value)) entries.push(describeRegistryEntry(value, path))
   }
   return { entries }
+}
+
+function describeRegistryEntry(value: RuntimeEnvEntry | RuntimeProviderEntry | RuntimeLiteralEntry, path: string): ServerEnvDescriptionEntry {
+  if (isRuntimeLiteralEntry(value)) return { ...inspectionPath(path), source: "literal", secret: false, required: false, hasDefault: false }
+  return {
+    ...inspectionPath(path),
+    ...inspectionDescription(value),
+    ...(isRuntimeEnvEntry(value) ? inspectionNames(value) : {}),
+    source: value.source.kind,
+    ...(isRuntimeProviderEntry(value) ? inspectionProvider(value) : {}),
+    secret: value.secret,
+    required: value.required,
+    hasDefault: value.default !== undefined,
+    type: value.schemaModule ? "unknown" : value.secret && value.schema?.kind === "enum" ? "enum" : envValueTypeName(value.schema ?? stringValueSchema),
+  }
+}
+
+/** A required Server Env value that the host does not set. */
+export interface MissingServerEnvValue {
+  /** The host variables that can supply the value. */
+  names: readonly string[]
+  path: string
+}
+
+const reportDiagnostic = createConsoleReporter()
+
+/**
+ * Logs one `ENV_SERVER_VALUES_MISSING` warning that names each required env-backed Server Env value without a value or
+ * a default, so a server says so when it starts and not on the first request that reads Server Env. Provider values are
+ * not read: `loadServerEnv()` reports them. Returns the values that the warning names.
+ */
+export function warnMissingServerEnv(registry: EnvRuntimeRegistry, event?: ViteHubContext): MissingServerEnvValue[] {
+  const env = runtimeEnv(event)
+  const missing: MissingServerEnvValue[] = []
+  for (const { entry, path } of runtimeRegistryEntries(registry)) {
+    if (!isRuntimeEnvEntry(entry) || !entry.required || entry.default !== undefined) continue
+    if (readRuntimeSource(entry, env).found) continue
+    missing.push({ names: entry.source.names || [entry.source.name], path })
+  }
+  if (missing.length === 0) return missing
+  const values = missing.map(({ path, names }) => `${path} (set ${names.map(name => hostVariableName.test(name) ? name : JSON.stringify(name)).join(" or ")})`).join(", ")
+  reportDiagnostic(envErrorDiagnostics.ENV_SERVER_VALUES_MISSING({ values }), {})
+  return missing
 }
 
 /** Returns whether an inspection entry makes `loadServerEnv()` fail: invalid, provider error, or required and missing. */
