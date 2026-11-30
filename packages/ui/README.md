@@ -249,9 +249,9 @@ Load the kit style family before the package styles:
 
 ```css
 /* src/assets/main.css */
-@layer theme, base, comark, ui-sdk, components, utilities;
+@layer theme, base, kit, comark, components, utilities;
 @import "@vite-hub/kit/styles/tokens.css";
-@import "@vite-hub/kit/styles/default.css";
+@import "@vite-hub/kit/styles/default.css" layer(kit);
 @import "@vite-hub/ui/styles.css";
 ```
 
@@ -332,9 +332,9 @@ The styled parts render [ui-sdk](https://ui-sdk.dev) components for their button
 
 ```css
 /* src/assets/main.css */
-@layer theme, base, comark, ui-sdk, components, utilities;
+@layer theme, base, kit, comark, components, utilities;
 @import "@vite-hub/kit/styles/tokens.css";
-@import "@vite-hub/kit/styles/default.css";
+@import "@vite-hub/kit/styles/default.css" layer(kit);
 @import "@vite-hub/ui/styles.css";
 ```
 

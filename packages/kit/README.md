@@ -144,7 +144,7 @@ The parts have no styles until you load a style family. A family is CSS that sty
 
 **Load it only in apps without Nuxt UI.** web.css and Nuxt UI restyle each other: web.css has global rules on plain `a`, `kbd`, and `button`, 8 `data-slot` names are the same in both, and the alias sheet sets `--ui-border`, `--ui-primary`, and `--ui-radius`, which Nuxt UI also owns. `--ui-radius` is the whole radius in web.css but the base step in Nuxt UI. With Nuxt UI, use Nuxt UI's components, or the scoped family to move to ui-sdk part by part (see [Next to Nuxt UI](#next-to-nuxt-ui)).
 
-- **No Tailwind needed.** web.css is plain CSS in the `ui-sdk` cascade layer, so utility classes and your own CSS win over it. With Tailwind, put the `ui-sdk` layer after `base`, or Preflight resets the parts: `@layer theme, base, ui-sdk, components, utilities;` above the imports.
+- **No Tailwind needed.** Import the family into a `kit` layer, so utility classes and your own CSS win over it: `@layer theme, base, kit, components, utilities;` above the imports, and `layer(kit)` on the `default.css` import. Do not use a top-level `ui-sdk` layer. ui-sdk adds a `<style>` with `@layer ui-sdk` at the start of `<head>`, so that layer always comes first, and with Tailwind, Preflight in `base` resets the parts.
 - **Dark mode** applies under `.dark` or `[data-theme="dark"]` on any ancestor, usually `<html>`. Before the app sets one, the page follows the system, unless `<html>` has `.light` or a `data-theme`.
 - **One token set.** `tokens.css` has the tokens of the Console, and the docs theme of `@vite-hub/docs` (`runtime/theme/vitehub.css`) has the same values for Nuxt UI: a near black page in dark mode (`oklch(0.145 0 0)`), and popovers at 92% over a 12px blur. `test/tokens.test.ts` fails when the two files disagree. Change a value in both files.
 - **Any shadcn theme works.** Paste its `:root` and `.dark` blocks after `tokens.css`. `--radius` is the base step: controls are 1.5 times it, cards 2 times, and menus and dialogs 3 times.
@@ -191,11 +191,11 @@ It is one `@theme inline` block that registers the names in the namespaces that 
 
 ```css
 /* The app's global stylesheet. The layer order comes first. */
-@layer theme, base, ui-sdk, components, utilities;
+@layer theme, base, kit, components, utilities;
 @import "tailwindcss";
 @import "@nuxt/ui";
 @import "@vite-hub/kit/styles/tokens.css";
-@import "@vite-hub/kit/styles/default.scoped.css";
+@import "@vite-hub/kit/styles/default.scoped.css" layer(kit);
 ```
 
 ```vue
