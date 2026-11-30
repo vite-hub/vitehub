@@ -108,7 +108,6 @@ import inbox from '../agents/inbox'
 
 export default defineSchedule({
   cron: '0 4 * * *',
-  manual: true,
   async handler() {
     await cleanupLabeller(inbox, { apply: true })
   },
@@ -118,7 +117,7 @@ export default defineSchedule({
 For each rule, `cleanupLabeller()` searches `label:"<label>" older_than:<days>d -is:starred -in:trash` and returns the message IDs. It moves them to Trash only with `apply: true`, and `dryRun: false` and `trashEnabled: true` on the Agent. Otherwise it is a preview. `trashEnabled: false` stops every move to Trash: cleanup and the `trash` action of rules and labels.
 
 - Each run moves at most 500 messages per rule, so a large backlog takes several runs.
-- `manual: true` lets `vitehub schedule run cleanup` start a run now.
+- `vitehub schedule run cleanup` starts a run now.
 
 ## Label older mail
 

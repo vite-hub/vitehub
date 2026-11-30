@@ -193,7 +193,7 @@ export const agents: PrimitiveRow[] = [
       `,
       "server/api/primitives/connections.ts": `
         import { defineEventHandler } from "nitro/h3"
-        import { useConnection } from "vite-hub/connections/server"
+        import { useConnection } from "vite-hub/connections"
 
         export default defineEventHandler(async () => {
           const [error, response] = await useConnection("echo", { actor: "primitives" }).fetch(${JSON.stringify(`${echoOrigin}/primitives`)})

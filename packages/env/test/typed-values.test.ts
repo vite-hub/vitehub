@@ -91,8 +91,8 @@ describe("typed Server Env values", () => {
     await expect(loadServerEnv(registry, cloudflareRequest({}), { providers: settings({ enabled: "maybe", limit: "25" }) }))
       .rejects.toMatchObject({ code: "ENV_RUNTIME_VALUE_INVALID", details: { path: "env.server.enabled", source: "provider" } })
     expect((await inspectServerEnv(registry, cloudflareRequest({}), { providers: settings({ enabled: "maybe", limit: "25" }) })).entries).toEqual([
-      { masked: false, path: "env.server.enabled", provider: "settings", required: true, source: "provider", status: "invalid" },
-      { masked: true, path: "env.server.limit", provider: "settings", required: true, source: "provider", status: "available" },
+      { secret: false, path: "env.server.enabled", provider: "settings", required: true, source: "provider", hasDefault: false, type: "boolean", status: "invalid" },
+      { secret: true, path: "env.server.limit", provider: "settings", required: true, source: "provider", hasDefault: false, type: "number", status: "available" },
     ])
   })
 

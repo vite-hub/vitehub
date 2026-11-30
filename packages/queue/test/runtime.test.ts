@@ -12,7 +12,7 @@ import { getCloudflareQueueBindingName } from "../src/integrations/cloudflare.ts
 import { getCloudflareQueueName } from "../src/internal/cloudflare-resource-name.ts"
 import { createVercelQueueClient } from "../src/providers/vercel.ts"
 import { handleHostedVercelQueueCallback, hostedVercelWaitUntil } from "../src/runtime/hosted.ts"
-import { dynamicQueue } from "../src/runtime/client.ts"
+import { dynamicQueue, loadQueueClient } from "../src/runtime/client.ts"
 import { createQueueCloudflareWorker } from "../src/internal/runtime/cloudflare-vite.ts"
 import { createCloudflareQueueRuntimeClient } from "../src/internal/runtime/cloudflare-client.ts"
 import { createQueueClient } from "../src/runtime/create-client.ts"
@@ -27,7 +27,7 @@ const { send: sendQueue, defer: deferQueue } = dynamicQueue
 const vercelQueueMock = vi.hoisted(() => {
   const state = {
     handleCallback: vi.fn<(handler: unknown, options?: unknown) => () => Promise<unknown>>(() => async () => new Response("queued")),
-    options: undefined as { region: string } | undefined,
+    options: undefined as { deploymentId?: null, region: string, resolveBaseUrl?: () => URL, token?: string } | undefined,
     send: vi.fn(async () => ({ messageId: "message-1" })),
   }
 
@@ -56,7 +56,7 @@ it("does not load inherited Queue Definitions", async () => {
 
 vi.mock("@vercel/queue", () => ({
   QueueClient: class {
-    constructor(options: { region: string }) {
+    constructor(options: { deploymentId?: null, region: string, resolveBaseUrl?: () => URL, token?: string }) {
       vercelQueueMock.options = options
     }
 
@@ -78,6 +78,9 @@ afterEach(() => {
   vercelFunctionsMock.waitUntil.mockClear()
   delete process.env.QUEUE_REGION
   delete process.env.VERCEL_REGION
+  delete process.env.VERCEL_DEPLOYMENT_ID
+  delete process.env.VERCEL_QUEUE_BASE_URL
+  delete process.env.VERCEL_QUEUE_TOKEN
   delete (globalThis as Record<string, unknown>).__vitehubVercelQueue
   vi.restoreAllMocks()
   clearActiveCloudflareEnv()
@@ -209,6 +212,13 @@ describe("cloudflare queue runtime", () => {
       code: "QUEUE_DEFINITION_NOT_FOUND",
       fix: expect.stringContaining("The generated server output loads the Queue Definitions"),
     })
+  })
+
+  it("names no provider before the generated runtime installs the Queue config", () => {
+    const queue = dynamicQueue.use("welcome")
+    expect(() => queue.provider).toThrow(expect.objectContaining({ code: "QUEUE_RUNTIME_NOT_INSTALLED" }))
+    setQueueRuntimeConfig({ driver: "cloudflare" })
+    expect(queue.provider).toBe("cloudflare")
   })
 
   it("reports a disabled Queue before looking up the definition", async () => {
@@ -1419,6 +1429,39 @@ describe("vercel provider", () => {
     }))
   })
 
+  it("sends to the local Vercel Queue broker of VERCEL_QUEUE_BASE_URL in a build", async () => {
+    process.env.VERCEL_QUEUE_BASE_URL = "http://127.0.0.1:4100/queues"
+    process.env.VERCEL_QUEUE_TOKEN = "local-token"
+
+    await createVercelQueueClient({ driver: "vercel", topic: "topic--77656c636f6d65" })
+
+    expect(vercelQueueMock.options).toEqual({ deploymentId: null, region: "iad1", resolveBaseUrl: expect.any(Function), token: "local-token" })
+    expect(vercelQueueMock.options?.resolveBaseUrl?.().href).toBe("http://127.0.0.1:4100/queues")
+  })
+
+  it("ignores VERCEL_QUEUE_BASE_URL on a Vercel deployment", async () => {
+    process.env.VERCEL_DEPLOYMENT_ID = "dpl_123"
+    process.env.VERCEL_QUEUE_BASE_URL = "http://127.0.0.1:4100"
+    process.env.VERCEL_REGION = "fra1"
+
+    await createVercelQueueClient({ driver: "vercel", topic: "topic--77656c636f6d65" })
+
+    expect(vercelQueueMock.options).toEqual({ region: "fra1" })
+  })
+
+  it.each([
+    { baseUrl: "http://127.0.0.1:4100", token: undefined },
+    { baseUrl: "127.0.0.1:4100", token: "local-token" },
+    { baseUrl: "localhost:4100", token: "local-token" },
+  ])("rejects an incomplete local Vercel Queue broker $baseUrl", async ({ baseUrl, token }) => {
+    process.env.VERCEL_QUEUE_BASE_URL = baseUrl
+    if (token) process.env.VERCEL_QUEUE_TOKEN = token
+
+    await expect(createVercelQueueClient({ driver: "vercel", topic: "topic--77656c636f6d65" })).rejects.toMatchObject({
+      code: "QUEUE_VERCEL_LOCAL_BROKER_INVALID",
+    })
+  })
+
   it("infers the sdk region from Nitro request headers", async () => {
     await runWithQueueRuntimeEvent({ req: { headers: { "x-vercel-id": "fra1::iad1::request" } } }, async () => {
       const client = await createVercelQueueClient({
@@ -1453,8 +1496,8 @@ it("does not cache regions inferred from Vercel requests", async () => {
     process.env.VERCEL_REGION = runtime;
     setQueueRuntimeConfig({ driver: "vercel", region: explicit }, createVercelQueueRuntimeClient);
     setQueueRuntimeRegistry({ welcome: async () => ({ handler: async () => {} }) });
-    const first = await runWithQueueRuntimeEvent({ request: new Request("https://example.com", { headers: { "ce-vqsregion": "ams1" } }) }, () => dynamicQueue.use("welcome"));
-    const second = await runWithQueueRuntimeEvent({ req: { headers: { "x-vercel-id": "hnd1::request" } } }, () => dynamicQueue.use("welcome"));
+    const first = await runWithQueueRuntimeEvent({ request: new Request("https://example.com", { headers: { "ce-vqsregion": "ams1" } }) }, () => loadQueueClient("welcome"));
+    const second = await runWithQueueRuntimeEvent({ req: { headers: { "x-vercel-id": "hnd1::request" } } }, () => loadQueueClient("welcome"));
     expect(first).toBe(second);
     expect(vercelQueueMock.options).toEqual({ region: expected });
   });
@@ -1462,9 +1505,9 @@ it("does not cache regions inferred from Vercel requests", async () => {
   it("prefers the queue-region header while keeping request-selected clients separate", async () => {
     setQueueRuntimeConfig({ driver: "vercel" }, createVercelQueueRuntimeClient);
     setQueueRuntimeRegistry({ welcome: async () => ({ handler: async () => {} }) });
-    const first = await runWithQueueRuntimeEvent({ request: new Request("https://example.com", { headers: { "ce-vqsregion": "fra1", "x-vercel-id": "iad1::request" } }) }, () => dynamicQueue.use("welcome"));
+    const first = await runWithQueueRuntimeEvent({ request: new Request("https://example.com", { headers: { "ce-vqsregion": "fra1", "x-vercel-id": "iad1::request" } }) }, () => loadQueueClient("welcome"));
     expect(vercelQueueMock.options).toEqual({ region: "fra1" });
-    const second = await runWithQueueRuntimeEvent({ req: { headers: new Headers({ "ce-vqsregion": "hnd1" }) } }, () => dynamicQueue.use("welcome"));
+    const second = await runWithQueueRuntimeEvent({ req: { headers: new Headers({ "ce-vqsregion": "hnd1" }) } }, () => loadQueueClient("welcome"));
     expect(first).not.toBe(second);
     expect(vercelQueueMock.options).toEqual({ region: "hnd1" });
   });

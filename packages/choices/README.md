@@ -12,6 +12,8 @@ pnpm add @vite-hub/choices @vite-hub/gateways advocaat
 
 The model call goes through an AI gateway that has `ask()`, such as `typesafe()` or `vercel()` from `@vite-hub/gateways`, to TypeSafe Jev. The gateway reads its key from the environment. The key stays on your server. To use another model, pass any AI SDK model as `model` instead of `gateway`, and install `ai`.
 
+Without the key, a gateway preset still answers in dev and tests, by word match, and prints the warning `DECISIONS_KEYLESS_WORD_MATCH` one time. In production, a missing key returns `DECISIONS_R0005`. A Nitro production build counts as production, and so does `NODE_ENV=production`. Word match finds only option labels and aliases, so set the key before you judge the results.
+
 ## Use
 
 ```ts fragment
@@ -130,6 +132,7 @@ A newer request cancels the older one through `signal`, and the older result nev
 | `DECISIONS_R0004` | The model says the options cannot express the text. |
 | `DECISIONS_R0005` | The gateway request failed. `message` and `fix` show known, client-safe gateway diagnostics. Other failures use a generic message. `cause` has the original error for server-side inspection. |
 | `DECISIONS_R0006` | The model answer misses a question. |
+| `DECISIONS_KEYLESS_WORD_MATCH` | A warning, not an error: the gateway has no API key outside production, so `resolve()` answered by word match. |
 
 `thresholds.option` (0.5) decides one option. `thresholds.supported` (0.6) decides whether the text can be expressed at all. A decision model answers from the options you gave it. It cannot compare numbers or invent a value.
 
@@ -144,7 +147,7 @@ const choices = defineChoices({ gateway: selectionGateway<typeof groups>({ suppl
 await choices.resolve('anything') // [undefined, { supplier: { include: ['S2'], exclude: [] }, chart: { value: 'bar', ... } }]
 ```
 
-Pass a function, `(text, context) => selection`, to answer from the request. Return `unsupported` for `DECISIONS_R0004`, and throw for `DECISIONS_R0005`. `wordGateway()` answers by word match, for examples and local dev without a key. For a failing provider, pass `scriptedAsk()` from `@vite-hub/gateways/testing`.
+Pass a function, `(text, context) => selection`, to answer from the request. Return `unsupported` for `DECISIONS_R0004`, and throw for `DECISIONS_R0005`. `wordGateway()` answers by word match, for examples and local dev without a key. A gateway preset without its key uses it outside production. For a failing provider, pass `scriptedAsk()` from `@vite-hub/gateways/testing`.
 
 ## Inspect
 
