@@ -15,7 +15,7 @@ icon: i-lucide-cloud-cog
 | Cloudflare D1 | `cloudflare` Definition options or top-level `database.driver: 'cloudflare'` | Uses a D1 binding on Cloudflare. Local development uses D1 only with `remote: true` or `cloudflare.http`. Vercel uses D1 only with `cloudflare.http`. |
 | Postgres (for example Neon) | `dialect: 'postgresql'` with `connection.url` and optional `cloudflare.hyperdriveId` | Uses a Hyperdrive binding on Cloudflare and `connection.url` elsewhere. See [Use Postgres](#use-postgres). |
 
-Several server processes can share one local SQLite file, for example with the `node-cluster` preset or PM2. A write waits up to 5 seconds for the lock of another process before it fails with `SQLITE_BUSY`. The wait blocks the server thread, so keep each write short.
+In one server process, writes and transactions on a local SQLite file take turns in a queue, so a write never waits for the lock of a transaction of the same process. Reads do not wait. Several server processes can share one local SQLite file, for example with the `node-cluster` preset or PM2. A write waits up to 5 seconds for the lock of another process before it fails with `SQLITE_BUSY`. The wait blocks the server thread, so keep each write short.
 
 ### Use the real D1 database in development
 

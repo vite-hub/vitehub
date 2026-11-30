@@ -91,6 +91,7 @@ describe("Database error types", () => {
       | "DATABASE_UNSUPPORTED_URL"
       | "DATABASE_URL_VARIABLE_IGNORED"
       | "DATABASE_WRANGLER_BINDING_CONFLICT"
+      | "DATABASE_WRITE_INSIDE_TRANSACTION"
     >()
   })
 

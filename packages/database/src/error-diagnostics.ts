@@ -149,6 +149,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ bytes, limit }: { bytes: number, limit: number }) => `A bound value is ${bytes} bytes. Cloudflare D1 accepts strings and BLOBs of at most ${limit} bytes.`,
       fix: "Store large files in Blob, and keep the Blob pathname in the row.",
     },
+    DATABASE_WRITE_INSIDE_TRANSACTION: {
+      why: ({ file }: { file: string }) => `A write on \`db\` runs inside a transaction on the same local SQLite file (${file}). Writes to the file take turns, so it would wait for the transaction, which waits for it.`,
+      fix: "Run the write on `tx`, the argument of the `db.transaction()` callback, or move it after the transaction ends.",
+    },
 
     // Idempotency errors. `withIdempotency()` returns them as `[error, undefined]`.
     DATABASE_IDEMPOTENCY_INVALID_OPTIONS: {
