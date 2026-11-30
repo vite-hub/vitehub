@@ -423,6 +423,31 @@ describe("authenticated", () => {
     expect(serverMocks.getSession).not.toHaveBeenCalled()
   })
 
+  it("runs as the Auth user that server code names when the run has no request, such as a Schedule run", async () => {
+    const named = { id: "user_9", kind: "authUser" }
+    await expect(resolve(authenticated(), createContext({ defaultInvoker: named, input: { context: { invoker: named } } })))
+      .resolves.toEqual({ id: "user_9", kind: "authUser", meta: { authUserId: "user_9" } })
+    const withMeta = { id: "user_9", kind: "authUser", label: "Owner", meta: { authUserId: "user_10", team: "core" } }
+    await expect(resolve(authenticated(), createContext({ defaultInvoker: withMeta, input: { context: { invoker: withMeta } } })))
+      .resolves.toEqual({ ...withMeta, meta: { ...withMeta.meta, authUserId: "user_9" } })
+    expect(serverMocks.getSession).not.toHaveBeenCalled()
+  })
+
+  it("still refuses a run without a request that names no Auth user", async () => {
+    await expect(resolve(authenticated())).rejects.toMatchObject({ code: "AUTHENTICATION_REQUIRED" })
+    const chat = { id: "discord:123", kind: "chat" }
+    await expect(resolve(authenticated(), createContext({ defaultInvoker: chat, input: { context: { invoker: chat } } })))
+      .rejects.toMatchObject({ code: "AUTHENTICATION_REQUIRED" })
+  })
+
+  it("reads the session of a request, not an Invoker named in the input", async () => {
+    serverMocks.getSession.mockResolvedValueOnce(null)
+    const named = { id: "user_9", kind: "authUser" }
+    const request = new Request("https://example.com/api/agent")
+    await expect(resolve(authenticated(), createContext({ defaultInvoker: named, input: { context: { invoker: named } }, request })))
+      .rejects.toMatchObject({ code: "AUTHENTICATION_REQUIRED" })
+  })
+
   it("requires custom mappers to return an Agent Invoker", async () => {
     await expect(resolve(authenticated({
       map: () => undefined as never,
@@ -444,6 +469,12 @@ describe("agentAuth", () => {
 
     await expect(agentAuth.user({ id: "user_1", kind: "authUser", meta: { authUserId: "user_1" } }))
       .resolves.toEqual({ email: "editor@example.com", id: "user_1", role: "editor" })
+    expect(serverMocks.findUserById).toHaveBeenCalledWith("user_1")
+  })
+
+  it("reads the Auth user of an authUser Invoker by its id when it has no authUserId", async () => {
+    serverMocks.findUserById.mockResolvedValue({ id: "user_1", role: "editor" })
+    await expect(agentAuth.user({ id: "user_1", kind: "authUser" })).resolves.toEqual({ id: "user_1", role: "editor" })
     expect(serverMocks.findUserById).toHaveBeenCalledWith("user_1")
   })
 
