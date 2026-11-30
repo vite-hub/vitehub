@@ -1,6 +1,7 @@
 import { commentsApiRoute, commentsRoute } from "../page.ts"
 import { Diagnostic } from "nostics"
 
+import { readCommentsGuest } from "../guest.ts"
 import { createCommentsRestRequest, createRestTransport } from "../rest-transport.ts"
 import { createCommentSendTransport } from "../send-transport.ts"
 
@@ -57,7 +58,6 @@ export interface CommentsApiError {
 
 export type ApiResult<T> = [CommentsApiError, undefined] | [undefined, T]
 
-const guestKey = "vitehub-comments-guest"
 const route = commentsApiRoute(import.meta.url)
 
 /**
@@ -68,22 +68,7 @@ export function overlayOutboxNamespace(): string {
   return backend ? backend.namespace : new URL(route, location.href).href
 }
 
-/** The guest name and id this browser chose, when the site lets guests comment. */
-export function readGuest(): { id: string, name: string } | undefined {
-  try {
-    const value: unknown = JSON.parse(localStorage.getItem(guestKey) ?? "null")
-    if (value && typeof value === "object" && "id" in value && "name" in value && typeof value.id === "string" && typeof value.name === "string") return { id: value.id, name: value.name }
-  }
-  catch {}
-}
-
-export function saveGuest(name: string): { id: string, name: string } {
-  const guest = { id: readGuest()?.id ?? crypto.randomUUID(), name }
-  localStorage.setItem(guestKey, JSON.stringify(guest))
-  return guest
-}
-
-const send = createCommentsRestRequest({ route, guest: readGuest })
+const send = createCommentsRestRequest({ route, guest: readCommentsGuest })
 
 /** The error part of an API answer, from the diagnostic that a failed request throws. */
 export function apiError(error: unknown): CommentsApiError {
@@ -141,7 +126,7 @@ export interface OverlayTransportOptions {
  */
 export function createOverlayTransport(options: OverlayTransportOptions): RestTransport {
   const onAnswer = (answer: CommentsRestAnswer<unknown>) => answer.people.length && options.onPeople(answer.people)
-  const rest = backend ? backend.transport(onAnswer) : createRestTransport({ base: route.slice(0, -commentsRoute.length), guest: readGuest, onAnswer })
+  const rest = backend ? backend.transport(onAnswer) : createRestTransport({ base: route.slice(0, -commentsRoute.length), guest: readCommentsGuest, onAnswer })
   const changed = <A extends unknown[], T>(run: (...input: A) => Promise<T>) => async (...input: A): Promise<T> => {
     const value = await run(...input)
     options.onChange()
