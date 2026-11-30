@@ -18,9 +18,9 @@ export async function build(project: SetupProject, host: DeployHost, context: Vi
   const command = `${project.packageManager} run build`
   const manifest: unknown = existsSync(join(project.root, "package.json")) ? JSON.parse(await readFile(join(project.root, "package.json"), "utf8")) : undefined
   if (!isRecord(manifest) || !isRecord(manifest.scripts) || typeof manifest.scripts.build !== "string") {
-    throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_BUILD_FAILED({ command }), setupExitCodes.error)
+    throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_BUILD_FAILED({ command, framework: project.framework }), setupExitCodes.error)
   }
-  const env = { ...context.env, VITEHUB_HOST: host, VITEHUB_HOST_SOURCE: "cli" }
+  const env = { ...context.env, VITEHUB_HOST: host, VITEHUB_HOST_SOURCE: "cli", VITEHUB_LINK_ROOT: project.root }
   const result = await context.spawn(project.packageManager, ["run", "build"], { cwd: project.root, env, stdout: "stderr" })
   if (result.exitCode !== 0) throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_BUILD_FAILED({ command, exitCode: result.exitCode ?? result.signal }), setupExitCodes.error)
 }

@@ -16,7 +16,7 @@ import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 
 import { scheduleDeploymentEnv } from "./deployment-env.ts"
 import { collectScheduleContributions } from "./contributions.ts"
-import { discoverScheduleDefinitions, discoverStartableScheduleDefinitions, isServerScheduleDefinition } from "./discovery.ts"
+import { assertStaticScheduleCron, discoverScheduleDefinitions, discoverStartableScheduleDefinitions, isServerScheduleDefinition } from "./discovery.ts"
 import { writeScheduleTypes } from "./registry-types.ts"
 import { inspectScheduleDefinitions } from "./inspect.ts"
 import { getVercelSchedulePath } from "./integrations/vercel.ts"
@@ -907,6 +907,9 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
     !nitroDefinitionNames.has(definition.name)
     && !(processRuntime && options.providerOutput === "standalone")
   )
+  if (processRuntime) {
+    for (const definition of staticDefinitions) assertStaticScheduleCron(definition.handler)
+  }
   const processTimings = processRuntime && options.command === "build"
     ? Object.fromEntries(staticDefinitions.flatMap((definition) => {
         const timing = readStaticScheduleTiming(definition.handler)
