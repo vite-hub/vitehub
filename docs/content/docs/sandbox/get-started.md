@@ -14,7 +14,7 @@ In this tutorial, you create a package that takes an image's width and height an
 Each Sandbox Task is a separate package project with its own `package.json`, not another server route.
 
 > [!NOTE] Before you start
-> Start with the app from [Installation](/docs/getting-started/installation) and run commands from the app root. The dev server runs the package in a Docker container on your computer, so Docker must be running. To run the built app, you need a Vercel project with Sandbox access. Each run on Vercel can cost money.
+> Start with the app from [Installation](/docs/getting-started/installation) and run commands from the app root. The dev server runs the package in a Docker container, so you need the Docker CLI and a running Docker Engine 28 or newer. To run the built app, you need a Vercel project with Sandbox access. Each run on Vercel can cost money.
 
 ::tutorial-step{title="Install and choose a provider"}
 ## Install and choose a provider
@@ -140,7 +140,7 @@ export default defineEventHandler(async (event) => {
 - `runSandboxTask('image-optimizer', input)` runs the package with your input. It returns `[error, result]`.
 - If the run fails, `error` is set. `toResponse(error)` answers with its status and `{ code, why, fix }`.
 
-Start Docker, then start the dev server. The dev server runs the package in a new Docker container and does not use the Vercel keys. The first run pulls the `node:24-bookworm` image:
+With Docker Engine 28 or newer running, start the dev server. Each task run uses a new Docker container and does not need Vercel keys. Docker pulls the `node:24-bookworm` image if it is not already present:
 
 ```bash [commands/dev]
 pnpm dev
@@ -160,7 +160,7 @@ The route returns:
 { "pixels": 786432, "format": "webp" }
 ```
 
-This JSON is the response body, not a file that the Sandbox writes. If the run takes more than 30 seconds, the route answers 504, and `error.data.code` is `SANDBOX_TASK_TIMEOUT`. In dev, the container can use your network, but it cannot read your files. If Docker is not running, the route answers 500, and `error.data.code` is `SANDBOX_TASK_DOCKER_UNAVAILABLE`. In a deployed app, the provider decides what the code can reach.
+This JSON is the response body, not a file that the Sandbox writes. If the run takes more than 30 seconds, the route answers 504, and `error.data.code` is `SANDBOX_TASK_TIMEOUT`. In dev, the container can access the network directly, but Docker does not mount your host filesystem. If the Docker CLI cannot reach the daemon, the route answers 500. The response's `why` field names `SANDBOX_TASK_DOCKER_UNAVAILABLE`, which is also available on the server as `error.data.code`. In a deployed app, the provider decides what the code can reach.
 
 ::
 

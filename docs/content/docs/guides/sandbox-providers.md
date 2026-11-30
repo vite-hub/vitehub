@@ -8,7 +8,7 @@ icon: i-lucide-scale
 navigation.group: Server work
 ---
 
-An AI sandbox runs code that a model or a user wrote, away from your server and its secrets. ViteHub has five built-in Sandbox runtimes. Vercel Sandbox and Cloudflare Sandbox isolate the code in the cloud. The `container` runtime isolates it in a Docker container on a machine that you own, behind a network broker. `trusted-host` and Crabbox run it on a machine that you own, without isolation.
+An AI sandbox runs code that a model or a user wrote, away from your server and its secrets. ViteHub has five built-in Sandbox runtimes. Vercel Sandbox and Cloudflare Sandbox isolate the code in the cloud. The `container` runtime isolates it in a Docker container on a machine that you own. `trusted-host` and Crabbox run it on a machine that you own, without isolation.
 
 Vendor facts below come from vendor docs on 2026-10-29. Limits and prices change, so check the linked pages before you decide.
 
@@ -30,7 +30,7 @@ Approvals, tool policy, and Capabilities decide what the agent may do. The sandb
 
 | | Vercel Sandbox | Cloudflare Sandbox | `container` | `trusted-host` | Crabbox |
 | --- | --- | --- | --- | --- | --- |
-| Isolation | A Firecracker microVM with its own filesystem and network. | A container, run as a microVM with its own kernel and network. | A Docker container on an internal network. Its only network exit is a broker that you configure. | None. Only the Home and environment are private. | None on the target host. |
+| Isolation | A Firecracker microVM with its own filesystem and network. | A container, run as a microVM with its own kernel and network. | A Docker container. Agent Sandboxes have no outbound access by default and can use a broker; Sandbox Tasks have direct outbound access by default. | None. Only the Home and environment are private. | None on the target host. |
 | ViteHub reports | `isolation: 'microvm'` | `isolation: 'container'` | `isolation: 'container'` | `isolation: 'none'` | `isolation: 'none'` |
 | Where it runs | Vercel infrastructure. | Cloudflare Containers, behind a Durable Object of your Worker. | The Docker daemon of the ViteHub process. | The ViteHub process's machine. | Your Linux host, over SSH. |
 | Startup | Vercel says milliseconds. | Cloudflare says cold starts are often 1 to 3 seconds. | About 1 to 3 seconds with a pulled image in our tests, plus the broker when egress is on. | A local process. | Depends on your host. |
@@ -44,7 +44,7 @@ Startup and limit values are vendor claims, not our measurements. Sources: [Verc
 
 | Feature | Runtimes |
 | --- | --- |
-| [Sandbox Tasks](/docs/sandbox) with `runSandboxTask()` | Vercel Sandbox, Cloudflare Sandbox, and `container` on the `node` host and in `vite dev`. |
+| [Sandbox Tasks](/docs/sandbox) with `runSandboxTask()` | Vercel Sandbox, Cloudflare Sandbox, and `container` on the `node` host and in `vite dev`. The container driver defaults to direct outbound access without a broker. See [Sandbox Task network policy](/docs/sandbox/hosts#network-policy). |
 | [Agent Sandboxes](/docs/agents/sandboxes) for Codex and Claude Code | `container`, `trusted-host`, Crabbox, or a custom runtime that forwards process input. |
 | `resolveSandbox()` from `vite-hub/sandbox` | All five, or a custom runtime. |
 
