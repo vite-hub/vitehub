@@ -42,12 +42,12 @@ A Schedule, a Queue job, or a script has no request and no session. Name the Aut
 ```ts [server/schedules/daily-digest.ts]
 import { runAgent } from 'vite-hub/agent'
 import { defineSchedule } from 'vite-hub/schedule'
-import assistant from '../agents/assistant'
+import support from '../agents/support'
 
 export default defineSchedule({
   cron: '0 8 * * *',
   async handler(schedule) {
-    const [error] = await runAgent(assistant, {
+    const [error] = await runAgent(support, {
       prompt: 'Write the daily digest.',
       context: { invoker: { id: process.env.DIGEST_USER_ID!, kind: 'authUser' } },
     }, { schedule })
