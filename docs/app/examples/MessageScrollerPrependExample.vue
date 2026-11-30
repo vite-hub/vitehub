@@ -44,7 +44,7 @@ function loadEarlier() {
           <MessageScrollerItem v-for="message in messages" :key="message.id" :message-id="message.id">
             <Message :align="message.role === 'user' ? 'end' : 'start'">
               <MessageContent>
-                <Bubble :variant="message.role === 'user' ? 'default' : 'secondary'">
+                <Bubble :variant="message.role === 'user' ? 'solid' : 'soft'">
                   <BubbleContent>{{ message.text }}</BubbleContent>
                 </Bubble>
               </MessageContent>

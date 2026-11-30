@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url"
 import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
+import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const root = fileURLToPath(new URL("./ui-sdk/", import.meta.url))
 const fakeWebContainer = join(root, "fake-web-container.ts")
@@ -22,7 +23,7 @@ const server = await createServer({
   configFile: false,
   logLevel: "warn",
   plugins: [
-    vue(),
+    registrySourceStyles(), vue(),
     {
       // The page runs without Nuxt UI. The parts import a Nuxt UI component only for a name that no component replaces,
       // so each of those imports becomes a component that fails the page when it renders.
@@ -90,14 +91,12 @@ test("every seam icon draws its shapes", async () => {
   assert.deepEqual(empty, [])
 })
 
-test("buttons carry the kit button slot, and a part's own name in data-part", async () => {
+test("CopyButton keeps its own data-slot over the ui-sdk Button slot and draws a ghost button", async () => {
   const copy = part("CopyButton").getByRole("button", { name: "Copy" })
-  assert.equal(await copy.getAttribute("data-slot"), "button")
-  assert.equal(await copy.getAttribute("data-part"), "copy-button")
+  assert.equal(await copy.getAttribute("data-slot"), "copy-button")
   assert.equal(await copy.getAttribute("data-variant"), "ghost")
-  // The kit draws a ghost button without a border or a fill.
   const style = await copy.evaluate(element => getComputedStyle(element))
-  assert.equal(style.borderTopColor, "rgba(0, 0, 0, 0)")
+  assert.equal(style.borderTopWidth, "0px")
   assert.equal(style.backgroundColor, "rgba(0, 0, 0, 0)")
 })
 
@@ -111,8 +110,7 @@ test("CopyButton copies with Enter", async () => {
 
 test("FilterSearch types, submits with Enter, and clears with Escape and with its clear button", async () => {
   const input = part("FilterSearch").getByRole("textbox", { name: "Filter sessions" })
-  assert.equal(await input.getAttribute("data-slot"), "input")
-  assert.equal(await input.getAttribute("data-part"), "choices-input-field")
+  assert.equal(await input.getAttribute("data-slot"), "filter-search-input")
   await input.focus()
   await page.keyboard.type("kv")
   assert.equal(await part("FilterSearch").locator("output").textContent(), "kv")
@@ -134,7 +132,8 @@ test("PromptInput sends with Enter and offers its attachment button", async () =
   await page.keyboard.press("Enter")
   assert.ok((await events()).includes("prompt:submit:Hello"))
   const attach = part("PromptInput").locator("button[aria-label='Add attachment']")
-  assert.equal(await attach.getAttribute("data-size"), "sm")
+  assert.equal(await attach.getAttribute("data-slot"), "prompt-input-attach")
+  assert.equal(await attach.getAttribute("data-variant"), "outline")
   assert.ok(await attach.locator("svg path").count())
 })
 

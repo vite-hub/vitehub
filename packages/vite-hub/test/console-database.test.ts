@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
+import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { sql } from "drizzle-orm";
 import { integer, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { Miniflare } from "miniflare";
 
 import { consoleState } from "../src/console/internal.ts";
 import {
@@ -172,6 +174,48 @@ describe("Console database inspection", () => {
     const filtered = await browseConsoleDatabase({ search: "lovelace", table: "users" });
     expect(filtered.total).toBe(1);
     expect(filtered.rows[0]?.email).toEqual({ kind: "text", value: "ada@example.com" });
+  });
+
+  it("names the missing migration when a declared table is not in the database", async () => {
+    const client = createClient({ url: "file::memory:" });
+    clients.push(client);
+    installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema } }, ["default"]);
+
+    await expect(browseConsoleDatabase({})).resolves.toMatchObject({ tables: expect.arrayContaining([expect.objectContaining({ name: "users" })]) });
+    await expect(browseConsoleDatabase({ table: "users" })).rejects.toMatchObject({
+      code: "DATABASE_TABLE_MISSING",
+      fix: expect.stringContaining("vitehub database migrate"),
+      message: expect.stringContaining("declares the table \"users\""),
+      status: 409,
+    });
+  });
+
+  it("points native D1 at Wrangler migrations for the binding", async () => {
+    const worker = new Miniflare({ d1Databases: ["DB"], modules: true, script: "export default {}" });
+    try {
+      const db = drizzleD1(await worker.getD1Database("DB"));
+      installConsoleDatabase("/project", { default: { db, schema } }, ["default"]);
+
+      await expect(browseConsoleDatabase({ table: "users" })).rejects.toMatchObject({
+        code: "DATABASE_TABLE_MISSING",
+        fix: expect.stringMatching(/wrangler d1 migrations apply <binding> --local.*wrangler d1 migrations apply <binding> --remote/u),
+        status: 409,
+      });
+    } finally {
+      await worker.dispose();
+    }
+  });
+
+  it("preserves missing-column errors when the column name contains 'no such table'", async () => {
+    const client = createClient({ url: "file::memory:" });
+    clients.push(client);
+    await client.execute("create table notes (id integer)");
+    const notes = sqliteTable("notes", { id: integer().primaryKey(), missing: integer("no such table") });
+    installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema: { notes } } }, ["default"]);
+
+    await expect(browseConsoleDatabase({ table: "notes" })).rejects.toMatchObject({
+      cause: { message: expect.stringContaining("no such column: no such table") },
+    });
   });
 
   it("selects named databases and rejects free-form query inputs", async () => {

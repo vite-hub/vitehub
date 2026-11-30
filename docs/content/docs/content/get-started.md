@@ -18,6 +18,10 @@ In this tutorial, you write `docs/intro.md`. Then you read it as a document from
 ::tutorial-step{title="Install and configure"}
 ## Install and configure
 
+:::copy-prompt
+Add ViteHub Content to this app with a `server/content.ts` file that defines one collection. Follow https://vitehub.dev/docs/content/get-started#install-and-configure
+:::
+
 Install Content in your app:
 
 ```bash pm [commands/install]
@@ -57,15 +61,17 @@ This page came from a local Source.
 Create an API route that reads it:
 
 ```ts [server/api/guide.get.ts]
-import { defineEventHandler } from 'h3'
+import { defineEventHandler, HTTPError } from 'h3'
 import content from '../content'
 
 export default defineEventHandler(async () => {
-  return await content.get('/intro')
+  const page = await content.get('/intro')
+  if (!page) throw new HTTPError({ status: 404, message: 'Page not found' })
+  return page
 })
 ```
 
-`content.get('/intro')` finds `docs/intro.md` and returns it as a document. With this route, you can test Content before you build a page.
+`content.get('/intro')` finds `docs/intro.md` and returns it as a document. When no document has the path, it returns `null`, so the route sends a 404. The generated `/api/content/get/<path>` route returns `null` with status 200 for a missing path. With this route, you can test Content before you build a page.
 
 You can also read the same document in browser code with this optional file:
 

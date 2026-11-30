@@ -22,8 +22,24 @@ export interface McpToolCaller {
   scopes: string[]
   /** The OAuth client id. */
   clientId: string | undefined
-  /** The name that the client registered, such as "Claude Code". */
+  /** The name that the client registered, such as "Claude Code". For an Agent call, the name of the Agent. */
   clientName: string | undefined
+  /** Present when an Agent calls the tools in process through `appMcp()` of `vite-hub/mcp/agent`. */
+  agent?: McpAgentCaller
+}
+
+/** The Agent run that calls the app MCP server in process. */
+export interface McpAgentCaller {
+  /** The name of the Agent, when the host knows it. */
+  name: string | undefined
+  /** The Invoker of the run, as the Agent resolved it. */
+  invoker: {
+    id: string
+    kind?: string
+    label?: string
+    email?: { address: string, domain: string }
+    meta?: Record<string, unknown>
+  }
 }
 
 /**

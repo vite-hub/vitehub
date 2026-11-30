@@ -21,30 +21,45 @@ export type BuiltInChannelEnv = {
   github: ForgeEnv["github"]
   gitlab: ForgeEnv["gitlab"]
   forgejo: ForgeEnv["forgejo"]
+  gmail: Record<"clientId" | "clientSecret" | "pubsubAudience" | "pubsubServiceAccount" | "pubsubSubscription" | "pubsubTopic" | "refreshToken", ChannelEnvField>
+  slack: Record<"botToken" | "signingSecret", ChannelEnvField>
   teams: Record<"apiUrl" | "appId" | "appPassword" | "appTenantId", ChannelEnvField>
   telegram: Record<"apiBaseUrl" | "botToken" | "webhookSecret", ChannelEnvField>
 }
 
 export const builtInChannelEnv: BuiltInChannelEnv = {
   discord: {
-    applicationId: { names: ["DISCORD_APPLICATION_ID"] },
-    botToken: { names: ["DISCORD_BOT_TOKEN"], secret: true },
-    publicKey: { names: ["DISCORD_PUBLIC_KEY"], secret: true },
+    applicationId: { names: ["DISCORD_APPLICATION_ID"], description: "Discord application ID of the bot." },
+    botToken: { names: ["DISCORD_BOT_TOKEN"], secret: true, description: "Discord bot token that reads and sends messages as the bot." },
+    publicKey: { names: ["DISCORD_PUBLIC_KEY"], secret: true, description: "Discord public key that checks the signature of each interaction request." },
   },
   github: forgeEnv.github,
   gitlab: forgeEnv.gitlab,
   forgejo: forgeEnv.forgejo,
+  gmail: {
+    clientId: { names: ["GMAIL_CLIENT_ID"], description: "Google OAuth client ID that reads the mailbox of the Gmail Channel." },
+    clientSecret: { names: ["GMAIL_CLIENT_SECRET"], secret: true, description: "Google OAuth client secret of the Gmail Channel." },
+    pubsubAudience: { names: ["GMAIL_PUBSUB_AUDIENCE"], description: "Audience of the Pub/Sub push subscription that starts the Gmail Channel." },
+    pubsubServiceAccount: { names: ["GMAIL_PUBSUB_SERVICE_ACCOUNT"], description: "Service account that signs the Pub/Sub push requests of Gmail." },
+    pubsubSubscription: { names: ["GMAIL_PUBSUB_SUBSCRIPTION"], description: "Full name of the Pub/Sub subscription that pushes Gmail changes." },
+    pubsubTopic: { names: ["GMAIL_PUBSUB_TOPIC"], description: "Pub/Sub topic that the Gmail watch of vitehub channels sync publishes to." },
+    refreshToken: { names: ["GMAIL_REFRESH_TOKEN"], secret: true, description: "Refresh token of the mailbox with the gmail.modify scope." },
+  },
+  slack: {
+    botToken: { names: ["SLACK_BOT_TOKEN"], secret: true, canonical: false, description: "Slack bot token that posts replies as the Slack app." },
+    signingSecret: { names: ["SLACK_SIGNING_SECRET"], secret: true, canonical: false, description: "Slack signing secret that checks the signature of each Slack request." },
+  },
   teams: {
     // The Teams SDK sends to the service URL of each conversation. TEAMS_API_URL only pins a gateway or an emulator.
-    apiUrl: { names: ["TEAMS_API_URL"] },
-    appId: { names: ["TEAMS_APP_ID"], requiredUnless: ["adapter"] },
-    appPassword: { names: ["TEAMS_APP_PASSWORD"], requiredUnless: ["adapter"], secret: true },
-    appTenantId: { names: ["TEAMS_APP_TENANT_ID"], requiredUnless: ["adapter"] },
+    apiUrl: { names: ["TEAMS_API_URL"], description: "Teams API URL that pins a gateway or an emulator." },
+    appId: { names: ["TEAMS_APP_ID"], requiredUnless: ["adapter"], description: "Microsoft app ID of the Teams bot." },
+    appPassword: { names: ["TEAMS_APP_PASSWORD"], requiredUnless: ["adapter"], secret: true, description: "Microsoft app password that signs in the Teams bot." },
+    appTenantId: { names: ["TEAMS_APP_TENANT_ID"], requiredUnless: ["adapter"], description: "Microsoft Entra tenant ID of the Teams bot." },
   },
   telegram: {
-    apiBaseUrl: { names: ["TELEGRAM_API_BASE_URL"] },
-    botToken: { names: ["TELEGRAM_BOT_TOKEN"], requiredUnless: ["adapter", "botToken"], secret: true },
-    webhookSecret: { names: ["TELEGRAM_WEBHOOK_SECRET_TOKEN"], secret: true },
+    apiBaseUrl: { names: ["TELEGRAM_API_BASE_URL"], description: "Telegram Bot API URL that pins a gateway or an emulator." },
+    botToken: { names: ["TELEGRAM_BOT_TOKEN"], requiredUnless: ["adapter", "botToken"], secret: true, description: "Telegram bot token from BotFather that reads and sends messages as the bot." },
+    webhookSecret: { names: ["TELEGRAM_WEBHOOK_SECRET_TOKEN"], secret: true, description: "Secret token that checks each Telegram webhook request." },
   },
 }
 

@@ -191,18 +191,18 @@ const serverPrimitives: SupportMatrixGroup = {
     )),
     featureRow("rateLimit", "Atomic request budgets", cell(
       "package",
-      "Cloudflare Nitro presets infer the Cloudflare binding.",
-      "Cloudflare",
+      "Cloudflare Nitro presets infer the Cloudflare binding. Vercel Nitro presets count in the KV store of the app.",
+      "Cloudflare / KV",
     ), "rate-limit"),
     featureRow("realtime", "Authoritative collaborative rooms", cell(
       "package",
-      "Cloudflare Nitro output uses Durable Objects. Node servers share rooms through Postgres or Redis.",
+      "Cloudflare Nitro output uses Durable Objects. Node servers and Vercel Functions share rooms through Postgres or Redis.",
       "Host driver",
     )),
     featureRow("sandboxTask", "Isolated command execution", cell(
       "package",
-      "Uses Cloudflare Sandbox or Vercel Sandbox when selected by the Nitro host.",
-      "Cloudflare / Vercel",
+      "Uses Cloudflare Sandbox or Vercel Sandbox on those Nitro hosts, and a Docker container on the Node host.",
+      "Cloudflare / Vercel / Docker",
     ), "sandbox"),
     featureRow("schedule", "Static schedules and schedules that code starts", cell(
       "available",

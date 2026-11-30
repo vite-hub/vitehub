@@ -597,7 +597,7 @@ onBeforeUnmount(() => {
       :ui="{ content: 'sm:max-w-xl' }"
     >
       <template #body>
-        <dl class="divide-y divide-default border-b border-default">
+        <dl class="divide-y divide-default">
           <div v-for="field in rowFields" :key="field.column.key" class="group grid gap-1 py-2.5 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)] sm:gap-4">
             <dt class="grid min-w-0 content-start gap-0.5">
               <span class="flex min-w-0 items-center gap-1.5 font-mono text-xs text-toned">
