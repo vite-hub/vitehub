@@ -16,7 +16,8 @@ import { workspaceDocument as packagedWorkspaceDocument } from "../dist/server.j
 import { realtimeMarkdownEditor } from "../src/editor.ts"
 import { resolveRealtimeApplicationPath } from "../src/application-path.ts"
 import { decodeWorkspaceChange, encodeWorkspaceChange, messageAwareness, readAwarenessClientIds } from "../src/protocol.ts"
-import { nativeSqlCarrier } from "./harness.ts"
+import type { RealtimeAuthorizeContext } from "../src/types.ts"
+import { createMemoryAdapter, createStubEditor, createTestServer, nativeSqlCarrier, settle } from "./harness.ts"
 
 const serverMocks = vi.hoisted(() => ({
   assertAuthOrigin: vi.fn(),
@@ -304,6 +305,36 @@ describe("realtime server handler", () => {
     const server = await handler.fetch(new Request("https://example.com/_vitehub/realtime/docs/page.md?document=refresh", { method: "POST" }))
     expect(server.status).toBe(401)
     expect(serverMocks.assertAuthOrigin).not.toHaveBeenCalled()
+  })
+
+  it("gives authorize() every field of the Auth session user on a socket, and keeps only public fields in the room", async () => {
+    serverMocks.getSession.mockResolvedValue({ user: { email: "ana@example.com", emailVerified: true, id: "ana", image: null, name: "Ana", role: "user,owner" } })
+    const memory = createMemoryAdapter({ page: { body: "Start" } })
+    const hold = vi.fn(async () => {})
+    const authorize = vi.fn(({ mode, user }: RealtimeAuthorizeContext) => mode === "read" || (user?.image === null && "role" in user && user.role === "user,owner"))
+    const server = createTestServer({ authorize, document: Object.assign(memory.adapter, { hold }), editor: createStubEditor().editor })
+
+    const client = await server.connect("page", { headers: { origin: "https://example.com" } })
+    await settle()
+
+    expect(client.controls[0]).toMatchObject({ type: "session", access: "write" })
+    expect(authorize).toHaveBeenCalledWith(expect.objectContaining({
+      mode: "write",
+      user: { email: "ana@example.com", emailVerified: true, id: "ana", image: null, name: "Ana", role: "user,owner" },
+    }))
+    expect(hold).toHaveBeenLastCalledWith(expect.anything(), { users: [{ email: "ana@example.com", id: "ana", name: "Ana" }] })
+    client.close()
+  })
+
+  it("passes the custom identity unchanged to authorize()", async () => {
+    const identity = { createdAt: "2026-01-01T00:00:00Z", id: "member", name: "" }
+    const authorize = vi.fn(({ user }: RealtimeAuthorizeContext) => user === identity)
+    const server = createTestServer({ authorize, document: false, identify: () => identity })
+
+    const client = await server.connect("page")
+
+    expect(authorize.mock.calls[0]?.[0].user).toBe(identity)
+    client.close()
   })
 
   it("does not read the Auth session for an origin accepted by origins()", async () => {
