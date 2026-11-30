@@ -144,6 +144,7 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
   let enabled = options !== false
   let resolvedOptions = resolveOptions(options)
   let host: string | undefined
+  let building = false
   let resolved: ResolvedConfig | undefined
   let providerOutput: ReturnType<typeof useProviderOutputCatalog> | undefined
   const providerOutputGenerations = createProviderDeploymentOutputGenerationState()
@@ -179,11 +180,15 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
       engine: resolvedOptions.engine,
       ...(host ? { host } : {}),
     } : {}
+    const workerBuild = enabled && building && host === "cloudflare"
     return [
+      ...(workerBuild ? ['import { env } from "cloudflare:workers"'] : []),
       ...(enabled && resolvedOptions.engine === "chromium"
         ? ["export const loadCloudflarePlaywright = () => import(\"@cloudflare/playwright\")"]
         : ["export const loadCloudflarePlaywright = undefined"]),
-      `export default ${JSON.stringify(config, null, 2)}`,
+      workerBuild
+        ? `export default { ...${JSON.stringify(config, null, 2)}, getWorkerEnv: () => env }`
+        : `export default ${JSON.stringify(config, null, 2)}`,
       "",
     ].join("\n")
   }
@@ -234,7 +239,8 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
         }
       },
     },
-    config(config) {
+    config(config, env) {
+      building = env?.command === "build"
       applyConfig(config)
     },
     async configResolved(config) {
@@ -322,4 +328,3 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
     },
   }
 }
-

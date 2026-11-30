@@ -29,10 +29,9 @@ function hostVariable(name: string): string | undefined {
  */
 export function selectBrowserProvider(): HostBrowserProvider | undefined {
   if (!availability.available || runtimeConfig.driver !== "cloudflare") return
-  const env = workerEnv()
+  const env = workerEnv() ?? runtimeConfig.getWorkerEnv?.()
   if (env && Object.hasOwn(env, runtimeConfig.binding) && env[runtimeConfig.binding]) return { kind: "cloudflare" }
-  if (inWorkers()) return env ? undefined : { kind: "cloudflare" }
-  if (runtimeConfig.host === "cloudflare") return
+  if (inWorkers() || runtimeConfig.host === "cloudflare") return
   const endpoint = hostVariable(browserCdpUrlVariable)
   if (endpoint) return { kind: "cdp", endpoint }
   const executablePath = hostVariable(browserExecutablePathVariable)

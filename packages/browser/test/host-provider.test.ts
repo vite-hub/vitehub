@@ -8,7 +8,7 @@ import type { BrowserController } from "../src/types.ts"
 import type { CDPClient } from "../src/controllers/cdp.ts"
 import type { PlaywrightBrowserConnection } from "../src/internal/connections.ts"
 
-const runtimeConfig = vi.hoisted(() => ({ binding: "BROWSER", driver: "cloudflare" as string | undefined, engine: "kitesurf", host: "node" as string | undefined }))
+const runtimeConfig = vi.hoisted(() => ({ binding: "BROWSER", driver: "cloudflare" as string | undefined, engine: "kitesurf", host: "node" as string | undefined, getWorkerEnv: vi.fn<() => Record<string, unknown> | undefined>() }))
 const availability = vi.hoisted(() => ({ available: true }))
 const browserRegistry = vi.hoisted(() => Object.create(null) as Record<string, unknown>)
 const localBrowser = vi.hoisted(() => vi.fn((options: { executablePath: string }) => ({
@@ -30,9 +30,11 @@ afterEach(() => {
   delete process.env.BROWSER_EXECUTABLE_PATH
   runtimeConfig.driver = "cloudflare"
   runtimeConfig.host = "node"
+  runtimeConfig.getWorkerEnv.mockReset()
   availability.available = true
   localBrowser.mockClear()
   delete browserRegistry.page
+  vi.unstubAllGlobals()
 })
 
 function connectionOf(): { controller: BrowserController<CDPClient, PlaywrightBrowserConnection>, seen: PlaywrightBrowserConnection[] } {
@@ -70,6 +72,14 @@ describe("Browser providers per host", () => {
     runtime.__env__ = {}
     expect(isBrowserAvailable()).toBe(false)
     runtime.__env__ = { BROWSER: {} }
+    expect(isBrowserAvailable()).toBe(true)
+  })
+
+  it("does not assume a Worker has a Browser binding before the first request", () => {
+    runtimeConfig.host = "cloudflare"
+    vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" })
+    expect(isBrowserAvailable()).toBe(false)
+    runtimeConfig.getWorkerEnv.mockReturnValue({ BROWSER: { fetch: vi.fn() } })
     expect(isBrowserAvailable()).toBe(true)
   })
 
