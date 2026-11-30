@@ -489,12 +489,31 @@ describe("hubDatabase", () => {
       expect(supportsHostedDatabaseRuntime("cloudflare", plugin.api.getConfig()!, {})).toBe(false)
       expect(buildStart).toThrow(expect.objectContaining({
         code: "DATABASE_MISSING_D1_RESOURCE",
-        why: expect.stringContaining("The `connection.url` reads `VITEHUB_VITE_TEST_REMOTE_URL`, which is not set in the shell that runs the build"),
+        why: expect.stringContaining('For "default", set `VITEHUB_VITE_TEST_REMOTE_URL` for `connection.url` in the shell that runs the build'),
       }))
 
       vi.stubEnv("VITEHUB_VITE_TEST_REMOTE_URL", "libsql://database.example")
       expect(supportsHostedDatabaseRuntime("cloudflare", plugin.api.getConfig()!, {})).toBe(true)
       expect(buildStart).not.toThrow()
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("reports unset URL variables separately for each Database", async () => {
+    for (const name of ["VITEHUB_TEST_ACCOUNTS_URL", "VITEHUB_TEST_ACCOUNTS_FALLBACK_URL", "VITEHUB_TEST_AUDIT_URL"]) vi.stubEnv(name, undefined)
+    try {
+      const rootDir = await createTempProject()
+      await writeDefinition(rootDir, "server/databases/accounts/index.ts", "accounts", { connection: "url: process.env.VITEHUB_TEST_ACCOUNTS_URL || process.env.VITEHUB_TEST_ACCOUNTS_FALLBACK_URL," })
+      await writeDefinition(rootDir, "server/databases/audit/index.ts", "audit", { connection: "url: process.env.VITEHUB_TEST_AUDIT_URL," })
+      await writeDefinition(rootDir, "server/databases/logs/index.ts", "logs")
+      const buildStart = await buildStartForCloudflare(hubDatabase({ driver: "cloudflare" }), rootDir)
+
+      expect(buildStart).toThrow(expect.objectContaining({
+        code: "DATABASE_MISSING_D1_RESOURCE",
+        why: expect.stringContaining('For "accounts", set `VITEHUB_TEST_ACCOUNTS_URL` or `VITEHUB_TEST_ACCOUNTS_FALLBACK_URL` for `connection.url` in the shell that runs the build to use libSQL instead of D1. For "audit", set `VITEHUB_TEST_AUDIT_URL` for `connection.url` in the shell that runs the build to use libSQL instead of D1.'),
+      }))
     }
     finally {
       vi.unstubAllEnvs()

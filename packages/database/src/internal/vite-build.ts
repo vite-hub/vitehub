@@ -208,9 +208,11 @@ export function assertDefinitionD1Resources(runtimeConfig: ResolvedDBViteConfig,
   throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases, missing: `\`${options}.databaseName\`, and \`${options}.databaseId\` or provision state,`, unsetUrlEnv: unsetConnectionUrlEnv(runtimeConfig, databases) })
 }
 
-/** Lists the env variables of the `connection.url` values that the build shell does not set. */
-export function unsetConnectionUrlEnv(runtimeConfig: ResolvedDBViteConfig, databases: readonly string[]): string[] {
-  return [...new Set(databases.flatMap(name => unsetConfigValueEnvNames(runtimeConfig.databases[name]?.connection?.url)))]
+export function unsetConnectionUrlEnv(runtimeConfig: ResolvedDBViteConfig, databases: readonly string[]) {
+  return databases.flatMap((database) => {
+    const names = [...new Set(unsetConfigValueEnvNames(runtimeConfig.databases[database]?.connection?.url))]
+    return names.length ? [{ database, names }] : []
+  })
 }
 
 export function assertVercelDatabaseConnections(runtimeConfig: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions) {

@@ -13,6 +13,31 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
+it("prepares names from the Vite root and Nuxt server directory, then clears them when disabled", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-nuxt-agent-names-"))
+  roots.push(rootDir)
+  const viteRoot = join(rootDir, "app")
+  const serverDir = join(rootDir, "backend")
+  const namesFile = join(rootDir, ".vitehub/types/agents.d.ts")
+  const typesEntry = join(rootDir, ".vitehub/types.d.ts")
+  await mkdir(join(viteRoot, "src"), { recursive: true })
+  await mkdir(join(serverDir, "agents"), { recursive: true })
+  await writeFile(join(viteRoot, "src/triager.agent.ts"), "export default {}\n")
+  await writeFile(join(serverDir, "agents/support.ts"), "export default {}\n")
+  await writeFile(join(rootDir, "package.json"), '{"name":"vitehub-nuxt-agent-names"}')
+
+  const nuxt = () => ({
+    options: { buildDir: join(rootDir, ".nuxt"), dev: false, rootDir, serverDir, srcDir: viteRoot, vite: { root: viteRoot } },
+  })
+  await viteHubNuxtModule({ agent: true, host: "node" }, nuxt())
+  await expect(readFile(namesFile, "utf8")).resolves.toContain('    "support": true\n    "triager": true')
+  await expect(readFile(typesEntry, "utf8")).resolves.toContain("./types/agents.d.ts")
+
+  await viteHubNuxtModule({ agent: false, host: "node" }, nuxt())
+  await expect(readFile(namesFile, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+  await expect(readFile(typesEntry, "utf8")).resolves.not.toContain("./types/agents.d.ts")
+})
+
 it.each([false, true].flatMap(dev => [undefined, false, true].map(noExternals => ({ dev, noExternals }))))("registers Agent handlers and applies Nitro 3 inlining (dev: $dev, noExternals: $noExternals)", async ({ dev, noExternals }) => {
   const rootDir = await mkdtemp(join(tmpdir(), "vitehub-nuxt-agent-root-"))
   roots.push(rootDir)
@@ -46,6 +71,7 @@ it.each([false, true].flatMap(dev => [undefined, false, true].map(noExternals =>
   }
 
   await viteHubNuxtModule({ agent: true, host: "node" }, nuxt)
+  await expect(readFile(join(rootDir, ".vitehub/types/agents.d.ts"), "utf8")).resolves.toContain('interface ViteHubAgentRegistry {\n    "support": true\n  }')
   expect(nuxt.options.vite.define).toMatchObject({
     __VITEHUB_APP_BASE_URL__: JSON.stringify("/portal/"),
   })

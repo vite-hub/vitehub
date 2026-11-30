@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { PromptInputSubmit, ViteHubUISession } from "@vite-hub/ui";
+import type { PromptInputSubmitEvent, ViteHubUISession } from "@vite-hub/ui";
 import type { ChatStatus, FileUIPart, UIMessage } from "ai";
 import { computed, onBeforeUnmount, ref } from "vue";
 
@@ -75,7 +75,7 @@ function selectSession(id: string) {
 }
 
 // Replace this function with `sendMessage({ text, files })` from `useChat()`.
-function submit({ text, files: attached }: PromptInputSubmit) {
+function submit({ text, files: attached }: PromptInputSubmitEvent) {
   const sessionId = selectedId.value;
   if (status.value !== "ready") return;
   const messageId = ++nextMessageId;

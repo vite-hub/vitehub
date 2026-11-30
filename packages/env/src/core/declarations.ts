@@ -266,6 +266,7 @@ function isDeclaration(value: unknown): value is EnvVariableDeclaration {
 
 interface DeclarationOptions {
   default: unknown
+  description: string | undefined
   optional: boolean
   schema: unknown
   secret: boolean | undefined
@@ -273,7 +274,7 @@ interface DeclarationOptions {
   type: string | undefined
 }
 
-const declarationOptionKeys: ReadonlySet<string> = new Set(["default", "optional", "schema", "secret", "source", "type"])
+const declarationOptionKeys: ReadonlySet<string> = new Set(["default", "description", "optional", "schema", "secret", "source", "type"])
 
 function copyOptions(options: EnvVariableOptions): EnvVariableOptions | undefined {
   if (!isRuntimeRecord(options)) return undefined
@@ -299,14 +300,18 @@ function readDeclarationOptions(options: EnvVariableOptions): DeclarationOptions
       throw envErrorDiagnostics.ENV_R0005({ message: "env() does not accept mode. The section sets it: env.public and env.define resolve at build time, and env.server resolves at runtime. Remove mode." })
     }
     if (!declarationOptionKeys.has(key)) {
-      throw envErrorDiagnostics.ENV_R0005({ message: `env() does not accept ${key}. Use default, optional, schema, secret, source, or type.` })
+      throw envErrorDiagnostics.ENV_R0005({ message: `env() does not accept ${key}. Use default, description, optional, schema, secret, source, or type.` })
     }
+  }
+  if (snapshot.description !== undefined && (typeof snapshot.description !== "string" || !snapshot.description.trim())) {
+    throw envErrorDiagnostics.ENV_R0005({ message: "env() description must be a non-empty string." })
   }
   if (snapshot.optional === true && snapshot.default !== undefined) {
     throw envErrorDiagnostics.ENV_R0006({ message: "env() cannot use both optional and default. A default makes the value always present." })
   }
   return {
     default: snapshot.default,
+    description: snapshot.description,
     optional: snapshot.optional === true,
     schema: snapshot.schema,
     secret: snapshot.secret,
@@ -324,6 +329,7 @@ function createDeclaration(options: DeclarationOptions, schema: unknown, type: s
 
   const declaration: EnvVariableDeclaration = {
     default: options.default,
+    ...(options.description === undefined ? {} : { description: options.description }),
     kind: "env-variable",
     required,
     schema,

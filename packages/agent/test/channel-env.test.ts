@@ -1036,10 +1036,30 @@ describe("built-in Channel discovery", () => {
       for (const kind of ["teams", "discord", "telegram"] as const) {
         expect(Object.keys(declared[kind] ?? {}).sort()).toEqual(Object.keys(builtInChannelEnv[kind]).sort())
       }
-      expect(declared.telegram?.botToken).toEqual({ names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true })
-      expect(declared.teams?.appPassword).toEqual({ names: ["TEAMS_APP_PASSWORD"], required: true, secret: true })
+      expect(declared.telegram?.botToken).toEqual({ names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String) })
+      expect(declared.teams?.appPassword).toEqual({ names: ["TEAMS_APP_PASSWORD"], required: true, secret: true, description: expect.any(String) })
       // The Teams SDK sends to the service URL of each conversation, so TEAMS_API_URL only pins a gateway or emulator.
-      expect(declared.teams?.apiUrl).toEqual({ names: ["TEAMS_API_URL"], required: false, secret: false })
+      expect(declared.teams?.apiUrl).toEqual({ names: ["TEAMS_API_URL"], required: false, secret: false, description: expect.any(String) })
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it.each(["createSlackAdapter()", "() => createSlackAdapter()"])("declares the Slack Env that the adapter %s reads", async (adapter) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
+    try {
+      await mkdir(join(root, "server/agents"), { recursive: true })
+      await writeFile(join(root, "server/agents/support.ts"), `
+        import { createSlackAdapter } from "@chat-adapter/slack"
+        import { defineAgent } from "vite-hub/agent"
+        import { slack } from "vite-hub/channels/adapters"
+        export default defineAgent({ channels: { slack: slack({ adapter: ${adapter} }) } })
+      `)
+      expect(discoverAgentChannelEnv({ rootDir: root }).slack).toEqual({
+        botToken: { names: ["SLACK_BOT_TOKEN"], required: false, secret: true, canonical: false, description: expect.any(String) },
+        signingSecret: { names: ["SLACK_SIGNING_SECRET"], required: false, secret: true, canonical: false, description: expect.any(String) },
+      })
     }
     finally {
       await rm(root, { force: true, recursive: true })
@@ -1090,9 +1110,9 @@ describe("built-in Channel discovery", () => {
 
       expect(discoverAgentChannelEnv({ rootDir: root })).toEqual({
         telegram: {
-          apiBaseUrl: { names: ["TELEGRAM_API_BASE_URL"], required: false, secret: false },
-          botToken: { names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true },
-          webhookSecret: { names: ["TELEGRAM_WEBHOOK_SECRET_TOKEN"], required: false, secret: true },
+          apiBaseUrl: { names: ["TELEGRAM_API_BASE_URL"], required: false, secret: false, description: expect.any(String) },
+          botToken: { names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String) },
+          webhookSecret: { names: ["TELEGRAM_WEBHOOK_SECRET_TOKEN"], required: false, secret: true, description: expect.any(String) },
         },
       })
 
@@ -1118,7 +1138,7 @@ describe("built-in Channel discovery", () => {
         export default defineAgent({ channels: { support: ${factory} } })
       `)
       expect(discoverAgentChannelEnv({ rootDir: root }).telegram?.botToken).toEqual({
-        names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true,
+        names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String),
       })
     }
     finally {
@@ -1137,7 +1157,7 @@ describe("built-in Channel discovery", () => {
         export default defineAgent({ channels: { telegram } })
       `)
       expect(discoverAgentChannelEnv({ rootDir: root }).telegram?.botToken).toEqual({
-        names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true,
+        names: ["TELEGRAM_BOT_TOKEN"], required: true, secret: true, description: expect.any(String),
       })
     }
     finally {
@@ -1570,9 +1590,9 @@ describe("Forge Server Env discovery", () => {
 it.each(["gitlab", "forgejo"] as const)("discovers and reads the shared %s Channel Env", async kind => {
   expect(uses(`import { ${kind} } from "vite-hub/channels/adapters"; ${kind}({ token: "explicit" })`)).toEqual([{ kind, keys: ["token"] }])
   expect(builtInChannelEnv[kind]).toEqual({
-    baseUrl: { names: [`VITEHUB_${kind.toUpperCase()}_BASE_URL`, `FORGES_${kind.toUpperCase()}_BASE_URL`] },
-    token: { names: [`VITEHUB_${kind.toUpperCase()}_TOKEN`, `FORGES_${kind.toUpperCase()}_TOKEN`], secret: true },
-    webhookSecret: { names: [`VITEHUB_${kind.toUpperCase()}_WEBHOOK_SECRET`, `FORGES_${kind.toUpperCase()}_WEBHOOK_SECRET`], secret: true },
+    baseUrl: { names: [`VITEHUB_${kind.toUpperCase()}_BASE_URL`, `FORGES_${kind.toUpperCase()}_BASE_URL`], description: expect.any(String) },
+    token: { names: [`VITEHUB_${kind.toUpperCase()}_TOKEN`, `FORGES_${kind.toUpperCase()}_TOKEN`], secret: true, description: expect.any(String) },
+    webhookSecret: { names: [`VITEHUB_${kind.toUpperCase()}_WEBHOOK_SECRET`, `FORGES_${kind.toUpperCase()}_WEBHOOK_SECRET`], secret: true, description: expect.any(String) },
   })
   const context = { capabilities: {}, memo: vi.fn(), runtime: "unknown" as const, waitUntil: vi.fn(),
     cloudflare: { env: { [`FORGES_${kind.toUpperCase()}_TOKEN`]: "host-token", [`FORGES_${kind.toUpperCase()}_BASE_URL`]: "https://host.test" } } }

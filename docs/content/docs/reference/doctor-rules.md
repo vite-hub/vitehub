@@ -170,7 +170,7 @@ The rule checks these calls:
 
 - every async method of the `kv` and `blob` Runtime Helpers, of stores from `.store(name)`, and of `blob.media`
 - `email.send()` from `vite-hub/email`
-- `sendQueue()`, `dynamicQueue.send()`, and `send()` and `sendBatch()` of a client from `useQueue()`
+- `sendQueue()`, `dynamicQueue.send()`, and `send()` and `sendBatch()` of a client from `useQueue()` or `dynamicQueue.use()`, also when the code awaits the client
 - `startWorkflow()`, `getWorkflowRun()`, `cancelWorkflow()`, and `resumeWorkflow()` from `vite-hub/workflow`
 - `runSchedule()` from `vite-hub/schedule`
 - `send()` of a Channel from `useChannel()` or `createChannel()`
@@ -542,7 +542,7 @@ export default defineConnection({
 
 ```ts [server/api/labels.get.ts]
 import { defineEventHandler } from 'h3'
-import { useConnection } from 'vite-hub/connections/server'
+import { useConnection } from 'vite-hub/connections'
 
 // Invalid
 export default defineEventHandler(() => useConnection('google', { actor: 'agent:labeller' }))
@@ -550,7 +550,7 @@ export default defineEventHandler(() => useConnection('google', { actor: 'agent:
 
 ```ts [server/api/labels.get.ts]
 import { defineEventHandler } from 'h3'
-import { useConnection } from 'vite-hub/connections/server'
+import { useConnection } from 'vite-hub/connections'
 
 // Valid
 export default defineEventHandler(() => useConnection('google', { actor: 'schedule:gmail' }))
@@ -694,7 +694,7 @@ The rule accepts a `payload` field with no option keys, because that is app data
 
 **Dispatch jobs inside a request.** Rule `vitehub/no-module-scope-dispatch`.
 
-`sendQueue()`, `deferQueue()`, `useQueue()`, `startWorkflow()`, `deferWorkflow()`, `runSandboxTask()`, or `runBrowser()` runs at module scope, once, outside a request. ViteHub reads host bindings and `waitUntil` from the active request, so on Cloudflare and Vercel the call can fail or the job can be dropped. The examples enqueue this `warmup` Queue:
+`sendQueue()`, `deferQueue()`, `startWorkflow()`, `deferWorkflow()`, `runSandboxTask()`, or `runBrowser()` runs at module scope, once, outside a request. ViteHub reads host bindings and `waitUntil` from the active request, so on Cloudflare and Vercel the call can fail or the job can be dropped. The examples enqueue this `warmup` Queue:
 
 ```ts [server/queues/warmup.ts]
 import { defineQueue } from 'vite-hub/queue'
@@ -732,17 +732,18 @@ The rule does not check test files.
 
 Code destructures `[error, value]` from an API that returns no tuple:
 
-- `useQueue()` returns the client and throws on failure.
+- `useQueue()` and `dynamicQueue.use()` return a Queue client. Its `send()` returns the tuple.
 - `deferWorkflow()` returns `void` and logs start failures.
 
 ```ts [server/api/welcome.post.ts] fragment
 import { useQueue } from 'vite-hub/queue'
 
 // Invalid
-const [error, queue] = await useQueue('welcome-email')
+const [error, queue] = useQueue('welcome-email')
 
 // Valid
-const queue = await useQueue('welcome-email')
+const queue = useQueue('welcome-email')
+const [sendError] = await queue.send({ email: 'ada@example.com' })
 ```
 
 The rule skips the calls that return `[error, value]`, such as `startWorkflow()`, `runSchedule()`, `runBrowser()`, `runSandboxTask()`, `runAgent()`, and `streamAgent()`.
@@ -772,7 +773,7 @@ export default defineWorkflow<{ email: string }>({
 
 **Use a valid portable cron expression.** Rule `vitehub/valid-schedule-cron`.
 
-`defineSchedule()` checks only that the cron has five fields. The rule checks a literal cron in `defineSchedule({ cron })`:
+This portability rule checks literal crons in `defineSchedule({ cron })`. Its checks overlap with, but do not match, the parser used by the Process Runtime:
 
 - each value is in its range: minute 0-59, hour 0-23, day of month 1-31, month 1-12, day of week 0-7
 - ranges do not run backwards, and steps are positive numbers
