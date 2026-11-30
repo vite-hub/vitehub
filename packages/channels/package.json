@@ -48,6 +48,11 @@
       "import": "./dist/server.js",
       "default": "./dist/server.js"
     },
+    "./simulator": {
+      "types": "./dist/simulator.d.ts",
+      "import": "./dist/simulator.js",
+      "default": "./dist/simulator.js"
+    },
     "./vite": {
       "types": "./dist/vite.d.ts",
       "import": "./dist/vite.js",
