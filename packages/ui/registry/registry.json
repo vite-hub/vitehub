@@ -45,6 +45,30 @@
       "description": "A button that copies text and shows a check for a moment."
     },
     {
+      "name": "message",
+      "type": "registry:component",
+      "title": "Message",
+      "description": "One turn of a conversation: avatar, header, content, and footer, aligned to the start or end."
+    },
+    {
+      "name": "bubble",
+      "type": "registry:component",
+      "title": "Bubble",
+      "description": "A frame for message text in five variants and a tone, with groups and reactions."
+    },
+    {
+      "name": "attachment",
+      "type": "registry:component",
+      "title": "Attachment",
+      "description": "A file with its upload status as a row or a tile, with media, actions, and a group that scrolls."
+    },
+    {
+      "name": "prompt-input",
+      "type": "registry:component",
+      "title": "Prompt input",
+      "description": "A chat input with file attachments and a submit button that follows the AI SDK chat status."
+    },
+    {
       "name": "button",
       "type": "registry:component",
       "title": "Button",
@@ -183,6 +207,72 @@
       "description": "An app layout: a sidebar of grouped links and a header that sticks to the top of the page."
     },
     {
+      "name": "motion",
+      "type": "registry:component",
+      "title": "Motion",
+      "description": "Text that morphs, a number that rolls, an icon that swaps, and a list whose items move into place. The motion engine comes from @vite-hub/ui/motion."
+    },
+    {
+      "name": "sync-status",
+      "type": "registry:component",
+      "title": "Sync status",
+      "description": "The save state of a document: loading, saving, saved, or not saved."
+    },
+    {
+      "name": "connection-status",
+      "type": "registry:component",
+      "title": "Connection status",
+      "description": "The state of a live connection, with a delay so a short drop does not flash."
+    },
+    {
+      "name": "progress",
+      "type": "registry:component",
+      "title": "Progress",
+      "description": "A bar for a known or unknown amount of work that finishes with a sweep."
+    },
+    {
+      "name": "drop-field",
+      "type": "registry:component",
+      "title": "Drop field",
+      "description": "A place to drop or pick files, with a grid of dots that leans toward the dragged file."
+    },
+    {
+      "name": "hold-to-delete",
+      "type": "registry:component",
+      "title": "Hold to delete",
+      "description": "A button that deletes on a long press and offers Undo before the real delete."
+    },
+    {
+      "name": "avatar-stack",
+      "type": "registry:component",
+      "title": "Avatar stack",
+      "description": "The people on a page as overlapping avatars, with a +N item."
+    },
+    {
+      "name": "marker",
+      "type": "registry:component",
+      "title": "Marker",
+      "description": "A short inline label with an icon, such as a branch or a step, and a separator."
+    },
+    {
+      "name": "relative-time",
+      "type": "registry:component",
+      "title": "Relative time",
+      "description": "When something happened as words that stay current, such as 5 minutes ago, with the full date in a tooltip."
+    },
+    {
+      "name": "filter-search",
+      "type": "registry:component",
+      "title": "Filter search",
+      "description": "A text box that turns typed words into filter choices through useChoices()."
+    },
+    {
+      "name": "device-frame",
+      "type": "registry:component",
+      "title": "Device frame",
+      "description": "A page at a phone's, a tablet's, or any size, with a device toolbar above it."
+    },
+    {
       "name": "example-status",
       "type": "registry:block",
       "title": "Status example",
@@ -193,6 +283,30 @@
       "type": "registry:block",
       "title": "Copy button example",
       "description": "An icon-only copy button and one with a label."
+    },
+    {
+      "name": "example-message",
+      "type": "registry:block",
+      "title": "Message example",
+      "description": "A question from the user and an answer with a header and footer."
+    },
+    {
+      "name": "example-bubble",
+      "type": "registry:block",
+      "title": "Bubble example",
+      "description": "A group of bubbles with a reaction and a button, and the outline and destructive variants."
+    },
+    {
+      "name": "example-attachment",
+      "type": "registry:block",
+      "title": "Attachment example",
+      "description": "Attachments in three sizes and statuses, and a group of chips."
+    },
+    {
+      "name": "example-prompt-input",
+      "type": "registry:block",
+      "title": "Prompt input example",
+      "description": "A prompt that takes text and files and shows what it sent."
     },
     {
       "name": "example-button",
@@ -331,6 +445,72 @@
       "type": "registry:block",
       "title": "App shell example",
       "description": "An app shell with a group of links and a group that opens."
+    },
+    {
+      "name": "example-motion",
+      "type": "registry:block",
+      "title": "Motion example",
+      "description": "A save button whose icon, label, count, and list move."
+    },
+    {
+      "name": "example-sync-status",
+      "type": "registry:block",
+      "title": "Sync status example",
+      "description": "Every sync state, and a custom label."
+    },
+    {
+      "name": "example-connection-status",
+      "type": "registry:block",
+      "title": "Connection status example",
+      "description": "Every connection state."
+    },
+    {
+      "name": "example-progress",
+      "type": "registry:block",
+      "title": "Progress example",
+      "description": "A known amount, an unknown amount, and done."
+    },
+    {
+      "name": "example-drop-field",
+      "type": "registry:block",
+      "title": "Drop field example",
+      "description": "A drop field for images that lists the picked files."
+    },
+    {
+      "name": "example-hold-to-delete",
+      "type": "registry:block",
+      "title": "Hold to delete example",
+      "description": "A row that hold to delete removes, and an icon button."
+    },
+    {
+      "name": "example-avatar-stack",
+      "type": "registry:block",
+      "title": "Avatar stack example",
+      "description": "Four people in a stack of three."
+    },
+    {
+      "name": "example-marker",
+      "type": "registry:block",
+      "title": "Marker example",
+      "description": "Markers with icons, a separator, an outline marker, and a link."
+    },
+    {
+      "name": "example-relative-time",
+      "type": "registry:block",
+      "title": "Relative time example",
+      "description": "A list of deploys with the time of each one."
+    },
+    {
+      "name": "example-filter-search",
+      "type": "registry:block",
+      "title": "Filter search example",
+      "description": "A filter box over a list of suppliers, with a local resolver."
+    },
+    {
+      "name": "example-device-frame",
+      "type": "registry:block",
+      "title": "Device frame example",
+      "description": "A page shown at the size of an iPhone."
     },
     {
       "name": "vitehub-ui-skill",

@@ -365,6 +365,10 @@ A runtime can combine read-only `sources` with `collections`. They share one nam
 
 ## Access
 
+::copy-prompt
+Add an `authorize` function to `defineContent()` in this app that decides who may read, edit, and publish. Follow https://vitehub.dev/docs/content/configure#access
+::
+
 `authorize` decides what a user may do. Every reader of published Content asks it for `read` on each request: `/api/content/**`, the [SEO routes](/docs/content/seo) except `/robots.txt`, and [preview URLs](/docs/content/preview). The [Console content editor](/docs/content/console) and the [Agent Capability](/docs/content/agent-capability) call it through `content.can()` for one collection. The Agent Capability passes the Auth user behind the Actor as `user`, and the Actor as `actor`.
 
 ```ts [server/content.ts] fragment

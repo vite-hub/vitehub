@@ -39,5 +39,6 @@ Then run `npx shadcn-vue@2.9 add @vitehub/<item>`, or pass the item URL. Install
 - `@vitehub/base`: the preset. It adds `theme` and `core`.
 - `@vitehub/theme`: the tokens, written into the app's CSS.
 - `@vitehub/core`: `vitehub.css` (the ui-sdk base CSS and the `--vh-*` tokens) and the live region helper. Every component item imports it.
-- `@vitehub/status`, `@vitehub/copy-button`: Vue components. shadcn-vue writes them to `components/vitehub/<item>/`. Import from that folder, for example `import { CopyButton } from "@/components/vitehub/copy-button"`.
+- `@vitehub/status`, `@vitehub/copy-button`, `@vitehub/sync-status`, `@vitehub/connection-status`, `@vitehub/progress`, `@vitehub/drop-field`, `@vitehub/hold-to-delete`, `@vitehub/avatar-stack`, `@vitehub/marker`, `@vitehub/relative-time`, `@vitehub/filter-search`, `@vitehub/device-frame`: Vue components. shadcn-vue writes them to `components/vitehub/<item>/`. Import from that folder, for example `import { CopyButton } from "@/components/vitehub/copy-button"`.
+- `@vitehub/motion`: `MorphText`, `RollNumber`, `SwapIcon`, and `MotionList`. The motion engine stays in npm: these items, and Progress, DropField, and HoldToDelete, add `@vite-hub/ui` and import `@vite-hub/ui/motion`. RelativeTime and FilterSearch also add `@vite-hub/ui`: they import the clock and the Choices parts from `@vite-hub/ui/headless`. An element other than the default one goes in the `#render` slot: bind `props` and render `children`.
 - `@vitehub/example-<item>`: one usage example for each component.
