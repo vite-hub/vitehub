@@ -1,8 +1,3 @@
-// Renders every part that uses a Nuxt UI component by name with the ui-sdk set (`uiSdkComponents`) and the kit style
-// family, in headless Chromium, and drives each one with the keyboard and the pointer. The page is `ui-sdk/`.
-//
-// Run: pnpm --filter @vite-hub/ui test:ui-sdk
-// Set UI_SDK_SCREENSHOTS=<dir> to save a screenshot of the page.
 import assert from "node:assert/strict"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
@@ -25,8 +20,6 @@ const server = await createServer({
   plugins: [
     registrySourceStyles(), vue(),
     {
-      // The page runs without Nuxt UI. The parts import a Nuxt UI component only for a name that no component replaces,
-      // so each of those imports becomes a component that fails the page when it renders.
       name: "no-nuxt-ui",
       enforce: "pre",
       resolveId: id => id.startsWith("@nuxt/ui/") ? `\0no-nuxt-ui:${id}` : undefined,
@@ -35,7 +28,6 @@ const server = await createServer({
         : undefined,
     },
     {
-      // The webContainer() runner of Workspace boots a WebContainer. The page boots a fake one, from the sources of its Vue composable.
       name: "fake-web-container",
       enforce: "pre",
       resolveId(id, importer) {
@@ -96,7 +88,6 @@ test("buttons carry the kit button slot, and a part's own name in data-part", as
   assert.equal(await copy.getAttribute("data-slot"), "button")
   assert.equal(await copy.getAttribute("data-part"), "copy-button")
   assert.equal(await copy.getAttribute("data-variant"), "ghost")
-  // The kit draws a ghost button without a border or a fill.
   const style = await copy.evaluate(element => getComputedStyle(element))
   assert.equal(style.borderTopColor, "rgba(0, 0, 0, 0)")
   assert.equal(style.backgroundColor, "rgba(0, 0, 0, 0)")
@@ -142,7 +133,6 @@ test("AttachmentAction runs with Space", async () => {
   await part("Attachment").getByRole("button", { name: "Remove notes.txt" }).focus()
   await page.keyboard.press("Space")
   await page.keyboard.press("Enter")
-  // One press, one action.
   assert.deepEqual((await events()).filter(event => event === "attachment:remove"), ["attachment:remove", "attachment:remove"])
 })
 
@@ -199,8 +189,9 @@ test("CommentToolbar and CommentList toggle their buttons", async () => {
   assert.equal(await mode.getAttribute("data-variant"), "solid")
   await page.keyboard.press("Enter")
   assert.equal(await mode.getAttribute("aria-pressed"), "false")
-  const scopes = part("CommentList").locator("[data-part=comment-list-scope]")
-  const off = scopes.nth((await scopes.evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-pressed")))).indexOf("false"))
+  const scopes = part("CommentList").getByRole("group", { name: "Scope" })
+  const off = scopes.getByRole("button", { name: "All pages" })
+  assert.equal(await off.getAttribute("aria-pressed"), "false")
   await off.focus()
   await page.keyboard.press("Space")
   assert.equal(await off.getAttribute("aria-pressed"), "true")
@@ -310,7 +301,6 @@ test("Workspace: the examples menu and the More actions menu work with the keybo
   await page.keyboard.press("Enter")
   await menu.waitFor({ state: "hidden" })
   await container.getByRole("button", { name: "Example: Blob" }).waitFor()
-  // More actions: Escape closes the menu and focus goes back to its trigger.
   const more = container.getByRole("button", { name: "More actions" })
   await more.focus()
   await page.keyboard.press("Enter")
