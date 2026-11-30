@@ -1,4 +1,4 @@
-import { createSSRApp, defineComponent } from "vue"
+import { createSSRApp } from "vue"
 import { renderToString } from "vue/server-renderer"
 import { describe, expect, it, vi } from "vitest"
 
@@ -17,16 +17,9 @@ vi.mock("../src/console/runtime/client/toast", () => ({ useConsoleToast: () => (
 import AccountSnippet from "../src/console/runtime/components/console-account-snippet.vue"
 
 async function renderSnippet(): Promise<{ html: string, tabs: string[] }> {
-  const tabs: string[] = []
-  const app = createSSRApp(AccountSnippet)
-  app.component("UTabs", defineComponent({
-    props: { items: { type: Array, default: () => [] } },
-    setup(props) {
-      for (const item of props.items) tabs.push(String(Reflect.get(Object(item), "label")))
-      return () => null
-    },
-  }))
-  return { html: await renderToString(app), tabs }
+  const html = await renderToString(createSSRApp(AccountSnippet))
+  const tabs = [...html.replaceAll(/<!--.*?-->/gs, "").matchAll(/<span[^>]*data-slot="label"[^>]*>([^<]*)<\/span>/g)].map(match => match[1]!.trim())
+  return { html, tabs }
 }
 
 describe("Link app snippet", () => {

@@ -15,8 +15,9 @@ import { computed, provide, useId } from "vue";
 import Icon from "./console-icon.vue";
 
 /**
- * A Console dialog on ui-sdk: a centered modal, or with `sheet` a panel on the right. It has the props and slots of Nuxt
- * UI's `UModal` and `USlideover` that the Console used. The title, the description, and a Close button make the header;
+ * A Console dialog on ui-sdk: a centered modal, or with `sheet` a panel on the right, or on the left with `sheet:
+ * "left"`. It has the props and slots of Nuxt UI's `UModal` and `USlideover` that the Console used. The title, the
+ * description, and a Close button make the header;
  * `body` and `footer` follow. `content` replaces all three and keeps the title and the description for screen readers.
  * `role="alertdialog"` renders an alert dialog, which an outside press does not close. The look comes from
  * `client/overlay.css`, and `ui` adds classes to each part.
@@ -25,6 +26,7 @@ import Icon from "./console-icon.vue";
  * Escape closes such a menu first and leaves the dialog open.
  */
 export interface ConsoleDialogUI {
+  backdrop?: string;
   content?: string;
   header?: string;
   title?: string;
@@ -37,7 +39,7 @@ const props = withDefaults(
   defineProps<{
     title?: string;
     description?: string;
-    sheet?: boolean;
+    sheet?: boolean | "left";
     role?: "dialog" | "alertdialog";
     dismissible?: boolean;
     close?: boolean | { disabled?: boolean };
@@ -94,11 +96,11 @@ function onOpenChangeComplete(next: boolean) {
     @open-change="onOpenChange"
     @open-change-complete="onOpenChangeComplete"
   >
-    <component :is="parts.backdrop" class="console-dialog__backdrop" :class="{ 'console-dialog__backdrop--sheet': sheet }" />
+    <component :is="parts.backdrop" class="console-dialog__backdrop" :class="[{ 'console-dialog__backdrop--sheet': sheet }, ui.backdrop]" />
     <component
       :is="parts.content"
       class="console-dialog"
-      :class="[sheet ? 'console-dialog--sheet' : 'console-dialog--modal', ui.content]"
+      :class="[sheet ? 'console-dialog--sheet' : 'console-dialog--modal', { 'console-dialog--sheet-left': sheet === 'left' }, ui.content]"
       :data-console-portal="portal"
       :initial-focus="initialFocus"
     >

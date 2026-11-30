@@ -26,6 +26,10 @@
     @apply inset-y-0 start-auto end-0 m-0 h-auto max-h-none w-full max-w-none sm:max-w-md sm:shadow-lg sm:ring sm:ring-default;
   }
 
+  .console-dialog--sheet-left {
+    @apply start-0 end-auto;
+  }
+
   .console-dialog__header {
     @apply flex min-h-0 shrink-0 items-center gap-1.5 px-4 pt-4 pb-2 last:pb-4 sm:px-6 sm:pt-6 sm:pb-3 sm:last:pb-6;
   }

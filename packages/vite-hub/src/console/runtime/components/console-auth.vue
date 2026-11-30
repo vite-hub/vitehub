@@ -40,6 +40,9 @@ import ConsoleDialog from "./console-dialog.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleAvatar from "./console-avatar.vue";
+import ConsoleTabs from "./console-tabs.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 const props = defineProps<{ sectionsBase: string }>();
 // The rail's Search button and Cmd+K open the search of the page. Its API routes sit next to the sections route.
 const apiBase = props.sectionsBase.replace(/\/sections$/, "");
@@ -253,14 +256,13 @@ onBeforeUnmount(() => {
 </script>
 <template>
     <ConsoleSearch :agents-base="`${apiBase}/agents`" :definitions-base="`${apiBase}/definitions`" :kv-base="`${apiBase}/kv`" :search-base="`${apiBase}/search`" :sections-base="sectionsBase" />
-    <UDashboardPanel id="auth">
+    <ConsoleDashboardPanel id="auth">
       <template #header>
         <ConsolePageHeader title="Auth" :toggle="false">
           <template #tabs>
-            <UTabs
+            <ConsoleTabs
               :model-value="page"
               :items="pageItems"
-              :content="false"
               aria-label="Auth pages"
               class="w-max"
               @update:model-value="choosePage"
@@ -412,7 +414,7 @@ onBeforeUnmount(() => {
                         class="flex max-w-72 items-center gap-2 rounded-md text-left after:absolute after:inset-0"
                         @click="selectedUser = user.id"
                       >
-                        <UAvatar :src="user.image ?? undefined" :alt="user.name" size="sm" /><span
+                        <ConsoleAvatar :src="user.image ?? undefined" :alt="user.name" size="sm" /><span
                           class="min-w-0"
                           ><span class="block truncate font-medium text-highlighted">{{
                             user.name
@@ -566,7 +568,7 @@ onBeforeUnmount(() => {
           </div>
         </main>
       </template>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
     <ConsoleAuthDetail
       v-if="description"
       :id="selectedUser"

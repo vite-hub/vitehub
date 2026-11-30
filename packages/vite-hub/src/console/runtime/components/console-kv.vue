@@ -23,6 +23,7 @@ import ConsoleInput from "./console-input.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleTextarea from "./console-textarea.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 interface KVListResponse {
   cursor?: string;
@@ -421,7 +422,7 @@ onBeforeUnmount(() => {
       :sections-base="sectionsBase"
     />
 
-    <UDashboardPanel id="kv-value">
+    <ConsoleDashboardPanel id="kv-value">
       <ConsolePageHeader title="KV" :description="stores.length > 1 ? undefined : selectedStore" :toggle="false">
         <template #right>
                     <ConsoleTooltip text="Refresh keys">
@@ -528,7 +529,7 @@ onBeforeUnmount(() => {
            />
         </section>
       </div>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
 
     <ConsoleConfirm v-model:open="removeOpen" title="Delete this key?" confirm-label="Delete" destructive :loading="removing" @confirm="confirmRemove">
       <p>

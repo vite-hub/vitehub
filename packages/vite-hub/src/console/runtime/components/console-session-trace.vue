@@ -5,7 +5,8 @@ import { Button } from "@ui-sdk/vue/button";
 import { CopyButton } from "@vite-hub/ui";
 import { useConsoleWordWrap } from "./console-wrap";
 const wordWrap = useConsoleWordWrap();
-import type { SplitterItem } from "@nuxt/ui";
+import { Resizable, ResizableHandle, ResizablePanel } from "@ui-sdk/vue/resizable";
+import { rekaLayoutStorage } from "./console-session-trace-layout";
 import type { AgentInvocationView } from "./invocation";
 import { computed, ref, watch } from "vue";
 import {
@@ -84,26 +85,8 @@ const filteredSpans = computed(() => {
 const selectedSpan = computed(
   () => spans.value.find((span) => span.id === selectedSpanId.value) ?? spans.value[0],
 );
-const tracePanels = computed<SplitterItem[]>(() => [
-  {
-    id: "waterfall",
-    slot: "waterfall",
-    defaultSize: selectedSpan.value ? 65 : 100,
-    minSize: 25,
-    class: "h-full min-h-0 min-w-0 overflow-hidden",
-  },
-  ...(selectedSpan.value
-    ? [
-        {
-          id: "detail",
-          slot: "detail",
-          defaultSize: 35,
-          minSize: 20,
-          class: "h-full min-h-0 min-w-0 overflow-hidden",
-        },
-      ]
-    : []),
-]);
+/** The saved layout keeps the key and format that Nuxt UI used, so users keep their layout. */
+const traceLayoutStorage = rekaLayoutStorage("vitehub-session-trace-layout", ["waterfall", "detail"]);
 const selectedAttributes = computed(() =>
   selectedSpan.value
     ? {
@@ -525,15 +508,19 @@ const selectedAttributesText = () => JSON.stringify(selectedAttributes.value, nu
 </script>
 
 <template>
-  <USplitter
+  <Resizable
     id="session-trace-layout"
     auto-save-id="vitehub-session-trace-layout"
-    :items="tracePanels"
+    :storage="traceLayoutStorage"
     orientation="vertical"
-    :ui="{ handle: 'h-1' }"
     class="session-trace"
   >
-    <template #waterfall>
+    <ResizablePanel
+      id="waterfall"
+      :default-size="selectedSpan ? 65 : 100"
+      :min-size="25"
+      class="session-trace__panel"
+    >
       <div class="session-trace__waterfall">
         <div class="session-trace__search">
           <ConsoleInput
@@ -600,45 +587,51 @@ const selectedAttributesText = () => JSON.stringify(selectedAttributes.value, nu
           </div>
         </div>
       </div>
-    </template>
+    </ResizablePanel>
 
-    <template #resize-handle>
-      <span
-        class="pointer-events-none absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-(--border) transition-colors group-hover:bg-(--ui-border-accented)"
-      />
-    </template>
+    <template v-if="selectedSpan">
+      <ResizableHandle
+        id="session-trace-layout-handle-0"
+        aria-label="Resize span details"
+        class="group relative h-1 shrink-0 cursor-row-resize data-[disabled]:cursor-default"
+      >
+        <span
+          class="pointer-events-none absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-(--border) transition-colors group-hover:bg-(--ui-border-accented) group-data-[hovering]:bg-(--ui-border-accented) group-data-[dragging]:bg-(--ui-border-accented)"
+        />
+      </ResizableHandle>
 
-    <template #detail>
-      <aside v-if="selectedSpan" class="session-trace__detail" :data-wrap="wordWrap">
-        <header class="session-trace__detail-head">
-          <strong
-            ><i :data-status="selectedSpan.status" />Span {{ shortId(selectedSpan.id) }}</strong
-          >
-          <Button aria-label="Wrap lines" :aria-pressed="wordWrap" data-variant="ghost" data-size="xs" @click="wordWrap = !wordWrap"><Icon name="i-lucide-wrap-text" data-slot="leadingIcon" /><span data-slot="label">Wrap</span></Button>
-          <CopyButton :key="selectedSpan.id" :value="selectedAttributesText" label="Copy attributes" size="xs" />
-        </header>
-        <section class="session-trace__summary">
-          <span>{{ selectedSpan.operation.replaceAll("_", " ") }} · {{ selectedSpan.status }}</span>
-          <h3><Icon :name="selectedSpan.icon" />{{ selectedSpan.name }}</h3>
-          <ConsoleStatGrid :items="summaryFacts" :columns="3" label="Span summary">
-            <template #value="{ item }"><span :class="item.label === 'Duration' ? '' : 'font-mono text-xs'">{{ item.value }}</span></template>
-          </ConsoleStatGrid>
-        </section>
-        <div class="session-trace__field-search">
-          <ConsoleInput
-            v-model="fieldQuery"
-            icon="i-lucide-search"
-            placeholder="Search fields…"
-          />
-        </div>
-        <div class="session-trace__fields">
-          <section v-for="[key, value] in filteredAttributes" :key="key">
-            <span>{{ key }}</span>
-            <pre>{{ displayValue(value) }}</pre>
+      <ResizablePanel id="detail" :default-size="35" :min-size="20" class="session-trace__panel">
+        <aside class="session-trace__detail" :data-wrap="wordWrap">
+          <header class="session-trace__detail-head">
+            <strong
+              ><i :data-status="selectedSpan.status" />Span {{ shortId(selectedSpan.id) }}</strong
+            >
+            <Button aria-label="Wrap lines" :aria-pressed="wordWrap" data-variant="ghost" data-size="xs" @click="wordWrap = !wordWrap"><Icon name="i-lucide-wrap-text" data-slot="leadingIcon" /><span data-slot="label">Wrap</span></Button>
+            <CopyButton :key="selectedSpan.id" :value="selectedAttributesText" label="Copy attributes" size="xs" />
+          </header>
+          <section class="session-trace__summary">
+            <span>{{ selectedSpan.operation.replaceAll("_", " ") }} · {{ selectedSpan.status }}</span>
+            <h3><Icon :name="selectedSpan.icon" />{{ selectedSpan.name }}</h3>
+            <ConsoleStatGrid :items="summaryFacts" :columns="3" label="Span summary">
+              <template #value="{ item }"><span :class="item.label === 'Duration' ? '' : 'font-mono text-xs'">{{ item.value }}</span></template>
+            </ConsoleStatGrid>
           </section>
-          <ConsoleEmpty v-if="filteredAttributes.length === 0" variant="naked" icon="i-lucide-search" title="No fields match this search" />
-        </div>
-      </aside>
+          <div class="session-trace__field-search">
+            <ConsoleInput
+              v-model="fieldQuery"
+              icon="i-lucide-search"
+              placeholder="Search fields…"
+            />
+          </div>
+          <div class="session-trace__fields">
+            <section v-for="[key, value] in filteredAttributes" :key="key">
+              <span>{{ key }}</span>
+              <pre>{{ displayValue(value) }}</pre>
+            </section>
+            <ConsoleEmpty v-if="filteredAttributes.length === 0" variant="naked" icon="i-lucide-search" title="No fields match this search" />
+          </div>
+        </aside>
+      </ResizablePanel>
     </template>
-  </USplitter>
+  </Resizable>
 </template>

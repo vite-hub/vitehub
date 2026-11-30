@@ -25,11 +25,11 @@ function mountSetup() {
   return shallowMount<typeof Setup, SetupComponent>(Setup, {
     props: { agentsBase: "/agents", definitionsBase: "/definitions", kvBase: "/kv", searchBase: "/search", sectionsBase: "/sections" },
     global: { stubs: {
-      UDashboardPanel: { template: "<div><slot /></div>" },
-      UTooltip: { template: "<slot />" },
+      ConsoleDashboardPanel: { template: "<div><slot /></div>" },
+      ConsoleTooltip: { template: "<slot />" },
       Button: ButtonStub,
       ConsoleInput: { props: ["modelValue"], template: "<input :value='modelValue' @input='$emit(\"update:modelValue\", $event.target.value)' />" },
-      ULink: true, UAlert: { props: ["title", "description"], template: "<div>{{ title }} {{ description }}</div>" },
+      ConsoleAlert: { props: ["title", "description"], template: "<div>{{ title }} {{ description }}</div>" },
     } },
   })
 }

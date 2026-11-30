@@ -19,6 +19,7 @@ import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 interface CacheEntry {
   expired: boolean;
@@ -230,7 +231,7 @@ onBeforeUnmount(() => {
       :sections-base="sectionsBase"
     />
 
-    <UDashboardPanel id="cache-entry">
+    <ConsoleDashboardPanel id="cache-entry">
       <ConsolePageHeader title="Cache" :toggle="false">
         <template #right>
           <ConsoleTooltip text="Refresh entries">
@@ -345,7 +346,7 @@ onBeforeUnmount(() => {
            />
         </section>
       </div>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
 
     <ConsoleConfirm
       v-model:open="removeOpen"

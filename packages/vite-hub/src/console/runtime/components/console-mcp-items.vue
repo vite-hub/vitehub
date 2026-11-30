@@ -14,6 +14,9 @@ import ConsoleState from "./console-state.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleMcpConnection, ConsoleMcpListKind, ConsoleMcpOutcome } from "../mcp-client";
+import ConsoleBadge from "./console-badge.vue";
+import ConsoleAvatar from "./console-avatar.vue";
+import ConsoleKbd from "./console-kbd.vue";
 
 /**
  * The tools, resources, or prompts of one connection: a filterable list, and the selected item with its arguments and
@@ -255,7 +258,7 @@ onBeforeUnmount(() => request?.abort());
           <Button class="-ms-2 w-fit lg:hidden" data-variant="ghost" data-size="xs" @click="selected = undefined"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /><span data-slot="label">{{ `All ${nouns[kind]}` }}</span></Button>
           <div class="flex flex-wrap items-center gap-2">
             <h3 class="min-w-0 break-all font-mono text-sm font-semibold text-highlighted">{{ text(current.name) || text(current.uriTemplate) }}</h3>
-            <UBadge v-for="hint in consoleMcpToolHints(current)" :key="hint.label" :color="hint.tone" size="sm" :label="hint.label" />
+            <ConsoleBadge v-for="hint in consoleMcpToolHints(current)" :key="hint.label" :color="hint.tone" size="sm" :label="hint.label" />
             <span v-if="text(current.mimeType)" class="font-mono text-xs text-dimmed">{{ text(current.mimeType) }}</span>
           </div>
           <p v-if="text(current.title) && text(current.title) !== text(current.name)" class="text-[13px] font-medium text-default">{{ text(current.title) }}</p>
@@ -274,7 +277,7 @@ onBeforeUnmount(() => request?.abort());
 
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
           <Button data-variant="solid" data-size="sm" :disabled="(isTemplate && !templateUri.trim()) || running" :aria-busy="running || undefined" @click="run"><Icon v-if="running" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-play" data-slot="leadingIcon" /><span data-slot="label">{{ action }}</span></Button>
-          <span class="hidden text-xs text-dimmed sm:inline"><UKbd value="meta" size="sm" /> <UKbd value="enter" size="sm" /></span>
+          <span class="hidden text-xs text-dimmed sm:inline"><ConsoleKbd value="meta" size="sm" /> <ConsoleKbd value="enter" size="sm" /></span>
           <div v-if="peers.length > 1" class="flex min-w-0 flex-wrap items-center gap-1.5 sm:ms-auto" role="group" aria-label="Run as">
             <span class="text-xs text-dimmed">Run as</span>
             <Button
@@ -286,7 +289,7 @@ onBeforeUnmount(() => request?.abort());
               data-size="xs"
               @click="toggleRunAs(peer.id)"
             >
-              <UAvatar :src="peer.identity?.picture" :alt="consoleMcpAccount(peer).primary" :text="consoleInitials(consoleMcpAccount(peer).primary)" size="3xs" />
+              <ConsoleAvatar :src="peer.identity?.picture" :alt="consoleMcpAccount(peer).primary" :text="consoleInitials(consoleMcpAccount(peer).primary)" size="3xs" />
               <span class="max-w-32 truncate">{{ consoleMcpAccount(peer).primary }}</span>
             </Button>
           </div>
@@ -295,7 +298,7 @@ onBeforeUnmount(() => request?.abort());
         <div v-if="shownResults.length" class="grid gap-3" :class="shownResults.length > 1 ? '@3xl:grid-cols-2' : ''" aria-live="polite">
           <article v-for="{ connection: peer, result } in shownResults" :key="peer.id" class="grid min-w-0 content-start gap-3 rounded-lg border border-default p-3">
             <header v-if="shownResults.length > 1" class="flex min-w-0 items-center gap-2">
-              <UAvatar :src="peer.identity?.picture" :alt="consoleMcpAccount(peer).primary" :text="consoleInitials(consoleMcpAccount(peer).primary)" size="2xs" />
+              <ConsoleAvatar :src="peer.identity?.picture" :alt="consoleMcpAccount(peer).primary" :text="consoleInitials(consoleMcpAccount(peer).primary)" size="2xs" />
               <span class="truncate text-[13px] font-medium text-highlighted">{{ consoleMcpAccount(peer).primary }}</span>
               <span v-if="consoleMcpAccount(peer).secondary" class="truncate text-xs text-dimmed">{{ consoleMcpAccount(peer).secondary }}</span>
             </header>

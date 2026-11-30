@@ -27,6 +27,7 @@ import ConsoleSectionIcon from "./console-section-icon.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 const props = defineProps<{
   agentsBase: string;
@@ -194,7 +195,7 @@ onBeforeUnmount(() => {
       :sections-base="sectionsBase"
     />
 
-    <UDashboardPanel id="console-home">
+    <ConsoleDashboardPanel id="console-home">
       <template #header>
         <ConsolePageHeader title="Overview" :toggle="false">
           <template v-if="siteUrl || commentsEnabled" #right>
@@ -393,7 +394,7 @@ onBeforeUnmount(() => {
           </div>
         </main>
       </template>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
 </template>
 
 <style>

@@ -18,6 +18,7 @@ import ConsoleSettings from "./console-settings.vue";
 import ConsoleDialog from "./console-dialog.vue";
 import ConsoleMenu from "./console-menu.vue";
 import type { ConsoleMenuItem } from "./console-overlay";
+import ConsoleAlert from "./console-alert.vue";
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -187,7 +188,7 @@ async function copyRevealed(): Promise<void> {
         </ConsoleField>
       </div>
 
-      <UAlert
+      <ConsoleAlert
         v-if="state?.off"
         color="neutral"
         variant="subtle"

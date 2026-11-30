@@ -28,6 +28,9 @@ import ConsoleSidebarItem from "./console-sidebar-item.vue";
 import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleToaster from "./console-toaster.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
+import ConsoleDashboardNavbar from "./console-dashboard-navbar.vue";
+import ConsoleDashboardGroup from "./console-dashboard-group.vue";
 
 const views = inject(consoleAccountViewsKey, {});
 const pageCode = {
@@ -149,7 +152,7 @@ async function retry(): Promise<void> {
 </script>
 
 <template>
-  <UDashboardGroup class="vitehub-console vitehub-account-shell" unit="rem" storage="local" storage-key="vitehub-console-account">
+  <ConsoleDashboardGroup class="vitehub-console vitehub-account-shell" unit="rem" storage-key="vitehub-console-account">
     <a href="#vitehub-account-main" class="vitehub-console__skip-link">Skip to content</a>
     <ConsoleSidebar :home-href="pagePath('home')" home-label="ViteHub, all apps" :team="team?.name" :search="false" @home="follow($event, () => showConsoleAccountPage('home'))">
       <template v-if="page === 'app' && projects.current.value" #app>
@@ -198,9 +201,9 @@ async function retry(): Promise<void> {
       </template>
     </ConsoleSidebar>
 
-    <UDashboardPanel id="console-account-page" :ui="{ body: 'p-0 sm:p-0' }">
+    <ConsoleDashboardPanel id="console-account-page" body-class="flex flex-col flex-1 overflow-y-auto min-h-0 gap-0 sm:gap-0 p-0 sm:p-0">
       <template #header>
-        <UDashboardNavbar :as="{ title: 'div' }" :ui="{ root: 'border-b border-default' }" :toggle="false">
+        <ConsoleDashboardNavbar title-tag="div">
           <template #leading>
             <ConsoleSidebarTrigger />
           </template>
@@ -216,7 +219,7 @@ async function retry(): Promise<void> {
               <h1 id="vitehub-account-title" tabindex="-1" class="truncate font-semibold text-highlighted outline-none">{{ title }}</h1>
             </span>
           </template>
-        </UDashboardNavbar>
+        </ConsoleDashboardNavbar>
       </template>
       <template #body>
         <main id="vitehub-account-main" tabindex="-1" class="vitehub-console-page outline-none">
@@ -249,11 +252,11 @@ async function retry(): Promise<void> {
           </div>
         </main>
       </template>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
 
     <ConsoleAccountLink v-if="!(page === 'app' && projects.current.value)" v-model:open="projects.linkOpen.value" />
     <ConsoleToaster />
-  </UDashboardGroup>
+  </ConsoleDashboardGroup>
 </template>
 
 <style>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { RollNumber } from "@vite-hub/ui";
 import { computed, useId, useTemplateRef } from "vue";
+import ConsoleBadge from "./console-badge.vue";
 
 /**
  * A titled section inside a Console page or detail panel, such as "Sessions" in a user or "Breakdown" in Usage. Every
@@ -55,7 +56,7 @@ defineExpose({
           class="flex min-w-0 scroll-mt-4 items-center gap-2 text-sm font-medium text-highlighted"
         >
           <span class="min-w-0 break-words">{{ title }}</span>
-          <UBadge v-if="count !== undefined" class="tabular-nums"><RollNumber v-if="typeof count === 'number'" :value="count" /><template v-else>{{ count }}</template></UBadge>
+          <ConsoleBadge v-if="count !== undefined" class="tabular-nums"><RollNumber v-if="typeof count === 'number'" :value="count" /><template v-else>{{ count }}</template></ConsoleBadge>
           <slot name="title" />
         </component>
         <p v-if="description" class="mt-0.5 text-xs text-pretty text-muted">{{ description }}</p>

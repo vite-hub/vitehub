@@ -21,6 +21,9 @@ import ConsoleDialog from "./console-dialog.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleTabs from "./console-tabs.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
+import ConsoleDashboardSidebar from "./console-dashboard-sidebar.vue";
 
 interface SchemaLine {
   id: string;
@@ -357,7 +360,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <UDashboardSidebar
+    <ConsoleDashboardSidebar
       id="console-navigation"
       class="vitehub-console__nav"
       v-model:open="sidebarOpen"
@@ -366,7 +369,6 @@ onBeforeUnmount(() => {
       :min-size="13"
       :max-size="26"
       :menu="{ title: 'Database', description: 'Inspect tables and relationships.' }"
-      :ui="{ body: 'gap-0 overflow-hidden p-0' }"
       resizable
     >
       <template #header="{ collapsed }">
@@ -410,7 +412,7 @@ onBeforeUnmount(() => {
           </template>
         </nav>
       </template>
-    </UDashboardSidebar>
+    </ConsoleDashboardSidebar>
 
     <ConsoleSearch
       :agents-base="agentsBase"
@@ -420,7 +422,7 @@ onBeforeUnmount(() => {
       :sections-base="sectionsBase"
     />
 
-    <UDashboardPanel id="database-inspector">
+    <ConsoleDashboardPanel id="database-inspector">
       <ConsolePageHeader
         :title="view === 'schema' ? 'Schema' : selectedTable?.name || 'Database'"
         :description="database?.database"
@@ -429,7 +431,7 @@ onBeforeUnmount(() => {
           <span class="hidden text-xs text-dimmed sm:inline">Read-only</span>
         </template>
         <template #tabs>
-          <UTabs :model-value="view" :items="viewItems" :content="false" aria-label="View" @update:model-value="selectView" />
+          <ConsoleTabs :model-value="view" :items="viewItems" aria-label="View" @update:model-value="selectView" />
         </template>
       </ConsolePageHeader>
 
@@ -557,7 +559,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </main>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
     <ConsoleDialog
       v-model:open="rowOpen"
       sheet

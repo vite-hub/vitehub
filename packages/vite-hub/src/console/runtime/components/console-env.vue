@@ -24,6 +24,8 @@ import Icon from "./console-icon.vue";
 import ConsoleDialog from "./console-dialog.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleSelect from "./console-select.vue";
+import ConsoleAlert from "./console-alert.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 const descriptionSchema = v.object({
   entries: v.array(
@@ -183,7 +185,7 @@ onBeforeUnmount(() => request?.abort());
       :search-base="searchBase"
       :sections-base="sectionsBase"
     />
-    <UDashboardPanel id="env">
+    <ConsoleDashboardPanel id="env">
       <ConsolePageHeader title="Env" :toggle="false">
         <template #right>
           <Button
@@ -257,7 +259,7 @@ onBeforeUnmount(() => request?.abort());
           :description="attentionOnly && !search.trim() ? 'No values match the filters.' : `No variables match “${search.trim() || source}”.`"
          />
         <main v-else class="vitehub-console-page grid gap-6">
-          <UAlert v-if="fix" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="fix.title" :ui="{ description: 'mt-2 grid gap-2 text-default' }">
+          <ConsoleAlert v-if="fix" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="fix.title" description-class="mt-2 grid gap-2 text-default">
             <template #description>
               <template v-for="step in fix.steps" :key="step.text">
                 <ConsoleCopyPrompt v-if="step.command" :prompt="consoleEnvPushPrompt(step.command)">
@@ -270,7 +272,7 @@ onBeforeUnmount(() => request?.abort());
                 <p v-else class="text-pretty"><ConsoleCodeText :text="step.text" /></p>
               </template>
             </template>
-          </UAlert>
+          </ConsoleAlert>
           <section
             v-for="group in groups"
             :key="group.name ?? '(undisclosed)'"
@@ -324,7 +326,7 @@ onBeforeUnmount(() => request?.abort());
           </section>
         </main>
       </div>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
     <ConsoleDialog
       v-model:open="detailOpen"
       sheet

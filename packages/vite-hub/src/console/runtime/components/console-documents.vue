@@ -39,6 +39,10 @@ const ConsoleDocumentEditor = defineAsyncComponent({
 import type { ConsoleDocumentOverview, ConsoleDocumentState } from "../client/documents";
 import type { ConsoleMediaInfo } from "../client/media-library";
 import type { ConsoleContributedSection, ConsoleDocumentCollection, ConsoleDocumentSetup, ConsoleSectionPage } from "../definitions";
+import ConsoleAlert from "./console-alert.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
+import ConsoleDashboardCollapse from "./console-dashboard-collapse.vue";
+import ConsoleDashboardSidebar from "./console-dashboard-sidebar.vue";
 
 /**
  * Document editor section: the section sidebar with its pages and collections, then the selected page, the documents of
@@ -302,7 +306,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <UDashboardSidebar
+    <ConsoleDashboardSidebar
       v-if="!setup?.sourceHeadsOnly"
       id="console-navigation"
       v-model:open="sidebarOpen"
@@ -313,7 +317,6 @@ onBeforeUnmount(() => {
       :min-size="12"
       :max-size="24"
       :menu="{ title: details.label, description: details.description }"
-      :ui="{ body: 'gap-0 overflow-hidden p-0' }"
       collapsible
       resizable
     >
@@ -324,11 +327,11 @@ onBeforeUnmount(() => {
             <Button aria-label="Reload collections and counts" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="reload"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </ConsoleTooltip>
           <ConsoleTooltip text="Collapse sidebar">
-            <UDashboardSidebarCollapse class="hidden lg:inline-flex" size="xs" aria-label="Collapse sidebar" />
+            <ConsoleDashboardCollapse class="hidden lg:inline-flex" size="xs" aria-label="Collapse sidebar" />
           </ConsoleTooltip>
         </div>
         <ConsoleTooltip v-else text="Expand sidebar" side="right">
-          <UDashboardSidebarCollapse class="mx-auto" size="sm" aria-label="Expand sidebar" />
+          <ConsoleDashboardCollapse class="mx-auto" size="sm" aria-label="Expand sidebar" />
         </ConsoleTooltip>
       </template>
 
@@ -350,7 +353,7 @@ onBeforeUnmount(() => {
           <p v-if="!collapsed && pages.length && showCollections" class="vitehub-console__section-heading">Collections</p>
           <div v-else-if="pages.length && showCollections" class="vitehub-console__section-rule" aria-hidden="true" />
           <div v-if="!collapsed && error && isConsoleSignInRequired(error)" class="px-1 pb-2">
-            <UAlert
+            <ConsoleAlert
               color="neutral"
               icon="i-lucide-log-in"
               title="Sign in to edit"
@@ -359,7 +362,7 @@ onBeforeUnmount(() => {
             />
           </div>
           <div v-else-if="!collapsed && error" class="px-1 pb-2">
-            <UAlert
+            <ConsoleAlert
               color="error"
               icon="i-lucide-cloud-off"
               title="Couldn't load collections"
@@ -435,7 +438,7 @@ onBeforeUnmount(() => {
           </template>
         </nav>
       </template>
-    </UDashboardSidebar>
+    </ConsoleDashboardSidebar>
 
     <ConsoleSearch
       :agents-base="agentsBase"
@@ -446,7 +449,7 @@ onBeforeUnmount(() => {
       @changed="changes++"
     />
 
-    <UDashboardPanel :id="`${section}-documents`">
+    <ConsoleDashboardPanel :id="`${section}-documents`">
       <ConsoleDocumentDashboard
         v-if="page?.view.kind === 'document-dashboard'"
         :client="client"
@@ -543,6 +546,6 @@ onBeforeUnmount(() => {
            />
         </div>
       </template>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
     <ConsoleMediaPicker v-if="hasMedia" ref="mediaPicker" :client="mediaClient" :section="section" />
 </template>

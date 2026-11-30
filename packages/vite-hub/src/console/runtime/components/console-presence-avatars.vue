@@ -6,6 +6,7 @@ import { consoleLiveLabel } from "../client/presence";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleDocumentSession, ConsoleDocumentSessionUser } from "../client/documents";
+import ConsoleAvatar from "./console-avatar.vue";
 
 /**
  * Who else has a document open, as overlapping avatars: the first three, then `+N`. Editors come first. In a header each
@@ -61,8 +62,8 @@ const label = computed(() => people.value.map(describe).join(", "));
         :class="[index ? '-ms-1.5' : '', session.kind === 'view' ? 'opacity-60' : '']"
         :style="{ zIndex: shown.length - index }"
       >
-        <UAvatar v-if="session.kind === 'live'" icon="i-lucide-users" :alt="describe(session)" :size="variant === 'row' ? '2xs' : 'xs'" />
-        <UAvatar v-else :src="session.user.image" :text="consoleInitials(session.user.name)" :alt="session.user.name" :size="variant === 'row' ? '2xs' : 'xs'" />
+        <ConsoleAvatar v-if="session.kind === 'live'" icon="i-lucide-users" :alt="describe(session)" :size="variant === 'row' ? '2xs' : 'xs'" />
+        <ConsoleAvatar v-else :src="session.user.image" :text="consoleInitials(session.user.name)" :alt="session.user.name" :size="variant === 'row' ? '2xs' : 'xs'" />
       </span>
     </ConsoleTooltip>
     <ConsoleTooltip v-if="hidden.length" :text="hidden.map(describe).join(', ')">

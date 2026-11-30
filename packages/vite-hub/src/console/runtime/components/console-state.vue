@@ -12,6 +12,7 @@ import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleDocsButton from "./console-docs-button.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleAlert from "./console-alert.vue";
 
 /**
  * One Console state: an error, an empty list, or a primitive that is not configured.
@@ -107,7 +108,7 @@ const fix = computed(() => {
 
 <template>
   <!-- Compact: an inline alert for sidebars and panels. -->
-  <UAlert
+  <ConsoleAlert
     v-if="compact"
     :role="problem ? 'alert' : 'status'"
     :icon="stateIcon"
@@ -136,7 +137,7 @@ const fix = computed(() => {
         </CopyButton>
       </ConsoleTooltip>
     </template>
-  </UAlert>
+  </ConsoleAlert>
   <ConsoleEmpty
     v-else
     :role="problem ? 'alert' : 'status'"

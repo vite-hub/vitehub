@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConsoleAlert from "./console-alert.vue";
 import { Button } from "@ui-sdk/vue/button"
 
 import ConsoleEmpty from "./console-empty.vue"
@@ -14,7 +15,7 @@ defineEmits<{ retry: []; openSessions: [] }>();
 
 <template>
   <div v-if="compact" class="shrink-0 border-b border-default px-5 py-3">
-    <UAlert
+    <ConsoleAlert
       role="alert"
       color="warning"
       icon="i-lucide-wifi-off"

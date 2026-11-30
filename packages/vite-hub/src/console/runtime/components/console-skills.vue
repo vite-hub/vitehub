@@ -15,6 +15,7 @@ import ConsoleState from "./console-state.vue";
 import ConsoleSkillTree from "./console-skill-tree.vue";
 import ConsoleSkillFilePreview from "./console-skill-file.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 const skillFile = /(?:^|\/)SKILL\.md$/;
 const props = defineProps<{
@@ -130,7 +131,7 @@ onBeforeUnmount(() => { catalogRequest?.abort(); fileRequest?.abort(); });
 
 <template>
     <ConsoleSearch :agents-base="agentsBase" :definitions-base="definitionsBase" :kv-base="kvBase" :search-base="searchBase" :sections-base="sectionsBase" />
-    <UDashboardPanel id="skills">
+    <ConsoleDashboardPanel id="skills">
       <template #header>
         <ConsolePageHeader title="Skills" :toggle="false">
           <template #right>
@@ -186,7 +187,7 @@ onBeforeUnmount(() => { catalogRequest?.abort(); fileRequest?.abort(); });
           </div>
         </main>
       </template>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
 </template>
 
 <style scoped>

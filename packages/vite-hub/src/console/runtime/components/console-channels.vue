@@ -21,6 +21,9 @@ import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 import { isSafeExternalUrl } from "./invocation/internal/url";
+import ConsoleBadge from "./console-badge.vue";
+import ConsoleAlert from "./console-alert.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 interface Retention {
   durable: boolean;
@@ -421,7 +424,7 @@ onBeforeUnmount(() => {
       :sections-base="sectionsBase"
     />
 
-    <UDashboardPanel id="channels-conversation">
+    <ConsoleDashboardPanel id="channels-conversation">
       <ConsolePageHeader title="Channels" :description="selectedThread ?? selected?.channel" :toggle="false">
         <template #right>
           <a v-if="selected?.simulator" data-slot="button" data-variant="outline" data-size="sm" :href="selected.simulator" target="_blank" rel="noopener"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Open chat</span></a>
@@ -458,7 +461,7 @@ onBeforeUnmount(() => {
                   <span class="block truncate text-sm">{{ channelLabel(entry) }}</span>
                   <span class="block truncate text-xs text-muted">{{ entry.provider }}{{ entry.simulated ? " · simulated" : !entry.retention ? "" : entry.retention.durable ? " · durable" : " · provider window" }}</span>
                 </span>
-                <UBadge v-if="entry.simulated" class="shrink-0" color="neutral" variant="subtle" size="sm" label="Simulated" />
+                <ConsoleBadge v-if="entry.simulated" class="shrink-0" color="neutral" variant="subtle" size="sm" label="Simulated" />
               </button>
               <a v-if="entry.simulator" :href="entry.simulator" :aria-label="`Open ${channelLabel(entry)} chat page`" class="shrink-0 px-2 text-xs text-muted hover:text-default">Chat page</a>
             </div>
@@ -512,7 +515,7 @@ onBeforeUnmount(() => {
 
         <section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Conversation">
           <!-- The warning is about a transcript, so it shows only when a thread is open. -->
-          <UAlert
+          <ConsoleAlert
             v-if="selectedThread && (retention ?? selected?.retention)?.warning"
             class="m-3"
             color="warning"
@@ -591,5 +594,5 @@ onBeforeUnmount(() => {
           </ol>
         </section>
       </div>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
 </template>

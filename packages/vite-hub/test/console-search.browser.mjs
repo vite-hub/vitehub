@@ -294,7 +294,8 @@ async function record(file) {
         inputFocused: document.activeElement === root?.querySelector("input"),
         groups: [...(root?.querySelectorAll('[role="group"]') ?? [])].map(group => ({
           label: text(group.getAttribute("aria-labelledby") ? document.getElementById(group.getAttribute("aria-labelledby")) : group.firstElementChild),
-          items: [...group.querySelectorAll('[role="option"]')].map(option => `${text(option)}${option.getAttribute("aria-selected") === "true" ? " [checked]" : ""}`),
+          // Reka's listbox marks a checked option with aria-selected. ui-sdk uses aria-selected for the highlight and aria-checked for the check.
+          items: [...group.querySelectorAll('[role="option"]')].map(option => `${text(option)}${option.getAttribute(option.hasAttribute("aria-checked") ? "aria-checked" : "aria-selected") === "true" ? " [checked]" : ""}`),
         })),
         highlighted: root?.querySelector('[role="option"][data-highlighted]') ? text(root.querySelector('[role="option"][data-highlighted]')) : null,
       };

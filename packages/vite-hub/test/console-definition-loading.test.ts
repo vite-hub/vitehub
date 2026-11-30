@@ -42,11 +42,11 @@ describe("Console definition loading announcements", () => {
       global: { stubs: {
         ConsoleFrame: false,
         ConsolePageHeader: { template: "<header><slot name='right' /></header>" },
-        UDashboardPanel: { template: "<div><slot /></div>" },
+        ConsoleDashboardPanel: { template: "<div><slot /></div>" },
         ConsoleTooltip: { props: ["text"], template: "<slot />" },
         Button: ButtonStub,
-        UDashboardSidebar: { template: "<aside><slot name='header' :collapsed='false' /></aside>" },
-        UAvatar: true, UIcon: true, ConsoleDialog: true,
+        ConsoleDashboardSidebar: { template: "<aside><slot name='header' :collapsed='false' /></aside>" },
+        ConsoleAvatar: true, ConsoleDialog: true,
       } },
     })
     try {

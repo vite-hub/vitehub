@@ -151,11 +151,11 @@ describe("Rich edit commits", () => {
 })
 
 describe("Block menu", () => {
-  // Nuxt UI's handle and the Console menu, reduced to what the editor uses: the handle's slot, and the menu's items and `update:open`.
+  // The editor's drag handle and the Console menu, reduced to what the editor uses: the handle's slot, and the menu's items and `update:open`.
   const selected = vi.fn()
   const DragHandle = defineComponent({
     setup(_, { slots }) {
-      // Nuxt UI's `onClick` selects the block under the handle and returns it.
+      // The handle's `onClick` selects the block under the handle and returns it.
       const onClick = () => selected()
       return () => h("div", slots.default?.({ onClick, ui: { handle: () => "" } }))
     },

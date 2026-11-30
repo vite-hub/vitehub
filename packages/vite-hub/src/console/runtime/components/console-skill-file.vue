@@ -7,6 +7,7 @@ import type { ConsoleSkillFile } from "../skills";
 import ConsoleSessionCodePreview from "./console-session-code-preview.vue";
 import Icon from "./console-icon.vue";
 import "./console-session.css";
+import ConsoleTabs from "./console-tabs.vue";
 
 const props = defineProps<{ file: ConsoleSkillFile; paths: readonly string[] }>();
 const views = [
@@ -56,7 +57,7 @@ const SkillLink = defineComponent({
         <Icon name="i-lucide-file-text" class="mt-0.5 size-4 shrink-0 text-muted" aria-hidden="true" />
         <span class="min-w-0 [overflow-wrap:anywhere]">{{ file.path }}</span>
       </p>
-      <UTabs v-if="markdown" v-model="view" :items="views" :content="false" class="self-end" aria-label="File view" />
+      <ConsoleTabs v-if="markdown" v-model="view" :items="views" class="self-end" aria-label="File view" />
       <CopyButton :value="file.content" label="Copy" aria-label="Copy file contents" size="xs" @copy="copyError = false" @error="copyError = true" />
     </header>
     <p v-if="copyError" role="alert" class="px-4 pt-2 text-xs text-error">Could not copy. Select the file text to copy it.</p>

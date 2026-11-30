@@ -22,6 +22,8 @@ import ConsolePropertyList from "./console-property-list.vue";
 import ConsoleSection from "./console-section.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleTabs from "./console-tabs.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
 const props = defineProps<{ logsBase: string; sectionsBase: string }>();
 // The rail's Search button and Cmd+K open the search of the page. Its API routes sit next to the sections route.
@@ -207,10 +209,10 @@ onBeforeUnmount(() => {
 
 <template>
     <DefineViewTabs>
-      <UTabs v-model="mode" :items="modeItems" :content="false" aria-label="Log view" />
+      <ConsoleTabs v-model="mode" :items="modeItems" aria-label="Log view" />
     </DefineViewTabs>
     <ConsoleSearch :agents-base="`${apiBase}/agents`" :definitions-base="`${apiBase}/definitions`" :kv-base="`${apiBase}/kv`" :search-base="`${apiBase}/search`" :sections-base="sectionsBase" />
-    <UDashboardPanel id="logs">
+    <ConsoleDashboardPanel id="logs">
       <ConsolePageHeader title="Logs" :toggle="false">
         <template v-if="!phone" #tabs>
           <ViewTabs />
@@ -392,7 +394,7 @@ onBeforeUnmount(() => {
         <span>{{ retention }}</span
         ><span v-if="dropped">{{ dropped }} dropped or evicted</span>
       </footer>
-    </UDashboardPanel>
+    </ConsoleDashboardPanel>
     <Dialog v-model:open="detailOpen">
       <DialogBackdrop class="fixed inset-0 bg-black/40 dark:bg-black/60" />
       <DialogContent class="fixed inset-y-0 end-0 start-auto m-0 flex h-dvh max-h-none w-[min(100vw-2rem,28rem)] max-w-none flex-col overflow-hidden border-0 border-s border-default bg-default p-0 text-sm text-default shadow-(--vh-shadow-dialog)">

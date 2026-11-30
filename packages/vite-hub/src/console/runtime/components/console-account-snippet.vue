@@ -3,6 +3,7 @@ import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, Cod
 import { computed, ref } from "vue";
 
 import { useConsoleToast } from "../client/toast";
+import ConsoleTabs from "./console-tabs.vue";
 
 const snippets = {
   nuxt: { label: "Nuxt", file: "nuxt.config.ts", code: "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: {\n    console: true,\n  },\n})" },
@@ -22,14 +23,13 @@ const tabs = Object.entries(snippets).map(([value, item]) => ({ label: item.labe
     <!-- Both files sit in one grid cell, so the block keeps the height of the longer one when the tab changes. -->
     <CodeBlock size="sm" class="vitehub-account-snippet">
       <CodeBlockHeader class="vitehub-account-snippet__header">
-        <UTabs
+        <ConsoleTabs
           v-model="framework"
           :items="tabs"
-          :content="false"
-          variant="link"
           size="xs"
           aria-label="Framework"
-          :ui="{ list: 'border-b-0 p-0', trigger: 'px-2 py-2.5' }"
+          list-class="relative flex w-full gap-1 border-default p-0 -mb-px"
+          trigger-class="group relative inline-flex min-w-0 items-center justify-center gap-1 rounded-md px-2 py-2.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-75 not-data-selected:text-muted hover:not-data-selected:not-disabled:text-highlighted data-selected:text-highlighted"
         />
         <CodeBlockActions>
           <span class="font-mono text-xs text-muted">{{ snippet.file }}</span>

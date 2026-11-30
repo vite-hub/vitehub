@@ -6,6 +6,7 @@ import Icon from "./console-icon.vue";
 import ConsoleSessionCopyLink from "./console-session-copy-link.vue";
 import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleDashboardNavbar from "./console-dashboard-navbar.vue";
 
 const props = defineProps<{
   cost?: string;
@@ -40,11 +41,11 @@ defineEmits<{
 </script>
 
 <template>
-  <UDashboardNavbar
+  <ConsoleDashboardNavbar
     class="vitehub-console__session-navbar"
     :title="title"
-    :toggle="false"
-    :ui="{ root: 'border-0', title: 'min-w-0 flex-1' }"
+    :bordered="false"
+    title-class="min-w-0 flex-1"
   >
     <template #title>
       <div v-if="hasDisplay" class="flex min-w-0 items-center gap-2 text-sm">
@@ -121,7 +122,7 @@ defineEmits<{
         </Button>
       </ConsoleTooltip>
     </template>
-  </UDashboardNavbar>
+  </ConsoleDashboardNavbar>
 </template>
 
 <style>

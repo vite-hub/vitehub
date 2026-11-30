@@ -14,6 +14,7 @@ import ConsoleDialog from "./console-dialog.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleMenu from "./console-menu.vue";
 import type { ConsoleMenuItem } from "./console-overlay";
+import ConsoleAvatar from "./console-avatar.vue";
 
 defineProps<{ current?: boolean }>();
 
@@ -100,7 +101,7 @@ async function create(): Promise<void> {
 <template>
   <ConsoleMenu size="sm" :items="items" :content="{ side: 'top', align: 'start', sideOffset: 4 }" :ui="{ content: 'w-60' }">
     <ConsoleSidebarItem :label="label" :current="current">
-      <template #icon><UAvatar :src="account?.user.image ?? undefined" :alt="label" :text="initials" size="2xs" /></template>
+      <template #icon><ConsoleAvatar :src="account?.user.image ?? undefined" :alt="label" :text="initials" size="2xs" /></template>
       <template #trailing>
         <Icon name="i-lucide-chevrons-up-down" class="vitehub-sidebar__fade size-3.5 shrink-0 text-dimmed" aria-hidden="true" />
       </template>

@@ -700,7 +700,17 @@
   text-align: center;
 }
 
+/* ui-sdk sets only the flex direction of the group, so the group fills its pane here. */
 .session-trace {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  width: 100%;
+}
+
+.session-trace__panel {
+  display: flex;
   min-height: 0;
   min-width: 0;
   overflow: hidden;

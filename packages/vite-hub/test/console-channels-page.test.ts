@@ -82,7 +82,6 @@ function deferred<T>() {
 
 const passthrough = defineComponent({ setup: (_props, { slots }) => () => h("div", [slots.default?.(), slots.right?.(), slots.body?.()]) })
 const findButton = (host: HTMLElement, label: string) => [...host.querySelectorAll("[data-slot=button]")].find(button => buttonLabel(button) === label) ?? null
-const badge = defineComponent({ props: { label: String }, setup: props => () => h("span", { "data-badge": "" }, props.label) })
 
 async function mountPage(query: Record<string, string> = { agent: "support", channel: "telegram", thread: "telegram:1" }, ready = "[data-slot=message], li") {
   const router = createRouter({
@@ -95,8 +94,6 @@ async function mountPage(query: Record<string, string> = { agent: "support", cha
   document.body.append(host)
   const app = createApp(() => h(ConsoleChannels, { agentsBase: "/api/a", channelsBase: "/api/c/channels", definitionsBase: "/api/d", kvBase: "/api/k", searchBase: "/api/s", sectionsBase: "/api/sec" }))
   app.use(router)
-  for (const name of ["ConsoleFrame", "ConsolePageHeader", "ConsoleSearch", "UAlert", "UDashboardPanel", "UIcon", "UTooltip"]) app.component(name, passthrough)
-  app.component("UBadge", badge)
   app.mount(host)
   unmounts.push(() => app.unmount())
   await vi.waitFor(() => expect(host.querySelector(ready)).not.toBeNull())
@@ -126,7 +123,7 @@ describe("Channels page", () => {
     const { host, router } = await mountPage({ agent: "support", channel: "slack" }, "iframe")
     const nav = host.querySelector("nav[aria-label='Channels and threads']")!
     const rows = [...nav.querySelectorAll(":scope > div > button")]
-    expect(rows.map(row => row.querySelector("[data-badge]")?.textContent ?? null)).toEqual(["Simulated", null, "Simulated"])
+    expect(rows.map(row => row.querySelector("[data-slot=base]")?.textContent ?? null)).toEqual(["Simulated", null, "Simulated"])
     expect(nav.textContent).toContain("telegram · provider window")
     expect(nav.textContent).not.toContain("slack · provider window")
     expect(nav.textContent).not.toContain("discord · provider window")

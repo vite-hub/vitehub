@@ -79,6 +79,8 @@ import ConsoleMenu from "./console-menu.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleTextarea from "./console-textarea.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleAlert from "./console-alert.vue";
+import ConsoleTabs from "./console-tabs.vue";
 
 /**
  * Edits one document as a page: a large title, the fields as property rows, then the body. Drafts save on their own
@@ -2183,18 +2185,17 @@ const menuItems = computed(() => [[
         text="Rich edits the page. Source shows the stored Markdown file."
         :kbds="['meta', '/']"
       >
-        <UTabs
+        <ConsoleTabs
           v-model="modeTab"
           :items="modeItems"
-          :content="false"
-          class="hidden self-end"
-          :class="previewOpen ? '' : 'md:flex'"
+          v-show="!previewOpen"
+          class="self-end max-md:hidden"
           aria-label="Editing mode"
         />
       </ConsoleTooltip>
       <Button v-if="creating && canWrite" data-variant="solid" data-size="sm" :disabled="saving" :aria-busy="saving || undefined" @click="save()"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create</span></Button>
       <!-- A split button: Publish now, or Schedule… from the arrow. A deleted document publishes its deletion now only. -->
-      <UFieldGroup v-else-if="publishable">
+      <div v-else-if="publishable" class="relative inline-flex -space-x-px" data-orientation="horizontal">
         <ConsoleTooltip :text="errorCount ? consoleFixFieldsLabel(errorCount) : undefined" :disabled="!errorCount">
           <Button
             class="not-only:first:rounded-e-none not-only:last:rounded-s-none not-last:not-first:rounded-none focus-visible:z-[1]"
@@ -2217,7 +2218,7 @@ const menuItems = computed(() => [[
         >
           <Button class="border-s border-(--ui-bg)/25 not-only:first:rounded-e-none not-only:last:rounded-s-none not-last:not-first:rounded-none focus-visible:z-[1]" aria-label="More publish options" data-variant="solid" data-size="sm" data-square :disabled="(Boolean(conflict) || publishing || Boolean(errorCount)) || scheduling" :aria-busy="scheduling || undefined"><Icon v-if="scheduling" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-chevron-down" data-slot="leadingIcon" /></Button>
         </ConsoleMenu>
-      </UFieldGroup>
+      </div>
       <ConsoleTooltip v-if="!creating && !missing" text="Outline and history">
         <Button
           class="hidden lg:inline-flex"
@@ -2267,7 +2268,7 @@ const menuItems = computed(() => [[
         :actions="[{ label: 'History', icon: 'i-lucide-history', variant: 'outline', onClick: () => (historyOpen = true) }]"
        />
       <article v-else class="mx-auto w-full max-w-[52rem] px-6 pt-10 pb-8 sm:px-16 sm:pt-14">
-        <UAlert
+        <ConsoleAlert
           v-if="local"
           class="mb-6"
           color="warning"
@@ -2290,8 +2291,8 @@ const menuItems = computed(() => [[
             <Button data-variant="ghost" data-size="xs" :disabled="(!localChanged && !sharedGone) || applyingLocal" @click="localExitOpen = true"><span data-slot="label">Discard…</span></Button>
             <Button data-variant="outline" data-size="xs" :disabled="(!localChanged && !sharedGone) || applyingLocal" :aria-busy="applyingLocal || undefined" @click="applyLocal()"><Icon v-if="applyingLocal" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Apply to shared draft</span></Button>
           </template>
-        </UAlert>
-        <UAlert
+        </ConsoleAlert>
+        <ConsoleAlert
           v-if="leaseBanner"
           class="mb-6"
           color="neutral"
@@ -2316,7 +2317,7 @@ const menuItems = computed(() => [[
             </template>
             <Button v-else data-variant="outline" data-size="xs" @click="reloadAndEdit"><span data-slot="label">Reload and edit</span></Button>
           </template>
-        </UAlert>
+        </ConsoleAlert>
         <div v-if="translationNote" class="mb-6 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md px-3 py-2 text-[13px] ring-1 ring-default ring-inset" role="status">
           <Icon name="i-lucide-languages" class="size-4 shrink-0 text-muted" aria-hidden="true" />
           <span class="min-w-0 flex-1 text-default">{{ translationNote }}</span>
@@ -2478,7 +2479,7 @@ const menuItems = computed(() => [[
 
     <aside v-if="panel && !creating && !missing" class="hidden w-72 shrink-0 flex-col border-s border-default lg:flex" aria-label="Side panel">
       <div class="flex h-11 shrink-0 items-end gap-1 border-b border-default px-2">
-        <UTabs v-model="panelTab" :items="panelItems" :content="false" class="min-w-0" aria-label="Side panel" />
+        <ConsoleTabs v-model="panelTab" :items="panelItems" class="min-w-0" aria-label="Side panel" />
         <Button class="ms-auto self-center" aria-label="Close the side panel" data-variant="ghost" data-size="xs" data-square @click="setPanel(undefined)"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto p-2">

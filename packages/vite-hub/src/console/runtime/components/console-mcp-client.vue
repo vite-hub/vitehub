@@ -17,6 +17,9 @@ import Icon from "./console-icon.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleMcpConnection, ConsoleMcpOverview } from "../mcp-client";
+import ConsoleAvatar from "./console-avatar.vue";
+import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
+import ConsoleDashboardSidebar from "./console-dashboard-sidebar.vue";
 
 /**
  * The MCP section: an MCP client in the Console. The sidebar groups connections by server, so the same server can be
@@ -123,7 +126,7 @@ onBeforeUnmount(() => request?.abort());
 </script>
 
 <template>
-  <UDashboardSidebar
+  <ConsoleDashboardSidebar
     id="console-navigation"
     v-model:open="sidebarOpen"
     class="vitehub-console__nav"
@@ -132,7 +135,6 @@ onBeforeUnmount(() => request?.abort());
     :min-size="13"
     :max-size="26"
     :menu="{ title: 'MCP client', description: 'MCP servers and the accounts connected to them.' }"
-    :ui="{ body: 'gap-0 overflow-hidden p-0' }"
     resizable
   >
     <template #header="{ collapsed }">
@@ -163,7 +165,7 @@ onBeforeUnmount(() => request?.abort());
               :aria-label="collapsed ? `${consoleMcpAccount(connection).primary}, ${consoleMcpStatus[connection.status].label}` : undefined"
               @click="open(connection)"
             >
-              <UAvatar :src="connection.identity?.picture" :alt="consoleMcpAccount(connection).primary" :text="consoleInitials(consoleMcpAccount(connection).primary)" size="xs" />
+              <ConsoleAvatar :src="connection.identity?.picture" :alt="consoleMcpAccount(connection).primary" :text="consoleInitials(consoleMcpAccount(connection).primary)" size="xs" />
               <span v-if="!collapsed" class="grid min-w-0 flex-1 text-start">
                 <span class="truncate">{{ consoleMcpAccount(connection).primary }}</span>
                 <span v-if="consoleMcpAccount(connection).secondary" class="truncate text-xs font-normal text-dimmed">{{ consoleMcpAccount(connection).secondary }}</span>
@@ -191,7 +193,7 @@ onBeforeUnmount(() => request?.abort());
         <ConsoleEmpty v-if="!collapsed && overview && !groups.length" variant="naked" size="xs" icon="i-lucide-server" title="No servers yet" description="Connect to an MCP server to see its tools here." />
       </nav>
     </template>
-  </UDashboardSidebar>
+  </ConsoleDashboardSidebar>
 
   <ConsoleSearch
     :agents-base="agentsBase"
@@ -201,7 +203,7 @@ onBeforeUnmount(() => request?.abort());
     :sections-base="sectionsBase"
   />
 
-  <UDashboardPanel id="mcp-client">
+  <ConsoleDashboardPanel id="mcp-client">
     <ConsoleMcpConnectionView
       v-if="selected"
       :key="selected.id"
@@ -246,7 +248,7 @@ onBeforeUnmount(() => request?.abort());
         </ConsoleState>
       </main>
     </template>
-  </UDashboardPanel>
+  </ConsoleDashboardPanel>
 
   <ConsoleMcpConnect
     v-model:open="connectOpen"

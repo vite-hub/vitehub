@@ -12,6 +12,7 @@ import ConsoleDialog from "./console-dialog.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleAvatar from "./console-avatar.vue";
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -153,7 +154,7 @@ async function copy(link: string): Promise<void> {
           </li>
         </template>
         <li v-for="member in details?.members ?? []" :key="member.id" class="vitehub-account-list__row">
-          <UAvatar :src="member.user.image ?? undefined" :alt="member.user.name" :text="initials(member.user.name)" size="sm" />
+          <ConsoleAvatar :src="member.user.image ?? undefined" :alt="member.user.name" :text="initials(member.user.name)" size="sm" />
           <span class="grid min-w-0 flex-1">
             <span class="truncate text-sm font-medium text-highlighted">
               {{ member.user.name }}<span v-if="member.user.id === account?.user.id" class="font-normal text-muted"> (you)</span>

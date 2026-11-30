@@ -607,10 +607,11 @@ describe("framework package contract", () => {
       existsSync(`${packageRoot}/dist/console/runtime/components/console-session-trace-model.ts`),
     ).toBe(true);
     expect(sessionTrace).toContain("session-trace__waterfall");
-    expect(sessionTrace).toContain("<USplitter");
+    expect(sessionTrace).toContain('from "@ui-sdk/vue/resizable"');
+    expect(sessionTrace).not.toContain("@nuxt/ui");
     expect(sessionTrace).toContain('orientation="vertical"');
-    expect(sessionTrace).toContain("<template #detail>");
-    expect(sessionTrace).toContain("<template #resize-handle>");
+    expect(sessionTrace).toContain('<ResizablePanel id="detail"');
+    expect(sessionTrace).toContain("<ResizableHandle");
     expect(consoleSessionCss).not.toContain(
       "grid-template-columns: minmax(20rem, 1.45fr) minmax(15rem, 0.95fr);",
     );
@@ -641,7 +642,7 @@ describe("framework package contract", () => {
     expect(consolePage).not.toContain("/api/health");
     expect(existsSync(`${packageRoot}/dist/agent/console/status.get.js`)).toBe(true);
     expect(consolePage).toContain("agentInvocationTitle");
-    expect(consoleSessionNavbar).toContain("<UDashboardNavbar");
+    expect(consoleSessionNavbar).toContain("<ConsoleDashboardNavbar");
     expect(consoleSessionNavbar).toContain('class="md:hidden"');
     expect(consoleSessionNavbar).not.toContain('class="lg:hidden"');
     expect(consolePage).toContain(':header="false"');
@@ -664,8 +665,8 @@ describe("framework package contract", () => {
     expect(consolePage).toContain("decodeAgentRouteParam(route.params.agent)");
     expect(consoleSessionNavbar).toContain('data-part="mobile-session-navigation"');
     expect(consolePage).toContain('window.matchMedia("(min-width: 981px)")');
-    expect(consolePage).toContain("root: 'md:flex'");
-    expect(consolePage).toContain("content: 'md:hidden w-[calc(100vw-0.75rem)] max-w-none'");
+    expect(consolePage).toContain('class="vitehub-console__sessions md:flex"');
+    expect(consolePage).toContain('menu-class="md:hidden w-[calc(100vw-0.75rem)] max-w-none"');
     expect(consolePage).toContain('details: queryChoice(["closed", "open", "max"], "closed", { history: "push" })');
     expect(consolePage).toContain("}, 60_000);");
     expect(consolePage).toContain(

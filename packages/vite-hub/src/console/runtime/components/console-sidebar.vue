@@ -5,6 +5,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from
 import { closeConsoleSidebarDrawer, consoleSidebarDrawer, consoleSidebarOpen, toggleConsoleSidebar } from "../client/sidebar";
 import ConsoleMark from "./console-mark.vue";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
+import ConsoleKbd from "./console-kbd.vue";
 
 /**
  * The sidebar of every Console page, for the team and for an app. It is a 52px icon rail that the person opens to a
@@ -76,7 +77,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
 
       <ConsoleSidebarItem v-if="search" class="vitehub-sidebar__search" label="Search" icon="i-lucide-search" :shortcut="['meta', 'k']" @click="emit('search')">
         <template #trailing>
-          <UKbd value="meta" size="sm" class="vitehub-sidebar__fade" /><UKbd value="k" size="sm" class="vitehub-sidebar__fade" />
+          <ConsoleKbd value="meta" size="sm" class="vitehub-sidebar__fade" /><ConsoleKbd value="k" size="sm" class="vitehub-sidebar__fade" />
         </template>
       </ConsoleSidebarItem>
 
