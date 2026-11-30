@@ -29,8 +29,6 @@ import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleToaster from "./console-toaster.vue";
 import Icon from "./console-icon.vue";
 
-// A page whose code has loaded renders at once. The page of the first paint loads before the app mounts, and the other
-// pages load when the browser is idle. Until then, a page loads on demand.
 const views = inject(consoleAccountViewsKey, {});
 const pageCode = {
   "team": () => import("./console-account-team.vue"),
@@ -65,16 +63,11 @@ const ConsoleAccountTeamSettings = computed(() => loadedPages["team-settings"] ?
 const ConsoleAccountEnv = computed(() => loadedPages["env-values"] ?? lazyPage("env-values"));
 const ConsoleAccountSettings = computed(() => loadedPages.settings ?? lazyPage("settings"));
 
-/**
- * The frame of an `account` Console before a project opens: the Console sidebar with the pages of the team, and a panel
- * with the apps, a page, or the step that an app still needs. An open app shows the same sidebar with its own pages.
- */
 const projects = useConsoleProjects();
 const gate = projects.gate;
 const account = computed(() => projects.account.value);
 const team = computed(() => account.value?.teams.find(item => item.id === account.value?.teamId));
 const apps = computed<ConsoleAccountProject[]>(() => account.value?.projects ?? []);
-// Only owners and admins link apps, so only they see the controls for it.
 const manage = computed(() => account.value ? canManageConsoleProjects(account.value) : false);
 const status = reactive<Record<string, ConsoleAccountAppStatus>>({});
 const checks = reactive<Record<string, ConsoleAccountCheck>>({});
@@ -112,7 +105,6 @@ function pagePath(target: ConsoleAccountPage): string {
   return `${projects.home.replace(/\/+$/, "")}/${target}`;
 }
 
-/** A plain click changes the page in place. A click with a modifier key opens the link as the browser does. */
 function follow(event: MouseEvent, action: () => void): boolean {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return false;
   event.preventDefault();
@@ -121,8 +113,6 @@ function follow(event: MouseEvent, action: () => void): boolean {
 }
 
 
-// After a page change in place, from the sidebar, a menu, or a button on the page, the drawer of a small screen closes
-// and focus moves to the page title, as a page load would.
 watch(() => [page.value, title.value], () => {
   if (consoleSidebarDrawer.value) closeConsoleSidebarDrawer();
   void nextTick(() => document.getElementById("vitehub-account-title")?.focus());
@@ -132,16 +122,13 @@ watchEffect(() => {
   document.title = page.value === "settings" ? `${title.value} · ViteHub Console` : `${title.value} · ${team.value?.name ?? "Team"} · ViteHub Console`;
 });
 
-/** Keep the code of a page that is not open, so the page renders at once when it opens. */
 function preparePage(target: LazyPage): void {
   if (loadedPages[target]) return;
   void pageCode[target]().then((module) => {
-    // The open page keeps its component, so it does not mount again.
     if (page.value !== target) loadedPages[target] = module.default;
   }, () => undefined);
 }
 
-/** The pointer or the focus reached the link of a page: its data starts to load. */
 function intent(target: LazyPage): void {
   if (page.value === target) return;
   if (target === "team") void earlyConsoleTeam.start();
@@ -149,8 +136,6 @@ function intent(target: LazyPage): void {
   preparePage(target);
 }
 
-// The server calls each app with its token. A linked app answers, and an app without the variable refuses it. The
-// device keeps each answer, so the names of the apps show in the first frame of the next visit.
 for (const app of apps.value) {
   if (app.publicKey === null) {
     status[app.id] = "site";
@@ -162,7 +147,6 @@ for (const app of apps.value) {
     rememberConsoleProjectName(app.id, check.data.value.name);
     checks[app.id] = check.data.value;
   }
-  // The read starts over when the page names its account, and only its last call answers here.
   watch(check.status, (state) => {
     if (state === "error") status[app.id] = "unreachable";
     if (state !== "success" || !check.data.value) return;
@@ -235,7 +219,7 @@ async function retry(): Promise<void> {
       />
 
       <template #footer>
-        <ConsoleAccountMenu />
+        <ConsoleAccountMenu :current="page === 'settings'" />
       </template>
     </ConsoleSidebar>
 

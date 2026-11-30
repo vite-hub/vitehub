@@ -1,6 +1,8 @@
 export { defineAuth } from "./definition.ts"
 export { checkGitHubOrgMember } from "./github.ts"
 export { checksOwnAccess } from "./own-access.ts"
+export { hasRole } from "./roles.ts"
+export type { AuthRole } from "./roles.ts"
 export type { GitHubOrgMemberErrorCode, GitHubOrgMemberOptions } from "./github.ts"
 export type { AuthPreset, AuthStatelessPreset, AuthStatelessPresetOptions } from "./presets.ts"
 export type {
