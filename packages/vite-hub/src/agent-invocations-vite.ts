@@ -131,7 +131,8 @@ export function defaultJournalNeedsLibsql(options: { build: boolean, databaseUrl
 export function renderAgentInvocationsNitroPlugin(options: AgentInvocationsRenderOptions): string {
   const journal = options.projectRoot !== undefined && isDefaultAgentJournal(options.default)
     ? [
-        `projectRoot: ${JSON.stringify(options.build ? "." : options.projectRoot)}`,
+        `projectRoot: ${JSON.stringify(options.projectRoot)}`,
+        ...(options.build ? ["defaultFileInCwd: true"] : []),
         ...(options.d1Binding ? [`d1: { binding: ${JSON.stringify(options.d1Binding)}, env: async () => (await import("cloudflare:workers")).env }`] : []),
         ...(options.journalDatabase ? [`database: ${JSON.stringify(options.journalDatabase)}`] : []),
         ...(options.libsql === false ? [] : [`libsql: () => import(${JSON.stringify(agentInvocationsLibsqlModule)})`]),

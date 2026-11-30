@@ -52,7 +52,7 @@ When an app has Agents and sets no journal, ViteHub installs the default journal
 
 | Host | Default journal |
 | --- | --- |
-| Development and Node | Local SQLite at `.vitehub/data/agent-invocations.sqlite` in the project root. On the Node host, when `agent.providers.state.url` is a `file:` URL, the journal is `agent-invocations.sqlite` in the same directory |
+| Development and Node | Local SQLite at `.vitehub/data/agent-invocations.sqlite` in the project root in development, and in the server's working directory in a production build. On the Node host, when `agent.providers.state.url` is a `file:` URL, the journal is `agent-invocations.sqlite` in the same directory |
 | Node production build with a Postgres `default` Database | That Database, tables `vitehub_default_agent_invocations` and `vitehub_default_agent_invocations_observations`. Every Node process that uses the Database shares the journal |
 | Cloudflare production build | The D1 binding of the default or only Database Definition, table `vitehub_agent_invocations` |
 | Cloudflare production build without a selected D1 binding or remote libSQL URL | Memory of the Worker isolate |
