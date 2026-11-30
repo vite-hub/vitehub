@@ -23,7 +23,7 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     // Named errors.
     BROWSER_ATTACH_TIMEOUT: {
       why: ({ timeoutMs }: { timeoutMs: number }) => `The browser did not accept a Chrome DevTools Protocol connection within ${timeoutMs / 1000} seconds.`,
-      fix: "With the default `kitesurf` engine in local `wrangler dev`, the first Chrome download can outlast this deadline. If Wrangler prints `Downloading browser...`, retry after `downloaded browser`. If Wrangler prints `Chrome failed to start` and `No usable sandbox!`, the host does not let Chrome start its sandbox: run `CI=1 wrangler dev`, so Wrangler starts Chrome with `--no-sandbox`. Or set `browser: { remote: true }` to use hosted Browser Run. On a deployed Worker, check that your account has a free Browser Run session.",
+      fix: "In local `wrangler dev`, set `browser: { remote: true }` to use hosted Browser Run for untrusted pages. If Wrangler prints `Chrome failed to start` and `No usable sandbox!`, retrying does not fix the sandbox failure. Only for trusted test pages in a trusted local setup, run `CI=1 wrangler dev`. This disables Chrome's sandbox. If Wrangler only prints `Downloading browser...`, retry after `downloaded browser`. On a deployed Worker, check that your account has a free Browser Run session.",
     },
     BROWSER_BINDING_MISSING: {
       why: ({ binding }: { binding: string }) => `This runtime has no Browser Run binding named ${JSON.stringify(binding)}.`,
