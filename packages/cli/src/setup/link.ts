@@ -17,6 +17,7 @@ import { dirname, join } from "pathe"
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { setupExitCodes, setupFailure, type SetupFailure } from "./envelope.ts"
 import { createDeployRun, hostCli, hostCliFailed } from "./deploy/host.ts"
+import { hasVercelLogin } from "./deploy/vercel.ts"
 import { setupStatus } from "./status.ts"
 
 import type { ViteHubCliContext } from "@vite-hub/internal/cli"
@@ -94,6 +95,7 @@ interface HostProject {
   project: { id?: string, name: string }
   created: boolean
   verified: boolean
+  linkedAt?: string
 }
 
 const linkHosts: readonly SetupLinkHost[] = ["cloudflare", "vercel", "netlify", "deno"]
@@ -239,6 +241,16 @@ async function linkVercel(name: string, options: SetupLinkOptions, token: string
   return { ...(accountId ? { account: { id: accountId } } : {}), created, project: { id: project.id, name: project.name }, verified: true }
 }
 
+async function linkVercelLogin(root: string, name: string, options: SetupLinkOptions, context: ViteHubCliContext): Promise<HostProject> {
+  const saved = (await readSetupLinks(root)).targets.find(target => target.host === "vercel")
+  if (saved?.verified && saved.project.name === name && (options.account === undefined || options.account === saved.account?.id)) {
+    return { ...saved, created: false }
+  }
+  const team = options.account ?? (context.env.VERCEL_TEAM_ID?.trim() || context.env.VERCEL_ORG_ID?.trim() || undefined)
+  context.stderr.write(`[vitehub] The saved vercel login gives no API token, so the link names ${name} without checking it on Vercel. \`vitehub deploy\` uses the login. Set VERCEL_TOKEN to check the link.\n`)
+  return { ...(team ? { account: { id: team } } : {}), created: false, project: { name }, verified: false }
+}
+
 interface NetlifySite {
   id: string
   name: string
@@ -363,8 +375,11 @@ export async function linkSetupProject(project: SetupProject, options: SetupLink
   const credentials = await resolveHostCredentials(host, credentialsContext)
   const fetchImpl = context.fetch ?? globalThis.fetch
 
+  const vercelLogin = host === "vercel" && !credentials.ok && !options.create && await hasVercelLogin(project.root, context)
+
   let linked: HostProject
   if (host === "deno") linked = await linkDeno(name, options, credentials.ok ? credentials.token : undefined, project.root, context)
+  else if (vercelLogin) linked = await linkVercelLogin(project.root, name, options, context)
   else if (!credentials.ok) {
     throw setupFailure(cliErrorDiagnostics.SETUP_LINK_CREDENTIALS_MISSING({ fix: credentials.fix, host }), setupExitCodes.inputNeeded, {
       missing: credentials.missing.map(field => ({ field })),
@@ -379,13 +394,13 @@ export async function linkSetupProject(project: SetupProject, options: SetupLink
     ...(linked.account ? { account: linked.account } : {}),
     project: linked.project,
     verified: linked.verified,
-    linkedAt: new Date().toISOString(),
+    linkedAt: linked.linkedAt ?? new Date().toISOString(),
   }
   const { added, links } = await addSetupLink(project.root, link, { default: options.default === true })
   if (added) writeSeparateResourcesNote(context, host, links)
   return {
     created: linked.created,
-    credentials: host !== "deno" && credentials.ok ? { source: credentials.source } : null,
+    credentials: vercelLogin ? { source: "host-cli" } : host !== "deno" && credentials.ok ? { source: credentials.source } : null,
     default: links.default ?? null,
     file: SETUP_LINK_FILE,
     gitignore: await ensureViteHubGitignore(project.root, host),
@@ -542,8 +557,11 @@ export interface SetupLinkStatus {
   /** The host that `vitehub deploy` uses without `--host`. */
   default: SetupLinkHost | null
   /** For the `link` host, else the config host. Never includes the token. `null` on a host without credentials (Node). */
-  credentials: HostCredentialsDescription | null
+  credentials: SetupCredentialsStatus | null
 }
+
+/** The credentials of `vitehub status`. `unknown: "timeout"` when the host CLI login check ran past the status deadline, so a login can still exist. */
+export type SetupCredentialsStatus = HostCredentialsDescription | { ok: false, host: CredentialHost, missing: readonly string[], fix: string, unknown: "timeout" }
 
 /** The link file and the credentials that `vitehub status` reads. `credentials` holds the token and never goes in output. */
 export interface SetupLinkState {
@@ -563,11 +581,13 @@ export async function readSetupLinkState(project: SetupProject, host: string, co
   const link = "link" in selected ? selected.link : links.targets.find(target => target.host === host)
   const credentialHost = link?.host ?? (isLinkHost(host) ? host : undefined)
   const credentials = credentialHost ? await readStatusCredentials(credentialHost, project.root, context, options) : undefined
+  const vercelLogin = credentials?.ok === false && credentials.host === "vercel" && !options.offline && !options.signal?.aborted && await hasVercelLogin(project.root, context, options.signal)
+  const timedOut = credentials?.ok === false && !vercelLogin && options.signal?.aborted === true
   return {
     credentials,
     link,
     status: {
-      credentials: credentials ? describeCredentials(credentials) : null,
+      credentials: vercelLogin ? { host: "vercel", ok: true, source: "host-cli" } : timedOut ? credentialsTimedOut(credentials) : credentials ? describeCredentials(credentials) : null,
       default: links.default ?? null,
       link: link ? summary(link) : null,
       targets: links.targets.map(summary),
@@ -593,6 +613,11 @@ async function readStatusCredentials(host: CredentialHost, cwd: string, context:
     if (!signal?.aborted) throw error
     return await envOnly()
   }
+}
+
+function credentialsTimedOut(credentials: Extract<HostCredentials, { ok: false }>): SetupCredentialsStatus {
+  const cli = credentials.host === "cloudflare" ? "wrangler" : credentials.host
+  return { ...credentials, fix: `The ${credentials.host} login check timed out, so the login is unknown. Run \`vitehub status\` again: the first \`npx ${cli}\` run can take longer than the check. Or: ${credentials.fix}`, unknown: "timeout" }
 }
 
 function describeCredentials(credentials: HostCredentials): HostCredentialsDescription {

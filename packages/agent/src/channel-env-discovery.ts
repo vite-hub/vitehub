@@ -4,7 +4,7 @@ import { resolve, sep } from "node:path"
 import { forgeEnv } from "@vite-hub/internal/forge"
 import { discoverServerChannelModules, listMatchingFiles, listSourceFiles } from "@vite-hub/internal/definition-catalog"
 import { builtInChannelEnv } from "./channel-env.ts"
-import { discoverAgentDefinitions, tokenizeAgentSource } from "./discovery.ts"
+import { discoverAgentDefinitions, tokenizeAgentSource, valueModuleSpecifiers } from "./discovery.ts"
 import { simulatedChannelKinds } from "./internal/channel-simulation.ts"
 import { agentForges } from "./internal/forge-kind.ts"
 import { builtInGatewayEnv } from "./internal/gateway-env.ts"
@@ -15,6 +15,7 @@ const channelFactoryModules = new Set(["@vite-hub/agent/channels", "vite-hub/cha
 const capabilityFactoryModules = new Set(["@vite-hub/agent/capabilities", "vite-hub/agent/capabilities"])
 const gatewayFactoryModules = new Set(["@vite-hub/gateways", "vite-hub/gateways"])
 const agentModules = new Set(["@vite-hub/agent", "vite-hub/agent"])
+const labellerPresetModules = new Set(["vite-hub/presets/labeller", "@vite-hub/presets/labeller"])
 
 /** One built-in Channel use in an Agent file. `optionKeys` is undefined when the options are not a static object literal. */
 export interface DiscoveredChannelUse {
@@ -937,7 +938,9 @@ export function discoverAgentChannelEnv(options: { rootDir: string, serverDirs?:
   ])
   for (const handler of handlers) {
     const source = readFileSync(handler, "utf8")
-    for (const { kind, optionKeys } of discoverBuiltInChannelUses(source, Object.keys(fields), { typescript: /\.(?:c|m)?ts$/i.test(handler) })) {
+    const channelUses = discoverBuiltInChannelUses(source, Object.keys(fields), { typescript: /\.(?:c|m)?ts$/i.test(handler) })
+    if (valueModuleSpecifiers(source, handler).some(specifier => labellerPresetModules.has(specifier))) channelUses.push({ kind: "gmail" })
+    for (const { kind, optionKeys } of channelUses) {
       const group = declared[kind] ??= {}
       for (const [field, spec] of Object.entries(fields[kind] ?? {})) {
         const entry = group[field] ??= { names: [...spec.names], required: false, secret: spec.secret === true, ...(spec.canonical === false ? { canonical: false as const } : {}), description: spec.description }
