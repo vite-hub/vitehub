@@ -266,3 +266,15 @@ it("keeps the Container code through the init AggregateError and Sandbox Task no
     cause: { data: { detail: "Container failed to start" }, fix: expect.stringContaining("rootful Docker") },
   });
 });
+
+it("check() answers without starting the Container, and reports a recent start failure", async () => {
+  const container = containerThatStopsWhileStarting();
+  const object = sandboxObject(container);
+  await expect(object.check()).resolves.toBeUndefined();
+  expect(container.starts).toBe(0);
+
+  await expect(object.exec("echo hi")).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED" });
+  await expect(object.check()).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED" });
+  await expect(object.check(false)).resolves.toBeUndefined();
+  await expect(sandboxObject(undefined).check(false)).rejects.toMatchObject({ code: "SANDBOX_CLOUDFLARE_CONTAINER_MISSING" });
+});

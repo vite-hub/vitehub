@@ -2,7 +2,6 @@ import { escapeHtml, initialHtml } from "./html.ts"
 
 import type { SimulatorConfig, SimulatorDocument, SimulatorSkin, SimulatorView } from "./types.ts"
 
-// Inspired by a Telegram Web chat with a bot. It follows the system theme. No Telegram logo, font, or asset is used.
 const css = `
 :root {
   --side: #fff; --text: #000; --muted: #707579; --accent: #1f74c9; --link: #1f74c9; --hover: #f4f4f5; --line: #dadce0;
@@ -62,6 +61,8 @@ header .status.typing { color: var(--link); }
 .day { position: sticky; top: 8px; z-index: 1; align-self: center; margin: 8px 0; padding: 2px 9px; border-radius: 13px; font-size: 14px; font-weight: 500; color: #fff; background: var(--service); }
 .empty { align-self: center; margin-top: 30vh; padding: 12px 18px; border-radius: 16px; color: #fff; text-align: center; background: var(--service); }
 .day[hidden], .empty[hidden] { display: none; }
+.day-break { display: flex; justify-content: center; }
+.day-break .day { position: static; }
 .msg { display: flex; margin-top: 2px; }
 .msg.first { margin-top: 8px; }
 .msg.user { justify-content: flex-end; }
@@ -131,7 +132,7 @@ function body(config: SimulatorConfig): string {
   <div id="scroll">
     <div class="column" id="list" role="log" aria-live="polite" aria-label="Messages">
       <div class="empty" id="empty">No messages here yet…<br>Say hi to your Agent.</div>
-      <div class="day" id="day" hidden>Today</div>
+      <div class="day" id="day" hidden></div>
     </div>
   </div>
   <form id="form">
@@ -157,7 +158,8 @@ function telegramMessage(view: SimulatorView, index: number): string {
   const meta = `<span class="meta">${view.time(message.at)}${checks}</span>`
   const html = view.markdown(message.text)
   const content = html.endsWith("</p>") ? `${html.slice(0, -4)}${meta}</p>` : `${html}${meta}`
-  return `<div class="msg ${message.role}${first ? " first" : ""}${last ? " last" : ""}"><div class="bubble">${content}</div></div>`
+  const divider = previous && view.day(previous.at) !== view.day(message.at) ? `<div class="day-break" role="separator"><span class="day">${view.escape(view.day(message.at))}</span></div>` : ""
+  return `${divider}<div class="msg ${message.role}${first ? " first" : ""}${last ? " last" : ""}"><div class="bubble">${content}</div></div>`
 }
 
 function telegramUpdate(view: SimulatorView, document: SimulatorDocument): void {
@@ -168,7 +170,10 @@ function telegramUpdate(view: SimulatorView, document: SimulatorDocument): void 
   const preview = document.getElementById("preview")
   const previewTime = document.getElementById("preview-time")
   if (empty) empty.hidden = last !== undefined
-  if (day) day.hidden = last === undefined
+  if (day) {
+    day.hidden = last === undefined
+    day.textContent = view.messages[0] ? view.day(view.messages[0].at) : ""
+  }
   if (status) {
     status.setAttribute("class", view.busy ? "status typing" : "status")
     status.innerHTML = view.busy ? "typing<i></i><i></i><i></i>" : "bot"

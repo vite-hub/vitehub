@@ -3,8 +3,34 @@
 import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import { FileTree, type FileTreeModel, useFileTree } from "../src/components/file-tree.ts";
+import { PierreFileTree } from "../src/file-tree.ts";
 
 describe("FileTree", () => {
+  it("applies the engine default only to an owned model without a controlled path", () => {
+    const paths = ["a.ts", "b.ts"];
+    const external = useFileTree({ paths });
+    external.getItem("a.ts")?.select();
+    const cases = [
+      { props: { paths, defaultSelectedPath: "b.ts" }, selected: "b.ts" },
+      { props: { paths, defaultSelectedPath: "b.ts", selectedPath: "a.ts" }, selected: "a.ts" },
+      { props: { model: external, defaultSelectedPath: "b.ts" }, selected: "a.ts" },
+    ];
+    try {
+      for (const { props, selected } of cases) {
+        const wrapper = mount(PierreFileTree, { props });
+        try {
+          const model: FileTreeModel = wrapper.vm.$.exposed?.getModel();
+          expect(model.getSelectedPaths()).toEqual([selected]);
+          expect(wrapper.get("file-tree-container").attributes("data-slot")).toBe("pierre-file-tree");
+        } finally {
+          wrapper.unmount();
+        }
+      }
+    } finally {
+      external.cleanUp();
+    }
+  });
+
   it("keeps the replacement model's selection when only model is bound", async () => {
     const paths = ["a.ts", "b.ts"];
     const model = useFileTree({ paths });

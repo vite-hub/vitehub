@@ -31,6 +31,12 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Check that the cache driver supports the requested storage operation. Vercel Runtime Cache cannot list keys.",
     },
+    DATABASE_TABLE_MISSING: {
+      why: ({ database, table }: { database: string, nativeD1: boolean, table: string }) => `The Database Definition "${database}" declares the table "${table}", but the database has no such table. No migration has created it yet.`,
+      fix: ({ nativeD1 }: { nativeD1: boolean }) => nativeD1
+        ? "Run `vitehub database generate` if the migration does not exist. Use the Worker's Wrangler config to run `wrangler d1 migrations apply <binding> --local` for a local D1 database or `wrangler d1 migrations apply <binding> --remote` for a remote D1 database. Then open the table again."
+        : "Run `vitehub database generate` to write a migration for the Definition, and `vitehub database migrate` to apply it. Then open the table again.",
+    },
     LOGS_CURSOR_EXPIRED: {
       why: "The log cursor has expired. Refresh to read the retained events.",
       fix: "Read the logs again from the first page without a cursor. The log source no longer keeps the events that the cursor pointed to.",
@@ -205,7 +211,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_R0144: {
       ...dynamicError,
-      fix: "Remove `rateLimit.driver` to use the driver of the host, or use the `node` host to count in KV.",
+      fix: "Remove `rateLimit.driver` to use the driver of the host, or use the `node` or `vercel` host to count in KV. On Vercel, Rate Limit needs KV, so remove `kv: false`.",
     },
     VITE_HUB_R0116: {
       ...dynamicError,
@@ -574,6 +580,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_LOGS_MAX_ENTRY_BYTES_INVALID: {
       why: "logs.maxEntryBytes must be an integer from 256 to 262144.",
       fix: "Set `maxEntryBytes` in `vitehub({ logs })` or in `createLogBuffer()` to an integer from 256 to 262144.",
+    },
+    VITE_HUB_LOGS_SOURCE_FAILED: {
+      why: ({ source }: { source: string }) => `The log source "${source}" failed while it read a page.`,
+      fix: "Read the server logs of this request for the error. Check the credentials of the log source and the code of its `query()`. Return the entries as `{ entries }`.",
     },
     VITE_HUB_LOGS_SOURCE_MISSING: {
       why: "[vitehub] Production Logs needs an existing source. Set logs: { source: \"./server/logs.ts\" }. The local buffer is per process and has no durable history.",

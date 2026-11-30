@@ -154,7 +154,7 @@
         }
       },
       "dependencies": [
-        "@ui-sdk/core@0.1.0-beta.19"
+        "@ui-sdk/core@0.1.0-beta.20"
       ],
       "files": [
         {
@@ -209,7 +209,7 @@
       "description": "A button that copies text and shows a check for a moment.",
       "dependencies": [
         "@lucide/vue",
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -452,7 +452,7 @@
       "description": "A button in the ViteHub look: solid, outline, soft, ghost, link, and destructive, with a loading state.",
       "dependencies": [
         "@lucide/vue",
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -509,7 +509,7 @@
       "title": "Input",
       "description": "A one-line text field with a blue focus frame and an invalid state.",
       "dependencies": [
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -539,7 +539,7 @@
       "title": "Textarea",
       "description": "A multi-line text field with the look of Input.",
       "dependencies": [
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -569,7 +569,7 @@
       "title": "Label",
       "description": "The name of a form control.",
       "dependencies": [
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -599,7 +599,7 @@
       "title": "Field",
       "description": "A form control with its label, description, and error, linked for screen readers.",
       "dependencies": [
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -641,7 +641,7 @@
       "title": "Tooltip",
       "description": "A short text that shows when the pointer rests on its trigger or the trigger has focus.",
       "dependencies": [
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -912,7 +912,7 @@
       "title": "Avatar",
       "description": "An image of a person or a project, with initials when the image does not load.",
       "dependencies": [
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -951,7 +951,7 @@
       "description": "A modal window over a dimmed page, with a close button in the corner.",
       "dependencies": [
         "@lucide/vue",
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -1010,7 +1010,7 @@
       "description": "A panel that slides in from an edge of the viewport. A long body scrolls.",
       "dependencies": [
         "@lucide/vue",
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -1069,7 +1069,7 @@
       "description": "A menu of actions, checkboxes, and radio items that a button opens.",
       "dependencies": [
         "@lucide/vue",
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -1151,7 +1151,7 @@
       "title": "Tabs",
       "description": "Tabs on a 1px line, with an indicator that slides to the selected tab.",
       "dependencies": [
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -1253,7 +1253,7 @@
       "description": "A searchable list of commands, inline or as a palette in a dialog.",
       "dependencies": [
         "@lucide/vue",
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -1316,7 +1316,7 @@
       "description": "Short notifications in a corner of the viewport. Call toast() from anywhere.",
       "dependencies": [
         "@lucide/vue",
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -1347,7 +1347,7 @@
       "description": "An app sidebar that collapses to a rail of icons on desktop and is a sheet on mobile. Ctrl+B or Cmd+B toggles it.",
       "dependencies": [
         "@lucide/vue",
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -1450,7 +1450,7 @@
       "description": "An app layout: a sidebar of grouped links and a header that sticks to the top of the page.",
       "dependencies": [
         "@lucide/vue",
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/sidebar"
@@ -1779,7 +1779,7 @@
       "title": "Relative time",
       "description": "When something happened as words that stay current, such as 5 minutes ago, with the full date in a tooltip.",
       "dependencies": [
-        "@ui-sdk/vue@0.1.0-beta.19",
+        "@ui-sdk/vue@0.1.0-beta.20",
         "nostics"
       ],
       "registryDependencies": [
@@ -1964,7 +1964,7 @@
       "title": "Code view",
       "description": "Diffs and files with syntax highlighting: a patch, two files, a parsed diff, one file, a file with conflicts, and a list of files. The Pierre engine loads from @vite-hub/ui/diffs only when one renders.",
       "dependencies": [
-        "@vite-hub/ui@^0.6.2"
+        "@vite-hub/ui@>=0.6.2 <1.0.0"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -2018,7 +2018,7 @@
       "title": "File tree",
       "description": "A file tree with search and a selected path, on the Pierre tree engine of @vite-hub/ui/file-tree.",
       "dependencies": [
-        "@vite-hub/ui@^0.6.2"
+        "@vite-hub/ui@>=0.6.2 <1.0.0"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -2773,7 +2773,7 @@
       "title": "Code block example",
       "description": "Highlighted code with a title and a copy button, and a numbered diff with added and removed lines.",
       "dependencies": [
-        "@vite-hub/ui@^0.6.2"
+        "@vite-hub/ui@>=0.6.2 <1.0.0"
       ],
       "registryDependencies": [
         "@vitehub/code-block"
@@ -2822,8 +2822,8 @@
       "description": "Renders Markdown or a Comark tree with the comark-ui preset, KaTeX math, and streaming. Code fences use the code-block item, and an image opens in a dialog. The parser loads from @vite-hub/ui/markdown with the first Markdown that renders.",
       "dependencies": [
         "@lucide/vue",
-        "@ui-sdk/vue@0.1.0-beta.19",
-        "@vite-hub/ui@^0.6.2"
+        "@ui-sdk/vue@0.1.0-beta.20",
+        "@vite-hub/ui@>=0.6.2 <1.0.0"
       ],
       "registryDependencies": [
         "@vitehub/code-block",
@@ -2872,7 +2872,7 @@
         "@tiptap/extension-drag-handle-vue-3",
         "@tiptap/vue-3",
         "@floating-ui/dom",
-        "@vite-hub/ui@^0.6.2"
+        "@vite-hub/ui@>=0.6.2 <1.0.0"
       ],
       "registryDependencies": [
         "@vitehub/core",
@@ -3050,7 +3050,7 @@
       "title": "Message parts",
       "description": "The parts of an AI SDK message: streaming Markdown, reasoning, tools, sources, and images, drawn by comark-chat.",
       "dependencies": [
-        "@vite-hub/ui@^0.6.2",
+        "@vite-hub/ui@>=0.6.2 <1.0.0",
         "ai"
       ],
       "registryDependencies": [
@@ -3269,7 +3269,7 @@
       "description": "Lines of a run or a tool call, with a status, a title, a description, and parts that fold.",
       "dependencies": [
         "@lucide/vue",
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core"
@@ -3364,7 +3364,7 @@
       "description": "An agent session: a timeline, a details card, and a right panel of surfaces in tabs.",
       "dependencies": [
         "@lucide/vue",
-        "@ui-sdk/vue@0.1.0-beta.19"
+        "@ui-sdk/vue@0.1.0-beta.20"
       ],
       "registryDependencies": [
         "@vitehub/core",

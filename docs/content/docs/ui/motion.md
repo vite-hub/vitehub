@@ -220,7 +220,6 @@ Renders a `button` with `data-slot="hold-to-delete"`. Hold it to delete. A click
 | `undoLabel` | `string`                               | `"Undo"`          | The label of the Undo button.                                       |
 | `undoFor`   | `number`                               | `5000`            | How long Undo stays, in ms.                                         |
 | `confirm`   | `() => boolean \| Promise<boolean>`    |                   | Asked before a delete that comes from a click and not a hold.       |
-| `status`    | `HoldToDeleteStatus`                   |                   | The phase of the button, for `v-model:status`. The button sets it.  |
 
 #### Events
 
@@ -229,7 +228,7 @@ Renders a `button` with `data-slot="hold-to-delete"`. Hold it to delete. A click
 | `delete`        | None                 | The hold finished. Hide the item.                     |
 | `undo`          | None                 | Undo was pressed, or `commit` failed. Show the item again. |
 | `error`         | `{ error: unknown }` | `commit` failed.                                      |
-| `update:status` | `HoldToDeleteStatus` | The phase of the button changed: `idle`, `holding`, `leaving`, `undo`, or `committing`. |
+| `change`        | `{ status: HoldToDeleteStatus }` | The phase of the button changed: `idle`, `holding`, `leaving`, `undo`, or `committing`. |
 
 #### Slots
 

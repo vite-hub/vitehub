@@ -67,6 +67,8 @@ export interface AgentSessionExposed {
   togglePanel: () => void;
 }
 
+export type AgentSessionTitleProps = Record<never, never>;
+
 export interface AgentSessionTitleSlots {
   default?: () => unknown;
 }

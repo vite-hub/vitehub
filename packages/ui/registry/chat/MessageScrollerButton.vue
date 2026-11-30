@@ -15,6 +15,6 @@ const children = () => slots.default?.({ scrollToEnd: button.scrollToEnd });
 
 <template>
   <slot name="render" :props="part()" :children="children">
-    <button v-bind="part()"><slot :scroll-to-end="button.scrollToEnd">↓</slot></button>
+    <button v-bind="part()" data-slot="message-scroller-button"><slot :scroll-to-end="button.scrollToEnd">↓</slot></button>
   </slot>
 </template>

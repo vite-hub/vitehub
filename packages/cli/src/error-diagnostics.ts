@@ -104,7 +104,7 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "ViteHub cannot determine the Nuxt application server directory without running the config.",
     },
     SETUP_INPUT_NEEDED: {
-      fix: ({ fix }: { fix?: string }) => fix ?? "Run the `rerun` command, or pass the missing values with --option.",
+      fix: ({ fix, rerun }: { fix?: string, rerun?: string }) => fix ?? (rerun ? "Run the `rerun` command, or pass the missing values with --option." : "Pass the missing values, then run the command again."),
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     SETUP_INSTALL_FAILED: {
@@ -212,7 +212,11 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: () => "The Deno Deploy organization is not known.",
     },
     SETUP_DEPLOY_BUILD_FAILED: {
-      fix: "Fix the build error above and run the command again, or pass --no-build to deploy the output that is there.",
+      fix: ({ exitCode, framework }: { exitCode?: unknown, framework?: unknown }) => {
+        if (exitCode !== undefined) return "Fix the build error above and run the command again."
+        if (framework === "nuxt" || framework === "vite") return `Add a \`build\` script to package.json, such as \`"build": "${framework} build"\`, and run the command again.`
+        return "Add a `build` script to package.json and run the command again."
+      },
       why: ({ command, exitCode }: { command?: unknown, exitCode?: unknown }) => exitCode === undefined
         ? `package.json has no \`build\` script, so \`${String(command)}\` cannot build the app.`
         : `\`${String(command)}\` exited with code ${String(exitCode)}.`,
@@ -295,6 +299,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Run it again with --yes, or check the change first with a dry run when the command has one.",
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
+    SETUP_DEPLOY_VERCEL_PREVIEW_REQUIRES_PRODUCTION: {
+      fix: "Remove --preview to deploy to production first, then deploy again with --preview.",
+      why: () => "The Vercel project does not exist yet. Vercel requires a production deploy before a preview deploy.",
+    },
     SETUP_ENV_DECRYPT_FAILED: {
       fix: ({ file, key }: { file?: unknown, key?: unknown, name?: unknown, reason?: unknown }) => `Set ${String(key)} to the private key that encrypted ${String(file)}. Check it with \`dotenvx get -f ${String(file)}\`.`,
       why: ({ file, key, name, reason }: { file?: unknown, key?: unknown, name?: unknown, reason?: unknown }) => `${String(key)} cannot decrypt ${String(name)} in ${String(file)} (${String(reason)}).`,
@@ -306,6 +314,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SETUP_ENV_FILE_TRACKED: {
       fix: ({ file }: { file?: unknown, names?: unknown }) => `Run \`git rm --cached ${String(file)}\`, add \`.env*\` to .gitignore, and rotate the values that git has seen. Or set the values in the shell for this command.`,
       why: ({ file, names }: { file?: unknown, names?: unknown }) => `The secret ${String(names)} reads ${String(file)}, which git tracks, directly or through \`$NAME\` expansion or a symlink. \`vitehub env push\` does not push a secret that is in git.`,
+    },
+    SETUP_ENV_FILE_UNSAFE: {
+      fix: ({ file, names }: { file?: unknown, names?: unknown }) => `Use a regular file without any links for ${String(file)}, or set ${String(names)} in the shell for this deploy.`,
+      why: ({ file, names }: { file?: unknown, names?: unknown }) => `Deploy cannot safely save the generated secret ${String(names)} in ${String(file)}. It writes only to a regular file that is not a symlink or a hard link.`,
     },
     SETUP_ENV_GIT_FAILED: {
       fix: "Fix the git repository so that `git ls-files` and `git check-ignore` work, then run the command again. Or set the values in the shell for this command.",

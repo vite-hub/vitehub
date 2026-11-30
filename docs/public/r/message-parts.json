@@ -5,7 +5,7 @@
   "title": "Message parts",
   "description": "The parts of an AI SDK message: streaming Markdown, reasoning, tools, sources, and images, drawn by comark-chat.",
   "dependencies": [
-    "@vite-hub/ui@^0.6.2",
+    "@vite-hub/ui@>=0.6.2 <1.0.0",
     "ai"
   ],
   "registryDependencies": [

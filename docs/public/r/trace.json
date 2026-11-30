@@ -6,7 +6,7 @@
   "description": "Lines of a run or a tool call, with a status, a title, a description, and parts that fold.",
   "dependencies": [
     "@lucide/vue",
-    "@ui-sdk/vue@0.1.0-beta.19"
+    "@ui-sdk/vue@0.1.0-beta.20"
   ],
   "registryDependencies": [
     "@vitehub/core"

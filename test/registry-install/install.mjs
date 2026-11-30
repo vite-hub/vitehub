@@ -32,8 +32,7 @@ const stableOnly = process.env.REGISTRY_PUBLISHED === "stable";
 const npmOnly = publishedOnly || stableOnly;
 const engineExamples = ["example-code-block", "example-code-view", "example-file-tree", "example-markdown", "example-markdown-editor", "example-chat", "example-chat-message", "example-message-parts", "example-chat-session", "chat-app", "example-agent-session"];
 const engineItems = new Set([...engineExamples, "code-view", "file-tree", "markdown", "markdown-editor", "chat", "chat-message", "message-parts", "chat-session", "agent-session"]);
-const unreleasedItems = new Set(["comments", "example-comments"]);
-const items = publishedOnly ? engineExamples : index.items.map((item) => item.name).filter((name) => !stableOnly || (!engineItems.has(name) && !unreleasedItems.has(name)));
+const items = publishedOnly ? engineExamples : index.items.map((item) => item.name).filter((name) => !stableOnly || !engineItems.has(name));
 const examples = items.filter((name) => name.startsWith("example-") || name === "chat-app");
 
 function exampleImports() {
@@ -237,7 +236,15 @@ function serveRegistry(tarball) {
       }
       response.writeHead(200, { "content-type": "application/json" });
       const manifest = readFileSync(file, "utf8").replaceAll("https://vitehub.dev/r/", `http://127.0.0.1:${port}/r/`);
-      response.end(tarball ? manifest.replace(/"@vite-hub\/ui@\^[\w.-]+"/g, `"@vite-hub/ui@http://127.0.0.1:${port}/ui.tgz"`) : manifest);
+      if (!tarball) {
+        response.end(manifest);
+        return;
+      }
+      const item = JSON.parse(manifest);
+      if (item.dependencies) {
+        item.dependencies = item.dependencies.map((dependency) => dependency.startsWith("@vite-hub/ui@") ? `@vite-hub/ui@http://127.0.0.1:${port}/ui.tgz` : dependency);
+      }
+      response.end(JSON.stringify(item));
     });
     server.listen(0, "127.0.0.1", () => done(server));
   });
@@ -311,6 +318,12 @@ async function flows({ browser, url, app, theme, width }) {
   };
   const closed = () => page.waitForFunction(() => !document.querySelector("[role=dialog], [role=menu]"), undefined, { timeout: 5000 });
   const outline = (locator) => locator.evaluate((element) => getComputedStyle(element).outlineStyle);
+  const trapsTab = async (content, name) => {
+    for (let step = 0; step < 4; step++) {
+      await page.keyboard.press("Tab");
+      assert.ok(await content.evaluate((element) => element.contains(document.activeElement)), `${at}: Tab ${step + 1} stays in the ${name}`);
+    }
+  };
   try {
     await page.goto(url, { waitUntil: "networkidle" });
     await page.locator("[data-test=examples]").waitFor();
@@ -335,9 +348,10 @@ async function flows({ browser, url, app, theme, width }) {
     await shell.scrollIntoViewIfNeeded();
     await shell.locator("[data-slot=sidebar-trigger]").click();
     if (width < 768) {
-      const sheet = page.locator("[data-slot=drawer-content][data-sidebar]");
+      const sheet = page.locator("[data-slot=sidebar-sheet]");
       await sheet.waitFor();
       await shot("sidebar-open");
+      await trapsTab(sheet, "sidebar sheet");
       const deploys = sheet.getByRole("link", { name: "Deploys" });
       await deploys.click({ modifiers: ["ControlOrMeta"] });
       assert.ok(await sheet.isVisible(), `${at}: a modified click leaves the sheet open`);
@@ -362,13 +376,16 @@ async function flows({ browser, url, app, theme, width }) {
     await page.keyboard.press("Escape");
     await closed();
 
-    await page.locator("[data-slot=sheet-trigger]").click();
-    const sheet = page.locator("[data-slot=drawer-content][data-sheet]");
+    const sheetTrigger = page.locator("[data-slot=sheet-trigger]");
+    await sheetTrigger.click();
+    const sheet = page.locator("[data-slot=sheet-content]");
     await sheet.waitFor();
     assert.ok(await sheet.evaluate((element) => element.scrollHeight > element.clientHeight && getComputedStyle(element).overflowY === "auto"), `${at}: the long sheet scrolls`);
     await shot("sheet");
+    await trapsTab(sheet, "sheet");
     await page.keyboard.press("Escape");
     await closed();
+    assert.ok(await sheetTrigger.evaluate((element) => element.contains(document.activeElement)), `${at}: Escape gives focus back to the sheet trigger`);
 
     await page.locator("[data-slot=dropdown-menu-trigger]").click();
     await page.locator("[data-slot=dropdown-menu-content]").waitFor();
@@ -378,12 +395,13 @@ async function flows({ browser, url, app, theme, width }) {
     await closed();
 
     await page.locator("[data-slot=example-command] [data-slot=dialog-trigger]").click();
-    await page.locator("[data-slot=dialog-content][data-command-dialog]").waitFor();
+    await page.locator("[data-slot=command-dialog]").waitFor();
     await page.waitForFunction(() => document.activeElement?.getAttribute("data-slot") === "command-input");
     await page.keyboard.type("dep");
     await shot("command");
+    await trapsTab(page.locator("[data-slot=command-dialog]"), "command dialog");
     await page.keyboard.press("Escape");
-    if (await page.locator("[data-slot=dialog-content][data-command-dialog]").count()) await page.keyboard.press("Escape");
+    if (await page.locator("[data-slot=command-dialog]").count()) await page.keyboard.press("Escape");
     await closed();
 
     await page.locator("[data-slot=tabs-trigger]", { hasText: "Deploys" }).click();
@@ -544,7 +562,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
           assert.deepEqual(roots.filter((slot) => !slot), [], `every root in ${example} has a data-slot: ${roots.join(", ")}`);
         }
         assert.equal(await page.locator("[data-slot=status]").count(), 6);
-        assert.equal(await page.locator("[data-slot=copy-button]").count(), 5);
+        assert.equal(await page.locator("[data-slot=copy-button]:not([data-slot=example-markdown] *)").count(), 4);
         assert.ok((await page.locator("[data-slot=status-indicator]").first().boundingBox())?.width > 0, "the status dot has a size");
         assert.match(await page.locator("[data-slot=copy-button]").first().evaluate((element) => getComputedStyle(element).display), /^(?:inline-)?flex$/);
         const solid = await page.locator("[data-slot=copy-button][data-variant=solid]").evaluate((element) => {

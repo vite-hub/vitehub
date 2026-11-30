@@ -122,7 +122,7 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
       packages.add(`${name}@${version}`);
     }
     else if (name === selfName) {
-      if (engineImports.has(specifier)) uiRange = "^0.6.2";
+      if (engineImports.has(specifier)) uiRange = ">=0.6.2 <1.0.0";
       else uiRange ??= "^0.6.1";
     }
     else packages.add(name);
