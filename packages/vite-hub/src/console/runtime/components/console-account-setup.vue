@@ -4,7 +4,7 @@ import { computed, ref } from "vue";
 
 import type { ConsoleAccountAppStatus, ConsoleAccountProject } from "../client/account";
 import { checkConsoleAccountProject } from "../client/account";
-import type { ConsoleProjectProblem } from "../client/project-link";
+import { consoleProjectProblem, type ConsoleProjectProblem } from "../client/project-link";
 import { canManageConsoleProjects, openAccountProject, useConsoleProjects } from "../client/project-session";
 import { consoleProjectHost } from "../client/projects";
 import { consoleKeyPrompt } from "../client/prompts/connect";
@@ -12,6 +12,7 @@ import { consoleProjectProblemPrompt } from "../client/prompts/problem";
 import { hostedCommentsInstallInstructions } from "../client/site-access";
 import { useConsoleToast } from "../client/toast";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
+import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleDocsButton from "./console-docs-button.vue";
 import ConsoleHostedCommentsEmbed from "./console-hosted-comments-embed.vue";
@@ -43,6 +44,10 @@ async function check(): Promise<void> {
     }
     if (answer.status === "setup") result.value = `Checked at ${time}. ${host.value} does not accept the signature yet. Set this variable, redeploy, and check again.`;
     else if (answer.status === "unreachable") result.value = `Checked at ${time}. The Console could not reach ${host.value}. Check the URL and that the app is deployed.`;
+    else if (answer.probe && (answer.probe.kind !== "failed" || answer.probe.code)) {
+      const problem = consoleProjectProblem(answer.probe, { host: host.value, url: props.project.url });
+      result.value = `Checked at ${time}. ${problem.message}${problem.fix ? ` ${problem.fix}` : ""}`;
+    }
     else if (answer.code >= 500) result.value = `Checked at ${time}. ${host.value} returned a server error. Check its logs and try again.`;
     else result.value = `Checked at ${time}. ${host.value} is not set up for the Console yet. Add console: true, redeploy, and check again.`;
   }
@@ -67,8 +72,9 @@ async function check(): Promise<void> {
   <div v-else class="grid max-w-2xl gap-6">
     <ConsoleCopyPrompt :prompt="prompt">
       <p class="text-sm text-pretty text-muted">
-        <template v-if="!problem || problem.kind === 'missing'">
-          {{ host }} needs <code class="rounded-sm bg-elevated px-1 py-px font-mono text-[0.9em] whitespace-nowrap text-highlighted">console: true</code> in its config.
+        <ConsoleCodeText v-if="problem?.kind === 'missing'" :text="problem.message" />
+        <template v-else>
+          {{ host }} does not have the key of this link yet.
         </template>
         Set this environment variable on the app's host, then restart or redeploy the app and check the connection.
       </p>
@@ -95,7 +101,7 @@ async function check(): Promise<void> {
         <UButton icon="i-lucide-refresh-cw" label="Check connection" :loading="busy" @click="check" />
         <UButton v-if="manage" color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${name}`" @click="unlinking = true" />
       </div>
-      <p role="status" class="text-[13px] leading-5 text-muted">{{ result }}</p>
+      <p role="status" class="text-[13px] leading-5 text-muted"><ConsoleCodeText v-if="result" :text="result" /></p>
     </div>
   </div>
   <ConsoleAccountUnlink v-if="manage" v-model:open="unlinking" :project-id="project.id" :name="name" />
