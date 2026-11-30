@@ -44,7 +44,7 @@ Manual follow-ups (23):
   19. Create the migration baseline with `pnpm vitehub database generate --name baseline`. It writes server/databases/default/migrations/. Do not copy NuxtHub's server/db/migrations/ there.
   20. Compare the baseline SQL with the existing tables, columns, indexes, and constraints. When they match, add IF NOT EXISTS to each CREATE statement in the baseline folder's migration.sql, for example `CREATE TABLE IF NOT EXISTS`. The baseline then changes nothing in the existing database and creates the schema in a new one. Keep the folder name and snapshot.json.
   21. Record the baseline with `pnpm vitehub database migrate`. Run it a second time to check that it applies nothing.
-  22. NuxtHub applied migrations during the build. ViteHub does not migrate SQLite on its own. Run `pnpm vitehub database migrate` before each deploy, or set vitehub: { database: { migrateOnStart: true } } for a Node server. See https://vitehub.dev/docs/database/configure#migrate-when-the-server-starts.
+  22. NuxtHub applied migrations during the build. ViteHub does not migrate SQLite on its own. Run `pnpm vitehub database migrate` before each deploy, or set vitehub: { database: { migrateOnStart: true } } for a Node server. See https://vitehub.dev/docs/database/migrations#migrate-when-the-server-starts.
   23. ViteHub stores Blob metadata in another format, so copy each local blob through the API. With the dev server running, run `pnpm vitehub blob put <pathname> .data/blob/<pathname> --content-type <type>` for each file. Custom metadata is not copied.
 
 Notes:

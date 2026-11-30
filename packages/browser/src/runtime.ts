@@ -1,19 +1,22 @@
 import { withBrowserTimeout } from "./internal/timeout.ts"
 import browserRegistry from "#vitehub/browser/registry"
+import availability from "#vitehub/browser/availability"
 import runtimeConfig, { loadCloudflarePlaywright } from "#vitehub/browser/runtime"
 
 import { browserProviderError, browserSessionStateError } from "./errors.ts"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
 import { browserRunErrors } from "./run-errors.ts"
-import { browserUnavailableError, isBrowserAvailable } from "./availability.ts"
+import { browserUnavailableError } from "./availability.ts"
 import { createBrowser } from "./client.ts"
 import { cdp } from "./controllers/cdp.ts"
 import { runBrowserAction, runBrowserContent } from "./actions.ts"
 import { attachCDPPage } from "./internal/cdp-page.ts"
 import { importBrowserOptionalPeer } from "./internal/optional-peer.ts"
 import { createCloudflareBrowser } from "./internal/cloudflare-provider.ts"
+import { selectBrowserProvider } from "./internal/host-provider.ts"
 
 import type { CloudflarePlaywrightDriver } from "./internal/cloudflare-provider.ts"
+import type { HostBrowserProvider } from "./internal/host-provider.ts"
 
 import type {
   BrowserAction,
@@ -27,6 +30,7 @@ import type {
   BrowserDefinitionHandler,
   BrowserPage,
   BrowserPageSession,
+  BrowserDriver,
   BrowserDriverOpenOptions,
   BrowserSession,
 } from "./types.ts"
@@ -131,7 +135,10 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
 
   private async openSession(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession> {
     this.throwIfEnded()
-    const providerSession = await (this.options.client ?? resolveConfiguredClient()).open(options)
+    const { client, privateContext } = this.options.client
+      ? { client: this.options.client, privateContext: false }
+      : resolveConfiguredClient()
+    const providerSession = await client.open(options)
     let control: BrowserControl<CDPClient> | undefined
     try {
       this.throwIfEnded()
@@ -140,7 +147,7 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
         () => browserErrorDiagnostics.BROWSER_ATTACH_TIMEOUT({ timeoutMs: ATTACH_TIMEOUT_MS }),
         { timeoutMs: ATTACH_TIMEOUT_MS },
       )
-      const { page } = await attachCDPPage(control.client)
+      const { page } = await attachCDPPage(control.client, privateContext)
       this.throwIfEnded()
       const session = new ManagedBrowserPageSession(providerSession, control, page)
       this.sessions.push(session)
@@ -188,22 +195,51 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
   }
 }
 
-let configuredClient: BrowserClient<PlaywrightBrowserConnection> | undefined
+let configuredClient: { key: string, client: BrowserClient<PlaywrightBrowserConnection>, privateContext: boolean } | undefined
+let remoteSessions = 0
 
-function resolveConfiguredClient(): BrowserClient<PlaywrightBrowserConnection> {
-  if (configuredClient) return configuredClient
-  if (!isBrowserAvailable() || runtimeConfig.driver !== "cloudflare") throw browserUnavailableError()
+function remoteBrowser(endpoint: string): BrowserDriver<PlaywrightBrowserConnection> {
+  return {
+    features: { liveHandoff: false },
+    isolation: "provider",
+    name: "remote",
+    open(openOptions = {}) {
+      if (openOptions.idleTimeoutMs !== undefined) {
+        throw browserProviderError("remote", "configure an idle timeout for a remote Chromium")
+      }
+      remoteSessions += 1
+      return { close() {}, connection: { endpoint, kind: "cdp" }, id: `remote:${remoteSessions}` }
+    },
+  }
+}
+
+function hostLocalBrowser(executablePath: string): BrowserDriver<PlaywrightBrowserConnection> {
+  return {
+    features: { liveHandoff: true },
+    isolation: "trusted-host",
+    name: "local",
+    async open(openOptions) {
+      const { localBrowser } = await import("#vitehub/browser/local")
+      return await localBrowser({ executablePath }).open(openOptions)
+    },
+  }
+}
+
+function providerDriver(provider: HostBrowserProvider): BrowserDriver<PlaywrightBrowserConnection> {
+  if (provider.kind === "cdp") return remoteBrowser(provider.endpoint)
+  if (provider.kind === "local") return hostLocalBrowser(provider.executablePath)
   const configuredLoader = loadCloudflarePlaywright
     ?? (() => importBrowserOptionalPeer<CloudflarePlaywrightDriver>("@cloudflare/playwright"))
-  configuredClient = createBrowser({
-    driver: createCloudflareBrowser(
-      {
-        binding: runtimeConfig.binding,
-        engine: runtimeConfig.engine,
-      },
-      configuredLoader,
-    ),
-  })
+  return createCloudflareBrowser({ binding: runtimeConfig.binding, engine: runtimeConfig.engine }, configuredLoader)
+}
+
+function resolveConfiguredClient() {
+  const provider = selectBrowserProvider()
+  if (!provider) throw browserUnavailableError()
+  const key = provider.kind === "cdp" ? `cdp:${provider.endpoint}` : provider.kind === "local" ? `local:${provider.executablePath}` : "cloudflare"
+  if (configuredClient?.key !== key) {
+    configuredClient = { key, client: createBrowser({ driver: providerDriver(provider) }), privateContext: provider.kind === "cdp" }
+  }
   return configuredClient
 }
 
@@ -276,7 +312,7 @@ export function runBrowser<TName extends string>(
   input?: unknown,
 ): Promise<Result<unknown, BrowserRunErrorCode>>
 export async function runBrowser(name: string, input?: unknown): Promise<Result<unknown, BrowserRunErrorCode>> {
-  if (!isBrowserAvailable()) throw browserUnavailableError()
+  if (!availability.available) throw browserUnavailableError()
   const entry = Object.hasOwn(browserRegistry, name) ? browserRegistry[name] : undefined
   if (!entry) return [browserRunErrors.BROWSER_DEFINITION_NOT_FOUND({ name }), undefined]
 

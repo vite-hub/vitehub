@@ -4,11 +4,113 @@ import { fixtureFetch } from "forges/testing"
 import { describe, expect, it } from "vitest"
 
 
-import { BranchMovedError, forgeArchive, forgeBlob, forgeCommitFiles, forgeGitAuthHeader, forgeGitCredentials, forgeProvider } from "../src/index.ts"
+import { BranchMovedError, forgeArchive, forgeBlob, readForgeArchive, forgeCommitFiles, forgeGitAuthHeader, forgeGitCredentials, forgeProvider } from "../src/index.ts"
 
 function repo(provider: Awaited<ReturnType<typeof forgeProvider>>, owner: string, name: string) {
   return { forge: provider.forge, instance: provider.instance, owner, name }
 }
+
+const sha = "0123456789abcdef0123456789abcdef01234567"
+
+describe("readForgeArchive", () => {
+  it.each([NaN, Infinity, -1, 0.5])("rejects an invalid byte limit (%s) before making a request", async (maxBytes) => {
+    const fixture = fixtureFetch([])
+    const provider = await forgeProvider({ forge: "github", fetch: fixture.fetch as typeof fetch })
+
+    await expect(readForgeArchive(provider, repo(provider, "acme", "app"), { ref: "main", maxBytes })).rejects.toMatchObject({
+      code: "FORGE_ARCHIVE_LIMIT_INVALID",
+      fix: expect.stringContaining("non-negative safe integer"),
+    })
+    expect(fixture.calls).toHaveLength(0)
+  })
+
+  it("rejects an unsupported forge before resolving the ref", async () => {
+    const fixture = fixtureFetch([])
+    const provider = await forgeProvider({ forge: "gitlab", fetch: fixture.fetch as typeof fetch })
+
+    await expect(readForgeArchive(provider, repo(provider, "acme", "app"), { ref: "main" })).rejects.toMatchObject({ code: "FORGE_R0002" })
+    expect(fixture.calls).toHaveLength(0)
+  })
+
+  it("resolves a branch to its commit and reads the archive of that commit", async () => {
+    const fixture = fixtureFetch([
+      {
+        request: { method: "GET", url: "https://api.github.com/repos/acme/app/commits/feature%2Fdocs" },
+        response: { status: 200, body: { sha } },
+      },
+      {
+        request: { method: "GET", url: `https://api.github.com/repos/acme/app/tarball/${sha}` },
+        response: { status: 200, headers: { "content-type": "application/x-gzip" }, body: Buffer.from("tarball-bytes").toString("base64"), encoding: "base64" },
+      },
+    ])
+    const provider = await forgeProvider({ forge: "github", token: "secret", fetch: fixture.fetch as typeof fetch })
+
+    const archive = await readForgeArchive(provider, repo(provider, "acme", "app"), { ref: "feature/docs" })
+
+    expect(archive.commit).toBe(sha)
+    expect(Buffer.from(archive.bytes).toString()).toBe("tarball-bytes")
+    expect(fixture.calls.map(call => call.url)).toEqual([
+      "https://api.github.com/repos/acme/app/commits/feature%2Fdocs",
+      `https://api.github.com/repos/acme/app/tarball/${sha}`,
+    ])
+  })
+
+  it("reads a full commit sha without resolving it", async () => {
+    const fixture = fixtureFetch([
+      {
+        request: { method: "GET", url: `https://api.github.com/repos/acme/app/tarball/${sha}` },
+        response: { status: 200, body: Buffer.from("pinned").toString("base64"), encoding: "base64" },
+      },
+    ])
+    const provider = await forgeProvider({ forge: "github", token: "secret", fetch: fixture.fetch as typeof fetch })
+
+    const archive = await readForgeArchive(provider, repo(provider, "acme", "app"), { ref: sha })
+
+    expect(archive.commit).toBe(sha)
+    expect(Buffer.from(archive.bytes).toString()).toBe("pinned")
+    expect(fixture.calls).toHaveLength(1)
+  })
+
+  it("rejects with FORGE_ARCHIVE_TOO_LARGE when the archive is larger than maxBytes", async () => {
+    const fixture = fixtureFetch([
+      {
+        request: { method: "GET", url: `https://api.github.com/repos/acme/app/tarball/${sha}` },
+        response: { status: 200, body: Buffer.alloc(11).toString("base64"), encoding: "base64" },
+      },
+    ])
+    const provider = await forgeProvider({ forge: "github", token: "secret", fetch: fixture.fetch as typeof fetch })
+
+    await expect(readForgeArchive(provider, repo(provider, "acme", "app"), { ref: sha, maxBytes: 10 })).rejects.toMatchObject({
+      code: "FORGE_ARCHIVE_TOO_LARGE",
+      message: expect.stringContaining("acme/app"),
+      fix: expect.stringContaining("maxBytes"),
+    })
+  })
+
+  it("caps the archive at 64 MiB by default and stops the download", async () => {
+    const chunk = new Uint8Array(1024 * 1024)
+    let sent = 0
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent++
+        controller.enqueue(chunk)
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    const stream = (async () => new Response(body, { status: 200 })) as typeof fetch
+    const provider = await forgeProvider({ forge: "github", token: "secret", fetch: stream })
+
+    await expect(readForgeArchive(provider, repo(provider, "acme", "app"), { ref: sha })).rejects.toMatchObject({
+      code: "FORGE_ARCHIVE_TOO_LARGE",
+      message: expect.stringContaining("larger than 64 MiB"),
+    })
+    expect(sent).toBeLessThanOrEqual(66)
+    expect(cancelled).toBe(true)
+  })
+})
 
 describe("forgeArchive", () => {
   it("follows the GitHub tarball redirect without sending the token to codeload", async () => {
