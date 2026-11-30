@@ -1,9 +1,9 @@
 <script setup lang="ts">
-defineProps<{
-  sections: readonly { id: string, label: string, href: string }[];
-  current: string;
-  label: string;
-}>();
+withDefaults(defineProps<{
+  sections?: readonly { id: string, label: string, href: string }[];
+  current?: string;
+  label?: string;
+}>(), { sections: () => [] });
 
 const emit = defineEmits<{ select: [id: string] }>();
 
