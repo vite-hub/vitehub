@@ -43,6 +43,7 @@ to your Vite config.
 | `.vitehub/schedule/deno-cron.mjs` | Schedule Package | Deno `Deno.cron` wake output for Static Schedule Definitions. |
 | `.vitehub/nitro/schedule/*` | Schedule Package | Narrow Nitro bridge for Schedule Provider Wake. |
 | `.vitehub/provision.json` | ViteHub CLI | Non-secret Provision State read by Vite Integrations. |
+| `.vitehub/<package>-generations/<id>/**` | Provider Output | Sources that one Schedule, Workflow, or Agent provider build retains and bundles. ViteHub removes the folder when the build ends. With `VITEHUB_KEEP_FAILED_BUILD=1`, a failed build keeps it for inspection. |
 | `.vitehub/hints.json` | ViteHub Framework | Hints of the last build or dev server: warnings about things that work now and fail later, each with its code, `why`, `fix`, and `docs` link. Each run starts it empty. |
 | `.output/server/index.mjs` | Provider Output | Server entry for the `node`, `cloudflare`, and `deno` hosts. |
 | `.output/server/wrangler.json` | Provider Output | Cloudflare Worker config written by a `cloudflare` host build. |
@@ -133,6 +134,7 @@ pnpm dev
 | Stable import does not resolve | Types are missing, or the Vite integration did not run. | Extend `vite-hub/tsconfig`, run `pnpm vitehub types prepare`, and restart Vite. Check that your `files` list includes `.vitehub/types.d.ts`. For Nuxt, run `pnpm nuxt prepare`. |
 | Generated registry is empty | The file path does not match the package convention. | Check [File conventions](/docs/reference/file-conventions). |
 | Provider output is stale | The build skipped provider output in dev or e2e mode. | Run a production build. |
+| A provider build fails on a file in `.vitehub/<package>-generations/`, and the file is gone | ViteHub removes the sources of a failed build. | Run the build again with `VITEHUB_KEEP_FAILED_BUILD=1`. The build log names the folder that it keeps. Remove it when you are done. |
 | Provision ids are missing | Provision State was never written, or env vars override it. | Run `vitehub provision run --dry-run`, then apply with credentials if needed. |
 
 ## Next steps

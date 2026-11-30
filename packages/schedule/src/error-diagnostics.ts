@@ -8,8 +8,8 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/schedule/diagnostics",
   codes: {
     SCHEDULE_DEFINITION_NOT_FOUND: {
-      why: "Schedule run is not available. Set manual: true on the Schedule Definition and enable Console invocation.",
-      fix: "Set `manual: true` in defineSchedule() and keep `console.invoke` on (it is on in development).",
+      why: "The app has no Static Schedule Definition with this name, or the Console cannot run Schedules because `console.invoke` is off.",
+      fix: "Pass the file name of a Schedule with `cron` in `server/schedules/`, such as `daily-report`. For a deployed app, set `console: { invoke: true }` (it is on in development).",
     },
     SCHEDULE_OPERATION_FAILED: {
       why: "Schedule operation failed.",
@@ -160,6 +160,10 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SCHEDULE_PROCESS_CLAIMS_IN_MEMORY: {
       why: "The Process Runtime claims each Schedule occurrence in memory, because the app has no Database. With several server processes, each one runs every occurrence.",
       fix: "Run one server only, or add a Postgres Database so that more than one server runs each occurrence once.",
+    },
+    SCHEDULE_RUNS_IN_WORKER_MEMORY: {
+      why: "Static cron runs do not appear in `vitehub schedule runs` or the Console. The Worker keeps records for manual runs and runs of Schedules started with `startSchedule()` only in the isolate that wrote them, even with KV. The records are lost when that isolate stops.",
+      fix: "Write what a run must keep, such as its result, to a Database or KV from its handler.",
     },
     SCHEDULE_RUNTIME_CATCH_UP_INVALID: {
       why: "Schedule Process Runtime catchUpMs must be a non-negative number.",

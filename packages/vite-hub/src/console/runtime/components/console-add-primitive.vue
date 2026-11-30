@@ -3,16 +3,17 @@ import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, Cod
 import { computed, ref, watch } from "vue";
 
 import type { ConsoleNavigation } from "../client/sections";
-import { consoleAddablePrimitives, consoleAddCommand, consoleAddPrimitiveChoice, consoleAddPrompt, groupConsolePrimitives } from "../client/add-primitive";
+import { consoleAddablePrimitives, consoleAddCommand, consoleAddPrimitiveChoice, groupConsolePrimitives } from "../client/add-primitive";
+import { consoleAddPrompt } from "../client/prompts/add";
 import { consoleAddPrimitiveOpen } from "../client/sidebar";
 import { useConsoleToast } from "../client/toast";
 import { consolePrimitives } from "../sections";
-import Icon from "./console-icon.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
 
 /**
- * Lists the primitives that the app does not use yet. A chosen primitive shows the `vitehub add` command and a prompt
- * for a coding agent. The Console never changes the app itself.
+ * Lists the primitives that the app does not use yet. A chosen primitive shows a prompt for a coding agent first, and
+ * the `vitehub add` command for people who do it by hand. The Console never changes the app itself.
  */
 const props = defineProps<{
   appName: string;
@@ -25,7 +26,7 @@ const addable = computed(() => consoleAddablePrimitives(props.navigation?.sectio
 const groups = computed(() => groupConsolePrimitives(addable.value, query.value));
 const chosen = computed(() => consolePrimitives.find(entry => entry.id === consoleAddPrimitiveChoice.value));
 const command = computed(() => chosen.value && consoleAddCommand(chosen.value));
-const prompt = computed(() => chosen.value && consoleAddPrompt(chosen.value));
+const prompt = computed(() => chosen.value ? consoleAddPrompt(chosen.value) : "");
 const title = computed(() => chosen.value ? `Add ${chosen.value.label} to ${props.appName}` : `Add a primitive to ${props.appName}`);
 
 watch(consoleAddPrimitiveOpen, (open) => {
@@ -51,7 +52,7 @@ function copyFailed(): void {
   <UModal
     v-model:open="consoleAddPrimitiveOpen"
     :title="title"
-    :description="chosen ? chosen.pitch : 'Pick one. The Console gives you the vitehub add command for it.'"
+    :description="chosen ? chosen.pitch : 'Pick one. The Console gives you a prompt for your coding agent.'"
     :ui="{ content: 'sm:max-w-[35rem]', body: chosen ? undefined : 'p-0 sm:p-0' }"
     @after:leave="choose(undefined)"
   >
@@ -64,39 +65,27 @@ function copyFailed(): void {
 
     <template #body>
       <div v-if="chosen" class="grid gap-5">
-        <section v-if="command" class="grid gap-2" aria-labelledby="vitehub-add-primitive-command">
-          <h3 id="vitehub-add-primitive-command" class="text-sm font-medium text-highlighted">Run in the app folder</h3>
-          <CodeBlock size="sm">
-            <CodeBlockHeader>
-              <CodeBlockTitle>Terminal</CodeBlockTitle>
-              <CodeBlockActions>
-                <CodeBlockCopyButton :value="command" aria-label="Copy command" color="neutral" @error="copyFailed" />
-              </CodeBlockActions>
-            </CodeBlockHeader>
-            <CodeBlockContent>{{ command }}</CodeBlockContent>
-          </CodeBlock>
-          <p class="text-sm text-pretty text-muted">
-            The CLI shows the change and asks before it writes a file. Then it installs the packages and edits the config.
-            Add <code class="font-mono text-xs">--dry-run</code> to only see the change.
+        <ConsoleCopyPrompt :prompt="prompt">
+          <template v-if="command">
+            <CodeBlock size="sm">
+              <CodeBlockHeader>
+                <CodeBlockTitle>Run in the app folder</CodeBlockTitle>
+                <CodeBlockActions>
+                  <CodeBlockCopyButton :value="command" aria-label="Copy command" color="neutral" @error="copyFailed" />
+                </CodeBlockActions>
+              </CodeBlockHeader>
+              <CodeBlockContent>{{ command }}</CodeBlockContent>
+            </CodeBlock>
+            <p class="text-sm text-pretty text-muted">
+              The CLI shows the change and asks before it writes a file. Then it installs the packages and edits the config.
+              Add <code class="font-mono text-xs">--dry-run</code> to only see the change.
+            </p>
+          </template>
+          <p v-else class="text-sm text-pretty text-muted">
+            <code class="font-mono text-xs">vitehub add</code> cannot set up {{ chosen.label }}. Follow the
+            <a :href="chosen.setup" target="_blank" rel="noreferrer" class="text-highlighted underline underline-offset-2">setup guide</a>.
           </p>
-        </section>
-        <p v-else class="flex gap-2 rounded-md bg-elevated/60 px-3 py-2.5 text-sm text-pretty text-muted">
-          <Icon name="i-lucide-info" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <span><code class="font-mono text-xs">vitehub add</code> cannot set up {{ chosen.label }}. Your coding agent can, with this prompt.</span>
-        </p>
-
-        <section class="grid gap-2" aria-labelledby="vitehub-add-primitive-prompt">
-          <h3 id="vitehub-add-primitive-prompt" class="text-sm font-medium text-highlighted">{{ command ? "Or ask your coding agent" : "Ask your coding agent" }}</h3>
-          <CodeBlock size="sm">
-            <CodeBlockHeader>
-              <CodeBlockTitle>Prompt</CodeBlockTitle>
-              <CodeBlockActions>
-                <CodeBlockCopyButton :value="prompt ?? ''" aria-label="Copy prompt for your coding agent" color="neutral" @error="copyFailed" />
-              </CodeBlockActions>
-            </CodeBlockHeader>
-            <CodeBlockContent wrap>{{ prompt }}</CodeBlockContent>
-          </CodeBlock>
-        </section>
+        </ConsoleCopyPrompt>
 
         <p class="text-sm text-pretty text-muted">When the app runs with the change, {{ chosen.label }} shows in the sidebar.</p>
       </div>

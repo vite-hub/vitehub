@@ -21,7 +21,9 @@ function importSpecifier(file: string, target: string): string {
  * the step files of each folder Workflow (`WorkflowStepRegistry`).
  */
 export function createWorkflowTypes(file: string, definitions: DiscoveredWorkflowDefinition[], importBase = "@vite-hub/workflow"): string {
-  const registryEntries = definitions.flatMap((definition) => {
+  const agentEntries = definitions.filter(isAgentWorkflow).map(definition => `    ${JSON.stringify(definition.name)}: unknown`)
+  const standalone = definitions.filter(definition => !isAgentWorkflow(definition))
+  const registryEntries = standalone.flatMap((definition) => {
     if (!sourceFilePattern.test(definition.handler)) return [`    ${JSON.stringify(definition.name)}: import(${JSON.stringify(importBase)}).WorkflowDefinition<unknown>`]
     const moduleType = `typeof import(${JSON.stringify(importSpecifier(file, definition.handler))})`
     return [
@@ -29,7 +31,7 @@ export function createWorkflowTypes(file: string, definitions: DiscoveredWorkflo
       `    ${JSON.stringify(definition.name)}: ${moduleType} extends { default: infer TDefault } ? TDefault : unknown`,
     ]
   })
-  const stepEntries = definitions.filter(definition => definition.steps?.length).flatMap((definition) => {
+  const stepEntries = standalone.filter(definition => definition.steps?.length).flatMap((definition) => {
     const directory = sourceFilePattern.test(definition.handler) ? dirname(definition.handler) : definition.handler
     return [
       `    ${JSON.stringify(definition.name)}: {`,
@@ -46,12 +48,17 @@ export function createWorkflowTypes(file: string, definitions: DiscoveredWorkflo
     "  interface WorkflowRegistry {",
     ...registryEntries,
     "  }",
+    ...(agentEntries.length ? ["  interface AgentWorkflowRegistry {", ...agentEntries, "  }"] : []),
     "  interface WorkflowStepRegistry {",
     ...stepEntries,
     "  }",
     "}",
     "",
   ].join("\n")
+}
+
+function isAgentWorkflow(definition: DiscoveredWorkflowDefinition): boolean {
+  return definition.source === "agent-workflow" || definition.source === "agent-workflow-recovery"
 }
 
 /**

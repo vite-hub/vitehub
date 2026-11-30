@@ -55,9 +55,11 @@ When an app has Agents and sets no journal, ViteHub installs the default journal
 | Development and Node | Local SQLite at `.vitehub/data/agent-invocations.sqlite` in the project root. On the Node host, when `agent.providers.state.url` is a `file:` URL, the journal is `agent-invocations.sqlite` in the same directory |
 | Node production build with a Postgres `default` Database | That Database, tables `vitehub_default_agent_invocations` and `vitehub_default_agent_invocations_observations`. Every Node process that uses the Database shares the journal |
 | Cloudflare production build | The D1 binding of the default or only Database Definition, table `vitehub_agent_invocations` |
-| Cloudflare without a Database Definition | Memory of the Worker isolate |
+| Cloudflare production build without a selected D1 binding or remote libSQL URL | Memory of the Worker isolate |
 
 The default journal keeps prompts, messages, final text, tool input and output, progress updates, generated session titles, and the values of [page changes](/docs/agents/capabilities/page#every-change-and-undo), so the Console and the CLI can show them. It suits development and Node hosts with a persistent filesystem or a Postgres `default` Database. A local file is local to one replica. Vercel and Nitro-hosted Deno production deployments should set a durable journal, such as `agent.invocations: 'database'` or a remote libSQL `databaseUrl`. A production build for these hosts logs a warning while it uses the local file.
+
+A Cloudflare build warns when the default journal uses isolate memory. The journal loses its records when the isolate stops. To keep them, [configure a D1 binding](/docs/frameworks-hosts/cloudflare#configure-the-host) on the `default` or only Database Definition, or set `agent.invocations.databaseUrl` to a remote libSQL URL.
 
 On the Node host, a production build uses the resolved `default` Database, including plugin contributions. When it is Postgres, the default journal uses the [Postgres store](#store-invocations-in-a-postgres-database) of that Database, and the Database migrations create its tables. An app that upgrades from 0.4 does not see its old records there: see [Upgrade a Node app from 0.4](#upgrade-a-node-app-from-04). Development, a SQLite `default` Database, an explicit `databaseUrl`, and `dataDir` keep the local file. The `agent-invocations` line of the boot Durability report says `shared` only for a Postgres server, and `process` for PGlite. When no dev server runs, `vitehub agent invocations` reads the `default` Database Definition of the app and reads the journal from it. Run it in the app directory with the same environment variables as the server. Use `--url` if the Database comes from a plugin or the Nuxt app uses layers or custom `rootDir`, `srcDir`, or `serverDir` settings. The CLI does not infer the Database in those cases.
 
@@ -386,7 +388,7 @@ On a Postgres Database, the adapter uses two tables, and shared resumable web ch
 | --- | --- |
 | `vitehub_agent_invocations` | One row for each Invocation: the record and its summary as JSON text, the status, Agent name, and other columns that lists filter on, a revision, and the claim of the run that owns it (`claim_id`, `claim_token`, `claim_expires_at`). |
 | `vitehub_agent_invocations_observations` | The observations that a running Invocation appends, one row each. When the Invocation ends, the store moves them into its record and deletes the rows. Deleting an Invocation deletes its rows. |
-| `vitehub_agent_chat_streams` and `vitehub_agent_chat_stream_chunks` | The streams of web chat routes with [`resumable.scope: 'shared'`](/docs/agents/channels#resume-a-web-chat): one row for each stream, and its bytes as chunk rows. |
+| `vitehub_agent_chat_streams` and `vitehub_agent_chat_stream_chunks` | The streams of web chat routes with [`resumable.scope: 'shared'`](/docs/agents/web-chat#resume-a-web-chat): one row for each stream, and its bytes as chunk rows. |
 
 The store does not create these tables, because the Database user can lack the `CREATE` privilege. ViteHub adds them to the schema of the target Database, the Database of `agent.invocations` or `default`, when that Database uses Postgres. The default journal of a Node build uses separate tables, `vitehub_default_agent_invocations` and `vitehub_default_agent_invocations_observations`, in the `default` Database. Its retention policy does not prune explicit journals. Write and apply their migration with the other tables:
 
@@ -478,7 +480,7 @@ When the record cannot reproduce its input, the result has `available: false` an
 | `input-has-abort-signal` | A caller-provided cancellation signal. |
 | `input-prompt-changed` | A Capability or input hook changed the prompt. |
 
-The journal keeps `input.prompt` only when `metadataContent` or `content: 'content'` includes it. An Invoker Profile (a saved run identity) is resolved again when the new Invocation starts. `invokerProfileId` holds the profile ID from the start observation, even if a resolver changed the identity. Direct identities, structured input, and call options are not replayed. [Channel history replay](/docs/agents/channels#replay-channel-history) is different: it uses Channel item identities and strict claims.
+The journal keeps `input.prompt` only when `metadataContent` or `content: 'content'` includes it. An Invoker Profile (a saved run identity) is resolved again when the new Invocation starts. `invokerProfileId` holds the profile ID from the start observation, even if a resolver changed the identity. Direct identities, structured input, and call options are not replayed. [Channel history replay](/docs/agents/channel-replay#replay-channel-history) is different: it uses Channel item identities and strict claims.
 
 ## Choose what to retain
 

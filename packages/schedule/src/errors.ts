@@ -25,7 +25,7 @@ const scheduleErrorMessages: Record<ScheduleErrorCode, string> = {
   SCHEDULE_DEFINITION_NOT_FOUND: "Static Schedule Definition was not found.",
   SCHEDULE_INVALID_CRON: "Schedule cron is invalid.",
   SCHEDULE_INVALID_SCHEDULED_AT: "Schedule scheduledAt value is invalid.",
-  SCHEDULE_MANUAL_RUN_DISABLED: "Schedule Definition does not allow manual runs. Set manual: true to allow them.",
+  SCHEDULE_MANUAL_RUN_DISABLED: "Schedule Definition sets manual: false, so it runs only on its cron.",
   SCHEDULE_NOT_DUE: "Schedule is not due.",
   SCHEDULE_RUN_NOT_FOUND: "Schedule Run was not found.",
 }
