@@ -11,6 +11,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 import { defineSource, github, useSource } from "@vite-hub/source"
 import { clearSources, registerSourceLoaders, registerSources } from "@vite-hub/source/internal/registry"
 import type { SourceName } from "@vite-hub/source"
+import type { MarkdownDocument } from "comark"
 
 import { contentSource, defineContent, defineContentHandler, renderContentHtml } from "../src/index.ts"
 import type { ContentAuthorize } from "../src/index.ts"
@@ -1082,6 +1083,16 @@ describe("renderContentHtml", () => {
     expect(await renderContentHtml((await content.get("/post"))!, { sanitize: false })).toContain("onclick=\"alert(4)\"")
   })
 
+  it("renders current document nodes without sharing changes from render hooks", async () => {
+    const document = { nodes: [["h1", {}, "Original"]] } satisfies Pick<MarkdownDocument, "nodes">
+    expect(await renderContentHtml(document, { transformNode: ({ node }) => {
+      if (node[0] === "h1") node[2] = "Transformed"
+    } })).toContain(">Transformed</h1>")
+    expect(await renderContentHtml(document)).toContain(">Original</h1>")
+    document.nodes.splice(0, 1, ["h1", {}, "Updated"])
+    expect(await renderContentHtml(document)).toContain(">Updated</h1>")
+  })
+
   it("renders the body, not the frontmatter, unless the author writes ::properties", async () => {
     const content = defineContent({ route: false, source: { async items() {
       return [
@@ -1149,7 +1160,6 @@ describe("defineContentHandler", () => {
     const content = defineContent({ source: guide, authorize: policy, access: "public" })
     expect((await defineContentHandler(content).fetch(request())).status).toBe(200)
     expect(policy).not.toHaveBeenCalled()
-    // The readers skip authorize, but content.can() still asks it.
     expect(await content.can({ user: { id: "ana" }, action: "read" })).toBe(false)
     expect(policy).toHaveBeenCalledOnce()
   })

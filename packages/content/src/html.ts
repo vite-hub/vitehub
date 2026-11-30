@@ -25,21 +25,13 @@ export interface ContentHtmlOptions extends RendererOptions {
   sanitize?: boolean
 }
 
-const scriptOrDocumentTags = ["script", "style", "iframe", "frame", "frameset", "object", "embed", "applet", "base", "link", "meta", "noscript", "template", "animate", "set"]
+const scriptOrDocumentTags = ["script", "style", "iframe", "frame", "frameset", "object", "embed", "applet", "base", "link", "meta", "noscript", "template", "animate", "set", "plaintext"]
 const sanitizer = security({ blockedTags: scriptOrDocumentTags })
-const sanitized = new WeakMap<MarkdownDocument["nodes"], Promise<MarkdownDocument["nodes"]>>()
 
-function sanitizeNodesOnce(nodes: MarkdownDocument["nodes"]): Promise<MarkdownDocument["nodes"]> {
-  let pending = sanitized.get(nodes)
-  if (!pending) {
-    pending = (async () => {
-      const tree: MarkdownDocument = { nodes: structuredClone(nodes), frontmatter: {}, meta: {} }
-      await sanitizer.post?.({ tree } as never)
-      return tree.nodes
-    })()
-    sanitized.set(nodes, pending)
-  }
-  return pending
+async function sanitizeNodes(nodes: MarkdownDocument["nodes"]) {
+  const tree: MarkdownDocument = { nodes: structuredClone(nodes), frontmatter: {}, meta: {} }
+  await sanitizer.post?.({ tree, markdown: "", options: {}, tokens: [] })
+  return tree.nodes
 }
 
 function hasNodes(document: { nodes?: MarkdownDocument["nodes"] }): document is Pick<MarkdownDocument, "nodes"> {
@@ -56,6 +48,6 @@ export async function renderContentHtml(document: { nodes?: MarkdownDocument["no
   if (!hasNodes(document)) throw contentErrorDiagnostics.CONTENT_RENDER_NODES_MISSING()
   presetComponents ??= comarkUi(contentMarkdownPreset).components
   const { sanitize = true, ...rendererOptions } = options
-  const nodes = sanitize ? await sanitizeNodesOnce(document.nodes) : document.nodes
+  const nodes = sanitize ? await sanitizeNodes(document.nodes) : document.nodes
   return await renderHtmlFromDocument({ ...document, nodes }, { ...rendererOptions, components: { ...presetComponents, ...rendererOptions.components } })
 }
