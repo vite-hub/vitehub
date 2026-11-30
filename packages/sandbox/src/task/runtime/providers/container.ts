@@ -24,14 +24,23 @@ type ContainerTaskOptions = Partial<SandboxTaskDefinitionDriverOptions> & {
 export async function resolveContainerTaskSandbox(options: { provider?: ContainerTaskOptions }): Promise<ResolvedTaskSandbox> {
   const provider = options.provider ?? {}
   const size = readSandboxTaskSize(provider)
+  const docker = provider.driver === 'container' && provider.docker ? provider.docker : undefined
   const runtime = createContainerRuntime({
     image: provider.driver === 'container' && provider.image ? provider.image : defaultContainerSandboxTaskImage,
     egress: containerEgress(provider.networkPolicy),
-    ...(provider.driver === 'container' && provider.docker ? { docker: provider.docker } : {}),
+    ...(docker ? { docker } : {}),
     ...(size.cpu === undefined ? {} : { cpus: size.cpu }),
     ...(size.memory === undefined ? {} : { memoryBytes: Math.round(size.memory * 1024 * 1024) }),
   })
   return {
+    check: async (signal) => {
+      try {
+        await runtime.check(signal)
+      }
+      catch (error) {
+        throw dockerUnavailable(error)
+      }
+    },
     provider: 'container',
     resolveSandbox: async (requirements) => {
       const sandbox = await resolveRemoteSandboxRuntime(runtime, requirements)
@@ -42,14 +51,18 @@ export async function resolveContainerTaskSandbox(options: { provider?: Containe
             return await sandbox.open(openOptions)
           }
           catch (error) {
-            if (readSandboxTaskErrorMetadata(error)?.code === 'SANDBOX_DOCKER_UNAVAILABLE')
-              throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_DOCKER_UNAVAILABLE({ cause: error, detail: (error as Error).message.replace(/^.*?cannot reach a Docker daemon: /, '') })
-            throw error
+            throw dockerUnavailable(error)
           }
         },
       })
     },
   }
+}
+
+function dockerUnavailable(error: unknown) {
+  if (readSandboxTaskErrorMetadata(error)?.code !== 'SANDBOX_DOCKER_UNAVAILABLE')
+    return error
+  return sandboxTaskErrorDiagnostics.SANDBOX_TASK_DOCKER_UNAVAILABLE({ cause: error, detail: (error as Error).message.replace(/^.*?cannot reach a Docker daemon: /, '') })
 }
 
 function containerEgress(policy: SandboxNetworkPolicy | VercelSandboxNetworkPolicy | undefined): ContainerSandboxEgress {

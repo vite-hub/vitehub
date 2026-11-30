@@ -81,6 +81,10 @@ Do not add the `comments()` plugin next to `vitehub()`. The dev server and the b
 
 ### Add Hosted Comments
 
+::copy-prompt
+Add ViteHub Hosted Comments to this site, and ask me for the project ID from the Console when you need it. Follow https://vitehub.dev/docs/comments/configure#add-hosted-comments
+::
+
 Hosted Comments works on any site that can load a script. The Console signs reviewers in and stores threads in its database. The embed runs entirely in the browser.
 
 Use Hosted Comments or the app's own Comments on a page, not both. When the app's Comments start, Hosted Comments stay off or stop after you send or discard any draft and pending sends finish. The browser console shows `COMMENTS_HOSTED_CONFLICT`. To use the Hosted Comments script on a connected app with its own Comments API, set `comments: { overlay: false }`. This turns off the app's overlay but keeps its Comments API. Add the script tag manually as shown below.
@@ -745,6 +749,8 @@ export default defineConfig({
 | <kbd>E</kbd> | Turn **Edit** on or off, when the app has Content. |
 | <kbd>Esc</kbd> | Close the open thread, or turn comment mode, **Highlight**, and **Edit** off. In a label, put the label down. |
 | <kbd>Enter</kbd> | Send the comment. <kbd>Shift</kbd> <kbd>Enter</kbd> starts a new line. With **Highlight** on, comment on the ink. In a label, put the label down. |
+
+With the pill open, letter shortcuts that Comments handles do not reach the page's `window` bubble listeners. When you fold the pill to its mark, the letter keys such as <kbd>C</kbd>, <kbd>B</kbd>, and <kbd>E</kbd> go to the page, also while a mode is on, so a page with its own <kbd>C</kbd> keeps it. <kbd>Esc</kbd> still turns the mode off, and <kbd>Shift</kbd> <kbd>C</kbd> works in both states.
 
 **Highlight** draws on the page. Pick a tip and one of four colors, draw on the page, and select **Done**. A comment opens at once on the area that the ink covers, and the overlay takes a picture of the screen with the ink on it in the background. The picture goes with the comment: one sent before the picture is ready shows as sending and goes out with it. The ink stays on the page while you write. The page does not scroll while you draw, and <kbd>Cmd</kbd> <kbd>Z</kbd> or <kbd>Ctrl</kbd> <kbd>Z</kbd> takes back the last stroke or label. The picture uploads like any attachment, so it needs attachments: the Blob store of the app or a [`storeAttachment`](#attach-files) hook. When the page cannot be drawn as a picture, for example because an image from another origin blocks it, the comment marks the area without one.
 

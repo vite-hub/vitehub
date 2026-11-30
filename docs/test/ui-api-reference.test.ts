@@ -4,7 +4,6 @@ import * as headless from "@vite-hub/ui/headless";
 import * as ui from "@vite-hub/ui";
 import { describe, expect, it } from "vitest";
 
-// Compare the hand-written API tables with the runtime component options, so the docs cannot drift.
 const uiDocsRoot = resolve(import.meta.dirname, "../content/docs/ui");
 
 interface RuntimePropOptions {
@@ -94,7 +93,6 @@ function runtimeDefault(options: RuntimePropOptions): string | undefined {
   if (options.required) return "Required";
   let value = options.default;
   if (typeof value === "function" && options.type !== Function) value = Reflect.apply(value, undefined, []);
-  // Vue casts a missing Boolean prop to `false`, unless the prop declares `default: undefined`.
   if (value === undefined) return options.type === Boolean && !("default" in options) ? "false" : undefined;
   if (typeof value === "string") return `"${value}"`;
   return JSON.stringify(value);

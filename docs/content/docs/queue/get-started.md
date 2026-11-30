@@ -32,6 +32,10 @@ pnpm add @vite-hub/queue
 ::tutorial-step{title="Define the job"}
 ## Define the job
 
+:::copy-prompt
+Add a Queue Definition to this app in `server/queues/`, and install `@vite-hub/queue` if it is missing. Follow https://vitehub.dev/docs/queue/get-started#define-the-job
+:::
+
 Create `server/queues/welcome-email.ts`. The file name is the queue name, `welcome-email`.
 
 ```ts [server/queues/welcome-email.ts]
