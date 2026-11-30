@@ -191,7 +191,7 @@ function scanTemplate(filename: string): SourceScan {
           if (root) scan.rootDataSlots.add(prop.value.content)
         }
       }
-      visit(node.children, false)
+      visit(node.children, root && (node.tag === "slot" || node.tag === "template"))
     }
   }
   visit(children, true)
@@ -257,31 +257,35 @@ export function scanSource(file: ts.SourceFile, declaration: ts.VariableDeclarat
   visited.add(declaration)
   visit(declaration)
   const localValues = new Map<string, ts.Expression>()
+  const partRenderers = new Set<string>()
+  const fromAttrs = (node: ts.Expression, seen = new Set<ts.Expression>()): string[] => {
+    if (seen.has(node)) return []
+    const next = new Set(seen).add(node)
+    if (ts.isIdentifier(node)) {
+      const value = localValues.get(node.text)
+      return value ? fromAttrs(value, next) : []
+    }
+    if (isCall(node, "mergeProps")) return node.arguments.flatMap((arg) => fromAttrs(arg, next))
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const index = slotHelpers.get(node.expression.text)
+      const slot = index === undefined ? undefined : node.arguments[index]
+      return slot ? literals(slot) : []
+    }
+    if (!ts.isObjectLiteralExpression(node)) return []
+    return node.properties.flatMap((prop) => {
+      if (ts.isSpreadAssignment(prop)) return fromAttrs(prop.expression, next)
+      return ts.isPropertyAssignment(prop) && ts.isStringLiteral(prop.name) && prop.name.text === "data-slot" ? literals(prop.initializer) : []
+    })
+  }
   const getRootSlots = (expression: ts.Expression): string[] => {
     if (ts.isParenthesizedExpression(expression)) return getRootSlots(expression.expression)
     if (ts.isConditionalExpression(expression)) return [...getRootSlots(expression.whenTrue), ...getRootSlots(expression.whenFalse)]
+    if (ts.isCallExpression(expression) && ts.isIdentifier(expression.expression) && partRenderers.has(expression.expression.text)) {
+      return expression.arguments[0] ? fromAttrs(expression.arguments[0]) : []
+    }
     if (!isCall(expression, "h") && !isCall(expression, "slotPart")) return []
     const attrs = expression.arguments[1]
     if (isCall(expression, "slotPart")) return attrs ? literals(attrs) : []
-    const fromAttrs = (node: ts.Expression, seen = new Set<ts.Expression>()): string[] => {
-      if (seen.has(node)) return []
-      const next = new Set(seen).add(node)
-      if (ts.isIdentifier(node)) {
-        const value = localValues.get(node.text)
-        return value ? fromAttrs(value, next) : []
-      }
-      if (isCall(node, "mergeProps")) return node.arguments.flatMap((arg) => fromAttrs(arg, next))
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-        const index = slotHelpers.get(node.expression.text)
-        const slot = index === undefined ? undefined : node.arguments[index]
-        return slot ? literals(slot) : []
-      }
-      if (!ts.isObjectLiteralExpression(node)) return []
-      return node.properties.flatMap((prop) => {
-        if (ts.isSpreadAssignment(prop)) return fromAttrs(prop.expression, next)
-        return ts.isPropertyAssignment(prop) && ts.isStringLiteral(prop.name) && prop.name.text === "data-slot" ? literals(prop.initializer) : []
-      })
-    }
     const children = expression.arguments[2]
     const render = children && ts.isObjectLiteralExpression(children) && children.properties.find((prop) => ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === "render")
     const override = render && ts.isPropertyAssignment(render) && isCall(render.initializer, "kitSlot") ? render.initializer.arguments[1] : undefined
@@ -294,6 +298,13 @@ export function scanSource(file: ts.SourceFile, declaration: ts.VariableDeclarat
   const options = isCall(call, "defineComponent") ? call.arguments[0] : undefined
   const setup = options && ts.isObjectLiteralExpression(options) && options.properties.find((prop) => ts.isMethodDeclaration(prop) && ts.isIdentifier(prop.name) && prop.name.text === "setup")
   if (setup && ts.isMethodDeclaration(setup) && setup.body) {
+    for (const statement of setup.body.statements) {
+      if (!ts.isVariableStatement(statement)) continue
+      for (const item of statement.declarationList.declarations) {
+        const factory = item.initializer && ts.isCallExpression(item.initializer) && ts.isIdentifier(item.initializer.expression) ? topLevel.get(item.initializer.expression.text) : undefined
+        if (ts.isIdentifier(item.name) && factory && isPartFactory(factory)) partRenderers.add(item.name.text)
+      }
+    }
     for (const render of returns(setup.body)) {
       if (!ts.isArrowFunction(render) && !ts.isFunctionExpression(render)) continue
       if (ts.isBlock(render.body)) {
@@ -424,6 +435,22 @@ function slotParameter(node: ts.Node): number | undefined {
   }
   visit(fn)
   return index
+}
+
+function isPartFactory(node: ts.Node): boolean {
+  if (!ts.isFunctionDeclaration(node) || !node.body) return false
+  return returns(node.body).some((renderer) => {
+    if (!ts.isArrowFunction(renderer) && !ts.isFunctionExpression(renderer)) return false
+    const first = renderer.parameters[0]?.name
+    if (!first || !ts.isIdentifier(first)) return false
+    let found = false
+    const visit = (child: ts.Node): void => {
+      if (isCall(child, "h") && child.arguments[1] && ts.isIdentifier(child.arguments[1]) && child.arguments[1].text === first.text) found = true
+      else ts.forEachChild(child, visit)
+    }
+    visit(renderer.body)
+    return found
+  })
 }
 
 function isComponentDeclaration(node: ts.Node): boolean {
