@@ -62,7 +62,7 @@ export default defineEventHandler(async () => {
 | `DATABASE_EXPORT_FAILED` | Printed by `vitehub database export`, which then exits with code 1 |
 | `DATABASE_MIGRATION_BACKUP_FAILED`, `DATABASE_MIGRATION_BACKUP_UNSUPPORTED`, `DATABASE_MIGRATION_DATA_LOSS`, `DATABASE_MIGRATION_FAILED`, `DATABASE_MIGRATE_ON_START_UNSUPPORTED` | When a Node server migrates on start, before it listens. `DATABASE_MIGRATION_BACKUP_UNSUPPORTED` and `DATABASE_MIGRATE_ON_START_UNSUPPORTED` also fail the build |
 | `DATABASE_SEED_FAILED`, `DATABASE_SEED_NOT_FOUND`, `DATABASE_SEED_PENDING_MIGRATIONS` | Printed by `vitehub seed`, which then exits with code 1 |
-| `DATABASE_DRIZZLE_OPTION_REMOVED`, `DATABASE_INVALID_DIALECT`, `DATABASE_INVALID_DRIVER`, `DATABASE_INVALID_NAME`, `DATABASE_INVALID_OPTIONS`, `DATABASE_UNKNOWN_OPTION` | By `defineDatabase()`, or by the build when it reads the Definition |
+| `DATABASE_DRIZZLE_OPTION_REMOVED`, `DATABASE_INVALID_DIALECT`, `DATABASE_INVALID_DRIVER`, `DATABASE_INVALID_NAME`, `DATABASE_INVALID_OPTIONS`, `DATABASE_INVALID_POOL_SIZE`, `DATABASE_UNKNOWN_OPTION` | By `defineDatabase()`, or by the build when it reads the Definition |
 | Every other code | During discovery, the build, or `vitehub provision run` |
 
 ## D1 limits
@@ -237,6 +237,10 @@ The Definition sets `drizzle`. Drizzle 1.0 has no `casing` option on the databas
 
 The options of `defineDatabase()`, or an object in them such as `schema`, `cloudflare`, or `connection`, is not a plain object.
 
+### DATABASE_INVALID_POOL_SIZE
+
+`connection.max` of a Postgres Definition is not a whole number of 1 or more. It sets the most connections that each client opens in a process. Remove it to keep the driver default of 10.
+
 ### DATABASE_INVALID_RELATIONS
 
 The `relations` of a Definition, a Nuxt layer, or a table contribution name a table that the merged database does not hold, or a table that a later Nuxt layer replaced. Drizzle builds SQL from the table objects in the relations, so they must be the tables of the database. Pass `defineRelations()` the same table objects as `schema`. When a layer replaces a table, define the relations of that table in the same layer.
@@ -251,7 +255,7 @@ A Definition sets `remote: false`, but its `cloudflare.http`, or the `cloudflare
 
 ### DATABASE_UNKNOWN_OPTION
 
-`defineDatabase()` got an option it does not support. In those objects, a PostgreSQL Definition supports only `cloudflare.binding`, `cloudflare.hyperdriveId`, `connection.url`, and `connection.replicas`.
+`defineDatabase()` got an option it does not support. In those objects, a PostgreSQL Definition supports only `cloudflare.binding`, `cloudflare.hyperdriveId`, `connection.url`, `connection.replicas`, and `connection.max`.
 
 ## Build errors
 

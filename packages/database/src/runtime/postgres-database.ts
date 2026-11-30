@@ -30,10 +30,10 @@ export interface PostgresDriverClient<TRelations extends AnyRelations> {
 
 /**
  * Opens a client of one Postgres driver: postgres.js or node-postgres. Without `url`, the driver reads the PG*
- * environment variables. `requestScoped` is true inside a Cloudflare request, which limits concurrent connections.
+ * environment variables. Without `max`, the driver opens at most 10 connections.
  */
 export type PostgresDriverConnect = <TRelations extends AnyRelations>(
-  options: { relations: TRelations, requestScoped: boolean, url?: string },
+  options: { max?: number, relations: TRelations, url?: string },
 ) => PostgresDriverClient<TRelations>
 
 interface PostgresInstance<TRelations extends AnyRelations> {
@@ -80,8 +80,9 @@ export function printPostgresWarning(notice: { message?: string, severity?: stri
  * A Cloudflare Hyperdrive binding takes precedence over `connection.url`. With `connection.replicas`, the database
  * comes from Drizzle's `withReplicas()`, and `db.$replica` reads from one replica. Hyperdrive has one origin, so it
  * skips the replicas, and so does the local database. Then `db.$replica` is the database itself. Inside a Cloudflare
- * request, each request gets its own client because Workers cannot reuse a socket across requests.
- * Outside a Cloudflare request, one client pool serves the process. Without any connection, `local` serves the queries.
+ * request, each request gets its own client because Workers cannot reuse a socket across requests. Cloudflare limits
+ * concurrent connections per request, so that client opens at most 5, and Hyperdrive pools the origin connections.
+ * Outside a Cloudflare request, one client pool serves the process, and `connection.max` limits each of its clients. Without any connection, `local` serves the queries.
  */
 export function createDriverPostgresDatabase<TSchema extends Record<string, unknown>, TRelations extends AnyRelations>(
   connect: PostgresDriverConnect,
@@ -127,8 +128,10 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
   }
 
   function createInstance(connection: PostgresConnection, requestScoped: boolean): PostgresInstance<TRelations> {
-    const primary = connect<TRelations>({ relations, requestScoped, ...connection.url ? { url: connection.url } : {} })
-    const replicas = connection.replicas.map(url => connect<TRelations>({ relations, requestScoped, url }))
+    const max = requestScoped ? 5 : definition.connection?.max
+    const options = { relations, ...max === undefined ? {} : { max } }
+    const primary = connect<TRelations>({ ...options, ...connection.url ? { url: connection.url } : {} })
+    const replicas = connection.replicas.map(url => connect<TRelations>({ ...options, url }))
     const [first, ...rest] = replicas.map(replica => replica.db)
     // `withReplicas()` inherits from the primary. Its own `$client` keeps the proxy from binding the driver client.
     const db = first ? keepOwnClient(withReplicas(primary.db, [first, ...rest]), Reflect.get(primary.db, "$client")) : primary.db

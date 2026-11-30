@@ -139,6 +139,17 @@ describe("Postgres Database Definitions", () => {
       .toThrow(expect.objectContaining({ code: "DATABASE_UNKNOWN_OPTION", message: expect.stringContaining("driver") }))
   })
 
+  it("accepts `connection.max` as a whole number of 1 or more", () => {
+    expect(defineDatabase({ connection: { max: 3 }, dialect: "postgresql", schema: { notes } })).toMatchObject({ connection: { max: 3 } })
+    for (const max of [0, -1, 2.5, Number.NaN]) {
+      expect(() => defineDatabase({ connection: { max }, dialect: "postgresql", schema: { notes } }))
+        .toThrow(expect.objectContaining({ code: "DATABASE_INVALID_POOL_SIZE" }))
+    }
+    // @ts-expect-error The pool size is a number.
+    expect(() => defineDatabase({ connection: { max: "3" }, dialect: "postgresql", schema: { notes } }))
+      .toThrow(expect.objectContaining({ code: "DATABASE_INVALID_POOL_SIZE" }))
+  })
+
   it("accepts `migrationsSchema` only on a Postgres Definition", () => {
     expect(defineDatabase({ dialect: "postgresql", migrationsSchema: "app", schema: { notes } })).toMatchObject({ migrationsSchema: "app" })
     expect(() => defineDatabase({ dialect: "postgresql", migrationsSchema: " ", schema: { notes } }))
@@ -602,6 +613,20 @@ describe("Postgres runtime", () => {
       finally {
         vi.unstubAllEnvs()
       }
+    })
+
+    it("passes `connection.max` to the primary and to each replica client, and keeps five per Cloudflare request", async () => {
+      const { createPostgresDatabase } = await loadPostgresRuntime()
+      const db = createPostgresDatabase({ ...definition, connection: { max: 3, replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
+
+      clientOf(db)
+      expect(driver.clients.map(({ options, url }) => ({ max: options.max, url }))).toEqual([
+        { max: 3, url: "postgres://primary/app" },
+        { max: 3, url: "postgres://replica/app" },
+      ])
+      runWithActiveCloudflareEnv({}, () => {
+        expect(clientOf(db.$replica)).toMatchObject({ options: { max: 5 }, url: "postgres://replica/app" })
+      })
     })
 
     it("opens replica clients per Cloudflare request without Hyperdrive", async () => {

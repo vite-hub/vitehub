@@ -387,6 +387,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ path }: { path: string }) => `\`${path}\` must be a plain object.`,
       fix: "Pass an object literal, for example `defineDatabase({ schema: { notes } })`.",
     },
+    DATABASE_INVALID_POOL_SIZE: {
+      why: ({ max }: { max: unknown }) => `\`connection.max\` of a Postgres Definition must be a whole number of 1 or more, not ${JSON.stringify(max) ?? String(max)}.`,
+      fix: "Set `connection.max` to the most connections that each client may open, for example `max: 3`, or remove it to keep 10.",
+    },
     DATABASE_INVALID_REMOTE: {
       why: "`defineDatabase().remote` must be `true` or `false`.",
       fix: "Set `remote: true` to query the real D1 database in `vite dev`, or remove `remote` to keep local SQLite.",

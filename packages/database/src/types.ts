@@ -147,6 +147,11 @@ export interface CloudflareHyperdriveConfig {
 }
 
 export interface PostgresConnectionConfig {
+  /**
+   * The most connections that each client opens in this process: the client of `url` and the client of each replica.
+   * Defaults to 10. Works with postgres.js and node-postgres. Inside a Cloudflare request, each client keeps 5.
+   */
+  max?: number
   url?: DatabaseConfigValue
   /**
    * Read replica URLs, like `[process.env.DATABASE_REPLICA_URL]`. `db.$replica` sends a query to one of them, picked at

@@ -35,6 +35,7 @@ export default defineDatabase({
 | --- | --- | --- |
 | `connection.url` | `DatabaseConfigValue` | Postgres URL for the app and the CLI. |
 | `connection.replicas` | `DatabaseConfigValue[]` | Read replica URLs. |
+| `connection.max` | `number` | Most connections of each client in a process. Defaults to 10. |
 | `cloudflare.binding` | `string` | Hyperdrive binding. Defaults to `HYPERDRIVE` or `HYPERDRIVE_<NAME>`. |
 | `cloudflare.hyperdriveId` | `DatabaseConfigValue` | Hyperdrive config id. A build-time value adds the Wrangler binding. |
 | `driver` | `'node-postgres' \| 'pglite'` | The client. Defaults to postgres.js. |
@@ -82,6 +83,24 @@ export default defineDatabase({
 
 > [!NOTE]
 > On Cloudflare Workers, `pg` with Hyperdrive needs `nodejs_compat`.
+
+### Limit the connections
+
+Each client opens at most 10 connections. Set `connection.max` to change it, for example on a small Postgres plan:
+
+```ts [server/databases/default.ts] fragment
+export default defineDatabase({
+  dialect: 'postgresql',
+  connection: { url: process.env.DATABASE_URL, max: 3 },
+  schema,
+})
+```
+
+- It works with postgres.js and with `driver: 'node-postgres'`.
+- The limit applies to each process. Five servers with `max: 3` open at most 15 connections to `connection.url`.
+- Each replica in `connection.replicas` gets its own client with the same limit.
+- Inside a Cloudflare request, each client keeps its limit of 5.
+- A value that is not a whole number of 1 or more fails with [`DATABASE_INVALID_POOL_SIZE`](/docs/database/diagnostics/database_invalid_pool_size).
 
 ### Keep the migrations table in a schema
 

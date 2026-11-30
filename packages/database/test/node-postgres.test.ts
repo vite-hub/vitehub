@@ -83,6 +83,19 @@ describe("driver: \"node-postgres\"", () => {
     }
   })
 
+  it("passes `connection.max` to the pool and to each replica pool, and keeps five per Cloudflare request", async () => {
+    const { createNodePostgresDatabase } = await import("../src/runtime/node-postgres.ts")
+    const db = createNodePostgresDatabase({ ...definition, connection: { max: 3, replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
+    Reflect.get(db, "$client")
+    expect(fake.pools.map(pool => pool.options)).toEqual([
+      { connectionString: "postgres://primary/app", max: 3 },
+      { connectionString: "postgres://replica/app", max: 3 },
+    ])
+
+    runWithActiveCloudflareEnv({ HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }, () => Reflect.get(db, "$client"))
+    expect(fake.pools.at(-1)!.options).toEqual({ connectionString: "postgres://hyperdrive/app", max: 5 })
+  })
+
   it.each([
     { username: "app_role", user: undefined, expected: "app_role" },
     { username: "app_role", user: "other_role", expected: "app_role" },
