@@ -135,6 +135,28 @@ describe("slack() send", () => {
 })
 
 describe("useChannel() with a Channel that an Agent defines inline", () => {
+  it("preserves a custom sender from an inline defineChannel()", async () => {
+    const { defineAgent } = await import("../src/index.ts")
+    const { loadInlineAgentChannel } = await import("../src/internal/named-channels.ts")
+    const { defineChannel } = await import("@vite-hub/channels")
+    const { setChannelRuntimeRegistry, useChannel } = await import("@vite-hub/channels/server")
+    const send = vi.fn(async (_message: string, _options: unknown) => ({ id: "receipt" }))
+    const adapter = { kind: "custom", send }
+    const support = defineAgent({ name: "support", channels: { slack: defineChannel({ adapter }) }, driver: { run: () => "unused" }, runtime: false })
+    setChannelRuntimeRegistry({}, name => loadInlineAgentChannel({ support: () => support }, name))
+    try {
+      const options = { recipient: "test" }
+      const [error, receipt] = await useChannel("slack").send("Deploy finished.", options)
+      expect(error).toBeUndefined()
+      expect(receipt).toMatchObject({ id: "receipt" })
+      expect(send).toHaveBeenCalledWith("Deploy finished.", options)
+      expect(send.mock.contexts).toEqual([adapter])
+    }
+    finally {
+      setChannelRuntimeRegistry(undefined)
+    }
+  })
+
   it("sends from server code, such as a Schedule, through the Agent's slack() Channel", async () => {
     const adapter = createAdapter()
     const { defineAgent } = await import("../src/index.ts")

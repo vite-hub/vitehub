@@ -4592,6 +4592,7 @@ export function agentChannelFromDefinition<TRuntimeConfig extends AgentRuntimeCo
     : isAgentChannelAdapter(adapter)
       ? adapter as AgentChannelDefinition<TRuntimeConfig>
       : channelAdapter(adapter.kind, { messages: false, webhooks: false })
+  if (base !== adapter && adapter.send) Object.assign(base, { send: adapter.send.bind(adapter) })
   if (Object.keys(handlers).length) {
     if (!isWebhookAdapter(adapter)) {
       throw agentDiagnostics.AGENT_CHANNEL_ON_ADAPTER_UNSUPPORTED({ kind: adapter.kind })
