@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs"
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import process from "node:process"
-import { createInterface } from "node:readline/promises"
 
 import { editViteHubConfig, insertViteHubConfig, locateViteHubConfig } from "@vite-hub/internal/config-edit"
 import { featureIds } from "@vite-hub/internal/features"
@@ -9,8 +8,9 @@ import { basename, dirname, join, resolve } from "pathe"
 import { minVersion, satisfies, subset, validRange } from "semver"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
-import { confirmSetupChange, flattenOptions, mergeValue, planSetupAdd, readAddArgs, setupDiff, shellQuote } from "./add.ts"
-import { setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
+import { flattenOptions, mergeValue, planSetupAdd, readAddArgs, setupDiff, shellQuote } from "./add.ts"
+import { isSetupFailure, setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
+import { askMissingOptions, pickableFeatures, terminalPrompts } from "./init-wizard.ts"
 import { gitignoreWithViteHub } from "./link.ts"
 import { declaresNuxt5, detectPackageManager, nuxtReleases, pnpmWorkspaceFile, readSetupProject } from "./project.ts"
 import { deriveSetupStack, setupStackLabels } from "./stack.ts"
@@ -22,6 +22,7 @@ import type { ViteHubHost } from "@vite-hub/internal/deployment"
 import type { FeatureId } from "@vite-hub/internal/features"
 import type { SetupAddArgs, SetupChange, SetupOptions, SetupRerun } from "./add.ts"
 import type { SetupMissing } from "./envelope.ts"
+import type { InitPrompts } from "./init-wizard.ts"
 import type { SetupPackageManager, SetupProject } from "./project.ts"
 import type { SetupStack } from "./stack.ts"
 import type { SetupStatus } from "./status.ts"
@@ -504,33 +505,64 @@ async function checkNuxtVersion(root: string, scaffolded = false): Promise<{ nee
   return { needsNitro: nitroDeclarations.length === 0 }
 }
 
-function interactive(args: SetupInitArgs): boolean {
-  return !args.json && !!process.stdin.isTTY && !!process.stderr.isTTY
+async function planWithAnswers(args: InitInputs, root: string, state: DirState, context: Pick<ViteHubCliContext, "env" | "rootDir">, prompts?: InitPrompts): Promise<InitPlanned> {
+  const asked = new Set<string>()
+  for (;;) {
+    try {
+      return await planInit(args, root, state, context)
+    }
+    catch (error: unknown) {
+      const missing = prompts && isSetupFailure(error) && error.exitCode === setupExitCodes.inputNeeded ? error.details.missing ?? [] : []
+      const options = prompts && !missing.some(item => asked.has(item.field)) ? await askMissingOptions(prompts, missing) : undefined
+      if (!options) throw error
+      for (const item of missing) asked.add(item.field)
+      args.options.push(...options)
+    }
+  }
 }
 
-async function ask(question: string): Promise<string> {
-  const terminal = createInterface({ input: process.stdin, output: process.stderr })
-  try {
-    return (await terminal.question(question)).trim()
-  }
-  finally {
-    terminal.close()
+async function terminalWizard(): Promise<InitPrompts | undefined> {
+  return process.stdin.isTTY && process.stderr.isTTY ? await terminalPrompts() : undefined
+}
+
+async function askDir(args: SetupInitArgs, prompts: InitPrompts, context: Pick<ViteHubCliContext, "env" | "rootDir">): Promise<{ dir: string, state: DirState }> {
+  for (;;) {
+    const dir = args.dir ?? await prompts.text({ defaultValue: "vitehub-app", message: "Folder of the app" })
+    try {
+      return { dir, state: await readDir(resolve(context.rootDir, dir), context.env) }
+    }
+    catch (error: unknown) {
+      if (args.dir !== undefined || !isSetupFailure(error)) throw error
+      prompts.error(error.message.replace(/^\[vitehub\] /u, ""))
+    }
   }
 }
 
-async function readInputs(args: SetupInitArgs): Promise<InitInputs> {
-  if (interactive(args)) {
-    const dir = args.dir ?? (await ask("Folder of the app: ") || ".")
-    const host = args.host ?? oneOf("--host", await ask(`Host (${initHosts.join(", ")}): `), initHosts)
-    const features = args.features ?? readAddArgs((await ask("Features, separated by commas (none for no features): ")).split(",").map(item => item.trim()).filter(item => item && item !== "none")).features
-    return { ...args, dir, features, host }
-  }
+async function askInputs(args: SetupInitArgs, prompts: InitPrompts, context: Pick<ViteHubCliContext, "env" | "rootDir">): Promise<InitInputs> {
+  const { dir, state } = await askDir(args, prompts, context)
+  const found = state.kind === "adopt" && state.project.framework !== "none" ? state.project.framework : undefined
+  const framework = args.framework ?? (found === "nuxt" || found === "vite" ? found : await prompts.select<InitFramework>({
+    initialValue: "vite",
+    message: "Framework",
+    options: [{ label: "Vite", value: "vite" }, { label: "Nuxt", value: "nuxt" }],
+  }))
+  const host = args.host ?? await prompts.select<InitHost>({ message: "Host", options: initHosts.map(value => ({ label: value, value })) })
+  const features = args.features ?? await prompts.multiselect<FeatureId>({ message: "Features (space to select, enter for none)", options: pickableFeatures(host) })
+  return { ...args, dir, features, framework, host }
+}
+
+function npmCreateHint(env: NodeJS.ProcessEnv): string {
+  return env.npm_command === "init" || env.npm_command === "create" ? " With `npm create`, put `--` before the flags: `npm create vitehub@latest -- my-app --host node --features kv --yes`." : ""
+}
+
+async function readInputs(args: SetupInitArgs, prompts?: InitPrompts, context: Pick<ViteHubCliContext, "env" | "rootDir"> = { env: {}, rootDir: process.cwd() }): Promise<InitInputs> {
+  if (prompts) return askInputs(args, prompts, context)
   const missing: (SetupMissing & { sentence: string })[] = []
   if (args.dir === undefined) missing.push({ field: "dir", sentence: "Pass the app folder, such as `vitehub init my-app`," })
   if (args.host === undefined) missing.push({ choices: initHosts, field: "host", sentence: `Pass --host (${initHosts.join(", ")})` })
   if (args.features === undefined) missing.push({ choices: featureIds, field: "features", sentence: "Pass --features with feature ids separated by commas, such as `--features kv,queue` (run `vitehub catalog` to list them)," })
   if (!missing.length) return { ...args, dir: args.dir!, features: args.features!, host: args.host! }
-  const message = missing.map(item => `${item.sentence} when running without an interactive terminal.`).join(" ")
+  const message = `${missing.map(item => `${item.sentence} when running without an interactive terminal.`).join(" ")}${npmCreateHint(context.env)}`
   throw setupFailure(cliErrorDiagnostics.SETUP_INPUT_NEEDED({ message: `[vitehub] ${message}` }), setupExitCodes.inputNeeded, {
     missing: missing.map(({ sentence: _sentence, ...item }) => item),
     rerun: rerunInit(args, {
@@ -572,7 +604,8 @@ function writeResult(plan: SetupInitPlan, context: ViteHubCliContext): void {
   context.stdout.write(`\nNext steps:\n${plan.nextSteps.map(step => `- ${step}`).join("\n")}\n`)
 }
 
-async function runInit(rawArgs: string[], context: ViteHubCliContext): Promise<number> {
+/** Runs `vitehub init`. `wizard` gives the prompts for a person at a terminal; tests pass fake prompts. */
+export async function runInit(rawArgs: string[], context: ViteHubCliContext, wizard: () => Promise<InitPrompts | undefined> = terminalWizard): Promise<number> {
   let json = rawArgs.includes("--json")
   try {
     const parsed = readInitArgs(rawArgs)
@@ -581,10 +614,11 @@ async function runInit(rawArgs: string[], context: ViteHubCliContext): Promise<n
       context.stdout.write(`Usage: ${usage}\n\n${initCommandDefinition.description}\n`)
       return setupExitCodes.done
     }
-    const args = await readInputs(parsed)
+    const prompts = parsed.json ? undefined : await wizard()
+    const args = await readInputs(parsed, prompts, context)
     const root = resolve(context.rootDir, args.dir)
     const state = await readDir(root, context.env)
-    let planned = await planInit(args, root, state, context)
+    let planned = await planWithAnswers(args, root, state, context, prompts)
     const plan: SetupInitPlan = {
       ...planned.plan,
       stack: await setupStack(planned.stackProject, setupStatus(planned.stackProject, context.env)),
@@ -596,7 +630,7 @@ async function runInit(rawArgs: string[], context: ViteHubCliContext): Promise<n
       return setupExitCodes.done
     }
     if (!args.yes) {
-      if (!interactive(args)) {
+      if (!prompts) {
         if (!args.json) writePlan(plan, context)
         throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub init` writes files and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, {
           data: plan,
@@ -604,7 +638,7 @@ async function runInit(rawArgs: string[], context: ViteHubCliContext): Promise<n
         })
       }
       writePlan(plan, context)
-      if (!await confirmSetupChange()) throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The change was not confirmed. Nothing was written." }), setupExitCodes.error)
+      if (!await prompts!.confirm({ initialValue: plan.mode === "create", message: plan.mode === "create" ? "Create the app?" : "Apply these changes?" })) throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The change was not confirmed. Nothing was written." }), setupExitCodes.error)
     }
     if (planned.scaffold) {
       await scaffoldNuxt(planned, context)
@@ -632,6 +666,6 @@ async function runInit(rawArgs: string[], context: ViteHubCliContext): Promise<n
 export const initCommandDefinition: ViteHubCliCommand = {
   description: "Create a ViteHub app in a folder, or set up an existing Vite or Nuxt app, with a host and features.",
   name: "init",
-  run: runInit,
+  run: (args, context) => runInit(args, context),
   usage,
 }
