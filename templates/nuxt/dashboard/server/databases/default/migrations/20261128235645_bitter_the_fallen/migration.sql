@@ -47,7 +47,6 @@ CREATE TABLE `feedback` (
 	`message` text NOT NULL,
 	`topic` text DEFAULT 'question' NOT NULL,
 	`status` text DEFAULT 'open' NOT NULL,
-	`assignee_id` text,
 	`created_at` integer NOT NULL
 );
 --> statement-breakpoint

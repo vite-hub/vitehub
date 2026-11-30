@@ -1,16 +1,16 @@
 import { defineEventHandler, HTTPError, readValidatedBody } from "h3"
-import * as v from "valibot"
 import { runAgent } from "vite-hub/agent"
 import { requireAuth } from "vite-hub/auth/server"
 import { kv } from "vite-hub/kv"
 import { requireRateLimit } from "vite-hub/rate-limit"
 import { getRuntimeContext } from "vite-hub/runtime"
+import { z } from "zod"
 import assistant from "../../../agents/assistant"
 
 export default defineEventHandler(async (event) => {
   const { user } = await requireAuth(event)
   await requireRateLimit(event, "assistant", { key: user.id, limit: 10, window: "1m" })
-  const { prompt } = await readValidatedBody(event, v.object({ prompt: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(2000)) }))
+  const { prompt } = await readValidatedBody(event, z.object({ prompt: z.string().trim().min(1).max(2000) }))
   const [error, result] = await runAgent(assistant, {
     prompt,
     context: { invoker: { id: user.id, kind: "user", label: user.email, meta: { authUserId: user.id } } },

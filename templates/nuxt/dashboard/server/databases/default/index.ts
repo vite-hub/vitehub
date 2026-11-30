@@ -18,7 +18,6 @@ export const feedback = sqliteTable("feedback", {
   message: text("message").notNull(),
   topic: text("topic", { enum: ["bug", "idea", "question", "praise"] }).notNull().default("question"),
   status: text("status", { enum: ["open", "planned", "done"] }).notNull().default("open"),
-  assigneeId: text("assignee_id"),
   createdAt: integer("created_at").notNull(),
 }, table => [index("feedback_customer_idx").on(table.customerId), index("feedback_created_idx").on(table.createdAt)])
 

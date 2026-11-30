@@ -121,9 +121,9 @@ export const dashboard: Record<string, Flow> = {
     const page = await app.fetch("/dashboard", { redirect: "manual" })
     expect(page.status).toBe(302)
     expect(page.headers.get("location")).toMatch(/^\/login/)
-    expect((await app.fetch("/api/dashboard/me")).status).toBe(401)
+    expect((await app.fetch("/api/dashboard/customers")).status).toBe(401)
     expect((await member(app, "/dashboard", { redirect: "manual" }, "visitor")).headers.get("location")).toBe("/team-access")
-    for (const path of ["/api/dashboard/customers", "/api/dashboard/posts", "/api/dashboard/me", "/_vitehub/sync/feedback"]) {
+    for (const path of ["/api/dashboard/customers", "/api/dashboard/posts", "/_vitehub/sync/feedback"]) {
       expect((await member(app, path, {}, "visitor")).status, path).toBe(403)
     }
     expect((await member(app, "/api/dashboard/assistant", { method: "POST", body: "{}" }, "visitor")).status).toBe(403)
@@ -132,8 +132,8 @@ export const dashboard: Record<string, Flow> = {
     for (const path of ["/api/stats", "/api/blog", "/api/help/triage"]) {
       expect((await app.fetch(path)).status, path).toBe(200)
     }
-    const me = await json(await member(app, "/api/dashboard/me"))
-    expect(me.email).toBe(`member-${run}@example.com`)
+    const { user } = await json<{ user: { email: string } }>(await member(app, "/api/auth/get-session?disableCookieCache=true"))
+    expect(user.email).toBe(`member-${run}@example.com`)
     expect((await member(app, "/dashboard")).status).toBe(200)
   },
 
@@ -178,7 +178,7 @@ export const dashboard: Record<string, Flow> = {
     expect(avatar.status).toBe(200)
     expect(avatar.headers.get("content-type")).toBe("image/png")
     expect(new Uint8Array(await avatar.arrayBuffer())).toEqual(png)
-    expect((await json(await member(app, "/api/dashboard/me"))).image).toBe(image)
+    expect((await json<{ user: { image: string } }>(await member(app, "/api/auth/get-session?disableCookieCache=true"))).user.image).toBe(image)
     const svg = new FormData()
     svg.set("avatar", new File(["<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>"], "avatar.svg", { type: "image/svg+xml" }))
     expect((await member(app, "/api/dashboard/avatar", { method: "POST", body: svg })).status).toBe(400)
@@ -200,8 +200,8 @@ export const dashboard: Record<string, Flow> = {
       expect((await json(response, 502)).message).toContain("Open Setup to check the AI keys.")
       return
     }
-    const answer = await json(response)
-    expect(answer.text).toContain("feedback_stats")
+    const answer = await json<{ text: string }>(response)
+    expect(answer.text.length).toBeGreaterThan(0)
   },
 
   async mcp(app) {
@@ -321,10 +321,11 @@ export const dashboard: Record<string, Flow> = {
   },
 
   async content(app) {
-    const help = await json(await app.fetch("/api/help/triage"))
-    expect(JSON.stringify(help)).toContain("riage")
-    const page = await app.fetch("/help/triage")
-    expect(page.status).toBe(200)
+    const help = await json<{ html: string }>(await app.fetch("/api/help/triage"))
+    expect(help.html).toContain("Filter in words")
+    const page = await (await app.fetch("/help/triage")).text()
+    expect(page).toContain("href=\"/help/triage\"")
+    expect(page).toContain("href=\"/help\"")
   },
 
   async cms(app) {
@@ -352,6 +353,16 @@ export const dashboard: Record<string, Flow> = {
     expect(created.status, await created.clone().text()).toBeLessThan(300)
     const list = await json<{ data: { messages?: { body: string }[] }[] }>(await app.fetch(`/_vitehub/comments/threads?page=${encodeURIComponent(page)}`, { headers }))
     expect(JSON.stringify(list.data)).toContain("Dark mode looks great.")
+
+    const teamPage = `/dashboard/posts/smoke-${run}`
+    const teamThread = await member(app, "/_vitehub/comments/threads", { method: "POST", body: JSON.stringify({ page: teamPage, anchor: { kind: "page" }, body: "Team note: hold this post." }) })
+    expect(teamThread.status, await teamThread.clone().text()).toBeLessThan(300)
+    const teamList = await json<{ data: unknown[] }>(await member(app, `/_vitehub/comments/threads?page=${encodeURIComponent(teamPage)}`))
+    expect(JSON.stringify(teamList.data)).toContain("Team note: hold this post.")
+    const guestRead = await app.fetch(`/_vitehub/comments/threads?page=${encodeURIComponent(teamPage)}`, { headers })
+    expect(await guestRead.text()).not.toContain("Team note: hold this post.")
+    const guestWrite = await app.fetch("/_vitehub/comments/threads", { method: "POST", headers, body: JSON.stringify({ page: teamPage, anchor: { kind: "page" }, body: "A guest note." }) })
+    expect(guestWrite.status).toBe(403)
   },
 
   async observability(app) {

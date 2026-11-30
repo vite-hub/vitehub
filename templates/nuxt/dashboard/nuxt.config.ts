@@ -18,9 +18,6 @@ export default defineNuxtConfig({
     },
     queue: true,
     rateLimit: true,
-    database: {
-      migrateOnStart: process.env.NITRO_PRESET === "node-server",
-    },
     env: {
       public: {
         appName: env({ default: "Dashboard" }),
@@ -34,16 +31,6 @@ export default defineNuxtConfig({
     observability: {
       service: "dashboard",
       posthog: { apiKey: env({ optional: true, secret: true, source: env.source("POSTHOG_API_KEY"), description: "Sends the app events to PostHog. Without it, events go to the server log." }) },
-    },
-    agent: {
-      models: process.env.AI_GATEWAY_API_KEY ? {} : {
-        emulate: {
-          rules: [
-            { id: "stats", match: { textContains: "feedback", hasToolResult: false }, reply: [{ type: "tool_call", name: "mcp_app_feedback_stats", arguments: {} }] },
-            { id: "answer", match: { hasToolResult: true }, reply: [{ type: "text", text: "I read the inbox counts with the feedback_stats tool. Open the inbox to see each message." }] },
-          ],
-        },
-      },
     },
   },
   compatibilityDate: "2026-11-01",

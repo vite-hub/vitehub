@@ -6,7 +6,7 @@ A team feedback hub: customers send feedback and read the blog, and the team tri
 
 ## Features
 
-- **Auth** (`server/auth.ts`): email sign-in. Every `/api` route is for the team, except the routes in `access.public`. The team rule is in `shared/team.ts`.
+- **Auth** (`server/auth.ts`): email sign-in. Every `/api` route is for the team, except the routes in `access.public`. The team rule is in `shared/team.ts`. A route outside `/api`, such as `server/routes/export.csv.get.ts`, is public: add it to `access.routes` or put it under `server/api/`.
 - **Database** (`server/databases/default`): customers and feedback, with Drizzle.
 - **Forms** (`server/forms/feedback.ts`): the public feedback form, with a honeypot and a rate limit.
 - **Sync** (`server/sync/feedback.ts`): the inbox updates live, and status changes go through the `setStatus` action.
@@ -14,8 +14,8 @@ A team feedback hub: customers send feedback and read the blog, and the team tri
 - **Blob**: profile pictures.
 - **Agent**, **MCP** and **Device**: an inbox assistant, and MCP tools (`server/mcp/tools`) that a client such as Claude can use after OAuth consent.
 - **Choices**: "Filter in words" turns a sentence into inbox filters.
-- **Content**, **CMS** and **Comments**: help pages in `content/help`, blog posts that the team writes in the app, and reader comments.
-- **Webhooks** (`server/webhooks/feedback.ts`): a signed POST for each new feedback message.
+- **Content**, **CMS** and **Comments**: help pages in `content/help`, blog posts that the team writes in the app, and comments. Guests can comment only on `/blog/` pages (`server/comments.ts`).
+- **Webhooks** (`server/webhooks/feedback.ts`): a signed POST for each new feedback message. `queue: true` in `nuxt.config.ts` delivers it in the background and retries it.
 - **Rate Limit**, **Observability**, **Env** and **i18n**: assistant limits, PostHog events, a Setup page for the keys, and English and Spanish.
 
 ## Setup
@@ -39,13 +39,22 @@ To set up the team:
 
 The Setup page lists the optional keys, what each key turns on, and whether it is set.
 
+### Change the schema
+
+Edit `server/databases/default/index.ts`, then run `pnpm db:generate` to write a migration and `pnpm db:migrate` to apply it. Commit the new folder in `server/databases/default/migrations`.
+
+### Translate
+
+Write text in `t` tags, such as ``t`Inbox` ``. Run `pnpm exec vitehub i18n status` to see the missing Spanish text, then export and import a PO file with `vitehub i18n export es` and `vitehub i18n import es`. The translations go to `locales/es/`.
+
 ## Environment
 
-The descriptions come from `env()` in `nuxt.config.ts`, from `server/databases/default`, and from the ViteHub packages, such as the webhook in `server/webhooks/feedback.ts`. The Setup page reads the same text. It does not list `VITEHUB_SECRET`, `VITEHUB_ADMIN_CLAIM`, and the Turso keys, because the app needs them before it starts.
+The descriptions come from `env()` in `nuxt.config.ts`, from `server/databases/default`, and from the ViteHub packages, such as the webhook in `server/webhooks/feedback.ts`. The Setup page reads the same text. It does not list `VITEHUB_SECRET`, `VITEHUB_PUBLIC_URL`, `VITEHUB_ADMIN_CLAIM`, and the Turso keys, because the app needs them before it starts.
 
 | Name | What it unlocks | Required |
 | --- | --- | --- |
 | `VITEHUB_SECRET` | Signs sessions. | Production |
+| `VITEHUB_PUBLIC_URL` | The public origin, such as `https://feedback.example.com`. Auth and the MCP OAuth links use it. Without it, they use the request origin. | Behind a proxy |
 | `VITEHUB_ADMIN_CLAIM` | The one-time code that makes the first account an admin. | To set up the team |
 | `TURSO_DATABASE_URL` | Stores the users, customers, and feedback in Turso. Without it, the app uses a SQLite file. | Vercel |
 | `TURSO_AUTH_TOKEN` | The token of the Turso database. | With Turso |
@@ -83,6 +92,21 @@ docker run -p 3000:3000 -v dashboard-data:/app/.vitehub/data \
 ```
 
 The server applies the database migrations when it starts. The volume keeps the database, KV, and the profile pictures.
+
+Behind a reverse proxy that ends HTTPS, such as Caddy or nginx, set `trustProxy: true` in the `vitehub` block of `nuxt.config.ts` before the build, and set `VITEHUB_PUBLIC_URL` to the public origin:
+
+```ts [nuxt.config.ts]
+vitehub: {
+  trustProxy: true,
+}
+```
+
+```sh
+docker run -p 3000:3000 -v dashboard-data:/app/.vitehub/data \
+  -e VITEHUB_PUBLIC_URL=https://feedback.example.com -e VITEHUB_SECRET=... -e VITEHUB_ADMIN_CLAIM=... my-dashboard
+```
+
+With `trustProxy`, the server reads the `https` scheme from `X-Forwarded-Proto` and the client address from `X-Forwarded-For`, so sign-in works and each visitor gets their own rate limit. Set it only when the proxy sets these headers: without a proxy, a client can send its own `X-Forwarded-For` and skip the rate limits.
 
 ## Test the Vercel build locally
 

@@ -518,16 +518,6 @@
     },
     {
       "table": "feedback",
-      "name": "assignee_id",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "feedback",
       "name": "created_at",
       "type": "integer",
       "notNull": true,
