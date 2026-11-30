@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { readdir, readFile } from "node:fs/promises"
 import { createServer } from "node:http"
-import { join, relative } from "node:path"
+import { join, relative, sep } from "node:path"
 import { test } from "node:test"
 import { hostedCommentsLoader } from "@vite-hub/internal/runtime/page-tools-shared"
 import { fileURLToPath } from "node:url"
@@ -468,7 +468,7 @@ test("the Hosted Comments pill of a ViteHub app finds its project from the Conso
 
 async function hostedBuild() {
   const paths = (await readdir(hosted, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile() && entry.name.endsWith(".js"))
-    .map(entry => relative(fileURLToPath(hosted), join(entry.parentPath, entry.name)))
+    .map(entry => relative(fileURLToPath(hosted), join(entry.parentPath, entry.name)).split(sep).join("/"))
   return new Map(await Promise.all(paths.map(async path => [path, await readFile(new URL(path, hosted), "utf8")])))
 }
 
