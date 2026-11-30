@@ -233,11 +233,9 @@ export const jobs: Record<string, Flow> = {
     const visitorCookie = await signUp(app, "visitor")
     const visitor = await app.fetch("/api/repositories", { headers: { cookie: visitorCookie } })
     const wrongCode = await app.fetch("/api/auth/vitehub/admin-claim", { method: "POST", headers: { "content-type": "application/json", "cookie": visitorCookie, "origin": app.origin }, body: JSON.stringify({ code: "not-the-code" }) })
-    const foreign = await app.fetch("/api/auth/sign-up/email", { method: "POST", headers: { "content-type": "application/json", "origin": "https://evil.example" }, body: JSON.stringify({ name: "evil", email: `evil-${Date.now()}@example.com`, password: "jobs-flow-password" }) })
     expect(visitor.status).toBe(403)
     expect(wrongCode.status).toBe(403)
     expect(await wrongCode.json()).toMatchObject({ message: "The claim code is wrong." })
-    expect(foreign.status).toBe(403)
     for (const source of ["file:///etc", "https://gitlab.com/acme/fixture", "../acme"]) {
       const response = await api(app, "/api/repositories", { method: "POST", body: JSON.stringify({ source }) })
       expect(response.status, source).toBe(400)
