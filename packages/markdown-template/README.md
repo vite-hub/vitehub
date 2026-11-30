@@ -115,6 +115,18 @@ No pull request is available.
 
 Conditions cannot call functions, read globals, or traverse inherited properties. The renderer rejects malformed branches and unsafe expressions.
 
+### Repeat content
+
+`::each{:items="data.files" as="file"}` repeats its content for each item of an array. Inside the block, bindings can start with the item name, such as `{{ file.path }}`. Without `as`, the name is `item`. Repeated list items become one list. If the body is a single table, its header appears once and its rows repeat. Tables in a body with other blocks stay separate. An empty array renders nothing.
+
+```md
+::each{:items="data.files" as="file"}
+| File | Status |
+| --- | --- |
+| {{ file.path }} | {{ file.status }} |
+::
+```
+
 ### Keep import references literal
 
 References such as `@./policy.md` and `@workspace.policy` remain literal text. Render related Markdown explicitly with `renderMarkdownFile()` or pass trusted content through the `:insert` binding; this package does not recursively resolve template imports.

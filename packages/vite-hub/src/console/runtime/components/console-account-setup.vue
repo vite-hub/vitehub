@@ -7,6 +7,7 @@ import { checkConsoleAccountProject } from "../client/account";
 import type { ConsoleProjectProblem } from "../client/project-link";
 import { canManageConsoleProjects, openAccountProject, useConsoleProjects } from "../client/project-session";
 import { consoleProjectHost } from "../client/projects";
+import { consoleKeyPrompt } from "../client/prompts/connect";
 import { consoleProjectProblemPrompt } from "../client/prompts/problem";
 import { hostedCommentsInstallInstructions } from "../client/site-access";
 import { useConsoleToast } from "../client/toast";
@@ -27,7 +28,7 @@ const manage = computed(() => projects.account.value ? canManageConsoleProjects(
 const host = computed(() => consoleProjectHost(props.project));
 const name = computed(() => props.project.label || host.value);
 const line = computed(() => `${props.project.keyVariable}=${props.project.publicKey}`);
-const prompt = computed(() => props.problem && consoleProjectProblemPrompt(props.problem, true));
+const prompt = computed(() => (props.problem && consoleProjectProblemPrompt(props.problem, true)) || consoleKeyPrompt(props.project.keyVariable));
 
 async function check(): Promise<void> {
   if (busy.value) return;
@@ -64,9 +65,9 @@ async function check(): Promise<void> {
     </div>
   </div>
   <div v-else class="grid max-w-2xl gap-6">
-    <component :is="prompt ? ConsoleCopyPrompt : 'div'" :prompt="prompt" :class="{ 'grid gap-3': !prompt }">
+    <ConsoleCopyPrompt :prompt="prompt">
       <p class="text-sm text-pretty text-muted">
-        <template v-if="!prompt || problem?.kind === 'missing'">
+        <template v-if="!problem || problem.kind === 'missing'">
           {{ host }} needs <code class="rounded-sm bg-elevated px-1 py-px font-mono text-[0.9em] whitespace-nowrap text-highlighted">console: true</code> in its config.
         </template>
         Set this environment variable on the app's host, then restart or redeploy the app and check the connection.
@@ -87,11 +88,11 @@ async function check(): Promise<void> {
         <CodeBlockContent wrap class="break-all text-[13px] text-highlighted">{{ line }}</CodeBlockContent>
       </CodeBlock>
       <ConsoleDocsButton v-if="problem" :href="problem.docs" />
-    </component>
+    </ConsoleCopyPrompt>
 
     <div class="grid gap-2">
       <div class="flex flex-wrap gap-2">
-        <UButton :color="prompt ? 'neutral' : 'primary'" :variant="prompt ? 'outline' : 'solid'" icon="i-lucide-refresh-cw" label="Check connection" :loading="busy" @click="check" />
+        <UButton icon="i-lucide-refresh-cw" label="Check connection" :loading="busy" @click="check" />
         <UButton v-if="manage" color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${name}`" @click="unlinking = true" />
       </div>
       <p role="status" class="text-[13px] leading-5 text-muted">{{ result }}</p>
