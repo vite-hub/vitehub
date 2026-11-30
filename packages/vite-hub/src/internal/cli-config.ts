@@ -3,7 +3,7 @@ import { createRequire } from "node:module"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
-import { createCliDiscoveryNitroCloser, viteCliProjectConfig } from "@vite-hub/internal/cli"
+import { createCliDiscoveryNitroCloser, rethrowCliViteImportError, viteCliProjectConfig } from "@vite-hub/internal/cli"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 
 import type { ConfigEnv, InlineConfig, ResolvedConfig } from "vite"
@@ -54,7 +54,7 @@ async function defaultResolveViteConfig(
   command: ConfigEnv["command"],
   mode: string,
 ): Promise<Pick<ResolvedConfig, "plugins" | "root">> {
-  const { resolveConfig } = await import("vite")
+  const { resolveConfig } = await import("vite").catch((error: unknown) => rethrowCliViteImportError(error, import.meta.filename))
   const nitro = createCliDiscoveryNitroCloser()
   try {
     const { root, ...rest } = inlineConfig

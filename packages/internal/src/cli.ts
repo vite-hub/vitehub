@@ -10,6 +10,19 @@ import type { ProvisionProvider, ProvisionStep } from "./provision.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { isPlainObject } from "./object.ts"
 
+const missingCliVite = Symbol.for("vitehub.cli.missing-vite")
+
+export function rethrowCliViteImportError(error: unknown, importer: string): never {
+  if (error instanceof Error && Reflect.get(error, "code") === "ERR_MODULE_NOT_FOUND" && error.message === `Cannot find package 'vite' imported from ${importer}`) {
+    Object.assign(error, { [missingCliVite]: true })
+  }
+  throw error
+}
+
+export function isCliViteMissing(error: unknown): boolean {
+  return error instanceof Error && Reflect.get(error, missingCliVite) === true
+}
+
 /** Validate an explicit `--url` before sending a Console request. The caller adds the RPC path. */
 export function appUrlError(url: string): string | undefined {
   let base: URL

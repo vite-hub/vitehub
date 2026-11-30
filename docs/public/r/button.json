@@ -6,7 +6,7 @@
   "description": "A button in the ViteHub look: solid, outline, soft, ghost, link, and destructive, with a loading state.",
   "dependencies": [
     "@lucide/vue",
-    "@ui-sdk/vue@0.1.0-beta.19"
+    "@ui-sdk/vue@0.1.0-beta.20"
   ],
   "registryDependencies": [
     "@vitehub/core"
