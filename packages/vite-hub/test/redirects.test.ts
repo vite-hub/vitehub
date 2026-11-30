@@ -66,6 +66,19 @@ describe("installRedirects", () => {
     expect(await (await app.fetch(new Request("https://example.com/a"))).text()).toBe("app")
     expect(seen).toEqual(["https://example.com/a"])
   })
+
+  it("keeps the path of a request that the app sends to itself while it answers a request", async () => {
+    const app: { fetch: (request: Request) => Response | Promise<Response> } = {
+      fetch: async (request: Request) => {
+        if (new URL(request.url).pathname === "/data") return new Response("data")
+        return new Response(await (await app.fetch(new Request("https://example.com/data"))).text())
+      },
+    }
+    installRedirects(app, policy({ host: "example.com", trailingSlash: "add" }))
+    expect(await (await app.fetch(new Request("https://example.com/report/"))).text()).toBe("data")
+    const moved = await app.fetch(new Request("https://example.com/data"))
+    expect([moved.status, moved.headers.get("location")]).toEqual([301, "https://example.com/data/"])
+  })
 })
 
 describe("withCloudflareRedirects", () => {

@@ -59,13 +59,17 @@ export function resolveRedirectsPolicy(options: RedirectsOptions | undefined): R
   }
 }
 
-/** Render the Nitro plugin that installs `redirects` in built output. `vite dev` never redirects. */
+/**
+ * Render the Nitro plugin that installs `redirects` in built output. `vite dev` never redirects. The prerender build
+ * does not redirect either, so a prerendered page holds the page and not an empty redirect. The build sets
+ * `import.meta.prerender`, so a client cannot turn redirects off with a header.
+ */
 export function renderRedirectsNitroPlugin(policy: RedirectsPolicy): string {
   return [
     `import { installRedirects } from ${JSON.stringify(ownModule(import.meta.url, "_internal/runtime/redirects"))}`,
     "",
     "export default function viteHubRedirectsPlugin(nitroApp) {",
-    "  if (import.meta.dev) return",
+    "  if (import.meta.dev || import.meta.prerender) return",
     `  installRedirects(nitroApp, ${JSON.stringify(policy)})`,
     "}",
     "",
