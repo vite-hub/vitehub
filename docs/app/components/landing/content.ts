@@ -17,8 +17,8 @@ export const installOptions = {
   prompt: {
     label: "Prompt",
     value: "prompt",
-    text: "Install vite-hub in this app, add one KV route that saves and reads a value, and run it. Follow https://vitehub.dev/docs/getting-started/first-server-primitive",
-    hint: "Paste it into your coding agent.",
+    text: "Add ViteHub to this app, create one KV route that saves and reads a value, and test it. Follow https://vitehub.dev/docs/getting-started/first-server-primitive",
+    hint: "Paste into Claude Code, Codex, or Cursor.",
   },
   packages: [
     { label: "pnpm", value: "pnpm", command: "pnpm add vite-hub nitro h3 vite" },
@@ -148,7 +148,7 @@ export const heroPaneText = {
 
 export const agentStory = {
   title: "Define an Agent in one file.",
-  body: "One server file sets what starts the Agent, what runs it, its files, and its tools.",
+  body: "An Agent is one server file that uses the same primitives as your routes.",
   files: [
     {
       path: "server/agents/review.ts",
@@ -198,7 +198,7 @@ export const agentStory = {
       file: "server/agents/review.ts",
       line: 9,
       lines: [9],
-      text: "Codex runs it. Claude Code also works.",
+      text: "Uses Codex. Claude Code and AI models work.",
       doc: { label: "Agent Drivers", to: "/docs/agents/agent-drivers" },
     },
     {
@@ -206,7 +206,7 @@ export const agentStory = {
       file: "server/agents/review.ts",
       line: 10,
       lines: [10],
-      text: "Writable folder. A durable Store keeps it.",
+      text: "A writable folder of files.",
       doc: { label: "Workspace", to: "/docs/agents/workspace-context" },
     },
     {
@@ -214,7 +214,7 @@ export const agentStory = {
       file: "server/agents/review.ts",
       line: 11,
       lines: [1, 11],
-      text: "Tools: a browser and write access to KV.",
+      text: "A browser and the app's KV.",
       doc: { label: "Capabilities", to: "/docs/agents/capabilities" },
     },
     {
@@ -222,7 +222,7 @@ export const agentStory = {
       file: "server/api/reviews.get.ts",
       line: 4,
       lines: [1, 4],
-      text: "Reads the KV that the Agent writes.",
+      text: "Reads the same KV store the Agent writes.",
       doc: { label: "KV Capability", to: "/docs/kv/agent-capability" },
     },
   ],

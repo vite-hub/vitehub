@@ -7,7 +7,7 @@ description: Add databases, KV, uploads, queues, auth, and AI Agents to Vite or 
 
 Add databases, KV, uploads, queues, auth, and AI Agents with one API. Deploy Vite or Nuxt to Cloudflare, Vercel, or Node.
 
-Install vite-hub in this app, add one KV route that saves and reads a value, and run it. Follow https://vitehub.dev/docs/getting-started/first-server-primitive
+Add ViteHub to this app, create one KV route that saves and reads a value, and test it. Follow https://vitehub.dev/docs/getting-started/first-server-primitive
 
 - [Start building](/docs/getting-started/first-server-primitive)
 - [Read the docs](/docs)
@@ -26,13 +26,13 @@ The route stays the same on each host, and the host picks the provider. For KV, 
 
 ## Define an Agent in one file.
 
-One server file sets what starts the Agent, what runs it, its files, and its tools.
+An Agent is one server file that uses the same primitives as your routes.
 
 1. A new GitHub pull request starts it.
-2. Codex runs it. Claude Code also works.
-3. Writable folder. A durable Store keeps it.
-4. Tools: a browser and write access to KV.
-5. Reads the KV that the Agent writes.
+2. Uses Codex. Claude Code and AI models work.
+3. A writable folder of files.
+4. A browser and the app's KV.
+5. Reads the same KV store the Agent writes.
 
 ## Start with one route or one Agent.
 
