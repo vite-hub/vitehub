@@ -1,9 +1,11 @@
 import { browserRunErrors } from "./run-errors.ts"
 import { runtimeBinding } from "./internal/runtime-binding.ts"
 import { withBrowserTimeout } from "./internal/timeout.ts"
+import availability from "#vitehub/browser/availability"
 import runtimeConfig from "#vitehub/browser/runtime"
 
-import { browserUnavailableError, isBrowserAvailable } from "./availability.ts"
+import { browserActionsUnavailableError, browserUnavailableError } from "./availability.ts"
+import { selectBrowserProvider } from "./internal/host-provider.ts"
 export { isBrowserAvailable } from "./availability.ts"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 import {
@@ -60,7 +62,10 @@ function actionTimeoutMs(input: Record<string, unknown>): number {
 
 async function resolveBinding(): Promise<BrowserRunBinding> {
   const bindingOption = runtimeConfig.binding
-  if (!isBrowserAvailable() || runtimeConfig.driver !== "cloudflare" || !bindingOption) throw browserUnavailableError()
+  if (!availability.available || runtimeConfig.driver !== "cloudflare" || !bindingOption) throw browserUnavailableError()
+  const provider = selectBrowserProvider()
+  const host = runtimeConfig.host
+  if (provider ? provider.kind !== "cloudflare" : host !== undefined && host !== "cloudflare") throw browserActionsUnavailableError()
   const binding = await runtimeBinding(bindingOption)
   if (!binding || typeof (binding as BrowserRunBinding).quickAction !== "function") {
     throw browserErrorDiagnostics.BROWSER_BINDING_MISSING({ binding: bindingOption })

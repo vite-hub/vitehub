@@ -201,4 +201,6 @@ export interface BrowserRuntimeConfig {
   binding: string
   engine: BrowserEngine
   driver?: "cloudflare"
+  /** The host of the build. Off Cloudflare, Browser runs on the provider that `BROWSER_CDP_URL` or `BROWSER_EXECUTABLE_PATH` names. */
+  host?: string
 }
