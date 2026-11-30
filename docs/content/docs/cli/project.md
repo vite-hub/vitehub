@@ -10,12 +10,27 @@ Project commands work on the files of your app. They read `vite.config.*` or `nu
 
 ## Create a project
 
-`vitehub init` creates a ViteHub app in a folder, or sets up the Vite or Nuxt app that is already there. It runs from the `vite-hub` package, so it needs no install first.
+`vitehub init` creates a ViteHub app in a folder, or sets up the Vite or Nuxt app that is already there. `pnpm create vitehub` and `npm create vitehub` run the same command from the `create-vitehub` package, with the same flags. Both need no install first.
 
 ```bash [Terminal]
-pnpm dlx vite-hub init my-app --host cloudflare --features kv,queue --yes
+pnpm create vitehub@latest
+pnpm create vitehub@latest my-app --host cloudflare --features kv,queue --yes
+npm create vitehub@latest -- my-app --host cloudflare --features kv,queue --yes
 pnpm dlx vite-hub init my-app --host vercel --features email --option email.driver=resend --yes --json
 ```
+
+`npm create` needs `--` before the flags. Without it, npm reads the flags itself.
+
+In a terminal, `init` asks for each input that the flags do not give, in this order:
+
+1. The folder. The default is `vitehub-app`. A folder that has files but no app shows the error and asks again.
+2. The framework, Vite or Nuxt. An existing app keeps its framework, so `init` does not ask.
+3. The host.
+4. The features. The list shows only the features that the host supports and that are not always on. Select none to start without features.
+5. An option that a feature needs and that has choices, such as `email.driver` on Vercel.
+6. The plan. `init` shows the files and asks to confirm. The default answer is yes for a new app and no for changes to an existing app.
+
+At the end, `init` prints the `Stack:` command, which creates the same app without questions. `--json` never asks.
 
 - `<dir>`: the app folder. A new or empty folder gets the app from [Installation](/docs/getting-started/installation): `package.json`, `vite.config.ts` with `vitehub({ host })`, `tsconfig.json`, `server/api/health.get.ts`, and a `.gitignore` that ignores every `.env*` file except `.env.example`. A folder with a Vite or Nuxt app keeps its files; `init` registers `vitehub()` or the Nuxt module in the config. Any other folder that is not empty exits with `3`.
 - `--host`: `cloudflare`, `vercel`, `netlify`, `deno`, or `node`. It becomes `host`. An existing ViteHub stack with enabled features keeps its host; migrate its providers and Definitions by hand before changing the host.
@@ -25,7 +40,7 @@ pnpm dlx vite-hub init my-app --host vercel --features email --option email.driv
 - `--nuxt-nightly`: a new Nuxt app gets the latest Nuxt 5 nightly instead of Nuxt 4.7, and no `nitro` package. nuxi writes it as `npm:nuxt-nightly@<version>`. It implies `--framework nuxt`. An existing app keeps its Nuxt version. `stack.command` includes the flag when the app allows only Nuxt 5.
 - `--pm pnpm|npm|yarn|bun`: the package manager. The default is the one that the folder uses, else the one that runs the command, else pnpm.
 - `--no-install` skips the install. `nextSteps` gives the install command. `--dry-run` prints the plan and writes nothing.
-- `--yes` applies the plan. Without a terminal, a missing input fails and names the flag, for example `Pass --host (cloudflare, vercel, netlify, deno, node) when running without an interactive terminal.` The command exits with `2` and gives `missing` and `rerun`.
+- `--yes` applies the plan without the confirm question. Without a terminal, a missing input fails and names the flag, for example `Pass --host (cloudflare, vercel, netlify, deno, node) when running without an interactive terminal.` The command exits with `2` and gives `missing` and `rerun`.
 
 Run `vitehub status --json` for the current `stack.command`. Before replaying it, read `stack.omits` for settings the command cannot reproduce, such as credentials or config expressions. Restore those settings separately. If `stack.command` is `null`, the CLI could not plan a fresh setup; use the reported omissions to see what needs attention.
 
