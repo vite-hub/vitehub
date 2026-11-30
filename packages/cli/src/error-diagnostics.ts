@@ -104,7 +104,7 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "ViteHub cannot determine the Nuxt application server directory without running the config.",
     },
     SETUP_INPUT_NEEDED: {
-      fix: ({ fix }: { fix?: string }) => fix ?? "Run the `rerun` command, or pass the missing values with --option.",
+      fix: ({ fix, rerun }: { fix?: string, rerun?: string }) => fix ?? (rerun ? "Run the `rerun` command, or pass the missing values with --option." : "Pass the missing values, then run the command again."),
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     SETUP_INSTALL_FAILED: {
@@ -314,6 +314,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SETUP_ENV_FILE_TRACKED: {
       fix: ({ file }: { file?: unknown, names?: unknown }) => `Run \`git rm --cached ${String(file)}\`, add \`.env*\` to .gitignore, and rotate the values that git has seen. Or set the values in the shell for this command.`,
       why: ({ file, names }: { file?: unknown, names?: unknown }) => `The secret ${String(names)} reads ${String(file)}, which git tracks, directly or through \`$NAME\` expansion or a symlink. \`vitehub env push\` does not push a secret that is in git.`,
+    },
+    SETUP_ENV_FILE_UNSAFE: {
+      fix: ({ file, names }: { file?: unknown, names?: unknown }) => `Use a regular file without any links for ${String(file)}, or set ${String(names)} in the shell for this deploy.`,
+      why: ({ file, names }: { file?: unknown, names?: unknown }) => `Deploy cannot safely save the generated secret ${String(names)} in ${String(file)}. It writes only to a regular file that is not a symlink or a hard link.`,
     },
     SETUP_ENV_GIT_FAILED: {
       fix: "Fix the git repository so that `git ls-files` and `git check-ignore` work, then run the command again. Or set the values in the shell for this command.",

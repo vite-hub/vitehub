@@ -27,7 +27,7 @@ import { normalizeAuthBasePath } from "./shared.ts"
 import { optionsKey } from "./options-key.ts"
 import { authCloudflareEnv } from "./request.ts"
 import { clientRequest } from "./client-request.ts"
-import { assertNoRuntimeOption, validateAuthAccessPolicy, validateAuthComponents } from "./definition.ts"
+import { assertNoRuntimeOption, validateAuthAccessPolicy, validateAuthAccessRouteRoles, validateAuthComponents } from "./definition.ts"
 import { createAccessPolicyPlugin } from "./access-policy.ts"
 import { createDeleteAccount, validateDeleteAccount } from "./delete-account.ts"
 import { assertMembersSessionStore, createMembersGate, readMembers, withMemberScopes } from "./members.ts"
@@ -174,6 +174,7 @@ function stripViteHubOptions(
   }
   const policy = isPlainObject(access) ? access.policy : undefined
   validateAuthAccessPolicy(policy)
+  validateAuthAccessRouteRoles(access)
   if (policy && !storage.database && !storage.secondaryStorage) {
     throw authErrorDiagnostics.AUTH_C0066({ message: "`defineAuth()` access.policy needs a Better Auth `database` or `secondaryStorage` adapter. A session that lives only in a cookie cannot be ended." })
   }
