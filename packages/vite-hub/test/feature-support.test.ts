@@ -16,7 +16,6 @@ import { vitehub } from "../src/index.ts"
 const hosts: ViteHubHost[] = ["cloudflare", "deno", "netlify", "node", "vercel"]
 
 const checks: Partial<Record<FeatureId, { code: string, at: "vitehub" | "config" }>> = {
-  browser: { at: "vitehub", code: "VITE_HUB_R0088" },
   email: { at: "config", code: "VITE_HUB_R0089" },
   queue: { at: "config", code: "INTERNAL_R0002" },
   rateLimit: { at: "config", code: "INTERNAL_R0002" },
@@ -24,6 +23,10 @@ const checks: Partial<Record<FeatureId, { code: string, at: "vitehub" | "config"
 }
 
 const ownerChecked: FeatureId[] = ["realtime"]
+
+const warned: Partial<Record<FeatureId, string>> = {
+  browser: "VITE_HUB_BROWSER_PROVIDER_FROM_ENV",
+}
 
 function isCallable(value: unknown): value is CallableFunction {
   return typeof value === "function"
@@ -74,7 +77,7 @@ describe("feature catalog host checks", () => {
   it("throws the existing code for every unsupported cell of the catalog", () => {
     for (const id of featureIds) {
       for (const host of hosts) {
-        if (featureSupport(id, host).level !== "unsupported" || ownerChecked.includes(id)) continue
+        if (featureSupport(id, host).level !== "unsupported" || ownerChecked.includes(id) || warned[id]) continue
         const check = checks[id]
         expect(check, `${id} on ${host} has no vitehub() check`).toBeDefined()
         expect(() => build(host, { [id]: true }), `${id} on ${host}`).toThrow(expect.objectContaining({ code: check?.code }))
@@ -82,8 +85,30 @@ describe("feature catalog host checks", () => {
     }
   })
 
+  it("warns and keeps building Browser on a host that finds its provider at runtime", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      for (const [id, code] of Object.entries(warned) as [FeatureId, string][]) {
+        for (const host of hosts) {
+          warn.mockClear()
+          expect(() => build(host, { [id]: true }), `${id} on ${host}`).not.toThrow()
+          const native = featureSupport(id, host).level === "native"
+          expect(warn.mock.calls.some(([message]) => String(message).includes(code)), `${id} on ${host}`).toBe(!native)
+        }
+      }
+      vi.stubEnv("BROWSER_CDP_URL", "wss://browser.example/devtools")
+      warn.mockClear()
+      build("node", { browser: true })
+      expect(warn.mock.calls.some(([message]) => String(message).includes("VITE_HUB_BROWSER_PROVIDER_FROM_ENV"))).toBe(false)
+    }
+    finally {
+      warn.mockRestore()
+      vi.unstubAllEnvs()
+    }
+  })
+
   it("builds every native cell of the checked features", () => {
-    for (const id of Object.keys(checks) as FeatureId[]) {
+    for (const id of [...Object.keys(checks), ...Object.keys(warned)] as FeatureId[]) {
       for (const host of hosts) {
         if (featureSupport(id, host).level !== "native") continue
         expect(() => build(host, { [id]: true }), `${id} on ${host}`).not.toThrow()
