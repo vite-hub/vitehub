@@ -210,34 +210,28 @@ async function exec(command, args, cwd, env = {}) {
   }
 }
 
-async function packRegistryPackages(directory) {
-  const packages = new Map();
-  for (const [name, entry] of [["ui", "diffs.js"], ["comments", "client.js"]]) {
-    const source = join(root, "packages", name);
-    const destination = join(directory, name);
-    const packageName = `@vite-hub/${name}`;
-    assert.ok(existsSync(join(source, "dist", entry)), `build ${packageName} first: the items install it from this checkout`);
-    await mkdir(destination, { recursive: true });
-    await exec("pnpm", ["pack", "--pack-destination", destination], source);
-    const tarball = readdirSync(destination).find((file) => file.endsWith(".tgz"));
-    assert.ok(tarball, `pnpm pack wrote a tarball for ${packageName}`);
-    packages.set(packageName, join(destination, tarball));
-  }
-  return packages;
+async function packPackage(name, directory, entry) {
+  const packageDir = join(root, "packages", name);
+  assert.ok(existsSync(join(packageDir, "dist", entry)), `build @vite-hub/${name} first: the items install it from this checkout`);
+  await mkdir(directory, { recursive: true });
+  await exec("pnpm", ["pack", "--pack-destination", directory], packageDir);
+  const tarball = readdirSync(directory).find((file) => file.endsWith(".tgz"));
+  assert.ok(tarball, "pnpm pack wrote a tarball");
+  return join(directory, tarball);
 }
 
-function serveRegistry(packages = new Map()) {
+function serveRegistry(tarballs = {}) {
   return new Promise((done) => {
     const server = createServer((request, response) => {
       const { port } = server.address();
-      const path = new URL(request.url ?? "/", "http://localhost").pathname;
-      const tarball = path.startsWith("/pack/") && path.endsWith(".tgz") ? packages.get(path.slice("/pack/".length, -".tgz".length)) : undefined;
+      const requestURL = new URL(request.url ?? "/", "http://localhost");
+      const tarball = Object.entries(tarballs).find(([name]) => requestURL.pathname === `/${name}.tgz`)?.[1];
       if (tarball) {
         response.writeHead(200, { "content-type": "application/gzip" });
         createReadStream(tarball).pipe(response);
         return;
       }
-      const name = decodeURIComponent(path.replace(/^\/r\//, ""));
+      const name = decodeURIComponent(requestURL.pathname.replace(/^\/r\//, ""));
       const file = join(published, name);
       if (!file.startsWith(published) || !existsSync(file)) {
         response.writeHead(404).end();
@@ -245,15 +239,16 @@ function serveRegistry(packages = new Map()) {
       }
       response.writeHead(200, { "content-type": "application/json" });
       const manifest = readFileSync(file, "utf8").replaceAll("https://vitehub.dev/r/", `http://127.0.0.1:${port}/r/`);
-      if (!packages.size) {
+      const packed = Object.keys(tarballs);
+      if (!packed.length) {
         response.end(manifest);
         return;
       }
       const item = JSON.parse(manifest);
       if (item.dependencies) {
         item.dependencies = item.dependencies.map((dependency) => {
-          const packageName = dependency.split("@", 2).join("@");
-          return packages.has(packageName) ? `${packageName}@http://127.0.0.1:${port}/pack/${packageName}.tgz` : dependency;
+          const name = packed.find((name) => dependency === `@vite-hub/${name}` || dependency.startsWith(`@vite-hub/${name}@`));
+          return name ? `@vite-hub/${name}@http://127.0.0.1:${port}/${name}.tgz` : dependency;
         });
       }
       response.end(JSON.stringify(item));
@@ -492,8 +487,10 @@ describe("@vitehub registry install", { concurrency: false }, () => {
     else {
       const pack = join(base, "pack");
       await rm(pack, { force: true, recursive: true });
-      await mkdir(pack, { recursive: true });
-      registry = await serveRegistry(await packRegistryPackages(pack));
+      registry = await serveRegistry({
+        ui: await packPackage("ui", join(pack, "ui"), "diffs.js"),
+        comments: await packPackage("comments", join(pack, "comments"), "client.js"),
+      });
       browser = await chromium.launch();
     }
   });

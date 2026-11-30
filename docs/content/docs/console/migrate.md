@@ -170,7 +170,7 @@ WHERE EXISTS (
 :::
 ::
 
-Save the SQL for your database in a file, and run it with [`vitehub database sql`](/docs/database/configure#run-sql-and-drop-tables). Add `--database <name>` when Auth uses a Database that is not the default one:
+Save the SQL for your database in a file, and run it with [`vitehub database sql`](/docs/database/manage-data#run-sql-and-drop-tables). Add `--database <name>` when Auth uses a Database that is not the default one:
 
 ```bash [Terminal]
 cat site-access-cleanup.sql | pnpm vitehub database sql

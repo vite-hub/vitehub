@@ -31,6 +31,20 @@ async function createApp() {
     `})`,
     ``,
   ].join("\n"))
+  await writeFile(join(root, "src/progress.sandbox-task.ts"), [
+    `import { writeSync } from "node:fs"`,
+    `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
+    `export default defineSandboxTask({`,
+    `  handler: async () => {`,
+    `    writeSync(1, '__VITEHUB_OUTPUT__{"ok":true,"result":"not the result"}\\n')`,
+    `    writeSync(2, "warning\\n")`,
+    `    await new Promise(resolve => setTimeout(resolve, 1500))`,
+    `    writeSync(1, "step 2")`,
+    `    return "x".repeat(2 * 1024 * 1024)`,
+    `  },`,
+    `})`,
+    ``,
+  ].join("\n"))
   return root
 }
 
@@ -103,6 +117,29 @@ describe("Sandbox Tasks in vite dev", () => {
           cause: { code: "SANDBOX_TASK_DOCKER_UNAVAILABLE", fix: expect.stringContaining("Start Docker Engine") },
         },
       })
+    }
+    finally {
+      await app.close()
+    }
+  }, 60_000)
+
+  it.skipIf(process.platform === "win32")("streams output lines while the task runs, and keeps the result", async () => {
+    const temp = await mkdtemp(join(tmpdir(), "sandbox-output-"))
+    roots.push(temp)
+    vi.stubEnv("TMPDIR", temp)
+    const app = await startDevApp({ driver: "vercel", unsafeHostProcess: true })
+    try {
+      const lines: Array<{ at: number, stream: string, text: string }> = []
+      const [error, result] = await app.task.runSandboxTask("progress", undefined, { onOutput: line => lines.push({ ...line, at: Date.now() }) })
+      const finished = Date.now()
+      expect(error?.cause ?? error).toBeUndefined()
+      expect(result).toBe("x".repeat(2 * 1024 * 1024))
+      expect(lines.map(({ stream, text }) => ({ stream, text }))).toEqual([
+        { stream: "stdout", text: '__VITEHUB_OUTPUT__{"ok":true,"result":"not the result"}' },
+        { stream: "stderr", text: "warning" },
+        { stream: "stdout", text: "step 2" },
+      ])
+      expect(finished - lines[0]!.at).toBeGreaterThan(1_000)
     }
     finally {
       await app.close()
