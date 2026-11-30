@@ -1,0 +1,10 @@
+@layer components {
+  [data-slot="file-tree"] {
+    border: 1px solid var(--vh-border);
+    border-radius: var(--vh-radius);
+    box-sizing: content-box;
+    display: block;
+    height: 24rem;
+    overflow: hidden;
+  }
+}
