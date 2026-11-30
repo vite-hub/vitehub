@@ -148,6 +148,13 @@ describe("discoverScheduleDefinitions", () => {
     }])
   })
 
+  it("rejects a literal cron that is not five fields", async () => {
+    const rootDir = await createTempDir("vitehub-schedule-six-field-cron-")
+    await writeFile(join(rootDir, "daily.schedule.ts"), "export default defineSchedule({ cron: '0 0 9 * * *', handler: () => {} })\n", "utf8")
+
+    expect(() => discoverScheduleDefinitions({ rootDir })).toThrow(expect.objectContaining({ code: "SCHEDULE_C0002" }))
+  })
+
   it("reads manual opt-in from generic defineSchedule calls", async () => {
     const rootDir = await createTempDir("vitehub-schedule-manual-generic-opt-in-")
     await writeFile(

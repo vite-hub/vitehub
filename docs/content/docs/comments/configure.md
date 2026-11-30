@@ -81,6 +81,10 @@ Do not add the `comments()` plugin next to `vitehub()`. The dev server and the b
 
 ### Add Hosted Comments
 
+::copy-prompt
+Add ViteHub Hosted Comments to this site, and ask me for the project ID from the Console when you need it. Follow https://vitehub.dev/docs/comments/configure#add-hosted-comments
+::
+
 Hosted Comments works on any site that can load a script. The Console signs reviewers in and stores threads in its database. The embed runs entirely in the browser.
 
 Use Hosted Comments or the app's own Comments on a page, not both. When the app's Comments start, Hosted Comments stay off or stop after you send or discard any draft and pending sends finish. The browser console shows `COMMENTS_HOSTED_CONFLICT`. To use the Hosted Comments script on a connected app with its own Comments API, set `comments: { overlay: false }`. This turns off the app's overlay but keeps its Comments API. Add the script tag manually as shown below.
@@ -466,7 +470,7 @@ export default defineConfig({
 })
 ```
 
-Build for Workers and deploy:
+Build for Workers and deploy. With pnpm 11 or later, first [set the Wrangler builds in `allowBuilds`](/docs/frameworks-hosts/cloudflare#install-wrangler).
 
 ```bash [commands/deploy]
 pnpm add -D wrangler

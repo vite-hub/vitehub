@@ -2381,7 +2381,7 @@ const menuItems = computed(() => [[
             @update:model-value="updateSeo"
           />
 
-          <hr v-if="hasBody" class="my-6 border-default">
+          <div v-if="hasBody" class="h-10" aria-hidden="true" />
         </template>
 
         <section v-else class="mb-4 grid gap-3" aria-label="Stored file">

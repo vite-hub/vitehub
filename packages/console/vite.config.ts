@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -13,6 +14,8 @@ const host = detectHost() ?? "node"
 const dataDir = resolve(process.env.VITEHUB_DATA_DIR ?? ".data")
 
 const page = resolve(import.meta.dirname, "../vite-hub/.vitehub/console-account")
+const fromViteHub = createRequire(resolve(import.meta.dirname, "../vite-hub/package.json"))
+const fontFiles = (name: string) => resolve(fromViteHub.resolve(`@fontsource-variable/${name}/package.json`), "../files")
 const pageModule = "#console-page"
 const assetsModule = "#console-assets"
 const outboundFetchModule = "#console-outbound-fetch"
@@ -74,7 +77,11 @@ export default defineConfig({
     },
     nitro({
       handlers: [{ handler: resolve(import.meta.dirname, "server/handlers/well-known-skills.ts"), route: "/.well-known/skills/**" }],
-      publicAssets: [{ baseURL: "/assets", dir: resolve(page, "assets"), maxAge: 31_536_000 }],
+      publicAssets: [
+        { baseURL: "/assets", dir: resolve(page, "assets"), maxAge: 31_536_000 },
+        { baseURL: "/fonts/geist", dir: fontFiles("geist"), maxAge: 604_800 },
+        { baseURL: "/fonts/geist-mono", dir: fontFiles("geist-mono"), maxAge: 604_800 },
+      ],
     }),
   ],
 })
