@@ -9124,6 +9124,60 @@ function agentChatFetchErrorResponse(error: unknown): Response {
   return toHttpErrorResponse(error, isAgentTypeDiagnostic(error) ? 400 : 500)!
 }
 
+/**
+ * Without `resumable`, the client reads the only copy of the reply. When the client stops reading, by Stop or by closing
+ * the connection, the run stops too, so the Agent does not call the model or run tools for a reply nobody receives.
+ */
+function cancelChatRunWithClient(request: Request): { signal: AbortSignal, track(response: Response): Response } {
+  const run = new AbortController()
+  let settled = false
+  const cancel = (reason: unknown) => {
+    if (settled) return
+    settled = true
+    request.signal.removeEventListener("abort", onRequestAbort)
+    run.abort(reason ?? new DOMException("The web chat client stopped reading the reply.", "AbortError"))
+  }
+  const onRequestAbort = () => cancel(request.signal.reason)
+  if (request.signal.aborted) onRequestAbort()
+  else request.signal.addEventListener("abort", onRequestAbort, { once: true })
+  const finish = () => {
+    settled = true
+    request.signal.removeEventListener("abort", onRequestAbort)
+  }
+  return {
+    signal: run.signal,
+    track(response) {
+      if (!response.body) {
+        finish()
+        return response
+      }
+      const reader = response.body.getReader()
+      return new Response(new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const chunk = await reader.read()
+            if (!chunk.done) return controller.enqueue(chunk.value)
+            finish()
+            controller.close()
+          }
+          catch (error) {
+            finish()
+            controller.error(error)
+          }
+        },
+        async cancel(reason) {
+          cancel(reason)
+          await reader.cancel(reason).catch(() => undefined)
+        },
+      }), {
+        headers: response.headers,
+        status: response.status,
+        statusText: response.statusText,
+      })
+    },
+  }
+}
+
 export function createChannelChatRouteHandler(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
   options: AgentChannelChatRouteHandlerOptions = {},
@@ -9236,6 +9290,13 @@ export function createChannelChatRouteHandler(
       const admittedInput = mergeAgentChannelChatRouteInput(trustedInput, await routeOptions.admission?.context?.(inputContext))
       let triggerInput = mergeAgentChannelChatRouteInput(admittedInput, await routeOptions.mapInput?.({ ...inputContext, input: admittedInput }))
       triggerInput = { ...triggerInput, currentMessage }
+      const runCancellation = resumableSession ? undefined : cancelChatRunWithClient(request)
+      if (runCancellation) {
+        triggerInput = {
+          ...triggerInput,
+          abortSignal: triggerInput.abortSignal ? AbortSignal.any([triggerInput.abortSignal, runCancellation.signal]) : runCancellation.signal,
+        }
+      }
       if (resumableSession) {
         const claim = await resumableSession.claim(resumableMessageId || "default")
         if (claim.kind === "existing") return await claim.response
@@ -9364,7 +9425,7 @@ export function createChannelChatRouteHandler(
       if (triggerInput.run?.runId) {
         response = withAgentChatInvocationId(response, await agentInvocationId(triggerInput.run.runId, agentName))
       }
-      if (!resumableClaim) return response
+      if (!resumableClaim) return runCancellation ? runCancellation.track(response) : response
       return await resumableClaim.complete(response, {
         messageId: resumableMessageId,
         runId: triggerInput.run?.runId,

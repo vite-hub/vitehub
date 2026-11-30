@@ -25,6 +25,7 @@ export interface ResumableChatProcessCompletion {
 }
 
 interface ResumableChatProcessRun {
+  abort: AbortController
   chunks: Uint8Array[]
   cleanup?: ReturnType<typeof setTimeout>
   done: boolean
@@ -175,6 +176,7 @@ function createResumableChatRun(latestKey: string, invocationKey: string): Resum
     resolveReady = resolve
   })
   return {
+    abort: new AbortController(),
     chunks: [],
     done: false,
     failed: false,
@@ -256,6 +258,7 @@ export function createResumableChatProcessCustody<TContext>(
   function claimedRun(run: ResumableChatProcessRun): ResumableChatProcessClaim {
     return {
       kind: "claimed",
+      signal: run.abort.signal,
       complete(response, completion) {
         invariant(!run.setupSettled, "the web chat route calls complete() once, before it settles the Resumable Chat claim in another way")
         const headers = new Headers(response.headers)
@@ -328,6 +331,7 @@ export function createResumableChatProcessCustody<TContext>(
           if (run.setupFailed) throw run.setupError
           removeRun(run)
           closeResumableChatRun(run)
+          run.abort.abort(resumableChatCancellationReason)
           await run.reader?.cancel(resumableChatCancellationReason).catch(() => undefined)
         },
       }

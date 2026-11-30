@@ -93,6 +93,8 @@ export default defineAgent({
 })
 ```
 
+`stop()` from `useChat()` stops the run on the server too: the Agent stops calling the model, and the abort signal reaches the running tool. Without `resumable`, a client that closes the connection also stops the run. With `resumable`, only `stop()` stops it, so a client that disconnects can resume the reply.
+
 Chat and webhook routes accept at most 1 MiB by default. `route.maxBodyBytes` lowers the limit, or raises it up to 10 MiB for larger JSON. ViteHub checks both `Content-Length` and the streamed bytes, so a chunked request cannot exceed the limit.
 
 If the shared route does not fit your rules, write your own with [`streamAgentTrigger()`](/docs/agents/triggers#consume-a-capability-trigger).
