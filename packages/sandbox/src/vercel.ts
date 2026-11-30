@@ -222,13 +222,27 @@ function ownNetworkPolicyMember<T extends object, K extends keyof T>(
 export async function loadVercelSandbox(): Promise<NonNullable<VercelSandboxOptions["create"]>> {
   try {
     const { Sandbox } = await import("@vercel/sandbox");
-    return async (options: VercelSandboxCreateOptions) =>
+    const create = async (options: VercelSandboxCreateOptions) =>
       await Sandbox.create(
         options as Parameters<typeof Sandbox.create>[0],
       ) as unknown as VercelSandboxInstance;
+    return async (options: VercelSandboxCreateOptions) => await create(options).catch((error: unknown) => {
+      if (isVercelOidcContextError(error)) throw sandboxErrorDiagnostics.SANDBOX_VERCEL_CREDENTIALS_MISSING({ cause: error });
+      throw error;
+    });
   } catch (error) {
     throw sandboxErrorDiagnostics.SANDBOX_R0142({ message: `[vitehub] The vercel Sandbox runtime requires @vercel/sandbox: ${error instanceof Error ? error.message : error}` });
   }
+}
+
+const vercelOidcContextErrorNames = new Set(["LocalOidcContextError", "VercelOidcContextError"]);
+
+/**
+ * True when `@vercel/sandbox` found no token, team, and project, and no OIDC token. The SDK does not export these
+ * error classes, so the check reads the `name` that their constructors set.
+ */
+export function isVercelOidcContextError(error: unknown): boolean {
+  return error instanceof Error && vercelOidcContextErrorNames.has(error.name);
 }
 
 function isMissingFile(error: unknown) {
