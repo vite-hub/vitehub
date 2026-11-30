@@ -8,16 +8,15 @@ import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { cloudflareUnsupportedEnqueueOptions, localUnsupportedEnqueueOptions, postgresUnsupportedEnqueueOptions, queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
+import { queueRetryPolicy } from "../internal/retries.ts"
 import { runQueueHandler } from "../internal/run-handler.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 
 import type { Duration } from "@vite-hub/runtime"
+import type { QueueRetryPolicy } from "../internal/retries.ts"
 import type { LocalQueueClient, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueRules, LocalQueueStatus, QueueDefinition, QueueDeliveryErrorDetails, QueueEnqueueOptions, QueueJobStore } from "../types.ts"
 
 export type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, QueueJobsFilter, QueueJobStore } from "../types.ts"
-
-/** Cloudflare's default: one delivery and three retries. */
-export const localQueueMaxAttempts = 4
 
 /** Dead jobs that the local provider keeps per Queue Definition. It deletes the oldest above this count. */
 export const localQueueDeadLimit = 100
@@ -67,9 +66,9 @@ export interface LocalQueueEngineOptions {
   development?: boolean
   load: (queue: string) => Promise<QueueDefinition | undefined>
   missing: (queue: string) => Error
-  /** Milliseconds before the next delivery after `attempts` failed deliveries. Defaults to the delay of `rules`. */
+  /** Milliseconds before the next delivery after `attempts` failed deliveries. Defaults to `retries` of the Queue Definition. */
   retryDelayMs?: (attempts: number) => number
-  /** Delivery rules. Defaults to the local rules: 4 attempts with retries after 1, 2, and 4 seconds. */
+  /** Delivery rules: the limits of the provider of the build. Defaults to the local rules. */
   rules?: LocalQueueDeliveryRules
 }
 
@@ -80,47 +79,35 @@ function storeRetryDelayMs(failures: number): number {
   return Math.min(10 * 2 ** (failures - 1), storeRetryMaxMs)
 }
 
-/** Retries after 1, 2, and 4 seconds, up to 60 seconds. The local and postgres providers use it. */
-export function defaultRetryDelayMs(attempts: number): number {
-  return Math.min(2 ** (attempts - 1), 60) * 1000
-}
-
 const day = 24 * 60 * 60
 
 /**
  * Delivery rules per provider. `vite dev` runs the jobs of a Cloudflare or Vercel app with the local engine and the
- * documented defaults of that provider, so a handler fails, retries, and stops in dev as it does on the host.
+ * limits of that provider, so a send fails in dev as it does on the host. Retries follow `retries` of the Queue
+ * Definition on every provider.
  */
 export const localQueueDeliveryRules: Readonly<Record<LocalQueueRules, LocalQueueDeliveryRules>> = {
   cloudflare: {
-    maxAttempts: localQueueMaxAttempts,
     maxBatchBytes: 256 * 1024,
     maxBatchJobs: 100,
     maxDelaySeconds: day,
     maxPayloadBytes: 128 * 1024 - 100,
-    retryDelayMs: () => 0,
     rules: "cloudflare",
     unsupportedOptions: cloudflareUnsupportedEnqueueOptions,
   },
   local: {
-    maxAttempts: localQueueMaxAttempts,
-    retryDelayMs: defaultRetryDelayMs,
     rules: "local",
     unsupportedOptions: localUnsupportedEnqueueOptions,
   },
   postgres: {
-    maxAttempts: localQueueMaxAttempts,
-    retryDelayMs: defaultRetryDelayMs,
     rules: "postgres",
     unsupportedOptions: postgresUnsupportedEnqueueOptions,
   },
   vercel: {
-    maxAttempts: Number.POSITIVE_INFINITY,
     maxBatchJobs: 100,
     maxDelaySeconds: 7 * day,
     maxPayloadBytes: 100 * 1024 * 1024,
     retention: { defaultSeconds: day, maxSeconds: 7 * day, minSeconds: 60 },
-    retryDelayMs: () => 60_000,
     rules: "vercel",
     unsupportedOptions: ["contentType"],
   },
@@ -200,7 +187,6 @@ function toJobSummary(job: StoredJob, running: boolean): LocalQueueJob {
 export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQueueEngine {
   const base = resolve(options.base)
   const rules = options.rules ?? localQueueDeliveryRules.local
-  const retryDelayMs = options.retryDelayMs ?? rules.retryDelayMs
   const jobs = new Map<string, StoredJob>()
   const running = new Map<string, number>()
   const runningKeys = new Set<string>()
@@ -301,11 +287,18 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     }
   }
 
+  function retryPolicy(definition: QueueDefinition | undefined): QueueRetryPolicy {
+    const policy = queueRetryPolicy(definition?.retries)
+    return options.retryDelayMs ? { ...policy, delayMs: options.retryDelayMs } : policy
+  }
+
   async function deliver(job: StoredJob) {
     runningKeys.add(job.key)
     running.set(job.queue, (running.get(job.queue) ?? 0) + 1)
+    let retries = retryPolicy(undefined)
     try {
-      if (job.attempts >= rules.maxAttempts) {
+      retries = await options.load(job.queue).then(retryPolicy).catch(() => retries)
+      if (job.attempts > retries.limit) {
         await markDead(job, { message: "[vitehub] The process stopped during the last attempt of this job.", name: "Error" })
         return
       }
@@ -326,11 +319,11 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       catch (error) {
         const context = { attempts: job.attempts, development: options.development, id: job.id, provider: "local", queue: job.queue } as const
         reportQueueDeliveryError(error, context)
-        if (isNonRetryableQueueError(error) || job.attempts >= rules.maxAttempts) {
+        if (isNonRetryableQueueError(error) || job.attempts > retries.limit) {
           await markDead(job, createQueueDeliveryErrorReport(error, context).error)
         }
         else {
-          job.availableAt = Date.now() + retryDelayMs(job.attempts)
+          job.availableAt = Date.now() + retries.delayMs(job.attempts)
           job.error = createQueueDeliveryErrorReport(error, context).error
           await persist(job)
         }
@@ -341,7 +334,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       if (job.state === "pending") {
         const failures = (storeFailures.get(job) ?? 0) + 1
         storeFailures.set(job, failures)
-        job.availableAt = Date.now() + Math.max(retryDelayMs(Math.max(1, job.attempts)), storeRetryDelayMs(failures))
+        job.availableAt = Date.now() + Math.max(retries.delayMs(Math.max(1, job.attempts)), storeRetryDelayMs(failures))
       }
       console.error(`[vitehub:queue] The local provider cannot update the job file in ${base}.`, storeError)
     }

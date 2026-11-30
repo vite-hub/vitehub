@@ -3,13 +3,14 @@ import { parseDuration } from "@vite-hub/runtime"
 
 import type { QueueDefinition } from "./types.ts"
 import { queueErrorDiagnostics } from "./error-diagnostics.ts"
+import { invalidQueueRetries } from "./internal/retries.ts"
 
 /** Cloudflare accepts a `max_batch_size` from 1 to 100. */
 export function isQueueMaxBatchSize(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 100
 }
 
-const queueDefinitionKeys: ReadonlySet<string> = new Set(["cache", "callbackOptions", "concurrency", "handler", "maxBatchSize", "onDispatchError", "onError", "timeout"])
+const queueDefinitionKeys: ReadonlySet<string> = new Set(["cache", "callbackOptions", "concurrency", "handler", "maxBatchSize", "onDispatchError", "onError", "retries", "timeout"])
 
 /**
  * Defines a Queue from one object: `defineQueue({ handler, concurrency })`. The handler receives one object,
@@ -32,6 +33,10 @@ export function defineQueue<TPayload = unknown, TResult = unknown>(definition: Q
   }
   if (definition.maxBatchSize !== undefined && !isQueueMaxBatchSize(definition.maxBatchSize)) {
     throw queueErrorDiagnostics.QUEUE_MAX_BATCH_SIZE_INVALID({ where: "defineQueue()" })
+  }
+  const retriesReason = definition.retries === undefined ? undefined : invalidQueueRetries(definition.retries)
+  if (retriesReason) {
+    throw queueErrorDiagnostics.QUEUE_INVALID_DEFINITION({ reason: retriesReason })
   }
   if (definition.timeout !== undefined && !(parseDuration(definition.timeout, "timeout") > 0)) {
     throw queueErrorDiagnostics.QUEUE_INVALID_DEFINITION({ reason: "`timeout` must be longer than 0, such as `\"5 minutes\"`." })

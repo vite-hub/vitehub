@@ -120,8 +120,8 @@ Direct clients from `createQueueClient()` always redact plain handler errors. Th
 
 When a production server reopens a dev store, it redacts stored errors without a code before it exposes the jobs. Queue errors and `ViteHubError` keep their code and message.
 
-- A failed job runs again after 1, 2, and 4 seconds. After 4 attempts, or after a Queue error that a retry cannot fix, it becomes a dead job. A dead job stays in its file with the last error. The provider keeps the 100 newest dead jobs of each Queue Definition.
-- The server writes the attempt count before the handler runs. A job whose handler was running when the process stopped runs again after the restart. If that was the fourth attempt, the job becomes a dead job instead.
+- A failed job runs again after the `retries` delay of its Queue Definition: 10, 20, then 40 seconds by default. After `retries.limit` retries (3 by default), or after a Queue error that a retry cannot fix, it becomes a dead job. A dead job stays in its file with the last error. The provider keeps the 100 newest dead jobs of each Queue Definition.
+- The server writes the attempt count before the handler runs. A job whose handler was running when the process stopped runs again after the restart. If that was the last attempt, the job becomes a dead job instead.
 - Delivery is at least once. A successful handler can run again after a restart if the process stops before completion is saved, or if both deleting the job and saving its completed state fail. Make handler side effects idempotent.
 - `delay` survives a restart. `idempotencyKey` returns the message ID of a pending or running job with the same key. A dead job does not hold its key. `sendBatch()` stores all jobs or none.
 - The jobs survive a restart on the same disk. Another host, a new container, or an ephemeral filesystem does not have them. Run one server process per directory: there is no lock between processes, so two processes can run the same job.
@@ -157,12 +157,10 @@ export default defineConfig({
 
 In `vite dev` and `nuxt dev`, `sendQueue()` stores the job in `.vitehub/data/queue` of the project and the dev server runs the Queue Definition, whatever the provider of the build. A Cloudflare or Vercel app needs no binding, credentials, or `wrangler dev`. The build output does not change: `vite build` still writes the Cloudflare or Vercel runtime.
 
-The dev server follows the documented defaults of the provider of the build, so a handler fails and retries in dev as it does on the host:
+The dev server follows the limits of the provider of the build and the `retries` of each Queue Definition, so a handler fails and retries in dev as it does on the host:
 
 | Rule | Cloudflare | Vercel | Local |
 | --- | --- | --- | --- |
-| Attempts | 4 (`max_retries` 3) | No limit until the job expires | 4 |
-| Retry delay | None | 60 seconds (`retryAfterSeconds`) | 1, 2, then 4 seconds |
 | Largest `delay` | `"24h"` (86400 seconds) | `"7d"` (604800 seconds) | No limit |
 | Retention | None | `retention` from `"1m"` to `"7d"`, default `"1d"` | None |
 | Largest payload | 128 KB of JSON | 100 MB of JSON | No limit |
@@ -207,9 +205,11 @@ ViteHub generates the message ID; an `id` option returns `QUEUE_UNSUPPORTED_OPTI
 
 One attempt runs for at most `timeout` (`defineQueue({ timeout: "30s", handler })`, default `"15 minutes"`). At the limit `job.signal` aborts and the attempt fails with `QUEUE_JOB_TIMEOUT`, so the job retries and the next job gets the slot. A handler that ignores the signal keeps running and can overlap its retry. Pass `signal` to `fetch()` and other calls.
 
+A failed job retries `retries.limit` times (default `3`) after `retries.delay` (default `"10 seconds"`), which doubles after each retry with the default `backoff: "exponential"` and stays the same with `"constant"`. A wait is at most 12 hours. Every provider follows it: Cloudflare through `message.retry({ delaySeconds })` and the consumer's `max_retries`, which the build reads from a number literal in `export default defineQueue({ retries: { limit } })`, Vercel through the retry directive, and local and postgres through the next run time. `defineQueue({ retries: { limit: 10, delay: "30s" }, handler })` keeps a job through an outage of hours.
+
 Providers, the local one included, can retry failed delivery, so handlers must tolerate another invocation after a partial side effect. ViteHub does not expose an exactly-once delivery guarantee. Vercel sends an idempotency key, using the generated message ID by default; pass a stable application key when repeated enqueue attempts should share one key. Cloudflare does not accept `idempotencyKey`, so protect non-repeatable side effects inside the handler.
 
-On Cloudflare, successful handlers acknowledge the message. Failed handlers retry by default unless the error is a Queue error that a retry cannot fix or `onError` returns an explicit acknowledge or retry action. On Vercel, `callbackOptions.retry` can return an explicit directive; returning nothing preserves provider behavior. Application error codes do not choose retry policy.
+On Cloudflare, successful handlers acknowledge the message. Failed handlers retry by default unless the error is a Queue error that a retry cannot fix or `onError` returns an explicit acknowledge or retry action. On Vercel, `callbackOptions.retry` can return an explicit directive; returning nothing retries after the `retries` delay and acknowledges the job after the last retry. Application error codes do not choose retry policy.
 
 `sendQueue()`, `dynamicQueue.send()`, `send()`, and `sendBatch()` return `[error, data]`. `error.code` is `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, `QUEUE_UNSUPPORTED_OPTION`, or `RUNTIME_DURATION_INVALID`, and each error has `why`, `fix`, `docs`, and `cause`. Configuration errors, for example an unknown Queue name or a missing Cloudflare binding, throw. `JSON.stringify(error)` and Queue delivery reports omit `cause`, so keep credentials and provider responses there. Throw `ViteHubError` from a handler for an application code. See the [Queue error reference](https://vitehub.dev/docs/queue/limits-and-errors) for each code and the retry policy.
 

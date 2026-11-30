@@ -340,8 +340,10 @@ describe("cloudflare queue runtime", () => {
     expect(message[expected].mock.contexts).toEqual([message])
     if (typeof action === "object") {
       expect(message.retry).toHaveBeenCalledWith({ delaySeconds: 30 })
+    } else if (expected === "retry") {
+      expect(message.retry).toHaveBeenCalledWith({ delaySeconds: 10 })
     } else {
-      expect(message[expected]).toHaveBeenCalledWith()
+      expect(message.ack).toHaveBeenCalledWith()
     }
   })
 
@@ -375,7 +377,21 @@ describe("cloudflare queue runtime", () => {
     })
     await batchHandler({ ackAll: vi.fn(), messages: [message], queue: "queue--666f6f", retryAll: vi.fn() })
     expect(report).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ error: expect.objectContaining({ code: "QUEUE_UNSUPPORTED_OPTION" }) }))
-    expect(message.retry).toHaveBeenCalledExactlyOnceWith()
+    expect(message.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds: 10 })
+  })
+
+  it.each([
+    [undefined, 1, 10],
+    [undefined, 3, 40],
+    [{ delay: "1 minute" }, 2, 120],
+    [{ backoff: "constant", delay: "5s" }, 4, 5],
+    [{ delay: "1 day" }, 1, 12 * 60 * 60],
+  ] as const)("retries a Cloudflare message with retries %j after attempt %s in %s seconds", async (retries, attempts, delaySeconds) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const message = { ack: vi.fn(), attempts, body: "fail", id: "1", retry: vi.fn() }
+    const batchHandler = createCloudflareQueueBatchHandler({ onMessage: async () => { throw new Error("handler failed") }, retries })
+    await batchHandler({ ackAll: vi.fn(), messages: [message], queue: "queue--666f6f", retryAll: vi.fn() })
+    expect(message.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds })
   })
 
   it("acknowledges non-retryable Cloudflare errors when the onError hook throws", async () => {
@@ -429,7 +445,8 @@ describe("cloudflare queue runtime", () => {
 
     expect(ack).toHaveBeenCalledTimes(nonRetryable ? 1 : 0)
     expect(retry).toHaveBeenCalledTimes(nonRetryable ? 0 : 1)
-    expect(nonRetryable ? ack : retry).toHaveBeenCalledWith()
+    if (nonRetryable) expect(ack).toHaveBeenCalledWith()
+    else expect(retry).toHaveBeenCalledWith({ delaySeconds: 10 })
   })
 
   it("maps Cloudflare send failures without exposing provider payloads", async () => {
@@ -1350,7 +1367,7 @@ describe("vercel provider", () => {
     if (status === 503) expect(retry).toHaveBeenCalledWith(expect.objectContaining({ status: 503 }), expect.anything())
   })
 
-  it("preserves Vercel behavior when the retry callback returns undefined", async () => {
+  it("retries after the retries delay when the Vercel retry callback returns undefined", async () => {
     const report = vi.spyOn(console, "error").mockImplementation(() => {})
     const retry = vi.fn(() => undefined)
     const definition = {
@@ -1373,7 +1390,7 @@ describe("vercel provider", () => {
 
     const result = await handleHostedVercelQueueCallback(new Request("https://example.com"), "welcome", definition)
 
-    expect(result.status).toBe(204)
+    expect(await result.json()).toEqual({ afterSeconds: 40 })
     expect(retry).toHaveBeenCalledTimes(1)
     expect(report).toHaveBeenCalledTimes(1)
     expect(report.mock.calls[0]?.[1]).toMatchObject({
@@ -1384,6 +1401,28 @@ describe("vercel provider", () => {
       retryable: true,
     })
     expect(JSON.stringify(report.mock.calls[0]?.[1])).not.toContain("private provider detail")
+  })
+
+  it.each([
+    [{ limit: 3 }, 4, { acknowledge: true }],
+    [{ limit: 3 }, 3, { afterSeconds: 40 }],
+    [{ backoff: "constant", delay: "1m", limit: 10 }, 5, { afterSeconds: 60 }],
+  ] as const)("follows retries %j on Vercel after delivery %s", async (retries, deliveryCount, directive) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const definition = { handler: async () => { throw new Error("SMTP down") }, retries }
+    vercelQueueMock.handleCallback.mockImplementationOnce((handler, options) => async () => {
+      try {
+        await (handler as (payload: unknown, metadata: unknown) => Promise<unknown>)({}, { deliveryCount })
+      } catch (error) {
+        return (options as VercelQueueCallbackOptions).retry?.(error, { deliveryCount, messageId: "message-1" })
+      }
+    })
+    setQueueRuntimeConfig({ driver: "vercel", region: "iad1" }, createVercelQueueRuntimeClient)
+    setQueueRuntimeRegistry({ welcome: async () => ({ default: definition }) })
+
+    const result = await handleHostedVercelQueueCallback(new Request("https://example.com"), "welcome", definition)
+
+    expect(await result.json()).toEqual(directive)
   })
 
   it("preserves an explicit Vercel retry directive", async () => {

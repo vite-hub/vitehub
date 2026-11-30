@@ -45,7 +45,7 @@ const resolveRuntimeModule = (modulePath: string) => resolveRuntimeFromPkg(packa
 export type NormalizedQueueOptions = false | NonNullable<ReturnType<typeof normalizeQueueOptions>>
 
 export interface CloudflareQueueBindings {
-  consumers: Array<{ max_batch_size?: number, queue: string }>
+  consumers: Array<{ max_batch_size?: number, max_retries?: number, queue: string }>
   producers: Array<{ binding: string, queue: string }>
 }
 
@@ -100,30 +100,57 @@ function createCloudflareQueueDefinitionNames(definitions: DiscoveredQueueDefini
   return Object.fromEntries([...names].map(([physicalName, definition]) => [physicalName, definition.name]))
 }
 
+type QueueModuleScanner = typeof import("@vite-hub/internal/build/scan-module")
+type ScannedProperties = ReturnType<QueueModuleScanner["objectProperties"]>
+
+interface CloudflareQueueConsumerOptions {
+  max_batch_size?: number
+  max_retries?: number
+}
+
+function readLiteral(properties: ScannedProperties, key: string, valid: (value: unknown) => value is number, exported: boolean, invalid: () => never) {
+  const property = properties.findLast(candidate => candidate.key === key)
+  if (!property) return undefined
+  if (!exported || property.node.type !== "Property" || property.node.kind !== "init" || property.node.method
+    || property.value?.type !== "Literal" || !valid(property.value.value)) return invalid()
+  return property.value.value
+}
+
+function isQueueRetriesLimit(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100
+}
+
 /**
- * Reads `maxBatchSize` from `export default defineQueue({ ... })`. The Cloudflare consumer is configured at build time,
- * so the build fails when it cannot prove the value: a spread or computed key in those options, a value that is not a
- * number literal, or the option on a `defineQueue()` call that is not the default export.
+ * Reads `maxBatchSize` and `retries.limit` from `export default defineQueue({ ... })`. The Cloudflare consumer is
+ * configured at build time, so the build fails when it cannot prove a value: a spread or computed key in those options,
+ * a value that is not a number literal, or the option on a `defineQueue()` call that is not the default export.
  */
-export function readQueueMaxBatchSize(file: string, { argumentExpression, defaultExportExpression, findCalls, objectProperties, scanModule }: typeof import("@vite-hub/internal/build/scan-module")): number | undefined {
+export function readQueueConsumerOptions(file: string, { argumentExpression, defaultExportExpression, findCalls, objectProperties, scanModule }: QueueModuleScanner): CloudflareQueueConsumerOptions {
   const module = scanModule(readFileSync(file, "utf8"), file)
-  const invalid = (): never => {
+  const invalidBatchSize = (): never => {
     throw queueErrorDiagnostics.QUEUE_MAX_BATCH_SIZE_INVALID({ where: file })
   }
+  const invalidRetries = (): never => {
+    throw queueErrorDiagnostics.QUEUE_RETRIES_LIMIT_INVALID({ where: file })
+  }
   const exported = defaultExportExpression(module)
-  let maxBatchSize: number | undefined
+  const consumer: CloudflareQueueConsumerOptions = {}
   for (const call of findCalls(module, ["defineQueue"])) {
     const options = argumentExpression(call.arguments[0])
-    if (options?.type !== "ObjectExpression") return invalid()
+    if (options?.type !== "ObjectExpression") return invalidBatchSize()
     const properties = objectProperties(options)
-    if (properties.some(property => property.key === undefined || property.computed)) return invalid()
-    const property = properties.findLast(candidate => candidate.key === "maxBatchSize")
-    if (!property) continue
-    if (call !== exported || property.node.type !== "Property" || property.node.kind !== "init" || property.node.method
-      || property.value?.type !== "Literal" || !isQueueMaxBatchSize(property.value.value)) return invalid()
-    maxBatchSize = property.value.value
+    if (properties.some(property => property.key === undefined || property.computed)) return invalidBatchSize()
+    const maxBatchSize = readLiteral(properties, "maxBatchSize", isQueueMaxBatchSize, call === exported, invalidBatchSize)
+    if (maxBatchSize !== undefined) consumer.max_batch_size = maxBatchSize
+    const retries = properties.findLast(candidate => candidate.key === "retries")
+    if (!retries) continue
+    if (retries.node.type !== "Property" || retries.node.kind !== "init" || retries.node.method || retries.value?.type !== "ObjectExpression") return invalidRetries()
+    const retryProperties = objectProperties(retries.value)
+    if (retryProperties.some(property => property.key === undefined || property.computed)) return invalidRetries()
+    const limit = readLiteral(retryProperties, "limit", isQueueRetriesLimit, call === exported, invalidRetries)
+    if (limit !== undefined) consumer.max_retries = limit
   }
-  return maxBatchSize
+  return consumer
 }
 
 export async function createCloudflareQueueBindings(definitions: DiscoveredQueueDefinition[], namePrefix = ""): Promise<CloudflareQueueBindings | undefined> {
@@ -135,8 +162,7 @@ export async function createCloudflareQueueBindings(definitions: DiscoveredQueue
   const scanner = await import("@vite-hub/internal/build/scan-module")
   return {
     consumers: definitions.map((definition) => {
-      const maxBatchSize = readQueueMaxBatchSize(definition.handler, scanner)
-      return { ...(maxBatchSize === undefined ? {} : { max_batch_size: maxBatchSize }), queue: getCloudflareQueueName(definition.name, namePrefix) }
+      return { ...readQueueConsumerOptions(definition.handler, scanner), queue: getCloudflareQueueName(definition.name, namePrefix) }
     }),
     producers: definitions.map(definition => ({
       binding: getCloudflareQueueBindingName(definition.name),

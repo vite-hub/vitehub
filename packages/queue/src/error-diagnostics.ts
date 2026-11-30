@@ -210,5 +210,9 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ value }: { value: string }) => `\`queue.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so Queue would not use the driver you chose.`,
       fix: ({ value }: { value: string }) => `Set \`queue: { driver: ${value} }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`,
     },
+    QUEUE_RETRIES_LIMIT_INVALID: {
+      why: ({ where }: { where: string }) => `${where}: \`retries.limit\` must be a whole number from 0 to 100, written as a number in \`export default defineQueue({ retries: { ... } })\`. The build reads it from the file to set \`max_retries\` on the Cloudflare consumer, so \`retries\` cannot be a variable, a spread, or have a computed key.`,
+      fix: "Write `retries` as an object directly in `export default defineQueue({ ... })`, with `limit` as a whole number from 0 to 100, such as `retries: { limit: 5 }`.",
+    },
   },
 })
