@@ -400,16 +400,18 @@ export async function getOpenWorkflowRuntime(config: ResolvedWorkflowOptions): P
   return resolved
 }
 
+const maximumRetryIntervalMs = 365 * 86_400_000
+
 function toOpenWorkflowRetryPolicy(name: string, options: WorkflowStepOptions): Partial<RetryPolicy> {
   const { backoff, delay, limit } = resolveWorkflowStepOptions(name, options).retries
   // SAFETY: `resolveWorkflowStepOptions` accepted `delay`, so it is a valid duration.
-  const initial = toDurationMilliseconds(delay)!
+  const initial = Math.min(toDurationMilliseconds(delay)!, maximumRetryIntervalMs)
   const coefficient = backoff === "exponential" ? 2 : 1
   return {
     backoffCoefficient: coefficient,
     initialInterval: `${initial}ms`,
     maximumAttempts: limit + 1,
-    maximumInterval: `${initial * coefficient ** Math.max(limit - 1, 0)}ms`,
+    maximumInterval: `${Math.min(initial * coefficient ** Math.max(limit - 1, 0), maximumRetryIntervalMs)}ms`,
   }
 }
 
