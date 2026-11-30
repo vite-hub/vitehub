@@ -252,9 +252,9 @@ onBeforeUnmount(() => {
   <UDashboardPanel id="site">
     <ConsolePageHeader title="Site access" :toggle="false">
       <template #right>
-        <Button class="max-sm:hidden" data-variant="ghost" data-size="sm" @click="linkPhone"><Icon name="i-lucide-smartphone" data-slot="leadingIcon" /><span data-slot="label">Link a phone</span></Button>
-        <Button data-variant="ghost" data-size="sm" :disabled="opening" :aria-busy="opening || undefined" @click="open"><Icon v-if="opening" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Open site</span></Button>
-        <Button data-variant="solid" data-size="sm" :disabled="!guestGrants.length" @click="startInvite"><Icon name="i-lucide-user-plus" data-slot="leadingIcon" /><span data-slot="label">Invite someone</span></Button>
+        <Button data-variant="ghost" data-size="sm" data-compact @click="linkPhone"><Icon name="i-lucide-smartphone" data-slot="leadingIcon" /><span data-slot="label">Link phone</span></Button>
+        <Button data-variant="ghost" data-size="sm" data-compact :disabled="opening" :aria-busy="opening || undefined" @click="open"><Icon v-if="opening" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Open site</span></Button>
+        <Button data-variant="solid" data-size="sm" :disabled="!guestGrants.length" @click="startInvite"><Icon name="i-lucide-user-plus" data-slot="leadingIcon" /><span data-slot="label">Invite</span></Button>
       </template>
     </ConsolePageHeader>
 

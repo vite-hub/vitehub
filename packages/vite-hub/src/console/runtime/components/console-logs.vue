@@ -230,14 +230,14 @@ onBeforeUnmount(() => {
               <Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" />
             </Button>
           </ConsoleTooltip>
-          <!-- The label names the next action, so the button is not a pressed toggle. -->
           <Button
             data-variant="ghost"
             data-size="sm"
+            data-compact
             @click="following = !following"
           >
             <Icon :name="following ? 'i-lucide-pause' : 'i-lucide-play'" data-slot="leadingIcon" />
-            {{ following ? "Pause" : "Follow" }}
+            <span data-slot="label">{{ following ? "Pause" : "Follow" }}</span>
           </Button>
         </template>
       </ConsolePageHeader>
@@ -301,6 +301,7 @@ onBeforeUnmount(() => {
               <button
                 v-for="{ data: entry } in visibleEntries"
                 :key="entry.id"
+                data-touch-exact
                 class="log-row w-full rounded-md text-left hover:bg-elevated"
                 :class="[{ 'bg-elevated': marked(entry) }, mode]"
                 :style="{ height: `${rowHeight}px` }"

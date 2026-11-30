@@ -2,6 +2,7 @@
 import type { TableColumn, TableRow } from "@nuxt/ui";
 import { Button } from "@ui-sdk/vue/button";
 import { CopyButton } from "@vite-hub/ui";
+import { useMediaQuery } from "@vueuse/core";
 import { computed, h, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
@@ -139,6 +140,7 @@ const canGoForward = computed(() =>
     ? database.value.offset + database.value.rows.length < database.value.total
     : false,
 );
+const schemaDiagram = useMediaQuery("(min-width: 640px)");
 const schemaSize = computed(() => {
   const tables = database.value?.tables ?? [];
   return {
@@ -427,9 +429,6 @@ onBeforeUnmount(() => {
         :title="view === 'schema' ? 'Schema' : selectedTable?.name || 'Database'"
         :description="database?.database"
       >
-        <template #right>
-          <span class="hidden text-xs text-dimmed sm:inline">Read-only</span>
-        </template>
         <template #tabs>
           <UTabs :model-value="view" :items="viewItems" :content="false" aria-label="View" @update:model-value="selectView" />
         </template>
@@ -546,6 +545,7 @@ onBeforeUnmount(() => {
               <button
                 class="flex h-10 w-full items-center gap-2 rounded-t-md border-b border-default px-3 text-left hover:bg-elevated"
                 type="button"
+                :data-touch-exact="schemaDiagram || undefined"
                 @click="openTable(table.name)"
               >
                 <Icon name="i-lucide-table" class="size-3.5 text-dimmed" />
@@ -619,7 +619,7 @@ onBeforeUnmount(() => {
   background-size: 16px 16px;
 }
 
-@media (max-width: 639px) {
+@media (width < 640px) {
   .schema-canvas {
     display: grid;
     height: auto !important;

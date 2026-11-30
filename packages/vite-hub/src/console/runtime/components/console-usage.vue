@@ -523,7 +523,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
       <ConsolePageHeader title="Usage" :toggle="false">
         <template #right>
           <span v-if="updatedAt && !keptSummary" class="hidden text-xs text-dimmed tabular-nums sm:inline">Updated {{ updatedAt }}</span>
-          <Button class="md:hidden" aria-label="Open agent sessions" data-variant="ghost" data-size="sm" @click="emit('open-sessions')"><Icon name="i-lucide-list" data-slot="leadingIcon" /><span data-slot="label">Sessions</span></Button>
+          <Button class="md:hidden" aria-label="Open agent sessions" data-variant="ghost" data-size="sm" data-compact @click="emit('open-sessions')"><Icon name="i-lucide-list" data-slot="leadingIcon" /><span data-slot="label">Sessions</span></Button>
           <ConsoleTooltip text="Refresh usage">
             <Button aria-label="Refresh usage" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="refresh(); loadStatus();"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </ConsoleTooltip>
