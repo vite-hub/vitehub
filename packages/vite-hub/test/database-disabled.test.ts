@@ -199,7 +199,7 @@ export default defineAuth({ database: "memory" })` } : {},
       ]),
     ]
 
-    const config = await resolveConfig(serverBuild(root, plugins), "build")
+    const config = await resolveConfig({ ...serverBuild(root, plugins), mode: "production" }, "build")
     expect(config.plugins.filter(plugin => plugin.name === "@vite-hub/database/vite")).toHaveLength(1)
   })
 
