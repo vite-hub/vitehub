@@ -21,6 +21,7 @@ import { hasVercelLogin } from "./deploy/vercel.ts"
 import { setupStatus } from "./status.ts"
 
 import type { ViteHubCliContext } from "@vite-hub/internal/cli"
+import type { ViteHubHost } from "@vite-hub/internal/deployment"
 import type { CredentialHost, CredentialSource, HostCredentials, HostCredentialsContext, HostCredentialsDescription } from "@vite-hub/internal/host-credentials"
 import type { SetupProject } from "./project.ts"
 
@@ -307,18 +308,61 @@ async function linkDeno(name: string, options: SetupLinkOptions, token: string |
   return { ...linked, account: { id: organization }, verified: true }
 }
 
-/** `content` of a `.gitignore` with a `.vitehub` line, or undefined when it already ignores `.vitehub`. */
-export function gitignoreWithViteHub(content: string): string | undefined {
-  const ignored = content.split(/\r?\n/u).some(line => /^\/?(?:\*\*\/)?\.vitehub\/?$/u.test(line.trim()))
-  if (ignored) return
-  return `${content}${content === "" || content.endsWith("\n") ? "" : "\n"}.vitehub\n`
+const hostCliFolders: Partial<Record<ViteHubHost, string>> = { cloudflare: ".wrangler", netlify: ".netlify", vercel: ".vercel" }
+
+/** The folders that a `.gitignore` must ignore: `.vitehub`, and the local folder of the host CLI, such as `.wrangler`. */
+export function ignoredFolders(host?: ViteHubHost): string[] {
+  const folder = host ? hostCliFolders[host] : undefined
+  return [".vitehub", ...(folder ? [folder] : [])]
 }
 
-/** Appends `.vitehub` to the project `.gitignore` when it is missing. */
-export async function ensureViteHubGitignore(root: string): Promise<SetupLinkResult["gitignore"]> {
+function gitignoreRootPattern(pattern: string): string {
+  return pattern.replace(/^(?:\/|\*\*\/)/u, "")
+}
+
+function gitignoreCoversDefault(lines: readonly string[], entry: string): boolean {
+  const lastOtherNegation = lines.findLastIndex(line => line.startsWith("!") && gitignoreRootPattern(line.slice(1)) !== ".env.example")
+  const patterns = lines.slice(lastOtherNegation + 1).map(gitignoreRootPattern)
+  if (entry === ".env*") return patterns.includes(entry) || (patterns.includes(".env") && patterns.includes(".env.*"))
+  return patterns.includes(entry) || patterns.includes(`${entry}/`)
+}
+
+function gitignoreExemptsFile(lines: readonly string[], file: string): boolean {
+  for (const line of lines.toReversed()) {
+    if (!line || line.startsWith("#")) continue
+    if (line.startsWith("!")) {
+      if (gitignoreRootPattern(line.slice(1)) === file) return true
+      continue
+    }
+    const pattern = gitignoreRootPattern(line)
+    if (pattern.toLowerCase() === file || !/^[\w.-]+\/?$/u.test(pattern)) return false
+  }
+  return false
+}
+
+export function gitignoreWith(content: string, entries: readonly string[]): string | undefined {
+  const lines = content.split(/\r?\n/u)
+  const missing: string[] = []
+  for (const entry of entries) {
+    const covered = entry.startsWith("!") ? gitignoreExemptsFile(lines, entry.slice(1)) : gitignoreCoversDefault(lines, entry)
+    if (covered) continue
+    missing.push(entry)
+    lines.push(entry)
+  }
+  if (!missing.length) return
+  return `${content}${content === "" || content.endsWith("\n") ? "" : "\n"}${missing.map(entry => `${entry}\n`).join("")}`
+}
+
+/** `content` of a `.gitignore` with a line for each of `ignoredFolders(host)` that it does not ignore yet, or undefined when it ignores all. */
+export function gitignoreWithViteHub(content: string, host?: ViteHubHost): string | undefined {
+  return gitignoreWith(content, ignoredFolders(host))
+}
+
+/** Appends `.vitehub` and the local folder of the host CLI to the project `.gitignore` when they are missing. */
+export async function ensureViteHubGitignore(root: string, host?: ViteHubHost): Promise<SetupLinkResult["gitignore"]> {
   const file = join(root, ".gitignore")
   if (!existsSync(file)) return "no-gitignore"
-  const next = gitignoreWithViteHub(await readFile(file, "utf8"))
+  const next = gitignoreWithViteHub(await readFile(file, "utf8"), host)
   if (next === undefined) return "present"
   await writeFile(file, next)
   return "added"
@@ -360,7 +404,7 @@ export async function linkSetupProject(project: SetupProject, options: SetupLink
     credentials: vercelLogin ? { source: "host-cli" } : host !== "deno" && credentials.ok ? { source: credentials.source } : null,
     default: links.default ?? null,
     file: SETUP_LINK_FILE,
-    gitignore: await ensureViteHubGitignore(project.root),
+    gitignore: await ensureViteHubGitignore(project.root, host),
     hosts: links.targets.map(target => target.host),
     link,
   }

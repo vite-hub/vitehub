@@ -518,7 +518,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
       <ConsolePageHeader title="Usage" :toggle="false">
         <template #right>
           <span v-if="updatedAt && !keptSummary" class="hidden text-xs text-dimmed tabular-nums sm:inline">Updated {{ updatedAt }}</span>
-          <UButton class="md:hidden" aria-label="Open agent sessions" color="neutral" icon="i-lucide-list" label="Sessions" size="sm" variant="ghost" @click="emit('open-sessions')" />
+          <UButton class="md:hidden" aria-label="Open agent sessions" color="neutral" icon="i-lucide-list" label="Sessions" size="sm" variant="ghost" data-compact @click="emit('open-sessions')" />
           <UTooltip text="Refresh usage">
             <UButton aria-label="Refresh usage" color="neutral" icon="i-lucide-refresh-cw" size="sm" variant="ghost" :loading="loading" @click="refresh(); loadStatus();" />
           </UTooltip>
