@@ -452,6 +452,95 @@ export function discoverAgentOptionsStarts(source: string, file: string): Set<nu
   return new Set(readAgentModule(source, file).calls.flatMap(call => agentOptions(call)?.node.start ?? []))
 }
 
+const channelAuthorityCalls = new Set(["browser", "email", "git", "gmail", "operations"])
+
+function calleeName(call: CallExpression): string | undefined {
+  const callee = unwrapExpression(call.callee as Expression)
+  if (callee.type === "Identifier") return callee.name
+  if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier") return callee.property.name
+}
+
+function callOptions(call: CallExpression, scope: Scope): ObjectExpression | undefined {
+  const argument = argumentExpression(call.arguments[0])
+  if (!argument) return
+  const { node } = resolveValue(argument, scope)
+  return node.type === "ObjectExpression" ? node : undefined
+}
+
+function hasPropertyNamed(node: Node, name: string): boolean {
+  let found = false
+  walk(node, (child) => {
+    if (found) return false
+    if (child.type === "Property" && ((child.key.type === "Identifier" && child.key.name === name) || (child.key.type === "Literal" && child.key.value === name))) found = true
+  })
+  return found
+}
+
+/** Channels that do not admit chat authors: web chat has its own route admission, and the others are triggers. */
+const nonMessageChannels = new Set(["github", "gmail", "webChat"])
+
+function hasAdapterChannels(value: Expression | undefined, scope: Scope): boolean {
+  if (!value) return false
+  const { node, scope: at } = resolveValue(value, scope)
+  if (node.type === "ArrayExpression") return node.elements.length > 0
+  if (node.type !== "ObjectExpression") return true
+  return node.properties.some((property) => {
+    if (property.type !== "Property") return true
+    const channel = resolveValue(property.value as Expression, at).node
+    return channel.type !== "CallExpression" || !nonMessageChannels.has(calleeName(channel) ?? "")
+  })
+}
+
+function admitsChat(options: ObjectExpression | undefined): boolean {
+  return options === undefined || findProperty(options, "chat") !== undefined
+}
+
+function holdsStaticChannelAuthority(call: CallExpression, scope: Scope): boolean {
+  const name = calleeName(call)
+  if (!name) return false
+  if (channelAuthorityCalls.has(name)) return true
+  const options = callOptions(call, scope)
+  if (!options) return false
+  if (name === "workspaceShell" || name === "forge") {
+    const mode = findProperty(options, "mode")?.value
+    return (mode !== undefined && staticValue(resolveValue(mode, scope).node) === "write") || findProperty(options, "commands") !== undefined
+  }
+  if (name === "mcp" || name === "openapi") return hasPropertyNamed(options, "connection")
+  if (name === "transcribe") return findProperty(options, "artifacts") !== undefined
+  return false
+}
+
+/**
+ * The Capabilities that give an Agent the owner's authority when the Agent has adapter Channels and no `access({ chat })`.
+ * Channels refuse every author of such an Agent. ViteHub reads the `defineAgent()` options without running the module,
+ * so a `capabilities` resolver function or a Capability built elsewhere is not checked here.
+ */
+export function discoverOpenChannelAuthority(source: string, file: string): string[] {
+  const names = new Set<string>()
+  for (const call of readAgentModule(source, file).calls) {
+    const options = agentOptions(call)
+    if (!options) continue
+    const list = findProperty(options.node, "capabilities")?.value
+    const capabilities = list && resolveValue(list, options.scope)
+    if (capabilities?.node.type !== "ArrayExpression") continue
+    const calls = capabilities.node.elements.flatMap((element) => {
+      if (!element || element.type === "SpreadElement") return []
+      const { node, scope } = resolveValue(element, capabilities.scope)
+      return node.type === "CallExpression" ? [{ node, scope }] : []
+    })
+    const chat = calls.find(entry => calleeName(entry.node) === "chat")
+    const chatOptions = chat && callOptions(chat.node, chat.scope)
+    const hasChannels = hasAdapterChannels(findProperty(options.node, "channels")?.value, options.scope)
+      || (chatOptions !== undefined && (findProperty(chatOptions, "webhooks") !== undefined || findProperty(chatOptions, "platforms") !== undefined))
+    if (!hasChannels) continue
+    if (calls.some(entry => calleeName(entry.node) === "access" && admitsChat(callOptions(entry.node, entry.scope)))) continue
+    for (const entry of calls) {
+      if (holdsStaticChannelAuthority(entry.node, entry.scope)) names.add(calleeName(entry.node) ?? "")
+    }
+  }
+  return [...names].sort()
+}
+
 /**
  * True for a folder Agent, `agents/<name>/agent.ts` or `agents/<name>/index.ts`. Only a folder Agent can get its
  * Workspace from discovery.

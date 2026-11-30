@@ -7,7 +7,7 @@ import { Readable } from "node:stream"
 
 import { describe, expect, it, vi } from "vitest"
 
-import { createAgentEvalInclude, discoverAgentDefinitions, discoverAgentEvalFiles } from "../src/discovery.ts"
+import { createAgentEvalInclude, discoverAgentDefinitions, discoverAgentEvalFiles, discoverOpenChannelAuthority } from "../src/discovery.ts"
 import { getMessageText } from "../src/messages.ts"
 import { installStubPackages } from "./support/stub-packages.ts"
 
@@ -162,6 +162,28 @@ async function invokeMiddleware(
 
   return result
 }
+
+describe("open Channel authority", () => {
+  const agent = (options: string) => `import { defineAgent } from "@vite-hub/agent"\nexport default defineAgent({ ${options} })\n`
+
+  it("names the Capabilities that act with the owner's authority when adapter Channels have no access({ chat })", () => {
+    expect(discoverOpenChannelAuthority(agent(`channels: ["slack"], capabilities: [gmail(), workspaceShell({ mode: "write" }), mcp({ servers: { github: { connection: "github" } } }), fetch()]`), "agent.ts"))
+      .toEqual(["gmail", "mcp", "workspaceShell"])
+    expect(discoverOpenChannelAuthority(agent(`capabilities: [chat({ webhooks: { slack: {} } }), email()]`), "agent.ts")).toEqual(["email"])
+  })
+
+  it("stays quiet with access({ chat }), without adapter Channels, or without authority", () => {
+    expect(discoverOpenChannelAuthority(agent(`channels: ["slack"], capabilities: [access({ chat: { resolve: () => true } }), gmail()]`), "agent.ts")).toEqual([])
+    expect(discoverOpenChannelAuthority(agent(`capabilities: [chat(), gmail()]`), "agent.ts")).toEqual([])
+    expect(discoverOpenChannelAuthority(agent(`channels: { web: webChat(), inbox: gmail() }, capabilities: [email()]`), "agent.ts")).toEqual([])
+    expect(discoverOpenChannelAuthority(agent(`channels: { web: webChat(), slack: slack() }, capabilities: [email()]`), "agent.ts")).toEqual(["email"])
+    expect(discoverOpenChannelAuthority(agent(`channels: ["slack"], capabilities: [workspaceShell(), forge(), mcp({ servers: { docs: { url: "https://example.com" } } })]`), "agent.ts")).toEqual([])
+  })
+
+  it("still names authority when access() only scopes a Workspace", () => {
+    expect(discoverOpenChannelAuthority(agent(`channels: ["slack"], capabilities: [access({ workspace: { scope: () => "a" } }), forge({ mode: "write" })]`), "agent.ts")).toEqual(["forge"])
+  })
+})
 
 describe("agent discovery", () => {
   it("discovers Vite suffix agents without scanning server files", async () => {

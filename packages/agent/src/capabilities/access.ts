@@ -352,6 +352,16 @@ export function getAccessCapabilityOptions(
     .filter((options): options is AccessCapabilityOptions => !!options)
 }
 
+/**
+ * Returns true when a Capability, or one that it nests, can act with the owner's authority:
+ * it writes, it uses Connections, or it writes to a Workspace. Channels refuse authors of such an Agent unless `access({ chat })` admits them.
+ */
+export function holdsChannelAuthority(capabilities: readonly AgentCapabilityDefinition[]): boolean {
+  return capabilities.some(capability => capability.mode === "write"
+    || capability.requires?.some(requirement => requirement.primitive === "connections" || requirement.workspace?.mode === "write") === true
+    || holdsChannelAuthority(capability.capabilities || []))
+}
+
 export function access<
   TRuntimeConfig extends AgentRuntimeConfig,
   const TWorkspace extends AccessWorkspaceOptions<TRuntimeConfig, any, any, any>,

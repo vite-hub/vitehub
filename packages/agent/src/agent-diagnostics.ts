@@ -4866,6 +4866,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: "Postgres Agent State found a webhook queue record with an invalid payload or settlement key.",
       fix: "Check that all instances using the State tables run the same ViteHub version. If a queue record was modified outside ViteHub, restore it from a known-good backup.",
     },
+    AGENT_CHANNELS_REFUSE_ALL_AUTHORS: {
+      why: ({ agent, capabilities }: { agent: string, capabilities: string }) => `The Agent ${agent} has adapter Channels and ${capabilities}, which act with the owner's authority, but no access({ chat }). Its Channels refuse every author.`,
+      fix: "Add `access({ chat: { resolve } })` as the first Capability. Return `true` only for the Channel authors that may use the Agent, for example `resolve: ({ invoker }) => invoker.id === ownerId`.",
+    },
     AGENT_STATE_URL_NOT_VISIBLE_AT_BUILD: {
       why: ({ host }: { host: "vercel" | "netlify" }) => `VITEHUB_AGENT_STATE_URL is not visible to this ${host === "vercel" ? "Vercel" : "Netlify"} build, and agent.providers.state sets no URL. If the deployed function also lacks it, Agent State fails with AGENT_R0893.`,
       fix: ({ host }: { host: "vercel" | "netlify" }) => host === "netlify"

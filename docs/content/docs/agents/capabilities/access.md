@@ -86,6 +86,20 @@ For Provider Drivers, paths that other Capabilities add, such as Skill directori
 
 For each message that an adapter-backed Channel receives, ViteHub calls `chat.resolve` before the Invocation starts. The context has `invoker`, the message `input`, the Channel `provider`, the `request`, and the `webhook` registration. If `resolve` returns `false`, ViteHub records the delivery as rejected and starts no Invocation. Any other value accepts the message.
 
+An Agent that can act with the owner's authority refuses every Channel author until `access({ chat })` admits them. This applies when a Capability writes (`mode: "write"`, such as `email()`, `operations()`, or `forge({ mode: "write" })`), uses Connections (such as `gmail()`, or `mcp()` and `openapi()` with a `connection`), or writes to the Workspace (such as `browser()`, `git()`, or `workspaceShell({ commands })`). ViteHub records each refused message as a rejected delivery with the reason `unauthorized`. The build warns with `AGENT_CHANNELS_REFUSE_ALL_AUTHORS` when it finds such an Agent in the static `capabilities` array. Web chat routes use their own route admission, and trigger Channels such as `gmail()` and `github()` have no chat authors, so the rule does not apply to them.
+
+```ts [server/agents/assistant.ts]
+import { access, gmail } from 'vite-hub/agent/capabilities'
+
+export default defineAgent({
+  channels: ['slack'],
+  capabilities: [
+    access({ chat: { resolve: ({ invoker }) => invoker?.id === process.env.OWNER_SLACK_ID } }),
+    gmail(),
+  ],
+})
+```
+
 ### Instructions
 
 Write guidance for each scope in the Agent Driver Instructions or an imported instruction file. Wrap guidance that depends on Access in a `::capability{key="access"}` block. Scope definitions do not accept instructions.
@@ -107,6 +121,7 @@ Write guidance for each scope in the Agent Driver Instructions or an imported in
 - Scope paths must stay inside the Workspace. Absolute paths and `..` segments fail.
 - A root-mounted Source grant fails. Grant explicit paths.
 - Only `false` from `chat.resolve` rejects; `undefined` accepts. Return `false` for every rejected case.
+- Without `access({ chat })`, Channels admit every author only when no Capability writes, uses Connections, or writes to the Workspace.
 
 ## Driver support
 

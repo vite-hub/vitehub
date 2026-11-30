@@ -20,7 +20,7 @@ import { awaitAgentInvocationResult } from "../agent-invocation.ts"
 import type { AgentInvocationController } from "../agent-invocation.ts"
 import { appendLatestFinalText, hasTraceableStreamResult, isAsyncIterable, streamAgentOutputToEvents } from "../agent-output.ts"
 import { toAgentPublicError } from "../agent-error.ts"
-import { getAccessCapabilityOptions } from "../capabilities/access.ts"
+import { getAccessCapabilityOptions, holdsChannelAuthority } from "../capabilities/access.ts"
 import { assertChatDeliveryOptions, CHAT_FINISH_EXTENSION_CONTEXT_KEY, getChatCapabilityOptions, resolveChatErrorFallbackText } from "../chat-trigger.ts"
 import {
   chatMessageHookArgs,
@@ -5893,9 +5893,11 @@ async function isChatMessageAuthorized(
     run,
   )
   if (derivedInvoker) markDerivedChatTriggerInvoker(invoker, derivedInvoker)
-  for (const accessOptions of getAccessCapabilityOptions(getAgentCapabilities(agent))) {
-    if (!accessOptions.chat) continue
-    const result = await accessOptions.chat.resolve({
+  const capabilities = getAgentCapabilities(agent)
+  const chatAccess = getAccessCapabilityOptions(capabilities).flatMap(options => options.chat ? [options.chat] : [])
+  if (!chatAccess.length && holdsChannelAuthority(capabilities)) return
+  for (const chat of chatAccess) {
+    const result = await chat.resolve({
       ...context,
       invoker,
       input: accessChatInput(thread, message, messageContext),

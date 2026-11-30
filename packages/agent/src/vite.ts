@@ -53,7 +53,7 @@ import {
 } from "./cloudflare.ts"
 import { agentStateAuthTokenEnvNames, normalizeAgentOptions } from "./config.ts"
 import { agentDeploymentEnv } from "./deployment-env.ts"
-import { assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverProcessHostAgentNames, isFolderAgentDefinition } from "./discovery.ts"
+import { assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition } from "./discovery.ts"
 import { generatedAgentNameTypes, renderAgentNameTypes } from "./internal/agent-name-types.ts"
 import { removeAgentEvaliteConfig, resolveAgentEvalOptions, writeAgentEvaliteConfig } from "./internal/evalite-config.ts"
 import { resolveProviderRuntimePackages } from "./internal/provider-runtime-packages.ts"
@@ -793,6 +793,13 @@ async function postgresAgentStateDatabase(options: false | ResolvedAgentModuleOp
   if (!owner) return
   await owner.api.whenConfigResolved?.()
   return owner.api.getConfig()?.databases.default?.dialect === "postgresql" ? "default" : undefined
+}
+
+function warnOpenChannelAuthority(config: ViteHubHintsConfig, definitions: readonly DiscoveredAgentDefinition[]): void {
+  for (const definition of definitions) {
+    const capabilities = discoverOpenChannelAuthority(readFileSync(definition.handler, "utf8"), definition.handler)
+    if (capabilities.length) reportViteHubHint(config, agentDiagnostics.AGENT_CHANNELS_REFUSE_ALL_AUTHORS({ agent: definition.name, capabilities: capabilities.map(name => `${name}()`).join(", ") }))
+  }
 }
 
 function warnMissingServerlessStateUrl(config: ViteHubHintsConfig, state: GeneratedLibsqlAgentStateOptions | undefined): void {
@@ -3107,6 +3114,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     if (normalized && hasHostedAgents) {
       if (normalized.runtime !== "deno" && config.command === "build" && !Reflect.get(config, VITEHUB_NUXT_HINTS)) {
         warnMissingServerlessStateUrl(config, libsqlState(normalized, config))
+        warnOpenChannelAuthority(config, discoverProjectAgentDefinitions(config.root, definitionServerDirs))
       }
       if (normalized.runtime === "deno") {
         await writeAgentDenoServer(generatedRoot, {
@@ -3473,6 +3481,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       if (resolved && hasHostedAgents && !denoOutput && environment?.command === "build" && typeof Reflect.get(config, VITEHUB_NUXT_HINTS) === "function") {
         const buildConfig = { ...config, root, command: environment.command }
         warnMissingServerlessStateUrl(buildConfig, resolveLibsqlAgentState(resolved, buildConfig, stateDatabase))
+        warnOpenChannelAuthority(buildConfig, discoverProjectAgentDefinitions(root, serverDirs))
       }
       const stateDriver = resolved && resolved.providers.state.driver
       stateDurability = resolved && hasHostedAgents && !denoOutput ? agentStateDurabilityInput(resolved, environment ? { ...config, command: environment.command } : config, installCloudflareState, stateDatabase) : undefined
