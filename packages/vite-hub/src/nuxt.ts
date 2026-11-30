@@ -1010,7 +1010,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const writeNuxtAgentJournal = async (database: typeof options.database, databaseRoot: string) => {
     if (!options.agent || nuxt.options.dev || nuxt.options.vitehubCliDiscovery || !isDefaultAgentJournal(agentJournal)) return
     // An explicit `databaseUrl` keeps libSQL.
-    const definitions = { root: databaseRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) }
+    const definitions = { implicitDefault: true, provisionRoot: viteRoot, root: databaseRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) }
     const d1Binding = agentJournal?.databaseUrl ? undefined : defaultDatabaseD1Binding(plan.host, database, definitions)
     assertAgentInvocationsRetention(agentJournal?.retention, { d1: d1Binding }, agentJournal?.databaseUrl)
     if (!nuxt.options._prepare) assertAgentInvocationsUrl(plan.host, agentJournal?.databaseUrl)
@@ -1019,7 +1019,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     await writeAgentInvocationsNitroPlugin({ database: Boolean(options.database), d1Binding, default: agentJournal, libsql, projectRoot, stateUrl: agentJournalStateUrl(options) })
     return cloudflareAgentJournalHint(plan.host, d1Binding, agentJournal?.databaseUrl)
   }
-  await writeNuxtAgentJournal(options.database, journalDatabaseRoot)
   const nitro = (nuxt.options.nitro ??= {})
   const nitroPreset = plan.host === "deno" ? "deno-server" : plan.nitroPreset
   if (typeof nitro.preset === "string" && normalizeNitroPreset(nitro.preset) !== nitroPreset) {
@@ -1232,6 +1231,12 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     const { hubDatabase: hubDatabaseNuxt } = requireOptionalOwner(await importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/nuxt")), options.connections ? "connections" : "database")
     await hubDatabaseNuxt(defaultD1 ? { driver: "cloudflare", ...databaseOptions, ...databaseName ? { databaseName } : {} } : databaseOptions)(undefined, nuxt)
   }
+  const resolvedNuxtDatabase = getResolvedFeatureOptions<typeof options.database>(viteConfig, "database")
+  const journalDatabase = options.database && options.database !== true && options.database.driver === "cloudflare"
+    && resolvedNuxtDatabase && resolvedNuxtDatabase !== true && resolvedNuxtDatabase.driver === "cloudflare"
+    ? { ...options.database, binding: resolvedNuxtDatabase.binding, databaseId: resolvedNuxtDatabase.databaseId }
+    : options.database
+  await writeNuxtAgentJournal(journalDatabase, journalDatabaseRoot)
 
   const installedPlugins = flattenPlugins(viteHubPlugins(markCmsPresetFeaturesResolved({
     ...options,
@@ -1509,8 +1514,8 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     consoleWorkflowConfigResolved = true
     // Replayed Vite plugins can change the Database configuration and its discovery root.
     const replayedDatabase = hasReplayedDatabaseDiscoveryRoot
-      ? getResolvedFeatureOptions<typeof options.database>(replayConfig, "database") ?? options.database
-      : options.database
+      ? getResolvedFeatureOptions<typeof options.database>(replayConfig, "database") ?? journalDatabase
+      : journalDatabase
     if (plan.host === "cloudflare") {
       const journalHint = await writeNuxtAgentJournal(
         replayedDatabase && replayedDatabase !== true && hasReplayedDatabaseDiscoveryRoot

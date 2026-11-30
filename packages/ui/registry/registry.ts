@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { Validator } from "@cfworker/json-schema";
 import type { Schema } from "@cfworker/json-schema";
 import { invariantError } from "@vite-hub/internal/invariant";
@@ -50,6 +51,20 @@ export const scope = "@vitehub";
 const componentRoot = "components/vitehub";
 const implicitPackages = new Set(["vue"]);
 
+const companionFiles: Record<string, string[]> = {
+  "filter-search": ["src/headless/choices-input.ts", "src/error-diagnostics.ts"],
+  "hold-to-delete": ["src/motion/hold-to-delete.ts", "src/motion/helpers/tween.ts", "src/motion/helpers/visual-copy.ts"],
+  "relative-time": ["src/headless/relative-time.ts", "src/internal/describe-time.ts", "src/internal/relative-now.ts", "src/error-diagnostics.ts"],
+};
+
+const installedImports: Record<string, string> = {
+  "src/internal/announce.ts": "../core/announce.ts",
+  "src/motion/layer.ts": "@vite-hub/ui/motion",
+  "src/motion/reduced-motion.ts": "@vite-hub/ui/motion",
+  "src/motion/registry.ts": "@vite-hub/ui/motion",
+  "src/motion/spring.ts": "./frame.ts",
+};
+
 const themeTokens = new Set(["font-sans", "font-mono"]);
 
 function declarations(block: string): Record<string, string> {
@@ -78,6 +93,8 @@ export function importsOf(content: string): string[] {
   return [...new Set(specifiers)];
 }
 
+const selfName = "@vite-hub/ui";
+
 export function dependenciesOf(item: string, contents: string[], versions: Record<string, string>): { registry: string[]; packages: string[] } {
   const registry = new Set<string>();
   const packages = new Set<string>();
@@ -97,6 +114,7 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
       if (!version || !/^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(version)) throw invariantError(`The registry item "${item}" imports ${name}, which packages/ui/package.json does not pin to an exact version.`);
       packages.add(`${name}@${version}`);
     }
+    else if (name === selfName && versions[name]) packages.add(`${name}@${versions[name]}`);
     else packages.add(name);
   }
   return { registry: [...registry].sort(), packages: [...packages].sort() };
@@ -111,6 +129,8 @@ function packageVersions(read: RegistrySource["read"]): Record<string, string> {
     if (typeof entries !== "object" || entries === null) continue;
     for (const [name, version] of Object.entries(entries)) if (typeof version === "string") versions[name] = version;
   }
+  const version: unknown = Reflect.get(manifest, "version");
+  if (typeof version === "string") versions[selfName] = `^${version}`;
   return versions;
 }
 
@@ -125,8 +145,19 @@ export function buildRegistry({ list, read }: RegistrySource): Record<string, st
   for (const item of registry.items) {
     const directory = `registry/${item.name}/`;
     const names = item.files ? [] : list(directory).sort();
+    const companions = companionFiles[item.name] ?? [];
+    const componentFile = (source: string) => {
+      let content = read(source);
+      for (const specifier of importsOf(content).filter((value) => value.startsWith("."))) {
+        const resolved = posix.normalize(posix.join(posix.dirname(source), specifier));
+        const installed = companions.includes(resolved) ? `./${posix.basename(resolved)}` : installedImports[resolved];
+        if (installed) content = content.replaceAll(`"${specifier}"`, `"${installed}"`);
+        else if (companions.includes(source)) throw invariantError(`The registry companion "${source}" has no installed import for "${specifier}".`);
+      }
+      return { path: `${componentRoot}/${item.name}/${posix.basename(source)}`, type: "registry:component", content };
+    };
     const files: RegistryFile[] = item.files?.map((file) => ({ ...file, content: read(`registry/${file.path}`) }))
-      ?? names.map((name) => ({ path: `${componentRoot}/${item.name}/${name}`, type: "registry:component", content: read(`${directory}${name}`) }));
+      ?? [...names.map((name) => `${directory}${name}`), ...companions].map(componentFile);
     const derived = dependenciesOf(item.name, files.filter((file) => !file.target).map((file) => file.content ?? ""), versions);
     const registryDependencies = [...new Set([...(item.registryDependencies ?? []), ...derived.registry])];
     const dependencies = [...new Set([...(item.dependencies ?? []), ...derived.packages])];

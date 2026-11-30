@@ -17,6 +17,7 @@ import { isDeepStrictEqual } from "node:util"
 import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
+import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const reference = "reka"
 const fields = ["focus", "tree", "live", "relations"]
@@ -26,7 +27,7 @@ const update = process.env.PARITY_UPDATE === "1"
 const server = await createServer({
   configFile: false,
   logLevel: "warn",
-  plugins: [vue()],
+  plugins: [registrySourceStyles(), vue()],
   root,
   server: { host: "127.0.0.1", port: 0 },
 })
