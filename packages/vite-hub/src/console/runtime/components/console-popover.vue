@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { portalTargetInjectionKey } from "@nuxt/ui/composables";
+import { portalTargetInjectionKey } from "@nuxt/ui/composables/usePortal";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/vue/popover";
 import { computed, provide, useAttrs, useId, useTemplateRef, type VNode } from "vue";
 
