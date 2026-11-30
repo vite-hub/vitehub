@@ -31,7 +31,7 @@ Error: listen EADDRINUSE: address already in use :::3000
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
-          <CodeBlock size="sm" variant="destructive">
+          <CodeBlock size="sm" tone="error">
             <CodeBlockContent wrap class="max-h-64">{{ error }}</CodeBlockContent>
           </CodeBlock>
         </TraceCollapsibleContent>

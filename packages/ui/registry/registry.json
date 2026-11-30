@@ -273,6 +273,24 @@
       "description": "A page at a phone's, a tablet's, or any size, with a device toolbar above it."
     },
     {
+      "name": "code-block",
+      "type": "registry:component",
+      "title": "Code block",
+      "description": "A frame for code with a header, a title, actions, a copy button, numbered lines, and added, removed, or highlighted lines. It does not highlight syntax: give it HTML from useHighlightedCode of @vite-hub/ui/highlight."
+    },
+    {
+      "name": "code-view",
+      "type": "registry:component",
+      "title": "Code view",
+      "description": "Diffs and files with syntax highlighting: a patch, two files, a parsed diff, one file, a file with conflicts, and a list of files. The Pierre engine loads from @vite-hub/ui/diffs only when one renders."
+    },
+    {
+      "name": "file-tree",
+      "type": "registry:component",
+      "title": "File tree",
+      "description": "A file tree with search and a selected path, on the Pierre tree engine of @vite-hub/ui/file-tree."
+    },
+    {
       "name": "example-status",
       "type": "registry:block",
       "title": "Status example",
@@ -511,6 +529,24 @@
       "type": "registry:block",
       "title": "Device frame example",
       "description": "A page shown at the size of an iPhone."
+    },
+    {
+      "name": "example-code-block",
+      "type": "registry:block",
+      "title": "Code block example",
+      "description": "Highlighted code with a title and a copy button, and a numbered diff with added and removed lines."
+    },
+    {
+      "name": "example-code-view",
+      "type": "registry:block",
+      "title": "Code view example",
+      "description": "A patch shown as a diff."
+    },
+    {
+      "name": "example-file-tree",
+      "type": "registry:block",
+      "title": "File tree example",
+      "description": "A file tree with a selected file and the path it selects."
     },
     {
       "name": "vitehub-ui-skill",
