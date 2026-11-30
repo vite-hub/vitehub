@@ -102,10 +102,13 @@ function withRateLimitDefaults(
  * Better Auth reads the client IP from `X-Forwarded-For` by default, which a client can set and Cloudflare does not
  * send. Auth gives it the address that the host reports instead, also with `trustedProxyHeaders`: on the Node host behind a proxy,
  * `vitehub({ trustProxy: true })` makes that address the last `X-Forwarded-For` value, which the proxy adds.
+ * Better Auth also turns off its Origin and CSRF checks when `TEST` or `NODE_ENV=test` is set, such as in a server that
+ * a Vitest run starts. Auth serves real requests, so only `advanced.disableOriginCheck` turns them off.
  */
-function withClientAddressHeaders(advanced: BetterAuthOptions["advanced"]): NonNullable<BetterAuthOptions["advanced"]> {
-  if (advanced?.ipAddress?.ipAddressHeaders) return advanced
-  return { ...advanced, ipAddress: { ...advanced?.ipAddress, ipAddressHeaders: [clientAddressHeader] } }
+function withAdvancedDefaults(advanced: BetterAuthOptions["advanced"]): NonNullable<BetterAuthOptions["advanced"]> {
+  const disableOriginCheck = advanced?.disableOriginCheck ?? false
+  if (advanced?.ipAddress?.ipAddressHeaders) return { ...advanced, disableOriginCheck }
+  return { ...advanced, disableOriginCheck, ipAddress: { ...advanced?.ipAddress, ipAddressHeaders: [clientAddressHeader] } }
 }
 
 /**
@@ -208,7 +211,7 @@ function stripViteHubOptions(
     ...(databaseHooks ? { databaseHooks } : {}),
     plugins: [...plugins, ...(eventPlugin ? [eventPlugin] : []), createRequestLogPlugin()],
     logger: withRequestLogger(rest.logger),
-    advanced: withClientAddressHeaders(rest.advanced),
+    advanced: withAdvancedDefaults(rest.advanced),
     rateLimit,
     ...(eventPlugin ? {
       hooks: { ...rest.hooks, after: Object.assign(async (...args: Parameters<typeof after>) => {
