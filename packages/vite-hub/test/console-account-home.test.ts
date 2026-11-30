@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Window } from "happy-dom"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createApp, defineComponent, h, nextTick, shallowRef } from "vue"
 
@@ -20,6 +21,7 @@ vi.mock("../src/console/runtime/client/project-session", () => ({
 }))
 
 const account = shallowRef<ConsoleAccount>()
+const { document, Event, HTMLInputElement } = new Window()
 let app: ReturnType<typeof createApp> | undefined
 
 function mount(projects: ConsoleAccountProject[]) {

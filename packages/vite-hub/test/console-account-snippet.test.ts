@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { createApp, defineComponent, h, nextTick } from "vue"
+import { Window } from "happy-dom"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { createApp, defineComponent, h, nextTick } from "vue"
 
 vi.mock("@vite-hub/ui", async () => {
   const { defineComponent, h } = await import("vue")
@@ -19,7 +20,7 @@ import AccountSnippet from "../src/console/runtime/components/console-account-sn
 let app: ReturnType<typeof createApp> | undefined
 
 function mountSnippet() {
-  const root = document.createElement("div")
+  const root = new Window().document.createElement("div")
   app = createApp(AccountSnippet)
   app.component("UTabs", defineComponent({
     props: { items: { type: Array as () => { label: string, value: string }[], default: () => [] } },
