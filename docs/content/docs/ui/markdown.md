@@ -19,6 +19,12 @@ Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub
 import { Markdown } from "vite-hub/ui";
 ```
 
+Or add the `@vitehub/markdown` registry item, which writes the component files to `components/vitehub/markdown/`. It also adds `@vitehub/code-block` and `@vite-hub/ui`, which loads the renderer:
+
+```sh
+npx shadcn-vue@latest add @vitehub/markdown
+```
+
 ## Usage
 
 ```ts
@@ -49,7 +55,7 @@ You need no separate Comark install, preset, component map, or stylesheet. `comp
 
 ## Composition
 
-`Markdown` picks the string parser or the document renderer from the value. Comark UI gives the block components. Images use ViteHub previews. String formulas use lazy-loaded KaTeX. Replace single renderers with the `components` prop.
+`Markdown` picks the string parser or the document renderer from the value. Comark UI gives the block components. Code fences use the [Code block](/docs/ui/code-block) parts. Images use ViteHub previews. String formulas use lazy-loaded KaTeX. Replace single renderers with the `components` prop.
 
 ## Features
 
@@ -87,9 +93,13 @@ Images show as small thumbnails. Select one to open it at full aspect ratio. Pre
 ::example{name="MarkdownImageExample" height=24}
 ::
 
+## Code fences
+
+A code fence renders as a `CodeBlock` with a copy button. A file name in brackets, such as ` ```ts [server/api/chat.post.ts] `, becomes the title. Line highlights, diff lines, and line numbers become `CodeBlockLine` kinds. Pass `components.pre` to render fences with your own component.
+
 ## Custom components
 
-Pass Comark components to replace an element or add one. `components.img` replaces the image preview. For strings, `components.math` replaces KaTeX. It receives the formula as `content`, and a `class` with `block` for display math.
+Pass Comark components to replace an element or add one. `components.img` replaces the image preview, and `components.pre` the code block. For strings, `components.math` replaces KaTeX. It receives the formula as `content`, and a `class` with `block` for display math.
 
 ```vue
 <Markdown
@@ -112,8 +122,6 @@ Override the typography variables on one instance or globally. The base rules st
 }
 ```
 
-Change the class of every instance with the `markdown.class` [default](/docs/ui/installation#defaults).
-
 ## Accessibility
 
 - Raw HTML in strings does not render. Parsed pages use their existing nodes and parser settings.
@@ -133,13 +141,39 @@ Renders a Markdown string or parsed Content page as styled prose. `vite-hub/ui` 
 | ------------ | ----------------------------- | ------- | ----------- |
 | `value`      | `MarkdownValue`               | `""`    | A Markdown string or a parsed Content page with `nodes`. |
 | `streaming`  | `boolean`                     | `false` | Treats strings as partial, streamed Markdown. |
-| `components` | `MarkdownProps['components']` |         | Overrides for the bundled Comark UI components. |
+| `components` | `Record<string, Component>`   |         | Components for tags, such as `pre` and `img`, or for Comark blocks. |
 | `options`    | `MarkdownProps['options']`    |         | Parser options for strings. Raw HTML stays off. |
 | `plugins`    | `MarkdownProps['plugins']`    |         | Parser plugins for strings. Extend or replace defaults by name. |
 
-Other attributes, such as `class`, go to the Comark root.
+Other attributes, such as `class`, go to the Comark root, which has `data-slot="markdown"`.
+
+### MarkdownCodeBlock
+
+The `pre` of `Markdown`. It renders a code fence with the [Code block](/docs/ui/code-block) parts. The parser sets the props.
+
+#### Props
+
+| Prop       | Type               | Default | Description |
+| ---------- | ------------------ | ------- | ----------- |
+| `language` | `string`           |         | The language of the fence. It is the title when there is no file name. |
+| `filename` | `string`           |         | The file name in brackets after the language. It becomes the title. |
+| `numbers`  | `number \| string` |         | Set when the fence asks for line numbers. |
+| `wrap`     | `boolean`          | `false` | Wraps long lines. |
+| `frame`    | `string`           |         | `"terminal"` for a shell fence, which shows no language title. |
+
+### MarkdownImage
+
+The `img` of `Markdown`. A thumbnail button that opens the image in a dialog.
+
+#### Props
+
+| Prop    | Type     | Default | Description |
+| ------- | -------- | ------- | ----------- |
+| `src`   | `string` | `""`    | The image URL. A URL that is not an image shows as text. |
+| `alt`   | `string` | `""`    | The image text. It labels the button and the dialog. |
+| `title` | `string` |         | The label when there is no `alt`. |
 
 ## Related
 
 - [Message parts](/docs/ui/message-parts) uses `Markdown` for text parts.
-- [Installation](/docs/ui/installation#defaults) sets the default Markdown class.
+- [Code block](/docs/ui/code-block) has the parts of a code fence.

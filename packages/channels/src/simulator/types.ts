@@ -6,9 +6,11 @@
 
 export interface SimulatorConfig {
   agent: string
+  /** The messages that the page shows when it opens, with `at` as an ISO date. */
+  messages: readonly { at: string, role: "assistant" | "user", text: string }[]
   platform: string
-  /** The webhook route of the Channel. The page POSTs AI SDK chat requests to it. */
-  route: string
+  /** The chat route. The page POSTs AI SDK chat requests to it. Without a route, the message box is off. */
+  route?: string
   user: string
 }
 
@@ -23,6 +25,8 @@ export interface SimulatorView {
   /** A chat request is in flight, so the Agent shows as typing. */
   busy: boolean
   config: SimulatorConfig
+  /** The day label of a date, such as `Today`, `Yesterday`, or `Monday, March 2`. */
+  day: (date: Date) => string
   escape: (text: string) => string
   markdown: (text: string) => string
   messages: readonly SimulatorMessage[]

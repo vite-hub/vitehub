@@ -4337,7 +4337,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_CONNECTOR_RECIPIENT_MISSING: {
       why: ({ label }: { label: string }) => `[vitehub] ${label} send requires a recipient.`,
-      fix: "Pass `recipient` to `send(message, { recipient })`, such as a channel thread ID or `user:<id>`.",
+      fix: "Pass `recipient` to `send(message, { recipient })`, such as a channel thread ID or `{ user: '<id>' }` for a direct message.",
     },
     AGENT_CONNECTOR_REPLACE_INVALID: {
       why: ({ label }: { label: string }) => `[vitehub] ${label} replace requires the idempotency key of an earlier send and its own idempotencyKey.`,

@@ -2,7 +2,6 @@ import { escapeHtml, initialHtml } from "./html.ts"
 
 import type { SimulatorConfig, SimulatorDocument, SimulatorSkin, SimulatorView } from "./types.ts"
 
-// Inspired by a Microsoft Teams chat with a bot. It follows the system theme. No Microsoft logo, font, or asset is used.
 const css = `
 :root{--brand:#5b5fc7;--bar:#ebebeb;--list:#f5f5f5;--main:#fff;--line:#e0e0e0;--text:#242424;--muted:#616161;--soft:#707070;--in:#f5f5f5;--out:#e8ebfa;--sel:#fff;--hover:#e0e0e0;--code:#fafafa;--link:#4f52b2;--input:#fff;color-scheme:light;--sim-strip-bg:var(--bar);--sim-strip-text:var(--muted);--sim-surface:var(--main);--sim-text:var(--text);--sim-line:var(--line)}
 @media (prefers-color-scheme:dark){:root{--brand:#7f85f5;--bar:#0a0a0a;--list:#1f1f1f;--main:#292929;--line:#3d3d3d;--text:#fff;--muted:#adadad;--soft:#8f8f8f;--in:#333;--out:#3a3b66;--sel:#333;--hover:#2e2e2e;--code:#1f1f1f;--link:#a7abff;--input:#1f1f1f;color-scheme:dark}}
@@ -135,7 +134,7 @@ function body(config: SimulatorConfig): string {
     </header>
     <div class="list" id="scroll">
       <div class="empty" id="empty"><div class="av bot" aria-hidden="true">${agentInitial}</div><b>${agent}</b>Say hi to start chatting with this Agent.</div>
-      <div class="day" id="day" hidden>Today</div>
+      <div class="day" id="day" hidden></div>
       <div id="list" role="log" aria-live="polite" aria-label="Messages"></div>
     </div>
     <div class="typing" id="typing" hidden><span class="dots"><i></i><i></i><i></i></span><span>${agent} is typing</span></div>
@@ -157,16 +156,17 @@ function teamsMessage(view: SimulatorView, index: number): string {
   const previous = index > 0 ? view.messages[index - 1] : undefined
   const grouped = previous !== undefined && previous.role === message.role && message.at.getTime() - previous.at.getTime() < 5 * 60_000
   const mine = message.role === "user"
+  const divider = previous && view.day(previous.at) !== view.day(message.at) ? `<div class="day" role="separator">${view.escape(view.day(message.at))}</div>` : ""
   const author = mine ? `<span class="sr">${view.escape(view.config.user)}</span>` : `<b>${view.escape(view.config.agent)}</b>`
   const meta = grouped ? "" : `<div class="meta">${author}<time>${view.time(message.at)}</time></div>`
   const content = `<div class="body">${meta}<div class="bubble">${view.markdown(message.text)}</div></div>`
   if (!mine) {
     const avatar = grouped ? "<span class=\"gap\"></span>" : `<span class="av bot" aria-hidden="true">${view.escape((view.config.agent.trim().charAt(0) || "?").toUpperCase())}</span>`
-    return `<div class="msg${grouped ? " g" : ""}">${avatar}${content}</div>`
+    return `${divider}<div class="msg${grouped ? " g" : ""}">${avatar}${content}</div>`
   }
   const later = view.messages.slice(index + 1)
   const seen = later.some(next => next.role === "assistant") && !later.some(next => next.role === "user") ? "<span class=\"seen\" title=\"Seen\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M8 12.5l2.5 2.5L16 9.5\"/></svg></span>" : ""
-  return `<div class="msg me${grouped ? " g" : ""}">${content}${seen}</div>`
+  return `${divider}<div class="msg me${grouped ? " g" : ""}">${content}${seen}</div>`
 }
 
 function teamsUpdate(view: SimulatorView, document: SimulatorDocument): void {
@@ -178,7 +178,10 @@ function teamsUpdate(view: SimulatorView, document: SimulatorDocument): void {
   const preview = document.getElementById("preview")
   const previewTime = document.getElementById("preview-time")
   if (empty) empty.hidden = last !== undefined
-  if (day) day.hidden = last === undefined
+  if (day) {
+    day.hidden = last === undefined
+    day.textContent = view.messages[0] ? view.day(view.messages[0].at) : ""
+  }
   if (typing) typing.hidden = !view.busy
   if (preview) preview.textContent = last ? `${last.role === "user" ? "You: " : ""}${plain(last.text)}` : "Say hi to start"
   if (previewTime) previewTime.textContent = last ? view.time(last.at) : ""

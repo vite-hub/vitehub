@@ -3051,6 +3051,212 @@
       ]
     },
     {
+      "name": "EditorDragHandle",
+      "entries": [
+        "./editor"
+      ],
+      "source": "src/ui-sdk/editor.ts",
+      "props": [
+        {
+          "name": "editor",
+          "type": "Editor",
+          "required": true
+        },
+        {
+          "name": "icon",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "nested",
+          "type": "boolean | Record<string, unknown> | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "pluginKey",
+          "type": "string | PluginKey<any> | undefined",
+          "required": false
+        },
+        {
+          "name": "ui",
+          "type": "{ root?: string; handle?: string; } | undefined",
+          "required": false,
+          "default": "{}"
+        }
+      ],
+      "events": [
+        {
+          "name": "hover",
+          "type": "[_node: EditorDragHandleNode]"
+        },
+        {
+          "name": "nodeChange",
+          "type": "[_node: EditorDragHandleNode]"
+        }
+      ],
+      "slots": [
+        "default"
+      ],
+      "dataSlots": [
+        "editor-drag-handle",
+        "editor-drag-handle-button"
+      ],
+      "rootDataSlots": [
+        "editor-drag-handle"
+      ],
+      "dataAttributes": [],
+      "types": []
+    },
+    {
+      "name": "EditorSuggestionMenu",
+      "entries": [
+        "./editor"
+      ],
+      "source": "src/ui-sdk/editor.ts",
+      "props": [
+        {
+          "name": "char",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"/\""
+        },
+        {
+          "name": "editor",
+          "type": "Editor",
+          "required": true
+        },
+        {
+          "name": "filterFields",
+          "type": "string[] | undefined",
+          "required": false,
+          "default": "[\"label\"]"
+        },
+        {
+          "name": "items",
+          "type": "EditorSuggestionMenuItem[] | EditorSuggestionMenuItem[][] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "limit",
+          "type": "number | undefined",
+          "required": false,
+          "default": "42"
+        },
+        {
+          "name": "ui",
+          "type": "{ content?: string; } | undefined",
+          "required": false,
+          "default": "{}"
+        }
+      ],
+      "events": [],
+      "slots": [],
+      "dataSlots": [
+        "editor-suggestion-description",
+        "editor-suggestion-label",
+        "editor-suggestion-text"
+      ],
+      "rootDataSlots": [],
+      "dataAttributes": [],
+      "types": []
+    },
+    {
+      "name": "EditorToolbar",
+      "entries": [
+        "./editor"
+      ],
+      "source": "src/ui-sdk/editor.ts",
+      "props": [
+        {
+          "name": "appendTo",
+          "type": "HTMLElement | (() => HTMLElement) | undefined",
+          "required": false
+        },
+        {
+          "name": "editor",
+          "type": "Editor",
+          "required": true
+        },
+        {
+          "name": "getReferencedVirtualElement",
+          "type": "(() => { getBoundingClientRect: () => DOMRect; } | null) | undefined",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "EditorToolbarItem[] | EditorToolbarItem[][] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "layout",
+          "type": "\"fixed\" | \"bubble\" | undefined",
+          "required": false,
+          "values": [
+            "bubble",
+            "fixed"
+          ],
+          "default": "\"fixed\""
+        },
+        {
+          "name": "options",
+          "type": "Record<string, unknown> | undefined",
+          "required": false
+        },
+        {
+          "name": "pluginKey",
+          "type": "string | PluginKey<any> | undefined",
+          "required": false
+        },
+        {
+          "name": "resizeDelay",
+          "type": "number | undefined",
+          "required": false
+        },
+        {
+          "name": "shouldShow",
+          "type": "((props: { editor: Editor; state: Editor[\"state\"]; view: Editor[\"view\"]; from: number; to: number; }) => boolean) | undefined",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"sm\""
+        },
+        {
+          "name": "ui",
+          "type": "{ root?: string; base?: string; group?: string; separator?: string; } | undefined",
+          "required": false,
+          "default": "{}"
+        },
+        {
+          "name": "updateDelay",
+          "type": "number | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [
+        "item"
+      ],
+      "dataSlots": [
+        "editor-toolbar-check",
+        "editor-toolbar-label",
+        "editor-toolbar-trailing-icon",
+        "toggle"
+      ],
+      "rootDataSlots": [],
+      "dataAttributes": [
+        "data-active",
+        "data-layout",
+        "data-size"
+      ],
+      "types": []
+    },
+    {
       "name": "FileDiff",
       "entries": [
         "."
@@ -3356,7 +3562,126 @@
       "entries": [
         "."
       ],
-      "source": "src/components/markdown.ts",
+      "source": "registry/markdown/Markdown.vue",
+      "props": [
+        {
+          "name": "components",
+          "type": "Record<string, Component> | undefined",
+          "required": false
+        },
+        {
+          "name": "options",
+          "type": "Omit<ParserOptions<readonly ComarkPlugin<any, any>[]>, \"plugins\"> | undefined",
+          "required": false
+        },
+        {
+          "name": "plugins",
+          "type": "readonly ComarkPlugin<any, any>[] | undefined",
+          "required": false
+        },
+        {
+          "name": "streaming",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "MarkdownValue | undefined",
+          "required": false,
+          "default": "\"\""
+        }
+      ],
+      "events": [],
+      "slots": [],
+      "dataSlots": [
+        "markdown"
+      ],
+      "rootDataSlots": [
+        "markdown"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "MarkdownProps"
+      ]
+    },
+    {
+      "name": "MarkdownEditor",
+      "entries": [
+        "./markdown-editor"
+      ],
+      "source": "registry/markdown-editor/MarkdownEditor.vue",
+      "props": [
+        {
+          "name": "accept",
+          "type": "((file: File) => boolean) | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "editor",
+          "type": "Editor | undefined",
+          "required": false
+        },
+        {
+          "name": "extensions",
+          "type": "AnyExtension[] | undefined",
+          "required": false
+        },
+        {
+          "name": "modelValue",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "plugins",
+          "type": "readonly ComarkPlugin<any, any>[] | undefined",
+          "required": false
+        },
+        {
+          "name": "upload",
+          "type": "string | MarkdownEditorUpload | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "error",
+          "type": "[event: MarkdownEditorError]"
+        },
+        {
+          "name": "update:modelValue",
+          "type": "unknown[]"
+        }
+      ],
+      "slots": [
+        "default"
+      ],
+      "dataSlots": [
+        "markdown-editor",
+        "markdown-editor-content"
+      ],
+      "rootDataSlots": [
+        "markdown-editor"
+      ],
+      "dataAttributes": [
+        "data-comark-typeset"
+      ],
+      "types": [
+        "MarkdownEditorProps",
+        "MarkdownEditorEmits",
+        "MarkdownEditorSlots"
+      ]
+    },
+    {
+      "name": "MarkdownRenderer",
+      "entries": [
+        "./markdown"
+      ],
+      "source": "src/internal/markdown-renderer.ts",
       "props": [
         {
           "name": "components",
@@ -3391,64 +3716,6 @@
       "dataSlots": [],
       "rootDataSlots": [],
       "dataAttributes": [],
-      "types": []
-    },
-    {
-      "name": "MarkdownEditor",
-      "entries": [
-        "./markdown-editor"
-      ],
-      "source": "src/components/markdown-editor.ts",
-      "props": [
-        {
-          "name": "accept",
-          "type": "((file: File) => boolean) | undefined",
-          "required": false
-        },
-        {
-          "name": "editor",
-          "type": "Editor | undefined",
-          "required": false
-        },
-        {
-          "name": "extensions",
-          "type": "AnyExtension[] | undefined",
-          "required": false
-        },
-        {
-          "name": "modelValue",
-          "type": "string | undefined",
-          "required": false
-        },
-        {
-          "name": "plugins",
-          "type": "readonly ComarkPlugin<any, any>[] | undefined",
-          "required": false
-        },
-        {
-          "name": "upload",
-          "type": "string | MarkdownEditorUpload | undefined",
-          "required": false
-        }
-      ],
-      "events": [
-        {
-          "name": "update:modelValue",
-          "type": "[_value: string]"
-        },
-        {
-          "name": "uploadError",
-          "type": "[_error: unknown, _file: File]"
-        }
-      ],
-      "slots": [
-        "default"
-      ],
-      "dataSlots": [],
-      "rootDataSlots": [],
-      "dataAttributes": [
-        "data-comark-typeset"
-      ],
       "types": []
     },
     {
