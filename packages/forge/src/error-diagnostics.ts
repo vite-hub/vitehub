@@ -16,6 +16,10 @@ export const forgeDiagnostics = /*#__PURE__*/ defineDiagnostics({
     FORGE_R0007: { ...dynamicError, fix: "Read the branch rules with a GitHub token that can read the branch protection and rulesets of the repository, and pass the result of `provider.repos.branchRules()` unchanged." },
     FORGE_R0009: { ...dynamicError, fix: "Pass a pull request thread with a `number` and a nonempty base branch. For `forgeMerge({ bypassRules })`, also pass `method` and `sha`." },
     // Named errors.
+    FORGE_ARCHIVE_LIMIT_INVALID: {
+      why: "`readForgeArchive()` received an invalid `maxBytes` value.",
+      fix: "Pass a non-negative safe integer in bytes, or omit `maxBytes` to use the 64 MiB default.",
+    },
     FORGE_ARCHIVE_TOO_LARGE: {
       why: ({ commit, limit, repo }: { commit: string, limit: string, repo: string }) => `The archive of ${repo} at ${commit} is larger than ${limit} (\`maxBytes\`).`,
       fix: "Pass a larger `maxBytes` to `readForgeArchive()`, or read only the files you need with `provider.contents.getFile()`.",

@@ -17,7 +17,10 @@ describe("readForgeArchive", () => {
     const fixture = fixtureFetch([])
     const provider = await forgeProvider({ forge: "github", fetch: fixture.fetch as typeof fetch })
 
-    await expect(readForgeArchive(provider, repo(provider, "acme", "app"), { ref: "main", maxBytes })).rejects.toThrow(RangeError)
+    await expect(readForgeArchive(provider, repo(provider, "acme", "app"), { ref: "main", maxBytes })).rejects.toMatchObject({
+      code: "FORGE_ARCHIVE_LIMIT_INVALID",
+      fix: expect.stringContaining("non-negative safe integer"),
+    })
     expect(fixture.calls).toHaveLength(0)
   })
 

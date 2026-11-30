@@ -59,7 +59,7 @@ export async function readForgeArchive(provider: ForgeProvider, repo: RepoRef, o
   assertArchiveProvider(provider)
   const maxBytes = options.maxBytes ?? defaultArchiveMaxBytes
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
-    throw new RangeError("Pass a non-negative safe integer as maxBytes to readForgeArchive().")
+    throw forgeDiagnostics.FORGE_ARCHIVE_LIMIT_INVALID()
   }
   const commit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(options.ref)
     ? options.ref
