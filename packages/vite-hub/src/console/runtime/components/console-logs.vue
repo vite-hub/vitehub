@@ -7,10 +7,10 @@ import type { LogEntry, LogSourceInfo } from "../../../logs/source";
 import { requestConsole } from "../client/request";
 import { queryChoice, querySelection, queryText, useConsoleQuery } from "../client/route-query";
 import { consoleClockTime, exactTimestamps } from "../client/format";
+import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
-import ConsoleSetupHint from "./console-setup-hint.vue";
 import ConsoleState from "./console-state.vue";
 import ConsolePropertyList from "./console-property-list.vue";
 import ConsoleSection from "./console-section.vue";
@@ -221,11 +221,15 @@ onBeforeUnmount(() => {
         <ConsoleState compact :error="error" title="Could not refresh logs" :retry="() => load()" />
       </div>
       <ConsoleState v-if="error && !entries.length" :error="error" title="Could not load logs" :retry="() => load()" />
-      <ConsoleState v-else-if="!source && !loading" section="logs" icon="i-vitehub-logs" title="Connect a log source">
-        <p class="max-w-sm text-xs leading-5 text-pretty text-muted">
-          <ConsoleSetupHint :hint="{ message: 'Set `logs: true` to capture events in development, or set `logs.source` to a server module that reads your log backend.' }" />
-        </p>
-      </ConsoleState>
+      <ConsoleState
+        v-else-if="!source && !loading"
+        icon="i-vitehub-logs"
+        title="Connect a log source"
+        description="Logs shows the events of the dev server, or of the log backend that the app uses."
+        :prompt="consoleEmptyPrompt('logs')"
+        fix="Set `logs: true` to capture events in development, or set `logs.source` to a server module that reads your log backend."
+        :docs="consoleEmptyDocs('logs')"
+      />
       <div v-else class="logs-workspace min-h-0 flex-1">
         <section aria-label="Log events" class="flex min-h-0 min-w-0 flex-col">
           <div

@@ -13,7 +13,7 @@ import { queueUnsupportedOptionsError } from "../src/errors.ts"
 import { closePostgresQueues, createPostgresQueueRuntimeClient, resolvePostgresQueueConnection, startPostgresQueue } from "../src/internal/runtime/postgres-client.ts"
 import { getQueueRuntimeJobStore, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 import { createLocalQueueRuntimeClient } from "../src/internal/runtime/local-client.ts"
-import { dynamicQueue } from "../src/runtime/client.ts"
+import { dynamicQueue, loadQueueClient } from "../src/runtime/client.ts"
 import { createQueueClient } from "../src/runtime/create-client.ts"
 import { createPostgresQueueClient, createPostgresQueueEngine } from "../src/providers/postgres.ts"
 
@@ -422,7 +422,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
     try {
       startPostgresQueue(config, async () => ({ default: { db } }))
-      const held = await dynamicQueue.use(queue)
+      const held = await loadQueueClient(queue)
       expect((await held.send("before"))[0]).toBeUndefined()
       await until(async () => ran, values => values.includes("before"))
       const previous = Reflect.get(db, "$client")
@@ -439,7 +439,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
         await createPostgresQueueClient(producer, queue).send("external")
         await until(async () => ran, values => values.includes("external"), 8000)
       }
-      expect(await dynamicQueue.use(queue)).toBe(held)
+      expect(await loadQueueClient(queue)).toBe(held)
       expect((await held.send("held"))[0]).toBeUndefined()
       expect((await dynamicQueue.send(queue, "named"))[0]).toBeUndefined()
       expect((await held.sendBatch([{ body: "batch" }]))[0]).toBeUndefined()

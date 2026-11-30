@@ -8,12 +8,13 @@ import { chromium } from "playwright-core"
 import { createServer } from "vite"
 
 import { standaloneUI } from "../../src/standalone/vite.ts"
+import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const root = fileURLToPath(new URL("./comment-send/", import.meta.url))
 const screenshots = process.env.COMMENT_SEND_SCREENSHOTS
 if (screenshots) mkdirSync(screenshots, { recursive: true })
 
-const server = await createServer({ configFile: false, logLevel: "warn", optimizeDeps: { noDiscovery: true }, plugins: [standaloneUI(), vue()], resolve: { dedupe: ["vue"] }, root, server: { host: "127.0.0.1", port: 0 } })
+const server = await createServer({ configFile: false, logLevel: "warn", optimizeDeps: { noDiscovery: true }, plugins: [standaloneUI(), registrySourceStyles(), vue()], resolve: { dedupe: ["vue"] }, root, server: { host: "127.0.0.1", port: 0 } })
 await server.listen()
 const base = server.resolvedUrls.local[0]
 after(() => server.close())

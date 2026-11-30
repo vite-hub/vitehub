@@ -66,10 +66,10 @@ describe("the kit tokens", () => {
     }
   });
 
-  it.each(modes)("give a solid red fill 4.5:1 under white text in $mode", ({ mode, kit, theme }) => {
-    const light = mode === "light";
-    expect(theme.get("--ui-error")).toBe("var(--destructive)");
-    expect(kit.get("--ui-error")).toBe(light ? kit.get("--destructive") : shade(themeColors.error!, 400));
+  it.each(modes)("use the configured error palette with a matching kit fallback in $mode", ({ mode, kit, theme }) => {
+    const step = mode === "light" ? 600 : 400;
+    expect(theme.get("--ui-error")).toBe(`var(--ui-color-error-${step}, var(--destructive))`);
+    expect(kit.get("--ui-error")).toBe(theme.get("--destructive"));
   });
 
   it("have the fonts of theme.css", () => {

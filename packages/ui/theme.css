@@ -89,7 +89,7 @@
   --vh-text-info: var(--ui-color-info-700);
   --vh-text-success: var(--ui-color-success-700);
   --vh-text-warning: var(--ui-color-warning-800);
-  --ui-error: var(--destructive);
+  --ui-error: var(--ui-color-error-600, var(--destructive));
   --vh-floating: var(--popover);
   --vh-shadow-floating: 0 0 0 1px var(--ui-border), 0 4px 8px -4px rgb(0 0 0 / 4%), 0 16px 24px -8px rgb(0 0 0 / 6%);
   --vh-shadow-dialog: 0 0 0 1px var(--ui-border), 0 8px 16px -4px rgb(0 0 0 / 4%), 0 24px 32px -8px rgb(0 0 0 / 6%);
@@ -140,7 +140,7 @@
   --ui-text-inverted: var(--background);
   --ui-primary: var(--primary);
   --vh-focus: var(--ring);
-  --ui-error: var(--destructive);
+  --ui-error: var(--ui-color-error-400, var(--destructive));
   --vh-text-error: var(--ui-color-error-400);
   --vh-text-info: var(--ui-color-info-400);
   --vh-text-success: var(--ui-color-success-400);
@@ -191,7 +191,7 @@
     --ui-text-inverted: var(--background);
     --ui-primary: var(--primary);
     --vh-focus: var(--ring);
-    --ui-error: var(--destructive);
+    --ui-error: var(--ui-color-error-400, var(--destructive));
     --vh-text-error: var(--ui-color-error-400);
     --vh-text-info: var(--ui-color-info-400);
     --vh-text-success: var(--ui-color-success-400);

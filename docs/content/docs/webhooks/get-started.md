@@ -12,6 +12,10 @@ Start with a ViteHub app from [Installation](/docs/getting-started/installation)
 ::tutorial-step{title="Install Webhooks"}
 ## Install Webhooks
 
+:::copy-prompt
+Add ViteHub Webhooks to this app with one webhook Definition, and turn on Queue and Database for it. Follow https://vitehub.dev/docs/webhooks/get-started#install-webhooks
+:::
+
 Install Webhooks and the Queue and Database packages it uses:
 
 ```bash [commands/install]
