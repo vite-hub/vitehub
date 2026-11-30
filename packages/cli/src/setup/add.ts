@@ -74,7 +74,7 @@ const optionChoices: Partial<Record<string, { values: readonly [string, ...strin
 const optionExamples: Partial<Record<string, readonly [string, ...string[]]>> = {
   "blob.driver": ["blob.driver=s3", "blob.bucket=<bucket>"],
   "database.connection": ["database.connection.url=libsql://<host>"],
-  "workspace.store": ["workspace.store.driver=github", "workspace.store.repository=<owner>/<repo>"],
+  "workspace.store": ["workspace.store.driver=github", "workspace.store.repo=<owner>/<repo>"],
 }
 
 const providerKeys = ["driver", "store"]
