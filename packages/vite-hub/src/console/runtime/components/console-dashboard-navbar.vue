@@ -1,12 +1,6 @@
 <script setup lang="ts">
 import ConsoleDashboardToggle from "./console-dashboard-toggle.vue";
 
-/**
- * The header row of a Console dashboard panel. The `leading`, `title`, and `trailing` slots sit on the left, `right` on
- * the right. `toggle` adds the button that opens the sidebar on a small screen, named by `toggleLabel`. The title is an
- * `h1`, or a `div` with `titleTag`. `leftClass` and `titleClass` add classes, and `bordered: false` drops the bottom
- * border.
- */
 withDefaults(defineProps<{
   title?: string;
   titleTag?: "h1" | "div";

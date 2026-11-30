@@ -1,10 +1,6 @@
 <script setup lang="ts">
 import { useConsoleDashboard } from "./console-dashboard";
 
-/**
- * A page column of a Console dashboard, beside its sidebars. The `header` slot comes first, then the `body` slot in a
- * column that scrolls, then `footer`. The default slot replaces all three. `bodyClass` replaces the classes of the body.
- */
 const props = defineProps<{ id: string; bodyClass?: string }>();
 
 const dashboard = useConsoleDashboard();

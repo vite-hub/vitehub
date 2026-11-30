@@ -1,8 +1,4 @@
 <script setup lang="ts">
-/**
- * One key cap, such as `meta` or `k`. `meta` shows ⌘ on a Mac and Ctrl elsewhere. The look is the one the Console
- * theme gave Nuxt UI's `UKbd`.
- */
 withDefaults(defineProps<{ value: string; size?: "sm" | "md" }>(), { size: "md" });
 
 const apple = typeof navigator !== "undefined" && /Macintosh;/.test(navigator.userAgent);

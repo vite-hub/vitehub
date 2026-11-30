@@ -47,7 +47,6 @@ function toggle(id: string): void {
 
 onMounted(() => {
   if (!props.autofocus) return;
-  // After a popover moves focus to its first focusable element, as `UInput`'s `autofocus` did.
   focusTimer = setTimeout(() => root.value?.querySelector("input")?.focus());
 });
 

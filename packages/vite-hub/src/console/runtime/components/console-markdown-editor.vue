@@ -15,6 +15,7 @@ import {
   editorHandlersKey,
   EditorSuggestionMenu,
   EditorToolbar,
+  mapEditorItems,
 } from "@vite-hub/ui/editor";
 import { computed, defineComponent, h, markRaw, onBeforeUnmount, provide, ref, shallowRef, watch } from "vue";
 
@@ -44,47 +45,28 @@ import type * as Y from "yjs";
 import ConsoleMenu from "./console-menu.vue";
 import type { ConsoleMenuItem } from "./console-overlay";
 
-/**
- * The document body: a block editor over Markdown. Comark is the document model, so Markdown and Comark components
- * round-trip; the editor parts of `@vite-hub/ui/editor` provide the bubble toolbar, the block handle, and the `/` menu.
- * Selecting text shows formatting, hovering a block shows ⋮⋮ (move, turn into, duplicate, delete) and + (insert below),
- * and `/` inserts blocks, images, and the collection's components. The editor writes Markdown to `v-model` and never
- * rewrites a body nobody changed.
- * With `live`, the body is the `body` fragment of a Realtime room instead: Yjs owns the content and the undo history,
- * other people show as carets, and the room saves the draft. The schema comes from the same Content functions as the
- * server codec, so both read the room alike.
- */
 const props = defineProps<{
-  /** False while another view, such as Source, edits the same Markdown. The editor reloads the model when it returns. */
   active?: boolean;
   collection: string;
   components?: readonly ConsoleDocumentComponent[];
   disabled?: boolean;
   documentId?: string;
   label?: string;
-  /** The live room to bind instead of `v-model`. Read once: mount the editor again for another room. */
   live?: { document: Y.Doc, provider: { awareness: unknown }, user: { color: string, id: string, name: string } };
 }>();
 
 const emit = defineEmits<{
-  /** The body changed, in a live room too, where `v-model` does not follow it. Read it with `markdown()`. */
   change: [];
-  /** Headings of the body, for an outline. `pos` scrolls to one with `scrollTo()`. */
   outline: [headings: Array<{ id: string, level: number, pos: number, text: string }>];
 }>();
 
 const model = defineModel<string>({ required: true });
 const toast = useConsoleToast();
-// The block menu has no button to show the check, so a toast confirms the copy.
 const clipboard = useCopy();
 const lossy = ref<string>();
-// Mirrors `editor.isEditable`, which is not reactive.
 const editable = ref(Boolean(props.live) && !props.disabled);
 const hydrating = ref(!props.live);
-// The last Markdown this component wrote or loaded, so an incoming value that matches it is not applied back.
 let written = model.value;
-// The Markdown as loaded and what the editor serializes it to. An unchanged document writes back the loaded text, so
-// canonical formatting never shows up as an edit.
 let loaded = model.value;
 let canonical: string | undefined;
 let loading = 0;
@@ -107,7 +89,6 @@ const componentView = VueNodeViewRenderer(defineComponent({
   },
 }));
 
-// Media: a provided picker, such as a Blob media library, or the editor's own dialog.
 const providedPicker = useConsoleMediaPicker();
 const dialog = ref<InstanceType<typeof ConsoleMediaDialog>>();
 const picker: ConsoleMediaPicker = providedPicker ?? { pick: request => dialog.value?.pick(request) ?? Promise.resolve([]) };
@@ -134,7 +115,6 @@ async function insertImages(files: File[], at?: number): Promise<void> {
   else chain.insertContentAt(at, images).run();
 }
 
-// Paste and drop of image files go through the media picker instead of embedding the files.
 const mediaDrop = Extension.create({
   name: "vitehubMediaDrop",
   addProseMirrorPlugins() {
@@ -202,7 +182,6 @@ function flush(): Promise<void> {
   if (!flushing) {
     flushing = writeMarkdown().finally(() => {
       flushing = undefined;
-      // An edit may have arrived while the preceding snapshot was being serialized.
       if (pending) void flush();
     });
   }
@@ -227,7 +206,6 @@ function schedule(): void {
   pending = setTimeout(() => void flush(), 120);
 }
 
-/** Writes pending rich-text edits to the model now, for example before a save. A live room saves on its own. */
 async function commit(): Promise<void> {
   if (live || (!pending && !flushing)) return;
   committing++;
@@ -241,7 +219,6 @@ async function commit(): Promise<void> {
   }
 }
 
-/** Loads through the same Comark UI codec as a live room, without creating an edit. */
 async function load(markdown: string): Promise<void> {
   const instance = editor.value;
   if (!instance) return;
@@ -301,7 +278,6 @@ watch(() => props.active, (active) => {
     pending = undefined;
     return;
   }
-  // A live room owns the body, so the model never reloads it.
   if (live) return;
   if (model.value !== loaded) void load(model.value);
 });
@@ -313,7 +289,6 @@ function setEditable(): void {
 
 watch(() => props.disabled, setEditable);
 
-// Outline: headings with their position, published after edits settle.
 let outlineTimer: ReturnType<typeof setTimeout> | undefined;
 function publishOutline(): void {
   const instance = editor.value;
@@ -330,7 +305,6 @@ function scheduleOutline(): void {
   outlineTimer = setTimeout(publishOutline, 250);
 }
 
-/** Scrolls a block into view and puts the cursor at its start. */
 function scrollTo(pos: number): void {
   const instance = editor.value;
   if (!instance) return;
@@ -339,7 +313,6 @@ function scrollTo(pos: number): void {
   instance.chain().focus().setTextSelection(pos + 1).run();
 }
 
-/** Focuses the body, at its start by default, as Enter in the title does. */
 function focus(position: "end" | "start" = "start"): void {
   editor.value?.chain().focus(position).run();
 }
@@ -352,14 +325,12 @@ onBeforeUnmount(() => {
   clearTimeout(sectionTimer);
 });
 
-/** The body as Markdown now, such as the live room body for a preview. Null while it cannot serialize. */
 async function markdown(): Promise<string | null> {
   return hydrating.value || lossy.value ? null : await getMarkdown();
 }
 
 defineExpose({ commit, focus, markdown, scrollTo });
 
-// Editor handlers: the shared ones, plus tables, images through the media picker, and collection components.
 function replaceEmptyBlock(instance: Editor, content: JSONContent) {
   const { $from } = instance.state.selection;
   const empty = $from.depth > 0 && $from.parent.type.name === "paragraph" && $from.parent.content.size === 0;
@@ -404,18 +375,10 @@ const slashItems = computed(() => consoleSlashGroups(components.value).map(group
 
 type ConsoleEditorItem = EditorItem & { icon: string, label: string };
 function editorMenuItem(instance: Editor, item: ConsoleEditorItem): ConsoleMenuItem {
-  const handler = item.kind ? handlers.value[item.kind] : undefined;
-  if (!handler) return { ...item };
-  return {
-    ...item,
-    active: handler.isActive(instance, item),
-    disabled: Boolean(handler.isDisabled?.(instance, item)) || !handler.canExecute(instance, item),
-    onSelect: () => void handler.execute(instance, item).run(),
-  };
+  const [action] = mapEditorItems(instance, [item], handlers.value);
+  return { ...item, active: action?.active, disabled: action?.disabled, onSelect: action?.onSelect };
 }
 
-// Bubble toolbar: Turn into first, then marks and link (Notion, Linear). Turn into is the `turn-into` slot, a menu
-// inside the bubble, so focus in the menu keeps the bubble open.
 const turnInto = consoleTurnIntoItems.map(item => ({ ...item }));
 const turnIntoItems = (instance: Editor) => turnInto.map(item => editorMenuItem(instance, item));
 const currentBlock = (instance: Editor): ConsoleEditorItem =>
@@ -431,22 +394,18 @@ const bubbleItems = computed(() => [
   [{ "aria-label": "Link", icon: "i-lucide-link", slot: "link", tooltip: { text: "Link" } }],
 ] satisfies EditorToolbarItem[][]);
 
-// The menu trigger keeps the Console button's own `data-slot`, which the Console button styles read.
 function menuTrigger(trigger: Record<string, unknown>): Record<string, unknown> {
   const { "data-slot": _slot, ...rest } = trigger;
   return rest;
 }
 
 function showBubble({ editor: instance, state, view }: { editor: Editor, state: Editor["state"], view: Editor["view"] }): boolean {
-  // Focus in the bubble's own menus, such as Turn into or the link field, keeps it open.
   const inBubble = document.activeElement instanceof Element && Boolean(document.activeElement.closest(".vitehub-bubble"));
   if ((!view.hasFocus() && !inBubble) || state.selection.empty || !instance.isEditable) return false;
   if (instance.isActive("image") || instance.isActive("codeBlock")) return false;
-  // Node selections come from the block handle, which has its own menu.
   return !("node" in state.selection);
 }
 
-// Link popover in the bubble toolbar.
 const linkOpen = ref(false);
 const linkHref = ref("");
 function openLink(open: boolean): void {
@@ -463,7 +422,6 @@ function applyLink(): void {
   linkOpen.value = false;
 }
 
-// Block handle: the hovered block and its menu.
 const handleNode = shallowRef<{ node: JSONContent | null, pos: number }>();
 function blockItems(instance: Editor): ConsoleMenuItem[][] {
   const selected = handleNode.value;
@@ -484,7 +442,6 @@ function blockItems(instance: Editor): ConsoleMenuItem[][] {
   ];
 }
 
-/** Copies a link to the section of this block: the document URL with the anchor of the heading at or above it. */
 async function copyLink(instance: Editor, pos: number): Promise<void> {
   let anchor = "";
   instance.state.doc.forEach((node, offset) => {
@@ -502,13 +459,11 @@ function insertBelow(instance: Editor | undefined, onClick: () => { pos: number 
   handlers.value.suggestion?.execute(instance, { pos: node?.pos }).run();
 }
 
-// Enter opens the block menu without a click, so opening it selects the block under the handle, as a press does.
 function toggleBlockMenu(instance: Editor, open: boolean, select: () => unknown): void {
   if (open) select();
   instance.chain().setMeta("lockDragHandle", open).run();
 }
 
-// A link that names a section scrolls to it once the body loads.
 let sectionTimer: ReturnType<typeof setTimeout> | undefined;
 watch(editor, (instance) => {
   if (!instance || !window.location.hash) return;

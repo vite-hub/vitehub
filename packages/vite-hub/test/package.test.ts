@@ -48,7 +48,6 @@ import { renamedForwarders } from "./forwarder-owners.ts";
 import { hostManagedAuthorize } from "./support/console-authorize.ts";
 
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
-// The vite-hub build writes the prebuilt Console app to @vite-hub/console-client.
 const packagesRoot = fileURLToPath(new URL("../..", import.meta.url));
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const execFileAsync = promisify(execFile);
@@ -89,16 +88,11 @@ const forwarderExportLine = /^export (?:type )?(?:\*|\{[^}]+\}) from "([^"]+)"$/
 const consolidatedOwnerExports = new Set(["@vite-hub/docs/navigation"]);
 
 const lowLevelOwnerExports = new Set([
-  // Apps serve the standalone browser bundle directly from its owner package.
   "@vite-hub/realtime/client/browser.js",
-  // Message utilities stay available on the standalone Agent package.
   "@vite-hub/agent/messages",
   "@vite-hub/agent/state/postgres",
-  // Importing native CLI sessions is a standalone journal integration.
   "@vite-hub/agent/sessions",
-  // The Console reads the hashed entry names of the prebuilt Console app.
   "@vite-hub/console-client/manifest.json",
-  // Comments imports the guard of public writes; apps use defineForm().
   "@vite-hub/forms/guard",
   "@vite-hub/agent/cloudflare/state",
   "@vite-hub/agent/env-identity",
@@ -112,13 +106,10 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/database/connect",
   "@vite-hub/database/connect/node",
   "@vite-hub/env/seal",
-  // Build tools and page scripts read a preview's repository and commit; apps call useForge() from vite-hub/forge.
   "@vite-hub/forge/build",
   "@vite-hub/forge/build/node",
   "@vite-hub/docs/primitive-rail",
-  // The docs module and the site's own lesson pages import it. Apps reach it through `#build` types, not a facade.
   "@vite-hub/docs/runnable",
-  // Pages read these as text with `?raw`. A `vite-hub` CSS facade would give its own `@import` line, not the rules.
   "@vite-hub/ui/comment-marks.css",
   "@vite-hub/ui/diffs",
   "@vite-hub/ui/file-tree",
@@ -130,11 +121,9 @@ const lowLevelOwnerExports = new Set([
 ]);
 
 const generatedRuntimeOwnerExports = new Set([
-  // Private Auth startup and Console entries have no public distribution facade.
   "@vite-hub/auth/console",
   "@vite-hub/auth/console-runtime",
   "@vite-hub/auth/runtime/server",
-  // The generated durability boot plugin of a Node server imports each primitive's reporter by file.
   "@vite-hub/agent/durability",
   "@vite-hub/blob/durability",
   "@vite-hub/database/durability",
@@ -147,8 +136,6 @@ const generatedRuntimeOwnerExports = new Set([
   "@vite-hub/workspace/durability",
   "@vite-hub/mcp/runtime",
   "@vite-hub/runtime/internal/shutdown",
-  // The generated Agent Invocations plugin installs the default journal; apps configure it with `agent.invocations`.
-  // It loads the libSQL driver only when the build can select SQLite or libSQL.
   "@vite-hub/agent/invocations/app",
   "@vite-hub/agent/internal/default-invocations",
   "@vite-hub/agent/internal/default-invocations-core",
@@ -158,7 +145,6 @@ const generatedRuntimeOwnerExports = new Set([
   "@vite-hub/blob/runtime/state",
   "@vite-hub/comments/runtime/connect",
   "@vite-hub/comments/runtime/connect/node",
-  // Generated code imports these through `vite-hub` forwarders by path. The forwarders are not package exports.
   "@vite-hub/comments/realtime",
   "@vite-hub/comments/runtime/auth",
   "@vite-hub/connections/agent",
@@ -301,17 +287,13 @@ describe("framework package contract", () => {
       .sort();
     const exportedForwarders = new Set(manifestForwarders.map(({ source }) => source));
 
-    // This build helper is shared internally, without a public framework export.
     expect(sourceForwarderTargets(readFileSync(`${packageRoot}/src/nitro-plugin.ts`, "utf8")))
       .toEqual(["@vite-hub/internal/build/included-nitro", "@vite-hub/internal/build/included-nitro-registry"]);
-    // Generated journal code imports the optional libSQL loader by path.
     expect(sourceForwarderTargets(readFileSync(`${packageRoot}/src/internal/agent-invocations-libsql.ts`, "utf8")))
       .toEqual(["@vite-hub/agent/internal/default-invocations-libsql"]);
-    // The page pill ships as a browser script, `./page/pill.js`, which bundles this forwarder instead of exporting it.
     expect(sourceForwarderTargets(readFileSync(`${packageRoot}/src/page/pill.ts`, "utf8")))
       .toEqual(["@vite-hub/internal/runtime/page-pill", "@vite-hub/internal/runtime/page-tools-shared"]);
     expect(manifest.exports["./page/pill.js"]).toEqual({ default: "./dist/page/pill.iife.js" });
-    // Generated code imports these forwarders by path, so an app reaches the owner without installing it.
     const generatedForwarders = ["src/_internal/auth/internal/server.ts", "src/_internal/auth/runtime/server.ts", "src/_internal/runtime/internal/h3.ts", "src/comments/realtime.ts", "src/comments/runtime/auth.ts", "src/connections/agent.ts", "src/internal/agent-invocations-libsql.ts"];
     expect(sourceForwarders).toEqual([...exportedForwarders, ...generatedForwarders, "src/nitro-plugin.ts", "src/page/pill.ts"].sort());
     expect(
@@ -346,7 +328,6 @@ describe("framework package contract", () => {
         (target) => !(consolidatedOwnerExports.has(target) && target.startsWith(`${ownerSpecifier}/`)),
       );
       expect(ownTargets, subpath).toEqual([ownerSpecifier]);
-      // Opt-in features keep their owner package as an optional peer.
       expect({ ...manifest.dependencies, ...manifest.peerDependencies }[ownerPackage], subpath).toBeDefined();
     }
   });
@@ -387,7 +368,6 @@ describe("framework package contract", () => {
     });
 
     for (const value of Object.values(manifest.exports)) {
-      // A browser script, such as `./page/pill.js`, has only a `default` target.
       const target = String(value) === value ? value : Reflect.get(Object(value), "import") ?? Reflect.get(Object(value), "default");
       if (String(target) !== target) throw new TypeError("Expected an export target.");
       if (target === "./package.json") continue;
@@ -502,7 +482,6 @@ describe("framework package contract", () => {
     expect(consoleFrame).toContain("min-height: 0");
     expect(consoleFrame).not.toContain("min-height: 32rem");
     expect(consolePage).toContain("<ConsoleSessionNavbar");
-    // A desktop session uses the AgentSession header. Phones keep the session navbar and its details slideover.
     expect(consolePage.split("<ConsoleSessionNavbar").length).toBe(2);
     expect(consolePage).toContain('<ConsoleSessionNavbar\n              v-if="!(isDesktop && selectedInvocationId)"');
     expect(consolePage).toContain('<ConsoleAgentSession\n            v-if="isDesktop && selectedInvocationId"');
@@ -529,7 +508,6 @@ describe("framework package contract", () => {
       `${packageRoot}/dist/console/runtime/components/console-agent-session.vue`,
       "utf8",
     );
-    // The AgentSession panel is the only panel, so its inspector surfaces do not maximize.
     expect(consoleAgentSession).toContain(':maximizable="false"');
     expect(consoleSessionNavbar).toContain('data-part="session-details-toggle"');
     expect(consoleSessionNavbar).toContain(':disabled="!hasSelection"');
@@ -543,7 +521,6 @@ describe("framework package contract", () => {
     );
     expect(consoleClientMain).toContain("void loadSections().then((installed) => {");
     expect(consoleClientMain).not.toContain("const installed = await loadSections()");
-    // The section check runs after the navigation commits, so a fast sections answer cannot miss the route it checks.
     expect(consoleClientMain).toMatch(/router\.afterEach\(\(to, _from, failure\) => \{[\s\S]*?void loadSections\(\)\.then/);
     expect(consoleClientMain.split("router.afterEach(")[0]).not.toContain("void loadSections()");
     const sessionInspector = readFileSync(
@@ -691,7 +668,6 @@ describe("framework package contract", () => {
     expect(consolePage).not.toContain("route.query.agent");
     expect(consolePage).not.toContain("<UApp");
     expect(consolePage).toContain(".vitehub-console");
-    // Nuxt serves the standalone Console page, so the package ships no Nuxt pages.
     expect(existsSync(`${packageRoot}/dist/console/runtime/pages`)).toBe(false);
     expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-blob.vue`)).toBe(
       true,
@@ -768,7 +744,6 @@ describe("framework package contract", () => {
     );
     expect(existsSync(`${packageRoot}/dist/console/runtime/public/console`)).toBe(false);
     expect(consoleRpcSource).not.toContain("devframe/adapters/h3");
-    // Only the Nuxt cloudflare preset references these declarations, so an app that wants them installs them.
     expect(manifest.dependencies).not.toHaveProperty("@cloudflare/workers-types");
     expect(manifest.peerDependencies).toHaveProperty("@cloudflare/workers-types");
     expect(manifest.dependencies).toHaveProperty("h3");
@@ -798,7 +773,6 @@ describe("framework package contract", () => {
         throw new TypeError("Expected the Console config hook.");
       const config = { root };
 
-      // Open access is for development. A production build refuses it.
       await Reflect.apply(configHandler, plugin, [
         config,
         { command: "serve", mode: "development" },
@@ -817,10 +791,8 @@ describe("framework package contract", () => {
         expect(existsSync(handler), handler).toBe(true);
       }
       expect(Reflect.get(Object(nitro), "publicAssets")).toBeUndefined();
-      // The ViteHub Console serves the Console segment of the pill and the account menu from these built files.
       expect(existsSync(`${packageRoot}/dist/console/runtime/page-tool/page-tool.js`)).toBe(true);
       expect(existsSync(`${packageRoot}/dist/console/runtime/page-tool/account.js`)).toBe(true);
-      // The ViteHub Console serves these skills to `npx skills add <console>`.
       const skillsDir = `${packageRoot}/dist/console-skills`;
       expect(existsSync(`${packageRoot}/dist/console/runtime/public`)).toBe(false);
       const skillsIndex: { skills: Array<{ name: string, files: string[] }> } = JSON.parse(readFileSync(`${skillsDir}/index.json`, "utf8"));

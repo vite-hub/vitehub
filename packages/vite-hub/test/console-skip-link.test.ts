@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 vi.mock("../src/console/runtime/components/console-rail.vue", () => ({
   default: defineComponent({ setup: () => () => h("nav", [h("button", "Agents")]) }),
 }))
-// The header row renders its title in a `header` without the `h1`, so the Blob-shaped page has no heading.
 vi.mock("../src/console/runtime/components/console-dashboard-navbar.vue", () => ({
   default: defineComponent({ setup: (_props, { slots }) => () => h("header", slots.title?.()) }),
 }))
@@ -59,7 +58,6 @@ describe("Console skip link", () => {
     finally { app.unmount() }
   })
 
-  // Focus never lands on a container, so the focus ring never frames the whole page.
   it("moves focus to the hidden content target when the page content has no control", async () => {
     const { app, link } = await mount(`<main><h1>Overview</h1></main>`)
     try {
