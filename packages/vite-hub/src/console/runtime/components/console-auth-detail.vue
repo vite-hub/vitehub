@@ -16,6 +16,7 @@ import ConsolePropertyList from "./console-property-list.vue";
 import ConsoleSection from "./console-section.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleValue from "./console-value.vue";
+import ConsoleDialog from "./console-dialog.vue";
 const props = defineProps<{ id?: string; description: AuthConsoleDescription }>();
 const emit = defineEmits<{ close: []; changed: [] }>();
 const detail = shallowRef<AuthConsoleUserDetail>();
@@ -149,11 +150,12 @@ async function stopImpersonating() {
 }
 </script>
 <template>
-  <USlideover
+  <ConsoleDialog
     v-model:open="open"
+    sheet
     :title="detail?.user.name || 'User details'"
     :description="detail?.user.email || 'Profile and access'"
-    :ui="{ content: 'max-w-xl', body: 'p-0' }"
+    :ui="{ body: 'p-0 sm:px-6 sm:py-1 sm:last:pb-6' }"
   >
     <template #body>
       <ConsoleState v-if="error" :error="error" title="Could not load user" :retry="refresh" />
@@ -375,5 +377,5 @@ async function stopImpersonating() {
         @changed="changed"
       />
     </template>
-  </USlideover>
+  </ConsoleDialog>
 </template>

@@ -57,6 +57,7 @@ import { formatConsoleUsageCost } from "./console-usage-model";
 import { refreshCapabilityFilteredInvocations, useConsoleSessionBootstrap } from "./console-session-bootstrap";
 import "./console-session.css";
 import "./invocation/invocation.css";
+import ConsoleDialog from "./console-dialog.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -1453,12 +1454,12 @@ onBeforeUnmount(() => {
               :profiles="selectedAgentInvocation.profiles"
               @started="selectStartedInvocation"
             />
-            <USlideover
+            <ConsoleDialog
               v-if="!isDesktop && invocationView"
               v-model:open="detailsOpen"
-              side="right"
+              sheet
               title="Session details"
-              :ui="{ content: 'w-full max-w-sm p-0' }"
+              :ui="{ content: 'max-w-sm sm:max-w-md' }"
             >
               <template #content>
                 <ConsoleSessionInspector
@@ -1475,7 +1476,7 @@ onBeforeUnmount(() => {
                   @focus-activity="selectActivity"
                 />
               </template>
-            </USlideover>
+            </ConsoleDialog>
           </div>
           </div>
         </div>

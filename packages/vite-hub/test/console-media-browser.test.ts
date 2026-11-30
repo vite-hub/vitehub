@@ -12,15 +12,18 @@ vi.mock("../src/console/runtime/client/request", async importOriginal => ({
   ...await importOriginal<typeof import("../src/console/runtime/client/request")>(),
   requestConsole: mocks.request,
 }))
+vi.mock("../src/console/runtime/components/console-menu.vue", async () => {
+  const { defineComponent, h } = await import("vue")
+  return { default: defineComponent({
+    props: ["items"],
+    setup: (props, { slots }) => () => h("div", [slots.default?.({ open: false }), ...props.items.flat().map((item: { label: string }) => h("span", item.label))]),
+  }) }
+})
 
 const slot = defineComponent({ setup: (_props, { slots }) => () => h("div", slots.default?.()) })
 const button = defineComponent({
   props: ["label"],
   setup: (props, { slots }) => () => h("button", props.label ?? slots.default?.()),
-})
-const menu = defineComponent({
-  props: ["items"],
-  setup: (props, { slots }) => () => h("div", [slots.default?.(), ...props.items.flat().map((item: { label: string }) => h("span", item.label))]),
 })
 
 const tabs = defineComponent({
@@ -43,10 +46,9 @@ it.each([
     : { ...listing, blobs: [object], stores: ["default"] })
   const client = content ? createConsoleMediaClient("/media", "content") : createConsoleBlobMediaClient("/blob", { readOnly, store: "default" })
   const app = createApp(ConsoleMediaBrowser, { client, mode: "page", selected: ["one.txt"] })
-  for (const name of ["UAlert", "UCheckbox", "UEmpty", "UIcon", "UInput", "UModal", "UPopover", "USelect", "USkeleton", "UTooltip"]) app.component(name, slot)
+  for (const name of ["UAlert", "UCheckbox", "UEmpty", "UIcon", "UInput", "UPopover", "USelect", "USkeleton", "UTooltip"]) app.component(name, slot)
   app.component("UButton", button)
   app.component("UTabs", tabs)
-  app.component("UDropdownMenu", menu)
   // SAFETY: This test runs in happy-dom, whose window is the global scope.
   const { document } = globalThis as unknown as Pick<Window, "document">
   const container = document.createElement("div")
@@ -69,10 +71,9 @@ it("shows the grid as a list of controls and exposes the picked file", async () 
   mocks.request.mockResolvedValue({ blobs: [object], folders: [], hasMore: false, store: "default", stores: ["default"] })
   const client = createConsoleBlobMediaClient("/blob", { readOnly: true, store: "default" })
   const app = createApp(ConsoleMediaBrowser, { client, defaultView: "grid", mode: "picker", selected: ["one.png"] })
-  for (const name of ["UAlert", "UCheckbox", "UEmpty", "UIcon", "UInput", "UModal", "UPopover", "USelect", "USkeleton", "UTooltip"]) app.component(name, slot)
+  for (const name of ["UAlert", "UCheckbox", "UEmpty", "UIcon", "UInput", "UPopover", "USelect", "USkeleton", "UTooltip"]) app.component(name, slot)
   app.component("UButton", button)
   app.component("UTabs", tabs)
-  app.component("UDropdownMenu", menu)
   // SAFETY: This test runs in happy-dom, whose window is the global scope.
   const { document } = globalThis as unknown as Pick<Window, "document">
   const container = document.createElement("div")

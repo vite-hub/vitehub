@@ -15,6 +15,7 @@ import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 
 interface SchemaLine {
   id: string;
@@ -562,8 +563,9 @@ onBeforeUnmount(() => {
         </div>
       </main>
     </UDashboardPanel>
-    <USlideover
+    <ConsoleDialog
       v-model:open="rowOpen"
+      sheet
       :title="rowTitle"
       :description="selectedTable ? `${selectedTable.name} · ${database?.database}` : undefined"
       :ui="{ content: 'sm:max-w-xl' }"
@@ -597,7 +599,7 @@ onBeforeUnmount(() => {
           </div>
         </dl>
       </template>
-    </USlideover>
+    </ConsoleDialog>
 </template>
 
 <style scoped>

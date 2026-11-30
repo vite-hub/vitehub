@@ -33,6 +33,7 @@ import ConsoleState from "./console-state.vue";
 
 import type { ConsoleDocumentCollection, ConsoleDocumentPage, ConsoleDocumentPublishExpectation, ConsoleDocumentsClient, ConsoleDocumentSummary, ConsoleListState } from "../client/documents";
 import type { ConsoleDocumentSetup } from "../definitions";
+import ConsolePopover from "./console-popover.vue";
 
 const props = defineProps<{
   changes: number;
@@ -336,7 +337,7 @@ onBeforeUnmount(() => {
   <ConsolePageHeader :title="collection.label" :description="collection.path">
     <template #right>
       <Status v-if="publishing" label="Publishing…" pulse />
-      <UPopover v-if="collection.access.publish && pendingChanges" v-model:open="publishOpen">
+      <ConsolePopover v-if="collection.access.publish && pendingChanges" v-model:open="publishOpen">
         <UButton variant="outline" label="Publish" :loading="publishing" :disabled="loading" :aria-label="`Publish ${pendingChanges} ${pendingChanges === 1 ? 'change' : 'changes'}`">
           <template #trailing>
             <UBadge size="sm" class="tabular-nums"><RollNumber :value="pendingChanges" /></UBadge>
@@ -355,7 +356,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </template>
-      </UPopover>
+      </ConsolePopover>
       <UButton v-if="collection.access.write" icon="i-lucide-plus" label="New" @click="create" />
     </template>
   </ConsolePageHeader>

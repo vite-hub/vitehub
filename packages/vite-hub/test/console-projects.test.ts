@@ -582,7 +582,6 @@ describe("account Console", () => {
     const { default: ConsoleAccountSetup } = await import("../src/console/runtime/components/console-account-setup.vue")
     const app = createSSRApp(ConsoleAccountSetup, { project: gate.project, problem: gate.problem })
     app.component("UButton", defineComponent({ props: { label: String }, setup: props => () => h("button", props.label) }))
-    app.component("UModal", { render: () => null })
     const html = await renderToString(app)
     const prompt = /data-slot="copy-prompt-text">([^<]*)<\/p>/.exec(html)?.[1]
     expect(prompt).toContain(diagnostic)

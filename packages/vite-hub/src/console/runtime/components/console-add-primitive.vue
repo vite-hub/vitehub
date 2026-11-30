@@ -10,6 +10,7 @@ import { useConsoleToast } from "../client/toast";
 import { consolePrimitives } from "../sections";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 
 /**
  * Lists the primitives that the app does not use yet. A chosen primitive shows a prompt for a coding agent first, and
@@ -49,7 +50,7 @@ function copyFailed(): void {
 </script>
 
 <template>
-  <UModal
+  <ConsoleDialog
     v-model:open="consoleAddPrimitiveOpen"
     :title="title"
     :description="chosen ? chosen.pitch : 'Pick one. The Console gives you a prompt for your coding agent.'"
@@ -138,7 +139,7 @@ function copyFailed(): void {
         <UButton color="neutral" variant="outline" trailing-icon="i-lucide-arrow-up-right" label="Docs" :to="chosen.docs" target="_blank" rel="noreferrer" />
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>
 
 <style>

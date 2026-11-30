@@ -2,6 +2,7 @@
 import { ref, watch } from "vue";
 
 import { renameAccountProject } from "../client/project-session";
+import ConsoleDialog from "./console-dialog.vue";
 
 /**
  * Renames an app of the team in the Console. The link, its key, and the app stay the same. Without a name, the Console
@@ -38,7 +39,7 @@ async function save(): Promise<void> {
 </script>
 
 <template>
-  <UModal
+  <ConsoleDialog
     v-model:open="open"
     title="Rename app"
     description="Everyone in the team sees this name. The app and its variable do not change."
@@ -63,5 +64,5 @@ async function save(): Promise<void> {
         <UButton type="submit" form="vitehub-account-rename" label="Save" :loading="busy" :disabled="name.trim() === (label ?? '')" />
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>

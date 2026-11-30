@@ -19,6 +19,7 @@ import ConsoleState from "./console-state.vue";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 
 const descriptionSchema = v.object({
   entries: v.array(
@@ -317,8 +318,9 @@ onBeforeUnmount(() => request?.abort());
         </main>
       </div>
     </UDashboardPanel>
-    <USlideover
+    <ConsoleDialog
       v-model:open="detailOpen"
+      sheet
       :title="(selected && consoleEnvName(selected)) || 'Undisclosed name'"
       description="Declaration details"
       :ui="{ title: 'font-mono text-sm', description: 'sr-only' }"
@@ -326,5 +328,5 @@ onBeforeUnmount(() => request?.abort());
       <template #body
         ><ConsoleEnvDetails v-if="selected" :entry="selected" :status="selected && status(selected)" :supplied-by="selected && statuses?.get(selected)?.name"
       /></template>
-    </USlideover>
+    </ConsoleDialog>
 </template>

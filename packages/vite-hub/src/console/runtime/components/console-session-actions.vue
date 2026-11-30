@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 
 import { deleteConsoleInvocation, startConsoleAgentInvocation } from "../client/invocation";
+import ConsolePopover from "./console-popover.vue";
 
 export type ConsoleSessionRerun =
   | { available: true; invokerProfileId?: string; prompt: string }
@@ -122,7 +123,7 @@ async function deleteInvocation(): Promise<void> {
       @click="rerunInvocation"
     />
   </UTooltip>
-  <UPopover
+  <ConsolePopover
     v-model:open="confirmOpen"
     :content="{ align: 'end', collisionPadding: 12 }"
     :ui="{ content: 'w-64 max-w-[calc(100vw-1.5rem)] p-3' }"
@@ -154,5 +155,5 @@ async function deleteInvocation(): Promise<void> {
         </div>
       </div>
     </template>
-  </UPopover>
+  </ConsolePopover>
 </template>

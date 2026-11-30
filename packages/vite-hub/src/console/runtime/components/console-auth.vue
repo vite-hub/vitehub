@@ -34,6 +34,7 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleSection from "./console-section.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 const props = defineProps<{ sectionsBase: string }>();
 // The rail's Search button and Cmd+K open the search of the page. Its API routes sit next to the sections route.
 const apiBase = props.sectionsBase.replace(/\/sections$/, "");
@@ -561,7 +562,8 @@ onBeforeUnmount(() => {
       @close="action = undefined"
       @changed="refresh"
     />
-    <USlideover
+    <ConsoleDialog
+      sheet
       :open="Boolean(selectedOrgId)"
       :title="orgName ?? 'Organization'"
       description="Members and pending invitations"
@@ -633,7 +635,7 @@ onBeforeUnmount(() => {
           </div></template
         ></template
       >
-    </USlideover>
+    </ConsoleDialog>
 </template>
 <style scoped>
 .auth-table th {

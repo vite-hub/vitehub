@@ -6,6 +6,7 @@ import { consoleLinkPrompt } from "../client/prompts/link";
 import ConsoleAccountLinkKind from "./console-account-link-kind.vue";
 import ConsoleAccountSnippet from "./console-account-snippet.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleDialog from "./console-dialog.vue";
 
 /**
  * Link an app to the active team of an `account` Console. The Console server makes the token, and the Console then
@@ -49,7 +50,7 @@ async function link(): Promise<void> {
 </script>
 
 <template>
-  <UModal v-model:open="open" title="Link an app" :description="description" :ui="{ content: 'sm:max-w-[440px]' }">
+  <ConsoleDialog v-model:open="open" title="Link an app" :description="description" :ui="{ content: 'sm:max-w-[440px]' }">
     <template #body>
       <form id="vitehub-account-link" class="grid gap-6" @submit.prevent="link">
         <div class="grid gap-4">
@@ -79,5 +80,5 @@ async function link(): Promise<void> {
         <UButton type="submit" form="vitehub-account-link" :label="kind === 'site' ? 'Register site' : 'Link app'" :loading="busy" />
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>

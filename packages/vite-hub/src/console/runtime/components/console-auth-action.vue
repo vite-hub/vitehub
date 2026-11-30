@@ -11,6 +11,7 @@ import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
 import { consoleDurationWords } from "../client/format";
 import { useConsoleToast } from "../client/toast";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 const props = defineProps<{
   action?: AuthConsoleAction;
   userId?: string;
@@ -157,11 +158,11 @@ async function submit() {
 }
 </script>
 <template>
-  <UModal
+  <ConsoleDialog
     v-model:open="open"
     :title="copy.title"
     :description="copy.description"
-    :content="{ role: destructive ? 'alertdialog' : 'dialog' }"
+    :role="destructive ? 'alertdialog' : 'dialog'"
     :dismissible="!pending"
     :close="!pending && !destructive"
   >
@@ -237,5 +238,5 @@ async function submit() {
         </div>
       </form>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>

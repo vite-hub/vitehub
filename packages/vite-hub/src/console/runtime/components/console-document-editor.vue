@@ -69,6 +69,8 @@ import type { ConsoleLivePerson, ConsoleLiveReset } from "../client/live";
 import type { ConsoleLocalVersion, ConsolePreviewView, ConsolePreviewViewport } from "../client/preview";
 import ConsoleConfirm from "./console-confirm.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
+import ConsoleMenu from "./console-menu.vue";
 
 /**
  * Edits one document as a page: a large title, the fields as property rows, then the body. Drafts save on their own
@@ -2121,7 +2123,7 @@ const menuItems = computed(() => [[
           </Status>
         </UTooltip>
       </span>
-      <UDropdownMenu
+      <ConsoleMenu
         v-if="canWrite && (base || local) && !creating && !missing && !deleted && !loadError && !locale"
         :items="editingItems"
         :content="{ align: 'end' }"
@@ -2136,7 +2138,7 @@ const menuItems = computed(() => [[
         >
           <span class="hidden sm:inline">{{ local ? "Local only" : "Collaborative" }}</span>
         </UButton>
-      </UDropdownMenu>
+      </ConsoleMenu>
       <!-- The preview frame shows pages of the Console origin. A Console on another origin opens the page in a new tab. -->
       <UTooltip v-if="remote && base && !creating && !missing && !locale" :text="base.url ? 'Open the page with the saved draft in a new tab' : 'Set url on the collection to preview its pages'" :content="{ side: 'bottom' }">
         <UButton
@@ -2185,14 +2187,14 @@ const menuItems = computed(() => [[
             @click="publish"
           />
         </UTooltip>
-        <UDropdownMenu
+        <ConsoleMenu
           v-if="state !== 'deleted' && !local && !locale"
           :items="publishMenu"
           :content="{ align: 'end' }"
           :ui="{ content: 'max-w-72', itemDescription: 'whitespace-normal!' }"
         >
           <UButton icon="i-lucide-chevron-down" aria-label="More publish options" :disabled="Boolean(conflict) || publishing || Boolean(errorCount)" :loading="scheduling" class="border-s border-(--ui-bg)/25" />
-        </UDropdownMenu>
+        </ConsoleMenu>
       </UFieldGroup>
       <UTooltip v-if="!creating && !missing" text="Outline and history" :content="{ side: 'bottom' }">
         <UButton
@@ -2204,9 +2206,9 @@ const menuItems = computed(() => [[
           @click="setPanel(panel ? undefined : hasBody ? 'outline' : 'history')"
         />
       </UTooltip>
-      <UDropdownMenu v-if="!missing" :items="menuItems" :content="{ align: 'end' }">
+      <ConsoleMenu v-if="!missing" :items="menuItems" :content="{ align: 'end' }">
         <UButton variant="ghost" icon="i-lucide-ellipsis" aria-label="More actions" />
-      </UDropdownMenu>
+      </ConsoleMenu>
     </template>
   </ConsolePageHeader>
 
@@ -2528,7 +2530,7 @@ const menuItems = computed(() => [[
   </template>
   </div>
 
-  <UModal
+  <ConsoleDialog
     :open="conflictOpen && Boolean(conflict)"
     :title="`This ${noun.toLowerCase()} changed since you opened it`"
     description="Someone saved a newer version, so saving paused. Compare it with yours, then choose which one to keep."
@@ -2552,9 +2554,9 @@ const menuItems = computed(() => [[
         <UButton color="error" label="Overwrite with mine" :loading="saving" @click="keepMine" />
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal
+  <ConsoleDialog
     :open="localExitOpen"
     title="Apply your local edits?"
     description="Collaborative edits the shared draft. Save your local edits to it first, or discard them."
@@ -2571,9 +2573,9 @@ const menuItems = computed(() => [[
         <UButton label="Apply to shared draft" :loading="applyingLocal" @click="applyLocal()" />
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal
+  <ConsoleDialog
     :open="Boolean(localConflict)"
     :title="localConflict && 'failed' in localConflict ? 'Couldn\'t read the shared draft' : localConflict && !localConflict.theirs ? 'The shared draft was deleted' : 'The shared draft changed'"
     :description="localConflict && 'failed' in localConflict
@@ -2606,9 +2608,9 @@ const menuItems = computed(() => [[
         </template>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal
+  <ConsoleDialog
     :open="sharedPublishOpen"
     title="Publish the shared draft?"
     description="This publishes the shared draft that everyone edits. Your local edits are not part of it and stay in this tab."
@@ -2636,9 +2638,9 @@ const menuItems = computed(() => [[
         <UButton label="Publish shared draft" :disabled="!sharedPublish?.draft" :loading="publishing" @click="publishShared" />
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal
+  <ConsoleDialog
     :open="siteConflictOpen"
     title="This page also changed on the site"
     description="It changed on the site after your draft started from it, for example with a Git commit. Publishing your draft would erase that change, so nothing was published. Compare them and choose what to keep."
@@ -2672,9 +2674,9 @@ const menuItems = computed(() => [[
         <UButton :label="siteConflict?.shared ? 'Keep the shared draft' : 'Keep my draft'" :disabled="!siteConflict" :loading="resolvingSite" @click="resolveSiteConflict('draft')" />
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal
+  <ConsoleDialog
     :open="leaseDialogOpen"
     :title="holderLive ? holderName : holderName === 'You' ? 'You\'re editing this in another tab' : `${holderName} is editing this page`"
     :description="holderLive
@@ -2693,9 +2695,9 @@ const menuItems = computed(() => [[
         <UButton v-else-if="canWrite && !holderLive" label="Take over" @click="takeOver" />
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal
+  <ConsoleDialog
     :open="leaseCompareOpen && Boolean(leaseCompare)"
     :title="`${holderName === 'You' ? 'Your other tab' : holderName} took over`"
     description="Removed lines are in their saved version, added lines are on your screen."
@@ -2711,9 +2713,9 @@ const menuItems = computed(() => [[
         <CopyButton :value="unsavedText" variant="outline" label="Copy mine" />
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal
+  <ConsoleDialog
     v-model:open="scheduleOpen"
     title="Schedule publishing"
     :description="`Publish this draft of ${title} later. Saving it again before then makes the schedule fail instead of publishing changes nobody reviewed.`"
@@ -2736,9 +2738,9 @@ const menuItems = computed(() => [[
         <UButton label="Schedule" :disabled="!scheduleAt || scheduleInPast" :loading="scheduling" @click="scheduleDraft" />
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
-  <UModal
+  <ConsoleDialog
     :open="markOpen"
     :title="`Mark the ${consoleLocaleName(locale ?? '')} translation as up to date?`"
     :description="`Check that it matches the ${consoleLocaleName(sourceLocale ?? '')} version below. The translation then records this version as its source.`"
@@ -2760,7 +2762,7 @@ const menuItems = computed(() => [[
         <UButton label="Mark as up to date" :disabled="!markSource?.source" :loading="saving" @click="markCurrent" />
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 
   <ConsoleConfirm
     v-model:open="deleteOpen"
@@ -2772,7 +2774,7 @@ const menuItems = computed(() => [[
     @confirm="remove"
   />
 
-  <USlideover v-model:open="historyOpen" title="History" :description="`Saves and publishes of ${id}`" :ui="{ content: 'sm:max-w-xl', footer: 'justify-end' }">
+  <ConsoleDialog v-model:open="historyOpen" sheet title="History" :description="`Saves and publishes of ${id}`" :ui="{ content: 'sm:max-w-xl', footer: 'justify-end' }">
     <template #body>
       <div v-if="preview" class="grid gap-3">
         <div class="flex items-center gap-2">
@@ -2802,5 +2804,5 @@ const menuItems = computed(() => [[
     <template v-if="preview?.document && editable && !local" #footer>
       <UButton icon="i-lucide-rotate-ccw" label="Restore this version" :loading="restoring" @click="restore" />
     </template>
-  </USlideover>
+  </ConsoleDialog>
 </template>

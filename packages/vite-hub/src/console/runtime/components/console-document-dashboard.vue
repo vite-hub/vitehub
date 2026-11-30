@@ -32,6 +32,7 @@ import type { ConsoleDocumentCollection, ConsoleDocumentSetup } from "../definit
 import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import ConsoleState from "./console-state.vue";
+import ConsolePopover from "./console-popover.vue";
 
 /**
  * The dashboard of a document editor section: counts by state, the changes that wait for a publish, the scheduled
@@ -209,7 +210,7 @@ async function publishAll(): Promise<void> {
 <template>
   <ConsolePageHeader :title="setup?.sourceHeadsOnly ? 'Content' : label">
     <template #right>
-      <UPopover v-if="canPublishAny && publishable.length" v-model:open="publishOpen">
+      <ConsolePopover v-if="canPublishAny && publishable.length" v-model:open="publishOpen">
         <UButton label="Publish" :loading="publishing" :aria-label="`Publish ${publishable.length} ${publishable.length === 1 ? 'change' : 'changes'}`">
           <template #trailing>
             <span class="tabular-nums opacity-70">{{ publishable.length }}</span>
@@ -227,7 +228,7 @@ async function publishAll(): Promise<void> {
             </div>
           </div>
         </template>
-      </UPopover>
+      </ConsolePopover>
     </template>
   </ConsolePageHeader>
 

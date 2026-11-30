@@ -26,11 +26,13 @@ import ConsoleMediaDialog from "./console-media-dialog.vue";
 import ConsoleLoading from "./console-loading.vue";
 import Icon from "./console-icon.vue";
 
-import type { DropdownMenuItem, EditorCustomHandlers, EditorToolbarItem } from "@nuxt/ui";
+import type { EditorCustomHandlers, EditorToolbarItem } from "@nuxt/ui";
 import type { Editor, JSONContent } from "@tiptap/vue-3";
 import type { ConsoleMediaItem, ConsoleMediaPicker } from "../client/media";
 import type { ConsoleDocumentComponent } from "../definitions";
 import type * as Y from "yjs";
+import ConsoleMenu from "./console-menu.vue";
+import type { ConsoleMenuItem } from "./console-overlay";
 
 /**
  * The document body: a block editor over Markdown. Comark is the document model, so Markdown and Comark components
@@ -439,7 +441,7 @@ function applyLink(): void {
 
 // Block handle: the hovered block and its menu.
 const handleNode = shallowRef<{ node: JSONContent | null, pos: number }>();
-function blockItems(instance: Editor): DropdownMenuItem[][] {
+function blockItems(instance: Editor): ConsoleMenuItem[][] {
   const selected = handleNode.value;
   const type = selected?.node?.type;
   if (!selected || !type) return [];
@@ -456,7 +458,7 @@ function blockItems(instance: Editor): DropdownMenuItem[][] {
       { icon: "i-lucide-arrow-down", kind: "moveDown", label: "Move down", pos },
     ],
     [{ color: "error", icon: "i-lucide-trash-2", kind: "delete", label: "Delete", pos }],
-  ], customHandlers) as DropdownMenuItem[][];
+  ], customHandlers) as ConsoleMenuItem[][];
 }
 
 /** Copies a link to the section of this block: the document URL with the anchor of the heading at or above it. */
@@ -550,7 +552,7 @@ watch(editor, (instance) => {
           :class="ui.handle()"
           @click.stop="insertBelow(editor, onClick)"
         />
-        <UDropdownMenu
+        <ConsoleMenu
           v-slot="{ open }"
           :modal="false"
           :items="blockItems(editor)"
@@ -567,7 +569,7 @@ watch(editor, (instance) => {
             :active="open"
             :class="ui.handle()"
           />
-        </UDropdownMenu>
+        </ConsoleMenu>
       </UEditorDragHandle>
     </template>
     <div v-else class="vitehub-markdown-editor__content text-dimmed">Loading editor…</div>

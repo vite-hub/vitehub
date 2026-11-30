@@ -1,0 +1,159 @@
+/*
+ * The Console overlays on ui-sdk: dialogs and sheets (`console-dialog.vue`), menus (`console-menu.vue`), and popovers
+ * (`console-popover.vue`). They look as Nuxt UI's `UModal`, `USlideover`, `UDropdownMenu`, and `UPopover` did with the
+ * ViteHub theme. A dialog can hold Nuxt UI components, so it is not a `.ui-sdk` scope root and has its own classes. The
+ * classes are in the components layer, so the utility classes that a caller passes in `ui` or `class` win.
+ */
+@layer components {
+  .console-dialog__backdrop {
+    @apply fixed inset-0 bg-black/40 dark:bg-black/60;
+  }
+
+  .console-dialog__backdrop--sheet {
+    @apply bg-elevated/75 dark:bg-elevated/75;
+  }
+
+  .console-dialog {
+    @apply fixed flex flex-col overflow-hidden border-0 bg-default p-0 text-default focus:outline-none;
+  }
+
+  /* The modal centers without a transform, so a Nuxt UI menu inside it stays fixed to the viewport. */
+  .console-dialog--modal {
+    @apply inset-0 m-auto h-fit max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md rounded-xl shadow-(--vh-shadow-dialog) sm:max-h-[calc(100dvh-4rem)];
+  }
+
+  .console-dialog--sheet {
+    @apply inset-y-0 start-auto end-0 m-0 h-auto max-h-none w-full max-w-none sm:max-w-md sm:shadow-lg sm:ring sm:ring-default;
+  }
+
+  .console-dialog__header {
+    @apply flex min-h-0 shrink-0 items-center gap-1.5 px-4 pt-4 pb-2 last:pb-4 sm:px-6 sm:pt-6 sm:pb-3 sm:last:pb-6;
+  }
+
+  .console-dialog__title {
+    @apply font-semibold text-highlighted;
+  }
+
+  .console-dialog__description {
+    @apply mt-1 text-sm text-muted;
+  }
+
+  .console-dialog__close {
+    @apply ms-auto -me-1 -mt-1 inline-flex shrink-0 items-center self-start rounded-md p-1.5 text-default transition-[color,background-color,box-shadow] duration-150 ease-out hover:bg-elevated focus:outline-none focus-visible:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent motion-reduce:transition-none;
+  }
+
+  .console-dialog__close-icon {
+    @apply size-4 shrink-0 opacity-80;
+  }
+
+  .console-dialog__body {
+    @apply flex-1 overflow-y-auto px-4 py-1 last:pb-4 sm:px-6 sm:py-1 sm:last:pb-6;
+  }
+
+  .console-dialog__footer {
+    @apply flex items-center justify-end gap-2 px-4 pt-3 pb-4 sm:px-6 sm:pt-5 sm:pb-6;
+  }
+
+  .console-menu,
+  .console-popover {
+    @apply rounded-xl bg-(--vh-floating) text-default shadow-(--vh-shadow-floating) backdrop-blur-md focus:outline-none;
+  }
+
+  .console-menu {
+    @apply flex max-h-(--available-height) min-w-32 flex-col overflow-hidden;
+  }
+
+  .console-menu__viewport {
+    @apply relative flex-1 scroll-py-1 divide-y divide-default overflow-y-auto;
+  }
+
+  .console-menu__group {
+    @apply isolate p-1;
+  }
+
+  .console-menu__label {
+    @apply flex w-full items-center gap-1.5 p-1.5 text-sm font-medium text-muted;
+  }
+
+  .console-menu--sm .console-menu__label {
+    @apply text-xs;
+  }
+
+  .console-menu__separator {
+    @apply -mx-1 my-1 h-px bg-border;
+  }
+
+  .console-menu__item {
+    @apply relative flex w-full items-start gap-1.5 p-1.5 text-start text-sm text-default outline-none select-none before:absolute before:inset-px before:z-[-1] before:rounded-md data-disabled:cursor-not-allowed data-disabled:opacity-75 data-highlighted:text-highlighted data-highlighted:before:bg-elevated/50 data-open:text-highlighted data-open:before:bg-elevated/50;
+  }
+
+  .console-menu--sm .console-menu__item {
+    @apply text-xs;
+  }
+
+  .console-menu__item--active {
+    @apply text-highlighted before:bg-elevated;
+  }
+
+  .console-menu__item--error {
+    @apply text-error data-highlighted:text-error data-highlighted:before:bg-error/10 data-open:text-error data-open:before:bg-error/10;
+  }
+
+  .console-menu__icon {
+    @apply size-5 shrink-0 text-dimmed;
+  }
+
+  .console-menu--sm .console-menu__icon {
+    @apply size-4;
+  }
+
+  .console-menu__item[data-highlighted] .console-menu__icon,
+  .console-menu__item[data-open] .console-menu__icon,
+  .console-menu__item--active .console-menu__icon {
+    @apply text-default;
+  }
+
+  .console-menu__item--error .console-menu__icon {
+    @apply text-error/75;
+  }
+
+  .console-menu__item--error[data-highlighted] .console-menu__icon {
+    @apply text-error;
+  }
+
+  .console-menu__wrapper {
+    @apply flex min-w-0 flex-1 flex-col text-start;
+  }
+
+  .console-menu__item-label {
+    @apply truncate;
+  }
+
+  .console-menu__external {
+    @apply inline-block size-3 align-top text-dimmed;
+  }
+
+  .console-menu__description {
+    @apply text-clip whitespace-normal text-muted;
+  }
+
+  .console-menu__trailing {
+    @apply ms-auto inline-flex items-center gap-1.5;
+  }
+
+  .console-menu__trailing-icon {
+    @apply size-5 shrink-0;
+  }
+
+  .console-menu--sm .console-menu__trailing-icon {
+    @apply size-4;
+  }
+
+  .console-menu__kbds {
+    @apply hidden shrink-0 items-center gap-0.5 lg:inline-flex;
+  }
+
+  .console-menu__kbds kbd {
+    @apply inline-flex h-5 min-w-5 items-center justify-center rounded-sm bg-default px-1 font-sans text-[11px] font-medium text-default ring ring-accented ring-inset;
+  }
+}

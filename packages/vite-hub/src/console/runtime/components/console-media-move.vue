@@ -6,6 +6,7 @@ import { consoleFolderName } from "../client/media-library";
 
 import type { ConsoleMediaClient } from "../client/media-library";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 
 /**
  * Chooses a destination folder, and a new name when one file or folder moves. The tree loads each level when it opens.
@@ -108,7 +109,7 @@ defineExpose({
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="title">
+  <ConsoleDialog v-model:open="open" :title="title">
     <template #body>
       <form id="vitehub-media-move" class="grid gap-3" @submit.prevent="confirm">
         <UFormField v-if="props.name !== undefined" label="Name">
@@ -157,5 +158,5 @@ defineExpose({
         <UButton type="submit" form="vitehub-media-move" :label="props.name !== undefined && selected === folder ? 'Rename' : 'Move'" :disabled="unchanged" :loading="busy" />
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>

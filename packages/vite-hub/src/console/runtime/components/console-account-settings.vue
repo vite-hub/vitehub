@@ -10,6 +10,7 @@ import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -143,7 +144,7 @@ function added(value: string | undefined): string {
           </UTooltip>
         </li>
       </ul>
-      <UModal
+      <ConsoleDialog
         :open="removing !== undefined"
         title="Remove this passkey?"
         description="You can no longer sign in with it."
@@ -160,7 +161,7 @@ function added(value: string | undefined): string {
             <UButton color="error" label="Remove passkey" :loading="removeBusy" @click="removePasskey" />
           </div>
         </template>
-      </UModal>
+      </ConsoleDialog>
       <div v-if="loadProblem" role="alert" class="mt-3 flex items-center gap-2 text-sm text-error">
         The sign-in methods did not load.
         <UButton size="xs" color="neutral" variant="ghost" label="Retry" @click="load()" />

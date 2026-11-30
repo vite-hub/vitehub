@@ -36,7 +36,7 @@ it("shows a Definition catalog load failure in the page", async () => {
       plugins: [router],
       stubs: {
         ConsolePageHeader: slot, UButton: true, UDashboardPanel: slot,
-        UDashboardSidebar, UEmpty, UIcon: true, USkeleton: true, USlideover: true, UTooltip: slot,
+        UDashboardSidebar, UEmpty, UIcon: true, USkeleton: true, ConsoleDialog: true, UTooltip: slot,
       },
     },
     props: {

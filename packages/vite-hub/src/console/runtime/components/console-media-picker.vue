@@ -9,6 +9,7 @@ import ConsoleMediaBrowser from "./console-media-browser.vue";
 
 import type { ConsoleMediaItem, ConsoleMediaRequest } from "../client/media";
 import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile } from "../client/media-library";
+import ConsoleDialog from "./console-dialog.vue";
 
 /**
  * The media picker of a document editor section. **Image…** in the body and Blob reference fields open the library in a
@@ -149,7 +150,7 @@ defineExpose({ pick });
 </script>
 
 <template>
-  <UModal
+  <ConsoleDialog
     :open="open"
     :title="title"
     :description="request?.kind === 'file' ? 'Pick a file from the library, or upload one.' : 'Pick from the library, or drop images here to upload them.'"
@@ -192,5 +193,5 @@ defineExpose({ pick });
         </div>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, inject, onMounted, ref } from "vue";
 
-import type { DropdownMenuItem } from "@nuxt/ui";
 import { consoleAccountViewsKey } from "../client/account-views";
 import { canManageConsoleProjects, openConsoleProject, switchConsoleProject, useConsoleProjects } from "../client/project-session";
 import { consoleProjectHost, consoleProjectName } from "../client/projects";
@@ -11,6 +10,8 @@ import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleDocsButton from "./console-docs-button.vue";
 import ConsoleMark from "./console-mark.vue";
 import Icon from "./console-icon.vue";
+import ConsoleMenu from "./console-menu.vue";
+import type { ConsoleMenuItem } from "./console-overlay";
 
 // Only an `account` Console shows these, so they load with the Better Auth client. The page loads the view of its first
 // paint before it mounts.
@@ -37,7 +38,7 @@ const accountShell = computed(() => projects.mode === "account" && Boolean(proje
 const host = computed(() => current.value ? consoleProjectHost(current.value) : "");
 const others = computed(() => projects.projects.value.filter(project => project.id !== current.value?.id));
 const canUnlink = computed(() => projects.mode === "account" && current.value?.id && projects.account.value && canManageConsoleProjects(projects.account.value));
-const switchItems = computed<DropdownMenuItem[][]>(() => [
+const switchItems = computed<ConsoleMenuItem[][]>(() => [
   others.value.map(project => ({ label: consoleProjectName(project), description: consoleProjectHost(project), onSelect: () => switchConsoleProject(project.id) })),
   [
     { icon: "i-lucide-link", label: "Link an app", onSelect: () => { projects.linkOpen.value = true; } },
@@ -140,9 +141,9 @@ onMounted(() => {
 
       <div v-if="projects.mode !== 'embedded' && current && gate.kind !== 'empty' && gate.kind !== 'account' && gate.kind !== 'site-refused'" class="vitehub-project-gate__host">
         <span class="min-w-0 truncate font-mono">{{ current.url }}</span>
-        <UDropdownMenu :items="switchItems" :content="{ align: 'end' }" :ui="{ content: 'min-w-60', item: 'pointer-coarse:min-h-11' }">
+        <ConsoleMenu :items="switchItems" :content="{ align: 'end' }" :ui="{ content: 'min-w-60', item: 'pointer-coarse:min-h-11' }">
           <UButton variant="ghost" size="xs" trailing-icon="i-lucide-chevron-down" label="Switch project" />
-        </UDropdownMenu>
+        </ConsoleMenu>
       </div>
     </div>
     <ConsoleAccountLink v-if="projects.mode === 'account'" v-model:open="projects.linkOpen.value" :url="gate.kind === 'site-refused' ? gate.url : undefined" />

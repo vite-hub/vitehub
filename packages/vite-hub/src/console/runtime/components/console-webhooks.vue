@@ -39,6 +39,7 @@ import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleSection from "./console-section.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleDialog from "./console-dialog.vue";
 
 /**
  * The Webhooks section: the member endpoints, each webhook of `server/webhooks/`, the debounce timers that wait now, and
@@ -461,7 +462,7 @@ onBeforeUnmount(() => {
     @confirm="confirmCancel"
   />
 
-  <USlideover v-model:open="detailOpen" :title="opened?.event ?? 'Delivery'" :description="openId" :ui="{ content: 'max-w-lg' }">
+  <ConsoleDialog v-model:open="detailOpen" sheet :title="opened?.event ?? 'Delivery'" :description="openId">
     <template #body>
       <ConsoleState v-if="openedError" compact :error="openedError" title="Couldn't load the delivery" :retry="loadOpened" />
       <div v-else-if="!opened" class="grid gap-2" aria-busy="true">
@@ -500,5 +501,5 @@ onBeforeUnmount(() => {
         </section>
       </div>
     </template>
-  </USlideover>
+  </ConsoleDialog>
 </template>

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { DropdownMenuItem } from "@nuxt/ui";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "@vite-hub/ui";
 import { computed, ref, shallowRef, watch } from "vue";
 
@@ -11,6 +10,9 @@ import { useConsoleToast } from "../client/toast";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSettings from "./console-settings.vue";
+import ConsoleDialog from "./console-dialog.vue";
+import ConsoleMenu from "./console-menu.vue";
+import type { ConsoleMenuItem } from "./console-overlay";
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -137,7 +139,7 @@ async function reveal(): Promise<void> {
   revealBusy.value = false;
 }
 
-function variableActions(variable: ConsoleEnvVariable): DropdownMenuItem[][] {
+function variableActions(variable: ConsoleEnvVariable): ConsoleMenuItem[][] {
   return [
     [
       { icon: "i-lucide-eye", label: "Reveal", onSelect: () => { revealing.value = variable; } },
@@ -210,9 +212,9 @@ async function copyRevealed(): Promise<void> {
               <code class="font-mono text-sm break-all text-highlighted">{{ variable.name }}</code>
               <span class="truncate text-xs text-muted"><ConsoleRelativeTime prefix="Updated" :value="variable.updatedAt" /></span>
             </span>
-            <UDropdownMenu v-if="canWrite" :items="variableActions(variable)" :content="{ align: 'end' }">
+            <ConsoleMenu v-if="canWrite" :items="variableActions(variable)" :content="{ align: 'end' }">
               <UButton icon="i-lucide-ellipsis" size="sm" color="neutral" variant="ghost" class="vitehub-account-row-action text-muted hover:text-highlighted" :aria-label="`Actions for ${variable.name}`" />
-            </UDropdownMenu>
+            </ConsoleMenu>
           </li>
         </ul>
         <div v-if="loadProblem" role="alert" class="flex items-center gap-2 text-sm text-error">
@@ -233,7 +235,7 @@ async function copyRevealed(): Promise<void> {
       </section>
     </template>
 
-    <UModal
+    <ConsoleDialog
       :open="editing !== undefined"
       :title="editing?.replace ? `Replace ${editing.name}` : `Add value to ${stage}`"
       description="The Console encrypts the value. It shows it again only after a reveal, which it logs."
@@ -259,9 +261,9 @@ async function copyRevealed(): Promise<void> {
           <UButton type="submit" form="vitehub-env-value" :label="editing?.replace ? 'Replace value' : 'Save value'" :loading="editBusy" />
         </div>
       </template>
-    </UModal>
+    </ConsoleDialog>
 
-    <UModal
+    <ConsoleDialog
       :open="revealing !== undefined"
       :title="revealed === undefined ? `Reveal ${revealing?.name ?? 'this value'}?` : revealing?.name"
       :description="revealed === undefined ? 'The Console logs that you read it.' : 'Close this dialog when you are done. The page forgets the value.'"
@@ -283,9 +285,9 @@ async function copyRevealed(): Promise<void> {
           <UButton v-else label="Done" @click="closeReveal" />
         </div>
       </template>
-    </UModal>
+    </ConsoleDialog>
 
-    <UModal
+    <ConsoleDialog
       :open="removing !== undefined"
       :title="`Delete ${removing?.name ?? 'this value'} from ${stage}?`"
       description="The next pull or deploy does not get it. The activity keeps the record."
@@ -298,6 +300,6 @@ async function copyRevealed(): Promise<void> {
           <UButton color="error" label="Delete value" :loading="removeBusy" @click="remove" />
         </div>
       </template>
-    </UModal>
+    </ConsoleDialog>
   </ConsoleSettings>
 </template>

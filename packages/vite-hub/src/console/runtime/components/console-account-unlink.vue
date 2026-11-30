@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 
 import { forgetConsoleProject, useConsoleProjects } from "../client/project-session";
+import ConsoleDialog from "./console-dialog.vue";
 
 const props = defineProps<{ projectId: string, name: string }>();
 const open = defineModel<boolean>("open", { required: true });
@@ -31,7 +32,7 @@ async function unlink(): Promise<void> {
 </script>
 
 <template>
-  <UModal
+  <ConsoleDialog
     v-model:open="open"
     :title="`Unlink ${name}?`"
     :description="`${keyed ? 'The Console key stops working. ' : ''}Hosted comment threads and replies for this app are permanently deleted.`"
@@ -47,5 +48,5 @@ async function unlink(): Promise<void> {
         <UButton color="error" label="Unlink and delete comments" :loading="busy" @click="unlink" />
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>

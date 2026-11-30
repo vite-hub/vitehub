@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 
-import type { DropdownMenuItem } from "@nuxt/ui";
 import { useCopy } from "@vite-hub/ui";
 
 import type { ConsoleAccountAppStatus, ConsoleAccountCheck, ConsoleAccountProject } from "../client/account";
@@ -20,6 +19,8 @@ import ConsoleAppLogo from "./console-app-logo.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import Icon from "./console-icon.vue";
+import ConsoleMenu from "./console-menu.vue";
+import type { ConsoleMenuItem } from "./console-overlay";
 
 const props = defineProps<{
   status: Record<string, ConsoleAccountAppStatus>;
@@ -90,8 +91,8 @@ async function copySiteEntry(app: ConsoleAccountProject): Promise<void> {
   else toast.error("Couldn't copy the link.");
 }
 
-function appActions(app: ConsoleAccountProject): DropdownMenuItem[][] {
-  const copy: DropdownMenuItem = { icon: "i-lucide-copy", label: app.publicKey === null ? "Copy site URL" : "Copy the /_vitehub link", onSelect: () => void copySiteEntry(app) };
+function appActions(app: ConsoleAccountProject): ConsoleMenuItem[][] {
+  const copy: ConsoleMenuItem = { icon: "i-lucide-copy", label: app.publicKey === null ? "Copy site URL" : "Copy the /_vitehub link", onSelect: () => void copySiteEntry(app) };
   return [[copy], ...(manage.value ? [[{ icon: "i-lucide-pencil", label: "Rename app", onSelect: () => askRename(app) }], [{ icon: "i-lucide-unlink", label: "Unlink app", color: "error" as const, onSelect: () => askUnlink(app) }]] : [])];
 }
 
@@ -234,9 +235,9 @@ async function link(): Promise<void> {
                     <UTooltip :text="`Open ${row.identity.host} with your tools`">
                       <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-external-link" label="Visit" :to="siteEntry(row.app)" target="_blank" rel="noopener" :aria-label="`Open ${row.identity.host} with your tools`" />
                     </UTooltip>
-                    <UDropdownMenu :items="appActions(row.app)" :content="{ align: 'end' }">
+                    <ConsoleMenu :items="appActions(row.app)" :content="{ align: 'end' }">
                       <UButton icon="i-lucide-ellipsis" color="neutral" variant="ghost" size="sm" :aria-label="`More actions for ${row.identity.name}`" />
-                    </UDropdownMenu>
+                    </ConsoleMenu>
                   </span>
                   <UButton
                     v-if="row.comments && status[row.app.id] === 'connected'"
@@ -580,7 +581,7 @@ a.vitehub-account-list__row:hover {
 
   .vitehub-apps tbody tr:hover .vitehub-apps__hover,
   .vitehub-apps__hover:focus-within,
-  .vitehub-apps__hover:has([data-state="open"]) {
+  .vitehub-apps__hover:has([data-open]) {
     opacity: 1;
   }
 }

@@ -16,6 +16,7 @@ import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile, ConsoleM
 import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import Icon from "./console-icon.vue";
+import ConsoleMenu from "./console-menu.vue";
 
 /**
  * The details of one file: a preview, alt text and caption that save as you type, size and format, the served URL,
@@ -152,7 +153,7 @@ const facts = computed(() => [
   <aside class="vitehub-media-detail flex min-h-0 flex-col border-default bg-default" :aria-label="`Details of ${file.name}`">
     <header class="flex h-(--ui-header-height) shrink-0 items-center gap-2 border-b border-default px-4">
       <h2 class="min-w-0 flex-1 truncate text-sm font-semibold text-highlighted" :title="file.pathname">{{ file.name }}</h2>
-      <UDropdownMenu
+      <ConsoleMenu
         :content="{ align: 'end' }"
         :items="[
           [
@@ -167,7 +168,7 @@ const facts = computed(() => [
         ]"
       >
         <UButton variant="ghost" icon="i-lucide-ellipsis" aria-label="File actions" />
-      </UDropdownMenu>
+      </ConsoleMenu>
       <UButton variant="ghost" icon="i-lucide-x" aria-label="Close details" @click="emit('close')" />
     </header>
 

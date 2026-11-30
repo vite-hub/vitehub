@@ -2,6 +2,7 @@
 import { computed, nextTick, ref } from "vue";
 
 import type { ConsoleMediaItem, ConsoleMediaRequest } from "../client/media";
+import ConsoleDialog from "./console-dialog.vue";
 
 /**
  * The editor's own image picker, used when no media picker is provided. It inserts an image by Blob path or URL, since
@@ -44,7 +45,7 @@ defineExpose({ pick });
 </script>
 
 <template>
-  <UModal
+  <ConsoleDialog
     :open="open"
     title="Insert image"
     description="Enter the Blob path or URL of the image. The Markdown stores it as written."
@@ -70,5 +71,5 @@ defineExpose({ pick });
         <UButton type="submit" form="vitehub-media-dialog" label="Insert" :disabled="!src.trim()" />
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>

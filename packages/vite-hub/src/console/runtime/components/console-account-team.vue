@@ -7,6 +7,7 @@ import { canManageConsoleProjects, useConsoleProjects } from "../client/project-
 import { useConsoleToast } from "../client/toast";
 import ConsoleSettings from "./console-settings.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -182,7 +183,7 @@ async function copy(link: string): Promise<void> {
       </ul>
     </section>
 
-    <UModal
+    <ConsoleDialog
       :open="removing !== undefined"
       :title="`Remove ${removing?.user.name ?? ''}?`"
       :description="`${removing?.user.name ?? 'This person'} can no longer open the apps of ${team?.name ?? 'the team'}. You can invite them again later.`"
@@ -199,6 +200,6 @@ async function copy(link: string): Promise<void> {
           <UButton color="error" :label="`Remove ${removing?.user.name ?? ''}`" :loading="removeBusy" @click="remove" />
         </div>
       </template>
-    </UModal>
+    </ConsoleDialog>
   </ConsoleSettings>
 </template>

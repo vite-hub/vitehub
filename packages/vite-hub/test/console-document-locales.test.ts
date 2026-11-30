@@ -152,8 +152,8 @@ describe("Editing a translation", () => {
     UButton: defineComponent({ props: { label: String }, setup: props => () => h("button", { "data-label": props.label }, props.label) }),
     UTooltip: { template: "<slot />" },
     UFieldGroup: { template: "<slot />" },
-    UDropdownMenu: true, UEmpty: true, UIcon: true,
-    UModal: { props: ["open"], template: "<div v-if='open' class='modal'><slot name='body' /><slot name='footer' /></div>" },
+    ConsoleMenu: true, UEmpty: true, UIcon: true,
+    ConsoleDialog: { props: ["open"], template: "<div v-if='open' class='modal'><slot name='body' /><slot name='footer' /></div>" },
   }
 
   function mountEditor(document: ConsoleDocument, locale?: string, current: ConsoleDocument = source) {

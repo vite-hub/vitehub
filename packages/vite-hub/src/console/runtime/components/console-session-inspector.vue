@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { AgentInvocationInspector, invocationActivities, type AgentInvocationView } from "./invocation";
-import type { DropdownMenuItem, TabsItem } from "@nuxt/ui";
+import type { TabsItem } from "@nuxt/ui";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/vue/tabs";
 import { useElementSize } from "@vueuse/core";
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from "vue";
@@ -13,6 +13,8 @@ import { useConsoleWordWrap } from "./console-wrap";
 import { consoleBytes } from "../client/format";
 import { requestConsole } from "../client/request";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
+import ConsoleMenu from "./console-menu.vue";
+import type { ConsoleMenuItem } from "./console-overlay";
 
 const ConsoleFileTree = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.FileTree));
 const ConsolePatchDiff = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.PatchDiff));
@@ -181,7 +183,7 @@ const surfaceItems = computed<InspectorSurfaceItem[]>(() => [
 const activeSurfaceExists = computed(() =>
   surfaceItems.value.some((item) => String(item.value) === activeSurface.value),
 );
-const launcherItems = computed<DropdownMenuItem[]>(() =>
+const launcherItems = computed<ConsoleMenuItem[]>(() =>
   inspectorViews.value.map((view) => ({
     icon: viewMeta[view].icon,
     label: viewMeta[view].label,
@@ -620,7 +622,7 @@ function message(error: unknown) {
             </div>
           </TabsList>
         </Tabs>
-        <UDropdownMenu
+        <ConsoleMenu
           :items="launcherItems"
           :content="{ align: 'start', side: 'bottom', sideOffset: 6 }"
         >
@@ -631,7 +633,7 @@ function message(error: unknown) {
             size="xs"
             aria-label="Open tab"
           />
-        </UDropdownMenu>
+        </ConsoleMenu>
       </div>
       <div class="session-inspector__actions">
         <UTooltip

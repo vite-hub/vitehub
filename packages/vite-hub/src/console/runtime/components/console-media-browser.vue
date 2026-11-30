@@ -28,6 +28,7 @@ import ConsoleState from "./console-state.vue";
 import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile, ConsoleMediaReferenceDocument, ConsoleMediaType, ConsoleMediaUploadResult } from "../client/media-library";
 import ConsoleConfirm from "./console-confirm.vue";
 import Icon from "./console-icon.vue";
+import ConsoleMenu from "./console-menu.vue";
 
 /**
  * Browses one folder of the media library: breadcrumbs, folders, and files in a grid or a list, search by file name
@@ -583,13 +584,13 @@ defineExpose({
         <div v-if="!searching && folders.length" class="vitehub-media-folders mb-4" :class="view === 'list' ? 'is-list' : ''">
           <div v-for="path in folders" :key="path" class="vitehub-media-folder group">
             <UButton variant="ghost" icon="i-lucide-folder" class="min-w-0 flex-1 text-highlighted" :label="consoleFolderName(path)" @click="open(path)" />
-            <UDropdownMenu
+            <ConsoleMenu
               v-if="mode === 'page' && access.manage && client.capabilities?.folders !== false"
               :content="{ align: 'end' }"
               :items="[[{ label: 'Rename or move…', icon: 'i-lucide-pencil', onSelect: () => askMoveFolder(path) }], [{ label: 'Delete folder', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => askRemoveFolder(path) }]]"
             >
-              <UButton variant="ghost" size="xs" icon="i-lucide-ellipsis" class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" :aria-label="`Actions for folder ${consoleFolderName(path)}`" />
-            </UDropdownMenu>
+              <UButton variant="ghost" size="xs" icon="i-lucide-ellipsis" class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-open:opacity-100" :aria-label="`Actions for folder ${consoleFolderName(path)}`" />
+            </ConsoleMenu>
           </div>
         </div>
 

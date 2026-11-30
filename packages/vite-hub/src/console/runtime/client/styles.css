@@ -15,6 +15,8 @@
  * come from theme.css, including the foreground, input, overlay, and popup tokens that the scoped family reads.
  */
 @import "@vite-hub/kit/styles/default.scoped.css" layer(kit);
+/* The Console overlays: dialogs, sheets, menus, and popovers on ui-sdk, outside a scope root. */
+@import "./overlay.css";
 @source "../components";
 @source "../../app.config.ts";
 

@@ -10,6 +10,7 @@ import { useConsoleToast } from "../client/toast";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -160,7 +161,7 @@ function lifetime(key: ConsoleApiKey): string {
       <UButton size="sm" color="neutral" variant="outline" class="pointer-coarse:min-h-11" icon="i-lucide-plus" label="Create key" @click="creating = true" />
     </template>
 
-    <UModal
+    <ConsoleDialog
       v-model:open="creating"
       :title="created ? 'Copy your API key' : 'Create API key'"
       :description="created ? 'This is the only time the Console shows it. Store it in a password manager or a CI secret.' : `It acts as you in ${team?.name ?? 'this team'}.`"
@@ -197,9 +198,9 @@ function lifetime(key: ConsoleApiKey): string {
           </template>
         </div>
       </template>
-    </UModal>
+    </ConsoleDialog>
 
-    <UModal
+    <ConsoleDialog
       :open="revoking !== undefined"
       :title="`Revoke ${revoking?.name ?? 'this key'}?`"
       description="The CLI or CI job that uses it stops working at once."
@@ -212,6 +213,6 @@ function lifetime(key: ConsoleApiKey): string {
           <UButton color="error" label="Revoke key" :loading="revokeBusy" @click="revoke" />
         </div>
       </template>
-    </UModal>
+    </ConsoleDialog>
   </ConsoleSettingsCard>
 </template>

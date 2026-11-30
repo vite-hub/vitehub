@@ -8,6 +8,7 @@ import { useConsoleToast } from "../client/toast";
 
 import type { ConsoleMediaClient, ConsoleMediaFile } from "../client/media-library";
 import ConsoleCodeText from "./console-code-text.vue";
+import ConsoleMenu from "./console-menu.vue";
 
 /**
  * Named crops of an image for art direction, such as `mobile` at 4:5 next to the original for wide screens. Each crop
@@ -131,7 +132,7 @@ async function remove(name: string): Promise<void> {
           :aria-label="`Replacement image for ${crop.name}`"
           @change="replace(crop.name, $event)"
         >
-        <UDropdownMenu
+        <ConsoleMenu
           :disabled="disabled"
           :content="{ align: 'end' }"
           :items="[
@@ -150,7 +151,7 @@ async function remove(name: string): Promise<void> {
             :disabled="disabled"
             :aria-label="`Actions for crop ${crop.name}`"
           />
-        </UDropdownMenu>
+        </ConsoleMenu>
       </li>
     </MotionList>
 

@@ -45,7 +45,7 @@ describe("Console definition loading announcements", () => {
         UTooltip: { props: ["text"], template: "<slot />" },
         UButton: { template: "<button><slot /></button>" },
         UDashboardSidebar: { template: "<aside><slot name='header' :collapsed='false' /></aside>" },
-        UAvatar: true, UEmpty: true, UIcon: true, USkeleton: true, USlideover: true,
+        UAvatar: true, UEmpty: true, UIcon: true, USkeleton: true, ConsoleDialog: true,
       } },
     })
     try {

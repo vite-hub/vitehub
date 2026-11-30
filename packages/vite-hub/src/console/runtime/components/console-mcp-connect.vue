@@ -6,6 +6,7 @@ import { projectAppUrl } from "../client/project";
 import ConsoleState from "./console-state.vue";
 
 import type { ConsoleMcpCandidate, ConsoleMcpConnection } from "../mcp-client";
+import ConsoleDialog from "./console-dialog.vue";
 
 /**
  * Connect to an MCP server. OAuth needs nothing from the person until the server asks for it: the authorization
@@ -96,7 +97,7 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <UModal v-model:open="open" title="Connect to an MCP server" description="The Console connects from the server, as you. Tokens stay on the server." :ui="{ content: 'sm:max-w-[520px]' }">
+  <ConsoleDialog v-model:open="open" title="Connect to an MCP server" description="The Console connects from the server, as you. Tokens stay on the server." :ui="{ content: 'sm:max-w-[520px]' }">
     <template #body>
       <form id="vitehub-mcp-connect" class="grid gap-5" @submit.prevent="submit">
         <UFormField label="Server" description="The Streamable HTTP endpoint, or a path on this app." name="server" required>
@@ -158,5 +159,5 @@ async function submit(): Promise<void> {
         <UButton form="vitehub-mcp-connect" type="submit" :label="method === 'oauth' && !usesSession ? 'Continue' : 'Connect'" :loading="pending" :disabled="!canSubmit" />
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>
