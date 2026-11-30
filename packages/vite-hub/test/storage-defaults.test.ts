@@ -59,7 +59,12 @@ describe("Node storage defaults", () => {
     for (const options of [{ host: "node", dataDir, agent: true }, { host: "node", dataDir, agent: true, console: command === "build" ? productionConsole : { auth: false } }] satisfies ViteHubOptions[]) {
       const { plugin } = await generatedJournalPlugin(options, command)
       expect(plugin).toContain(`default: {"databaseUrl":${databaseUrl}}`)
-      expect(plugin).toContain("journal: { projectRoot: ")
+      // Development bakes the project root into the plugin. A build resolves the journal at runtime from the working directory.
+      if (command === "serve") expect(plugin).toContain("journal: { projectRoot: ")
+      else {
+        expect(plugin).toContain("journal: { libsql: ")
+        expect(plugin).not.toContain("projectRoot")
+      }
     }
     const explicit = withDataDir({ host: "node", dataDir, agent: { invocations: { databaseUrl: "libsql://journal.example.com", retention: { maxAge: "14d" } } } })
     expect(explicit.agent).toEqual({ invocations: { databaseUrl: "libsql://journal.example.com", retention: { maxAge: "14d" } }, providers: { state: { driver: "libsql", url: pathToFileURL(join(dataDir, "agent-state.sqlite")).href } } })
