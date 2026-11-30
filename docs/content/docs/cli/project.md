@@ -329,7 +329,7 @@ A temporary deploy has no account. The command prints the claim link: claim a Cl
 
 After a first deploy to a host, `.vitehub/link.json` gets the target of that host with `verified: false`, so `vitehub status` finds it, and keeps the other targets. Run `vitehub link --host <host>` to verify it.
 
-The link wins over the name of the build. When you change `vitehub({ name })` after a deploy, the next deploy still goes to the linked project, and prints a note that names both. To deploy to the new name, run `vitehub link --host <host> --project <name> --create`.
+Unless you use `--temporary`, the link wins over the name of the build. When the names differ, deploy prints both names and uses the linked project. To deploy to the new name, run `vitehub link --host <host> --project <name> --account <account> --create`, then deploy again. For `<account>`, use the Cloudflare account ID, Vercel team ID, or Netlify team slug that you want to deploy to. On Deno, create the app in Deno Deploy first, then run `vitehub link --host deno --project <name> --account <organization>` and deploy again.
 
 ### Create the host resources
 
