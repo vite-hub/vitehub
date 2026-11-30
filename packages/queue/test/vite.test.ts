@@ -4,7 +4,9 @@ import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
+import { pathToFileURL } from "node:url"
 
+import { build, createNitro, prepare } from "nitro/builder"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { collectViteHubDefinitionInspectors, collectViteHubResourceSummaries } from "@vite-hub/internal/inspect"
@@ -882,11 +884,13 @@ describe("hubQueue", () => {
     await (plugin.configResolved as (config: unknown) => Promise<void>)(config as never)
 
     // SAFETY: hubQueue writes Nitro handler records with string handler paths and routes.
-    const handlers = Reflect.get(config.nitro, "handlers") as Array<{ handler: string, route?: string }>
+    const handlers = Reflect.get(config.nitro, "handlers") as Array<{ handler: string, meta?: object, route?: string }>
     const consumers = handlers.filter(handler => handler.route?.startsWith("/api/vitehub/queues/vercel/"))
     expect(consumers.map(handler => handler.route).sort()).toEqual(["/api/vitehub/queues/vercel/emails/digest", "/api/vitehub/queues/vercel/welcome"])
+    expect(consumers.map(handler => handler.meta)).toEqual([{ vitehubAuthAccess: "handler" }, { vitehubAuthAccess: "handler" }])
     expect(config).toHaveProperty(["nitro", "vercel", "functionRules", "/api/heavy"], { memory: 3009 })
     expect(config).toHaveProperty(["nitro", "vercel", "functionRules", "/api/vitehub/queues/vercel/welcome"], {
+      environment: { VITEHUB_VERCEL_QUEUE_FUNCTION: "api_Svitehub_Squeues_Svercel_Swelcome_Dfunc" },
       experimentalTriggers: [{
         consumer: "api_Svitehub_Squeues_Svercel_Swelcome_Dfunc",
         topic: "topic--77656c636f6d65",
@@ -920,6 +924,42 @@ describe("hubQueue", () => {
       vi.unstubAllEnvs()
     }
   })
+
+  it("allows only the trigger-bearing Nitro function to handle Vercel Queue callbacks", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-vercel-output-"))
+    roots.push(root)
+    await symlink(join(workspaceRoot, "node_modules"), join(root, "node_modules"), "dir")
+    await writeFile(join(root, "package.json"), '{"type":"module"}\n')
+    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    const config = await createQueueNitroConfig(hubQueue({ driver: "vercel" }), { nitro: { preset: "vercel", vercel: { entryFormat: "web" } }, projectRoot: root, root })
+    const nitro = await createNitro({ ...config, rootDir: root, logLevel: 0 })
+    try {
+      await prepare(nitro)
+      await build(nitro)
+    }
+    finally {
+      await nitro.close()
+    }
+
+    const route = "/api/vitehub/queues/vercel/welcome"
+    const functionsDir = join(nitro.options.output.dir, "functions")
+    const statusFrom = async (dir: string) => {
+      const functionDir = join(functionsDir, dir)
+      const config = JSON.parse(await readFile(join(functionDir, ".vc-config.json"), "utf8"))
+      vi.stubEnv("VITEHUB_VERCEL_QUEUE_FUNCTION", config.environment?.VITEHUB_VERCEL_QUEUE_FUNCTION)
+      vi.stubEnv("VERCEL_REGION", "iad1")
+      try {
+        const { default: handler } = await import(pathToFileURL(join(functionDir, "index.mjs")).href)
+        const response = await handler.fetch(new Request(`https://app.example${route}`, { method: "POST" }))
+        return response.status
+      }
+      finally {
+        vi.unstubAllEnvs()
+      }
+    }
+    expect(await statusFrom("__server.func")).toBe(404)
+    expect(await statusFrom(`${route.slice(1)}.func`)).toBe(400)
+  }, 45_000)
 
   it("preserves custom bindings and skips Cloudflare Pages consumers", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-"))

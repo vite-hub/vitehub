@@ -404,6 +404,8 @@ Use [`startAgentInvocation()`](/docs/agents/controlled-child-invocations) when t
 
 Pass the schedule context as `runAgent(agent, input, { schedule })`. This adds metadata to `context.schedule` and reads all Driver output before it returns. The final response, completion hooks, and capacity release finish together. Set `driver.output.schema` for a validated result. Stream and schema errors fail the Invocation.
 
+A Schedule run has no user session. For an Agent with `invoker: authenticated()`, name the Auth user in the input: `{ prompt, context: { invoker: { id: user.id, kind: 'authUser' } } }`. See [Auth can provide the invoker](/docs/agents/invokers#auth-can-provide-the-invoker).
+
 ### Add tools for one run
 
 Trusted code can add tools with `runAgent(agent, { prompt }, { schedule, tools: { send_message: toolDefinition } })`. These tools join the Agent's tools for that Invocation and are never serialized into `input`. A name collision fails setup. Read the completed text from `result.text`.

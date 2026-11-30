@@ -646,7 +646,11 @@ export async function checkDeployEnv(options: DeployEnvOptions): Promise<DeployE
 
   const target: HostEnvTarget = options.preview && host !== "cloudflare" ? "preview" : "production"
   const hostContext = link ? { env: context.env, fetch: context.fetch ?? globalThis.fetch, link, root: options.root, run: options.run, secrets: options.secrets, target } : undefined
-  const hostEnv = hostContext ? host === "vercel" ? vercelEnv(hostContext, options.pushEnv) : hostEnvs[host](hostContext) : undefined
+  const hostEnv = hostContext && (
+    host === "cloudflare" ? cloudflareEnv(hostContext, "deploy")
+      : host === "vercel" ? vercelEnv(hostContext, options.pushEnv)
+      : hostEnvs[host](hostContext)
+  )
   const uncheckedVercel = host === "vercel" && hostContext && !hostContext.link.project.id ? vercelProject(hostContext) : undefined
   const newProject = uncheckedVercel && !await uncheckedVercel.exists() ? uncheckedVercel : undefined
   const onHost = new Set(hostEnv && !newProject ? await hostEnv.listSecretNames() : [])

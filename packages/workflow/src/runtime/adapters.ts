@@ -4,7 +4,7 @@ import { getCloudflareEnv, resolveWaitUntil } from "@vite-hub/internal/runtime/c
 
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { createWorkflowError } from "../errors.ts"
-import { getCloudflareWorkflowBindingName } from "../integrations/cloudflare.ts"
+import { getCloudflareWorkflowBindingName, isCloudflareInstanceNotFound } from "../integrations/cloudflare.ts"
 import { getVercelWorkflowName } from "../integrations/vercel.ts"
 
 import { toCloudflareStartParams, vercelNativeRegistryKey } from "./delay.ts"
@@ -180,17 +180,6 @@ function cloudflareRunResult(metadata: unknown): unknown {
 function ownStatusError(metadata: unknown): unknown {
   if (typeof metadata !== "object" || metadata === null || !Object.hasOwn(metadata, "error")) return undefined
   return Reflect.get(metadata, "error")
-}
-
-function isCloudflareInstanceNotFound(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false
-  try {
-    const message: unknown = Reflect.get(error, "message")
-    return typeof message === "string" && message.includes("instance.not_found")
-  }
-  catch {
-    return false
-  }
 }
 
 function isCloudflareRejection(error: unknown): boolean {
