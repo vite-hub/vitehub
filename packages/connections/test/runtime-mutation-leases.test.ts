@@ -106,6 +106,42 @@ it("retains an unconfirmed revoke lease instead of reconnecting while the provid
   expect(test.provider.calls).toHaveLength(before)
 })
 
+const revokeAnswers = [
+  { answer: "400 invalid_token", respond: () => Response.json({ error: "invalid_token" }, { status: 400 }), outcome: "revoked" },
+  { answer: "400 invalid_request", respond: () => Response.json({ error: "invalid_request" }, { status: 400 }), outcome: "lease released" },
+  { answer: "401 invalid_client", respond: () => Response.json({ error: "invalid_client" }, { status: 401 }), outcome: "lease released" },
+  { answer: "401 invalid_token", respond: () => Response.json({ error: "invalid_token" }, { status: 401 }), outcome: "lease released" },
+  { answer: "403", respond: () => new Response(null, { status: 403 }), outcome: "lease released" },
+  { answer: "429", respond: () => new Response(null, { status: 429 }), outcome: "lease released" },
+  { answer: "408", respond: () => new Response(null, { status: 408 }), outcome: "lease kept" },
+  { answer: "503", respond: () => new Response(null, { status: 503 }), outcome: "lease kept" },
+  { answer: "a timeout", respond: () => { throw new DOMException("The operation timed out.", "TimeoutError") }, outcome: "lease kept" },
+] as const
+
+it.each(revokeAnswers)("after a revoke answered with $answer: $outcome", async ({ outcome, respond }) => {
+  const test = createTestRuntime()
+  await connect(test)
+  const providerFetch: typeof fetch = async (input, init) => {
+    if (String(input) === "https://auth.example.com/revoke") return respond()
+    return await test.provider.fetch(input, init)
+  }
+  const runtime = createConnectionsRuntime({ definitions: { mail: mailConnection() }, fetch: providerFetch, now: () => test.now.value, store: test.store })
+  if (outcome === "revoked") {
+    await expect(runtime.revoke({ actor: "user:owner", name: "mail" })).resolves.toMatchObject({ status: "revoked" })
+  }
+  else {
+    await expect(runtime.revoke({ actor: "user:owner", name: "mail" })).rejects.toBeDefined()
+    expect(await runtime.inspect("mail")).toMatchObject({ status: "connected" })
+  }
+  if (outcome === "lease kept") {
+    test.now.value += 60_001
+    await expect(connect({ ...test, runtime })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+    return
+  }
+  await connect({ ...test, runtime }, { access_token: "reconnected-access", refresh_token: "reconnected-refresh" })
+  expect(await runtime.inspect("mail")).toMatchObject({ status: "connected" })
+})
+
 it("releases a settled rejected callback so a later authorization can succeed", async () => {
   const test = createTestRuntime()
   const { state } = await test.runtime.authorize({ actor: "user:owner", name: "mail", redirectUri: "http://127.0.0.1:8976/callback" })

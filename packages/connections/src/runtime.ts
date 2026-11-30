@@ -1195,11 +1195,20 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
               method: "POST",
               signal: AbortSignal.timeout(REFRESH_WAIT_MS),
             })
-            if (response.ok) providerRevoked = true
-            await response.arrayBuffer()
-            if (!response.ok) {
-              providerFailure = connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: "revoke", status: response.status })
-              throw providerFailure
+            if (response.ok) {
+              providerRevoked = true
+              await response.arrayBuffer()
+            }
+            else {
+              const body: unknown = await response.json().catch(() => undefined)
+              const tokenAlreadyInvalid = response.status === 400 && v.is(v.object({ error: v.picklist(["invalid_token", "invalid_grant"]) }), body)
+              providerRevoked = tokenAlreadyInvalid
+              if (!tokenAlreadyInvalid) {
+                const providerOutcomeKnown = response.status !== 408 && response.status < 500
+                releaseLease = providerOutcomeKnown
+                providerFailure = connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ action: "revoke", status: response.status })
+                throw providerFailure
+              }
             }
             releaseLease = true
           }

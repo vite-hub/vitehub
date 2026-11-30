@@ -342,7 +342,7 @@ describe("connect", () => {
     expect((await test.runtime.activity({ name: "mail" })).some(event => event.action === "use" && event.operation === "revoke" && event.outcome === "succeeded" && event.revision)).toBe(true)
   })
 
-  it.each([429, 500])("retains the token and mutation fence when provider revocation returns %s", async (status) => {
+  it.each([[429, "acquired"], [500, "busy"]] as const)("retains the token when provider revocation returns %s, and the lease claim is %s", async (status, claim) => {
     const test = createTestRuntime()
     await connect(test)
     const token = await test.store.secrets.read("connection/mail")
@@ -358,7 +358,7 @@ describe("connect", () => {
     await expect(test.runtime.revoke({ actor: "user:owner", name: "mail" })).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED", why: expect.stringContaining(String(status)) })
     expect(await test.store.secrets.read("connection/mail")).toEqual(token)
     expect(await test.runtime.inspect("mail")).toMatchObject({ status: "connected" })
-    expect(await test.store.refreshLeases.claim({ name: "mail", owner: "another-runtime", revision: token.revision, now: test.now.value, expiresAt: test.now.value + 1000 })).toBe("busy")
+    expect(await test.store.refreshLeases.claim({ name: "mail", owner: "another-runtime", revision: token.revision, now: test.now.value, expiresAt: test.now.value + 1000 })).toBe(claim)
   })
 
   it("revokes the grant and blocks later calls", async () => {
