@@ -210,22 +210,31 @@ async function exec(command, args, cwd, env = {}) {
   }
 }
 
-async function packUI(directory) {
-  const ui = join(root, "packages/ui");
-  assert.ok(existsSync(join(ui, "dist/diffs.js")), "build @vite-hub/ui first: the items install it from this checkout");
-  await exec("pnpm", ["pack", "--pack-destination", directory], ui);
-  const tarball = readdirSync(directory).find((file) => file.endsWith(".tgz"));
-  assert.ok(tarball, "pnpm pack wrote a tarball");
-  return join(directory, tarball);
+async function packPreviewPackages(directory) {
+  const packages = { ui: "diffs", comments: "client" };
+  const tarballs = new Map();
+  for (const [part, entry] of Object.entries(packages)) {
+    const name = `@vite-hub/${part}`;
+    const source = join(root, "packages", part);
+    const destination = join(directory, part);
+    assert.ok(existsSync(join(source, `dist/${entry}.js`)), `build ${name} first: the items install it from this checkout`);
+    await mkdir(destination, { recursive: true });
+    await exec("pnpm", ["pack", "--pack-destination", destination], source);
+    const file = readdirSync(destination).find((entry) => entry.endsWith(".tgz"));
+    assert.ok(file, `pnpm pack wrote a tarball for ${name}`);
+    tarballs.set(name, { url: `/packs/${part}.tgz`, file: join(destination, file) });
+  }
+  return tarballs;
 }
 
-function serveRegistry(tarball) {
+function serveRegistry(tarballs = new Map()) {
   return new Promise((done) => {
     const server = createServer((request, response) => {
       const { port } = server.address();
-      if (tarball && request.url === "/ui.tgz") {
+      const tarball = [...tarballs.values()].find(({ url }) => url === request.url);
+      if (tarball) {
         response.writeHead(200, { "content-type": "application/gzip" });
-        createReadStream(tarball).pipe(response);
+        createReadStream(tarball.file).pipe(response);
         return;
       }
       const name = decodeURIComponent(new URL(request.url ?? "/", "http://localhost").pathname.replace(/^\/r\//, ""));
@@ -236,13 +245,17 @@ function serveRegistry(tarball) {
       }
       response.writeHead(200, { "content-type": "application/json" });
       const manifest = readFileSync(file, "utf8").replaceAll("https://vitehub.dev/r/", `http://127.0.0.1:${port}/r/`);
-      if (!tarball) {
+      if (tarballs.size === 0) {
         response.end(manifest);
         return;
       }
       const item = JSON.parse(manifest);
       if (item.dependencies) {
-        item.dependencies = item.dependencies.map((dependency) => dependency.startsWith("@vite-hub/ui@") ? `@vite-hub/ui@http://127.0.0.1:${port}/ui.tgz` : dependency);
+        item.dependencies = item.dependencies.map((dependency) => {
+          const name = dependency.split("@", 2).join("@");
+          const pack = tarballs.get(name);
+          return pack ? `${name}@http://127.0.0.1:${port}${pack.url}` : dependency;
+        });
       }
       response.end(JSON.stringify(item));
     });
@@ -480,8 +493,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
     else {
       const pack = join(base, "pack");
       await rm(pack, { force: true, recursive: true });
-      await mkdir(pack, { recursive: true });
-      registry = await serveRegistry(await packUI(pack));
+      registry = await serveRegistry(await packPreviewPackages(pack));
       browser = await chromium.launch();
     }
   });
