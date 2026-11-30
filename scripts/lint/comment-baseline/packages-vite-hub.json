@@ -467,7 +467,6 @@
   "packages/vite-hub/test/migrate-cli.test.ts": 1,
   "packages/vite-hub/test/nitro-optional-peers.test.ts": 1,
   "packages/vite-hub/test/nitro-startup-chunks.test.ts": 3,
-  "packages/vite-hub/test/nuxt-agent.test.ts": 5,
   "packages/vite-hub/test/nuxt-build-helpers-import.test.ts": 2,
   "packages/vite-hub/test/nuxt-cli-operations.test.ts": 4,
   "packages/vite-hub/test/nuxt-deno-schedule.test.ts": 4,

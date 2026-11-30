@@ -59,7 +59,6 @@ describe("Node storage defaults", () => {
     for (const options of [{ host: "node", dataDir, agent: true }, { host: "node", dataDir, agent: true, console: command === "build" ? productionConsole : { auth: false } }] satisfies ViteHubOptions[]) {
       const { plugin } = await generatedJournalPlugin(options, command)
       expect(plugin).toContain(`default: {"databaseUrl":${databaseUrl}}`)
-      // Development bakes the project root into the plugin. A build resolves the journal at runtime from the working directory.
       if (command === "serve") expect(plugin).toContain("journal: { projectRoot: ")
       else {
         expect(plugin).toContain("journal: { libsql: ")
