@@ -2,6 +2,7 @@ import { invariantError } from "@vite-hub/internal/invariant"
 
 import type { WorkflowConcurrencySlots } from "../types.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
+import { isCloudflareInstanceNotFound } from "../integrations/cloudflare.ts"
 
 /** The Durable Object binding that counts the runs of the Workflows that set `concurrency`. */
 export const cloudflareConcurrencyBinding = "VITEHUB_WORKFLOW_CONCURRENCY"
@@ -53,8 +54,8 @@ async function hasEnded(binding: WorkflowInstanceBinding, run: string): Promise<
     const { status } = await (await binding.get(run)).status()
     return status !== undefined && endedStatuses.has(status)
   }
-  catch {
-    return true
+  catch (error) {
+    return isCloudflareInstanceNotFound(error)
   }
 }
 

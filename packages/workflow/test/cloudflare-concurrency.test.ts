@@ -85,6 +85,23 @@ describe("the Durable Object counter", () => {
     statuses.delete("a")
     expect(await counter.acquire("b", 1, instanceBinding)).toBe(true)
   })
+
+  it("keeps a place when Cloudflare cannot check the holder's status", async () => {
+    let unavailable = true
+    const instance = {
+      status: async () => {
+        if (unavailable) throw new Error("Network connection lost")
+        return { status: "complete" }
+      },
+    }
+    const counter = createCloudflareConcurrencyCounter(createDurableObjectState(), { [instanceBinding]: { get: async () => instance } })
+
+    expect(await counter.acquire("holder", 1, instanceBinding)).toBe(true)
+    expect(await counter.acquire("waiting", 1, instanceBinding)).toBe(false)
+
+    unavailable = false
+    expect(await counter.acquire("waiting", 1, instanceBinding)).toBe(true)
+  })
 })
 
 describe("Cloudflare runs", () => {
