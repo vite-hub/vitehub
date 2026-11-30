@@ -75,7 +75,8 @@ it("narrows Queue results by the error element", async () => {
   }
   expectTypeOf(result).toEqualTypeOf<QueueSendResult>()
 
-  const client = await useQueue("welcome")
+  const client = useQueue("welcome")
+  expectTypeOf(client).not.toMatchTypeOf<PromiseLike<unknown>>()
   if (client.provider === "cloudflare") {
     const [sendError] = await client.send({ email: "ada@example.test" })
     if (sendError) {
@@ -105,7 +106,7 @@ it("checks dispatch against the selected Queue Definition", async () => {
   // @ts-expect-error `delaySeconds` is now `delay`.
   await sendQueue("welcome", { email: "ada@example.test" }, { delaySeconds: 60 })
   deferQueue("audit", { payload: "event", region: "business", id: "row-1" })
-  const client = await useQueue("welcome")
+  const client = useQueue("welcome")
   // @ts-expect-error ViteHub generates the message ID. Use `idempotencyKey` to deduplicate.
   await client.send({ email: "ada@example.test" }, { id: "job-1" })
   // @ts-expect-error Payload belongs to welcome, not audit.
@@ -125,7 +126,7 @@ it("checks dispatch against the selected Queue Definition", async () => {
   // @ts-expect-error A union name cannot accept input valid for only one possible target.
   await sendQueue(selected, { email: "ada@example.test" })
   // @ts-expect-error Missing definition name.
-  await useQueue("missing")
+  useQueue("missing")
   const name: string = "external-name"
   // @ts-expect-error Operational names require explicit dynamic dispatch.
   deferQueue(name, { email: "ada@example.test" })
