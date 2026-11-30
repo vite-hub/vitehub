@@ -9,6 +9,7 @@ import { envStatusFix, indexEnvStatuses, parseEnvInspect } from "../client/env-s
 import type { ConsoleEnvInspect, ConsoleEnvStatus } from "../client/env-status";
 import { ConsoleRequestError, requestConsole, requestConsoleOperation } from "../client/request";
 import { querySelection, queryText, useConsoleQuery } from "../client/route-query";
+import { consoleEmptyDocs, consoleEmptyPrompt, consoleEnvPushPrompt } from "../client/prompts/empty";
 import { rememberConsoleSection } from "../sections";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
@@ -16,6 +17,7 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleEnvDetails from "./console-env-details.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleCodeText from "./console-code-text.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import Icon from "./console-icon.vue";
 
 const descriptionSchema = v.object({
@@ -231,10 +233,12 @@ onBeforeUnmount(() => request?.abort());
         </div>
         <ConsoleState
           v-else-if="!entries.length"
-          section="env"
           icon="i-vitehub-env"
           title="No Server Env declared"
-          description="Declare a value under env.server in the Vite config to inspect it here."
+          description="Each value that the server reads shows here with its status."
+          :prompt="consoleEmptyPrompt('env')"
+          fix="Declare a value under `env.server` in the ViteHub config, such as `vite.config.ts` or `nuxt.config.ts`."
+          :docs="consoleEmptyDocs('env')"
         />
         <UEmpty
           v-else-if="!rows.length"
@@ -248,11 +252,14 @@ onBeforeUnmount(() => request?.abort());
           <UAlert v-if="fix" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="fix.title" :ui="{ description: 'mt-2 grid gap-2 text-default' }">
             <template #description>
               <template v-for="step in fix.steps" :key="step.text">
-                <p class="text-pretty"><ConsoleCodeText :text="step.text" /></p>
-                <div v-if="step.command" class="flex min-w-0 items-center gap-2 rounded-md border border-default bg-default py-1 ps-3 pe-1">
-                  <code class="min-w-0 flex-1 font-mono text-xs text-highlighted max-sm:wrap-anywhere sm:overflow-x-auto sm:whitespace-nowrap sm:pe-4 sm:mask-r-from-[calc(100%-1rem)]">{{ step.command }}</code>
-                  <CopyButton :value="step.command" size="xs" color="neutral" aria-label="Copy command" />
-                </div>
+                <ConsoleCopyPrompt v-if="step.command" :prompt="consoleEnvPushPrompt(step.command)">
+                  <p class="text-pretty"><ConsoleCodeText :text="step.text" /></p>
+                  <div class="flex min-w-0 items-center gap-2 rounded-md border border-default bg-default py-1 ps-3 pe-1">
+                    <code class="min-w-0 flex-1 font-mono text-xs text-highlighted max-sm:wrap-anywhere sm:overflow-x-auto sm:whitespace-nowrap sm:pe-4 sm:mask-r-from-[calc(100%-1rem)]">{{ step.command }}</code>
+                    <CopyButton :value="step.command" size="xs" color="neutral" aria-label="Copy command" />
+                  </div>
+                </ConsoleCopyPrompt>
+                <p v-else class="text-pretty"><ConsoleCodeText :text="step.text" /></p>
               </template>
             </template>
           </UAlert>

@@ -212,7 +212,11 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: () => "The Deno Deploy organization is not known.",
     },
     SETUP_DEPLOY_BUILD_FAILED: {
-      fix: "Fix the build error above and run the command again, or pass --no-build to deploy the output that is there.",
+      fix: ({ exitCode, framework }: { exitCode?: unknown, framework?: unknown }) => {
+        if (exitCode !== undefined) return "Fix the build error above and run the command again."
+        if (framework === "nuxt" || framework === "vite") return `Add a \`build\` script to package.json, such as \`"build": "${framework} build"\`, and run the command again.`
+        return "Add a `build` script to package.json and run the command again."
+      },
       why: ({ command, exitCode }: { command?: unknown, exitCode?: unknown }) => exitCode === undefined
         ? `package.json has no \`build\` script, so \`${String(command)}\` cannot build the app.`
         : `\`${String(command)}\` exited with code ${String(exitCode)}.`,
@@ -294,6 +298,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CLI_R0004: {
       fix: "Run it again with --yes, or check the change first with a dry run when the command has one.",
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
+    },
+    SETUP_DEPLOY_VERCEL_PREVIEW_REQUIRES_PRODUCTION: {
+      fix: "Remove --preview to deploy to production first, then deploy again with --preview.",
+      why: () => "The Vercel project does not exist yet. Vercel requires a production deploy before a preview deploy.",
     },
     SETUP_ENV_DECRYPT_FAILED: {
       fix: ({ file, key }: { file?: unknown, key?: unknown, name?: unknown, reason?: unknown }) => `Set ${String(key)} to the private key that encrypted ${String(file)}. Check it with \`dotenvx get -f ${String(file)}\`.`,

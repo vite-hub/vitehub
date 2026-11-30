@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-file-tree",
+  "type": "registry:block",
+  "title": "File tree example",
+  "description": "A file tree with a selected file and the path it selects.",
+  "registryDependencies": [
+    "@vitehub/file-tree"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-file-tree/FileTreeExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { ref } from \"vue\";\nimport { FileTree } from \"../file-tree/index.ts\";\n\nconst paths = [\"app/app.vue\", \"app/components/Greeting.vue\", \"server/api/chat.post.ts\", \"package.json\", \"README.md\"];\nconst selected = ref<string | undefined>(\"app/components/Greeting.vue\");\n</script>\n\n<template>\n  <div data-slot=\"example-file-tree\" style=\"display: flex; flex-direction: column; gap: 0.5rem; max-width: 20rem\">\n    <FileTree v-model:selected-path=\"selected\" :paths=\"paths\" />\n    <p data-slot=\"example-file-tree-selection\">{{ selected ?? \"No file selected\" }}</p>\n  </div>\n</template>\n"
+    }
+  ]
+}

@@ -57,10 +57,7 @@ export function indexEnvStatuses(entries: readonly ServerEnvDescriptionEntry[], 
   }))
 }
 
-/** The command that sets the missing host variables from the shell and `.env.<stage>`. */
-export function envPushCommand(host: string | undefined): string {
-  return host && host !== "node" ? `vitehub env push --host ${host}` : "vitehub env push"
-}
+const pushHosts = ["cloudflare", "vercel", "netlify", "deno"]
 
 /** One step of an Env fix: Console hint text, and the command to run when the step has one. */
 export interface ConsoleEnvFixStep {
@@ -73,14 +70,20 @@ export function envStatusFix(result: ConsoleEnvInspect): { title: string, steps:
   const blocking = result.entries.filter(entry => entry.blocking)
   if (!blocking.length) return undefined
   const missing = blocking.filter(entry => entry.source === "env" && entry.status === "missing")
-  const names = missing.map(entry => entry.names?.[0]).filter((name): name is string => Boolean(name))
+  const missingNames = missing.map(entry => entry.names?.[0])
+  const names = [...new Set(missingNames.filter((name): name is string => Boolean(name)))]
+  const pushCommand = result.host && pushHosts.includes(result.host) && missingNames.length && missingNames.every(name => name && /^[a-z_][a-z0-9_]*$/i.test(name))
+    ? `vitehub env push --host ${result.host} --stage <stage>${names.map(name => ` --only ${name}`).join("")}`
+    : undefined
   const steps: ConsoleEnvFixStep[] = []
   if (missing.length) {
     const list = names.length ? `${names.map(name => `\`${name}\``).join(", ")} ${names.length === 1 ? "is" : "are"}` : `${missing.length} ${missing.length === 1 ? "value is" : "values are"}`
     const them = missing.length === 1 ? "it" : "them"
     steps.push(result.host === "node"
       ? { text: `${list} not set. Set ${them} in the server environment, then restart the app.` }
-      : { text: `${list} not set on the host. Run this command to set ${them} from \`.env.<stage>\`, then deploy again.`, command: envPushCommand(result.host) })
+      : pushCommand
+        ? { text: `${list} not set on the host. Confirm the deployment stage and replace \`<stage>\` before running this command from the app folder.`, command: pushCommand }
+        : { text: `${list} not set on the host. Check the app's host and deployment stage, then set only the missing values there.` })
   }
   const providers = [...new Set(blocking.filter(entry => entry.status === "error").map(entry => entry.provider ?? "the provider"))]
   if (providers.length) steps.push({ text: `${providers.map(provider => `\`${provider}\``).join(", ")} did not answer. Check the provider and its credentials.` })

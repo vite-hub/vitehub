@@ -9,11 +9,11 @@ import type { LogEntry, LogSourceInfo } from "../../../logs/source";
 import { requestConsole } from "../client/request";
 import { queryChoice, querySelection, queryText, useConsoleQuery } from "../client/route-query";
 import { consoleClockTime, exactTimestamps } from "../client/format";
+import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
-import ConsoleSetupHint from "./console-setup-hint.vue";
 import ConsoleState from "./console-state.vue";
 import ConsolePropertyList from "./console-property-list.vue";
 import ConsoleSection from "./console-section.vue";
@@ -69,6 +69,7 @@ function marked(entry: LogEntry): boolean {
   return phone.value ? selectedId.value === entry.id : selected.value?.id === entry.id;
 }
 const [DefineDetails, Details] = createReusableTemplate<{ heading: boolean }>();
+const [DefineViewTabs, ViewTabs] = createReusableTemplate();
 const detailOpen = computed({
   get: () => phone.value && Boolean(selectedId.value) && selected.value?.id === selectedId.value,
   set: (open: boolean) => {
@@ -200,11 +201,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+    <DefineViewTabs>
+      <UTabs v-model="mode" :items="modeItems" :content="false" aria-label="Log view" />
+    </DefineViewTabs>
     <ConsoleSearch :agents-base="`${apiBase}/agents`" :definitions-base="`${apiBase}/definitions`" :kv-base="`${apiBase}/kv`" :search-base="`${apiBase}/search`" :sections-base="sectionsBase" />
     <UDashboardPanel id="logs">
       <ConsolePageHeader title="Logs" :toggle="false">
-        <template #tabs>
-          <UTabs v-model="mode" :items="modeItems" :content="false" aria-label="Log view" />
+        <template v-if="!phone" #tabs>
+          <ViewTabs />
         </template>
         <template #right>
           <UTooltip text="Refresh logs">
@@ -226,6 +230,9 @@ onBeforeUnmount(() => {
         </template>
       </ConsolePageHeader>
       <ConsolePageToolbar>
+        <template v-if="phone" #tabs>
+          <ViewTabs />
+        </template>
         <UInput
           v-model="text"
           icon="i-lucide-search"
@@ -247,11 +254,15 @@ onBeforeUnmount(() => {
         <ConsoleState compact :error="error" title="Could not refresh logs" :retry="() => load()" />
       </div>
       <ConsoleState v-if="error && !entries.length" :error="error" title="Could not load logs" :retry="() => load()" />
-      <ConsoleState v-else-if="!source && !loading" section="logs" icon="i-vitehub-logs" title="Connect a log source">
-        <p class="max-w-sm text-xs leading-5 text-pretty text-muted">
-          <ConsoleSetupHint :hint="{ message: 'Set `logs: true` to capture events in development, or set `logs.source` to a server module that reads your log backend.' }" />
-        </p>
-      </ConsoleState>
+      <ConsoleState
+        v-else-if="!source && !loading"
+        icon="i-vitehub-logs"
+        title="Connect a log source"
+        description="Logs shows the events of the dev server, or of the log backend that the app uses."
+        :prompt="consoleEmptyPrompt('logs')"
+        fix="Set `logs: true` to capture events in development, or set `logs.source` to a server module that reads your log backend."
+        :docs="consoleEmptyDocs('logs')"
+      />
       <div v-else class="logs-workspace min-h-0 flex-1">
         <section aria-label="Log events" class="flex min-h-0 min-w-0 flex-col">
           <div
@@ -366,15 +377,19 @@ onBeforeUnmount(() => {
     <Dialog v-model:open="detailOpen">
       <DialogBackdrop class="fixed inset-0 bg-black/40 dark:bg-black/60" />
       <DialogContent class="fixed inset-y-0 end-0 start-auto m-0 flex h-dvh max-h-none w-[min(100vw-2rem,28rem)] max-w-none flex-col overflow-hidden border-0 border-s border-default bg-default p-0 text-sm text-default shadow-(--vh-shadow-dialog)">
-        <div class="flex min-w-0 items-start gap-3 border-b border-default py-3 ps-4 pe-2">
-          <DialogTitle class="m-0 min-w-0 flex-1 py-1 text-sm font-semibold break-words text-highlighted">{{ selected?.message ?? "Event" }}</DialogTitle>
-          <span v-if="selected" class="py-1.5 font-mono text-xs uppercase" :class="levelClass(selected.level)">{{ selected.level }}</span>
+        <div class="flex shrink-0 justify-end border-b border-default px-2 py-2">
           <DialogClose aria-label="Close" class="inline-flex shrink-0 items-center rounded-md border-0 bg-transparent p-1.5 text-muted hover:bg-elevated hover:text-default">
             <Icon name="i-lucide-x" class="size-4" />
           </DialogClose>
         </div>
         <DialogDescription class="sr-only">Event details</DialogDescription>
-        <div class="min-h-0 flex-1 overflow-y-auto p-4"><Details :heading="false" /></div>
+        <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+          <div class="flex items-start gap-3">
+            <DialogTitle class="m-0 min-w-0 flex-1 text-sm font-semibold wrap-anywhere text-highlighted">{{ selected?.message ?? "Event" }}</DialogTitle>
+            <span v-if="selected" class="shrink-0 pt-0.5 font-mono text-xs uppercase" :class="levelClass(selected.level)">{{ selected.level }}</span>
+          </div>
+          <Details :heading="false" />
+        </div>
       </DialogContent>
     </Dialog>
 </template>
