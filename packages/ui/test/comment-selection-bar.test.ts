@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { TooltipProvider, TooltipRoot, TooltipTrigger } from "reka-ui";
 import { defineAsyncComponent, defineComponent, h } from "vue";
 import { CommentSelectionBar } from "../src/index.ts";
+import { UTooltip as StandaloneTooltip } from "../src/standalone/nuxt-ui.ts";
 
 const UIcon = defineComponent({ props: { name: String }, setup: (props) => () => h("span", { "data-icon": props.name }) });
 const UTooltip = defineComponent({
@@ -66,6 +67,16 @@ describe("CommentSelectionBar", () => {
     ]);
     await bar.find("[data-action='suggest']").trigger("click");
     expect(bar.emitted("suggest")).toHaveLength(1);
+  });
+
+  it("keeps clickable, titled actions with the standalone overlay's tooltip", async () => {
+    const bar = mount(CommentSelectionBar, { global: { components: { UIcon, UTooltip: StandaloneTooltip } }, props: { suggest: true } });
+    expect(bar.findAll("[data-slot='comment-selection-bar-action']").map((action) => [action.text(), action.attributes("title")])).toEqual([
+      ["Comment", "Comment on the selected text (C)"],
+      ["Suggest", "Suggest new words (E)"],
+    ]);
+    await bar.find("[data-action='comment']").trigger("click");
+    expect(bar.emitted("comment")).toHaveLength(1);
   });
 
   it("uses the registered tooltip inside its provider", async () => {

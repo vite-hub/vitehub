@@ -4029,12 +4029,14 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       expect.objectContaining({
         nitro: expect.objectContaining({ preset: "cloudflare_module" }),
         resolve: {
-          alias: {
-            "#vitehub/env/description": `${tmp}/vitehub-nuxt/.vitehub/env/description.mjs`,
-            "#vitehub/env/public": `${tmp}/vitehub-nuxt/.vitehub/env/public.mjs`,
-            "#vitehub/env/server": `${tmp}/vitehub-nuxt/.vitehub/env/server.mjs`,
-            "~": `${tmp}/vitehub-nuxt/app`,
-          },
+          // The installed @vite-hub/ui runtime adds `shiki/wasm` first, as a list entry.
+          alias: [
+            { find: "shiki/wasm", replacement: expect.stringMatching(/\/@shikijs\/engine-oniguruma\/dist\/wasm-inlined\.mjs$/) },
+            { find: "~", replacement: `${tmp}/vitehub-nuxt/app` },
+            { find: "#vitehub/env/public", replacement: `${tmp}/vitehub-nuxt/.vitehub/env/public.mjs` },
+            { find: "#vitehub/env/server", replacement: `${tmp}/vitehub-nuxt/.vitehub/env/server.mjs` },
+            { find: "#vitehub/env/description", replacement: `${tmp}/vitehub-nuxt/.vitehub/env/description.mjs` },
+          ],
         },
         root: `${tmp}/vitehub-nuxt`,
       }),
