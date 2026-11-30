@@ -76,28 +76,28 @@
   }
 
   :is([data-console="input"], [data-console="textarea"])[data-variant="outline"] > [data-console$="-control"] {
-    @apply bg-default ring ring-accented outline-primary/25 ring-inset focus-visible:outline-3 focus-visible:ring-2 focus-visible:ring-primary;
+    @apply bg-default ring ring-accented ring-inset;
   }
 
   :is([data-console="input"], [data-console="textarea"])[data-variant="ghost"] > [data-console$="-control"],
   [data-console="number-control"] {
-    @apply bg-transparent outline-primary/25 hover:bg-elevated focus:bg-elevated focus-visible:outline-3 disabled:bg-transparent dark:disabled:bg-transparent;
+    @apply bg-transparent hover:bg-elevated focus:bg-elevated disabled:bg-transparent dark:disabled:bg-transparent;
   }
 
   :is([data-console="input"], [data-console="textarea"])[data-variant="none"] > [data-console$="-control"] {
-    @apply bg-transparent focus:outline-none;
+    @apply bg-transparent;
   }
 
   :is([data-console="input"], [data-console="textarea"])[data-variant="outline"] > [data-console$="-control"][data-invalid],
   :is([data-console="input"], [data-console="textarea"])[data-variant="outline"][data-invalid] > [data-console$="-control"] {
-    @apply ring-error outline-error/25 focus-visible:ring-error;
+    @apply ring-error;
   }
 
   :is([data-console="input"], [data-console="textarea"])[data-variant="ghost"] > [data-console$="-control"][data-invalid],
   :is([data-console="input"], [data-console="textarea"])[data-variant="ghost"][data-invalid] > [data-console$="-control"],
   [data-console="number-control"][data-invalid],
   [data-console="number-input"][data-invalid] [data-console="number-control"] {
-    @apply ring ring-error outline-error/25 ring-inset;
+    @apply ring ring-error ring-inset;
   }
 
   :is([data-console="input-leading"], [data-console="input-trailing"]) {
@@ -142,7 +142,7 @@
   }
 
   :is([data-console="number-increment"], [data-console="number-decrement"]) > button {
-    @apply inline-flex items-center gap-1 rounded-md px-1 py-0 text-xs font-medium text-muted outline-inverted/25 transition-[color,background-color,box-shadow] duration-150 ease-out hover:text-default focus-visible:outline-3 active:text-default disabled:cursor-not-allowed disabled:text-muted disabled:opacity-50 motion-reduce:transition-none;
+    @apply inline-flex items-center gap-1 rounded-md px-1 py-0 text-xs font-medium text-muted transition-[color,background-color,box-shadow] duration-150 ease-out hover:text-default active:text-default disabled:cursor-not-allowed disabled:text-muted disabled:opacity-50 motion-reduce:transition-none;
   }
 
   :is([data-console="number-increment"], [data-console="number-decrement"]) [data-console="number-icon"] {
@@ -159,19 +159,19 @@
   }
 
   [data-console="select-trigger"][data-variant="outline"] {
-    @apply bg-default ring ring-accented outline-primary/25 ring-inset hover:bg-elevated focus-visible:outline-3 focus-visible:ring-2 focus-visible:ring-primary disabled:bg-default;
+    @apply bg-default ring ring-accented ring-inset hover:bg-elevated disabled:bg-default;
   }
 
   [data-console="select-trigger"][data-variant="ghost"] {
-    @apply bg-transparent outline-primary/25 hover:bg-elevated focus:bg-elevated focus-visible:outline-3 disabled:bg-transparent dark:disabled:bg-transparent;
+    @apply bg-transparent hover:bg-elevated focus:bg-elevated disabled:bg-transparent dark:disabled:bg-transparent;
   }
 
   [data-console="select-trigger"][data-variant="outline"][data-invalid] {
-    @apply ring-error outline-error/25 focus-visible:ring-error;
+    @apply ring-error;
   }
 
   [data-console="select-trigger"][data-variant="ghost"][data-invalid] {
-    @apply ring ring-error outline-error/25 ring-inset;
+    @apply ring ring-error ring-inset;
   }
 
   [data-console="select-value"] {
@@ -199,12 +199,8 @@
     z-index: 50;
   }
 
-  [data-console="select-content"][data-search] {
-    @apply animate-[scale-in_100ms_var(--ease-out)];
-  }
-
   [data-console="select-search"] {
-    @apply w-full border-0 border-b border-default bg-transparent px-2.5 py-1.5 text-sm/4 text-highlighted placeholder:text-dimmed focus:outline-none pointer-coarse:text-base md:text-sm/4;
+    @apply w-full border-0 border-b border-default bg-transparent px-2.5 py-1.5 text-sm/4 text-highlighted placeholder:text-dimmed pointer-coarse:text-base md:text-sm/4;
   }
 
   [data-console="select-viewport"] {
@@ -253,7 +249,7 @@
 
   /* Popover */
   [data-console="popover-content"] {
-    @apply pointer-events-auto origin-(--transform-origin) rounded-xl bg-(--vh-floating) shadow-(--vh-shadow-floating) backdrop-blur-md focus:outline-none;
+    @apply pointer-events-auto origin-(--transform-origin) rounded-xl bg-(--vh-floating) shadow-(--vh-shadow-floating) backdrop-blur-md;
     z-index: 50;
   }
 
@@ -275,7 +271,7 @@
   }
 
   [data-console="switch-base"] {
-    @apply inline-flex w-9 shrink-0 items-center rounded-full border-2 border-transparent bg-accented outline-primary/25 transition-[background] duration-200 ease-out focus-visible:outline-3 data-checked:bg-primary data-disabled:cursor-not-allowed;
+    @apply inline-flex w-9 shrink-0 items-center rounded-full border-2 border-transparent bg-accented transition-[background] duration-200 ease-out data-checked:bg-primary data-disabled:cursor-not-allowed;
   }
 
   [data-console="switch"][data-size="sm"] [data-console="switch-base"] {
@@ -365,7 +361,7 @@
   }
 
   [data-console="checkbox-base"] {
-    @apply size-4 overflow-hidden rounded-sm ring ring-accented outline-primary/25 ring-inset focus-visible:outline-3 focus-visible:outline-solid focus-visible:ring-primary data-disabled:cursor-not-allowed;
+    @apply size-4 overflow-hidden rounded-sm ring ring-accented ring-inset data-disabled:cursor-not-allowed;
   }
 
   [data-console="checkbox-indicator"] {
@@ -402,24 +398,11 @@
   }
 
   [data-console="radio-group"][data-variant="card"] [data-console="radio-item"] {
-    @apply rounded-lg border border-default p-3.5 outline-primary/25 transition-colors has-focus-visible:z-[1] has-focus-visible:outline-3 has-data-checked:border-primary/50 has-data-checked:bg-primary/10 not-has-disabled:has-focus-visible:border-primary hover:not-has-disabled:not-has-aria-disabled:not-has-focus-visible:not-has-data-checked:z-[1] hover:not-has-disabled:not-has-aria-disabled:not-has-focus-visible:not-has-data-checked:border-accented hover:not-has-disabled:not-has-aria-disabled:not-has-focus-visible:not-has-data-checked:bg-elevated/50;
-  }
-
-  /* theme.css hides the outline of a card whose class names `has-focus-visible:outline`; the class moved here. */
-  [data-console="radio-group"][data-variant="card"] [data-console="radio-item"]:has(:focus-visible) {
-    outline: none;
+    @apply rounded-lg border border-default p-3.5 transition-colors has-focus-visible:z-[1] has-data-checked:border-primary/50 has-data-checked:bg-primary/10 not-has-disabled:has-focus-visible:border-primary hover:not-has-disabled:not-has-aria-disabled:not-has-focus-visible:not-has-data-checked:z-[1] hover:not-has-disabled:not-has-aria-disabled:not-has-focus-visible:not-has-data-checked:border-accented hover:not-has-disabled:not-has-aria-disabled:not-has-focus-visible:not-has-data-checked:bg-elevated/50;
   }
 
   [data-console="radio-base"] {
     @apply size-4 overflow-hidden rounded-full ring ring-accented ring-inset;
-  }
-
-  [data-console="radio-group"][data-variant="list"] [data-console="radio-base"] {
-    @apply outline-primary/25 focus-visible:outline-3 focus-visible:outline-solid focus-visible:ring-primary;
-  }
-
-  [data-console="radio-group"][data-variant="card"] [data-console="radio-base"] {
-    @apply focus-visible:outline-none;
   }
 
   [data-console="radio-indicator"] {
@@ -432,11 +415,11 @@
 
   /* Date and time inputs of the schema form */
   [data-console="date-input"] {
-    @apply relative inline-flex items-center gap-0.5 rounded-md bg-transparent px-2.5 py-1.5 text-sm/4 text-highlighted outline-primary/25 transition-colors select-none hover:bg-elevated has-focus:bg-elevated has-focus-visible:outline-3 disabled:bg-transparent md:text-xs dark:disabled:bg-transparent;
+    @apply relative inline-flex items-center gap-0.5 rounded-md bg-transparent px-2.5 py-1.5 text-sm/4 text-highlighted transition-colors select-none hover:bg-elevated has-focus:bg-elevated disabled:bg-transparent md:text-xs dark:disabled:bg-transparent;
   }
 
   [data-console="date-input"][data-invalid] {
-    @apply ring ring-error outline-error/25 ring-inset;
+    @apply ring ring-error ring-inset;
   }
 
   [data-console="date-input"][data-trailing] {
@@ -462,11 +445,11 @@
 
   /* Tags input of the schema form */
   [data-console="tags-input"] {
-    @apply relative inline-flex flex-wrap items-center gap-1.5 rounded-md bg-transparent px-2.5 py-1.5 text-sm/4 text-highlighted outline-primary/25 transition-colors hover:bg-elevated has-focus:bg-elevated has-focus-visible:outline-3 pointer-coarse:text-base md:text-sm/4 dark:disabled:bg-transparent;
+    @apply relative inline-flex flex-wrap items-center gap-1.5 rounded-md bg-transparent px-2.5 py-1.5 text-sm/4 text-highlighted transition-colors hover:bg-elevated has-focus:bg-elevated pointer-coarse:text-base md:text-sm/4 dark:disabled:bg-transparent;
   }
 
   [data-console="tags-input"][data-invalid] {
-    @apply ring ring-error outline-error/25 ring-inset;
+    @apply ring ring-error ring-inset;
   }
 
   [data-console="tags-item"] {
@@ -482,7 +465,7 @@
   }
 
   [data-console="tags-control"] {
-    @apply flex-1 border-0 bg-transparent placeholder:text-dimmed focus:outline-none disabled:cursor-not-allowed disabled:opacity-75;
+    @apply flex-1 border-0 bg-transparent placeholder:text-dimmed disabled:cursor-not-allowed disabled:opacity-75;
   }
 
   /* Calendar of the schema form */
@@ -495,7 +478,7 @@
   }
 
   [data-console="calendar-nav"] {
-    @apply inline-flex items-center rounded-md p-1.5 text-xs font-medium text-default outline-inverted/25 transition-[color,background-color,box-shadow] duration-150 ease-out hover:bg-elevated focus-visible:outline-3 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none;
+    @apply inline-flex items-center rounded-md p-1.5 text-xs font-medium text-default transition-[color,background-color,box-shadow] duration-150 ease-out hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none;
   }
 
   [data-console="calendar-nav"] > [data-console="calendar-nav-icon"] {
@@ -503,7 +486,7 @@
   }
 
   [data-console="calendar-grid"] {
-    @apply mt-4 w-full space-y-1 border-collapse select-none focus:outline-none;
+    @apply mt-4 w-full space-y-1 border-collapse select-none;
   }
 
   [data-console="calendar-weekdays"] {
@@ -523,11 +506,11 @@
   }
 
   [data-console="calendar-day"] {
-    @apply relative m-0.5 flex size-8 items-center justify-center rounded-full text-sm whitespace-nowrap outline-primary/25 transition hover:not-data-selected:bg-primary/20 focus-visible:outline-3 data-disabled:text-muted data-highlighted:bg-primary/20 data-outside-view:text-muted data-selected:bg-primary data-selected:text-inverted data-today:font-semibold data-today:not-data-selected:text-primary data-unavailable:pointer-events-none data-unavailable:text-muted data-unavailable:line-through;
+    @apply relative m-0.5 flex size-8 items-center justify-center rounded-full text-sm whitespace-nowrap transition hover:not-data-selected:bg-primary/20 data-disabled:text-muted data-highlighted:bg-primary/20 data-outside-view:text-muted data-selected:bg-primary data-selected:text-inverted data-today:font-semibold data-today:not-data-selected:text-primary data-unavailable:pointer-events-none data-unavailable:text-muted data-unavailable:line-through;
   }
 }
 
-/* theme.css colors the ring of a focused field that names `has-focus-visible:ring-2` in its class; those classes moved here. */
+/* theme.css turns the ring of a focused tag or date field blue by class name; these fields have no Nuxt UI classes. */
 :is([data-console="date-input"], [data-console="tags-input"]):has(input:focus-visible, [contenteditable]:focus-visible, [role="spinbutton"]:focus-visible) {
   --tw-ring-color: var(--vh-focus);
 }

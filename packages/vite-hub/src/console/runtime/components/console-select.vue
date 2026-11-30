@@ -90,6 +90,7 @@ function pick(value: unknown) {
       :data-size="size"
       :data-variant="variant"
       :data-invalid="invalid || undefined"
+      :data-focus-ring-frame="variant === 'outline' ? (invalid ? 'error' : '') : undefined"
     >
       <SelectValue data-console="select-value" :placeholder="placeholder" />
       <span data-console="select-trailing"><Icon name="i-lucide-chevron-down" data-console="select-trailing-icon" /></span>

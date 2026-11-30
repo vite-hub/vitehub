@@ -64,7 +64,7 @@ defineExpose({ inputRef });
     :class="attrs.class"
     :style="attrs.style"
   >
-    <Input v-bind="inputAttrs" data-console="input-control" :class="inputClass" :type="type" :model-value="text" @update:model-value="update" />
+    <Input v-bind="inputAttrs" data-console="input-control" :data-focus-ring-frame="variant === 'outline' ? (invalid ? 'error' : '') : undefined" :class="inputClass" :type="type" :model-value="text" @update:model-value="update" />
     <span v-if="icon" data-console="input-leading"><Icon :name="icon" data-console="input-icon" /></span>
     <span v-if="slots.trailing" data-console="input-trailing"><slot name="trailing" /></span>
   </div>

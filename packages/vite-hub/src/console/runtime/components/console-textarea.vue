@@ -72,6 +72,7 @@ defineExpose({ textareaRef });
     <Textarea
       v-bind="textareaAttrs"
       data-console="textarea-control"
+      :data-focus-ring-frame="variant === 'outline' ? (invalid ? 'error' : '') : undefined"
       :model-value="text"
       :class="textareaClass"
       :rows="rows"
