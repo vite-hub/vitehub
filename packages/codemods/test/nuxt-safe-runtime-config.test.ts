@@ -24,6 +24,23 @@ import { withVersionPlaceholder } from "./fixture-version.ts"
 
 const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url))
 
+it("stops before editing a Public Env migration pinned to vite-hub 0.6.1", async () => {
+  const cwd = await mkdtemp(join(fixtures, ".env-pin-"))
+  try {
+    await cp(join(fixtures, "valibot-schema/input"), cwd, { recursive: true })
+    const path = join(cwd, "package.json")
+    const manifest = (await readFile(path, "utf8")).replace('"dependencies": {', '"dependencies": { "vite-hub": "0.6.1",')
+    await writeFile(path, manifest)
+    const config = await readFile(join(cwd, "nuxt.config.ts"), "utf8")
+    await expect(runCodemod("nuxt-safe-runtime-config", { cwd })).rejects.toThrow("Public Env without mode needs vite-hub >=0.6.2 <1")
+    expect(await readFile(path, "utf8")).toBe(manifest)
+    expect(await readFile(join(cwd, "nuxt.config.ts"), "utf8")).toBe(config)
+  }
+  finally {
+    await rm(cwd, { recursive: true, force: true })
+  }
+})
+
 function isStandardSchema(value: unknown): value is { "~standard": { validate: (input: unknown) => unknown } } {
   return typeof value === "object" && value !== null && "~standard" in value
 }
@@ -393,7 +410,6 @@ describe("envSchema mapping", () => {
     for (const field of plan.fields) {
       expect(declarationAt(field.section === "public" ? config.public : config.server, field.envPath), field.variable).toMatchObject({
         kind: "env-variable",
-        mode: field.section === "public" ? "build" : "runtime",
         secret: field.secret,
         source: { kind: "env", name: field.variable, canonical: false },
       })

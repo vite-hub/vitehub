@@ -25,9 +25,9 @@ import { libsqlStartupRule } from "./internal/bundle-startup.ts"
 import { resolveDBViteConfig, serializeGeneratedRegistry } from "./config.ts"
 import { removeGeneratedDatabaseTypes, writeGeneratedDatabaseArtifacts } from "./internal/generated.ts"
 import { pgliteDatabases, renderDatabaseConfigExpression, renderPostgresDatabaseExpression, renderPostgresRuntimeImports, usesD1ReadReplication, usesPostgres, usesSqlite } from "./internal/runtime-config-expression.ts"
-import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, dbPackageName, supportsHostedDatabaseRuntime, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
+import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, dbPackageName, supportsHostedDatabaseRuntime, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
 import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
-import { migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectMigrateOnStartDatabases } from "./internal/migrate-on-start.ts"
+import { migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy } from "./internal/migrate-on-deploy.ts"
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
 import { inspectDatabaseDefinitions, inspectDatabaseResources } from "./inspect.ts"
@@ -271,7 +271,11 @@ function devServerTargetsCloudflare(config: ResolvedConfig | undefined): boolean
   return resolveHost({ hosting: getDeploymentHost(config), nitro: Reflect.get(config, "nitro") }) === "cloudflare"
 }
 
-function resolveHostedProvider(config: ResolvedConfig): DBProvider | undefined {
+function resolveHostedProvider(config: ResolvedConfig, nitroOptions?: { preset?: string }): DBProvider | undefined {
+  if (nitroOptions?.preset) {
+    const provider = getHostingProvider(nitroOptions.preset)
+    return provider === "cloudflare" || provider === "vercel" ? provider : undefined
+  }
   const hosting = resolveHost({ nitro: Reflect.get(config, "nitro") })
   if (hosting === "cloudflare" || hosting === "vercel") return hosting
   return resolveNitroVercelFunctionName(config, "database") ? "vercel" : undefined
@@ -501,7 +505,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
 
   // `ensureMigrations()` applies these. A Cloudflare or Vercel build applies migrations from the deployment, so it ships none.
   function renderViteShippedMigrationsModule() {
-    const provider = resolved?.command === "build" ? resolveHostedProvider(resolved) : undefined
+    const provider = resolved?.command === "build" ? resolveHostedProvider(resolved, nitroOptions) : undefined
     if (provider) return `export default ${JSON.stringify({ allowDataLoss: false, databases: {}, unsupported: `The build targets ${provider}.` })}\n`
     return renderShippedMigrationsModule(runtimeConfig, resolveMigrateOnStart(resolvedOptions()))
   }
@@ -516,15 +520,20 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     if (!plugins.includes(plugin)) plugins.push(plugin)
   }
 
-  // A Node server build applies pending migrations before it handles requests. In Nuxt the Database module installs it.
   function installNitroMigrateOnStart() {
     const database = resolvedOptions()
     const settings = resolveMigrateOnStart(database)
-    if (!nitroOptions || !runtimeConfig || !settings || nitroOptions.dev || nitroOptions.preset === "nitro-prerender" || (database && "nuxtHostResource" in database)) return
-    const databases = selectMigrateOnStartDatabases(runtimeConfig, settings, resolveHost({ nitro: nitroOptions }) ?? resolveHostPreset({ nitro: nitroOptions }))
+    if (!nitroOptions || !runtimeConfig || !settings || Reflect.get(resolved ?? {}, "vitehubCliDiscovery") === true || nitroOptions.preset === "nitro-prerender" || (database && "nuxtHostResource" in database)) return
+    const dev = Boolean(nitroOptions.dev)
+    const host = resolveHost({ nitro: nitroOptions }) ?? resolveHostPreset({ nitro: nitroOptions })
+    const databases = dev
+      ? selectDevMigrateOnStartDatabases(runtimeConfig)
+      : selectMigrateOnStartDatabases(runtimeConfig, settings, host)
     const packageDir = computePackageDir(import.meta.url)
     const source = renderMigrateOnStartPlugin(runtimeConfig, {
       databases,
+      dev,
+      localDatabases: dev ? [] : selectLocalStartDatabases(runtimeConfig, settings, host),
       registryImport: resolveRuntimeModule(packageDir, "runtime/registry"),
       migrationsImport: DB_INTERNAL_VIRTUAL_MIGRATIONS_ID,
       runtimeImport: resolveRuntimeModule(packageDir, "runtime/migrate-on-start"),
@@ -539,7 +548,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   // A Cloudflare build reaches each Database through D1, or through a remote libSQL URL. Without such a URL, the Worker
   // ships no libSQL client. Development and other hosts keep local SQLite.
   function bundlesLibsql() {
-    if (resolved?.command !== "build" || resolveHostedProvider(resolved) !== "cloudflare") return true
+    if (resolved?.command !== "build" || resolveHostedProvider(resolved, nitroOptions) !== "cloudflare") return true
     return runtimeConfig ? usesRemoteLibsql(runtimeConfig) : false
   }
 
@@ -661,11 +670,15 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
         const databases = pgliteDatabases(runtimeConfig)
         if (databases.length) throw databaseErrorDiagnostics.DATABASE_PGLITE_IN_BUILD({ databases })
       }
-      // Fail before bundling: without a D1 resource, the server bundle falls back to the Node libSQL client. Under Nuxt,
-      // the module checks this in `nitro:config`, where it can see an alias that the app sets.
-      if (resolved && runtimeConfig && !(database && "nuxtHostResource" in database) && !shouldSkipViteProviderBuild(resolved.command) && resolveHostedProvider(resolved) === "cloudflare") {
-        const { unresolved } = resolveCloudflareD1Bindings(runtimeConfig, { provisionState: readProvisionStateSync(resolved.root) })
-        assertDefinitionD1Resources(runtimeConfig, contributions, unresolved.map(binding => binding.database))
+      // Fail before bundling: without a D1 resource or a remote URL, the server bundle falls back to the Node libSQL client
+      // and a local file. Under Nuxt the module checks this, where it can see an alias that the app sets.
+      if (resolved && runtimeConfig && !(database && "nuxtHostResource" in database) && !shouldSkipViteProviderBuild(resolved.command)) {
+        const provider = resolveHostedProvider(resolved, nitroOptions)
+        if (provider === "cloudflare") {
+          const { unresolved } = resolveCloudflareD1Bindings(runtimeConfig, { provisionState: readProvisionStateSync(resolved.root) })
+          assertDefinitionD1Resources(runtimeConfig, contributions, unresolved.map(binding => binding.database))
+        }
+        if (provider === "vercel") assertVercelDatabaseConnections(runtimeConfig, contributions)
       }
       resetProviderOutputRuntime(providerOutput)
       siblingRuntimeGenerations.capture(this, providerOutput)
@@ -716,7 +729,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
         resetRuntimeContribution()
         return
       }
-      const provider = resolveHostedProvider(resolved)
+      const provider = resolveHostedProvider(resolved, nitroOptions)
       if (!provider) {
         resetRuntimeContribution()
         return
@@ -724,6 +737,8 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       const runtimeDir = resolve(databaseRoot(), HOSTED_RUNTIME_DIR)
       if (!supportsHostedDatabaseRuntime(provider, runtimeConfig, readProvisionStateSync(resolved.root))) {
         resetRuntimeContribution()
+        const database = resolvedOptions()
+        if (provider === "vercel" && database && "nuxtHostResource" in database) return
         await Promise.all([
           rm(resolve(runtimeDir, `${provider}-runtime.mjs`), { force: true }),
           rm(resolve(runtimeDir, "definition-defaults.mjs"), { force: true }),

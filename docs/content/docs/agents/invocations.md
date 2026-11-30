@@ -56,7 +56,7 @@ The success value is an `AgentRunResult`:
 | `usage`, `usageRecord`, `finishReason`, `warnings` | Facts that the Driver reports. |
 | `raw` | The Driver result, or the `Response` that the Agent returned. |
 
-`error.code` is `AGENT_RUN_FAILED` or `AGENT_RUN_CANCELLED`, and `error.cause` has the original failure, for example a `CHANNEL_DELIVERY_REQUIRED` error or an invalid `data` error. See [Errors](#errors).
+`error.code` is `AGENT_RUN_FAILED`, `AGENT_RUN_CANCELLED`, or `AGENT_MODEL_GATEWAY_UNAUTHENTICATED`, and `error.cause` has the original failure, for example a `CHANNEL_DELIVERY_REQUIRED` error or an invalid `data` error. See [Errors](#errors).
 
 ### Pass the host Runtime Context
 
@@ -114,6 +114,8 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
+The `support` Agent uses a model, so it needs an AI key. To run it in dev and tests with no key, see [Run Agents with no AI key](/docs/agents/no-ai-key).
+
 `requireAuthenticatedUser` is an application helper from `server/utils/auth.ts`, omitted here. Implement it with your authentication provider so it rejects unauthenticated requests and returns the trusted user's `id` and `email`. It is not a ViteHub export. Authenticate the request before passing trusted identity or access facts. `context.invoker` is the current input field for an [Agent Invoker](/docs/agents/trusted-invokers).
 
 The option is `runtimeContext`, not `context`, because `input.context` already holds the Invocation context values that instructions and hooks read, such as `context.customInstructions`.
@@ -155,7 +157,7 @@ for await (const event of events) {
 }
 ```
 
-The tuple covers the start of the Invocation. An error during stream consumption reaches the reader of the stream.
+The tuple covers the start of the Invocation. An error during stream consumption reaches the reader of the stream. If the AI Gateway rejects the model Driver's credentials, the typed `error` event has `code: 'AGENT_MODEL_GATEWAY_UNAUTHENTICATED'`.
 
 Streaming routes must provide a real host `waitUntil` lifetime in `runtimeContext`. A drain before returning cannot cover work scheduled when the caller consumes or cancels the stream. See [Runtime Context](/docs/runtime/context#background-work-and-cleanup).
 
@@ -166,8 +168,7 @@ The stream ends when the caller reads all of it, cancels it, or gets an error. A
 A Trigger is a named event that a Capability defines and shapes, such as `chat.message`. Send it with `runAgentTrigger()` or `streamAgentTrigger()`. This example invokes the Chat Capability's `chat.message` Trigger:
 
 ```ts [server/api/support-chat.post.ts]
-import { createUIMessageStreamResponse, type UIMessageChunk } from 'ai'
-import { defineEventHandler, HTTPError, readValidatedBody } from 'h3'
+import { defineEventHandler, readValidatedBody } from 'h3'
 import * as v from 'valibot'
 import { streamAgentTrigger } from 'vite-hub/agent'
 import { getRuntimeContext } from 'vite-hub/runtime'
@@ -177,7 +178,7 @@ export default defineEventHandler(async (event) => {
   const { text } = await readValidatedBody(event, body => v.parse(v.object({ text: v.string() }), body))
   const runId = crypto.randomUUID()
 
-  const output = await streamAgentTrigger(
+  return streamAgentTrigger(
     support,
     getRuntimeContext(event),
     'chat.message',
@@ -194,20 +195,26 @@ export default defineEventHandler(async (event) => {
         runId,
       },
     },
-    { output: 'ui-message-stream' },
   )
-  if (output instanceof Response) return output
-  if (!(output instanceof ReadableStream)) {
-    throw new HTTPError({ status: 500, message: 'Expected an Agent UI message stream.' })
-  }
-  return createUIMessageStreamResponse({
-    // The selected output mode emits AI SDK UI message chunks.
-    stream: output as ReadableStream<UIMessageChunk>,
-  })
 })
 ```
 
-The Agent must attach the [Chat Capability](/docs/agents/capabilities/chat) to register `chat.message`. The consumer supplies the product event. The Capability prepares the Agent input and policy before the Driver starts. A handled Trigger can return a `Response`; the route preserves it. Otherwise, `streamAgentTrigger()` returns the UI message chunk stream, which the route wraps with `createUIMessageStreamResponse()`. Read [Triggers](/docs/agents/triggers) for when to use this path instead of direct invocation.
+The Agent must attach the [Chat Capability](/docs/agents/capabilities/chat) to register `chat.message`. The consumer supplies the product event. The Capability prepares the Agent input and policy before the Driver starts. `streamAgentTrigger()` returns a `Response` that the route returns as it is: the AI SDK UI message stream, or the `Response` of a handled Trigger. Pass `output: 'events'` to get the typed Agent events instead.
+
+To save the chat when the reply ends, pass `onFinish`. Give `originalMessages` too, and `messages` holds the whole thread:
+
+```ts [server/api/support-chat.post.ts] fragment
+return streamAgentTrigger(support, getRuntimeContext(event), 'chat.message', { messages }, {
+  originalMessages: messages,
+  onFinish: async ({ messages, outcome }) => {
+    if (outcome.status === 'completed') await saveChat(chatId, messages)
+  },
+})
+```
+
+`onFinish` receives the AI SDK finish event. Check `outcome.status` before saving: a failed or aborted turn can contain partial messages. `isCancelled` marks a client disconnect before the outcome is known. If the last original message is from the assistant, the stream extends it and keeps its ID. A Response returned by a trigger before the Agent runs passes through without calling `onFinish`.
+
+Read [Triggers](/docs/agents/triggers) for when to use this path instead of direct invocation.
 
 ## Validate input
 
@@ -253,7 +260,7 @@ export default defineAgent({
 })
 ```
 
-When a Channel (a message source such as Slack or GitHub) started the Invocation, both hooks also get `event.message`. Its methods act on the provider message, for example to reply or add a label. With `dryRun: true` in the input, ViteHub records write calls in the trace instead of calling the provider. See [Act on the Channel message in hooks](/docs/agents/channels#act-on-the-channel-message-in-hooks).
+When a Channel (a message source such as Slack or GitHub) started the Invocation, both hooks also get `event.message`. Its methods act on the provider message, for example to reply or add a label. With `dryRun: true` in the input, ViteHub records write calls in the trace instead of calling the provider. See [Act on the Channel message in hooks](/docs/agents/channel-hooks#act-on-the-channel-message-in-hooks).
 
 Error hooks get the raw `event.error`, only for protected server diagnostics, and the sanitized `event.publicError` for logs, HTTP responses, or Channel replies. See [Agent public errors](/docs/reference/errors-diagnostics#agent-public-errors) for stable codes and redaction rules.
 
@@ -397,6 +404,8 @@ Use [`startAgentInvocation()`](/docs/agents/controlled-child-invocations) when t
 
 Pass the schedule context as `runAgent(agent, input, { schedule })`. This adds metadata to `context.schedule` and reads all Driver output before it returns. The final response, completion hooks, and capacity release finish together. Set `driver.output.schema` for a validated result. Stream and schema errors fail the Invocation.
 
+A Schedule run has no user session. For an Agent with `invoker: authenticated()`, name the Auth user in the input: `{ prompt, context: { invoker: { id: user.id, kind: 'authUser' } } }`. See [Auth can provide the invoker](/docs/agents/invokers#auth-can-provide-the-invoker).
+
 ### Add tools for one run
 
 Trusted code can add tools with `runAgent(agent, { prompt }, { schedule, tools: { send_message: toolDefinition } })`. These tools join the Agent's tools for that Invocation and are never serialized into `input`. A name collision fails setup. Read the completed text from `result.text`.
@@ -442,6 +451,10 @@ Pass extra Agent Capabilities in `capabilities`: `runAgent(agent, { prompt }, { 
 ### AGENT_RUN_FAILED
 
 The Invocation failed. The cause is the error from the Driver, a hook, a Capability, `data` validation, or background work. Read `error.cause` and its `code`, such as `CHANNEL_DELIVERY_REQUIRED`.
+
+### AGENT_MODEL_GATEWAY_UNAUTHENTICATED
+
+A model Driver called the Vercel AI Gateway with no key, or with a key that is not valid. Set `AI_GATEWAY_API_KEY` in the Server Env of the deployment. To use the AI emulator in `vite dev`, install `@emulators/core`, `@emulators/ai`, and the AI SDK adapter for your model ID. See [Run Agents with no AI key](/docs/agents/no-ai-key#fall-back-without-a-key).
 
 ### AGENT_RUN_CANCELLED
 

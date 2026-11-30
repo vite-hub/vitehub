@@ -53,6 +53,28 @@ the project `wrangler.json`. ViteHub then leaves the key as you wrote it.
 | Runtime context | Runtime Host Context from the host integration, not global app state. |
 | Agent state | Agent state provider configuration when you select Cloudflare state. |
 
+## Install Wrangler
+
+`vitehub deploy`, `vitehub provision`, and the Cloudflare guides use Wrangler,
+the Cloudflare CLI. Install it in the project:
+
+```bash [Terminal]
+pnpm add -D wrangler
+```
+
+pnpm 11 and later stop this install with `ERR_PNPM_IGNORED_BUILDS`, because
+`workerd` and `esbuild` have build scripts that pnpm did not approve. Wrangler
+works without these scripts. Before you install, set them to `false` in
+`allowBuilds`, and create the file when the app has none:
+
+```yaml [pnpm-workspace.yaml]
+allowBuilds:
+  esbuild: false
+  workerd: false
+```
+
+In a pnpm workspace, edit the `pnpm-workspace.yaml` at the workspace root.
+
 ## Configure the host
 
 Select the `cloudflare` host and turn on the features you use.
@@ -232,6 +254,20 @@ Agent routes come from Provider Output. Raw Worker fetch handlers are not a publ
 A required secret Server Env declaration that reads exactly one variable name goes to `secrets.required` in the Wrangler config, and to each named Wrangler environment, since they do not inherit secrets. Wrangler reuses an existing Worker secret and stops the deploy when it is missing. ViteHub records only the name, never the value. Optional secrets, non-secret values, defaults, and fallback source lists stay runtime-only, because Wrangler's list cannot express fallbacks.
 
 With the default `VITEHUB_` prefix, a declaration reads two names: `env({ secret: true, source: env.source('EXECUTOR_API_KEY') })` reads `VITEHUB_EXECUTOR_API_KEY`, then `EXECUTOR_API_KEY`. Either one works at runtime, so Wrangler cannot require one of them, and the build leaves it out. To get `secrets.required`, set `env: { prefix: false }`, or use a source equal to the canonical name. See [Variable names](/docs/env/configure#variable-names).
+
+### Secrets in a local preview
+
+Run `pnpm wrangler dev` from the app root after the build. Wrangler follows Nitro's generated redirect to `.output/server/wrangler.json` and still looks for `.dev.vars` or `.env` in the app root.
+
+If you pass `--config .output/server/wrangler.json`, Wrangler looks in `.output/server` instead. A required secret from the root `.env` can then fail with `ENV_REQUIRED_MISSING`. From the app root, pass the original `.env` by absolute path so Wrangler expands references like `${APP_ORIGIN}` without copying secrets into the build output:
+
+```bash [Terminal]
+pnpm wrangler dev --config .output/server/wrangler.json --env-file "$PWD/.env"
+```
+
+When the config sets `secrets.required`, Wrangler only loads local file keys that are listed there or already declared in `vars`. This applies with or without `--env-file`. A fallback name such as `GITHUB_TOKEN` can be missing even when it is in `.env`.
+
+If the list filters out a key your app needs, copy `wrangler.json` to `wrangler.preview.json` in `.output/server` so relative paths still work. Remove `secrets.required` (and the `secrets` block if empty) from the copy, including from the selected environment if you use `--env`. Run the command above with `--config .output/server/wrangler.preview.json`. Use this copy only for local preview and leave the deployment config unchanged. See [Cloudflare's local development guidance](https://developers.cloudflare.com/workers/configuration/secrets/#local-development-with-secrets).
 
 ### Worker vars from Server Env
 

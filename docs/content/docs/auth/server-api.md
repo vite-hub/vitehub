@@ -30,7 +30,7 @@ icon: i-lucide-code-2
 | `useUserSession`, `createAuthClient`, `loadAuthClient` from `vite-hub/auth/vue` | Read session state and call Better Auth from Vue. Better Auth loads on first use. |
 | `defineAuthClient` from `vite-hub/auth/vue` | Set the [client plugins](#client-plugins) of the default client in `auth.client.ts`. |
 | `authenticated` from `vite-hub/auth/agent` | Turn a Better Auth session into an Agent Invoker (who calls the Agent). |
-| `agentAuth` from `vite-hub/auth/agent` | The `auth` primitive that generated Agent routes pass to Capabilities. `agentAuth.user(actor)` reads the Auth user from `actor.meta.authUserId`, or returns `null`. `authenticated()` sets `authUserId` for a request with a session. Channel and anonymous Actors have none, unless your `invoker.resolve` adds it. |
+| `agentAuth` from `vite-hub/auth/agent` | The `auth` primitive that generated Agent routes pass to Capabilities. `agentAuth.user(actor)` reads the Auth user from `actor.meta.authUserId`, else from the `id` of an `authUser` Actor, or returns `null`. `authenticated()` sets `authUserId` for a request with a session, and for a run without a request that names `{ id, kind: "authUser" }` in `context.invoker`, such as a Schedule run. Channel and anonymous Actors have none, unless your `invoker.resolve` adds it. |
 | `getViteHubErrorShape` from `vite-hub/runtime` | Handle missing sessions and provider failures by Auth error code. |
 
 ## Use it at runtime
@@ -141,7 +141,7 @@ The default client has the user and session fields of your Auth Definition. See 
 
 Better Auth loads on the first Auth request, or the first request an access route matches. Importing `vite-hub/auth/server` also loads it, so import it in routes, not in a Nitro plugin or global middleware. A cold start then does not compile it.
 
-Server code reads the Better Auth instance of a request with `useAuth(event)`.
+Server code reads the Better Auth instance of a request with `useAuth(event)`. In development, if no Auth URL is configured, direct API calls use the request origin to make absolute links, such as password reset links.
 
 ```ts [server/api/session.get.ts]
 import { useAuth } from 'vite-hub/auth/server'
@@ -208,7 +208,7 @@ export default defineHandler(async (event) => {
 | `'browser'` | `user`, the Better Auth user with the fields of your plugins, and `session`. |
 | `'agent'` | `user`, the person who approved the client. `client: { id, name }`, such as `Claude Code`. `scopes`, the scopes the person approved. |
 
-- When the Auth has MCP OAuth, `jwt()` and `oauthProvider()` with `resources` from `mcpOAuth()` or added by hand, an `Authorization: Bearer` JWT is checked as an MCP access token, with the checks of [`verifyMcpRequest()`](/docs/auth/configure#check-the-token-of-an-mcp-request). The token works on every route of the app, not only on the MCP resource. A cookie next to the token does not count.
+- When the Auth has MCP OAuth, `jwt()` and `oauthProvider()` with `resources` from `mcpOAuth()` or added by hand, an `Authorization: Bearer` JWT is checked as an MCP access token, with the checks of [`verifyMcpRequest()`](/docs/auth/configure#check-the-token-of-an-mcp-request). A cookie next to the token does not count. If the request origin has one resource, its token works on every route of that origin. With several resources, the longest resource path that matches the request on a whole path segment wins. At that path, an exact query match wins over a resource without a query. If neither matches, no token is accepted. A route outside every resource path accepts only tokens for the first resource of the origin.
 - Another bearer token, such as a session token of `bearer()`, is read as a session. Without MCP OAuth, also with `disableJwtPlugin`, `requireCaller()` reads only the session.
 - Both caller kinds omit user fields marked `returned: false`. With `advanced.trustedProxyHeaders` enabled, Auth uses the forwarded origin to match MCP resources.
 - Errors are `AUTH_SIGNED_OUT` without a session or a token, and `AUTH_MCP_TOKEN_INVALID` for a token that fails a check.
@@ -303,7 +303,7 @@ export default defineHandler(async (event) => {
 })
 ```
 
-- It uses the rules of sign-in: a verified email or domain, a listed account, the accounts in `VITEHUB_ADMINS`, the admin role, or an active GitHub organization membership.
+- It uses the rules of sign-in: a verified email or domain, a listed account, the accounts and verified emails in `VITEHUB_ADMINS`, the admin role, or an active GitHub organization membership.
 - It returns `[undefined, undefined]` when the list lets the user in, or when `VITEHUB_MEMBERS` is not set.
 - It returns `AUTH_NOT_MEMBER` for a refused or unknown user, and `AUTH_GITHUB_UNAVAILABLE` when GitHub cannot confirm a membership.
 - It reuses a confirmed organization membership for five minutes, from the token that the user's GitHub account stores.
@@ -311,7 +311,23 @@ export default defineHandler(async (event) => {
 
 ### Authorize access routes
 
-Add `authorize` when a session alone is not enough. ViteHub calls it only after authentication.
+Add `role` when only users with a role may call the route. A user passes with any of the roles, and gets `403` without them. ViteHub reads `user.role`, where Better Auth's `admin()` plugin stores the roles of a user separated by commas:
+
+```ts [server/auth.ts]
+import { admin } from 'better-auth/plugins'
+import { defineAuth } from 'vite-hub/auth'
+import { authDatabase } from 'vite-hub/auth/database'
+
+export default defineAuth({
+  database: authDatabase(),
+  plugins: [admin()],
+  access: { routes: [{ route: '/api/admin/**', role: 'admin' }] },
+})
+```
+
+`hasRole(user, roles)` from `vite-hub/auth` checks the same rule in your own code.
+
+Add `authorize` for other rules. ViteHub calls it only after authentication, and after the `role` check when the route has both.
 
 | `authorize` returns | Result |
 | --- | --- |

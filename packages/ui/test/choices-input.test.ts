@@ -78,29 +78,35 @@ describe("ChoicesInput parts", () => {
     expect(choices.submit).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["native", "component"])(
-    "preserves text and keyboard listeners on a %s field",
-    async (kind) => {
-      const choices = source();
-      const onKeydown = vi.fn();
-      const onUpdate = vi.fn();
-      const wrapper = headless(choices, {
-        as: kind === "native" ? "input" : UInputStand,
-        onKeydown,
-        ...(kind === "native" ? { onInput: onUpdate } : { "onUpdate:modelValue": onUpdate }),
-      });
-      const input = wrapper.get("input");
-      await input.setValue("suppliers");
-      expect(choices.text.value).toBe("suppliers");
-      expect(onUpdate).toHaveBeenCalledTimes(1);
-      if (kind === "component") expect(onUpdate).toHaveBeenCalledWith("suppliers");
-      await input.trigger("keydown", { key: "Enter" });
-      expect(onKeydown).toHaveBeenCalledTimes(1);
-      expect(choices.submit).toHaveBeenCalledTimes(1);
-    },
-  );
+  it("preserves text and keyboard listeners on the field", async () => {
+    const choices = source();
+    const onKeydown = vi.fn();
+    const onInput = vi.fn();
+    const wrapper = headless(choices, { onInput, onKeydown });
+    const input = wrapper.get("input");
+    await input.setValue("suppliers");
+    expect(choices.text.value).toBe("suppliers");
+    expect(onInput).toHaveBeenCalledTimes(1);
+    await input.trigger("keydown", { key: "Enter" });
+    expect(onKeydown).toHaveBeenCalledTimes(1);
+    expect(choices.submit).toHaveBeenCalledTimes(1);
+  });
 
-  it.each(["native", "component"])("ignores a pending result after editing a %s field", async (kind) => {
+  it("renders the field through its #render slot", async () => {
+    const choices = source();
+    const wrapper = mount(ChoicesInput, {
+      props: { choices },
+      slots: {
+        default: () => h(ChoicesInputField, null, { render: ({ props }: { props: Record<string, unknown> }) => h("textarea", { ...props, "data-slot": "own-field" }) }),
+      },
+    });
+    const field = wrapper.get('textarea[data-slot="own-field"]');
+    await field.setValue("suppliers");
+    expect(choices.text.value).toBe("suppliers");
+    expect(field.attributes("aria-label")).toBe("Search");
+  });
+
+  it("ignores a pending result after editing the field", async () => {
     const scope = effectScope();
     const onSelect = vi.fn();
     const requests: { resolve: (selection: string) => void; signal: AbortSignal; text: string }[] = [];
@@ -108,7 +114,7 @@ describe("ChoicesInput parts", () => {
       onSelect,
       resolve: (text, { signal }) => new Promise((resolve) => requests.push({ resolve, signal, text })),
     }))!;
-    const wrapper = headless(choices, { as: kind === "native" ? "input" : UInputStand });
+    const wrapper = headless(choices);
     try {
       const input = wrapper.get("input");
       await input.setValue("old filters");
@@ -211,35 +217,41 @@ describe("ChoicesInput parts", () => {
     expect(wrapper.get("input").attributes("aria-describedby")).toBe(wrapper.get("p").attributes("id"));
   });
 
-  it.each(["native", "component"])(
-    "keeps helper descriptions when a %s field enters and leaves the error state",
-    async (kind) => {
-      const choices = source();
-      const wrapper = headless(choices, {
-        "aria-describedby": "help constraints",
-        as: kind === "native" ? "input" : UInputStand,
-      });
-      const input = wrapper.get("input");
-      expect(input.attributes("aria-describedby")).toBe("help constraints");
-      choices.error.value = new Error("Try again");
-      choices.status.value = "error";
-      await flushPromises();
-      const errorId = wrapper.get('[data-slot="choices-input-error"]').attributes("id");
-      expect(input.attributes("aria-describedby")).toBe(`help constraints ${errorId}`);
-      choices.clear();
-      await flushPromises();
-      expect(input.attributes("aria-describedby")).toBe("help constraints");
-      expect(input.attributes("aria-invalid")).toBeUndefined();
-    },
-  );
+  it("keeps helper descriptions when the field enters and leaves the error state", async () => {
+    const choices = source();
+    const wrapper = headless(choices, { "aria-describedby": "help constraints" });
+    const input = wrapper.get("input");
+    expect(input.attributes("aria-describedby")).toBe("help constraints");
+    choices.error.value = new Error("Try again");
+    choices.status.value = "error";
+    await flushPromises();
+    const errorId = wrapper.get('[data-slot="choices-input-error"]').attributes("id");
+    expect(input.attributes("aria-describedby")).toBe(`help constraints ${errorId}`);
+    choices.clear();
+    await flushPromises();
+    expect(input.attributes("aria-describedby")).toBe("help constraints");
+    expect(input.attributes("aria-invalid")).toBeUndefined();
+  });
 
-  it.each(["idle", "thinking", "ready", "error"] as const)("puts data-state=%s and a data-slot on every part", async (state) => {
+  it.each([
+    ["idle", ""],
+    ["thinking", "x"],
+    ["ready", "x"],
+    ["error", "x"],
+  ] as const)("puts the %s state and a data-slot on every part", async (state, text) => {
     const choices = source(state);
+    choices.text.value = text;
     choices.error.value = state === "error" ? new Error("Failed") : undefined;
     const wrapper = headless(choices);
     const slots = ["choices-input", "choices-input-field", "choices-input-clear", "choices-input-status"];
     if (state === "error") slots.push("choices-input-error");
-    for (const slot of slots) expect(wrapper.get(`[data-slot="${slot}"]`).attributes("data-state"), slot).toBe(state);
+    for (const slot of slots) {
+      const part = wrapper.get(`[data-slot="${slot}"]`);
+      expect(part.attributes("data-state"), slot).toBeUndefined();
+      expect(part.attributes("data-empty"), slot).toBe(text === "" ? "" : undefined);
+      expect(part.attributes("data-loading"), slot).toBe(state === "thinking" ? "" : undefined);
+      expect(part.attributes("data-error"), slot).toBe(state === "error" ? "" : undefined);
+    }
   });
 
   it("clears from the button, and aborts a pending request first", async () => {
@@ -257,46 +269,18 @@ describe("ChoicesInput parts", () => {
   });
 });
 
-// Nuxt UI's UInput takes `modelValue`, renders the other attributes on its `input`, and has leading and trailing slots.
-const UInputStand = defineComponent({
-  inheritAttrs: false,
-  props: { modelValue: String },
-  emits: ["update:modelValue"],
-  setup(props, { attrs, emit, slots }) {
-    return () => {
-      return h("span", [
-        slots.leading?.(),
-        h("input", {
-          ...attrs,
-          onInput: (event: Event) =>
-            emit("update:modelValue", (event.target as HTMLInputElement).value),
-          value: props.modelValue,
-        }),
-        slots.trailing?.(),
-      ]);
-    };
-  },
-});
-const global = {
-  components: {
-    UButton: defineComponent({ setup: (_props, { attrs }) => () => h("button", { ...attrs, type: "button" }) }),
-    UIcon: defineComponent({ setup: (_props, { attrs }) => () => h("i", { ...attrs, "data-icon": "true" }) }),
-    UInput: UInputStand,
-  },
-};
-
 describe("FilterSearch", () => {
   it("renders an input from props and no filter chips", () => {
-    const wrapper = mount(FilterSearch, { global, props: { choices: source(), label: "Filter demand", placeholder: "Try: suppliers except vak" } });
+    const wrapper = mount(FilterSearch, { props: { choices: source(), label: "Filter demand", placeholder: "Try: suppliers except vak" } });
     const input = wrapper.get("input");
-    expect(input.attributes()).toMatchObject({ "aria-label": "Filter demand", placeholder: "Try: suppliers except vak", size: "md" });
-    expect(wrapper.find('[data-slot="choices-input-field"]').exists()).toBe(true);
+    expect(input.attributes()).toMatchObject({ "aria-label": "Filter demand", "data-slot": "filter-search-input", placeholder: "Try: suppliers except vak" });
+    expect(wrapper.get('[data-slot="filter-search"]').attributes("data-size")).toBe("md");
     expect(wrapper.find('[data-slot*="chip"], [data-slot*="badge"]').exists()).toBe(false);
   });
 
   it("submits on Enter and clears on Escape through the headless input", async () => {
     const choices = source();
-    const wrapper = mount(FilterSearch, { global, props: { choices } });
+    const wrapper = mount(FilterSearch, { props: { choices } });
     const input = wrapper.get("input");
     await input.trigger("keydown", { key: "Enter" });
     expect(choices.submit).toHaveBeenCalledTimes(1);
@@ -305,9 +289,24 @@ describe("FilterSearch", () => {
     expect(choices.clear).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the same focused input while the text and the status change", async () => {
+    const choices = source();
+    const wrapper = mount(FilterSearch, { attachTo: document.body, props: { choices } });
+    const input = wrapper.get("input").element;
+    input.focus();
+    await wrapper.get("input").setValue("k");
+    choices.status.value = "thinking";
+    await flushPromises();
+    choices.status.value = "error";
+    await flushPromises();
+    expect(wrapper.get("input").element).toBe(input);
+    expect(document.activeElement).toBe(input);
+    wrapper.unmount();
+  });
+
   it("shows a loading icon while thinking and a clear button when the text is not empty", async () => {
     const choices = source();
-    const wrapper = mount(FilterSearch, { global, props: { choices } });
+    const wrapper = mount(FilterSearch, { props: { choices } });
     expect(wrapper.find("button").exists()).toBe(false);
     choices.text.value = "suppliers";
     await flushPromises();
@@ -315,28 +314,26 @@ describe("FilterSearch", () => {
     choices.status.value = "thinking";
     await flushPromises();
     expect(wrapper.find("button").exists()).toBe(false);
-    expect(wrapper.get("[data-icon]").classes()).toContain("animate-spin");
+    expect(wrapper.find('[data-slot="filter-search-spinner"]').exists()).toBe(true);
     expect(wrapper.get("input").attributes("aria-busy")).toBe("true");
-    expect(wrapper.get('[data-slot="choices-input-status"]').text()).toBe("Thinking");
+    expect(wrapper.get('[data-slot="filter-search-status"]').text()).toBe("Thinking");
   });
 
   it("renders the error and lets the #error slot replace it", async () => {
     const choices = source();
     choices.error.value = new Error("The gateway timed out");
     choices.status.value = "error";
-    const plain = mount(FilterSearch, { global, props: { choices } });
-    expect(plain.get('[data-slot="choices-input-error"]').text()).toBe("The gateway timed out");
+    const plain = mount(FilterSearch, { props: { choices } });
+    expect(plain.get('[data-slot="filter-search-error"]').text()).toBe("The gateway timed out");
     const custom = mount(FilterSearch, {
-      global,
       props: { choices },
       slots: { error: ({ error }: { error: Error | undefined }) => h("strong", `Try again: ${error?.message}`) },
     });
-    expect(custom.get('[data-slot="choices-input-error"] strong').text()).toBe("Try again: The gateway timed out");
+    expect(custom.get('[data-slot="filter-search-error"] strong').text()).toBe("Try again: The gateway timed out");
   });
 
   it("renders the #leading and #trailing slots", () => {
     const wrapper = mount(FilterSearch, {
-      global,
       props: { choices: source() },
       slots: { leading: () => h("b", "L"), trailing: () => h("b", "T") },
     });
@@ -347,7 +344,7 @@ describe("FilterSearch", () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
     const choices = source();
-    const wrapper = mount(FilterSearch, { global, props: { choices } });
+    const wrapper = mount(FilterSearch, { props: { choices } });
     await wrapper.get("input").setValue("suppliers except vak");
     await wrapper.get("input").trigger("keydown", { key: "Enter" });
     choices.status.value = "thinking";

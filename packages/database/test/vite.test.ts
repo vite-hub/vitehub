@@ -433,6 +433,86 @@ describe("hubDatabase", () => {
     expect(buildStart).not.toThrow()
   })
 
+  async function buildStartForVercel(rootDir: string, options?: Parameters<typeof hubDatabase>[0]) {
+    const plugin = hubDatabase(options)
+    await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command: "build", nitro: { preset: "vercel" }, plugins: [{ name: "nitro:main" }], root: rootDir })
+    return () => Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])
+  }
+
+  it("rejects a SQLite Definition without a remote connection when Vite builds for Vercel", async () => {
+    const rootDir = await createTempProject()
+    await writeDefinition(rootDir, "server/databases/default.ts")
+    const buildStart = await buildStartForVercel(rootDir)
+
+    expect(buildStart).toThrow(expect.objectContaining({
+      code: "DATABASE_MISSING_HOSTED_CONNECTION",
+      why: expect.stringContaining("\"default\""),
+    }))
+  })
+
+  it.each([
+    { name: "remote libSQL", cloudflare: undefined, connection: "url: 'libsql://database.example'," },
+    { name: "D1 HTTP", cloudflare: "databaseId: 'database-id', http: true,", connection: undefined },
+  ])("builds a Vercel Definition with $name", async ({ cloudflare, connection }) => {
+    const rootDir = await createTempProject()
+    await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare, connection })
+    const buildStart = await buildStartForVercel(rootDir)
+
+    expect(buildStart).not.toThrow()
+  })
+
+  async function buildStartWithNitroPreset(rootDir: string, preset: string) {
+    const plugin = hubDatabase()
+    plugin.nitro.setup({ hooks: { hook: () => {} }, options: { output: { serverDir: join(rootDir, "deploy-output", "server") }, preset } })
+    await resolveConfigResolved(plugin)({ build: { outDir: "dist" }, command: "build", plugins: [{ name: "nitro:main" }], root: rootDir })
+    return () => Reflect.apply(plugin.buildStart as () => void, { environment: {} }, [])
+  }
+
+  it("uses the preset that Nitro resolved when Vite builds", async () => {
+    const rootDir = await createTempProject()
+    await writeDefinition(rootDir, "server/databases/default.ts")
+    expect(await buildStartWithNitroPreset(rootDir, "vercel")).toThrow(expect.objectContaining({ code: "DATABASE_MISSING_HOSTED_CONNECTION" }))
+
+    vi.stubEnv("VERCEL", "1")
+    try {
+      expect(await buildStartWithNitroPreset(rootDir, "node-server")).not.toThrow()
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it.each([
+    { name: "Cloudflare options from an import", source: "import { d1 } from './d1-options'\nexport default defineDatabase({ cloudflare: d1, schema: {} })\n", throws: false },
+    { name: "a computed D1 HTTP ID", source: "export default defineDatabase({ cloudflare: { http: true, databaseId: ['d1', 'id'].join('-') }, schema: {} })\n", throws: false },
+    { name: "HTTP options from an import", source: "import { http } from './d1-options'\nexport default defineDatabase({ cloudflare: { http: http.enabled, databaseId: 'd1-id' }, schema: {} })\n", throws: false },
+    { name: "a native-only D1 constant", source: "const d1 = { binding: 'DB', databaseId: ['d1', 'id'].join('-') }\nexport default defineDatabase({ cloudflare: d1, schema: {} })\n", throws: true },
+  ])("checks a Vercel Definition with $name", async ({ source, throws }) => {
+    const rootDir = await createTempProject()
+    await mkdir(join(rootDir, "server/databases"), { recursive: true })
+    await writeFile(join(rootDir, "server/databases/default.ts"), `import { defineDatabase } from '@vite-hub/database'\n${source}`)
+    const buildStart = await buildStartForVercel(rootDir)
+
+    if (throws) expect(buildStart).toThrow(expect.objectContaining({ code: "DATABASE_MISSING_HOSTED_CONNECTION" }))
+    else expect(buildStart).not.toThrow()
+  })
+
+  it("reads an Env URL at runtime when Vite builds for Vercel", async () => {
+    vi.stubEnv("VITEHUB_VITE_TEST_VERCEL_URL", undefined)
+    try {
+      const fromDefinition = await createTempProject()
+      await writeDefinition(fromDefinition, "server/databases/default.ts", "notes", { connection: "url: process.env.VITEHUB_VITE_TEST_VERCEL_URL," })
+      expect(await buildStartForVercel(fromDefinition)).not.toThrow()
+
+      const fromOption = await createTempProject()
+      await writeDefinition(fromOption, "server/databases/default.ts")
+      const url = { kind: "env-variable", source: { kind: "env", name: "VITEHUB_VITE_TEST_VERCEL_URL" } } as const
+      expect(await buildStartForVercel(fromOption, { connection: { url } })).not.toThrow()
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
   it.each([undefined, "binding: 'DB',"])("checks the resolved runtime Env URL with Cloudflare options %s", async (cloudflare) => {
     vi.stubEnv("VITEHUB_VITE_TEST_REMOTE_URL", undefined)
     try {
@@ -447,11 +527,33 @@ describe("hubDatabase", () => {
         default: "file:.vitehub/data/database/sqlite.db",
       })
       expect(supportsHostedDatabaseRuntime("cloudflare", plugin.api.getConfig()!, {})).toBe(false)
-      expect(buildStart).toThrow(expect.objectContaining({ code: "DATABASE_MISSING_D1_RESOURCE" }))
+      expect(buildStart).toThrow(expect.objectContaining({
+        code: "DATABASE_MISSING_D1_RESOURCE",
+        why: expect.stringContaining('For "default", set `VITEHUB_VITE_TEST_REMOTE_URL` for `connection.url` in the shell that runs the build'),
+      }))
 
       vi.stubEnv("VITEHUB_VITE_TEST_REMOTE_URL", "libsql://database.example")
       expect(supportsHostedDatabaseRuntime("cloudflare", plugin.api.getConfig()!, {})).toBe(true)
       expect(buildStart).not.toThrow()
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("reports unset URL variables separately for each Database", async () => {
+    for (const name of ["VITEHUB_TEST_ACCOUNTS_URL", "VITEHUB_TEST_ACCOUNTS_FALLBACK_URL", "VITEHUB_TEST_AUDIT_URL"]) vi.stubEnv(name, undefined)
+    try {
+      const rootDir = await createTempProject()
+      await writeDefinition(rootDir, "server/databases/accounts/index.ts", "accounts", { connection: "url: process.env.VITEHUB_TEST_ACCOUNTS_URL || process.env.VITEHUB_TEST_ACCOUNTS_FALLBACK_URL," })
+      await writeDefinition(rootDir, "server/databases/audit/index.ts", "audit", { connection: "url: process.env.VITEHUB_TEST_AUDIT_URL," })
+      await writeDefinition(rootDir, "server/databases/logs/index.ts", "logs")
+      const buildStart = await buildStartForCloudflare(hubDatabase({ driver: "cloudflare" }), rootDir)
+
+      expect(buildStart).toThrow(expect.objectContaining({
+        code: "DATABASE_MISSING_D1_RESOURCE",
+        why: expect.stringContaining('For "accounts", set `VITEHUB_TEST_ACCOUNTS_URL` or `VITEHUB_TEST_ACCOUNTS_FALLBACK_URL` for `connection.url` in the shell that runs the build to use libSQL instead of D1. For "audit", set `VITEHUB_TEST_AUDIT_URL` for `connection.url` in the shell that runs the build to use libSQL instead of D1.'),
+      }))
     }
     finally {
       vi.unstubAllEnvs()
