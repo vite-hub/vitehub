@@ -67,7 +67,7 @@ const tabs = Object.entries(snippets).map(([value, item]) => ({ label: item.labe
 }
 
 .vitehub-account-snippet__header[data-slot="code-block-header"] {
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
   padding-block: 0;
   padding-inline-start: 0.25rem;
 }

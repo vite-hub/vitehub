@@ -127,7 +127,5 @@
   "docs/test/product-landings.test.ts": 4,
   "docs/test/tutorial-content.test.ts": 1,
   "docs/test/tutorials.test.ts": 8,
-  "docs/test/ui-api-reference.test.ts": 2,
-  "docs/test/ui-docs.test.ts": 1,
   "docs/test/ui-section.test.ts": 3
 }

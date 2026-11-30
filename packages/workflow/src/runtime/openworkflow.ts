@@ -5,11 +5,12 @@ import { createWorkflowError } from "../errors.ts"
 import { getWorkflowProviderStatus, runWorkflowProviderOperation } from "./provider-operation.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 import { emitWorkflowFailed } from "./run-failed.ts"
+import { createOpenWorkflowSlots } from "./openworkflow-slots.ts"
 import { resolveOpenWorkflowStorage } from "../internal/openworkflow-storage.ts"
 
 import type { RetryPolicy } from "openworkflow"
 import type { WorkflowRunsListStatus } from "../results.ts"
-import type { ResolvedWorkflowOptions, WorkflowDefinition, WorkflowProviderStep, WorkflowRun, WorkflowRunStatus, WorkflowRunStep, WorkflowRuntimeConfigValue, WorkflowRuntimeEnvDeclarationLike, WorkflowStartOptions, WorkflowStepOptions } from "../types.ts"
+import type { ResolvedWorkflowOptions, WorkflowConcurrencySlots, WorkflowDefinition, WorkflowProviderStep, WorkflowRun, WorkflowRunStatus, WorkflowRunStep, WorkflowRuntimeConfigValue, WorkflowRuntimeEnvDeclarationLike, WorkflowStartOptions, WorkflowStepOptions } from "../types.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { defaultOpenWorkflowSqlitePath } from "../internal/openworkflow-defaults.ts"
 
@@ -38,6 +39,7 @@ interface OpenWorkflowRuntime {
   definitions: Map<string, WorkflowDefinition>
   findRunId: (name: string, key: string) => Promise<string | undefined>
   findRuns: (id: string, name?: string) => Promise<StoredRunIdentity[]>
+  slots: (workflow: string, run: string) => WorkflowConcurrencySlots
   workflows: Map<string, OpenWorkflowRunnable>
 }
 
@@ -276,6 +278,7 @@ async function createOpenWorkflowRuntime(
     }
     return { backend, client: new OpenWorkflow({ backend: reportFailedRuns(backend, definitions) }) }
   })
+  let slots: ReturnType<typeof createOpenWorkflowSlots> | undefined
 
   return {
     backend,
@@ -283,6 +286,9 @@ async function createOpenWorkflowRuntime(
     definitions,
     findRunId: createRunIdLookup(backend, options),
     findRuns: createStoredRunLookup(backend, options),
+    slots: (workflow, run) => (slots ??= createOpenWorkflowSlots(backend, options.backend === "sqlite"
+      ? { backend: "sqlite", namespaceId: options.namespaceId }
+      : { backend: "postgres", namespaceId: options.namespaceId, schema: options.schema }))(workflow, run),
     workflows: new Map(),
   }
 }
@@ -472,6 +478,7 @@ export async function registerOpenWorkflowDefinition(
       name,
       payload: input,
       provider: "openworkflow",
+      ...(definition.concurrency === undefined ? {} : { slots: runtime.slots(name, run.id) }),
       step: createOpenWorkflowProviderStep(step, name),
     }, openWorkflowDefinition)
   })
