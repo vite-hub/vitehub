@@ -2,20 +2,16 @@
 import { docsSidebarGroup } from "#docs/navigation"
 
 const props = defineProps<{
-  /** Shows the brand, for a wide-screen sidebar without the rail that carries it. */
   brand?: boolean
-  /** Shows search, for a wide-screen sidebar, which has no site header beside it. */
   search?: boolean
-  /** Shows the name of what the panel lists, for a panel beside the rail. */
   title?: boolean
-  /** Shows a button before search that collapses the sidebar, on a site without the rail, which holds it otherwise. */
   collapsible?: boolean
 }>()
 
 const { groups, site } = useDocsConfig()
+const brandLink = useDocsBrandLink()
 const manifest = useDocsManifest()
 const section = useDocsSection()
-// The group of the current section, or the section itself.
 const heading = computed(() => {
   if (!props.title || !section.value) return null
   return docsSidebarGroup(manifest, section.value, groups)?.title ?? section.value.title
@@ -25,7 +21,6 @@ onMounted(focusMounted)
 </script>
 
 <template>
-  <!-- Like the header brand, it opens the home page. 40px including the border, as the search row and the banner. -->
   <UTooltip
     v-if="brand"
     :text="site.badge?.tooltip ?? undefined"
@@ -34,7 +29,7 @@ onMounted(focusMounted)
     ignore-non-keyboard-focus
     :ui="{ content: 'h-auto max-w-64 whitespace-normal px-3 py-2 text-left leading-5' }"
   >
-    <NuxtLink to="/" class="vh-docs-panel-brand" data-focus-inset :aria-label="site.badge ? `${site.name} ${site.badge.label}` : site.name">
+    <NuxtLink v-bind="brandLink" class="vh-docs-panel-brand" data-focus-inset :aria-label="site.badge ? `${site.name} ${site.badge.label}` : site.name">
       <DocsBrandMark />
       <span>{{ site.name }}</span>
       <span v-if="site.badge" class="vh-docs-panel-brand-badge">{{ site.badge.label }}</span>
