@@ -105,6 +105,7 @@
   },
   "scripts": {
     "bench:headless": "node scripts/headless-weight.ts",
+    "contract:api": "node contract/generate.ts",
     "build": "vp pack",
     "build:registry": "node registry/build.ts",
     "dev": "vp pack --watch",
@@ -184,6 +185,7 @@
     "vite-plus": "catalog:tooling",
     "vitest": "catalog:tooling",
     "vue": "catalog:ui",
+    "vue-component-meta": "3.3.14",
     "vue-tsc": "catalog:tooling",
     "@types/markdown-it": "^14.2.0",
     "comark-ui": "catalog:markdown-ui",
