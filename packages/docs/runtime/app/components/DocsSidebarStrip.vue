@@ -1,10 +1,6 @@
 <script setup lang="ts">
-import { docsHomePath } from "#docs/navigation"
-
-// A collapsed sidebar of a site without the rail: the brand, a button that opens the sidebar, search, and the site
-// links, in one narrow column. The open sidebar has its collapse button in the same place.
-const { site, start } = useDocsConfig()
-const docsHome = docsHomePath(useDocsManifest(), start)
+const { site } = useDocsConfig()
+const brandLink = useDocsBrandLink()
 const brandLabel = site.badge ? `${site.name} ${site.badge.label}` : site.name
 const { toggle, focusMounted } = useDocsSidebarToggle()
 onMounted(focusMounted)
@@ -13,7 +9,7 @@ onMounted(focusMounted)
 <template>
   <nav class="vh-docs-strip" :aria-label="`${site.name} navigation`">
     <UTooltip :text="brandLabel" :content="{ side: 'right', sideOffset: 6 }" :delay-duration="150">
-      <NuxtLink :to="docsHome ?? '/'" class="vh-docs-strip-brand" data-focus-inset :aria-label="brandLabel">
+      <NuxtLink v-bind="brandLink" class="vh-docs-strip-brand" data-focus-inset :aria-label="brandLabel">
         <DocsBrandMark v-if="site.logo" />
         <span v-else class="vh-docs-strip-initial">{{ site.name.charAt(0) }}</span>
       </NuxtLink>
