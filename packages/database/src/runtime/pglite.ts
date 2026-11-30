@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync } from "node:fs"
+import { createRequire } from "node:module"
 import { dirname } from "node:path"
 
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
@@ -35,9 +36,11 @@ type PgliteModules =
   | { drizzle: typeof import("drizzle-orm/pglite").drizzle, PGlite: typeof PgliteClient }
   | { error: unknown }
 
-async function loadPgliteModules(): Promise<PgliteModules> {
+function loadPgliteModules(runtimeUrl: string | URL): PgliteModules {
   try {
-    const [{ PGlite }, { drizzle }] = await Promise.all([import("@electric-sql/pglite"), import("drizzle-orm/pglite")])
+    const require = createRequire(runtimeUrl)
+    const { PGlite } = require("@electric-sql/pglite") as typeof import("@electric-sql/pglite")
+    const { drizzle } = require("drizzle-orm/pglite") as typeof import("drizzle-orm/pglite")
     return { drizzle, PGlite }
   }
   catch (error) {
@@ -46,7 +49,7 @@ async function loadPgliteModules(): Promise<PgliteModules> {
 }
 
 function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelations extends AnyRelations>(
-  modules: PgliteModules,
+  loadModules: () => PgliteModules,
   definition: PostgresDatabaseDefinition<TSchema, TRelations>,
   url: DatabaseConfigValue | undefined,
   options: PgliteOptions,
@@ -54,26 +57,16 @@ function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelation
   if (!runsOnPglite(definition.driver, resolveConfigValue(definition.connection?.url ?? url))) return
   const always = definition.driver === "pglite"
 
-  if ("error" in modules) {
-    const { error } = modules
-    return {
-      always,
-      get() {
-        throw databaseErrorDiagnostics.DATABASE_PGLITE_NOT_INSTALLED({ cause: error, database: definition.name, reason: always ? "driver" : "no-connection" })
-      },
-    }
-  }
-  const { drizzle, PGlite } = modules
   // The same relations as the postgres.js client, so `db.query.<table>` works.
   const { relations } = definition
 
   // Drizzle's queries count in the request stats. `db.$client` stays the client that Drizzle got.
-  function open(client: PgliteClient): PostgresDrizzle<TRelations> {
+  function open(drizzle: typeof import("drizzle-orm/pglite").drizzle, client: PgliteClient): PostgresDrizzle<TRelations> {
     return keepOwnClient(drizzle({ client: trackPgliteClient(client), relations }), client)
   }
 
   // In app tests, each reset gives an empty in-memory database with the migrations of the Definition.
-  function openTestDatabase() {
+  function openTestDatabase({ drizzle, PGlite }: Exclude<PgliteModules, { error: unknown }>) {
     const client = new PGlite("memory://")
     // The migrator of `vitehub database migrate`. The database is new, so no migration can lose data.
     const ready = existsSync(options.migrationsDir)
@@ -86,7 +79,7 @@ function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelation
     ready.catch(() => {})
     // Drizzle gets the client with query methods that wait for the migrations. PGlite has private fields, so each
     // method runs on the client itself.
-    const db = open(new Proxy(client, {
+    const db = open(drizzle, new Proxy(client, {
       get(target, property) {
         const value: unknown = Reflect.get(target, property, target)
         if (typeof value !== "function") return value
@@ -102,18 +95,22 @@ function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelation
   return {
     always,
     get() {
+      const modules = loadModules()
+      if ("error" in modules) {
+        throw databaseErrorDiagnostics.DATABASE_PGLITE_NOT_INSTALLED({ cause: modules.error, database: definition.name, reason: always ? "driver" : "no-connection" })
+      }
       const test = getViteHubTestMode()
-      if (test) return test.backend(`database:${definition.name}`, openTestDatabase, ({ client }) => client.close()).db
+      if (test) return test.backend(`database:${definition.name}`, () => openTestDatabase(modules), ({ client }) => client.close()).db
       if (!folderDatabase) {
         let client = folderClients.get(options.dataDir)
         if (!client || client.closed) {
           mkdirSync(dirname(options.dataDir), { recursive: true })
-          client = new PGlite(options.dataDir)
+          client = new modules.PGlite(options.dataDir)
           folderClients.set(options.dataDir, client)
           const replicas = definition.connection?.replicas?.length ? " It ignores `connection.replicas`, so `db.$replica` queries PGlite too." : ""
           console.info(`[vitehub] Database "${definition.name}" runs on PGlite in ${options.dataDir}${always ? "" : ", because it has no `connection.url` or PG* variables"}.${replicas}`)
         }
-        folderDatabase = open(client)
+        folderDatabase = open(modules.drizzle, client)
       }
       return folderDatabase
     },
@@ -128,20 +125,10 @@ export type CreateDevPostgresDatabase = <TSchema extends Record<string, unknown>
   options: PgliteOptions,
 ) => RuntimePostgresDatabase<TSchema, TRelations>
 
-/**
- * Loads one Postgres driver and PGlite for development, and returns the function that creates each Database of that
- * driver, with PGlite when the Database has no server. The generated development module awaits this at the top level
- * and reads no Definition there: the Definitions import the module, so they can still be unevaluated. The module then
- * creates each Database synchronously on the first access. It loads only the driver that it gets, so an app with
- * `driver: "node-postgres"` needs no postgres.js, and the reverse. PGlite is optional: a Database that needs it and
- * cannot load it throws on its first query.
- */
-export async function loadDevPostgresDatabase(driver: DevPostgresDriver): Promise<CreateDevPostgresDatabase> {
-  const [create, pglite] = await Promise.all([
-    driver === "node-postgres"
-      ? import("./node-postgres.ts").then(module => module.createNodePostgresDatabase)
-      : import("./postgres.ts").then(module => module.createPostgresDatabase),
-    loadPgliteModules(),
-  ])
-  return (definition, defaults, options) => create(definition, defaults, createPgliteDatabase(pglite, definition, defaults.url, options))
+/** Adds the optional PGlite fallback. Resolve it from the Database package, not the bundled dev server. */
+export function withDevPglite(create: typeof import("./postgres.ts").createPostgresDatabase, runtimeLocation: string = import.meta.url): CreateDevPostgresDatabase {
+  const runtimeUrl = runtimeLocation.startsWith("file:") ? new URL(runtimeLocation) : runtimeLocation
+  let modules: PgliteModules | undefined
+  const loadModules = () => modules ??= loadPgliteModules(runtimeUrl)
+  return (definition, defaults, options) => create(definition, defaults, createPgliteDatabase(loadModules, definition, defaults.url, options))
 }

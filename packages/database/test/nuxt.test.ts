@@ -1254,9 +1254,8 @@ describe("Database Nuxt integration", () => {
       await callHook(hooks, "nitro:config", {})
 
       const code = await readFile(join(buildDir, "vitehub/database/local-runtime.mjs"), "utf8")
-      // The module loads the driver and PGlite at the top level, and creates the Database in the lazy `configured()`.
-      expect(code).toMatch(/import \{ loadDevPostgresDatabase \} from "file:.+\/runtime\/pglite\.js"/)
-      expect(code).toContain("const createDevPostgresDatabase = await loadDevPostgresDatabase(\"postgres\")")
+      expect(code).toMatch(/import \{ withDevPglite \} from "file:.+\/runtime\/pglite\.js"/)
+      expect(code).toContain("const createDevPostgresDatabase = withDevPglite(createPostgresDatabase,")
       expect(code).toContain("db: createDevPostgresDatabase({ ...definition_0, relations: relations_0, schema: definition_0.schema }, {\"binding\":\"HYPERDRIVE\",\"url\":{\"kind\":\"env-variable\"")
       expect(code).not.toContain("await createDevPostgresDatabase")
       expect(code).toContain(`{"dataDir":${JSON.stringify(join(rootDir, ".vitehub/data/database/pglite"))},"migrationsDir":${JSON.stringify(join(rootDir, "server/databases/default/migrations"))}}`)
