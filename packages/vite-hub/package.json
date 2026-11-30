@@ -1089,6 +1089,7 @@
     "@libsql/client": "catalog:database",
     "@modelcontextprotocol/sdk": "catalog:ai",
     "@nuxt/ui": "catalog:nuxt",
+    "@tanstack/vue-table": "^8.21.3",
     "@tiptap/core": "catalog:realtime",
     "@tiptap/extension-collaboration": "catalog:realtime",
     "@tiptap/extension-collaboration-caret": "catalog:realtime",

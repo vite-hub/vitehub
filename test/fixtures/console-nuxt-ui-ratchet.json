@@ -34,7 +34,7 @@
   "packages/vite-hub/src/console/runtime/components/console-comment-thread.vue": 5,
   "packages/vite-hub/src/console/runtime/components/console-confirm.vue": 3,
   "packages/vite-hub/src/console/runtime/components/console-connection-state.vue": 3,
-  "packages/vite-hub/src/console/runtime/components/console-database.vue": 22,
+  "packages/vite-hub/src/console/runtime/components/console-database.vue": 21,
   "packages/vite-hub/src/console/runtime/components/console-definitions.vue": 28,
   "packages/vite-hub/src/console/runtime/components/console-document-dashboard.vue": 18,
   "packages/vite-hub/src/console/runtime/components/console-document-diff.vue": 1,

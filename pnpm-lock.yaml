@@ -4346,6 +4346,9 @@ importers:
       '@nuxt/ui':
         specifier: catalog:nuxt
         version: 4.13.0(53521992e83b4023e16f963a822c2b1c)
+      '@tanstack/vue-table':
+        specifier: ^8.21.3
+        version: 8.21.3(vue@3.5.46(typescript@6.0.3))
       '@tiptap/core':
         specifier: catalog:realtime
         version: 3.35.0(@tiptap/pm@3.35.0)

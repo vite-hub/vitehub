@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import type { TableColumn, TableRow } from "@nuxt/ui";
 import { CopyButton } from "@vite-hub/ui";
-import { computed, h, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import type { ConsoleDatabaseCell, ConsoleDatabaseRelationship, ConsoleDatabaseTable } from "./console-database-model";
@@ -10,6 +9,7 @@ import { queryChoice, queryInteger, queryText, useConsoleQuery } from "../client
 import { resolveConsoleRouteName } from "../console-route";
 import { rememberConsoleSection } from "../sections";
 import { consoleDatabaseNumericColumns, consoleDatabaseRequestQuery, consoleDatabaseRowFields, parseConsoleDatabase } from "./console-database-model";
+import ConsoleDatabaseGrid from "./console-database-grid.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
@@ -55,6 +55,10 @@ const loading = ref(true);
 const error = ref<unknown>();
 /** The row open in the drawer. Grid cells cut long values, so the drawer shows each value in full. */
 const openRow = ref<Record<string, ConsoleDatabaseCell>>();
+const openRowIndex = computed(() => {
+  const index = openRow.value ? database.value?.rows.indexOf(openRow.value) ?? -1 : -1;
+  return index < 0 ? undefined : index;
+});
 let request: AbortController | undefined;
 let filterTimer: ReturnType<typeof setTimeout> | undefined;
 const defaultSort = "__vitehub_default__";
@@ -74,19 +78,6 @@ const selectedTable = computed(
 );
 // Numbers align right, so digits of the same place line up down the column.
 const numericColumns = computed(() => consoleDatabaseNumericColumns(database.value?.rows ?? []));
-// SQL NULL renders as a dimmed italic marker, so it does not look like the text "NULL".
-const columns = computed<TableColumn<Record<string, string | null>>[]>(() =>
-  (selectedTable.value?.columns ?? []).map((column) => ({
-    accessorKey: column.key,
-    header: column.name,
-    ...(numericColumns.value.has(column.key) ? { meta: { class: { td: "text-right tabular-nums", th: "text-right" } } } : {}),
-    cell: ({ getValue }) => {
-      const value = getValue<string | null>();
-      // Cells cut long values at 18rem. The title shows the whole value on hover.
-      return value === null ? h("span", { class: "italic text-dimmed" }, "NULL") : h("span", { title: value }, value);
-    },
-  })),
-);
 const tableRows = computed(() =>
   (database.value?.rows ?? []).map((row) =>
     Object.fromEntries(
@@ -307,8 +298,8 @@ async function openSchema(): Promise<void> {
   });
 }
 
-function selectRow(_event: Event, row: TableRow<Record<string, string | null>>): void {
-  openRow.value = database.value?.rows[row.index];
+function selectRow(index: number): void {
+  openRow.value = database.value?.rows[index];
 }
 
 function applyFilter(): void {
@@ -325,6 +316,13 @@ function setSort(value: unknown): void {
   const nextSort = value === defaultSort ? "" : value;
   if (nextSort === sort.value) return;
   sort.value = nextSort;
+  offset.value = 0;
+}
+
+function sortByColumn(column: string, nextDirection: "asc" | "desc"): void {
+  if (column === sort.value && nextDirection === direction.value) return;
+  sort.value = column;
+  direction.value = nextDirection;
   offset.value = 0;
 }
 
@@ -467,29 +465,18 @@ onBeforeUnmount(() => {
           </div>
         </ConsolePageToolbar>
 
-        <!-- UTable's root scrolls, so its sticky header stays in view. A scrolling wrapper would scroll the header away. -->
-        <div class="flex min-h-0 flex-1 flex-col">
-          <UTable
-            :columns="columns"
-            :data="tableRows"
-            :loading="loading"
-            sticky="header"
-            :on-select="selectRow"
-            :ui="{
-              root: 'min-h-0 flex-1',
-              base: 'w-max min-w-full',
-              thead: 'bg-default',
-              th: 'whitespace-nowrap border-r border-default font-mono font-normal last:border-r-0',
-              td: 'max-w-72 truncate whitespace-nowrap border-r border-default font-mono text-xs last:border-r-0',
-              tr: 'cursor-pointer border-b border-default hover:bg-elevated',
-              empty: 'h-40 border-r-0 text-center text-muted',
-            }"
-          >
-            <template #empty>
-              {{ appliedSearch ? `No rows match “${appliedSearch}”.` : "This table has no rows yet." }}
-            </template>
-          </UTable>
-        </div>
+        <ConsoleDatabaseGrid
+          :columns="selectedTable.columns"
+          :direction="direction"
+          :empty-text="appliedSearch ? `No rows match “${appliedSearch}”.` : 'This table has no rows yet.'"
+          :loading="loading"
+          :numeric-columns="numericColumns"
+          :rows="tableRows"
+          :selected="openRowIndex"
+          :sort="sort"
+          @select="selectRow"
+          @sort="sortByColumn"
+        />
         <footer class="flex h-10 shrink-0 items-center gap-3 border-t border-default px-4 text-xs text-muted tabular-nums">
           <span v-if="database.total">{{ pageStart }}–{{ pageEnd }} of {{ database.total }} {{ database.total === 1 ? "row" : "rows" }}</span>
           <span v-else>0 rows</span>
