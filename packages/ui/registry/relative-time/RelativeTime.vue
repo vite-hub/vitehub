@@ -20,8 +20,8 @@ const trigger = (part: Record<string, unknown>) => {
 </script>
 
 <template>
-  <time v-if="!time" v-bind="attrs" :data-slot="slot">{{ String(at) }}</time>
-  <time v-else-if="plain" v-bind="attrs" :data-mode="time.mode" :data-slot="slot" :datetime="time.datetime">{{ time.label }}</time>
+  <time v-if="!time" data-slot="relative-time" v-bind="attrs">{{ String(at) }}</time>
+  <time v-else-if="plain" data-slot="relative-time" v-bind="attrs" :data-mode="time.mode" :datetime="time.datetime">{{ time.label }}</time>
   <Tooltip v-else :label="tip">
     <TooltipTrigger>
       <template #render="{ props: part, children }">
