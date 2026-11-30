@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { readConsolePublicKeys } from "@vite-hub/internal/console-signature"
 import { createSiteState, siteStateHash, verifySiteToken } from "@vite-hub/internal/site-token"
 
-import { readSiteIntent, siteIntentCookie, siteIntentLifetime, siteIntentSetCookie, siteMember } from "../src/site-access.ts"
+import { createConsoleSiteStore, readSiteIntent, siteIntentCookie, siteIntentLifetime, siteIntentSetCookie, siteMember } from "../src/site-access.ts"
 
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 
@@ -208,6 +208,24 @@ describe("Site access in the Console", () => {
     const db = state.db as ConsoleDatabase
     expect(await siteMember(db, project, "u-cy")).toEqual({ id: "u-cy", name: "Cy" })
     expect(await siteMember(db, project, "u-ada")).toEqual({ id: "u-ada", name: "Ada", email: "ada@example.com" })
+  })
+
+  it("keeps passkey placeholders out of Site tokens and member sessions", async () => {
+    const { client, project, api } = await setup()
+    const placeholder = "u-ada@passkey.invalid"
+    await client.execute({ sql: "update user set email = ? where id = 'u-ada'", args: [placeholder] })
+    const store = createConsoleSiteStore(state.db as ConsoleDatabase, project.id)
+    await store.rememberMember({ id: "u-ada", name: placeholder }, [], "")
+    const sessions = async () => ((await api("GET", "")).body.sessions as { person: unknown }[]).map(session => session.person)
+    expect.soft(await sessions()).toEqual([{ id: "u-ada", name: "Ada" }])
+
+    await client.execute("update user set name = '' where id = 'u-ada'")
+    expect.soft(await sessions()).toEqual([{ id: "u-ada", name: "Member" }])
+    state.user = { id: "u-ada" }
+    const { location, appState } = await visitApp(undefined, project.id)
+    const verified = await verifyAt(project, location, appState)
+    expect(verified).toMatchObject({ ok: true, claims: { sub: "u-ada", name: "Member" } })
+    expect(verified.ok && verified.claims.email).toBeUndefined()
   })
 
   it("works a one-time code once, for a member while they are in the team", async () => {
