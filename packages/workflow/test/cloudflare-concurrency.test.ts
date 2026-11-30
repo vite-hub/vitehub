@@ -1,0 +1,129 @@
+import { afterEach, describe, expect, it } from "vitest"
+
+import { defineWorkflow } from "../src/definition.ts"
+import { createCloudflareConcurrencyCounter, cloudflareConcurrencyBinding } from "../src/runtime/cloudflare-concurrency-counter.ts"
+import { runCloudflareWorkflow } from "../src/runtime/cloudflare-runner.ts"
+import { setWorkflowConcurrencyRetryDelay } from "../src/runtime/concurrency.ts"
+
+import type { CounterState } from "../src/runtime/cloudflare-concurrency-counter.ts"
+import type { CloudflareWorkflowStep } from "../src/runtime/cloudflare-runner.ts"
+
+const instanceBinding = "REVIEW_WORKFLOW"
+
+function createDurableObjectState(): CounterState {
+  const storage = new Map<string, unknown>()
+  let queue: Promise<unknown> = Promise.resolve()
+  return {
+    blockConcurrencyWhile: async <T>(callback: () => Promise<T>): Promise<T> => {
+      const next = queue.then(callback)
+      queue = next.catch(() => undefined)
+      return await next
+    },
+    storage: {
+      get: async key => storage.get(key),
+      put: async (key, value) => {
+        storage.set(key, value)
+      },
+    },
+  }
+}
+
+function createWorkflowInstanceBinding(statuses: Map<string, string>) {
+  return {
+    get: async (id: string) => {
+      if (!statuses.has(id)) throw new Error(`instance.not_found: ${id}`)
+      return { status: async () => ({ status: statuses.get(id) }) }
+    },
+  }
+}
+
+function createReplayingStep(): CloudflareWorkflowStep {
+  const results = new Set<string>()
+  return {
+    do: async <TResult>(name: string, _options: unknown, run: () => TResult | Promise<TResult>): Promise<TResult> => {
+      if (results.has(name)) throw new Error(`step.do(${name}) ran twice`)
+      results.add(name)
+      return await run()
+    },
+    sleep: async () => {
+      await new Promise(resolve => setTimeout(resolve, 5))
+    },
+  }
+}
+
+afterEach(() => {
+  setWorkflowConcurrencyRetryDelay(1_000, 60_000)
+})
+
+describe("the Durable Object counter", () => {
+  it("admits runs up to the limit and counts a run that asks again once", async () => {
+    const statuses = new Map([["a", "running"], ["b", "running"], ["c", "queued"]])
+    const counter = createCloudflareConcurrencyCounter(createDurableObjectState(), { [instanceBinding]: createWorkflowInstanceBinding(statuses) })
+
+    expect(await Promise.all(["a", "b", "c", "a"].map(async run => await counter.acquire(run, 2, instanceBinding)))).toEqual([true, true, false, true])
+
+    await counter.release("a")
+    expect(await counter.acquire("c", 2, instanceBinding)).toBe(true)
+  })
+
+  it("gives the place of a run that ended without release to the next run", async () => {
+    const statuses = new Map([["a", "running"], ["b", "queued"]])
+    const counter = createCloudflareConcurrencyCounter(createDurableObjectState(), { [instanceBinding]: createWorkflowInstanceBinding(statuses) })
+
+    expect(await counter.acquire("a", 1, instanceBinding)).toBe(true)
+    expect(await counter.acquire("b", 1, instanceBinding)).toBe(false)
+
+    statuses.set("a", "errored")
+    expect(await counter.acquire("b", 1, instanceBinding)).toBe(true)
+  })
+
+  it("gives the place of a run that Cloudflare no longer knows to the next run", async () => {
+    const statuses = new Map([["a", "running"], ["b", "queued"]])
+    const counter = createCloudflareConcurrencyCounter(createDurableObjectState(), { [instanceBinding]: createWorkflowInstanceBinding(statuses) })
+
+    expect(await counter.acquire("a", 1, instanceBinding)).toBe(true)
+    statuses.delete("a")
+    expect(await counter.acquire("b", 1, instanceBinding)).toBe(true)
+  })
+})
+
+describe("Cloudflare runs", () => {
+  it("never runs more handlers at once than the limit", async () => {
+    setWorkflowConcurrencyRetryDelay(5)
+    const statuses = new Map<string, string>()
+    const state = { active: 0, done: 0, max: 0 }
+    const env: Record<string, unknown> = { [instanceBinding]: createWorkflowInstanceBinding(statuses) }
+    const counter = createCloudflareConcurrencyCounter(createDurableObjectState(), env)
+    env[cloudflareConcurrencyBinding] = { get: () => counter, idFromName: (name: string) => name }
+    const registry = {
+      review: async () => ({
+        default: defineWorkflow({
+          concurrency: 3,
+          handler: async () => {
+            state.active++
+            state.max = Math.max(state.max, state.active)
+            await new Promise(resolve => setTimeout(resolve, 20))
+            state.active--
+            state.done++
+          },
+        }),
+      }),
+    }
+
+    await Promise.all(Array.from({ length: 8 }, async (_, index) => {
+      const id = `review-${index}`
+      statuses.set(id, "running")
+      await runCloudflareWorkflow({ config: { binding: instanceBinding, driver: "cloudflare" }, env, event: { instanceId: id }, name: "review", registry, step: createReplayingStep() })
+      statuses.set(id, "complete")
+    }))
+
+    expect(state).toEqual({ active: 0, done: 8, max: 3 })
+  })
+
+  it("fails with a coded error when the counter binding is missing", async () => {
+    const registry = { review: async () => ({ default: defineWorkflow({ concurrency: 1, handler: async () => null }) }) }
+
+    await expect(runCloudflareWorkflow({ config: { driver: "cloudflare" }, env: {}, event: { instanceId: "review-1" }, name: "review", registry, step: createReplayingStep() }))
+      .rejects.toMatchObject({ code: "WORKFLOW_CONCURRENCY_BINDING_MISSING" })
+  })
+})

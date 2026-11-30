@@ -546,6 +546,43 @@ it("bundles only the host-inferred Cloudflare output with Cloudflare Email impor
   expect(existsSync(join(rootDir, ".vercel", "output", "functions", "__server.func"))).toBe(false)
 })
 
+it("binds the Durable Object that counts runs only when a Cloudflare Workflow sets concurrency", { timeout: buildOutputTestTimeout }, async () => {
+  const rootDir = await createWorkspaceTempDir("vitehub-workflow-cloudflare-concurrency-")
+  const workflowsDir = join(rootDir, "server", "workflows")
+  await mkdir(join(workflowsDir, "review"), { recursive: true })
+  await writeFile(join(workflowsDir, "welcome.ts"), "export default { handler: async () => 'welcome' }\n")
+  const build = async () => {
+    await generateWorkflowProviderOutputs({ clientOutDir: join(rootDir, "dist", "client"), hosting: "cloudflare-module", rootDir, workflow: undefined })
+    const outputRoot = createDefaultCloudflareOutputRoot(rootDir)
+    return {
+      entry: await readFile(join(outputRoot, "worker.mjs"), "utf8"),
+      wrangler: JSON.parse(await readFile(join(outputRoot, "wrangler.json"), "utf8")) as Record<string, unknown>,
+    }
+  }
+
+  const plain = await build()
+  expect(plain.entry).not.toContain("ViteHubWorkflowConcurrency")
+  expect(plain.wrangler).not.toHaveProperty("durable_objects")
+
+  await writeFile(join(workflowsDir, "review", "index.ts"), "const review = { concurrency: 3, handler: async () => 'reviewed' }\nexport default review\n")
+  const limited = await build()
+  expect(limited.entry).toContain("ViteHubWorkflowConcurrency")
+  expect(limited.wrangler).toMatchObject({
+    durable_objects: { bindings: [{ class_name: "ViteHubWorkflowConcurrency", name: "VITEHUB_WORKFLOW_CONCURRENCY" }] },
+    migrations: [{ new_sqlite_classes: ["ViteHubWorkflowConcurrency"], tag: "vitehub-workflow-concurrency-v1" }],
+  })
+})
+
+it("fails a Vercel build for a Workflow that sets concurrency", { timeout: buildOutputTestTimeout }, async () => {
+  const rootDir = await createWorkspaceTempDir("vitehub-workflow-vercel-concurrency-")
+  const workflowsDir = join(rootDir, "server", "workflows")
+  await mkdir(workflowsDir, { recursive: true })
+  await writeFile(join(workflowsDir, "review.ts"), "import { defineWorkflow } from '@vite-hub/workflow'\nexport default defineWorkflow({ concurrency: 3, handler: async () => 'reviewed' })\n")
+
+  await expect(generateWorkflowProviderOutputs({ clientOutDir: join(rootDir, "dist"), rootDir, workflow: { driver: "vercel" } }))
+    .rejects.toMatchObject({ code: "WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED" })
+})
+
 it("keeps generated native step imports scoped to each directory Workflow", async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-native-isolation-")
   for (const name of ["alpha", "beta"]) {
