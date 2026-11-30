@@ -2350,6 +2350,26 @@ describe("vitehub", () => {
     }
   })
 
+  it("uses the CLI project link for a nested Vite root and keeps the exact Worker name", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-linked-"))
+    const frontend = join(root, "frontend")
+    const worker = `shop--${"a".repeat(46)}`
+    try {
+      await mkdir(frontend)
+      await mkdir(join(root, ".vitehub"))
+      await writeFile(join(frontend, "package.json"), JSON.stringify({ name: "shop-renamed" }))
+      await writeFile(join(root, ".vitehub/link.json"), JSON.stringify({ schemaVersion: 1, host: "cloudflare", project: { name: worker } }))
+      vi.stubEnv("VITEHUB_LINK_ROOT", root)
+      const config = await applyDeploymentConfig({ host: "cloudflare", blob: true }, { root: frontend })
+      expect(config.nitro).toMatchObject({ cloudflare: { wrangler: { name: worker } } })
+      expect(getResolvedFeatureOptions(config, "blob")).toMatchObject({ bucketName: `shop-${"a".repeat(43)}` })
+    }
+    finally {
+      vi.unstubAllEnvs()
+      await rm(root, { recursive: true })
+    }
+  })
+
   describe("Cloudflare Workers Builds deployment identity", () => {
     const previousProviderName = process.env.WRANGLER_CI_OVERRIDE_NAME
 
@@ -2360,6 +2380,22 @@ describe("vitehub", () => {
     afterEach(() => {
       if (previousProviderName === undefined) delete process.env.WRANGLER_CI_OVERRIDE_NAME
       else process.env.WRANGLER_CI_OVERRIDE_NAME = previousProviderName
+    })
+
+    it("uses the Workers Builds override ahead of the link even with a matching explicit name", async () => {
+      const root = await mkdtemp(join(tmpdir(), "vitehub-linked-"))
+      try {
+        await mkdir(join(root, ".vitehub"))
+        await writeFile(join(root, "package.json"), JSON.stringify({ name: "shop" }))
+        await writeFile(join(root, ".vitehub/link.json"), JSON.stringify({ schemaVersion: 1, host: "cloudflare", project: { name: "shop-live" } }))
+        process.env.WRANGLER_CI_OVERRIDE_NAME = "shop-preview"
+        const config = await applyDeploymentConfig({ name: "shop-preview", host: "cloudflare", blob: true }, { root })
+        expect(config.nitro).toMatchObject({ cloudflare: { wrangler: { name: "shop-preview" } } })
+        expect(getResolvedFeatureOptions(config, "blob")).toMatchObject({ bucketName: "shop-preview" })
+      }
+      finally {
+        await rm(root, { recursive: true })
+      }
     })
 
     it("uses the connected Worker for every Cloudflare resource default", async () => {

@@ -38,7 +38,7 @@ import { assertViteHubOptionKeys } from "./removed-options.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { disabledRedisDriver, disabledUpstashDriver, hasRedisStore, hasUpstashStore, redisDriverSpecifier, upstashDriverSpecifier } from "./internal/kv-runtime.ts"
 import { generatedModules } from "./internal/generated-modules.ts"
-import { readLinkedProjectName } from "./internal/linked-project.ts"
+import { readLinkedProject } from "./internal/linked-project.ts"
 import { agentChannelEnvPlugin } from "./agent-channel-env.ts"
 import { agentInvocationsVitePlugin } from "./agent-invocations-vite.ts"
 import { devDefinesVitePlugin } from "./dev-defines-vite.ts"
@@ -766,7 +766,7 @@ function normalizeDeploymentName(value: string | undefined): string | undefined 
     .replace(/^-|-$/g, "") || undefined
 }
 
-function cloudflareResourceScope(name: string): string {
+export function cloudflareResourceScope(name: string): string {
   return name.slice(0, 48).replace(/-+$/g, "")
 }
 
@@ -789,7 +789,7 @@ function packageName(root?: string): string | undefined {
   }
 }
 
-function resolveDeploymentIdentity(
+export function resolveDeploymentIdentity(
   root: string | undefined,
   configuredName: string | undefined,
   workersBuildsName?: string,
@@ -815,9 +815,13 @@ function resolveDeploymentIdentity(
   }
 }
 
-function resolveResourceScope(identity: DeploymentIdentity, projectRoot: string, host: ViteHubHost): string {
-  if (identity.source === "WRANGLER_CI_OVERRIDE_NAME") return identity.name
-  return normalizeDeploymentName(readLinkedProjectName(projectRoot, host)) ?? identity.name
+export function resolveCloudflareNames(identity: DeploymentIdentity, projectRoot: string, workersBuildsName: string | undefined): { worker: string | undefined, resourceScope: string } {
+  const worker = workersBuildsName?.trim()
+  if (worker) return { worker, resourceScope: identity.name }
+  const linked = readLinkedProject(projectRoot, "cloudflare")
+  if (!linked) return { worker: undefined, resourceScope: identity.name }
+  const linkedScope = linked.name === cloudflareResourceScope(identity.name) ? identity.name : linked.name
+  return { worker: linked.name, resourceScope: normalizeDeploymentName(linked.resourceScope ?? linkedScope) ?? identity.name }
 }
 
 function requiredCloudflareSecretNames(registry: EnvRuntimeRegistry): string[] {
@@ -1201,14 +1205,18 @@ function deploymentPlugins(
           for (const service of requestedServices) assertHostService(plan, service)
           // The dev server keeps manual runs working without a wake owner.
           if (building && plan.host === "node") assertNodeScheduleWake(options.schedule)
+          const workersBuildsName = plan.host === "cloudflare" ? process.env.WRANGLER_CI_OVERRIDE_NAME : undefined
           const identity = resolveDeploymentIdentity(
             typeof config.root === "string" ? config.root : undefined,
             options.name,
-            plan.host === "cloudflare" ? process.env.WRANGLER_CI_OVERRIDE_NAME : undefined,
+            workersBuildsName,
           )
           // SAFETY: ViteHub hosts add this private project-root key before plugins read the config.
           const projectRoot = (config as typeof config & { [VITEHUB_PROJECT_ROOT]?: string })[VITEHUB_PROJECT_ROOT]
-          const name = resolveResourceScope(identity, projectRoot ? resolve(projectRoot) : resolveViteHubProjectRoot(config.root ?? process.cwd()), plan.host)
+          const cloudflareNames = plan.host === "cloudflare"
+            ? resolveCloudflareNames(identity, projectRoot ? resolve(projectRoot) : resolveViteHubProjectRoot(config.root ?? process.cwd()), workersBuildsName)
+            : undefined
+          const name = cloudflareNames?.resourceScope ?? identity.name
           const configuredQueue = queueConfigObject(options.queue)
           if (requestedServices.includes("queue") && plan.services.queue.supported && (options.queue === true || configuredQueue)) {
             const driver = configuredQueue?.driver ?? (plan.host === "node" ? undefined : plan.services.queue.driver)
@@ -1259,7 +1267,8 @@ function deploymentPlugins(
             if (building) nitro.modules = [...(Array.isArray(nitro.modules) ? nitro.modules : []), cloudflareEntryExportsModule]
             const cloudflare = cloneRecord(nitro.cloudflare)
             const wrangler = cloneRecord(cloudflare.wrangler)
-            if (typeof wrangler.name !== "string") wrangler.name = cloudflareResourceScope(name)
+            if (cloudflareNames?.worker) wrangler.name = cloudflareNames.worker
+            else if (typeof wrangler.name !== "string") wrangler.name = cloudflareResourceScope(name)
             // Nitro reads the project wrangler file from its root, which is the Vite root. Its keys lose to this config.
             const project = readProjectWranglerConfig(resolve(config.root ?? process.cwd()))
             // Workers keep no logs without `observability`. An explicit value in either config wins, also `enabled: false`.

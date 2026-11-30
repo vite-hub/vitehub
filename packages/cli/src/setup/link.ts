@@ -38,6 +38,7 @@ export interface SetupLinkTarget {
   /** Can be absent for an unverified Deno link. */
   account?: SetupLinkAccount
   project: { id?: string, name: string }
+  resourceScope?: string
   /** True when the host API confirmed that the project exists. */
   verified: boolean
   linkedAt: string
@@ -388,7 +389,11 @@ export async function writeSetupLinks(root: string, links: SetupLinks): Promise<
 export async function addSetupLink(root: string, link: SetupLink, options: { default?: boolean } = {}): Promise<{ added: boolean, links: SetupLinks }> {
   const current = await readSetupLinks(root)
   const added = !current.targets.some(target => target.host === link.host)
-  const targets = added ? [...current.targets, link] : current.targets.map(target => target.host === link.host ? link : target)
+  const targets = added ? [...current.targets, link] : current.targets.map((target) => {
+    if (target.host !== link.host) return target
+    const sameProject = target.project.name === link.project.name && target.account?.id === link.account?.id
+    return sameProject && target.resourceScope && !link.resourceScope ? { ...link, resourceScope: target.resourceScope } : link
+  })
   const fallback = current.default ?? (targets.length === 1 ? link.host : undefined)
   const preferred = options.default ? link.host : fallback
   const links: SetupLinks = { ...(preferred ? { default: preferred } : {}), targets }
@@ -423,10 +428,12 @@ function readTarget(host: SetupLinkHost, value: unknown): SetupLink | undefined 
   const projectId = optionalString(project.id)
   const account = isRecord(value.account) ? optionalString(value.account.id) : undefined
   const accountName = isRecord(value.account) ? optionalString(value.account.name) : undefined
+  const resourceScope = optionalString(value.resourceScope)
   return {
     host,
     ...(account ? { account: { id: account, ...(accountName ? { name: accountName } : {}) } } : {}),
     project: { ...(projectId ? { id: projectId } : {}), name },
+    ...(resourceScope ? { resourceScope } : {}),
     verified: value.verified === true,
     linkedAt: optionalString(value.linkedAt) ?? "",
   }

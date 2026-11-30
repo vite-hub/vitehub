@@ -386,7 +386,7 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   }, stderr)
   const loadProvision: LoadProvision = options.loadProvision ?? (async (host) => {
     const discoveryEnv = { ...env }
-    return await withViteStageEnvironment({ ...discoveryEnv, VITEHUB_HOST: host, VITEHUB_HOST_SOURCE: "cli" }, async () => {
+    return await withViteStageEnvironment({ ...discoveryEnv, VITEHUB_HOST: host, VITEHUB_HOST_SOURCE: "cli", VITEHUB_LINK_ROOT: resolve(cwd) }, async () => {
       const loaded = await loadProject("build")
       const provisionEnv = { ...process.env, VITEHUB_HOST: discoveryEnv.VITEHUB_HOST, VITEHUB_HOST_SOURCE: discoveryEnv.VITEHUB_HOST_SOURCE }
       return { env: provisionEnv, rootDir: loaded.rootDir, steps: loaded.contribution.provision }

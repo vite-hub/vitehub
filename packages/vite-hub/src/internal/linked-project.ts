@@ -10,9 +10,8 @@ function targetOf(link: Record<string, unknown>, host: string): unknown {
   if (link.schemaVersion === 2 && isRecord(link.targets)) return link.targets[host]
 }
 
-/** The project name of the `host` target in `.vitehub/link.json`, which `vitehub deploy` deploys to. */
-export function readLinkedProjectName(projectRoot: string, host: string): string | undefined {
-  const file = join(projectRoot, linkFile)
+export function readLinkedProject(projectRoot: string, host: string): { name: string, resourceScope?: string } | undefined {
+  const file = join(process.env.VITEHUB_LINK_ROOT ?? projectRoot, linkFile)
   if (!existsSync(file)) return
   let link: unknown
   try {
@@ -23,7 +22,9 @@ export function readLinkedProjectName(projectRoot: string, host: string): string
   }
   if (!isRecord(link)) return
   const target = targetOf(link, host)
-  const project = isRecord(target) ? target.project : undefined
+  if (!isRecord(target)) return
+  const project = target.project
   const name = isRecord(project) ? project.name : undefined
-  return typeof name === "string" && name.trim() ? name : undefined
+  if (typeof name !== "string" || !name.trim()) return
+  return { name, resourceScope: typeof target.resourceScope === "string" ? target.resourceScope : undefined }
 }

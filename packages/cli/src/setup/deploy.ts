@@ -234,6 +234,7 @@ async function recordLink(root: string, host: DeployHost, result: DeployResult, 
     host,
     ...(project.accountId ? { account: { id: project.accountId } } : {}),
     project: { ...(project.id ? { id: project.id } : {}), name: project.name },
+    ...(host === "cloudflare" ? { resourceScope: fallbackName } : {}),
     verified: false,
     linkedAt: new Date().toISOString(),
   })
