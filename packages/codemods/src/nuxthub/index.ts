@@ -49,8 +49,8 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, d1: boolea
     // NuxtHub applied migrations during the build, except on D1. ViteHub never migrates during the build.
     if (input.database.migrationsDuringBuild && !input.d1) {
       followUps.push(postgres
-        ? { message: `NuxtHub applied migrations during the build. ViteHub applies Postgres migrations when a Node server starts, with database.migrateOnStart. Until the baseline is in place, set vitehub: { database: { migrateOnStart: false } }. On other hosts, run \`${run} vitehub database migrate\` before each deploy. See https://vitehub.dev/docs/database/configure#migrate-when-the-server-starts.` }
-        : { message: `NuxtHub applied migrations during the build. ViteHub does not migrate SQLite on its own. Run \`${run} vitehub database migrate\` before each deploy, or set vitehub: { database: { migrateOnStart: true } } for a Node server. See https://vitehub.dev/docs/database/configure#migrate-when-the-server-starts.` })
+        ? { message: `NuxtHub applied migrations during the build. ViteHub applies Postgres migrations when a Node server starts, with database.migrateOnStart. Until the baseline is in place, set vitehub: { database: { migrateOnStart: false } }. On other hosts, run \`${run} vitehub database migrate\` before each deploy. See https://vitehub.dev/docs/database/migrations#migrate-when-the-server-starts.` }
+        : { message: `NuxtHub applied migrations during the build. ViteHub does not migrate SQLite on its own. Run \`${run} vitehub database migrate\` before each deploy, or set vitehub: { database: { migrateOnStart: true } } for a Node server. See https://vitehub.dev/docs/database/migrations#migrate-when-the-server-starts.` })
     }
   }
   if (input.kv) {

@@ -112,7 +112,7 @@ describe("nuxthub", () => {
       ["package.json", 4, "@evlog/nuxthub needs @nuxthub/core (peer"],
       ["package.json", 5, "uses-hub needs @nuxthub/core (dependency"],
     ])
-    expect(followUps.find(followUp => followUp.file === "modules/history.ts")?.message).toContain("vitehub.dev/docs/database/configure#contribute-tables-from-a-nuxt-module")
+    expect(followUps.find(followUp => followUp.file === "modules/history.ts")?.message).toContain("vitehub.dev/docs/database/layers-and-packages#contribute-tables-from-a-nuxt-module")
     expect(followUps.at(-1)?.message).toContain("vitehub.dev/docs/compare/nuxthub#modules-that-expect-nuxthub")
   })
 
