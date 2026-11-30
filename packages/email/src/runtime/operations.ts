@@ -1,20 +1,22 @@
 import { emailErrorDiagnostics } from "../error-diagnostics.ts"
 import { emailTemplateNotFound } from "../preview.ts"
 import { toEmailOutboxListItem } from "./console.ts"
-import { getActiveEmailOutbox, isEmailOutboxDisabled } from "./outbox.ts"
+import { emailOutboxCapture, getActiveEmailOutbox } from "./outbox.ts"
 
 import type { EmailPreview } from "../preview.ts"
 import type { EmailOutboxList } from "./console.ts"
 import type { EmailOutboxMessage } from "./outbox.ts"
 
-const operationStatus = { EMAIL_OUTBOX_DISABLED: 409, EMAIL_OUTBOX_MESSAGE_NOT_FOUND: 404 } as const
+const operationStatus = { EMAIL_OUTBOX_DISABLED: 409, EMAIL_OUTBOX_IN_BUILD: 409, EMAIL_OUTBOX_MESSAGE_NOT_FOUND: 404 } as const
 
 function withStatus<TError extends { code: keyof typeof operationStatus }>(error: TError): TError {
   return Object.assign(error, { status: operationStatus[error.code] })
 }
 
 function outbox() {
-  if (isEmailOutboxDisabled()) throw withStatus(emailErrorDiagnostics.EMAIL_OUTBOX_DISABLED())
+  const capture = emailOutboxCapture()
+  if (capture === "build") throw withStatus(emailErrorDiagnostics.EMAIL_OUTBOX_IN_BUILD())
+  if (capture === false) throw withStatus(emailErrorDiagnostics.EMAIL_OUTBOX_DISABLED())
   return getActiveEmailOutbox()
 }
 

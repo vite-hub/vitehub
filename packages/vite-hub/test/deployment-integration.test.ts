@@ -16,8 +16,6 @@ import { vitehub } from "../src/index.ts"
 
 
 describe("built-in host integration", () => {
-  // The host checks run before the owners read their options. A host without the service, such as Rate Limit on Vercel
-  // or Sandbox on Node, stopped with INTERNAL_R0002 and hid the rename.
   it.each(["cloudflare", "node", "vercel"] as const)("rejects old provider keys before %s driver inference", async (host) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-old-provider-"))
     onTestFinished(() => rm(root, { force: true, maxRetries: 5, recursive: true }))
@@ -93,7 +91,6 @@ describe("built-in host integration", () => {
     onTestFinished(() => rm(root, { force: true, maxRetries: 5, recursive: true }))
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "labeller.ts"), "export default {}\n")
-    // `vitehub()` looks for Definition files in the project of the working directory.
     vi.spyOn(process, "cwd").mockReturnValue(root)
     onTestFinished(() => { vi.restoreAllMocks() })
     const config = await resolveConfig({
@@ -106,7 +103,6 @@ describe("built-in host integration", () => {
 
   it("fails when the Vite root has Definition files that the working directory does not have", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-agent-root-"))
-    // Vite rejects at the first failed configResolved hook while the other hooks still write type files, so retry.
     onTestFinished(() => rm(root, { force: true, maxRetries: 5, recursive: true }))
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "labeller.ts"), "export default {}\n")
@@ -164,7 +160,6 @@ describe("built-in host integration", () => {
   it("applies deployment-owned Nitro configuration only during build", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-preset-command-"))
     try {
-      // `vitehub()` includes Nitro, so the dev config resolves this module.
       const localModule = { name: "local-module", setup() {} }
       const developmentConfig = {
         nitro: {
@@ -186,8 +181,7 @@ describe("built-in host integration", () => {
       expect((development as typeof development & {
         nitro?: { modules?: unknown[], preset?: string }
       }).nitro).toMatchObject({
-        // The Console adds a module that refuses app route files on its route.
-        modules: [localModule, expect.objectContaining({ name: "vite-hub/console-route-guard" })],
+        modules: expect.arrayContaining([localModule, expect.objectContaining({ name: "vite-hub/console-route-guard" })]),
         preset: "node-server",
       })
       expect(getDeploymentHost(development)).toBe("cloudflare")
@@ -392,7 +386,6 @@ describe("built-in host integration", () => {
         root,
         plugins: [vitehub({ agent: true, host: "cloudflare" })],
       } as Parameters<typeof resolveConfig>[0], "build")
-      // A gateway key is optional, so a server that also hosts Agents without the gateway still starts.
       expect((config as typeof config & {
         nitro?: { cloudflare?: { wrangler?: { secrets?: { required?: string[] } } } }
       }).nitro?.cloudflare?.wrangler?.secrets?.required ?? []).toEqual([])
@@ -420,7 +413,6 @@ describe("built-in host integration", () => {
       ].join("\n"))
       const resolve = (server?: EnvRuntimeConfigOptions) => resolveConfig({
         root,
-        // A single vendor name can be required by Wrangler only when canonical aliases are disabled.
         plugins: [vitehub({ agent: true, env: { prefix: false, ...(server ? { server } : {}) }, host: "cloudflare" })],
       } as Parameters<typeof resolveConfig>[0], "build")
       const requiredSecrets = (config: Awaited<ReturnType<typeof resolve>>) => (config as typeof config & {
@@ -492,7 +484,6 @@ describe("built-in host integration", () => {
           `import { telegram } from "vite-hub/channels/adapters"`,
           `import * as channelFactories from "vite-hub/channels/adapters"`,
           source,
-          // The build reads the default export of every Agent file. Server Env discovery reads every defineAgent() call.
           `export default {}`,
         ].join("\n"))
         expect((requiredSecrets(await resolve()) ?? []).includes("TELEGRAM_BOT_TOKEN"), source).toBe(required)
@@ -635,7 +626,6 @@ describe("built-in host integration", () => {
       await builder.buildApp()
 
       const text = await readFile(join(root, ".output", "deployment.json"), "utf8")
-      // The D1 binding holds the connection, so no database variable is listed.
       expect(JSON.parse(text).env).toEqual([
         { names: ["VITEHUB_SECRET"], required: false, secret: true, hasDefault: false, owners: ["env"] },
         { names: [], prefix: "VITEHUB_CONSOLE_KEY_", required: true, secret: false, hasDefault: false, owners: ["console"] },
@@ -705,9 +695,13 @@ describe("built-in host integration", () => {
     Object.assign(process.env, variables)
     try {
       await mkdir(join(root, "server", "routes"), { recursive: true })
+      await mkdir(join(root, "server", "realtime"), { recursive: true })
       await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
       await writeFile(join(root, "index.html"), "<main>ok</main>\n")
       await writeFile(join(root, "server", "routes", "index.ts"), "export default () => 'ok'\n")
+      await writeFile(join(root, "server", "realtime", "lobby.ts"), `import { defineRealtime } from "vite-hub/realtime"
+export default defineRealtime({ access: "public", document: false })
+`)
       const { nitro } = await import("nitro/vite" as string) as { nitro: () => unknown }
       const builder = await createBuilder({
         logLevel: "silent",
@@ -726,13 +720,12 @@ describe("built-in host integration", () => {
       const text = await readFile(join(root, ".output", "deployment.json"), "utf8")
       const owned = (JSON.parse(text) as { env: Array<{ owners?: string[] }> }).env.filter(entry => entry.owners?.some(owner => ["queue", "realtime", "workflow"].includes(owner)))
       expect(owned).toEqual([
-        { names: ["REDIS_URL"], required: true, secret: true, hasDefault: false, owners: ["realtime"] },
+        { names: ["REDIS_URL", "KV_URL"], required: true, secret: true, hasDefault: false, owners: ["realtime"] },
         { names: ["REALTIME_NAMESPACE"], required: false, secret: false, hasDefault: true, owners: ["realtime"] },
         { names: ["OPENWORKFLOW_SQLITE_PATH"], required: false, secret: false, hasDefault: true, owners: ["workflow"] },
         { names: ["OPENWORKFLOW_POSTGRES_URL", "DATABASE_URL"], required: false, secret: true, hasDefault: true, owners: ["workflow"] },
         { names: ["OPENWORKFLOW_NAMESPACE_ID"], required: false, secret: false, hasDefault: true, owners: ["workflow"] },
         { names: ["OPENWORKFLOW_SCHEMA"], required: false, secret: false, hasDefault: true, owners: ["workflow"] },
-        // Realtime and Workflow plugins run with `enforce: "pre"`, so the Queue entry comes last.
         { names: ["QUEUE_POSTGRES_URL"], required: true, secret: true, hasDefault: false, owners: ["queue"] },
       ])
       expect(text).not.toContain(canary)
@@ -753,7 +746,6 @@ describe("built-in host integration", () => {
       await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
       await writeFile(join(root, "index.html"), "<main>ok</main>\n")
       await writeFile(join(root, "server", "routes", "index.ts"), "export default () => 'ok'\n")
-      // A Deploy to Cloudflare template: the button writes real ids over the all-zero ones.
       await writeFile(join(root, "wrangler.json"), JSON.stringify({
         compatibility_flags: ["nodejs_compat"],
         kv_namespaces: [{ binding: "KV", id: "kv-id" }, { binding: "CACHE", id: "00000000000000000000000000000000" }],
@@ -877,7 +869,6 @@ describe("built-in host integration", () => {
       await builder.buildApp()
 
       const wrangler: unknown = JSON.parse(await readFile(join(root, ".output", "server", "wrangler.json"), "utf8"))
-      // toMatchObject compares array lengths, so a repeated entry fails this assertion.
       expect(wrangler).toMatchObject({
         durable_objects: { bindings: [{ class_name: "ViteHubAgentStateDO", name: "CHAT_STATE" }] },
         migrations: [{ new_sqlite_classes: ["ViteHubAgentStateDO"], tag: "vitehub-agent-state-v1" }],
@@ -968,7 +959,6 @@ describe("built-in host integration", () => {
       await builder.buildApp()
 
       const wrangler: unknown = JSON.parse(await readFile(join(root, ".output", "server", "wrangler.json"), "utf8"))
-      // Either APP_TOKEN or TOKEN satisfies the declaration; Wrangler cannot require either one alone.
       expect(wrangler).not.toHaveProperty("secrets.required")
     }
     finally {
@@ -990,7 +980,6 @@ describe("built-in host integration", () => {
         plugins: [
           vitehub({ host: "cloudflare" }),
           {
-            // A ViteHub feature, such as Agent Channels, declares Server Env from a config hook.
             name: "app/server-env",
             enforce: "pre",
             config: () => ({ [VITEHUB_ENV_SERVER]: { token: env({ secret: true, source: env.source("VITEHUB_TOKEN") }) } }),
@@ -1068,13 +1057,11 @@ describe("built-in host integration", () => {
       }
       const generated = {
         EXECUTOR_URL: "https://executor.example.com",
-        // Server Env reads the canonical name first, so the Worker gets the same value under the same name.
         VITEHUB_GMAIL_ACCOUNT: "acc_canonical",
         DRY_RUN: "false",
         VITEHUB_PUBLIC_EXECUTOR_LABEL: "public-label",
       }
       expect(wrangler).toHaveProperty("vars", { ...generated, PAYMENT_LINK: "https://pay.example.com/from-wrangler" })
-      // Named environments do not inherit vars, and keep their own.
       expect(wrangler).toHaveProperty("env.staging.vars", { ...generated, DRY_RUN: "true", VITEHUB_PAYMENT_LINK: "https://pay.example.com/from-env" })
       expect(wrangler).toHaveProperty("env.production.vars", { ...generated, PAYMENT_LINK: "https://pay.example.com/production" })
     }

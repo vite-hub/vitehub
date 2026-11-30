@@ -16,6 +16,7 @@ export type {
   LocalQueueDriverOptions,
   LocalQueueRules,
   LocalQueueSendBatchMessage,
+  NamedQueueClient,
   NodeQueueDriver,
   PostgresQueueClient,
   PostgresQueueErrorCode,
