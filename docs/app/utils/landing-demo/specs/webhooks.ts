@@ -38,19 +38,17 @@ const spec: CodeResultSpec = {
     {
       "id": "events",
       "who": "10:00–10:30",
-      "req": "10 comments.comment on thread 12",
+      "req": "1 comments.comment on thread 12",
       "status": "stored",
-      "tone": "ok",
-      "body": "1 delivery · body of the 10th"
+      "body": "debounce 30 minutes"
     },
     {
       "id": "delivery",
       "who": "10:30",
       "req": "POST example.com/hooks/vitehub",
-      "status": "200",
-      "tone": "ok",
-      "body": "attempt 2 of 4 · x-vitehub-events: 10",
-      "note": "Attempt 1 got 500. The retry sends the same delivery id."
+      "status": "500",
+      "tone": "err",
+      "body": "attempt 1 of 4"
     }
   ],
   "steps": [
@@ -63,6 +61,14 @@ const spec: CodeResultSpec = {
     {
       "at": 1400,
       "line": 2,
+      "set": {
+        "events": {
+          "req": "10 comments.comment on thread 12",
+          "status": "stored",
+          "tone": "ok",
+          "body": "1 delivery · body of the 10th"
+        }
+      },
       "hot": "events"
     },
     {
@@ -77,6 +83,14 @@ const spec: CodeResultSpec = {
     {
       "at": 4000,
       "line": 0,
+      "set": {
+        "delivery": {
+          "status": "200",
+          "tone": "ok",
+          "body": "attempt 2 of 4 · x-vitehub-events: 10",
+          "note": "Attempt 1 got 500. The retry sends the same delivery id."
+        }
+      },
       "hot": "delivery"
     }
   ],

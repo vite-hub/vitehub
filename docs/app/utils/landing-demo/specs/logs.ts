@@ -33,9 +33,7 @@ const spec: CodeResultSpec = {
       "id": "req",
       "who": "09:21:43",
       "req": "GET /api/status",
-      "status": "200",
-      "tone": "ok",
-      "body": "message: Status checked · deployment.environment: development"
+      "status": "running"
     },
     {
       "id": "cli",
@@ -57,7 +55,14 @@ const spec: CodeResultSpec = {
     {
       "at": 1400,
       "line": 0,
-      "hot": "req"
+      "hot": "req",
+      "set": {
+        "req": {
+          "status": "200",
+          "tone": "ok",
+          "body": "message: Status checked · deployment.environment: development"
+        }
+      }
     },
     {
       "at": 3000,

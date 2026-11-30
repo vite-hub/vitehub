@@ -45,9 +45,8 @@ const spec: CodeResultSpec = {
     {
       "id": "fetch",
       "req": "GET /api/projects",
-      "status": "200",
-      "tone": "ok",
-      "body": "4 projects, stored again"
+      "status": "loading",
+      "body": "the stored list stays on screen"
     },
     {
       "id": "err",
@@ -70,7 +69,7 @@ const spec: CodeResultSpec = {
       "hot": "list"
     },
     {
-      "at": 1700,
+      "at": 1300,
       "line": [
         2,
         3,
@@ -80,7 +79,23 @@ const spec: CodeResultSpec = {
       "hot": "fetch"
     },
     {
-      "at": 3300,
+      "at": 2400,
+      "line": [
+        2,
+        3,
+        4
+      ],
+      "set": {
+        "fetch": {
+          "status": "200",
+          "tone": "ok",
+          "body": "4 projects, stored again"
+        }
+      },
+      "hot": "fetch"
+    },
+    {
+      "at": 3800,
       "line": [
         2,
         3,

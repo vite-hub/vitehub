@@ -44,8 +44,8 @@ const spec: CodeResultSpec = {
     {
       "id": "next",
       "who": "next run",
-      "req": "Dec 2, 08:00 UTC",
-      "status": "waiting"
+      "req": "Dec 1, 08:00 UTC",
+      "status": "running"
     },
     {
       "id": "last",
@@ -79,7 +79,13 @@ const spec: CodeResultSpec = {
         3
       ],
       "show": "last",
-      "hot": "last"
+      "hot": "last",
+      "set": {
+        "next": {
+          "req": "Dec 2, 08:00 UTC",
+          "status": "waiting"
+        }
+      }
     }
   ],
   "hosts": [

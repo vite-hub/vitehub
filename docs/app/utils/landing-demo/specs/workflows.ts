@@ -48,8 +48,7 @@ const spec: CodeResultSpec = {
       "id": "run",
       "who": "run_8f2c",
       "req": "onboard-user · ada@example.com",
-      "status": "completed",
-      "tone": "ok"
+      "status": "queued"
     },
     {
       "id": "s1",
@@ -63,10 +62,9 @@ const spec: CodeResultSpec = {
       "id": "s2",
       "who": "step 2",
       "req": "02.send-welcome",
-      "status": "ok",
-      "tone": "ok",
-      "body": "attempt 2 · { welcomeSent: true }",
-      "note": "Attempt 1 failed. The durable host ran the step again."
+      "status": "failed",
+      "tone": "err",
+      "body": "attempt 1"
     }
   ],
   "steps": [
@@ -83,6 +81,11 @@ const spec: CodeResultSpec = {
       "at": 1300,
       "line": 2,
       "show": "s1",
+      "set": {
+        "run": {
+          "status": "running"
+        }
+      },
       "hot": "s1"
     },
     {
@@ -94,11 +97,25 @@ const spec: CodeResultSpec = {
     {
       "at": 3300,
       "line": 3,
+      "set": {
+        "s2": {
+          "status": "ok",
+          "tone": "ok",
+          "body": "attempt 2 · { welcomeSent: true }",
+          "note": "Attempt 1 failed. The durable host ran the step again."
+        }
+      },
       "hot": "s2"
     },
     {
       "at": 4400,
       "line": 3,
+      "set": {
+        "run": {
+          "status": "completed",
+          "tone": "ok"
+        }
+      },
       "hot": "run"
     }
   ],
