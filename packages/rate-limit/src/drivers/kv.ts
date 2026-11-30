@@ -72,8 +72,9 @@ function storedCount(value: unknown): number {
 
 /**
  * Counts fixed windows in a KV store with one atomic `increment` for each request. Every server process that uses the
- * same store shares the counters. Rejected requests also increment the counter. KV has no atomic decrement, so
- * `refund()` increments a second counter, and `consume()` reads it only when the first counter passes the limit.
+ * same store shares the counters. KV has no atomic decrement, so `refund()` increments a second counter, and a rejected
+ * request increments it too, so that it does not hold a slot. `consume()` reads the second counter before its own
+ * increment: credits that land later belong to later requests and must not admit this one.
  */
 export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimitDriver {
   if (!isStorage(options?.storage)) {
@@ -82,6 +83,20 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
   const storage = options.storage
   const now = options.now ?? Date.now
   const prefix = options.namespace ? `rate-limit-deployment:${keySegment(options.namespace)}` : "rate-limit"
+
+  async function counterKeyAndRefunds(window: FixedWindow): Promise<KVOperationResult<{ key: string, refunds: number }>> {
+    const [[generationError, generation], [refundsError, refunds]] = await Promise.all([
+      withKVDeadline(storage.get(`${window.key}:generation`)),
+      withKVDeadline(storage.get(`${window.key}:refunds`)),
+    ])
+    if (generationError) return [generationError, undefined]
+    if (storedCount(generation) === 0) {
+      return refundsError ? [refundsError, undefined] : [undefined, { key: window.key, refunds: storedCount(refunds) }]
+    }
+    const key = `${window.key}:g:${storedCount(generation)}`
+    const [error, value] = await withKVDeadline(storage.get(`${key}:refunds`))
+    return error ? [error, undefined] : [undefined, { key, refunds: storedCount(value) }]
+  }
 
   async function counterKey(window: FixedWindow): Promise<KVOperationResult<string>> {
     const [error, value] = await withKVDeadline(storage.get(`${window.key}:generation`))
@@ -109,17 +124,13 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
     async consume(input) {
       const timestamp = now()
       const window = fixedWindow(input, timestamp, prefix)
-      const [keyError, key] = await counterKey(window)
+      const [keyError, counter] = await counterKeyAndRefunds(window)
       if (keyError) return [keyError, undefined]
-      const [error, count] = await withKVDeadline(storage.increment(key, input.windowMs / 1_000))
+      const [error, count] = await withKVDeadline(storage.increment(counter.key, input.windowMs / 1_000))
       if (error) return [error, undefined]
-      let used = count
-      if (count > input.limit) {
-        const [refundsError, refunds] = await withKVDeadline(storage.get(`${key}:refunds`))
-        if (refundsError) return [refundsError, undefined]
-        used = Math.max(0, count - storedCount(refunds))
-      }
+      const used = Math.max(0, count - counter.refunds)
       if (used > input.limit) {
+        await withKVDeadline(storage.increment(`${counter.key}:refunds`, input.windowMs / 1_000))
         return [undefined, {
           allowed: false,
           remaining: 0,
