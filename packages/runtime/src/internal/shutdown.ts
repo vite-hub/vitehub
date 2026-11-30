@@ -183,14 +183,14 @@ function installSignalTrap(runtime: ShutdownRuntime, state: ShutdownState): void
       }
       const results = await runShutdownDrains(undefined, runtime)
       console.info("[vitehub]", JSON.stringify({ durationMs: Date.now() - startedAt, event: "shutdown.drained", results, signal, timestamp: new Date().toISOString() }))
-      const closeServer = Promise.resolve().then(() => shutdown(signal)).then(
-        () => undefined,
-        (error: unknown) => console.error("[vitehub] Server shutdown failed.", error),
-      )
+      let closeTimer: ReturnType<typeof setTimeout> | undefined
       await Promise.race([
-        closeServer,
-        new Promise((resolve) => { setTimeout(resolve, closeMs).unref?.() }),
-      ])
+        Promise.resolve().then(() => shutdown(signal)),
+        new Promise<never>((_resolve, reject) => {
+          closeTimer = setTimeout(() => reject(new Error(`Server shutdown timed out after ${closeMs} ms.`)), closeMs)
+          closeTimer.unref?.()
+        }),
+      ]).finally(() => clearTimeout(closeTimer))
       const releases = [...state.releases]
       await Promise.race([
         Promise.all(releases.map(entry => Promise.resolve().then(entry.release).catch((error: unknown) => {

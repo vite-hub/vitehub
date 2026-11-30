@@ -231,10 +231,9 @@ export function hasRemoteDefinitionRuntime(database: ResolvedDrizzleDatabaseConf
   return typeof url === "string" && /^(?:libsql:|https?:\/\/|wss?:\/\/)/i.test(url)
 }
 
-const longRunningServerPresets = new Set(["bun", "node", "node-cluster", "node-server"])
-
-export function isLongRunningServerPreset(preset: string | undefined) {
-  return longRunningServerPresets.has(preset?.trim().toLowerCase().replaceAll("_", "-") ?? "")
+export function usesLongRunningServerEntry(options: { dev?: boolean, entry?: string, preset?: string }) {
+  if (options.dev || options.preset === "nitro-prerender" || !options.entry) return false
+  return /\/presets\/(?:node\/runtime\/node-(?:server|cluster)|bun\/runtime\/bun)(?:\.mjs)?$/.test(options.entry.replaceAll("\\", "/"))
 }
 
 /** Reports whether the hosted runtime module can serve every configured database on the provider. */

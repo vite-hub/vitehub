@@ -155,6 +155,34 @@ describe("onShutdown", () => {
     expect(failed).toHaveBeenCalledWith("[vitehub] Shutdown release \"broken\" failed.", expect.any(Error))
   })
 
+  it("reports a server close timeout and exits without releasing resources", async () => {
+    vi.useFakeTimers()
+    const info = vi.spyOn(console, "info").mockImplementation(() => {})
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    const { emitter, exit, runtime } = fakeRuntime()
+    const release = vi.fn()
+    let finishClose!: () => void
+    const pendingClose = new Promise<void>(resolve => { finishClose = resolve })
+    onShutdownRelease("database.postgres", release, runtime)
+    addServerShutdown(emitter, () => pendingClose)
+    await vi.advanceTimersByTimeAsync(0)
+
+    emitter.emit("SIGTERM", "SIGTERM")
+    await vi.advanceTimersByTimeAsync(9_999)
+    expect(exit).not.toHaveBeenCalled()
+    expect(release).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(release).not.toHaveBeenCalled()
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1)
+    expect(error).toHaveBeenCalledWith("[vitehub] Shutdown failed.", new Error("Server shutdown timed out after 10000 ms."))
+    expect(info.mock.calls.flat().join("\n")).not.toContain("shutdown.exited")
+
+    finishClose()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(release).not.toHaveBeenCalled()
+    expect(exit).toHaveBeenCalledOnce()
+  })
+
   it("does not wait more than 5 seconds for a release", async () => {
     vi.useFakeTimers()
     vi.spyOn(console, "info").mockImplementation(() => {})
@@ -325,17 +353,20 @@ describe("onShutdown", () => {
     })
   })
 
-  it("exits when the server listener throws", async () => {
+  it("reports a server close error and exits without releasing resources", async () => {
     vi.spyOn(console, "info").mockImplementation(() => {})
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
     const { emitter, exit, runtime } = fakeRuntime()
     const { app } = fakeApp()
+    const release = vi.fn()
     onShutdown(app, "host", async () => {}, runtime)
+    onShutdownRelease("database.postgres", release, runtime)
     addServerShutdown(emitter, () => { throw new Error("server close failed") })
     await nextTimer()
 
     emitter.emit("SIGINT", "SIGINT")
-    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0))
-    expect(error).toHaveBeenCalled()
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledExactlyOnceWith(1))
+    expect(release).not.toHaveBeenCalled()
+    expect(error).toHaveBeenCalledWith("[vitehub] Shutdown failed.", new Error("server close failed"))
   })
 })

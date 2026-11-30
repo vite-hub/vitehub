@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url"
 
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { integer, pgTable } from "drizzle-orm/pg-core"
+import { loadOptions } from "nitro/builder"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createRuntimeEnvConfigValue } from "../src/config-value.ts"
@@ -127,17 +128,18 @@ const isShutdownPlugin = (plugin: string) => /runtime[\\/]postgres-shutdown\.(?:
 describe("the Postgres shutdown plugin", () => {
   it("is in long-running Node and Bun builds of the Vite integration only", async () => {
     const root = await createPostgresProject()
-    const setup = async (options: { dev?: boolean, preset?: string }) => {
+    const setup = async (preset: string, dev = false) => {
+      const nitroOptions = await loadOptions({ compatibilityDate: "2026-10-01", dev, preset, rootDir: root })
       const plugin = hubDatabaseVite({ migrateOnStart: false })
       await (plugin.configResolved as (config: unknown) => Promise<void>)({ command: "build", plugins: [], root })
-      const nitroOptions: Parameters<typeof plugin.nitro.setup>[0]["options"] = { ...options, output: { serverDir: join(root, ".output/server") } }
       plugin.nitro.setup({ hooks: { hook: () => {} }, options: nitroOptions })
-      return (nitroOptions.plugins ?? []).filter(isShutdownPlugin)
+      return nitroOptions.plugins.filter(isShutdownPlugin)
     }
-    expect(await setup({ preset: "node-server" })).toHaveLength(1)
-    expect(await setup({ preset: "bun" })).toHaveLength(1)
-    for (const options of [{ dev: true, preset: "node-server" }, {}, { preset: "nitro-prerender" }, { preset: "vercel" }, { preset: "netlify" }, { preset: "aws-lambda" }])
-      expect(await setup(options)).toEqual([])
+    for (const preset of ["node-server", "render-com", "node-cluster", "bun"])
+      expect(await setup(preset), preset).toHaveLength(1)
+    expect(await setup("node-server", true)).toEqual([])
+    for (const preset of ["nitro-prerender", "vercel", "netlify", "aws-lambda", "cloudflare-module"])
+      expect(await setup(preset), preset).toEqual([])
   })
 
   it("is in Nuxt builds on the Node host, not in Nuxt builds for serverless hosts", async () => {
@@ -152,13 +154,14 @@ describe("the Postgres shutdown plugin", () => {
       })
       const config: Record<string, unknown> & { alias: Record<string, string>, plugins?: string[] } = { alias: {} }
       for (const hook of hooks) await hook(config)
-      const nitroOptions: { plugins?: string[], preset: string } = { plugins: config.plugins, preset }
+      const nitroOptions = await loadOptions({ compatibilityDate: "2026-10-01", plugins: config.plugins, preset, rootDir: root })
       for (const module of Array.isArray(config.modules) ? config.modules : []) {
         if (typeof module === "function") await module({ hooks: { hook: () => {} }, options: nitroOptions })
       }
       return (nitroOptions.plugins ?? []).filter(isShutdownPlugin)
     }
     expect(await build("node-server")).toHaveLength(1)
+    expect(await build("render-com")).toHaveLength(1)
     expect(await build("nitro-prerender")).toEqual([])
     expect(await build("netlify")).toEqual([])
     expect(await build("aws-lambda")).toEqual([])

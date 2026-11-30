@@ -25,7 +25,7 @@ import { resolveSourceImport } from "./internal/source-dependencies.ts"
 import { assertDistinctLoadedSchemas, loadContributedDatabaseSchema, loadDefinitionSchemas, mergeLoadedSchemas } from "./internal/schema-tables.ts"
 import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
 import { collectDatabaseContributions, describeDatabaseContribution } from "./contributions.ts"
-import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, hasRemoteDefinitionRuntime, isLongRunningServerPreset, unsetConnectionUrlEnv, usesD1HttpOnly, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
+import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, hasRemoteDefinitionRuntime, unsetConnectionUrlEnv, usesD1HttpOnly, usesLongRunningServerEntry, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
 import { assertMigrateOnStartSupported, migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases, type MigrateOnStartSettings } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy, type MigrateOnDeployNitro } from "./internal/migrate-on-deploy.ts"
 import { resolveConfigValue, withConfigValueFallback } from "./config-value.ts"
@@ -933,12 +933,11 @@ async function installNitroMigrateOnStart(config: Record<string, unknown>, root:
   config.modules = modules
 }
 
-/** A long-running server ends its Postgres clients when it stops. Prerender and serverless hosts do not. */
 function installNitroPostgresShutdown(config: Record<string, unknown>) {
   const plugin = resolve(databaseRuntimeDir, "postgres-shutdown.js")
   const modules = Array.isArray(config.modules) ? [...config.modules] : []
-  modules.push((nitro: { options: { dev?: boolean, plugins?: string[], preset?: string } }) => {
-    if (nitro.options.dev || !isLongRunningServerPreset(nitro.options.preset)) return
+  modules.push((nitro: { options: { dev?: boolean, entry?: string, plugins?: string[], preset?: string } }) => {
+    if (!usesLongRunningServerEntry(nitro.options)) return
     const plugins = nitro.options.plugins ??= []
     if (!plugins.includes(plugin)) plugins.push(plugin)
   })

@@ -62,7 +62,9 @@ reported as `timeout`. Then the server closes HTTP, Nitro runs its `close` hooks
 for up to 10 seconds, and the releases from `onShutdownRelease(name, release)` run
 for up to 5 seconds. Releases close what the drains and `close` hooks still use,
 such as the Postgres clients of the Database package. Registering a release also
-makes ViteHub handle stop signals. Then the process exits once with code 0. Give
+makes ViteHub handle stop signals. Then the process exits once with code 0. If server
+close fails or does not finish within 10 seconds, ViteHub logs the error and exits
+with code 1 without running releases. Give
 the host a termination grace period longer than the budget plus 30 seconds. The Node, Bun, and
 Deno server presets own stop signals. In development, during prerender, on
 serverless and Cloudflare hosts, and when the server's graceful shutdown is off,

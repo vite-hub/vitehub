@@ -25,7 +25,7 @@ import { libsqlStartupRule } from "./internal/bundle-startup.ts"
 import { resolveDBViteConfig, serializeGeneratedRegistry } from "./config.ts"
 import { removeGeneratedDatabaseTypes, writeGeneratedDatabaseArtifacts } from "./internal/generated.ts"
 import { pgliteDatabases, renderDatabaseConfigExpression, renderPostgresDatabaseExpression, renderPostgresRuntimeImports, usesD1ReadReplication, usesPostgres, usesSqlite } from "./internal/runtime-config-expression.ts"
-import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, dbPackageName, isLongRunningServerPreset, supportsHostedDatabaseRuntime, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
+import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, dbPackageName, supportsHostedDatabaseRuntime, usesLongRunningServerEntry, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
 import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
 import { migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy } from "./internal/migrate-on-deploy.ts"
@@ -120,6 +120,7 @@ interface DatabaseNitroHost {
     cloudflare?: { wrangler?: { d1_databases?: unknown, hyperdrive?: unknown, compatibility_flags?: unknown } }
     commands?: Record<string, unknown>
     dev?: boolean
+    entry?: string
     handlers?: Array<{ handler: string, middleware?: boolean, route?: string }>
     output: { dir?: string, serverDir: string }
     plugins?: string[]
@@ -544,10 +545,9 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     if (!plugins.includes(plugin)) plugins.push(plugin)
   }
 
-  // A long-running server ends its Postgres clients when it stops. Development, prerender, and serverless hosts do not.
   function installNitroPostgresShutdown() {
     const database = resolvedOptions()
-    if (!nitroOptions || nitroOptions.dev || !isLongRunningServerPreset(nitroOptions.preset) || !runtimeConfig || !usesPostgres(runtimeConfig) || (database && "nuxtHostResource" in database)) return
+    if (!nitroOptions || !usesLongRunningServerEntry(nitroOptions) || !runtimeConfig || !usesPostgres(runtimeConfig) || (database && "nuxtHostResource" in database)) return
     const plugin = resolveRuntimeModule(computePackageDir(import.meta.url), "runtime/postgres-shutdown")
     const plugins = nitroOptions.plugins ??= []
     if (!plugins.includes(plugin)) plugins.push(plugin)
