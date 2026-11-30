@@ -275,4 +275,98 @@ describe("database provision step", () => {
       ids: { cloudflare: { d1: { primary: "shared-id", secondary: "shared-id" } } },
     })
   })
+  describe("with a set cloudflare.databaseId", () => {
+    async function writeDefinition(rootDir: string, cloudflare: string) {
+      await writeFile(join(rootDir, "server", "databases", "primary", "index.ts"), [
+        "import { defineDatabase } from '@vite-hub/database'",
+        "export default defineDatabase({",
+        "  name: 'primary',",
+        `  cloudflare: ${cloudflare},`,
+        "  schema: {},",
+        "})",
+        "",
+      ].join("\n"), "utf8")
+    }
+
+    function fakeD1ApiWithProdAndPreview() {
+      const databases = new Map([
+        ["prod-id", { name: "prod-db", uuid: "prod-id", read_replication: { mode: "disabled" } }],
+        ["preview-id", { name: "preview-db", uuid: "preview-id", read_replication: { mode: "disabled" } }],
+      ])
+      const requests: string[] = []
+      const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const method = init?.method ?? "GET"
+        const path = new URL(String(input)).pathname.replace("/client/v4/accounts/acc", "")
+        requests.push(`${method} ${path}`)
+        if (path === "/d1/database" && method === "GET") return jsonResponse({ success: true, result: [...databases.values()].map(({ name, uuid }) => ({ name, uuid })) })
+        if (path === "/d1/database" && method === "POST") {
+          const body = JSON.parse(String(init?.body)) as { name: string }
+          databases.set("NEW-ID", { name: body.name, uuid: "NEW-ID", read_replication: { mode: "disabled" } })
+          return jsonResponse({ success: true, result: databases.get("NEW-ID") })
+        }
+        const database = databases.get(decodeURIComponent(path.slice("/d1/database/".length)))
+        if (!database) return new Response(JSON.stringify({ success: false, errors: [{ code: 7404, message: "not found" }] }), { status: 404 })
+        if (method === "PATCH") database.read_replication = { mode: "auto" }
+        return jsonResponse({ success: true, result: database })
+      }) as unknown as typeof globalThis.fetch
+      return { databases, fetchImpl, requests }
+    }
+
+    it("turns on read replication for that id, not for the database with the name", async () => {
+      const rootDir = await createApp()
+      await writeDefinition(rootDir, "{ binding: 'DB', databaseId: 'preview-id', databaseName: 'prod-db', readReplication: true }")
+      const { databases, fetchImpl, requests } = fakeD1ApiWithProdAndPreview()
+
+      const actions = await createDatabaseProvisionStep(() => rootDir).plan(provisionContext(fetchImpl))
+      expect(actions.map(({ exists, name, pending, update }) => ({ exists, name, pending, update }))).toEqual([
+        { exists: true, name: "prod-db", pending: true, update: "read replication: disabled -> auto" },
+      ])
+      await expect(actions[0]!.apply()).resolves.toEqual({})
+
+      expect(databases.get("preview-id")!.read_replication.mode).toBe("auto")
+      expect(databases.get("prod-id")!.read_replication.mode).toBe("disabled")
+      expect(requests).toEqual(["GET /d1/database/preview-id", "PATCH /d1/database/preview-id"])
+    })
+
+    it("does not create a database or save an id when no database has the name", async () => {
+      const rootDir = await createApp()
+      await writeDefinition(rootDir, "{ binding: 'DB', databaseId: 'preview-id', databaseName: 'missing-db' }")
+      const { databases, fetchImpl, requests } = fakeD1ApiWithProdAndPreview()
+
+      const actions = await createDatabaseProvisionStep(() => rootDir).plan(provisionContext(fetchImpl))
+      await Promise.all(actions.map(action => action.apply()))
+
+      expect(actions).toEqual([])
+      expect(requests).toEqual([])
+      expect(databases.has("NEW-ID")).toBe(false)
+    })
+
+    it("plans no change when that database already replicates", async () => {
+      const rootDir = await createApp()
+      await writeDefinition(rootDir, "{ binding: 'DB', databaseId: 'preview-id', databaseName: 'prod-db', readReplication: true }")
+      const { databases, fetchImpl, requests } = fakeD1ApiWithProdAndPreview()
+      databases.get("preview-id")!.read_replication.mode = "auto"
+
+      const actions = await createDatabaseProvisionStep(() => rootDir).plan(provisionContext(fetchImpl))
+      expect(actions.map(({ exists, pending }) => ({ exists, pending }))).toEqual([{ exists: true, pending: undefined }])
+      await expect(actions[0]!.apply()).resolves.toEqual({})
+      expect(requests).toEqual(["GET /d1/database/preview-id"])
+    })
+
+    it("reads the id of the Nuxt D1 options", async () => {
+      const rootDir = await createDefaultApp()
+      const { fetchImpl, requests } = fakeD1ApiWithProdAndPreview()
+
+      const actions = await createDatabaseProvisionStep(() => rootDir, {
+        databaseId: "preview-id",
+        databaseName: "prod-db",
+        driver: "cloudflare",
+        nuxtHostResource: true,
+        readReplication: true,
+      }).plan(provisionContext(fetchImpl))
+      await Promise.all(actions.map(action => action.apply()))
+
+      expect(requests).toEqual(["GET /d1/database/preview-id", "PATCH /d1/database/preview-id"])
+    })
+  })
 })

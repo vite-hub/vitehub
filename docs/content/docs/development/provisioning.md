@@ -250,6 +250,9 @@ For D1, leave `cloudflare.databaseId` unset to use the provisioned id, or set
 it to the preview id directly or with an Env declaration. A set
 `cloudflare.databaseId` wins over provision state. Changing only
 `cloudflare.databaseName` does not override it.
+`vitehub provision run` never creates a database for a set
+`cloudflare.databaseId` and does not look one up by name. With
+`readReplication: true`, it turns on read replication for that id.
 
 The env values are fallbacks. A store's `namespaceId` wins over
 `KV_NAMESPACE_ID`, and its `bucketName` wins over `BLOB_BUCKET_NAME`. Leave
