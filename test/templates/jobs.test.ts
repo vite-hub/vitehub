@@ -7,10 +7,12 @@ import { pathToFileURL } from "node:url"
 
 import { expect, it, vi } from "vitest"
 
+import reviewQueue from "../../templates/nuxt/jobs/server/queues/review.ts"
 import review from "../../templates/nuxt/jobs/server/sandbox-tasks/review/index.ts"
 import nightly from "../../templates/nuxt/jobs/server/schedules/nightly-review.ts"
+import { digest } from "../../templates/nuxt/jobs/server/utils/digest.ts"
 
-const { sendQueue, createRun, writes } = vi.hoisted(() => ({ sendQueue: vi.fn(), createRun: vi.fn(), writes: [] as unknown[] }))
+const { sendQueue, createRun, startReview, writes } = vi.hoisted(() => ({ sendQueue: vi.fn(), createRun: vi.fn(), startReview: vi.fn(), writes: [] as unknown[] }))
 
 vi.mock("vite-hub/database", () => ({
   useDatabase: () => ({
@@ -20,11 +22,23 @@ vi.mock("vite-hub/database", () => ({
     },
   }),
 }))
-vi.mock("vite-hub/queue", () => ({ sendQueue }))
+vi.mock("vite-hub/queue", () => ({ defineQueue: (definition: unknown) => definition, sendQueue }))
 vi.mock("vite-hub/schedule", () => ({ defineSchedule: (definition: unknown) => definition }))
 vi.mock("../../templates/nuxt/jobs/server/databases/default", () => ({ batches: {}, repositories: {} }))
-vi.mock("../../templates/nuxt/jobs/server/utils/runs", () => ({ createRun }))
+vi.mock("../../templates/nuxt/jobs/server/utils/runs", () => ({ createRun, startReview }))
 vi.mock("../../templates/nuxt/jobs/server/utils/digest", () => ({ digest: vi.fn() }))
+
+it("finalizes a nightly run when Workflow start attempts are exhausted", async () => {
+  const error = new Error("Workflow unavailable")
+  startReview.mockRejectedValue(error)
+  const job = { id: "message", payload: { runId: "run-late" } }
+
+  await expect(reviewQueue.handler({ ...job, attempts: 3 })).rejects.toThrow(error)
+  expect(digest).not.toHaveBeenCalled()
+
+  await expect(reviewQueue.handler({ ...job, attempts: 4 })).resolves.toBeUndefined()
+  expect(digest).toHaveBeenCalledExactlyOnceWith({ runId: "run-late", failure: { step: "checkout", detail: "Workflow unavailable" } })
+})
 
 it("stores every batch member before the first queue delivery", async () => {
   const scheduledAt = new Date("2026-11-29T03:00:00Z")

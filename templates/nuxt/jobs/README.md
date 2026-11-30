@@ -7,7 +7,7 @@ A nightly repository reviewer: every night it clones each repository, runs its t
 ## Features
 
 - **Schedule**: `server/schedules/nightly-review.ts` starts the review every day at 03:00 UTC. "Run nightly now" starts it by hand.
-- **Queue**: `server/queues/review.ts` starts one Workflow run per repository and retries a start that fails. The handler returns when the run starts, so Queue `concurrency` does not limit how many runs go at once. See [Parallel runs](#parallel-runs).
+- **Queue**: `server/queues/review.ts` starts one Workflow run per repository. If the fourth start attempt fails, Jobs records the failure and includes it in the nightly digest. The handler returns when the run starts, so Queue `concurrency` does not limit how many runs go at once. See [Parallel runs](#parallel-runs).
 - **Workflow**: `server/workflows/review/` checks out, runs the checks, writes the report, and sends the digest. Each step retries on its own.
 - **Sandbox**: `server/sandbox-tasks/review/` installs and runs `npm test` and `npm run lint` in an isolated container.
 - **Forge**: clones the repository at its branch and posts the `jobs/nightly-review` commit status.
