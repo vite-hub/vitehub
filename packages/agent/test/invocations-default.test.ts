@@ -47,6 +47,13 @@ describe("default Agent Invocation journal", () => {
     await expect(resolveDefaultAgentInvocationsLocation({ d1, databaseUrl: "file:other.sqlite", env, projectRoot })).resolves.toEqual({ authToken: "token", url: "libsql://journal.example.com" })
   })
 
+  it("resolves the default file and a relative file URL from the working directory when a build names no project root", async () => {
+    const runtimeRoot = join(tmpdir(), "vitehub-moved-build")
+    vi.spyOn(process, "cwd").mockReturnValue(runtimeRoot)
+    await expect(resolveDefaultAgentInvocationsLocation({ env: {} })).resolves.toEqual({ url: pathToFileURL(join(runtimeRoot, ".vitehub/data/agent-invocations.sqlite")).href })
+    await expect(resolveDefaultAgentInvocationsLocation({ databaseUrl: "file:data/journal.sqlite", env: {} })).resolves.toEqual({ url: pathToFileURL(join(runtimeRoot, "data/journal.sqlite")).href })
+  })
+
   it("keeps the journal next to a file Agent State, from the runtime working directory", async () => {
     const buildRoot = join(tmpdir(), "vitehub-journal-build-root")
     expect(process.cwd()).not.toBe(buildRoot)

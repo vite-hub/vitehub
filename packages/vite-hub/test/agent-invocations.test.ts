@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { dirname, join } from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -274,6 +274,7 @@ describe("vitehub({ agent: { invocations } })", () => {
     expect(renderAgentInvocationsNitroPlugin({ database: false, d1Binding: "DB", default: { retention: { maxAge: "14d" } }, projectRoot: "/app" }))
       .toContain(`installAgentInvocations({ default: {"retention":{"maxAge":"14d"}}, journal: { projectRoot: "/app", d1: { binding: "DB", env: async () => (await import("cloudflare:workers")).env }, libsql: () => import(${JSON.stringify(libsqlModule)}) } })`)
     expect(renderAgentInvocationsNitroPlugin({ database: false, default: "memory", projectRoot: "/app" })).toContain(`installAgentInvocations({ default: "memory" })`)
+    expect(renderAgentInvocationsNitroPlugin({ build: true, database: false, libsql: false, projectRoot: "/app" })).toContain(`installAgentInvocations({ journal: {} })`)
   })
 
   it.each([false, true])("generates the same journal plugin with the Console on: %s", async (consoleOn) => {
@@ -284,10 +285,44 @@ describe("vitehub({ agent: { invocations } })", () => {
       // SAFETY: The plugin reads only the root and the Nitro config, which this fixture supplies.
       const hook = plugin.config as (config: object, environment: object) => Promise<void>
       await hook({ root }, { command: "build", mode: "production" })
-      await expect(readFile(join(root, ".vitehub/nitro/agent/invocations.mjs"), "utf8")).resolves.toBe(renderAgentInvocationsNitroPlugin({ database: false, projectRoot: root }))
+      await expect(readFile(join(root, ".vitehub/nitro/agent/invocations.mjs"), "utf8")).resolves.toBe(renderAgentInvocationsNitroPlugin({ build: true, database: false, projectRoot: root }))
     }
     finally {
       await rm(root, { force: true, recursive: true })
+    }
+  })
+
+  it("writes the journal of a moved Node build under the working directory of the server, not the build directory", { timeout: 30_000 }, async () => {
+    const buildRoot = await mkdtemp(join(tmpdir(), "vitehub-journal-build-"))
+    const runtimeRoot = await mkdtemp(join(tmpdir(), "vitehub-journal-runtime-"))
+    vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", "")
+    try {
+      const plugin = agentInvocationsPlugin({ agent: true, host: "node" })
+      if (!plugin) throw new Error("Missing Agent Invocations plugin.")
+      // SAFETY: The plugin reads only the root and the Nitro config, which this fixture supplies.
+      const hook = plugin.config as (config: object, environment: object) => Promise<void>
+      await hook({ root: buildRoot }, { command: "build", mode: "production" })
+      const generated = await readFile(join(buildRoot, ".vitehub/nitro/agent/invocations.mjs"), "utf8")
+      expect(generated).not.toContain(buildRoot)
+      const moved = join(runtimeRoot, "server/invocations.mjs")
+      await mkdir(dirname(moved), { recursive: true })
+      await writeFile(moved, generated)
+      await rm(buildRoot, { force: true, recursive: true })
+
+      vi.spyOn(process, "cwd").mockReturnValue(runtimeRoot)
+      await import(pathToFileURL(moved).href)
+      const agent = defineAgent({ driver: { run: () => "recorded" }, name: "support" })
+      await runAgentWithContext(agent, { ...context(), run: { runId: "moved-build" } }, { prompt: "Record me" })
+      await vi.waitFor(async () => {
+        await expect(agent.invocations!.getByRunId("moved-build", "support")).resolves.toMatchObject({ status: "completed" })
+      })
+      await expect(readFile(join(runtimeRoot, ".vitehub/data/agent-invocations.sqlite"))).resolves.toBeInstanceOf(Buffer)
+    }
+    finally {
+      vi.unstubAllEnvs()
+      vi.restoreAllMocks()
+      await rm(buildRoot, { force: true, recursive: true })
+      await rm(runtimeRoot, { force: true, recursive: true })
     }
   })
 

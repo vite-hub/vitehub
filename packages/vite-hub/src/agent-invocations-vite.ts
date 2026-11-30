@@ -39,6 +39,8 @@ export interface AgentJournalHostStore {
 }
 
 export interface AgentInvocationsRenderOptions {
+  /** A build leaves out the project root, so the server resolves the default journal file from its working directory. */
+  build?: boolean
   /** Load the Database store, so `invocations: "database"` works in Agent Definitions. */
   database: boolean
   default?: AgentInvocationsDefault
@@ -51,7 +53,7 @@ export interface AgentInvocationsRenderOptions {
    * `databaseUrl` sets false, because its journal is D1 or memory: see `defaultJournalNeedsLibsql()`.
    */
   libsql?: boolean
-  /** The ViteHub project root of the default journal. Without it, the plugin installs no default journal. */
+  /** The ViteHub project root of the default journal. Without it, the plugin installs no default journal. Development bakes it into the plugin. */
   projectRoot?: string
   /** The `file:` Agent State URL that the default journal goes next to. See `agentJournalStateUrl()`. */
   stateUrl?: string
@@ -126,17 +128,17 @@ export function defaultJournalNeedsLibsql(options: { build: boolean, databaseUrl
 export function renderAgentInvocationsNitroPlugin(options: AgentInvocationsRenderOptions): string {
   const journal = options.projectRoot !== undefined && isDefaultAgentJournal(options.default)
     ? [
-        `projectRoot: ${JSON.stringify(options.projectRoot)}`,
+        ...(options.build ? [] : [`projectRoot: ${JSON.stringify(options.projectRoot)}`]),
         ...(options.d1Binding ? [`d1: { binding: ${JSON.stringify(options.d1Binding)}, env: async () => (await import("cloudflare:workers")).env }`] : []),
         ...(options.journalDatabase ? [`database: ${JSON.stringify(options.journalDatabase)}`] : []),
         ...(options.libsql === false ? [] : [`libsql: () => import(${JSON.stringify(agentInvocationsLibsqlModule)})`]),
         ...(options.stateUrl ? [`stateUrl: ${JSON.stringify(options.stateUrl)}`] : []),
       ]
-    : []
+    : undefined
   const settings = [
     ...(options.database ? [`database: () => import("vite-hub/agent/invocations/database")`] : []),
     ...(options.default !== undefined && options.default !== false ? [`default: ${JSON.stringify(options.default)}`] : []),
-    ...(journal.length ? [`journal: { ${journal.join(", ")} }`] : []),
+    ...(journal ? [`journal: ${journal.length ? `{ ${journal.join(", ")} }` : "{}"}`] : []),
   ]
   return [
     `import { installAgentInvocations } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/agent/invocations/app")))}`,
@@ -262,7 +264,7 @@ export function agentInvocationsVitePlugin(options: AgentInvocationsPluginOption
         libsql = true
         storageWarning = undefined
       }
-      const plugin = await writeAgentInvocationsNitroPlugin({ database: options.database, d1Binding, default: options.default, journalDatabase, libsql, projectRoot, stateUrl: options.stateUrl })
+      const plugin = await writeAgentInvocationsNitroPlugin({ build: environment?.command === "build", database: options.database, d1Binding, default: options.default, journalDatabase, libsql, projectRoot, stateUrl: options.stateUrl })
       const kit = createNitroServerKit(viteConfig.nitro)
       kit.addPlugin(plugin, "start")
       viteConfig.nitro = kit.config
@@ -274,7 +276,7 @@ export function agentInvocationsVitePlugin(options: AgentInvocationsPluginOption
         journalDatabase = owner?.api.getConfig()?.databases.default?.dialect === "postgresql" ? "default" : undefined
         assertAgentInvocationsRetention(options.default?.retention, { database: journalDatabase })
         if (journalDatabase) {
-          await writeAgentInvocationsNitroPlugin({ database: true, default: options.default, journalDatabase, libsql, projectRoot: postgresJournalRoot, stateUrl: options.stateUrl })
+          await writeAgentInvocationsNitroPlugin({ build: true, database: true, default: options.default, journalDatabase, libsql, projectRoot: postgresJournalRoot, stateUrl: options.stateUrl })
         }
       }
       if (typeof storageWarning === "string") config.logger?.warn(storageWarning)

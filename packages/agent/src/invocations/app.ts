@@ -78,8 +78,8 @@ export interface DefaultAgentJournalLocation {
    * `agent.invocations.databaseUrl` omits it, so the Worker does not ship the libSQL client.
    */
   libsql?: DefaultAgentInvocationsLibsql
-  /** The ViteHub project root. The default journal file and relative `file:` URLs resolve from it. */
-  projectRoot: string
+  /** The ViteHub project root in development. The default journal file and relative `file:` URLs resolve from it. A build leaves it out, so they resolve from the server's working directory. */
+  projectRoot?: string
   /** A `file:` Agent State URL. The default journal without a `databaseUrl` goes next to the State database. */
   stateUrl?: string
 }
