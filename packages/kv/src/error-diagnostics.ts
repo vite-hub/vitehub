@@ -24,6 +24,11 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ problem }: { problem: KVCursorProblem }) => cursorProblems[problem],
       fix: "Pass the `cursor` of the previous page once, to the same store. If it fails, start again without `cursor`.",
     },
+    KV_INVALID_KEY: {
+      why: ({ key }: { key: string }) => `The key ${JSON.stringify(key)} is empty, or has a "." or ".." segment. Both "/" and ":" separate segments.`,
+      fix: "Use a key with at least one segment and no `.` or `..` segment, such as `users:alice`. For request text, use `` `users:id-${encodeURIComponent(text)}` ``.",
+      status: 400,
+    },
     KV_INVALID_LIMIT: {
       why: "`limit` must be a positive integer.",
       fix: "Pass a positive integer, for example `kv.list({ limit: 100 })`.",
@@ -65,9 +70,9 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
           ? `kv.lock() needs \`setIfAbsent()\` with a TTL and \`deleteIfEquals()\`, and the "${store}" store does not support both.`
           : `kv.${operation}() needs atomic operations, and the "${store}" store does not support them.`,
       fix: ({ operation }: { operation: KVOperation, store: string }) => operation === "setIfAbsent"
-        ? "On Cloudflare, keep single-use tokens in D1 with `INSERT ... ON CONFLICT DO NOTHING`, or in a Durable Object. Otherwise use the `redis`, `database`, `upstash`, `deno-kv`, or `fs-lite` driver for this store."
+        ? "On Cloudflare Workers, install `@vite-hub/database`, set `database: true`, and configure a native D1 binding in `server/databases/default.ts`. Add `claims: { driver: 'database' }` to `kv.stores` and call `kv.store('claims').setIfAbsent()`. A Durable Object also works. Elsewhere, use the `redis`, `database`, `upstash`, `deno-kv`, or `fs-lite` driver for this store."
         : operation === "lock"
-          ? "Use the `redis`, `database`, or `upstash` driver for this store. On Cloudflare, use a Durable Object or a D1 row as the lock."
+          ? "Use the `redis`, `database`, or `upstash` driver for this store, or `fs-lite` on one host. On Cloudflare Workers, install `@vite-hub/database`, set `database: true`, and configure a native D1 binding in `server/databases/default.ts`. Add `locks: { driver: 'database' }` to `kv.stores` and call `kv.store('locks').lock()`."
           : "Use the `redis`, `database`, or `upstash` driver for this store. For request budgets, use the Rate Limit primitive.",
     },
 
@@ -96,10 +101,10 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
     KV_DATABASE_UNAVAILABLE: {
       why: ({ database, problem }: { database: string, problem: "missing" | "unsupported" }) => problem === "missing"
         ? `The KV \`database\` driver keeps keys in the Database "${database}", and the app has no Database with that name.`
-        : `The KV \`database\` driver needs the Database "${database}" on Postgres or libSQL. It does not support D1.`,
+        : `The KV \`database\` driver needs the Database "${database}" to use Postgres, libSQL, or a native D1 binding or session. D1 over HTTP is not supported.`,
       fix: ({ problem }: { database: string, problem: "missing" | "unsupported" }) => problem === "missing"
-        ? "Add a Database Definition, for example `server/database.ts` with `defineDatabase({ dialect: 'postgresql', schema: {} })`, or select another KV driver."
-        : "On Cloudflare, use the `cloudflare` driver. Elsewhere, point the Database at Postgres or libSQL.",
+        ? "Add a Database Definition for this name, such as `server/databases/default.ts` for the default Database, or select another KV driver."
+        : "Point the Database at Postgres, libSQL, or a D1 binding, or select another KV driver.",
     },
     KV_DENO_KV_UNAVAILABLE: {
       why: "The `deno-kv` driver needs `Deno.openKv()`, and this runtime does not have it.",
@@ -110,8 +115,10 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Set `kv` in `vitehub()` to `true` or to a KV config. With `@vite-hub/kv` alone, add `hubKV()` to the Vite plugins and do not pass `false` to it.",
     },
     KV_INVALID_CONFIG: {
-      why: ({ path }: { path: "kv" | "kv.stores" }) => `\`${path}\` must be a plain object.`,
-      fix: "Pass an object, for example `kv: { driver: 'fs-lite' }`.",
+      why: ({ path }: { path: "kv" | "kv.stores" }) => path === "kv" ? "KV options must be a plain object or `false`. Only `vitehub()` accepts `kv: true`." : "`kv.stores` must be a plain object.",
+      fix: ({ path }: { path: "kv" | "kv.stores" }) => path === "kv"
+        ? "In `vitehub()`, set `kv: true` for the default store, `kv: { driver: 'redis' }` to choose a driver, or `kv: false` to turn KV off. Call `hubKV()` for the default store in a standalone app, pass a plain object to choose a driver, or pass `false` to turn KV off."
+        : "Set `kv.stores` to an object of named stores, such as `kv: { stores: { default: { driver: 'redis' } } }`.",
     },
     KV_INVALID_DRIVER: {
       why: ({ driver, renamed }: { driver: string, renamed?: string }) => renamed

@@ -90,9 +90,14 @@ afterEach(() => {
 })
 
 describe("signed Console requests", () => {
-  it.each([undefined, "http://production.example.com"])("rejects preview replays through the Node adapter with publicUrl %s", async (publicUrl) => {
+  const production = "http://production.example.com"
+  it.each([
+    { source: "no public URL", publicUrl: undefined, configure: () => {} },
+    { source: "vitehub({ publicUrl })", publicUrl: production, configure: () => vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { url: production }) },
+    { source: "only VITEHUB_PUBLIC_URL", publicUrl: production, configure: () => vi.stubEnv("VITEHUB_PUBLIC_URL", production) },
+  ])("rejects preview replays through the Node adapter with $source", async ({ publicUrl, configure }) => {
     stubKeys(ci.env)
-    vi.stubGlobal("__VITEHUB_PUBLIC_URL__", publicUrl ? { url: publicUrl } : undefined)
+    configure()
     install()
     const server = createServer(toNodeHandler(new H3().all("/**", consoleRpcHandler)))
     server.listen(0, "127.0.0.1")

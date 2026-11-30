@@ -24,7 +24,7 @@ export interface DiscoveredChannelUse {
 }
 
 /** Server Env that the Agents of an application need for their built-in Channels. */
-export type AgentChannelEnv = Record<string, Record<string, { names: string[], required: boolean, secret: boolean }>>
+export type AgentChannelEnv = Record<string, Record<string, { names: string[], required: boolean, secret: boolean, canonical?: false, description: string }>>
 
 function isStringToken(token: string | undefined): boolean {
   return /^["'`]/.test(token ?? "")
@@ -940,7 +940,7 @@ export function discoverAgentChannelEnv(options: { rootDir: string, serverDirs?:
     for (const { kind, optionKeys } of discoverBuiltInChannelUses(source, Object.keys(fields), { typescript: /\.(?:c|m)?ts$/i.test(handler) })) {
       const group = declared[kind] ??= {}
       for (const [field, spec] of Object.entries(fields[kind] ?? {})) {
-        const entry = group[field] ??= { names: [...spec.names], required: false, secret: spec.secret === true }
+        const entry = group[field] ??= { names: [...spec.names], required: false, secret: spec.secret === true, ...(spec.canonical === false ? { canonical: false as const } : {}), description: spec.description }
         if (simulated && simulatedChannelKinds.has(kind)) continue
         if (optionKeys && spec.requiredUnless && !spec.requiredUnless.some(key => optionKeys.has(key))) entry.required = true
       }
@@ -956,7 +956,7 @@ export function discoverAgentChannelEnv(options: { rootDir: string, serverDirs?:
         if (selected !== undefined && selected !== forge) continue
         const group = declared[forge] ??= {}
         for (const [field, spec] of Object.entries(forgeEnv[forge])) {
-          group[field] ??= { names: [...spec.names], required: false, secret: "secret" in spec && spec.secret === true }
+          group[field] ??= { names: [...spec.names], required: false, secret: "secret" in spec && spec.secret === true, description: spec.description }
         }
       }
     }
@@ -990,7 +990,7 @@ export function discoverAgentGatewayEnv(options: { rootDir: string, serverDirs?:
     for (const { kind } of uses) {
       const group = declared[kind] ??= {}
       for (const [field, spec] of Object.entries(fields[kind] ?? {})) {
-        group[field] ??= { names: [...spec.names], required: false, secret: spec.secret === true }
+        group[field] ??= { names: [...spec.names], required: false, secret: spec.secret === true, description: spec.description }
       }
     }
   }

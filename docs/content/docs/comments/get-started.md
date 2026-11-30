@@ -21,6 +21,10 @@ In this tutorial, you add Comments to a Vite app and pin a comment on a page. Th
 ::tutorial-step{title="Turn on Comments"}
 ## Turn on Comments
 
+:::copy-prompt
+Turn on ViteHub Comments in this app with the `comments()` Vite plugin, and keep its other plugins. Follow https://vitehub.dev/docs/comments/get-started#turn-on-comments
+:::
+
 Install Comments, Valibot, and Drizzle. Comments uses the `drizzle-orm` of your app:
 
 ```bash pm [commands/install]
@@ -63,7 +67,7 @@ Open `http://localhost:5173/?vitehub`. The `?vitehub` part turns on the ViteHub 
 3. Type a comment and press <kbd>Enter</kbd>. A numbered pin shows where you clicked.
 4. Select the pin, write a reply, and send it.
 5. Type `@` in a reply. The list shows the people that you can mention. As a guest, the list is empty, because nobody can mention a guest. When your team signs in, in the next step, `@` suggests the people who commented before. The server checks each mention.
-6. Select **Resolve**, the check mark on the thread. The pin goes away. To see it again, select **+** and then **All comments** in the toolbar and switch to **Resolved**.
+6. Select **Resolve**, the check mark on the thread. The pin goes away. To see it again, select **All comments** in the toolbar and switch to **Resolved**.
 
 On the dev server, anyone can comment as a guest with a name that they type. A production build lets in only the people that you choose. The next step lets in everyone who can push to the repository.
 
