@@ -7,10 +7,12 @@ import type { MessagePartsProps, MessagePartsSlots } from "./types.ts";
 
 defineOptions({ name: "MessageParts" });
 const { parts, streaming = false } = defineProps<MessagePartsProps>();
-defineSlots<MessagePartsSlots>();
+const slots = defineSlots<MessagePartsSlots>();
+const slotNames = () => Object.keys(slots) as (keyof MessagePartsSlots)[];
 
-function imageOf(image: string | undefined, mediaType: string, url: unknown): string | undefined {
+function imageOf({ image, mediaType, part }: Parameters<NonNullable<MessagePartsSlots["file"]>>[0]): string | undefined {
   if (image) return image;
+  const url = "url" in part ? part.url : undefined;
   if (typeof url === "string" && url && !URL.canParse(url) && (mediaType === "image" || mediaType.startsWith("image/"))) return url;
   return undefined;
 }
@@ -22,10 +24,10 @@ function imageOf(image: string | undefined, mediaType: string, url: unknown): st
       <Markdown :value="scope.value" :streaming="scope.streaming" />
     </template>
     <template v-if="!$slots.file" #file="scope">
-      <MarkdownImage v-if="imageOf(scope.image, scope.mediaType, scope.part.url)" :src="imageOf(scope.image, scope.mediaType, scope.part.url)" :alt="scope.name" />
+      <MarkdownImage v-if="imageOf(scope)" :src="imageOf(scope)" :alt="scope.name" />
     </template>
-    <template v-for="(_, name) in $slots" #[name]="scope">
-      <slot :name="name" v-bind="scope" />
+    <template v-for="name in slotNames()" #[name]="scope">
+      <slot :name="name as never" v-bind="scope" />
     </template>
   </MessagePartsRenderer>
 </template>

@@ -27,6 +27,10 @@
     max-width: 15rem;
     min-width: 12rem;
   }
+  .vh-editor-suggestion-menu [role="option"][data-highlighted] {
+    background-color: var(--ui-accent, var(--vh-bg-elevated));
+    color: var(--ui-accent-foreground, var(--vh-text));
+  }
   /* web.css styles a menu's group labels and separators, but not a trigger menu's. These match the menu's. */
   .vh-editor-suggestion-menu [data-slot="trigger-menu-group-label"] {
     color: var(--ui-muted-foreground, var(--vh-muted));
