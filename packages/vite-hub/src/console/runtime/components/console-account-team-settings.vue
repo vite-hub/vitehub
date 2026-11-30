@@ -10,13 +10,11 @@ import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import ConsoleSettingsValue from "./console-settings-value.vue";
 
-/** The Team settings page of an `account` Console: the team name and ID, and leaving the team. */
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
 const account = computed(() => projects.account.value);
 const team = computed(() => account.value?.teams.find(item => item.id === account.value?.teamId));
 const manage = computed(() => account.value ? canManageConsoleProjects(account.value) : false);
-// The last owner of a team cannot leave it, so owners do not get the button.
 const canLeave = computed(() => Boolean(team.value) && !account.value?.roles.includes("owner"));
 
 const sections = computed(() => [
@@ -26,7 +24,6 @@ const sections = computed(() => [
 const requested = ref(window.location.hash.slice(1));
 const section = computed(() => sections.value.some(item => item.id === requested.value) ? requested.value : "general");
 
-/** The section is in the address, so a reload or a shared link opens it. */
 function select(id: string): void {
   requested.value = id;
   window.history.replaceState(window.history.state, "", sections.value.find(item => item.id === id)?.href);
@@ -40,7 +37,6 @@ async function rename(): Promise<void> {
   renaming.value = true;
   try {
     await renameConsoleTeam(name.value);
-    // The page loads again where it is, so the new name in the field and the sidebar confirms the change.
     window.location.reload();
   }
   catch (error) {
@@ -59,7 +55,6 @@ async function leave(): Promise<void> {
   leaveBusy.value = true;
   leaveProblem.value = undefined;
   try {
-    // The session opens another team of the person, so the Console does not load without one.
     await leaveConsoleTeam(current.id, account.value?.teams.find(item => item.id !== current.id)?.id);
     reloadConsoleAccount();
   }
@@ -78,23 +73,21 @@ function closeLeave(): void {
 <template>
   <ConsoleSettings label="Team settings" :sections="sections" :current="section" @select="select">
     <template v-if="section === 'general'">
-      <ConsoleSettingsCard v-if="manage" title="Team name" description="Members see it in the sidebar and in the team menu.">
+      <ConsoleSettingsCard v-if="manage" title="Team name">
         <form id="vitehub-team-settings-name" @submit.prevent="rename">
-          <UInput v-model="name" aria-label="Team name" required class="w-full max-w-105" />
+          <UInput v-model="name" aria-label="Team name" required size="md" class="w-full max-w-105" />
         </form>
-        <template #footer>Owners and admins can change it.</template>
         <template #action>
           <Button form="vitehub-team-settings-name" data-variant="solid" data-size="sm" type="submit" :disabled="(!name.trim() || name.trim() === team?.name) || renaming" :aria-busy="renaming || undefined"><Icon v-if="renaming" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
         </template>
       </ConsoleSettingsCard>
-      <ConsoleSettingsCard v-else title="Team name" description="Members see it in the sidebar and in the team menu.">
+      <ConsoleSettingsCard v-else title="Team name">
         <ConsoleSettingsValue label="Team name" :value="team?.name" />
         <template #footer>Only owners and admins can change it.</template>
       </ConsoleSettingsCard>
 
-      <ConsoleSettingsCard title="Team ID" description="The ID of this team in the Console.">
-        <ConsoleSettingsValue label="Team ID" :value="team?.id" mono copy />
-        <template #footer>The Console made it when the team was created.</template>
+      <ConsoleSettingsCard title="Team ID">
+        <ConsoleSettingsValue label="Team ID" :value="team?.id" mono copy wrap />
       </ConsoleSettingsCard>
     </template>
 
@@ -106,7 +99,7 @@ function closeLeave(): void {
     >
       <template #footer>The apps of the team keep running.</template>
       <template #action>
-        <Button data-variant="outline" data-color="error" data-size="sm" @click="leaving = true"><span data-slot="label">Leave team</span></Button>
+        <Button data-variant="outline" data-size="sm" @click="leaving = true"><Icon name="i-lucide-log-out" data-slot="leadingIcon" /><span data-slot="label">Leave team</span></Button>
       </template>
     </ConsoleSettingsCard>
 
@@ -116,15 +109,14 @@ function closeLeave(): void {
       description="You can no longer open its apps. An owner or admin can invite you again."
       :dismissible="!leaveBusy"
       :close="{ disabled: leaveBusy }"
-      :ui="{ content: 'sm:max-w-[440px]' }"
       @update:open="(value: boolean) => { if (!value) closeLeave(); }"
     >
       <template v-if="leaveProblem" #body>
-        <p role="alert" class="text-[13px] text-error">{{ leaveProblem }}</p>
+        <p role="alert" class="text-sm text-error">{{ leaveProblem }}</p>
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <Button data-variant="ghost" data-size="sm" :disabled="leaveBusy" @click="closeLeave"><span data-slot="label">Cancel</span></Button>
+          <Button data-variant="outline" data-size="sm" :disabled="leaveBusy" @click="closeLeave"><span data-slot="label">Cancel</span></Button>
           <Button data-variant="solid" data-color="error" data-size="sm" :disabled="leaveBusy" :aria-busy="leaveBusy || undefined" @click="leave"><Icon v-if="leaveBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Leave team</span></Button>
         </div>
       </template>

@@ -6,10 +6,10 @@ import type { ConsoleTeamDetails, ConsoleTeamMember } from "../client/account";
 import { cancelConsoleInvitation, earlyConsoleTeam, inviteConsoleMember, loadConsoleTeam, removeConsoleMember } from "../client/account";
 import { canManageConsoleProjects, useConsoleProjects } from "../client/project-session";
 import { useConsoleToast } from "../client/toast";
+import ConsoleSettings from "./console-settings.vue";
 import Icon from "./console-icon.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
-/** The Members page of an `account` Console: the people and the pending invitations. Team settings has the team name. */
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
 const account = computed(() => projects.account.value);
@@ -20,13 +20,16 @@ const loadProblem = ref<string>();
 
 const email = ref("");
 const role = ref<"member" | "admin">("member");
+const roles = [
+  { label: "Member", value: "member", description: "Opens the apps of the team." },
+  { label: "Admin", value: "admin", description: "Also links apps and invites people." },
+];
 const inviting = ref(false);
 const inviteProblem = ref<string>();
 const removing = ref<ConsoleTeamMember>();
 const removeBusy = ref(false);
 const removeProblem = ref<string>();
 
-/** Focus a list heading once a dialog has closed, after the row that held the focused button is gone. */
 function focusHeading(id: string): void {
   void nextTick(() => setTimeout(() => document.getElementById(id)?.focus(), 300));
 }
@@ -43,7 +46,6 @@ async function load(answer = loadConsoleTeam()): Promise<void> {
   }
 }
 
-// The link to this page starts the load when the pointer or the focus reaches it.
 onMounted(() => load(earlyConsoleTeam.take()));
 
 function initials(text: string): string {
@@ -66,7 +68,7 @@ async function invite(): Promise<void> {
   try {
     const link = await inviteConsoleMember(email.value, role.value);
     const copied = await navigator.clipboard.writeText(link).then(() => true, () => false);
-    toast.show({ title: copied ? `Invite link copied. Send it to ${email.value}.` : "Invitation created. Copy its link below.", duration: 8_000 });
+    toast.show({ title: copied ? `Invite link copied. Send it to ${email.value}.` : "Invite created. Copy its link below.", duration: 8_000 });
     email.value = "";
     await load();
   }
@@ -79,7 +81,7 @@ async function invite(): Promise<void> {
 async function cancel(id: string): Promise<void> {
   try {
     await cancelConsoleInvitation(id);
-    toast.show({ title: "Invitation canceled" });
+    toast.show({ title: "Invite canceled" });
     await load();
     focusHeading(details.value?.invitations.length ? "vitehub-team-invitations" : "vitehub-team-members");
   }
@@ -114,27 +116,31 @@ async function copy(link: string): Promise<void> {
 </script>
 
 <template>
-  <div class="grid max-w-2xl gap-10">
-    <p class="text-sm text-pretty text-muted">Everyone in {{ team?.name ?? "the team" }} opens its apps. Owners and admins also link apps and invite people.</p>
-
+  <ConsoleSettings label="Members">
     <section v-if="manage" class="grid gap-3" aria-labelledby="vitehub-team-invite">
-      <h2 id="vitehub-team-invite" class="text-sm font-semibold text-highlighted">Invite people</h2>
+      <h2 id="vitehub-team-invite" class="vitehub-account-heading">Invite</h2>
       <form class="grid gap-1.5" @submit.prevent="invite">
-        <div class="flex flex-wrap gap-2">
-          <UInput v-model="email" type="email" autocomplete="off" placeholder="name@example.com" aria-label="Email" aria-describedby="vitehub-team-invite-help" required class="min-w-0 flex-1 basis-56" />
-          <USelect v-model="role" :items="[{ label: 'Member', value: 'member' }, { label: 'Admin', value: 'admin' }]" aria-label="Role" class="w-28" />
-          <Button class="justify-center max-sm:flex-1" data-variant="solid" data-size="sm" type="submit" :disabled="inviting" :aria-busy="inviting || undefined"><Icon v-if="inviting" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-user-plus" data-slot="leadingIcon" /><span data-slot="label">Create invite link</span></Button>
+        <div class="flex flex-wrap items-end gap-2">
+          <label class="grid min-w-0 flex-1 basis-56 gap-1.5">
+            <span class="vitehub-account-label">GitHub email</span>
+            <UInput v-model="email" type="email" autocomplete="off" placeholder="name@example.com" aria-describedby="vitehub-team-invite-help" required size="md" class="w-full" />
+          </label>
+          <label class="grid w-32 gap-1.5">
+            <span class="vitehub-account-label">Role</span>
+            <USelect v-model="role" :items="roles" size="md" class="w-full" :content="{ align: 'start' }" :ui="{ content: 'min-w-72' }" />
+          </label>
+          <Button class="justify-center max-sm:flex-1" data-variant="solid" data-size="md" type="submit" :disabled="inviting" :aria-busy="inviting || undefined"><Icon v-if="inviting" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-user-plus" data-slot="leadingIcon" /><span data-slot="label">Create link</span></Button>
         </div>
-        <p v-if="inviteProblem" id="vitehub-team-invite-help" role="alert" class="text-[13px] text-error">{{ inviteProblem }}</p>
-        <p v-else id="vitehub-team-invite-help" class="text-xs text-muted">Use their GitHub email. Copy and send the link yourself.</p>
+        <p v-if="inviteProblem" id="vitehub-team-invite-help" role="alert" class="text-sm text-error">{{ inviteProblem }}</p>
+        <p v-else id="vitehub-team-invite-help" class="text-xs text-muted">Send the link to the invitee.</p>
       </form>
     </section>
 
     <section class="grid gap-3" aria-labelledby="vitehub-team-members">
-      <h2 id="vitehub-team-members" tabindex="-1" class="text-sm font-semibold text-highlighted outline-none">
-        People <span v-if="details" class="font-normal tabular-nums text-muted">{{ details.members.length }}</span>
+      <h2 id="vitehub-team-members" tabindex="-1" class="vitehub-account-heading outline-none">
+        Members <span v-if="details" class="vitehub-account-heading__count">{{ details.members.length }}</span>
       </h2>
-      <p v-if="loadProblem" role="alert" class="text-[13px] text-error">{{ loadProblem }}</p>
+      <p v-if="loadProblem" role="alert" class="text-sm text-error">{{ loadProblem }}</p>
       <ul class="vitehub-account-list">
         <template v-if="!details && !loadProblem">
           <li v-for="index in 2" :key="index" class="vitehub-account-list__row">
@@ -148,31 +154,31 @@ async function copy(link: string): Promise<void> {
             <span class="truncate text-sm font-medium text-highlighted">
               {{ member.user.name }}<span v-if="member.user.id === account?.user.id" class="font-normal text-muted"> (you)</span>
             </span>
-            <span v-if="visibleEmail(member.user.email)" class="truncate text-xs text-muted">{{ visibleEmail(member.user.email) }}</span>
+            <span class="truncate text-xs text-muted"><span class="capitalize">{{ member.role }}</span><template v-if="visibleEmail(member.user.email)"> · {{ visibleEmail(member.user.email) }}</template></span>
           </span>
-          <span class="text-xs text-muted capitalize">{{ member.role }}</span>
           <ConsoleTooltip v-if="manage && member.role !== 'owner' && member.user.id !== account?.user.id" text="Remove from team">
-            <Button :aria-label="`Remove ${member.user.name}`" data-variant="ghost" data-size="xs" data-square @click="removing = member"><Icon name="i-lucide-user-minus" data-slot="leadingIcon" /></Button>
+            <Button class="vitehub-account-row-action" :aria-label="`Remove ${member.user.name}`" data-variant="ghost" data-size="xs" data-square @click="removing = member"><Icon name="i-lucide-user-minus" data-slot="leadingIcon" /></Button>
           </ConsoleTooltip>
         </li>
       </ul>
     </section>
 
     <section v-if="details?.invitations.length" class="grid gap-3" aria-labelledby="vitehub-team-invitations">
-      <h2 id="vitehub-team-invitations" tabindex="-1" class="text-sm font-semibold text-highlighted outline-none">Pending invitations</h2>
+      <h2 id="vitehub-team-invitations" tabindex="-1" class="vitehub-account-heading outline-none">
+        Pending invites <span class="vitehub-account-heading__count">{{ details.invitations.length }}</span>
+      </h2>
       <ul class="vitehub-account-list">
         <li v-for="invitation in details.invitations" :key="invitation.id" class="vitehub-account-list__row">
           <span class="grid size-7 shrink-0 place-items-center rounded-full border border-dashed border-accented text-muted" aria-hidden="true"><Icon name="i-lucide-mail" class="size-3.5" /></span>
           <span class="grid min-w-0 flex-1">
-            <span class="truncate text-sm text-highlighted">{{ invitation.email }}</span>
-            <span class="text-xs text-muted">{{ expires(invitation.expiresAt) }}</span>
+            <span class="text-sm break-all text-highlighted">{{ invitation.email }}</span>
+            <span class="text-xs text-muted"><span class="capitalize">{{ invitation.role }}</span> · {{ expires(invitation.expiresAt) }}</span>
           </span>
-          <span class="text-xs text-muted capitalize">{{ invitation.role }}</span>
           <ConsoleTooltip text="Copy link">
-            <Button :aria-label="`Copy the invitation link for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="copy(invitation.link)"><Icon name="i-lucide-copy" data-slot="leadingIcon" /></Button>
+            <Button class="vitehub-account-row-action" :aria-label="`Copy the invite link for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="copy(invitation.link)"><Icon name="i-lucide-copy" data-slot="leadingIcon" /></Button>
           </ConsoleTooltip>
-          <ConsoleTooltip v-if="manage" text="Cancel invitation">
-            <Button :aria-label="`Cancel the invitation for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="cancel(invitation.id)"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
+          <ConsoleTooltip v-if="manage" text="Cancel invite">
+            <Button class="vitehub-account-row-action" :aria-label="`Cancel the invite for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="cancel(invitation.id)"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
           </ConsoleTooltip>
         </li>
       </ul>
@@ -184,18 +190,17 @@ async function copy(link: string): Promise<void> {
       :description="`${removing?.user.name ?? 'This person'} can no longer open the apps of ${team?.name ?? 'the team'}. You can invite them again later.`"
       :dismissible="!removeBusy"
       :close="{ disabled: removeBusy }"
-      :ui="{ content: 'sm:max-w-[440px]' }"
       @update:open="(value: boolean) => { if (!value) { removing = undefined; removeProblem = undefined; } }"
     >
       <template v-if="removeProblem" #body>
-        <p role="alert" class="text-[13px] text-error">{{ removeProblem }}</p>
+        <p role="alert" class="text-sm text-error">{{ removeProblem }}</p>
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <Button data-variant="ghost" data-size="sm" :disabled="removeBusy" @click="removing = undefined; removeProblem = undefined"><span data-slot="label">Cancel</span></Button>
+          <Button data-variant="outline" data-size="sm" :disabled="removeBusy" @click="removing = undefined; removeProblem = undefined"><span data-slot="label">Cancel</span></Button>
           <Button data-variant="solid" data-color="error" data-size="sm" :disabled="removeBusy" :aria-busy="removeBusy || undefined" @click="remove"><Icon v-if="removeBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ `Remove ${removing?.user.name ?? ''}` }}</span></Button>
         </div>
       </template>
     </UModal>
-  </div>
+  </ConsoleSettings>
 </template>
