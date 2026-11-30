@@ -13,7 +13,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createServer as createViteServer, resolveConfig, type ViteDevServer } from "vite"
 import { VITEHUB_FEATURES, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
+import { readProvisionStateSync, writeProvisionState } from "@vite-hub/internal/provision-state"
 
 import { supportsHostedDatabaseRuntime } from "../src/internal/vite-build.ts"
 import { checkDurability } from "@vite-hub/runtime/durability"
@@ -282,10 +282,10 @@ describe("hubDatabase", () => {
       }
     })
 
-    async function buildCommand(options: { analytics?: string, cloudflare?: string, preset?: string, serverDir?: string } = {}) {
+    async function buildCommand(options: { cloudflare?: string, preset?: string, serverDir?: string } = {}) {
       const rootDir = await createTempProject()
       await writeDefinition(rootDir, "server/databases/default.ts", "notes", { cloudflare: options.cloudflare ?? "binding: 'DB', databaseName: 'app', databaseId: 'database-id'," })
-      await writeDefinition(rootDir, "server/databases/analytics/index.ts", "events", { cloudflare: options.analytics ?? "databaseName: 'analytics', databaseId: 'analytics-id'," })
+      await writeDefinition(rootDir, "server/databases/analytics/index.ts", "events", { cloudflare: "databaseName: 'analytics', databaseId: 'analytics-id'," })
       const buildBefore: Array<(...args: never[]) => unknown> = []
       const commands: Record<string, unknown> = { deploy: "npx wrangler deploy --config ./server/wrangler.json" }
       const nitro = {
@@ -330,9 +330,44 @@ describe("hubDatabase", () => {
       ])
     })
 
-    it("keeps the deploy command before provisioning creates the D1 database", async () => {
-      const build = await buildCommand({ analytics: "databaseName: 'analytics',", cloudflare: "binding: 'DB', databaseName: 'app'," })
-      expect(build()).toBe("npx wrangler deploy --config ./server/wrangler.json")
+    it.each([false, true])("defers D1 migrations only during CLI discovery (libSQL fallback: %s)", { timeout: 30_000 }, async (fallback) => {
+      const { nitro } = await import("nitro/vite")
+      const root = await createTempProject()
+      const deploy = "npx wrangler deploy --config ./server/wrangler.json"
+      await writeDefinition(root, "server/databases/default.ts", "notes", {
+        cloudflare: "binding: 'DB', databaseName: 'app',",
+        connection: fallback ? "url: 'libsql://database.example'," : undefined,
+      })
+
+      async function resolveDeploy(discovery = false) {
+        let instance: import("nitro/types").Nitro | undefined
+        const preset = { preset: "cloudflare_module" } as const
+        const config = {
+          configFile: false as const,
+          root,
+          ...(discovery ? { vitehubCliDiscovery: true } : {}),
+          ...(fallback ? { nitro: preset } : {}),
+          plugins: [hubDatabase({ migrateOnDeploy: true }), nitro({
+            ...(!fallback ? preset : {}),
+            compatibilityDate: "2026-10-01",
+            commands: { deploy },
+            modules: [{ setup(nitro) { instance = nitro } }],
+          })],
+        }
+        try {
+          await resolveConfig(config, "build")
+          return instance?.options.commands.deploy
+        }
+        finally {
+          await instance?.close()
+        }
+      }
+
+      expect(await resolveDeploy(true)).toBe(deploy)
+      await expect(resolveDeploy()).rejects.toMatchObject({ code: "DATABASE_MISSING_D1_RESOURCE" })
+
+      await writeProvisionState(root, { cloudflare: { d1: { default: "provisioned-database-id" } } })
+      expect(await resolveDeploy()).toBe(`npx wrangler d1 migrations apply DB --remote --config ./server/wrangler.json && ${deploy}`)
     })
 
     it("fails the build for another host or a database without a D1 binding", async () => {

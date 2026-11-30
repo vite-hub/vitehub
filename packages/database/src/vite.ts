@@ -327,7 +327,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   let updateMigrateOnDeploy: (() => void) | undefined
   let nitroOptions: DatabaseNitroHost["options"] | undefined
   let nitroMigrations: Array<{ binding: string, source: string, target: string }> = []
-  let unprovisionedD1 = false
+  let missingD1Ids: string[] = []
   let providerOutput: ProviderOutputCatalog | undefined
   const siblingRuntimeGenerations = createProviderDeploymentOutputGenerationState()
   let resolved: ResolvedConfig | undefined
@@ -462,7 +462,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       wrangler.hyperdrive = mergeCloudflareHyperdriveBindings(wrangler.hyperdrive, hyperdrive)
     }
     const { d1Databases, unresolved } = resolveCloudflareD1Bindings(runtimeConfig, { provisionState: readProvisionStateSync(resolved?.root ?? process.cwd()) })
-    unprovisionedD1 = unresolved.some(binding => binding.reason === "missing-database-id" && binding.databaseName !== undefined)
+    missingD1Ids = unresolved.filter(binding => binding.reason === "missing-database-id" && binding.databaseName !== undefined).map(binding => binding.database)
     if (!d1Databases.length) return
     const bindings = d1Databases.map(binding => binding.migrations_dir
       ? { ...binding, migrations_dir: `${NITRO_MIGRATIONS_DIR}/${binding.binding}` }
@@ -576,7 +576,12 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
           const database = resolvedOptions()
           // In Nuxt the Database module installs it.
           if (!database || !database.migrateOnDeploy || "nuxtHostResource" in database || !runtimeConfig) return
-          return { bindings: nitroMigrations.map(item => item.binding), config: runtimeConfig, unprovisioned: unprovisionedD1 }
+          return {
+            bindings: nitroMigrations.map(item => item.binding),
+            config: runtimeConfig,
+            discovery: resolved != null && Reflect.get(resolved, "vitehubCliDiscovery") === true,
+            missingD1Ids,
+          }
         })
         hooks.hook("vitehub:bundle:rules", (rules) => {
           const rule = libsqlStartupRule(runtimeConfig, nitro.options.preset)
