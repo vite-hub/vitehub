@@ -173,4 +173,10 @@ withDefaults(defineProps<{
     width: 1px;
   }
 }
+
+@media (width < 40rem) and (pointer: coarse) {
+  .vitehub-page-header__tabs {
+    height: 3rem;
+  }
+}
 </style>

@@ -44,4 +44,22 @@ describe("shared Console navigation layout", () => {
     expect(preview).not.toContain('import("shiki/bundle/web")')
     expect(languages).not.toContain('import("shiki/bundle/web")')
   })
+
+  it("preserves fixed Console layouts when touch targets grow", () => {
+    const header = readFileSync(new URL("../src/console/runtime/components/console-page-header.vue", import.meta.url), "utf8")
+    const logs = readFileSync(new URL("../src/console/runtime/components/console-logs.vue", import.meta.url), "utf8")
+    const database = readFileSync(new URL("../src/console/runtime/components/console-database.vue", import.meta.url), "utf8")
+    expect(header).toMatch(/@media \(width < 40rem\) and \(pointer: coarse\) \{\s*\.vitehub-page-header__tabs \{\s*height: 3rem;/)
+    expect(logs).toMatch(/<button\s+v-for="\{ data: entry \} in visibleEntries"[^>]*\bdata-touch-exact\b/)
+    expect(database).toMatch(/<button\s+class="flex h-10 [^"]*"[^>]*:data-touch-exact="schemaDiagram \|\| undefined"/)
+  })
+
+  it("keeps navigation and phone pairing available without a sidebar or fine pointer", () => {
+    const dashboard = readFileSync(new URL("../src/console/runtime/components/console-document-dashboard.vue", import.meta.url), "utf8")
+    const site = readFileSync(new URL("../src/console/runtime/components/console-site.vue", import.meta.url), "utf8")
+    expect(dashboard).toMatch(/<ConsolePageHeader\b[^>]*:toggle="!setup\?\.sourceHeadsOnly"/)
+    const linkPhone = site.match(/<UButton\b[^>]*label="Link phone"[^>]*>/)?.[0]
+    expect(linkPhone).toContain("data-compact")
+    expect(linkPhone).not.toMatch(/hidden/)
+  })
 })

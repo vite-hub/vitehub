@@ -253,6 +253,7 @@ onBeforeUnmount(() => {
               <button
                 v-for="{ data: entry } in visibleEntries"
                 :key="entry.id"
+                data-touch-exact
                 class="log-row w-full rounded-md text-left hover:bg-elevated"
                 :class="[{ 'bg-elevated': selected?.id === entry.id }, mode]"
                 data-focus-inset

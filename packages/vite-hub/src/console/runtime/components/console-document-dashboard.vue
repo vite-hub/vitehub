@@ -207,7 +207,7 @@ async function publishAll(): Promise<void> {
 </script>
 
 <template>
-  <ConsolePageHeader :title="setup?.sourceHeadsOnly ? 'Content' : label">
+  <ConsolePageHeader :title="setup?.sourceHeadsOnly ? 'Content' : label" :toggle="!setup?.sourceHeadsOnly">
     <template #right>
       <UPopover v-if="canPublishAny && publishable.length" v-model:open="publishOpen">
         <UButton label="Publish" :loading="publishing" :aria-label="`Publish ${publishable.length} ${publishable.length === 1 ? 'change' : 'changes'}`">
