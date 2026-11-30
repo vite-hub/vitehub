@@ -287,12 +287,12 @@ function resolvesPackageFrom(owner: string, packageName: string): boolean {
 
 /**
  * The error for enabled features whose packages the app did not install. It lists one install command for every package
- * that it names. A package that another dependency happens to provide is still an optional peer of `vite-hub`, so the
- * app installs it too.
+ * that it names. With `isInstalled`, it leaves out the packages that already resolve where the feature loads them.
  */
-export function missingFeaturePackagesError(features: readonly OptionalFeature[], hostPackages: FeatureHostPackages = {}) {
-  const lines = features.map(feature => `The ${feature} feature needs ${packagesOf(feature, hostPackages).join(", ")}.`)
-  const packages = [...new Set(features.flatMap(feature => packagesOf(feature, hostPackages)))]
+export function missingFeaturePackagesError(features: readonly OptionalFeature[], hostPackages: FeatureHostPackages = {}, isInstalled: (feature: OptionalFeature, packageName: string) => boolean = () => false) {
+  const missingOf = (feature: OptionalFeature) => packagesOf(feature, hostPackages).filter(name => !isInstalled(feature, name))
+  const lines = features.map(feature => `The ${feature} feature needs ${missingOf(feature).join(", ")}.`)
+  const packages = [...new Set(features.flatMap(missingOf))]
   return viteHubErrorDiagnostics.VITE_HUB_R0136({ message: `[vitehub] ${lines.join(" ")} Install them in your app with: pnpm add ${installCommandArguments(packages)}` })
 }
 
@@ -307,7 +307,7 @@ export function assertFeaturePackages(features: readonly OptionalFeature[], host
     // The app can install a package after an earlier check, such as after this error in a dev session. Check again.
     forgetPackageChecks()
     const missing = features.filter(isMissing)
-    if (missing.length) throw missingFeaturePackagesError(missing, hostPackages)
+    if (missing.length) throw missingFeaturePackagesError(missing, hostPackages, isFeaturePackageInstalled)
   }
   checkPackageVersions(features.flatMap(feature => packagesOf(feature, hostPackages)), reportVersionError)
 }
