@@ -112,6 +112,14 @@ export interface CloudflareProvisionConfig {
   token: string
 }
 
+/**
+ * The warning of a Cloudflare Provision Step that skips without credentials. `vitehub provision` and `vitehub deploy`
+ * read a `wrangler login` of the Wrangler installed in the project, so the warning names it.
+ */
+export function cloudflareProvisionSkipWarning(skipping: string): string {
+  return `${skipping}, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN. Install Wrangler in the project and run \`npx wrangler login\`, or set both variables. With more than one Cloudflare account, also set CLOUDFLARE_ACCOUNT_ID.`
+}
+
 export function resolveCloudflareProvisionConfig(env: Record<string, string | undefined>): CloudflareProvisionConfig | undefined {
   const credentials = readHostCredentialsFromEnv("cloudflare", env)
   if (!credentials?.accountId) return
