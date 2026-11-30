@@ -69,7 +69,7 @@ export interface AgentInvocationsPluginOptions {
   stateUrl?: string
 }
 
-const hostsWithoutPersistentFiles = new Set(["deno", "netlify", "vercel"])
+const hostsWithoutPersistentFiles = new Set(["deno", "vercel"])
 
 export function cloudflareAgentJournalHint(host: string | undefined, d1Binding: string | undefined, databaseUrl: string | undefined) {
   if (host === "cloudflare" && !d1Binding && !databaseUrl) return viteHubErrorDiagnostics.VITE_HUB_AGENT_JOURNAL_IN_WORKER_MEMORY()

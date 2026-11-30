@@ -357,7 +357,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_R0054: {
       ...dynamicError,
-      fix: "Pass an Invocation id that `vitehub agent invocations list` shows. The journal removes old Invocations after its retention limit. On Vercel, Netlify, and Deno the default journal is a local file in one function instance, so other instances do not find its Invocations: set VITEHUB_AGENT_INVOCATIONS_DATABASE_URL to a remote libSQL URL in the host environment.",
+      fix: "Pass an Invocation id that `vitehub agent invocations list` shows. The journal removes old Invocations after its retention limit. On Vercel and Deno the default journal is a local file in one function instance, so other instances do not find its Invocations: set VITEHUB_AGENT_INVOCATIONS_DATABASE_URL to a remote libSQL URL in the host environment.",
     },
     VITE_HUB_R0058: {
       ...dynamicError,

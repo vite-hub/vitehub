@@ -67,6 +67,8 @@ describe("Console error fixes", () => {
     const error = viteHubErrorDiagnostics.VITE_HUB_R0054({ message: "Invocation not found" })
     expect(error.fix).toContain("retention limit")
     expect(error.fix).toContain("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL")
+    expect(error.fix).toContain("Vercel and Deno")
+    expect(error.fix).not.toContain("Netlify")
   })
 
   it("tells the CLI caller to pass the Agent name as an argument", () => {
