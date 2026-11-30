@@ -1,9 +1,11 @@
 import { relative, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { flattenPluginOptions as resolvePluginOptions } from "@vite-hub/internal/contributions"
 import { hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
 import { parseAst } from "vite"
 
+import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 import { checkDefinitionPackages, findAuthDefinitionFile } from "./definition-features.ts"
 import { ownerModules } from "./owner-modules.ts"
 
@@ -143,13 +145,6 @@ function selectsDatabaseOwner(config: CmsPresetConfig, options: CmsPresetFeature
   return (options.comments !== false && usesComments(project)) || usesForms(project) || usesSync(project) || usesAuthDatabase(options.auth, project)
 }
 
-function hasDirectDatabaseOwner(config: CmsPresetConfig, env: ConfigEnv): boolean {
-  return flattenPluginOptions(config.plugins, []).some(plugin =>
-    isPluginObject(plugin) && plugin.name === databasePluginName && !integratedDatabasePlugins.has(plugin)
-    && (typeof plugin.apply === "function" ? plugin.apply(config, env) : !plugin.apply || plugin.apply === env.command),
-  )
-}
-
 function selectsDatabaseDefinition(config: CmsPresetConfig): boolean {
   const root = resolve(config.root ?? process.cwd())
   const directory = (config[VITEHUB_SERVER_DIRS] ?? [resolve(root, "server")])
@@ -256,10 +251,32 @@ function composeVariants(plain: unknown[], alt: unknown[], selects: SelectVarian
  */
 export function withCmsPresetPlugins<T extends CmsPresetFeatureOptions>(options: T, createPlain: (options: T) => PluginOption[]): PluginOption[] {
   if (resolvedFeatureOptions.has(options)) return createPlain(options)
+  return [...integratedPlugins(flattenPluginOptions(composeCmsPresetPlugins(options, createPlain), [])), databaseOwnerGuard()]
+}
+
+function databaseOwnerGuard(): Plugin {
+  return {
+    name: "vite-hub/database-owner",
+    enforce: "pre",
+    config: {
+      order: "pre",
+      async handler(config, env) {
+        const plugins = await resolvePluginOptions(config.plugins)
+        const directOwner = plugins.some(plugin =>
+          isPluginObject(plugin) && plugin.name === databasePluginName && !integratedDatabasePlugins.has(plugin)
+          && (typeof plugin.apply === "function" ? plugin.apply({ ...config, mode: env.mode }, env) : !plugin.apply || plugin.apply === env.command),
+        )
+        if (directOwner) throw viteHubErrorDiagnostics.VITE_HUB_DATABASE_PLUGIN_CONFLICT()
+      },
+    },
+  }
+}
+
+function composeCmsPresetPlugins<T extends CmsPresetFeatureOptions>(options: T, createPlain: (options: T) => PluginOption[]): unknown[] {
   const create = (variant: T) => withContentKVPlugins(variant, createPlain)
   const cmsUnset = hasUnsetCmsPresetFeature(options)
   const databaseUnset = options.database === undefined
-  if (!cmsUnset && !databaseUnset) return create(options)
+  if (!cmsUnset && !databaseUnset) return flattenPluginOptions(create(options), [])
   const attempt = (variant: T): unknown[] | { error: unknown } => {
     try {
       return flattenPluginOptions(create(variant), [])
@@ -279,14 +296,15 @@ export function withCmsPresetPlugins<T extends CmsPresetFeatureOptions>(options:
     const discovery = new WeakMap<ConfigEnv, boolean>()
     merged = composeVariants(merged, "error" in database ? failing(database.error) : database, (config, env) => {
       if (cmsUnset && selectedCmsPresetStore(config)) return false
-      const selected = discovery.get(env) ?? (!hasDirectDatabaseOwner(config, env) && (selectsDatabaseOwner(config, options) || selectsDatabaseDefinition(config)))
+      if (selectsDatabaseOwner(config, options)) return true
+      const selected = discovery.get(env) ?? selectsDatabaseDefinition(config)
       discovery.set(env, selected)
       return selected
     })
   }
   if (blob) merged = composeVariants(merged, "error" in blob ? failing(blob.error) : blob, config => selectedCmsPresetStore(config) === "blob-database")
   if (github) merged = composeVariants(merged, "error" in github ? failing(github.error) : github, config => selectedCmsPresetStore(config) === "github")
-  return integratedPlugins(merged)
+  return merged
 }
 
 function integratedPlugins(plugins: unknown[]): PluginOption[] {
