@@ -223,6 +223,10 @@ pnpm vitehub content sitemap --xml --site https://example.com
 
 ## GitHub Source heads
 
+::copy-prompt
+Check why the GitHub Content Source in this app is not advancing with `vitehub content head`, then fix the reported issue and run `vitehub content advance`. Follow https://vitehub.dev/docs/content/cli#github-source-heads
+::
+
 A `github()` Source with a GitHub token and a KV store serves one validated commit, the head. These commands call [`content.sources`](https://github.com/vite-hub/vitehub/tree/main/packages/content#live-github-sources) in the app, so they read and move the same head as the app.
 
 ```bash [Terminal]

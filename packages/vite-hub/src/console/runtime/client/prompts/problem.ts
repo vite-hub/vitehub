@@ -81,12 +81,12 @@ export const promptSamples: Record<string, readonly (readonly unknown[])[]> = {
     [{ kind: "failed", code: "CONSOLE_KEY_NOT_CONFIGURED", docs: "https://vitehub.dev/docs/console/signed-requests" }],
   ] satisfies Parameters<typeof consoleProjectProblemPrompt>[],
   consoleFixPrompt: [
-    [{ code: "CONTENT_R0020", fix: "Set `VITEHUB_GITHUB_TOKEN` in the Server Env, or pass `github({ auth })`.", docs: "https://vitehub.dev/docs/content/cli" }],
-    [{ code: "QUEUE_PROVIDER_FAILED", fix: "Check the credentials of the Queue provider", docs: "https://vitehub.dev/docs/queue/limits-and-errors#queue-provider-failed" }],
+    [{ code: "CONTENT_R0020", fix: "Set `VITEHUB_GITHUB_TOKEN` in the Server Env, or pass `github({ auth })`.", docs: "https://vitehub.dev/docs/content/cli#github-source-heads" }],
+    [{ code: "QUEUE_PROVIDER_FAILED", fix: "Check the credentials of the Queue provider", docs: "https://vitehub.dev/docs/queue/limits-and-errors#queue_provider_failed" }],
   ] satisfies Parameters<typeof consoleFixPrompt>[],
   consoleProblemPrompt: [
     ...consolePromptCodes.map((code): Parameters<typeof consoleProblemPrompt> => [{ code, docs: consoleDiagnostic(code).docs }]),
-    [{ code: "SETUP_CONFIG_MANUAL", fix: "Add `schedule: true` to the `vitehub()` options.", docs: "https://vitehub.dev/docs/cli/project#setup-config-manual" }],
+    [{ code: "SETUP_CONFIG_MANUAL", fix: "Add `schedule: true` to the `vitehub()` options.", docs: "https://vitehub.dev/docs/cli/project#setup_config_manual" }],
   ] satisfies Parameters<typeof consoleProblemPrompt>[],
   consoleHintPrompt: [
     [{ message: "Add `authorize` to `defineContent()` to decide who may read, edit, and publish documents.", docs: "https://vitehub.dev/docs/content/configure#access" }],

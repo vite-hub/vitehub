@@ -23,6 +23,10 @@ packages register Nitro handlers. To move a Nuxt app off NuxtHub, read
 
 ## Choose a host
 
+::copy-prompt
+Set `host` in this app's ViteHub config to a deployment host that supports the features the app uses. Follow https://vitehub.dev/docs/frameworks-hosts#choose-a-host
+::
+
 `host` sets the target host, the Nitro preset, and each feature's default provider. Without it, ViteHub detects the host in this order:
 
 1. `VITEHUB_HOST`

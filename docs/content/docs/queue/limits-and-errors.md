@@ -75,6 +75,10 @@ new ViteHubError('WELCOME_EMAIL_REJECTED', 'Welcome email was rejected.', {
 
 ### QUEUE_PROVIDER_FAILED
 
+::copy-prompt
+Use `error.why` and `error.cause` to identify why the Queue provider rejected this app's operation, then fix that issue before retrying. Follow https://vitehub.dev/docs/queue/limits-and-errors#queue_provider_failed
+::
+
 The provider rejected a send, a batch send, or a client start. `error.why` names the provider and operation, and `error.cause` holds the provider error. A retry can help once the provider is back. On Vercel, pass `idempotencyKey` so a retry does not send the job twice.
 
 ### QUEUE_PROVIDER_INVALID_RESPONSE
