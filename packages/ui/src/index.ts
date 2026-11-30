@@ -41,6 +41,5 @@ export * from "./composables/highlighted-code.ts";
 export * from "./config.ts";
 export { agentPrompt, agentPromptDocsBase, agentPromptMaxLength, agentPromptProblems } from "./agent-prompt.ts";
 export type { AgentPromptInput } from "./agent-prompt.ts";
-export { uiSdkComponents } from "./ui-sdk/components.ts";
 export * from "./headless.ts";
 export type * from "./types.ts";

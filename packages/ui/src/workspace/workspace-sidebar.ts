@@ -1,6 +1,6 @@
 import { defineComponent, h, nextTick, onBeforeUnmount, onMounted, type PropType, ref, type SlotsType, useId, type VNode, watch } from "vue";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
 import { ring } from "../motion/helpers/ring.ts";
+import { ViteHubButton } from "../ui-sdk/components.ts";
 
 /** An action at the bottom of the sidebar. */
 export type WorkspaceSidebarAction = "reset" | "download" | "copy-link";
@@ -30,7 +30,6 @@ export const WorkspaceSidebar = defineComponent({
   },
   slots: Object as SlotsType<{ default?: () => VNode[], footer?: () => VNode[] }>,
   setup(props, { emit, slots }) {
-    const UButton = useUIComponent("UButton");
     const fallbackId = useId();
     const id = () => props.id ?? fallbackId;
     const panel = ref<HTMLElement>();
@@ -77,9 +76,9 @@ export const WorkspaceSidebar = defineComponent({
 
     const button = (action: WorkspaceSidebarAction) => {
       const shared = { class: "vh-ws-sidebar-action", color: "neutral", key: action, variant: "ghost" };
-      if (action === "reset") return h(UButton, { ...shared, icon: "i-lucide-rotate-ccw", label: "Reset", onClick: () => emit("reset") });
-      if (action === "download") return h(UButton, { ...shared, icon: "i-lucide-download", label: "Download", onClick: () => emit("download") });
-      return h(UButton, {
+      if (action === "reset") return h(ViteHubButton, { ...shared, icon: "i-lucide-rotate-ccw", label: "Reset", onClick: () => emit("reset") });
+      if (action === "download") return h(ViteHubButton, { ...shared, icon: "i-lucide-download", label: "Download", onClick: () => emit("download") });
+      return h(ViteHubButton, {
         ...shared,
         icon: props.copied ? "i-lucide-check" : "i-lucide-link",
         label: props.copied ? "Link copied" : "Copy link",

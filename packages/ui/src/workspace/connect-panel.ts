@@ -1,7 +1,7 @@
 import type { Connect, ConnectProvider, ConnectProviderKind, ConnectProviderName } from "@vite-hub/web-container/connect";
 import { computed, defineComponent, h, type PropType, ref, useId, type VNode } from "vue";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
 import { icon, providerLogo } from "./icons.ts";
+import { ViteHubInput } from "../ui-sdk/components.ts";
 
 /**
  * - `idle`: no token yet.
@@ -69,7 +69,6 @@ export const ConnectProviderRow = defineComponent({
     const open = ref(false);
     const token = ref("");
     const inputId = useId();
-    const UInput = useUIComponent("UInput");
     const state = computed(() => props.state ?? defaultState(props.provider));
     const label = computed(() => connectProviderLabel(props.provider.name));
 
@@ -148,7 +147,7 @@ export const ConnectProviderRow = defineComponent({
         ? h("form", { class: "vh-ws-token-form", onSubmit: submit }, [
             h("label", { class: "vh-ws-token-label", for: inputId }, `${label.value} token`),
             h("div", { class: "vh-ws-token-row" }, [
-              h(UInput, {
+              h(ViteHubInput, {
                 autocapitalize: "off",
                 autocomplete: "off",
                 autofocus: true,

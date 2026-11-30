@@ -2,10 +2,10 @@ import type { CommentSendAgent, CommentSendClient, CommentSendState } from "@vit
 import { defineComponent, h, nextTick, onBeforeUnmount, onBeforeUpdate, onMounted, onUpdated, type PropType, ref, shallowRef, type VNode, watch } from "vue";
 import { announce, prepareAnnouncer } from "../internal/announce.ts";
 import { agentLogos } from "../internal/agent-logos.ts";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
 import { motionSkipped } from "../motion/helpers/frame.ts";
 import { createSpring } from "../motion/spring.ts";
 import { useCopy } from "./copy-button.ts";
+import { ViteHubIcon } from "../ui-sdk/components.ts";
 
 const time = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const comments = (count: number) => `${count} ${count === 1 ? "comment" : "comments"}`;
@@ -45,7 +45,6 @@ export const CommentSend = defineComponent({
     client: { required: true, type: Object as PropType<CommentSendClient> },
   },
   setup(props) {
-    const UIcon = useUIComponent("UIcon");
     const { copy } = useCopy();
     const copyPrompt = (prompt: Promise<string>) => copy(() => prompt);
     const state = shallowRef(props.client.state);
@@ -130,7 +129,7 @@ export const CommentSend = defineComponent({
       void nextTick(() => next.focus({ preventScroll: true }));
     });
 
-    const icon = (name: string, spin = false) => h(UIcon, { "aria-hidden": "true", class: spin ? "vh-comment-send-icon vh-comment-send-spin" : "vh-comment-send-icon", name });
+    const icon = (name: string, spin = false) => h(ViteHubIcon, { "aria-hidden": "true", class: spin ? "vh-comment-send-icon vh-comment-send-spin" : "vh-comment-send-icon", name });
     const logo = (agent: CommentSendAgent) => {
       const drawn = agentLogos[agent.logo];
       return h("span", { "aria-hidden": "true", "data-logo": agent.logo, "data-slot": "comment-send-logo" },

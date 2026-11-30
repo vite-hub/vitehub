@@ -9,7 +9,7 @@ import {
 } from "../headless/message-scroller.ts";
 import { useViteHubUI } from "../config.ts";
 import { ChatMessage } from "./chat-message.ts";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
+import { ViteHubButton } from "../ui-sdk/components.ts";
 
 type Part = UIMessage["parts"][number];
 
@@ -47,7 +47,6 @@ export const Chat = defineComponent({
   },
   setup(props, { attrs, slots }) {
     const defaults = useViteHubUI();
-    const UButton = useUIComponent("UButton");
     // A static dot and a text that changes: progress without a looping animation.
     const activity = () => {
       const label = chatActivity(props.messages, props.status);
@@ -125,7 +124,7 @@ export const Chat = defineComponent({
               MessageScrollerButton,
               {
                 "aria-label": props.scrollButtonLabel,
-                as: UButton,
+                as: ViteHubButton,
                 class: "vh-chat__scroll-button",
                 color: "neutral",
                 icon: "i-lucide-chevron-down",

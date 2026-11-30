@@ -1,7 +1,7 @@
 import { computed, defineComponent, h, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch, type PropType } from "vue";
 import { DeviceFrame, type DeviceFramePreset, type DeviceFrameSize } from "../components/device-frame.ts";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
 import { icon, type WorkspaceIconName } from "./icons.ts";
+import { ViteHubInput } from "../ui-sdk/components.ts";
 
 function join(base: string, path: string) {
   try {
@@ -128,7 +128,6 @@ export const WorkspacePreview = defineComponent({
   },
   setup(props, { emit, expose, slots }) {
     const inputId = useId();
-    const UInput = useUIComponent("UInput");
     const reloads = ref(0);
     const src = computed(() => props.url ? join(props.url, props.path) : undefined);
 
@@ -225,7 +224,7 @@ export const WorkspacePreview = defineComponent({
           button("arrow-right", "Go forward", "Forward", !connected || !live.value?.forward, () => step("forward")),
           button("rotate-cw", "Reload preview", "Reload", !src.value, reload),
           h("label", { class: "vh-ws-sr-only", for: inputId }, "Preview path"),
-          h(UInput, {
+          h(ViteHubInput, {
             autocapitalize: "off",
             autocomplete: "off",
             class: "vh-ws-preview-path",

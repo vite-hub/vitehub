@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defineShortcuts } from "@nuxt/ui/composables";
+import { useShortcut } from "@ui-sdk/vue/shortcuts";
 import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 
 import { closeConsoleSidebarDrawer, consoleSidebarDrawer, consoleSidebarOpen, toggleConsoleSidebar } from "../client/sidebar";
@@ -31,7 +31,7 @@ const ready = ref(false);
 const surface = useTemplateRef<HTMLElement>("surface");
 
 // `[` opens and closes the sidebar on every page, as in Linear. It does not run while a field has focus.
-defineShortcuts({ "[": toggleConsoleSidebar });
+useShortcut("[", toggleConsoleSidebar, { description: "Open or close the sidebar" });
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== "Escape" || !consoleSidebarDrawer.value || !consoleSidebarOpen.value) return;

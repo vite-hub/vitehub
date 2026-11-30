@@ -1,7 +1,7 @@
 import { defineComponent, h } from "vue";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
 import { fileIcon } from "./file-icons.ts";
 import { icon } from "./icons.ts";
+import { ViteHubButton } from "../ui-sdk/components.ts";
 
 /**
  * The row over the editor: the path of the open file as a breadcrumb, a "Read-only" mark for a file that the reader
@@ -21,7 +21,6 @@ export const WorkspaceEditorHead = defineComponent({
     "update:wrap": (wrap: boolean) => typeof wrap === "boolean",
   },
   setup(props, { emit, slots }) {
-    const UButton = useUIComponent("UButton");
     return () => {
       const folders = props.path.split("/").filter(Boolean);
       const name = folders.pop() ?? props.path;
@@ -34,7 +33,7 @@ export const WorkspaceEditorHead = defineComponent({
         props.readonly ? h("span", { class: "vh-ws-readonly" }, [icon("lock", "vh-ws-readonly-icon"), "Read-only"]) : undefined,
         h("span", { class: "vh-ws-file-head-spacer" }),
         slots.default?.(),
-        h(UButton, {
+        h(ViteHubButton, {
           "aria-keyshortcuts": "Alt+Z",
           "aria-label": "Wrap lines",
           "aria-pressed": props.wrap ? "true" : "false",

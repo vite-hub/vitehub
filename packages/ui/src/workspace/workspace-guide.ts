@@ -1,6 +1,6 @@
 import { defineComponent, h, type PropType, ref, watch } from "vue";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
 import { keepFocus, useStepModel, type WorkspaceStep } from "./workspace-steps.ts";
+import { ViteHubButton } from "../ui-sdk/components.ts";
 
 /**
  * The guide of a lesson: the step's position and title, the page's text in the default slot, and Back and Next at the
@@ -22,7 +22,6 @@ export const WorkspaceGuide = defineComponent({
   },
   setup(props, { emit, slots }) {
     const { current, go } = useStepModel(props, emit);
-    const UButton = useUIComponent("UButton");
     const body = ref<HTMLElement | null>(null);
     const nav = ref<HTMLElement | null>(null);
 
@@ -49,7 +48,7 @@ export const WorkspaceGuide = defineComponent({
       const content = slots.footer?.(slotProps) ?? (total > 1
         ? [
             previous
-              ? h(UButton, {
+              ? h(ViteHubButton, {
                   "aria-label": `Back to step ${index}: ${previous.title}`,
                   class: "vh-ws-guide-back",
                   color: "neutral",
@@ -61,7 +60,7 @@ export const WorkspaceGuide = defineComponent({
                 })
               : h("span"),
             next
-              ? h(UButton, {
+              ? h(ViteHubButton, {
                   class: "vh-ws-guide-next",
                   color: "neutral",
                   label: `Next: ${next.title}`,

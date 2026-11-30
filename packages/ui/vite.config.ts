@@ -37,7 +37,7 @@ export default defineConfig({
         },
       },
     ],
-    copy: [{ from: "theme.css", to: "dist" }, { from: "theme-focus-ring.css", to: "dist" }, { from: "comment-marks.css", to: "dist" }, { from: "comment-send.css", to: "dist" }],
+    copy: [{ from: "theme-focus-ring.css", to: "dist" }, { from: "comment-marks.css", to: "dist" }, { from: "comment-send.css", to: "dist" }],
     deps: {
       alwaysBundle: [/@pierre\//, "@vite-hub/icons", "@vite-hub/runtime", "@vite-hub/blob/client", /^comark-(?!chat(?:\/|$))/, "vega-canvas"],
       // Keep vega-loader's Node/browser exports selectable by the consuming host.
@@ -73,8 +73,6 @@ export default defineConfig({
       highlight: "src/highlight.ts",
       markdown: "src/markdown.ts",
       editor: "src/editor.ts",
-      // Apps import the theme from nuxt.config, so it must load without the components of the root.
-      theme: "src/theme.ts",
       // Share links and zips, with no UI. They run in Node too, so a build or a server can write links.
       playground: "src/playground.ts",
       // Outside the root barrel, so pages that only render Markdown never load Tiptap.
@@ -106,7 +104,7 @@ export default defineConfig({
             if (entry && typeof entry === "object") delete entry.require;
           }
         }
-        return { ...normalized, "./comment-marks.css": "./dist/comment-marks.css", "./styles.css": "./dist/styles.css", "./theme.css": "./dist/theme.css" };
+        return { ...normalized, "./comment-marks.css": "./dist/comment-marks.css", "./styles.css": "./dist/styles.css" };
       },
       inlinedDependencies: false,
     },

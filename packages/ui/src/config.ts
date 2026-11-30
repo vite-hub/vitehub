@@ -1,11 +1,10 @@
-import type { App, ComputedRef, InjectionKey, MaybeRefOrGetter, Plugin } from "vue";
+import type { App, Component, ComputedRef, InjectionKey, MaybeRefOrGetter, Plugin } from "vue";
 import { computed, inject, toValue } from "vue";
-import { uiComponentsKey, type ViteHubUIComponents } from "./internal/ui-components.ts";
+import { iconComponentKey } from "./internal/icon-component.ts";
 import { vRing } from "./components/motion.ts";
 import { setMotionPressMode, type MotionPressMode } from "./motion/effects/press.ts";
 import { installMotion } from "./motion/install.ts";
 
-export type { ViteHubUIComponentName, ViteHubUIComponents } from "./internal/ui-components.ts";
 export type { MotionPressMode } from "./motion/effects/press.ts";
 
 export interface ViteHubUIDefaults {
@@ -74,9 +73,13 @@ export interface ViteHubUIMotionOptions {
 
 export interface ViteHubUIOptions {
   defaults?: ViteHubUIDefaults;
-  /** Components that the parts render instead of the ui-sdk ones, by name, such as `{ UIcon: MyIcon }`. */
-  components?: ViteHubUIComponents;
-  /** Icons by name, such as `vitehubTheme.icons` from `@vite-hub/ui/theme`. A ref or a getter keeps them reactive. */
+  /**
+   * The component that draws an icon, with the icon name in its `name` prop, such as `i-lucide-x`. The default draws the
+   * Lucide icons that the parts use and nothing for other names. Pass your own to draw the icons of `icons`, or the
+   * icons that you give to parts such as `ToolList`.
+   */
+  iconComponent?: Component;
+  /** Icons by name, such as `{ close: "i-lucide-circle-x" }`. A ref or a getter keeps them reactive. */
   icons?: MaybeRefOrGetter<ViteHubUIIconOptions | undefined>;
   /**
    * The motion layer of `@vite-hub/ui/motion`: press, toggle, select, drag, and appear motion by role. It starts in the
@@ -151,7 +154,7 @@ export function useViteHubUIIcons(): ComputedRef<Required<ViteHubUIIconOptions>>
 export function createViteHubUI(options: ViteHubUIOptions = {}): Plugin {
   return {
     install(app: App) {
-      if (options.components) app.provide(uiComponentsKey, options.components);
+      if (options.iconComponent) app.provide(iconComponentKey, options.iconComponent);
       if (options.icons) app.provide(iconsKey, options.icons);
       app.provide(ViteHubUIInjectionKey, resolveViteHubUIDefaults(options));
       const motionEnabled = options.motion !== false;

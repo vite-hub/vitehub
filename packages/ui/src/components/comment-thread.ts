@@ -23,8 +23,8 @@ import { Marker, MarkerContent } from "./marker.ts";
 import { MotionList } from "./motion-list.ts";
 import type { MotionRenderProps } from "./motion.ts";
 import { RelativeTime } from "./relative-time.ts";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
 import { useViteHubUIIcons } from "../config.ts";
+import { ViteHubButton, ViteHubIcon } from "../ui-sdk/components.ts";
 
 type Done = Promise<unknown> | void;
 
@@ -175,8 +175,6 @@ export const CommentReply = defineComponent({
   // SAFETY: Vue uses Object as its runtime slots marker.
   slots: Object as SlotsType<CommentReplySlots & Pick<CommentComposerSlots, "mention-item" | "mention-empty">>,
   setup(props, { slots }) {
-    const UButton = useUIComponent("UButton");
-    const UIcon = useUIComponent("UIcon");
     const icons = useViteHubUIIcons();
     const comments = injectComments();
     const editing = ref(false);
@@ -308,22 +306,22 @@ export const CommentReply = defineComponent({
                   plugins: bodyPlugins.value,
                   value: message.body,
                 })),
-            editing.value || props.compact ? null : (slots.attachments?.({ message }) ?? attachmentList(message, props.attachmentUrl, UIcon, icons.value.file)),
+            editing.value || props.compact ? null : (slots.attachments?.({ message }) ?? attachmentList(message, props.attachmentUrl, ViteHubIcon, icons.value.file)),
             editing.value || props.compact || !slots.footer ? null : h("div", { "data-slot": "comment-reply-footer" }, slots.footer({ message })),
             !editing.value && message.delivery ? statusOf(message, message.delivery) : null,
             confirming.value
               ? h("div", { "aria-label": "Confirm delete", "data-slot": "comment-reply-confirm", role: "group" }, [
                   h("p", "Delete this comment and every reply to it?"),
-                  h(UButton, { color: "error", label: "Delete thread", loading: busy.value, onClick: remove, size: "xs" }),
-                  h(UButton, { color: "neutral", label: "Cancel", onClick: () => (confirming.value = false), size: "xs", variant: "ghost" }),
+                  h(ViteHubButton, { color: "error", label: "Delete thread", loading: busy.value, onClick: remove, size: "xs" }),
+                  h(ViteHubButton, { color: "neutral", label: "Cancel", onClick: () => (confirming.value = false), size: "xs", variant: "ghost" }),
                 ])
               : null,
             !editing.value && error.value ? h("p", { "data-slot": "comment-reply-error", role: "alert" }, error.value) : null,
           ]),
           (canEdit() || canDelete()) && !editing.value && !confirming.value && !props.compact
             ? h("div", { "data-slot": "comment-reply-actions" }, [
-                canEdit() ? h(UButton, { "aria-label": "Edit", color: "neutral", icon: icons.value.edit, onClick: startEdit, size: "xs", variant: "ghost" }) : null,
-                canDelete() ? h(UButton, {
+                canEdit() ? h(ViteHubButton, { "aria-label": "Edit", color: "neutral", icon: icons.value.edit, onClick: startEdit, size: "xs", variant: "ghost" }) : null,
+                canDelete() ? h(ViteHubButton, {
                   "aria-label": "Delete",
                   color: "neutral",
                   icon: icons.value.delete,
@@ -403,7 +401,6 @@ export const CommentThread = defineComponent({
   // SAFETY: Vue uses Object as its runtime slots marker.
   slots: Object as SlotsType<CommentThreadSlots>,
   setup(props, { emit, expose, slots }) {
-    const UButton = useUIComponent("UButton");
     const icons = useViteHubUIIcons();
     const comments = injectComments();
     const root = ref<HTMLElement | null>(null);
@@ -526,11 +523,11 @@ export const CommentThread = defineComponent({
         },
         [
           h("header", { "data-slot": "comment-thread-header" }, [
-            back ? h(UButton, { "aria-label": "Back to comments", color: "neutral", icon: icons.value.arrowLeft, onClick: close, size: "xs", variant: "ghost" }) : null,
+            back ? h(ViteHubButton, { "aria-label": "Back to comments", color: "neutral", icon: icons.value.arrowLeft, onClick: close, size: "xs", variant: "ghost" }) : null,
             h("span", { "data-slot": "comment-thread-title" }, commentHeading(thread)),
             h("span", { "data-slot": "comment-thread-spacer" }),
             slots.actions ? h("div", { "data-slot": "comment-thread-actions" }, slots.actions({ thread })) : null,
-            !allowed("resolve") ? null : h(UButton, {
+            !allowed("resolve") ? null : h(ViteHubButton, {
               "aria-label": resolved ? "Reopen" : "Resolve",
               color: "neutral",
               icon: resolved ? icons.value.reopen : icons.value.check,
@@ -538,7 +535,7 @@ export const CommentThread = defineComponent({
               size: "xs",
               variant: "ghost",
             }),
-            back ? null : h(UButton, { "aria-label": "Close", color: "neutral", icon: icons.value.close, onClick: close, size: "xs", variant: "ghost" }),
+            back ? null : h(ViteHubButton, { "aria-label": "Close", color: "neutral", icon: icons.value.close, onClick: close, size: "xs", variant: "ghost" }),
           ]),
           // The list keeps the slot name of the thread, so the render slot sets the element.
           h(MotionList, null, { render: ({ props: list, children }: MotionRenderProps) => h("div", { ...list, "data-slot": "comment-thread-messages" }, [children]), default: () => [

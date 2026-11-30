@@ -1,23 +1,15 @@
 /*
- * The ViteHub design system: the tokens and the global rules that the Console, vitehub.dev, @vite-hub/docs, and the
- * playgrounds share. Import it after Tailwind and Nuxt UI, and pass `vitehubTheme` from `@vite-hub/ui/theme` as the
- * `ui` app config:
- *
- *   @import "tailwindcss";
- *   @import "@nuxt/ui";
- *   @import "@vite-hub/ui/theme.css";
+ * The ViteHub design system for Nuxt UI: the tokens and the global rules of the docs. The module imports it after
+ * Tailwind and Nuxt UI and passes `vitehubTheme` (src/vitehub-theme.ts) as the `ui` app config. The Tailwind classes of
+ * that app config reach Tailwind through `docs/design.json`, and the focus rules that it shares with the parts come
+ * from `@vite-hub/ui/styles.css`.
  *
  * The rules here are unlayered, so they win over the utility classes of Nuxt UI. DESIGN.md in docs/ says when to use
  * which token and component.
  */
 
-@import "./theme-focus-ring.css";
-
-/* Tailwind generates the classes that the Nuxt UI app config in theme.js uses. */
-@source "./theme.js";
-
 @theme {
-  /* The app loads the fonts: the Console bundles Geist Variable, and @nuxt/fonts serves Geist on the docs. */
+  /* @nuxt/fonts serves Geist on the docs. */
   --font-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }

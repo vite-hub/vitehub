@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
 const kit = readFileSync(new URL("../src/styles/tokens.css", import.meta.url), "utf8");
-const theme = readFileSync(new URL("../../ui/theme.css", import.meta.url), "utf8");
+const theme = readFileSync(new URL("../../docs/runtime/theme/vitehub.css", import.meta.url), "utf8");
 
 function block(css: string, selector: string): Map<string, string> {
   const start = css.indexOf(`${selector} {`);
@@ -25,7 +25,7 @@ const renamed: Record<string, string> = {
   "--vh-shadow-floating": "--shadow-popover",
 };
 
-const themeColors = Object.fromEntries([.../colors: \{([^}]+)\}/.exec(readFileSync(new URL("../../ui/src/theme.ts", import.meta.url), "utf8"))![1]!
+const themeColors = Object.fromEntries([.../colors: \{([^}]+)\}/.exec(readFileSync(new URL("../../docs/src/vitehub-theme.ts", import.meta.url), "utf8"))![1]!
   .matchAll(/(error|info|success|warning): "(\w+)"/g)].map(([, key, color]) => [key!, color!]));
 const tailwind = readFileSync(createRequire(new URL("../../ui/package.json", import.meta.url)).resolve("tailwindcss/theme.css"), "utf8");
 function shade(color: string, step: number): string {

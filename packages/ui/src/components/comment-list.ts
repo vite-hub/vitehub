@@ -8,8 +8,8 @@ import { AvatarStack, type AvatarStackPerson } from "./avatar-stack.ts";
 import { MotionList } from "./motion-list.ts";
 import type { MotionRenderProps } from "./motion.ts";
 import type { CommentRowSlots } from "./comment-panel.ts";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
 import { useViteHubUIIcons } from "../config.ts";
+import { ViteHubButton } from "../ui-sdk/components.ts";
 
 // The `comments` prop lets a part work outside `CommentLayer`. Inside it, the part uses the layer's state.
 const commentsProp = { type: Object as PropType<CommentsState> };
@@ -19,12 +19,11 @@ export const CommentFilters = defineComponent({
   name: "CommentFilters",
   props: { comments: commentsProp },
   setup(props) {
-    const UButton = useUIComponent("UButton");
     const comments = useCommentsContext(props.comments);
     return () => {
       const button = (key: keyof CommentFilterState, label: string, count?: number) =>
         h(
-          UButton,
+          ViteHubButton,
           {
             "aria-pressed": String(comments.filters[key]),
             color: "neutral",
@@ -59,7 +58,6 @@ export const CommentList = defineComponent({
   // SAFETY: Vue uses Object as its runtime slots marker.
   slots: Object as SlotsType<CommentRowSlots>,
   setup(props, { emit, slots }) {
-    const UButton = useUIComponent("UButton");
     const comments = useCommentsContext(props.comments);
 
     function select(thread: CommentThread, event?: MouseEvent) {
@@ -74,7 +72,7 @@ export const CommentList = defineComponent({
 
     return () => {
       const scopeButton = (value: "page" | "site", label: string) =>
-        h(UButton, {
+        h(ViteHubButton, {
           "aria-pressed": String(comments.scope.value === value),
           color: "neutral",
           "data-slot": "comment-list-scope",
@@ -142,13 +140,12 @@ export const CommentToolbar = defineComponent({
     people: { default: () => [], type: Array as PropType<AvatarStackPerson[]> },
   },
   setup(props, { slots }) {
-    const UButton = useUIComponent("UButton");
     const icons = useViteHubUIIcons();
     const comments = useCommentsContext(props.comments);
     return () => {
       const open = comments.pageThreads.value.length;
       return h("div", { "aria-label": "Comments", "data-comments-ui": "", "data-slot": "comment-toolbar", role: "toolbar" }, [
-        h(UButton, {
+        h(ViteHubButton, {
           "aria-keyshortcuts": "C",
           "aria-label": "Comment mode",
           "aria-pressed": String(comments.active.value),
@@ -160,7 +157,7 @@ export const CommentToolbar = defineComponent({
           title: "Comment (C)",
           variant: comments.active.value ? "solid" : "ghost",
         }),
-        h(UButton, {
+        h(ViteHubButton, {
           "aria-label": `Comment list, ${open} on this page`,
           "aria-pressed": String(comments.listOpen.value),
           color: "neutral",
@@ -172,7 +169,7 @@ export const CommentToolbar = defineComponent({
           variant: comments.listOpen.value ? "solid" : "ghost",
         }),
         // The keyboard way to comment on the page as a whole, and the way for a page that has no spot to point at.
-        h(UButton, {
+        h(ViteHubButton, {
           "aria-label": "Comment on page",
           color: "neutral",
           "data-slot": "comment-toolbar-page",

@@ -1,6 +1,6 @@
 import { defineComponent, h, type PropType, type SlotsType, useId, type VNode } from "vue";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
 import type { WorkspaceExample } from "./workspace-examples.ts";
+import { ViteHubIcon } from "../ui-sdk/components.ts";
 
 /**
  * The start screen of a first visit: the examples as cards over the workspace, under the bar. A pick emits `pick` with
@@ -19,7 +19,6 @@ export const WorkspaceStart = defineComponent({
   },
   slots: Object as SlotsType<{ footer?: () => VNode[] }>,
   setup(props, { emit, slots }) {
-    const UIcon = useUIComponent("UIcon");
     const titleId = useId();
     const count = (files: WorkspaceExample["files"]) => {
       const length = files ? Object.keys(files).length : 0;
@@ -38,7 +37,7 @@ export const WorkspaceStart = defineComponent({
         count(example.files),
       ])))),
       h("div", { class: "vh-ws-start-foot" }, slots.footer?.() ?? [
-        h(UIcon, { class: "vh-ws-icon", name: "i-lucide-link" }),
+        h(ViteHubIcon, { class: "vh-ws-icon", name: "i-lucide-link" }),
         "Opened from a share link? The files open at once, without this screen.",
       ]),
     ]));

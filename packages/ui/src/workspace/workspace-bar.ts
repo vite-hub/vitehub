@@ -1,5 +1,5 @@
 import { defineComponent, h, type SlotsType, type VNode } from "vue";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
+import { ViteHubButton } from "../ui-sdk/components.ts";
 
 /**
  * The 44px bar over a workspace. From the start: the sidebar button (when `sidebar` is set), the `lead` slot (such as a
@@ -19,11 +19,10 @@ export const WorkspaceBar = defineComponent({
   },
   slots: Object as SlotsType<{ lead?: () => VNode[], examples?: () => VNode[], default?: () => VNode[], actions?: () => VNode[] }>,
   setup(props, { emit, slots }) {
-    const UButton = useUIComponent("UButton");
     return () => h("header", { class: "vh-ws-topbar" }, [
       props.sidebar === undefined
         ? undefined
-        : h(UButton, {
+        : h(ViteHubButton, {
             "aria-controls": props.sidebarId,
             "aria-expanded": String(props.sidebar),
             "aria-label": props.sidebar ? "Close the sidebar" : "Open the sidebar",

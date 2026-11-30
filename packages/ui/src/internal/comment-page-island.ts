@@ -8,7 +8,7 @@ import { morphText } from "../motion/helpers/text.ts";
 import { commentThreadPortals, consumedPointerEvents, hasDirtyComposer, pathOf, shakeDirtyComposers, swallowNextClick, useDocumentPointerDown } from "./comment-outside.ts";
 import { writerPerson } from "./comment-person.ts";
 import { threadRow } from "./comment-row.ts";
-import { useUIComponent } from "./nuxt-ui.ts";
+import { ViteHubIcon } from "../ui-sdk/components.ts";
 
 /** What the whole-page island shows: nothing, the open whole-page threads, those and a call to comment, or its card. */
 export type CommentPageIslandState = "none" | "count" | "hint" | "open";
@@ -51,7 +51,6 @@ export const CommentPageIsland = defineComponent({
   // SAFETY: Vue uses Object as its runtime slots marker.
   slots: Object as SlotsType<{ thread: { thread: CommentThread }; composer: CommentPageIslandComposerScope }>,
   setup(props, { slots }) {
-    const UIcon = useUIComponent("UIcon");
     const icons = useViteHubUIIcons();
     const state = props.comments;
     const root = ref<HTMLElement>();
@@ -228,7 +227,7 @@ export const CommentPageIsland = defineComponent({
         }, [
           total > 0
             ? h("span", { "data-slot": "comment-page-island-faces" }, h(AvatarStack, { "aria-hidden": "true", max: null, people: people(), size: "sm" }))
-            : h(UIcon, { "aria-hidden": "true", name: icons.value.commentPage }),
+            : h(ViteHubIcon, { "aria-hidden": "true", name: icons.value.commentPage }),
           h("span", { "data-slot": "comment-page-island-label", ref: label }),
         ]),
         isOpen ? h("div", { "data-slot": "comment-page-island-content" }, content()) : null,

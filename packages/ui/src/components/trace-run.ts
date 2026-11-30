@@ -12,9 +12,9 @@ import {
   TraceTitle,
   type TraceLineStatus,
 } from "./trace.ts";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
 import { formatDuration } from "../internal/format.ts";
 import { payloadText } from "../internal/payload-text.ts";
+import { ViteHubIcon } from "../ui-sdk/components.ts";
 
 type Status = TraceRunView["status"] | TraceStepView["status"];
 
@@ -45,8 +45,7 @@ export const TraceRun = defineComponent({
     run: { required: true, type: Object as PropType<TraceRunView> },
   },
   setup(props, { slots }) {
-    const UIcon = useUIComponent("UIcon");
-    const icon = (status: Status) => h(TraceIcon, () => h(UIcon, { name: Object.hasOwn(statusIcons, status) ? statusIcons[status] : "i-lucide-circle" }));
+    const icon = (status: Status) => h(TraceIcon, () => h(ViteHubIcon, { name: Object.hasOwn(statusIcons, status) ? statusIcons[status] : "i-lucide-circle" }));
 
     const step = (value: TraceStepView) => {
       const custom = slots.step?.({ step: value });

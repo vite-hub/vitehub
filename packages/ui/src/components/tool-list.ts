@@ -1,6 +1,7 @@
-import { defineComponent, getCurrentInstance, h, type PropType } from "vue";
+import { defineComponent, h, type PropType } from "vue";
 import { payloadText } from "../internal/payload-text.ts";
 import type { AgentToolInspection } from "../types.ts";
+import { ViteHubIcon } from "../ui-sdk/components.ts";
 
 function schemaBlock(label: string, schema: AgentToolInspection["inputSchema"]) {
   if (schema === undefined) return h("p", { class: "vh-agent-tool-list__unavailable" }, `${label} not recorded.`);
@@ -48,10 +49,9 @@ export const ToolList = defineComponent({
     },
   },
   setup(props, { emit }) {
-    const instance = getCurrentInstance();
-    const Icon = instance?.appContext.components.UIcon;
-    const toolIcon = (tool: AgentToolInspection) => Icon && tool.icon
-      ? h("span", { "aria-hidden": "true", class: "vh-agent-tool-list__icon" }, [h(Icon, { name: tool.icon })])
+    // A tool can name any icon. The icon component of `createViteHubUI({ iconComponent })` draws it.
+    const toolIcon = (tool: AgentToolInspection) => tool.icon
+      ? h("span", { "aria-hidden": "true", class: "vh-agent-tool-list__icon" }, [h(ViteHubIcon, { name: tool.icon })])
       : null;
     return () =>
       h(

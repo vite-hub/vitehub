@@ -20,9 +20,9 @@ import {
   type VNodeArrayChildren,
 } from "vue";
 import { agentLogos } from "../internal/agent-logos.ts";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
 import { kitSlot } from "../internal/slot-part.ts";
 import { Markdown } from "./markdown.ts";
+import { ViteHubIcon } from "../ui-sdk/components.ts";
 
 /** A surface that the right panel can show, such as the Workspace files or the session's changes. */
 export interface AgentSessionSurface {
@@ -126,8 +126,7 @@ function readLayout(key: string | undefined): StoredLayout {
 }
 
 function icon(name: string, attrs: Record<string, unknown> = {}): VNode {
-  const UIcon = useUIComponent("UIcon");
-  return h(UIcon, { name, "aria-hidden": "true", ...attrs });
+  return h(ViteHubIcon, { name, "aria-hidden": "true", ...attrs });
 }
 
 const PANEL_MIN_WIDTH = 320;

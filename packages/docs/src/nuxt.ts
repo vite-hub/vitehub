@@ -24,7 +24,7 @@ import {
   useLogger,
 } from "@nuxt/kit"
 import { findContentEntry } from "@vite-hub/source/vite"
-import { vitehubTheme } from "@vite-hub/ui/theme"
+import { vitehubTheme } from "./vitehub-theme.ts"
 import { sizeOf } from "comark-zoom/size"
 import { defu } from "defu"
 import { formatDiagnostic } from "nostics"
@@ -880,7 +880,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       const getContents = ui?.getContents
       if (ui && getContents) ui.getContents = async (data) => `${await getContents(data)}\n${cssSources}\n`
     })
-    const sharedTheme = dependency("@vite-hub/ui/theme.css")
+    const sharedTheme = join(runtime, "theme/vitehub.css")
     const scopedTheme = ownsApp ? null : addTemplate({
       filename: "docs/theme.css",
       write: true,

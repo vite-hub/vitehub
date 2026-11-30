@@ -564,7 +564,7 @@
 
   /*
    * The CSS-only parts: plain HTML with a `vh-` slot name, which neither Nuxt UI nor web.css uses. They look like the
-   * Nuxt UI parts that the Console shows with `@vite-hub/ui/theme.css` today. Their state and sizes are attributes:
+   * Nuxt UI parts that the Console showed. Their state and sizes are attributes:
    * `data-tone`, `data-size`, and `data-variant`. The rules are in the `ui-sdk` layer, so a utility class wins over them.
    */
 

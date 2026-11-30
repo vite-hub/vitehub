@@ -22,7 +22,6 @@ import {
 import { useCopy } from "../components/copy-button.ts";
 import { Status } from "../components/status.ts";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
 import { ring } from "../motion/helpers/ring.ts";
 import { decodePlaygroundLink, encodePlaygroundLink, playgroundLinkLimit, playgroundUrl, readPlaygroundHash } from "../playground/share.ts";
 import { downloadZip } from "../playground/zip.ts";
@@ -39,6 +38,7 @@ import { WorkspaceSidebar, type WorkspaceSidebarAction } from "./workspace-sideb
 import { WorkspaceStart } from "./workspace-start.ts";
 import { type WorkspaceCursor, WorkspaceStatus } from "./workspace-status.ts";
 import { type WorkspaceStep, WorkspaceSteps } from "./workspace-steps.ts";
+import { ViteHubButton, ViteHubDropdownMenu, ViteHubModal } from "../ui-sdk/components.ts";
 
 /** Files by project-relative path. */
 export type WorkspaceFiles = Record<string, string>;
@@ -223,9 +223,6 @@ const WorkspaceSession = defineComponent({
     restore: (link: { example: WorkspaceExample, files: WorkspaceFiles }) => !!link,
   },
   setup(props, { emit, slots }) {
-    const UButton = useUIComponent("UButton");
-    const UDropdownMenu = useUIComponent("UDropdownMenu");
-    const UModal = useUIComponent("UModal");
     const config = props.config;
 
     const tab = ref<WorkspaceTab>();
@@ -332,18 +329,18 @@ const WorkspaceSession = defineComponent({
             : undefined,
           actions: () => [
             slots["bar-actions"]?.(slotProps),
-            hasSidebar ? undefined : h(UButton, { color: "neutral", disabled: edited.value.length === 0, icon: "i-lucide-rotate-ccw", label: "Reset", variant: "ghost", onClick: reset }),
+            hasSidebar ? undefined : h(ViteHubButton, { color: "neutral", disabled: edited.value.length === 0, icon: "i-lucide-rotate-ccw", label: "Reset", variant: "ghost", onClick: reset }),
             ...config.share && !hasSidebar
               ? [
-                  h(UButton, { color: "neutral", icon: "i-lucide-download", label: "Download", variant: "ghost", onClick: download }),
-                  h(UButton, { color: "neutral", icon: copied.value ? "i-lucide-check" : "i-lucide-link", label: copied.value ? "Link copied" : "Copy link", variant: "outline", onClick: (event: MouseEvent) => void copyLink(event.currentTarget) }),
+                  h(ViteHubButton, { color: "neutral", icon: "i-lucide-download", label: "Download", variant: "ghost", onClick: download }),
+                  h(ViteHubButton, { color: "neutral", icon: copied.value ? "i-lucide-check" : "i-lucide-link", label: copied.value ? "Link copied" : "Copy link", variant: "outline", onClick: (event: MouseEvent) => void copyLink(event.currentTarget) }),
                 ]
               : [],
             actions.length
-              ? h(UDropdownMenu, {
+              ? h(ViteHubDropdownMenu, {
                   content: { align: "end" },
                   items: [actions.map(item => ({ disabled: item.disabled, icon: item.icon, label: item.label, onSelect: item.onSelect }))],
-                }, () => h(UButton, { "aria-label": "More actions", color: "neutral", icon: "i-lucide-ellipsis", variant: "ghost" }))
+                }, () => h(ViteHubButton, { "aria-label": "More actions", color: "neutral", icon: "i-lucide-ellipsis", variant: "ghost" }))
               : undefined,
           ],
         }),
@@ -404,7 +401,7 @@ const WorkspaceSession = defineComponent({
           tabs: tabItems.value,
           "onUpdate:tab": showTab,
         }, shellSlots),
-        h(UModal, {
+        h(ViteHubModal, {
           description: config.share
             ? "Your edits to the current files are lost. Copy a link or download them first to keep them."
             : "Your edits to the current files are lost.",
@@ -413,8 +410,8 @@ const WorkspaceSession = defineComponent({
           "onUpdate:open": (open: boolean) => { if (!open) confirm.value = undefined; },
         }, {
           footer: () => h("div", { class: "vh-workspace-modal-actions" }, [
-            h(UButton, { color: "neutral", label: "Cancel", variant: "ghost", onClick: () => { confirm.value = undefined; } }),
-            h(UButton, { color: "neutral", label: confirm.value?.label, onClick: confirmAction }),
+            h(ViteHubButton, { color: "neutral", label: "Cancel", variant: "ghost", onClick: () => { confirm.value = undefined; } }),
+            h(ViteHubButton, { color: "neutral", label: confirm.value?.label, onClick: confirmAction }),
           ]),
         }),
       ]);
@@ -437,7 +434,6 @@ export const Workspace = defineComponent({
     "update:open": (open: boolean) => typeof open === "boolean",
   },
   setup(props, { emit, slots }) {
-    const UButton = useUIComponent("UButton");
     const { device, supported } = useWorkspaceDevice(props.runner);
     const root = ref<HTMLElement>();
     const first = () => props.examples.find(item => item.id === props.example) ?? props.examples[0]!;
@@ -550,7 +546,7 @@ export const Workspace = defineComponent({
     function download() {
       downloadZip(session.value?.files ?? filesOf(active.value), zipName(props.name, active.value));
     }
-    const downloadButton = () => h(UButton, { color: "neutral", icon: "i-lucide-download", label: "Download files", size: "sm", variant: "outline", onClick: download });
+    const downloadButton = () => h(ViteHubButton, { color: "neutral", icon: "i-lucide-download", label: "Download files", size: "sm", variant: "outline", onClick: download });
 
     function notice(): string | undefined {
       if (!link.value || !session.value) return undefined;
@@ -576,7 +572,7 @@ export const Workspace = defineComponent({
       const phone = h("aside", { class: "vh-workspace-card vh-workspace-phone" }, [
         h("p", { class: "vh-workspace-strong" }, `The live ${props.label} runs in a desktop browser. Open this page on a desktop to edit and run the code.`),
         h("div", { class: "vh-workspace-actions" }, [
-          h(UButton, { color: "neutral", icon: copied.value ? "i-lucide-check" : "i-lucide-link", label: copied.value ? "Copied" : "Copy link", size: "sm", variant: "outline", onClick: (event: MouseEvent) => {
+          h(ViteHubButton, { color: "neutral", icon: copied.value ? "i-lucide-check" : "i-lucide-link", label: copied.value ? "Copied" : "Copy link", size: "sm", variant: "outline", onClick: (event: MouseEvent) => {
             const button = event.currentTarget;
             void copyPage(location.href).then(ok => ok && button instanceof HTMLElement && ring(button));
           } }),
@@ -596,7 +592,7 @@ export const Workspace = defineComponent({
           : h("div", { class: "vh-workspace-card" }, [
               h("p", { class: "vh-workspace-muted" }, "Edit and run the code in your browser. The first start downloads the dependencies of the app."),
               h("div", { class: "vh-workspace-actions" }, [
-                h(UButton, { color: "neutral", icon: "i-lucide-play", label: `Open ${props.label}`, onClick: () => { requested.value = true; } }),
+                h(ViteHubButton, { color: "neutral", icon: "i-lucide-play", label: `Open ${props.label}`, onClick: () => { requested.value = true; } }),
               ]),
             ]);
       return h("div", { class: "vh-workspace-gate", "data-state": state }, [

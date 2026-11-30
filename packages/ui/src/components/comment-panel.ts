@@ -10,7 +10,7 @@ import { commentTitle, deliveryAttributes } from "../internal/comment-status.ts"
 import { injectComments } from "../internal/comments-context.ts";
 import { CommentComposer, type CommentComposerSubmit } from "./comment-composer.ts";
 import { type CommentAttachmentUrl, CommentThread, type CommentThreadSlots } from "./comment-thread.ts";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
+import { ViteHubButton } from "../ui-sdk/components.ts";
 
 export type CommentPanelVariant = "docked" | "floating";
 
@@ -84,7 +84,6 @@ export const CommentPanel = defineComponent({
   // SAFETY: Vue uses Object as its runtime slots marker.
   slots: Object as SlotsType<CommentPanelSlots>,
   setup(props, { emit, slots }) {
-    const UButton = useUIComponent("UButton");
     const inherited = props.comments ?? injectComments();
     if (!inherited && !props.subject) {
       throw uiErrorDiagnostics.UI_R0002({
@@ -241,7 +240,7 @@ export const CommentPanel = defineComponent({
     const list = () => {
       const counts = state.counts.value;
       const filter = (value: CommentStatus, label: string, count: number) =>
-        h(UButton, {
+        h(ViteHubButton, {
           "aria-checked": String(status.value === value),
           color: "neutral",
           "data-slot": "comment-panel-filter",

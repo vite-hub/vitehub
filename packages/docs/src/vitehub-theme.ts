@@ -8,8 +8,8 @@ const dialogSlots = {
 
 /**
  * The ViteHub design system as Nuxt UI app config: Lucide icons, black and white actions, Geist radii, underline tabs,
- * and the layered floating surfaces. Pair it with `@vite-hub/ui/theme.css`, which holds the tokens and the one focus
- * rule. An app passes it as `appConfig.ui` and merges its own slots over it with `defu`.
+ * and the layered floating surfaces. It pairs with `runtime/theme/vitehub.css`, which holds the tokens. The docs pass it
+ * as `appConfig.ui` and merge their own slots over it with `defu`.
  */
 export const vitehubTheme = {
   colors: {
@@ -354,5 +354,3 @@ export const vitehubTheme = {
     },
   },
 };
-
-export type ViteHubTheme = typeof vitehubTheme;

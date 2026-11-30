@@ -1,10 +1,10 @@
-import { type App, cloneVNode, defineComponent, h, onBeforeUnmount, ref, Teleport, watch } from "vue";
+import { cloneVNode, defineComponent, h, onBeforeUnmount, ref, Teleport, watch } from "vue";
 import { icons } from "virtual:vitehub-ui-icons";
 
 
-/** The icons of the parts, as SVG elements built from path data. Nuxt UI's `UIcon` would bring its icon runtime. */
-export const UIcon = defineComponent({
-  name: "UIcon",
+/** The icons of the parts, as SVG elements built from path data. An icon runtime would weigh more. */
+export const ViteHubIcon = defineComponent({
+  name: "ViteHubIcon",
   inheritAttrs: false,
   props: { name: { default: "", type: String } },
   setup(props, { attrs }) {
@@ -17,9 +17,9 @@ export const UIcon = defineComponent({
   },
 });
 
-/** The part of Nuxt UI's `UButton` that the parts use: a label, an icon, a link, a color, a variant, a size, and a loading state. */
-export const UButton = defineComponent({
-  name: "UButton",
+/** The button of the parts, with the props that the comment parts use: a label, an icon, a link, a color, a variant, a size, and a loading state. */
+export const ViteHubButton = defineComponent({
+  name: "ViteHubButton",
   inheritAttrs: false,
   props: {
     color: { default: "primary", type: String },
@@ -44,7 +44,7 @@ export const UButton = defineComponent({
         "data-variant": props.variant,
         "data-standalone-button": "",
       };
-      const content = [props.icon ? h(UIcon, { name: props.icon }) : null, props.label ? h("span", props.label) : null, slots.default?.()];
+      const content = [props.icon ? h(ViteHubIcon, { name: props.icon }) : null, props.label ? h("span", props.label) : null, slots.default?.()];
       // Nuxt UI renders a link for `to`. The parts pass `target` and `rel` with it.
       if (props.to) return h("a", { ...shared, href: props.to }, content);
       return h("button", { ...shared, disabled: props.disabled || props.loading, type: props.type }, content);
@@ -59,12 +59,12 @@ function modalRoot(trigger: HTMLElement): HTMLElement {
 }
 
 /**
- * The part of Nuxt UI's `UModal` that the image preview uses: the default slot opens it, and the `content` slot gets
+ * The dialog that the image preview uses: the default slot opens it, and the `content` slot gets
  * `close`. It opens in the same root as its trigger, so it keeps the styles of a shadow root. Escape and a click
  * outside close it, and the focus goes back to the trigger.
  */
-export const UModal = defineComponent({
-  name: "UModal",
+export const ViteHubModal = defineComponent({
+  name: "ViteHubModal",
   inheritAttrs: false,
   props: {
     title: { type: String },
@@ -104,18 +104,11 @@ export const UModal = defineComponent({
   },
 });
 
-export const UTooltip = defineComponent({
-  name: "UTooltip",
+export const ViteHubTooltip = defineComponent({
+  name: "ViteHubTooltip",
   inheritAttrs: false,
   props: { text: String },
   setup(props, { slots }) {
     return () => (slots.default?.() ?? []).map(trigger => cloneVNode(trigger, { title: props.text }));
   },
 });
-
-export function registerStandaloneUI(app: App): void {
-  app.component("UButton", UButton);
-  app.component("UIcon", UIcon);
-  app.component("UModal", UModal);
-  app.component("UTooltip", UTooltip);
-}

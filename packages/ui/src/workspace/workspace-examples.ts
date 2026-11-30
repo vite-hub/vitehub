@@ -1,5 +1,5 @@
 import { computed, defineComponent, h, type PropType } from "vue";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
+import { ViteHubButton, ViteHubDropdownMenu } from "../ui-sdk/components.ts";
 
 /** One example of a workspace: an app that the reader can open. */
 export interface WorkspaceExample {
@@ -54,8 +54,6 @@ export const WorkspaceExamples = defineComponent({
     "update:modelValue": (id: string) => typeof id === "string",
   },
   setup(props, { emit }) {
-    const UButton = useUIComponent("UButton");
-    const UDropdownMenu = useUIComponent("UDropdownMenu");
     const current = computed(() => props.modelValue === null ? undefined : props.examples.find(example => example.id === props.modelValue) ?? props.examples[0]);
     const items = computed(() => groupExamples(props.examples).map(({ examples, group }) => [
       ...group ? [{ label: group, type: "label" as const }] : [],
@@ -67,11 +65,11 @@ export const WorkspaceExamples = defineComponent({
         type: "checkbox" as const,
       })),
     ]));
-    return () => h(UDropdownMenu, {
+    return () => h(ViteHubDropdownMenu, {
       content: { align: "start", sideOffset: 6 },
       items: items.value,
       ui: { content: "vh-ws-examples-menu" },
-    }, () => h(UButton, {
+    }, () => h(ViteHubButton, {
       "aria-label": props.modelValue === null ? `Choose ${props.label.toLowerCase()}` : `${props.label}: ${current.value?.label ?? "none"}`,
       class: "vh-ws-bar-button vh-ws-examples-button",
       color: "neutral",

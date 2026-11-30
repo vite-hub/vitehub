@@ -27,11 +27,11 @@ import { displayName, toPerson } from "../internal/comment-person.ts";
 import { injectComments } from "../internal/comments-context.ts";
 import { matchesAccept } from "../internal/prompt-files.ts";
 import { CommentImageStack, type CommentStackImage } from "../internal/comment-image-stack.ts";
-import { useUIComponent } from "../internal/nuxt-ui.ts";
 import { useViteHubUIIcons } from "../config.ts";
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from "./attachment.ts";
 import { AvatarStack } from "./avatar-stack.ts";
 import { PromptInput, PromptInputAttach, PromptInputSubmit, type PromptInputSubmitEvent, PromptInputTextarea, PromptInputToolbar } from "./prompt-input.ts";
+import { ViteHubIcon } from "../ui-sdk/components.ts";
 
 export type CommentComposerVariant = "comment" | "reply" | "edit";
 
@@ -485,7 +485,6 @@ export const CommentComposer = defineComponent({
       origin = undefined;
       return from;
     };
-    const UIcon = useUIComponent("UIcon");
     const icons = useViteHubUIIcons();
     const removeFile = (index: number) => {
       const part = fileParts.value[index];
@@ -510,10 +509,10 @@ export const CommentComposer = defineComponent({
           ? h(AttachmentGroup, { "data-slot": "prompt-input-attachments" }, () =>
               others.map(({ file, index }) =>
                 h(Attachment, { key: file.url, size: "xs" }, () => [
-                  h(AttachmentMedia, { kind: "icon" }, () => h(UIcon, { name: icons.value.file })),
+                  h(AttachmentMedia, { kind: "icon" }, () => h(ViteHubIcon, { name: icons.value.file })),
                   h(AttachmentContent, () => h(AttachmentTitle, () => file.filename ?? file.mediaType)),
                   h(AttachmentActions, () =>
-                    h(AttachmentAction, { disabled: props.busy, label: `Remove ${file.filename ?? "attachment"}`, onClick: () => remove(index) }, () => h(UIcon, { name: icons.value.close })),
+                    h(AttachmentAction, { disabled: props.busy, label: `Remove ${file.filename ?? "attachment"}`, onClick: () => remove(index) }, () => h(ViteHubIcon, { name: icons.value.close })),
                   ),
                 ]),
               ),
@@ -596,9 +595,9 @@ export const CommentComposer = defineComponent({
               h(PromptInputTextarea),
               h(PromptInputToolbar, () => [
                 attachmentsOn.value
-                  ? h(PromptInputAttach, { disabled: props.busy, variant: props.layout === "row" ? "ghost" : "outline" }, () => h(UIcon, { name: icons.value.plus }))
+                  ? h(PromptInputAttach, { disabled: props.busy, variant: props.layout === "row" ? "ghost" : "outline" }, () => h(ViteHubIcon, { name: icons.value.plus }))
                   : null,
-                h(PromptInputSubmit, null, () => h(UIcon, { name: icons.value.arrowUp })),
+                h(PromptInputSubmit, null, () => h(ViteHubIcon, { name: icons.value.arrowUp })),
               ]),
             ]),
             menu.value && menu.value.items.length === 0

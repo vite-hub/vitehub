@@ -11,14 +11,13 @@ const here = dirname(fileURLToPath(import.meta.url));
 const source = resolve(here, "..");
 const virtualIcons = "virtual:vitehub-ui-icons";
 const standInSet = "\0vitehub-ui-standalone-components";
-const defaults = resolve(source, "internal/nuxt-ui.ts");
-const uiSdkImport = /\bimport\(\s*["']\.\.\/ui-sdk\/components\.ts["']\s*\)/;
+const uiSdk = resolve(source, "ui-sdk");
 // The stylesheet imports of the Chat, KaTeX, and WorkspaceTerminal styles.
 const unusedStyles = /@import\s+["'](?:katex\/dist\/katex\.min\.css|comark-chat\/style\.css|@xterm\/xterm\/css\/xterm\.css)["']/;
 
-// The default components that the comment parts render have stand-ins in `nuxt-ui.ts`. The others render nothing.
-const standIns = ["UButton", "UIcon", "UModal", "UTooltip"];
-const empty = ["UDropdownMenu", "UInput", "UTabs"];
+// The components that the comment parts render have stand-ins in `parts.ts`. The others render nothing.
+const standIns = ["ViteHubButton", "ViteHubIcon", "ViteHubModal", "ViteHubTooltip"];
+const empty = ["ViteHubDropdownMenu", "ViteHubInput", "ViteHubTabs"];
 
 const icons: Record<string, string> = Object.fromEntries([
   "arrow-left",
@@ -45,13 +44,13 @@ const icons: Record<string, string> = Object.fromEntries([
 ].map(name => [`i-lucide-${name}`, name]));
 
 /**
- * Lets the styled parts run without Nuxt UI, such as in an overlay that a page loads into a shadow root. It is the one
- * place that builds without Nuxt UI get their stand-ins from:
+ * Lets the styled parts run small, such as in an overlay that a page loads into a shadow root. It is the one place that
+ * these builds get their stand-ins from:
  *
- * - the ui-sdk set that the parts default to becomes the stand-ins of `standalone/nuxt-ui.ts`, and components that
- *   render nothing;
+ * - the ui-sdk components that the parts render (`ui-sdk/components.ts`) become the stand-ins of `standalone/parts.ts`,
+ *   and components that render nothing;
  * - the Markdown part becomes `standalone/markdown.ts`, which has no parser, highlighter, or KaTeX;
- * - `UIcon` gets its icons as shapes;
+ * - the icon stand-in gets its icons as shapes;
  * - the stylesheet loses its Chat, KaTeX, and terminal imports, which the comment parts do not use.
  */
 export function standaloneUI(): Plugin {
@@ -62,7 +61,7 @@ export function standaloneUI(): Plugin {
       filter: { id: [/^virtual:vitehub-ui-icons$/, /(?:^|\/)ui-sdk\/components\.ts$/, /(?:^|\/)markdown\.ts$/] },
       handler(id, importer) {
         if (id === virtualIcons) return `\0${virtualIcons}`;
-        if (importer === defaults && id === "../ui-sdk/components.ts") return standInSet;
+        if (importer?.startsWith(source) && !importer.startsWith(here) && !importer.startsWith(uiSdk) && /(^|\/)ui-sdk\/components\.ts$/.test(id)) return standInSet;
         if (importer?.startsWith(source) && !importer.startsWith(here) && /(^|\/)markdown\.ts$/.test(id)) return resolve(here, "markdown.ts");
         return undefined;
       },
@@ -71,8 +70,8 @@ export function standaloneUI(): Plugin {
       filter: { id: [/^\0vitehub-ui-standalone-components$/, /^\0virtual:vitehub-ui-icons$/] },
       handler(id) {
         if (id === standInSet) {
-          const entries = [...standIns, ...empty.map(name => `${name}: none`)].join(", ");
-          return `import { ${standIns.join(", ")} } from ${JSON.stringify(resolve(here, "nuxt-ui.ts"))};\nconst none = { name: "StandIn", render: () => null };\nexport const uiSdkComponents = { ${entries} };`;
+          const none = empty.map(name => `export const ${name} = { name: "StandIn", render: () => null };`).join("\n");
+          return `export { ${standIns.join(", ")} } from ${JSON.stringify(resolve(here, "parts.ts"))};\n${none}`;
         }
         if (id !== `\0${virtualIcons}`) return undefined;
         const require = createRequire(import.meta.url);
@@ -87,16 +86,11 @@ export function standaloneUI(): Plugin {
       },
     },
     transform: {
-      // The handler changes only the stylesheet's Chat, KaTeX, and terminal imports and the parts' import of their defaults.
-      filter: { code: [unusedStyles, uiSdkImport] },
+      // The handler changes only the stylesheet's Chat, KaTeX, and terminal imports. An overlay imports it with `?inline`.
+      filter: { code: unusedStyles },
       handler(code, id) {
-        // An overlay imports the stylesheet with `?inline`.
         if (/[\\/]ui[\\/]styles\.css(?:\?.*)?$/.test(id)) return code.replace(new RegExp(`^${unusedStyles.source}[^;\\n]*;?\\s*$`, "gm"), "");
-        // The parts load their defaults on first render with `import()`. The stand-ins are small, so they come along at
-        // once, and the build does not split the page's bundle around them.
-        if (id !== defaults) return undefined;
-        const body = code.replace(uiSdkImport, "Promise.resolve(__standIns)");
-        return { code: `import * as __standIns from "../ui-sdk/components.ts";\n${body}`, map: null };
+        return undefined;
       },
     },
   };

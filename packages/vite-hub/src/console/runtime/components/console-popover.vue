@@ -1,15 +1,14 @@
 <script setup lang="ts">
-import { portalTargetInjectionKey } from "@nuxt/ui/composables";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/vue/popover";
-import { computed, provide, useAttrs, useId, type VNode } from "vue";
+import { useAttrs, type VNode } from "vue";
 
 import { overlayTrigger } from "./console-overlay";
 
 /**
  * A ui-sdk `Popover` on its first child, with a `content` slot that gets `close`. Attributes such as `class` go to the
  * child. The content goes to `document.body`, or stays in place with `portal: false`, and keeps focus inside while it
- * is open. `v-model:open` binds the open state, and the default slot gets `open`. Nuxt UI overlays inside the content
- * portal into it. The look comes from `client/overlay.css`.
+ * is open. `v-model:open` binds the open state, and the default slot gets `open`. The look comes from
+ * `client/overlay.css`.
  */
 export interface ConsolePopoverProps {
   side?: "top" | "right" | "bottom" | "left";
@@ -28,8 +27,6 @@ const slots = defineSlots<{ default(props: { open: boolean }): VNode[]; content?
 const attrs = useAttrs();
 
 const container = typeof document === "undefined" || !props.portal ? undefined : document.body;
-const portal = useId();
-provide(portalTargetInjectionKey, computed(() => `[data-console-portal="${portal}"]`));
 
 function close() {
   open.value = false;
@@ -55,7 +52,6 @@ function TriggerNode({ trigger }: { trigger: Record<string, unknown> }) {
     <PopoverContent
       class="console-popover"
       :class="contentClass"
-      :data-console-portal="portal"
       :side="side"
       :align="align"
       :side-offset="sideOffset"

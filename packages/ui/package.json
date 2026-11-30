@@ -28,8 +28,7 @@
   "type": "module",
   "sideEffects": [
     "./dist/comment-marks.css",
-    "./dist/styles.css",
-    "./dist/theme.css"
+    "./dist/styles.css"
   ],
   "types": "./dist/index.d.ts",
   "exports": {
@@ -93,11 +92,6 @@
       "import": "./dist/playground.js",
       "default": "./dist/playground.js"
     },
-    "./theme": {
-      "types": "./dist/theme.d.ts",
-      "import": "./dist/theme.js",
-      "default": "./dist/theme.js"
-    },
     "./vite": {
       "types": "./dist/vite.d.ts",
       "import": "./dist/vite.js",
@@ -110,8 +104,7 @@
     },
     "./package.json": "./package.json",
     "./styles.css": "./dist/styles.css",
-    "./comment-marks.css": "./dist/comment-marks.css",
-    "./theme.css": "./dist/theme.css"
+    "./comment-marks.css": "./dist/comment-marks.css"
   },
   "scripts": {
     "bench:headless": "node scripts/headless-weight.ts",

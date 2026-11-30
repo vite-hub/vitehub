@@ -3,7 +3,7 @@ import { RollNumber } from "../components/motion.ts";
 import { useViteHubUIIcons } from "../config.ts";
 import { type Travel, type TravelBox, travel } from "../motion/helpers/travel.ts";
 import { commentThreadPortals } from "./comment-outside.ts";
-import { useUIComponent } from "./nuxt-ui.ts";
+import { ViteHubButton, ViteHubModal } from "../ui-sdk/components.ts";
 
 /** A picture of a message: its key, its name, and its URL. */
 export interface GalleryImage {
@@ -36,8 +36,6 @@ export const ImageGallery = defineComponent({
     images: { required: true, type: Array as PropType<readonly GalleryImage[]> },
   },
   setup(props) {
-    const UModal = useUIComponent("UModal");
-    const UButton = useUIComponent("UButton");
     const icons = useViteHubUIIcons();
     const current = ref<number | null>(null);
     const closing = ref(false);
@@ -137,7 +135,7 @@ export const ImageGallery = defineComponent({
           ),
         ),
         h(
-          UModal,
+          ViteHubModal,
           {
             open: current.value !== null,
             title: shown.value?.name ?? "Image",
@@ -172,7 +170,7 @@ export const ImageGallery = defineComponent({
                         ` of ${count}`,
                       ])
                     : null,
-                  h(UButton, {
+                  h(ViteHubButton, {
                     "aria-label": "Open original image",
                     class: "vh-image-dialog__action",
                     color: "neutral",
@@ -183,7 +181,7 @@ export const ImageGallery = defineComponent({
                     to: shown.value?.src,
                     variant: "ghost",
                   }),
-                  h(UButton, {
+                  h(ViteHubButton, {
                     "aria-label": "Close image preview",
                     class: "vh-image-dialog__action",
                     color: "neutral",
@@ -198,7 +196,7 @@ export const ImageGallery = defineComponent({
                 { class: "vh-image-gallery__stage" },
                 [
                   many
-                    ? h(UButton, {
+                    ? h(ViteHubButton, {
                         "aria-label": "Previous picture",
                         class: "vh-image-gallery__step vh-image-gallery__step--previous rounded-full",
                         color: "neutral",
@@ -218,7 +216,7 @@ export const ImageGallery = defineComponent({
                         src: active?.src,
                       }),
                   many
-                    ? h(UButton, {
+                    ? h(ViteHubButton, {
                         "aria-label": "Next picture",
                         class: "vh-image-gallery__step vh-image-gallery__step--next rounded-full",
                         color: "neutral",

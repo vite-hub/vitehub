@@ -23,7 +23,7 @@ export {
   type EditorToolbarItem,
   type EditorToolbarMenuEntry,
   type EditorToolbarTooltip,
-  UEditorDragHandle as EditorDragHandle,
-  UEditorSuggestionMenu as EditorSuggestionMenu,
-  UEditorToolbar as EditorToolbar,
+  EditorDragHandle,
+  EditorSuggestionMenu,
+  EditorToolbar,
 } from "./ui-sdk/editor.ts";

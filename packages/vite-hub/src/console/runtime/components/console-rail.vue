@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { defineShortcuts } from "@nuxt/ui/composables";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
@@ -118,41 +117,42 @@ watch(() => props.active, (active, previous) => {
   if (previous && openCounts.value[previous] !== undefined && active !== previous) void loadOpenCounts();
 });
 
-// The sidebar is on every page, so it owns the "Go to" chords. Only enabled sections get one.
-// Chords do not run while an input, a textarea, or editable content has focus.
-let goToStartedOutsideEditor = false;
+// The sidebar is on every page, so it owns the "Go to" chords: `g`, then the key of a section within 800 ms. Only
+// enabled sections get one. Chords do not run while an input, a textarea, or editable content has focus, and a focus
+// change between the two keys cancels the chord.
+const goToDelay = 800;
+let goToStartedAt: number | undefined;
+
+const goToRoutes = computed(() => {
+  const routes: Record<string, string> = { [consoleOverviewShortcut[1]]: "vitehub-console" };
+  for (const section of sections.value) {
+    if (section.shortcut) routes[section.shortcut[1]] = section.routeName;
+  }
+  return routes;
+});
 
 function editing(): boolean {
   const active = document.activeElement;
   return active instanceof HTMLElement && (active.matches("input, textarea, select") || active.isContentEditable);
 }
 
-function trackGoToStart(event: KeyboardEvent): void {
-  // Nuxt UI records chained keys before checking focus. Check the first key too.
-  if (editing() || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) goToStartedOutsideEditor = false;
-  else if (event.key === consoleGoToKey) goToStartedOutsideEditor = true;
+function onGoToKeydown(event: KeyboardEvent): void {
+  const startedAt = goToStartedAt;
+  goToStartedAt = undefined;
+  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || editing()) return;
+  const key = event.key.toLowerCase();
+  const routeName = startedAt !== undefined && event.timeStamp - startedAt <= goToDelay ? goToRoutes.value[key] : undefined;
+  if (routeName) {
+    event.preventDefault();
+    void open(routeName);
+    return;
+  }
+  if (key === consoleGoToKey) goToStartedAt = event.timeStamp;
 }
 
-function invalidateGoToStart(): void {
-  goToStartedOutsideEditor = false;
+function cancelGoTo(): void {
+  goToStartedAt = undefined;
 }
-
-function openShortcut(routeName: string): void {
-  if (goToStartedOutsideEditor && !editing()) void open(routeName);
-  invalidateGoToStart();
-}
-
-defineShortcuts(
-  computed(() => {
-    const shortcuts: Record<string, () => void> = {
-      [consoleOverviewShortcut.join("-")]: () => openShortcut("vitehub-console"),
-    };
-    for (const section of sections.value) {
-      if (section.shortcut) shortcuts[section.shortcut.join("-")] = () => openShortcut(section.routeName);
-    }
-    return shortcuts;
-  }),
-);
 
 async function loadNavigation(): Promise<void> {
   navigationFailed.value = false;
@@ -175,16 +175,16 @@ function showNavigation(result: ConsoleNavigation): void {
 }
 
 onMounted(() => {
-  window.addEventListener("keydown", trackGoToStart, true);
-  window.addEventListener("focusin", invalidateGoToStart);
-  window.addEventListener("blur", invalidateGoToStart);
+  window.addEventListener("keydown", onGoToKeydown);
+  window.addEventListener("focusin", cancelGoTo);
+  window.addEventListener("blur", cancelGoTo);
   unsubscribe = subscribeConsoleNavigation(props.sectionsBase, showNavigation);
   void loadNavigation();
 });
 onBeforeUnmount(() => {
-  window.removeEventListener("keydown", trackGoToStart, true);
-  window.removeEventListener("focusin", invalidateGoToStart);
-  window.removeEventListener("blur", invalidateGoToStart);
+  window.removeEventListener("keydown", onGoToKeydown);
+  window.removeEventListener("focusin", cancelGoTo);
+  window.removeEventListener("blur", cancelGoTo);
   unsubscribe?.();
 });
 </script>

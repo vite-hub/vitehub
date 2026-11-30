@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { portalTargetInjectionKey } from "@nuxt/ui/composables";
 import {
   AlertDialog,
   AlertDialogBackdrop,
@@ -10,7 +9,7 @@ import {
 } from "@ui-sdk/vue/alert-dialog";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/vue/dialog";
 import type { DialogInitialFocus } from "@ui-sdk/vue/dialog";
-import { computed, provide, useId } from "vue";
+import { computed } from "vue";
 
 import Icon from "./console-icon.vue";
 
@@ -21,9 +20,6 @@ import Icon from "./console-icon.vue";
  * `body` and `footer` follow. `content` replaces all three and keeps the title and the description for screen readers.
  * `role="alertdialog"` renders an alert dialog, which an outside press does not close. The look comes from
  * `client/overlay.css`, and `ui` adds classes to each part.
- *
- * The dialog is in the top layer, so Nuxt UI menus and tooltips inside it teleport into its content, not into `body`.
- * Escape closes such a menu first and leaves the dialog open.
  */
 export interface ConsoleDialogUI {
   backdrop?: string;
@@ -63,9 +59,6 @@ const parts = computed(() =>
     : { root: Dialog, backdrop: DialogBackdrop, content: DialogContent, title: DialogTitle, description: DialogDescription, close: DialogClose },
 );
 const container = typeof document === "undefined" ? undefined : document.body;
-const portal = useId();
-const portalTarget = `[data-console-portal="${portal}"]`;
-provide(portalTargetInjectionKey, computed(() => portalTarget));
 
 const header = computed(() => !slots.content && Boolean(props.title || props.description || props.close));
 const closeDisabled = computed(() => typeof props.close === "object" && Boolean(props.close.disabled));
@@ -74,11 +67,7 @@ function close() {
   open.value = false;
 }
 
-function onOpenChange(next: boolean, details: { reason: string; cancel: () => void }) {
-  if (!next && details.reason === "escape-key" && document.querySelector(`${portalTarget} [data-reka-popper-content-wrapper]`)) {
-    details.cancel();
-    return;
-  }
+function onOpenChange(next: boolean) {
   open.value = next;
 }
 
@@ -101,7 +90,6 @@ function onOpenChangeComplete(next: boolean) {
       :is="parts.content"
       class="console-dialog"
       :class="[sheet ? 'console-dialog--sheet' : 'console-dialog--modal', { 'console-dialog--sheet-left': sheet === 'left' }, ui.content]"
-      :data-console-portal="portal"
       :initial-focus="initialFocus"
     >
       <template v-if="!header">
