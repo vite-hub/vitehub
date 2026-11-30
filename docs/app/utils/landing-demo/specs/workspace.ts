@@ -1,6 +1,3 @@
-// The workspace landing demo. Ported from the landing preview (preview/demos/workspace.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// A write to docs/intro.md is denied with WORKSPACE_SOURCE_READ_ONLY, because a Source owns that path.
 import type { RuleSpec } from "../types";
 
 const spec: RuleSpec = {

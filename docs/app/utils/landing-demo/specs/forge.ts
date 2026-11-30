@@ -1,6 +1,3 @@
-// The forge landing demo. Ported from the landing preview (preview/demos/forge.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// Without the App variables, the first call throws FORGE_MISSING_ENV
 import type { CodeResultSpec } from "../types";
 
 const spec: CodeResultSpec = {

@@ -1,6 +1,3 @@
-// The rate-limit landing demo. Ported from the landing preview (preview/demos/rate-limit.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// The third upload in one minute from 203.0.113.7 gets 429.
 import type { RuleSpec } from "../types";
 
 const spec: RuleSpec = {

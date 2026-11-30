@@ -1,6 +1,3 @@
-// The forms landing demo. Ported from the landing preview (preview/demos/forms.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// A message with a wrong email gets 400 with the error of each field; a filled honeypot gets a fake 202 and is not stored.
 import type { RuleSpec } from "../types";
 
 const spec: RuleSpec = {

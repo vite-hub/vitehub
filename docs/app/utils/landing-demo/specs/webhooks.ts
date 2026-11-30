@@ -1,6 +1,3 @@
-// The webhooks landing demo. Ported from the landing preview (preview/demos/webhooks.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// The receiver answers 500 on attempt 1; the retry sends the same x-vitehub-delivery and gets 200.
 import type { CodeResultSpec } from "../types";
 
 const spec: CodeResultSpec = {

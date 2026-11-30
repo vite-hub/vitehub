@@ -1,6 +1,3 @@
-// The blob landing demo. Ported from the landing preview (preview/demos/blob.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// notes.pdf is not an image: ensure rejects it before anything is saved
 import type { CodeResultSpec } from "../types";
 
 const spec: CodeResultSpec = {

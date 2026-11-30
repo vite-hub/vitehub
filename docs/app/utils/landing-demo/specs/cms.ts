@@ -1,6 +1,3 @@
-// The cms landing demo. Ported from the landing preview (preview/demos/cms.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// A save with a bad field fails: date is not a date
 import type { CodeResultSpec } from "../types";
 
 const spec: CodeResultSpec = {

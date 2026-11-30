@@ -1,6 +1,3 @@
-// The sandbox landing demo. Ported from the landing preview (preview/demos/sandbox.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// A run longer than the 30 s timeout answers 504 with SANDBOX_TASK_TIMEOUT.
 import type { CodeResultSpec } from "../types";
 
 const spec: CodeResultSpec = {

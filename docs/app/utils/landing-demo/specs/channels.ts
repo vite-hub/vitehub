@@ -1,6 +1,3 @@
-// The channels landing demo. Ported from the landing preview (preview/demos/channels.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// Slack sends the same delivery twice: the duplicate is dropped and does not run again
 import type { ChatSpec } from "../types";
 
 const spec: ChatSpec = {

@@ -1,6 +1,3 @@
-// The comments landing demo. Ported from the landing preview (preview/demos/comments.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// A guest without GitHub write access tries to comment: authorize() denies it.
 import type { PinsSpec } from "../types";
 
 const spec: PinsSpec = {

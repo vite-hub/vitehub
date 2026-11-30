@@ -1,6 +1,3 @@
-// The shell landing demo. Ported from the landing preview (preview/demos/shell.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// curl is not in commands: the shell blocks it with exit code 126.
 import type { RuleSpec } from "../types";
 
 const spec: RuleSpec = {

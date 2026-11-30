@@ -1,6 +1,3 @@
-// The content landing demo. Ported from the landing preview (preview/demos/content.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// An edit while someone else holds the edit lease fails with CONTENT_LEASE_HELD
 import type { CodeResultSpec } from "../types";
 
 const spec: CodeResultSpec = {

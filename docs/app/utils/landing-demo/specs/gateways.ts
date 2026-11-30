@@ -1,6 +1,3 @@
-// The gateways landing demo. Ported from the landing preview (preview/demos/gateways.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// Without OPENROUTER_API_KEY the request fails with GATEWAYS_R0002, which names the variable.
 import type { ChatSpec } from "../types";
 
 const spec: ChatSpec = {

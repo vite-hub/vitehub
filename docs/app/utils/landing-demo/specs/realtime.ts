@@ -1,6 +1,3 @@
-// The realtime landing demo. Ported from the landing preview (preview/demos/realtime.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// A guest who is not signed in cannot join: authorize: true lets signed-in people only.
 import type { PinsSpec } from "../types";
 
 const spec: PinsSpec = {

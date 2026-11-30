@@ -1,6 +1,3 @@
-// The database landing demo. Ported from the landing preview (preview/demos/database.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// POST with no title fails validation before the insert
 import type { CodeResultSpec } from "../types";
 
 const spec: CodeResultSpec = {

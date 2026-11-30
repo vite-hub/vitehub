@@ -1,6 +1,3 @@
-// The i18n landing demo. Ported from the landing preview (preview/demos/i18n.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// "Payment received" has no Spanish text yet: vitehub i18n status reports it missing.
 import type { CodeResultSpec } from "../types";
 
 const spec: CodeResultSpec = {

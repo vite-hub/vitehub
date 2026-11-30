@@ -1,6 +1,3 @@
-// The workflows landing demo. Ported from the landing preview (preview/demos/workflows.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// Step 02.send-welcome fails once; the durable host retries it and the run completes.
 import type { CodeResultSpec } from "../types";
 
 const spec: CodeResultSpec = {
