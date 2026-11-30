@@ -15,6 +15,7 @@ function token(css: string, name: string): string {
   const value = new RegExp(`--${name}:\\s*([^;]+);`).exec(css)?.[1]?.trim()
   expect(value, name).toBeDefined()
   const read = /^var\(--([\w-]+)\)$/.exec(value!)?.[1]
+    ?? /^var\(--[\w-]+, var\(--([\w-]+)\)\)$/.exec(value!)?.[1]
   return read ? token(css, read) : value!
 }
 
@@ -52,6 +53,11 @@ function contrast(foreground: string, background: string): number {
 }
 
 describe("Console text contrast", () => {
+  it("keeps white text on the default light solid error fill at 4.5:1", () => {
+    const fill = token(block(":root"), "ui-error")
+    expect(contrast("#ffffff", fill), `white on ${fill}`).toBeGreaterThanOrEqual(4.5)
+  })
+
   const themes = {
     "dark": block(":root.dark"),
     "light": block(":root"),

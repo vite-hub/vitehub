@@ -135,7 +135,8 @@ onBeforeUnmount(() => unsubscribe?.());
             <ConsoleSettingsCard title="App name">
               <ConsoleSettingsValue label="App name" :value="app.name" />
               <template #footer>
-                <template v-if="projects.info.value?.name || navigation?.projectName">Set by <code>name</code> in the app's <code>package.json</code>, or its folder name. Change it there and deploy.</template>
+                <template v-if="app.nameSource === 'label'">Set in the Console with <strong>Rename app</strong>, in the app's menu on the Apps page. Clear it there to show the name in the app's <code>package.json</code>.</template>
+                <template v-else-if="app.nameSource === 'app'">Set by <code>name</code> in the app's <code>package.json</code>, or its folder name. Change it there and deploy.</template>
                 <template v-else>The app did not report a name, so the Console shows its address.</template>
               </template>
             </ConsoleSettingsCard>
