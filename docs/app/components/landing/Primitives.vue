@@ -1,8 +1,26 @@
 <script setup lang="ts">
 import { useIntersectionObserver } from "@vueuse/core";
-import { landingPrimitives } from "./content";
+import { landingPrimitiveGroups, landingPrimitives } from "./content";
 
 type PrimitiveId = (typeof landingPrimitives)[number]["id"];
+
+// The grid has six tile columns on wide screens, three on tablets, and two on phones. Empty cells close each band's last
+// row, so every band ends on a full row of hairlines.
+const bands = landingPrimitiveGroups.map((group, bandIndex) => {
+  const tiles = group.ids.map((id) => landingPrimitives.find((primitive) => primitive.id === id)!);
+  const count = tiles.length;
+  return {
+    id: `band-${bandIndex}`,
+    label: group.label,
+    tiles,
+    rows: { six: Math.ceil(count / 6), three: Math.ceil(count / 3) },
+    empty: Array.from({ length: 6 - count }, (_, index) => ({
+      three: index < (3 - (count % 3)) % 3,
+      two: index < count % 2,
+    })),
+  };
+});
+const order = new Map<PrimitiveId, number>(landingPrimitives.map((primitive, index) => [primitive.id, index]));
 
 const grid = useTemplateRef<HTMLElement>("grid");
 const visible = ref(false);
@@ -14,65 +32,85 @@ useIntersectionObserver(grid, ([entry]) => {
 </script>
 
 <template>
-  <div id="primitives">
-    <ul
-      ref="grid"
-      class="primitive-grid grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-7"
-      aria-label="ViteHub APIs"
-      data-motion-select
-      @pointerleave="activeId = null"
-    >
-      <li
-        v-for="(primitive, index) in landingPrimitives"
-        :key="primitive.id"
-        class="primitive-cell min-w-0"
-      >
-        <NuxtLink
-          :to="primitive.to"
-          data-focus-inset
-          class="primitive-tile group"
-          :data-state="activeId === primitive.id ? 'active' : undefined"
-          @pointerenter="activeId = primitive.id"
-        >
-          <div
-            v-if="activeId === primitive.id"
-            data-motion-indicator
-            class="primitive-focus"
+  <section id="primitives" class="border-b border-default bg-default" aria-labelledby="primitives-title">
+    <div class="mx-auto max-w-[78rem] px-4 pt-8 pb-16 sm:px-8 lg:pb-20">
+      <h2 id="primitives-title" class="mb-3 font-mono text-xs/5 text-muted">Primitives</h2>
+      <div ref="grid" class="primitive-grid" data-motion-select @pointerleave="activeId = null">
+        <div v-for="band in bands" :key="band.id" class="contents" role="group" :aria-labelledby="band.id">
+          <h3
+            :id="band.id"
+            class="band-label font-mono text-xs/5 font-normal text-muted"
+            :style="{ '--rows-six': band.rows.six, '--rows-three': band.rows.three }"
+          >
+            {{ band.label }}
+          </h3>
+          <NuxtLink
+            v-for="(primitive, index) in band.tiles"
+            :key="primitive.id"
+            :to="primitive.to"
+            data-focus-inset
+            class="primitive-tile"
+            :class="{ 'row-start-six': index % 6 === 0, 'row-start-three': index % 3 === 0, 'row-start-two': index % 2 === 0 }"
+            :data-state="activeId === primitive.id ? 'active' : undefined"
+            @pointerenter="activeId = primitive.id"
+          >
+            <div v-if="activeId === primitive.id" data-motion-indicator class="primitive-focus" aria-hidden="true" />
+            <LandingPrimitiveLines
+              :icon="primitive.icon"
+              :active="activeId === primitive.id"
+              :play="visible"
+              :delay="240 + (order.get(primitive.id) ?? 0) * 35"
+              class="primitive-lines"
+            />
+            <span class="relative text-sm font-medium text-highlighted text-balance">{{ primitive.name }}</span>
+            <span class="relative text-xs/[1.45] text-muted text-balance">{{ primitive.text }}</span>
+          </NuxtLink>
+          <span
+            v-for="(cell, index) in band.empty"
+            :key="`empty-${index}`"
+            class="primitive-tile is-empty"
+            :class="{ 'on-three': cell.three, 'on-two': cell.two }"
             aria-hidden="true"
           />
-          <LandingPrimitiveLines
-            :icon="primitive.icon"
-            :active="activeId === primitive.id"
-            :play="visible"
-            :delay="240 + index * 35"
-            class="primitive-lines"
-          />
-          <div class="relative">
-            <h2 class="text-sm font-medium text-highlighted">{{ primitive.name }}</h2>
-            <p class="mt-0.5 truncate text-xs/5 text-muted">{{ primitive.description }}</p>
-          </div>
-        </NuxtLink>
-      </li>
-    </ul>
-  </div>
+        </div>
+      </div>
+    </div>
+  </section>
 </template>
 
 <style scoped>
+/* One hairline grid for every band. The band label takes the first column and spans the band's rows. Tiles draw their
+   right and bottom lines; the first tile of each row also draws its left line. */
 .primitive-grid {
+  display: grid;
+  grid-template-columns: 9rem repeat(6, minmax(0, 1fr));
   border-top: 1px solid var(--ui-border);
-  border-left: 1px solid var(--ui-border);
+}
+
+.band-label {
+  grid-column: 1;
+  grid-row: span var(--rows-six);
+  padding: 0.875rem 1rem 0.875rem 0;
+  border-bottom: 1px solid var(--ui-border);
 }
 
 .primitive-tile {
   position: relative;
   display: flex;
-  height: 100%;
-  min-height: 4.5rem;
+  min-width: 0;
+  min-height: 9.5rem;
   flex-direction: column;
+  justify-content: flex-end;
+  gap: 0.125rem;
+  padding: 0.875rem 1rem;
   border-right: 1px solid var(--ui-border);
   border-bottom: 1px solid var(--ui-border);
-  padding: 1rem 1.25rem;
   background: var(--ui-bg);
+}
+
+.primitive-tile.row-start-six {
+  grid-column: 2;
+  border-left: 1px solid var(--ui-border);
 }
 
 .primitive-focus {
@@ -102,19 +140,65 @@ useIntersectionObserver(grid, ([entry]) => {
   }
 }
 
-/* On phones the tiles with illustrations fill almost two screens. Show names only. */
-@media (max-width: 639px) {
-  .primitive-lines {
+@media (max-width: 73.6875rem) {
+  .primitive-grid {
+    grid-template-columns: 9rem repeat(3, minmax(0, 1fr));
+  }
+
+  .band-label {
+    grid-row: span var(--rows-three);
+  }
+
+  .primitive-tile.row-start-six {
+    grid-column: auto;
+    border-left: 0;
+  }
+
+  .primitive-tile.row-start-three {
+    grid-column: 2;
+    border-left: 1px solid var(--ui-border);
+  }
+
+  .primitive-tile.is-empty:not(.on-three) {
     display: none;
   }
 }
 
-@media (min-width: 640px) {
-  /* The line field fills the top of the tile, so the name and description sit at the bottom. */
-  .primitive-tile {
-    min-height: 7rem;
-    justify-content: flex-end;
-    padding: 1rem 1.25rem;
+/* On phones the band label takes its own row and the tiles show names only. */
+@media (max-width: 39.9375rem) {
+  .primitive-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .band-label {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    padding: 1.25rem 0 0.5rem;
+  }
+
+  .primitive-tile,
+  .primitive-tile.row-start-six,
+  .primitive-tile.row-start-three {
+    grid-column: auto;
+    min-height: 6.5rem;
+    padding: 0.75rem;
+    border-left: 0;
+  }
+
+  .primitive-tile.row-start-two {
+    border-left: 1px solid var(--ui-border);
+  }
+
+  .primitive-tile.is-empty.on-two {
+    display: flex;
+  }
+
+  .primitive-tile.is-empty:not(.on-two) {
+    display: none;
+  }
+
+  .primitive-lines {
+    display: none;
   }
 }
 

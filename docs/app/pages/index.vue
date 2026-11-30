@@ -1,7 +1,7 @@
 <script setup lang="ts">
-const title = "Server primitives and Agents for Vite apps";
-const description =
-  "ViteHub is an open-source Vite plugin. Use one API for databases, storage, queues, workflows, and AI Agents, and deploy to Cloudflare, Vercel, Netlify, or Node.";
+import { homeSeo } from "~/components/landing/content";
+
+const { title, description } = homeSeo;
 
 useSeoMeta({
   title,
@@ -54,7 +54,7 @@ useSchemaOrg([
 <template>
   <UMain class="bg-default text-default">
     <LandingHero />
-    <LandingPortability />
+    <LandingPrimitives />
     <LandingAgentStory />
     <LandingClosing />
   </UMain>
