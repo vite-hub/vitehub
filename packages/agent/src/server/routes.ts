@@ -5872,6 +5872,15 @@ function withAgentInvokerRunAnnotation(
   }
 }
 
+/**
+ * Whether the message reached a Channel that runs on the dev Channel simulator. `channelAdapter()` gives a Channel the
+ * simulated adapter only when `isChannelSimulated()` holds, which is never in production, so no request can set it.
+ */
+function isSimulatedChatChannel(agent: AgentInput<ViteAgentRouteRuntimeContext>, registration: AgentWebhookRegistrationDefinition): boolean {
+  const channel = agentChannelOptions(agent)[registration.channelId || registration.id || registration.provider]
+  return isRuntimeRecord(channel) && typeof channel.kind === "string" && isChannelSimulated(channel.kind)
+}
+
 async function isChatMessageAuthorized(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
   context: ViteAgentRouteRuntimeContext,
@@ -5901,6 +5910,7 @@ async function isChatMessageAuthorized(
       input: accessChatInput(thread, message, messageContext),
       provider: chatRegistrationOrigin(registration),
       request: context.request,
+      simulated: isSimulatedChatChannel(agent, registration),
       webhook: registration,
     })
     if (result === false) return
