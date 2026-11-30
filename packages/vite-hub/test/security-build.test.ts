@@ -19,6 +19,26 @@ const routes = {
   "public/robots.txt": "User-agent: *\n",
 }
 
+const nodeRoutes = {
+  "server/routes/native.ts": `import { defineHandler, fromNodeHandler } from 'h3'
+const handler = fromNodeHandler(async (req, res) => {
+  let size = 0
+  for await (const chunk of req) size += chunk.length
+  if (req.url === '/native?own') res.setHeader('X-Frame-Options', 'DENY')
+  res.setHeader('content-type', 'application/json')
+  res.end(JSON.stringify({ method: req.method, size }))
+})
+export default defineHandler(event => handler(event))
+`,
+  "server/routes/connect.ts": `import { defineHandler, fromNodeHandler } from 'h3'
+const middleware = fromNodeHandler((req, res, next) => { res.setHeader('x-connect', '1'); next() })
+export default defineHandler(async (event) => {
+  await middleware(event)
+  return { ok: true }
+})
+`,
+}
+
 async function build(options: ViteHubOptions, files: Record<string, string> = {}, nitro: Record<string, unknown> = {}): Promise<string> {
   const root = await createProject({ "package.json": JSON.stringify({ name: "security-build", private: true, type: "module" }), ...routes, ...files })
   const { nitro: nitroPlugin } = (await import("nitro/vite" as string)) as { nitro: () => unknown }
@@ -81,6 +101,47 @@ describe("security in a built Node server", () => {
       expect(page.headers.has("permissions-policy")).toBe(false)
       expect((await server.fetch("/embed")).headers.get("x-frame-options")).toBe("DENY")
       expect((await server.fetch("/api/notes", { method: "POST", body: "a".repeat(4096) })).status).toBe(200)
+    }
+    finally {
+      server.close()
+    }
+  }, 180_000)
+
+  it("runs H3 Node handlers with the default headers", async () => {
+    const root = await build({ host: "node" }, nodeRoutes)
+    const server = await startBuiltServer(root, {})
+    try {
+      const read = await server.fetch("/native")
+      expect(read.status).toBe(200)
+      expect(read.headers.get("x-content-type-options")).toBe("nosniff")
+      expect(await read.json()).toEqual({ method: "GET", size: 0 })
+      const write = await server.fetch("/native", { method: "POST", body: "a".repeat(4096) })
+      expect(await write.json()).toEqual({ method: "POST", size: 4096 })
+      const connect = await server.fetch("/connect")
+      expect(connect.status).toBe(200)
+      expect(connect.headers.get("x-connect")).toBe("1")
+      expect(connect.headers.get("x-content-type-options")).toBe("nosniff")
+      expect(await connect.json()).toEqual({ ok: true })
+    }
+    finally {
+      server.close()
+    }
+  }, 180_000)
+
+  it("runs H3 Node handlers with the body limit and keeps their own headers", async () => {
+    const root = await build({ host: "node", security: { headers: { "X-Frame-Options": "SAMEORIGIN" }, maxBodySize: "1kb" } }, nodeRoutes)
+    const server = await startBuiltServer(root, {})
+    try {
+      expect((await server.fetch("/native")).headers.get("x-frame-options")).toBe("SAMEORIGIN")
+      expect((await server.fetch("/native?own")).headers.get("x-frame-options")).toBe("DENY")
+      const small = await server.fetch("/native", { method: "POST", body: chunks("a".repeat(1024)), duplex: "half" } as RequestInit)
+      expect(await small.json()).toEqual({ method: "POST", size: 1024 })
+      const large = await server.fetch("/native", { method: "POST", body: "a".repeat(1025) })
+      expect(large.status).toBe(413)
+      const streamed = await server.fetch("/native", { method: "POST", body: chunks("a".repeat(4096)), duplex: "half" } as RequestInit)
+      expect(streamed.status).toBe(413)
+      expect(streamed.headers.get("x-frame-options")).toBe("SAMEORIGIN")
+      expect(await streamed.json()).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
     }
     finally {
       server.close()
