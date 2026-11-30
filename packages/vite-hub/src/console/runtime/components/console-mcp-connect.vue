@@ -3,6 +3,10 @@ import { computed, ref, watch } from "vue";
 
 import { consoleMcpEndpoint, requestConsoleMcp } from "../client/mcp-client";
 import { projectAppUrl } from "../client/project";
+import ConsoleCheckbox from "./console-checkbox.vue";
+import ConsoleField from "./console-field.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleRadioGroup from "./console-radio-group.vue";
 import ConsoleState from "./console-state.vue";
 
 import type { ConsoleMcpCandidate, ConsoleMcpConnection } from "../mcp-client";
@@ -99,14 +103,14 @@ async function submit(): Promise<void> {
   <UModal v-model:open="open" title="Connect to an MCP server" description="The Console connects from the server, as you. Tokens stay on the server." :ui="{ content: 'sm:max-w-[520px]' }">
     <template #body>
       <form id="vitehub-mcp-connect" class="grid gap-5" @submit.prevent="submit">
-        <UFormField label="Server" description="The Streamable HTTP endpoint, or a path on this app." name="server" required>
-          <UInput
+        <ConsoleField label="Server" description="The Streamable HTTP endpoint, or a path on this app." required>
+          <ConsoleInput
             v-model="server"
             class="w-full"
             autocomplete="off"
             placeholder="https://example.com/mcp or /mcp"
             spellcheck="false"
-            :ui="{ base: 'font-mono' }"
+            input-class="font-mono"
           />
           <div v-if="servers.length" class="mt-2 flex flex-wrap items-center gap-1.5">
             <span class="text-xs text-dimmed">This app:</span>
@@ -121,16 +125,16 @@ async function submit(): Promise<void> {
               @click="server = candidate.url"
             />
           </div>
-        </UFormField>
+        </ConsoleField>
 
         <p v-if="usesSession" class="text-sm text-muted">
           ViteHub MCP uses your Console session. It acts as you, with the tools of your Console sections, and the Console keeps no token for it.
         </p>
-        <UFormField v-else label="Sign in with" name="method">
-          <URadioGroup v-model="method" :items="methods" variant="card" orientation="horizontal" :ui="{ fieldset: 'grid gap-2 sm:grid-cols-2', item: 'items-start' }" />
-        </UFormField>
+        <ConsoleField v-else label="Sign in with">
+          <ConsoleRadioGroup v-model="method" :items="methods" variant="card" orientation="horizontal" fieldset-class="grid gap-2 sm:grid-cols-2" item-class="items-start" />
+        </ConsoleField>
 
-        <UCheckbox
+        <ConsoleCheckbox
           v-if="!usesSession && method === 'oauth'"
           v-model="another"
           :disabled="anotherBlocked"
@@ -139,13 +143,13 @@ async function submit(): Promise<void> {
             ? 'This app’s sign-in is also the Console’s, so signing in as someone else here would sign the Console in as them. Use their token instead.'
             : 'The authorization server shows its sign-in even when this browser is signed in.'"
         />
-        <UFormField v-else-if="!usesSession" label="Bearer token" description="Sent in the Authorization header. The Console never shows it again." name="token" required>
-          <UInput v-model="token" class="w-full" type="password" autocomplete="off" spellcheck="false" :ui="{ base: 'font-mono' }" />
-        </UFormField>
+        <ConsoleField v-else-if="!usesSession" label="Bearer token" description="Sent in the Authorization header. The Console never shows it again." required>
+          <ConsoleInput v-model="token" class="w-full" type="password" autocomplete="off" spellcheck="false" input-class="font-mono" />
+        </ConsoleField>
 
-        <UFormField v-if="!usesSession" label="Name" description="Optional. A sign-in names the connection after its account." name="label">
-          <UInput v-model="label" class="w-full" maxlength="80" :placeholder="method === 'token' ? 'Lucía (API key)' : undefined" />
-        </UFormField>
+        <ConsoleField v-if="!usesSession" label="Name" description="Optional. A sign-in names the connection after its account.">
+          <ConsoleInput v-model="label" class="w-full" maxlength="80" :placeholder="method === 'token' ? 'Lucía (API key)' : undefined" />
+        </ConsoleField>
 
         <div aria-live="polite">
           <ConsoleState v-if="error" compact :error="error" title="Couldn't connect" />

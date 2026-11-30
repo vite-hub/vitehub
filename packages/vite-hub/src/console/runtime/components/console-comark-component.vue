@@ -7,6 +7,9 @@ import { useConsoleMediaPicker } from "../client/media";
 import type { PropType } from "vue";
 import type { ConsoleDocumentComponent } from "../definitions";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsolePopover from "./console-popover.vue";
+import ConsoleSwitch from "./console-switch.vue";
 
 /**
  * A Comark component in the body editor, such as `::alert{type="info"}`. Block components show their tag and props in
@@ -59,7 +62,7 @@ function update(name: string, type: string, raw: unknown): void {
     :data-component="definition.name"
   >
     <NodeViewContent as="span" />
-    <UPopover v-if="entries.length" :content="{ align: 'start' }">
+    <ConsolePopover v-if="entries.length" align="start">
       <!-- Inside running text, so it sizes with the text around it instead of taking a UButton size. -->
       <button
         type="button"
@@ -75,9 +78,9 @@ function update(name: string, type: string, raw: unknown): void {
           <p class="text-xs font-medium text-highlighted">{{ definition.label }}</p>
           <label v-for="entry in entries" :key="entry.name" class="grid gap-1 text-xs text-muted">
             <span class="font-mono">{{ entry.name }}</span>
-            <USwitch v-if="entry.type === 'boolean'" :model-value="entry.value === true" @update:model-value="update(entry.name, entry.type, $event)" />
+            <ConsoleSwitch v-if="entry.type === 'boolean'" :model-value="entry.value === true" @update:model-value="update(entry.name, entry.type, $event)" />
             <span v-else-if="entry.type === 'image' || entry.type === 'file'" class="flex gap-1">
-              <UInput class="min-w-0 flex-1" :model-value="String(entry.value ?? '')" @update:model-value="update(entry.name, entry.type, $event)" />
+              <ConsoleInput class="min-w-0 flex-1" :model-value="String(entry.value ?? '')" @update:model-value="update(entry.name, entry.type, $event)" />
               <UButton
                 v-if="picker"
                 variant="ghost"
@@ -86,7 +89,7 @@ function update(name: string, type: string, raw: unknown): void {
                 @click="choose(entry.name, entry.type, entry.store)"
               />
             </span>
-            <UInput
+            <ConsoleInput
               v-else
               :model-value="entry.type === 'json' ? (entry.value === null || entry.value === undefined ? '' : JSON.stringify(entry.value)) : String(entry.value ?? '')"
               :type="entry.type === 'number' ? 'number' : 'text'"
@@ -96,13 +99,13 @@ function update(name: string, type: string, raw: unknown): void {
           </label>
         </div>
       </template>
-    </UPopover>
+    </ConsolePopover>
   </NodeViewWrapper>
   <NodeViewWrapper v-else class="vitehub-comark-block my-3 rounded-lg ring-1 ring-default" :data-component="definition.name">
     <div contenteditable="false" class="flex min-h-8 select-none items-center gap-2 border-b border-default px-3 text-xs text-muted">
       <Icon name="i-lucide-component" class="size-3.5 shrink-0" aria-hidden="true" />
       <span class="font-mono text-highlighted">::{{ definition.name }}</span>
-      <UPopover v-if="entries.length" :content="{ align: 'start' }">
+      <ConsolePopover v-if="entries.length" align="start">
         <UButton
           variant="ghost"
           size="xs"
@@ -117,9 +120,9 @@ function update(name: string, type: string, raw: unknown): void {
             <p class="text-xs font-medium text-highlighted">{{ definition.label }}</p>
             <label v-for="entry in entries" :key="entry.name" class="grid gap-1 text-xs text-muted">
               <span class="font-mono">{{ entry.name }}</span>
-              <USwitch v-if="entry.type === 'boolean'" :model-value="entry.value === true" @update:model-value="update(entry.name, entry.type, $event)" />
+              <ConsoleSwitch v-if="entry.type === 'boolean'" :model-value="entry.value === true" @update:model-value="update(entry.name, entry.type, $event)" />
               <span v-else-if="entry.type === 'image' || entry.type === 'file'" class="flex gap-1">
-                <UInput class="min-w-0 flex-1" :model-value="String(entry.value ?? '')" @update:model-value="update(entry.name, entry.type, $event)" />
+                <ConsoleInput class="min-w-0 flex-1" :model-value="String(entry.value ?? '')" @update:model-value="update(entry.name, entry.type, $event)" />
                 <UButton
                   v-if="picker"
                   variant="ghost"
@@ -128,7 +131,7 @@ function update(name: string, type: string, raw: unknown): void {
                   @click="choose(entry.name, entry.type, entry.store)"
                 />
               </span>
-              <UInput
+              <ConsoleInput
                 v-else
                 :model-value="entry.type === 'json' ? (entry.value === null || entry.value === undefined ? '' : JSON.stringify(entry.value)) : String(entry.value ?? '')"
                 :type="entry.type === 'number' ? 'number' : 'text'"
@@ -138,7 +141,7 @@ function update(name: string, type: string, raw: unknown): void {
             </label>
           </div>
         </template>
-      </UPopover>
+      </ConsolePopover>
       <span v-if="definition.description" class="ms-auto hidden truncate sm:inline">{{ definition.description }}</span>
     </div>
     <NodeViewContent class="px-4 py-1" />

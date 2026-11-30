@@ -9,6 +9,7 @@ import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSessionCodePreview from "./console-session-code-preview.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import { useConsoleWordWrap } from "./console-wrap";
 import "./console-session.css";
 
@@ -243,14 +244,14 @@ onBeforeUnmount(() => {
     <nav class="workspace-browser__refs" aria-label="Refs and revisions">
       <h3><span>Refs</span><small v-if="refs.length">{{ refs.length }}</small></h3>
       <template v-if="refs.length">
-        <UInput
+        <ConsoleInput
           v-if="refs.length > 8"
           v-model="refFilter"
           size="sm"
           icon="i-lucide-search"
           placeholder="Filter refs…"
           aria-label="Filter refs"
-          :ui="{ base: 'text-base sm:text-sm' }"
+          input-class="text-base sm:text-sm md:text-sm/4"
         />
         <p v-if="!visibleRefs.length" class="workspace-browser__note">No ref matches “{{ refFilter.trim() }}”.</p>
         <ul>

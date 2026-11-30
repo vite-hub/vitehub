@@ -16,7 +16,7 @@ describe("Console document schedules", () => {
 
   it("reads a local date and time as one instant", () => {
     expect(consoleLocalScheduleTime("2026-10-20", "09:00")).toBe(new Date(2026, 9, 20, 9, 0).toISOString())
-    // `UInputTime` values write seconds.
+    // A time input can write seconds.
     expect(consoleLocalScheduleTime("2026-10-20", "09:30:00")).toBe(new Date(2026, 9, 20, 9, 30).toISOString())
     expect(consoleLocalScheduleTime("2026-10-20", "")).toBeUndefined()
     expect(consoleLocalScheduleTime("", "09:00")).toBeUndefined()

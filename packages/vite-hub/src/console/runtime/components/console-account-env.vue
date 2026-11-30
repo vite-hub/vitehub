@@ -9,7 +9,10 @@ import { consoleProjectDisplayName, useConsoleProjects } from "../client/project
 import { consoleEnvPullCommand, consoleEnvPullPrompt } from "../client/prompts/empty";
 import { useConsoleToast } from "../client/toast";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleField from "./console-field.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
+import ConsoleSelect from "./console-select.vue";
 import ConsoleSettings from "./console-settings.vue";
 
 const projects = useConsoleProjects();
@@ -172,12 +175,12 @@ async function copyRevealed(): Promise<void> {
 
     <template v-else>
       <div class="flex flex-wrap items-end gap-3">
-        <UFormField label="App" name="app" class="min-w-40 flex-1">
-          <USelect v-model="appId" :items="apps" class="w-full" />
-        </UFormField>
-        <UFormField label="Stage" name="stage" class="min-w-32 flex-1">
-          <USelectMenu v-model="stage" :items="stages" create-item class="w-full" :search-input="{ placeholder: 'Find or add a stage' }" @create="addStage" />
-        </UFormField>
+        <ConsoleField label="App" class="min-w-40 flex-1">
+          <ConsoleSelect v-model="appId" :items="apps" class="w-full" />
+        </ConsoleField>
+        <ConsoleField label="Stage" class="min-w-32 flex-1">
+          <ConsoleSelect v-model="stage" :items="stages" search="Find or add a stage" create class="w-full" @create="addStage" />
+        </ConsoleField>
       </div>
 
       <UAlert
@@ -242,15 +245,15 @@ async function copyRevealed(): Promise<void> {
     >
       <template #body>
         <form id="vitehub-env-value" class="grid gap-4" @submit.prevent="save">
-          <UFormField label="Name" name="name" required>
-            <UInput v-model="editName" required :disabled="editing?.replace" maxlength="256" placeholder="API_TOKEN" class="w-full font-mono" autocomplete="off" spellcheck="false" :autofocus="!editing?.replace" />
-          </UFormField>
-          <UFormField label="Value" name="value" :error="editProblem" :ui="{ error: editProblem ? undefined : 'mt-0' }">
+          <ConsoleField label="Name" required>
+            <ConsoleInput v-model="editName" required :disabled="editing?.replace" maxlength="256" placeholder="API_TOKEN" class="w-full font-mono" autocomplete="off" spellcheck="false" :autofocus="!editing?.replace" />
+          </ConsoleField>
+          <ConsoleField label="Value" :error="editProblem">
             <template #error="{ error }">
               <span role="alert">{{ error }}</span>
             </template>
-            <UInput v-model="editValue" type="password" class="w-full font-mono" autocomplete="new-password" spellcheck="false" :autofocus="editing?.replace" />
-          </UFormField>
+            <ConsoleInput v-model="editValue" type="password" class="w-full font-mono" autocomplete="new-password" spellcheck="false" :autofocus="editing?.replace" />
+          </ConsoleField>
         </form>
       </template>
       <template #footer>
@@ -270,7 +273,7 @@ async function copyRevealed(): Promise<void> {
     >
       <template v-if="revealed !== undefined" #body>
         <div class="flex gap-2">
-          <UInput :model-value="revealed" readonly :aria-label="`Value of ${revealing?.name}`" class="min-w-0 flex-1 font-mono" @focus="($event.target as HTMLInputElement).select()" />
+          <ConsoleInput :model-value="revealed" readonly :aria-label="`Value of ${revealing?.name}`" class="min-w-0 flex-1 font-mono" @focus="($event.target as HTMLInputElement).select()" />
           <UButton icon="i-lucide-copy" color="neutral" variant="outline" label="Copy" @click="copyRevealed" />
         </div>
       </template>

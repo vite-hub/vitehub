@@ -25,10 +25,15 @@ import {
 import { describeConsoleSchemaFields, humanizeConsoleFieldIssues } from "../client/schema-form";
 import { useConsoleDocumentSessions } from "../client/presence";
 import { useConsoleToast } from "../client/toast";
+import ConsoleCheckbox from "./console-checkbox.vue";
+import ConsoleField from "./console-field.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
+import ConsolePopover from "./console-popover.vue";
 import ConsolePresenceAvatars from "./console-presence-avatars.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
+import ConsoleSelect from "./console-select.vue";
 import ConsoleState from "./console-state.vue";
 
 import type { ConsoleDocumentCollection, ConsoleDocumentPage, ConsoleDocumentPublishExpectation, ConsoleDocumentsClient, ConsoleDocumentSummary, ConsoleListState } from "../client/documents";
@@ -373,7 +378,7 @@ onBeforeUnmount(() => {
         @focusin="revealStateTab"
       />
     </template>
-    <UInput
+    <ConsoleInput
       v-model="search"
       class="w-full sm:w-56"
       icon="i-lucide-search"
@@ -393,33 +398,32 @@ onBeforeUnmount(() => {
       />
     </div>
     <div class="ms-auto flex items-center gap-2">
-      <UPopover v-if="facetFields.length" :content="{ align: 'end' }">
+      <ConsolePopover v-if="facetFields.length" align="end">
         <UButton variant="outline" icon="i-lucide-list-filter" label="Filter" />
         <template #content>
           <div class="grid w-64 gap-3 p-3">
-            <UFormField v-for="field in facetFields" :key="field.name" :label="field.label">
-              <USelectMenu
+            <ConsoleField v-for="field in facetFields" :key="field.name" :label="field.label">
+              <ConsoleSelect
                 v-if="field.kind === 'string-list'"
                 v-model="filters[field.name]"
                 class="w-full"
-                value-key="value"
+                :search="`Search ${field.label.toLowerCase()}…`"
                 :items="facetItems(field.name, field.label)"
                 :placeholder="`Any ${field.label.toLowerCase()}`"
-                :search-input="{ placeholder: `Search ${field.label.toLowerCase()}…` }"
               />
-              <USelect
+              <ConsoleSelect
                 v-else
                 v-model="filters[field.name]"
                 class="w-full"
                 :items="facetItems(field.name, field.label)"
                 :placeholder="`Any ${field.label.toLowerCase()}`"
               />
-            </UFormField>
+            </ConsoleField>
             <UButton v-if="activeFilters.length" class="justify-self-start" variant="ghost" size="xs" label="Clear filters" @click="filters = {}" />
           </div>
         </template>
-      </UPopover>
-      <USelect v-model="sort" class="w-40" :items="sortOptions" aria-label="Sort documents" />
+      </ConsolePopover>
+      <ConsoleSelect v-model="sort" class="w-40" :items="sortOptions" aria-label="Sort documents" />
     </div>
   </ConsolePageToolbar>
 
@@ -471,7 +475,7 @@ onBeforeUnmount(() => {
       <thead class="sticky top-0 z-10 bg-default text-xs text-muted shadow-[inset_0_-1px_0_var(--border)]">
         <tr class="h-9">
           <th v-if="collection.access.publish" class="w-10 ps-4 font-medium">
-            <UCheckbox :model-value="allSelected" :disabled="loading || publishing" aria-label="Select every document on this page" @update:model-value="toggleAll" />
+            <ConsoleCheckbox :model-value="allSelected" :disabled="loading || publishing" aria-label="Select every document on this page" @update:model-value="toggleAll" />
           </th>
           <th class="font-medium" :class="collection.access.publish ? 'px-2' : 'px-4'">Title</th>
           <th class="hidden px-2 font-medium sm:table-cell" :class="page?.scheduled ? 'w-56' : 'w-28'">State</th>
@@ -507,7 +511,7 @@ onBeforeUnmount(() => {
         >
           <td v-if="collection.access.publish" class="ps-4" @click.stop>
             <!-- Row checkboxes appear on hover, on focus, or once anything is selected (Linear, Gmail). -->
-            <UCheckbox
+            <ConsoleCheckbox
               :class="selected.size ? '' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100'"
               :model-value="selected.has(item.id)"
               :disabled="loading || publishing"

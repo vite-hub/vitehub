@@ -3,6 +3,8 @@ import { consoleInitials } from "../client/format";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 import { consoleMcpAccount, consoleMcpPromptSchema, consoleMcpToolHints, requestConsoleMcp } from "../client/mcp-client";
+import ConsoleField from "./console-field.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsoleMcpContent from "./console-mcp-content.vue";
 import ConsoleSchemaForm from "./console-schema-form.vue";
 import ConsoleState from "./console-state.vue";
@@ -181,7 +183,7 @@ onBeforeUnmount(() => request?.abort());
       :aria-label="`${connection.label} ${nouns[kind]}`"
     >
       <div class="flex items-center gap-2 border-b border-default px-3 py-2">
-        <UInput
+        <ConsoleInput
           v-model="filter"
           class="min-w-0 flex-1"
           icon="i-lucide-search"
@@ -262,9 +264,9 @@ onBeforeUnmount(() => request?.abort());
           <ConsoleSchemaForm v-if="schema && hasArguments" v-model="values" :schema="schema" unfolded @submit="run" />
           <p v-else class="text-[13px] text-dimmed">This {{ kind === "tools" ? "tool" : "prompt" }} takes no arguments.</p>
         </section>
-        <UFormField v-else-if="isTemplate" label="URI" description="Fill in the variables of the template." class="grid gap-1">
-          <UInput v-model="templateUri" class="w-full font-mono" spellcheck="false" autocomplete="off" />
-        </UFormField>
+        <ConsoleField v-else-if="isTemplate" label="URI" description="Fill in the variables of the template." class="grid gap-1">
+          <ConsoleInput v-model="templateUri" class="w-full font-mono" spellcheck="false" autocomplete="off" />
+        </ConsoleField>
 
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
           <UButton :label="action" icon="i-lucide-play" :loading="running" :disabled="isTemplate && !templateUri.trim()" @click="run" />

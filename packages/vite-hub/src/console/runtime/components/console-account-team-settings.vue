@@ -4,6 +4,7 @@ import { computed, ref } from "vue";
 import { leaveConsoleTeam, renameConsoleTeam } from "../client/account";
 import { canManageConsoleProjects, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
 import { useConsoleToast } from "../client/toast";
+import ConsoleInput from "./console-input.vue";
 import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import ConsoleSettingsValue from "./console-settings-value.vue";
@@ -73,7 +74,7 @@ function closeLeave(): void {
     <template v-if="section === 'general'">
       <ConsoleSettingsCard v-if="manage" title="Team name">
         <form id="vitehub-team-settings-name" @submit.prevent="rename">
-          <UInput v-model="name" aria-label="Team name" required size="md" class="w-full max-w-105" />
+          <ConsoleInput v-model="name" aria-label="Team name" required size="md" class="w-full max-w-105" />
         </form>
         <template #action>
           <UButton type="submit" form="vitehub-team-settings-name" size="sm" label="Save" :loading="renaming" :disabled="!name.trim() || name.trim() === team?.name" />

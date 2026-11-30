@@ -10,7 +10,11 @@ import { changeAuthConsole } from "../client/auth-management";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
 import { consoleDurationWords } from "../client/format";
 import { useConsoleToast } from "../client/toast";
+import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
+import ConsoleSwitch from "./console-switch.vue";
 const props = defineProps<{
   action?: AuthConsoleAction;
   userId?: string;
@@ -187,34 +191,48 @@ async function submit() {
             <span class="text-pretty">Auth Activity records when you start and when you stop.</span>
           </li>
         </ul>
-        <UFormField v-if="action === 'ban'" label="Reason"
-          ><UInput v-model="text" class="w-full" maxlength="1000"
-        /></UFormField>
-        <UFormField
+        <ConsoleField
+          v-if="action === 'ban'"
+          label="Reason"
+        ><ConsoleInput
+            v-model="text"
+            class="w-full"
+            maxlength="1000"
+          /></ConsoleField>
+        <ConsoleField
           v-if="action === 'ban'"
           label="Expires in days"
           help="Leave empty for no expiry."
-          ><UInput v-model="expires" type="number" min="1"
-        /></UFormField>
-        <UFormField v-if="action === 'setRole'" label="Role" required
-          ><UInput v-model="text" required class="w-full"
-        /></UFormField>
-        <UFormField v-if="action === 'editField'" :label="field?.label" :required="field?.required">
-          <USwitch v-if="!field?.required" v-model="unset" label="Unset value" />
-          <USelect
+        ><ConsoleInput
+            v-model="expires"
+            type="number"
+            min="1"
+          /></ConsoleField>
+        <ConsoleField
+          v-if="action === 'setRole'"
+          label="Role"
+          required
+        ><ConsoleInput
+            v-model="text"
+            required
+            class="w-full"
+          /></ConsoleField>
+        <ConsoleField v-if="action === 'editField'" :label="field?.label" :required="field?.required">
+          <ConsoleSwitch v-if="!field?.required" v-model="unset" label="Unset value" />
+          <ConsoleSelect
             v-if="field?.values"
             v-model="text"
             :disabled="unset"
             :items="field.values"
             class="w-full"
           />
-          <USwitch
+          <ConsoleSwitch
             v-else-if="field?.type === 'boolean'"
             v-model="checked"
             :disabled="unset"
             :label="field.label"
           />
-          <UInput
+          <ConsoleInput
             v-else
             v-model="text"
             :disabled="unset"
@@ -223,7 +241,7 @@ async function submit() {
             :required="field?.required"
             class="w-full"
           />
-        </UFormField>
+        </ConsoleField>
         <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
         <div class="flex justify-end gap-2">
           <UButton variant="ghost" :disabled="pending" @click="emit('close')"

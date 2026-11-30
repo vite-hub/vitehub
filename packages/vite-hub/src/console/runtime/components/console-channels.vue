@@ -16,6 +16,7 @@ import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import { isSafeExternalUrl } from "./invocation/internal/url";
 
 interface Retention {
@@ -462,7 +463,7 @@ onBeforeUnmount(() => {
 
           <template v-if="selected">
             <p class="mt-3 px-2 text-xs font-medium text-muted">Threads</p>
-            <UInput
+            <ConsoleInput
               v-if="selected.conversations && threads.length"
               v-model="threadSearch"
               class="mt-1 w-full shrink-0"

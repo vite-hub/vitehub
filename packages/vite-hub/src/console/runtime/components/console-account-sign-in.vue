@@ -5,6 +5,8 @@ import type { ConsoleSignInMethods } from "../client/account";
 import { acceptConsoleInvitation, linkConsoleGitHub, loadConsoleSignInMethods, signInWithGitHub, signInWithPasskey, signUpWithPasskey } from "../client/account";
 import { consoleSignInReturnPath, consoleSiteLink, finishConsoleSignIn, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
 import { consoleProjectHost } from "../client/projects";
+import ConsoleField from "./console-field.vue";
+import ConsoleInput from "./console-input.vue";
 
 const props = defineProps<{ invitation?: string }>();
 
@@ -114,9 +116,9 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
     </div>
 
     <form v-else ref="createForm" class="grid gap-2" @submit.prevent="create">
-      <UFormField label="Name" name="name" class="mb-2">
-        <UInput v-model="name" autocomplete="name" required maxlength="100" size="lg" class="w-full" :ui="{ base: 'h-10' }" />
-      </UFormField>
+      <ConsoleField label="Name" class="mb-2">
+        <ConsoleInput v-model="name" autocomplete="name" required maxlength="100" size="lg" class="w-full" input-class="h-10" />
+      </ConsoleField>
       <UButton type="submit" icon="i-lucide-key-round" label="Create passkey" block size="lg" class="h-10" :loading="busy === 'create'" :disabled="!name.trim()" />
       <button type="button" class="vitehub-account-sign-in__link" @click="back">Back</button>
     </form>

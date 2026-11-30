@@ -5,11 +5,15 @@ import { consoleDateTime, consoleInitials, consoleRelativeTime } from "../client
 import { grantSummary, inviteGuest, isSiteAccessProblem, openSite, phoneLink, qrCode, readSiteAccess, revokeInvite, revokeSession, usesConsoleSiteAccess } from "../client/site-access";
 import { useConsoleToast } from "../client/toast";
 import { rememberConsoleSection } from "../sections";
+import ConsoleCheckbox from "./console-checkbox.vue";
 import ConsoleConfirm from "./console-confirm.vue";
+import ConsoleField from "./console-field.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleRadioGroup from "./console-radio-group.vue";
 
 import type { ConsoleRequestError } from "../client/request";
 import type { SiteGrant, SiteInvite, SiteSession } from "../client/site-access";
@@ -313,12 +317,12 @@ onBeforeUnmount(() => {
     <template #body>
       <form v-if="!invited" id="site-invite" class="grid gap-5" @submit.prevent="invite">
         <ConsoleState v-if="inviteError" compact :error="inviteError" title="Couldn't create the invite" />
-        <UFormField label="Name" help="Shown as the author of their comments. They don't type it." required>
-          <UInput v-model="inviteName" class="w-full" autocomplete="off" :maxlength="64" placeholder="Ana from design" autofocus />
-        </UFormField>
+        <ConsoleField label="Name" help="Shown as the author of their comments. They don't type it." required>
+          <ConsoleInput v-model="inviteName" class="w-full" autocomplete="off" :maxlength="64" placeholder="Ana from design" autofocus />
+        </ConsoleField>
         <fieldset class="grid gap-2">
           <legend class="mb-2 text-[13px] font-medium text-highlighted">What they can do</legend>
-          <UCheckbox
+          <ConsoleCheckbox
             v-for="grant in guestGrants"
             :key="grant.id"
             :model-value="inviteGrants.includes(grant.id)"
@@ -326,11 +330,11 @@ onBeforeUnmount(() => {
             :description="grant.description"
             @update:model-value="toggleGrant(grant.id, $event)"
           />
-          <UCheckbox :model-value="false" disabled label="Console" description="Members only." />
+          <ConsoleCheckbox :model-value="false" disabled label="Console" description="Members only." />
         </fieldset>
-        <UFormField label="The link works for">
-          <URadioGroup v-model="inviteDays" :items="dayItems" orientation="horizontal" />
-        </UFormField>
+        <ConsoleField label="The link works for">
+          <ConsoleRadioGroup v-model="inviteDays" :items="dayItems" orientation="horizontal" />
+        </ConsoleField>
       </form>
       <div v-else class="grid justify-items-center gap-4">
         <!-- uqr draws only rects in currentColor from the link, so the markup holds no input of a person. Cameras read dark
@@ -338,7 +342,7 @@ onBeforeUnmount(() => {
         <!-- eslint-disable-next-line vue/no-v-html -->
         <div class="size-48 rounded-lg bg-white p-2 text-black [&>svg]:size-full" role="img" :aria-label="`QR code of the invite link for ${invited.name}`" v-html="qrCode(invited.url)" />
         <div class="flex w-full gap-2">
-          <UInput :model-value="invited.url" readonly class="min-w-0 flex-1 font-mono" aria-label="Invite link" @focus="($event.target as HTMLInputElement).select()" />
+          <ConsoleInput :model-value="invited.url" readonly class="min-w-0 flex-1 font-mono" aria-label="Invite link" @focus="($event.target as HTMLInputElement).select()" />
           <UButton :icon="copied ? 'i-lucide-check' : 'i-lucide-copy'" :label="copied ? 'Copied' : 'Copy'" @click="copyInvite" />
         </div>
         <p class="text-pretty text-center text-xs text-muted">

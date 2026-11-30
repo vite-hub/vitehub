@@ -7,8 +7,10 @@ import { createConsoleTeam, switchConsoleTeam } from "../client/account";
 import { reloadConsoleAccount, showConsoleAccountPage, signOutConsole, useConsoleProjects } from "../client/project-session";
 import { consoleDocsItem } from "../client/sidebar";
 import { useConsoleToast } from "../client/toast";
+import ConsoleField from "./console-field.vue";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 
 defineProps<{ current?: boolean }>();
 
@@ -105,9 +107,9 @@ async function create(): Promise<void> {
   <UModal v-model:open="creating" title="Create team" description="Teams share their linked apps. You will be the owner.">
     <template #body>
       <form id="vitehub-account-team" class="grid gap-3" @submit.prevent="create">
-        <UFormField label="Team name" name="team" required>
-          <UInput v-model="teamName" required class="w-full" autofocus />
-        </UFormField>
+        <ConsoleField label="Team name" required>
+          <ConsoleInput v-model="teamName" required class="w-full" autofocus />
+        </ConsoleField>
         <p v-if="problem" role="alert" class="text-[13px] text-error">{{ problem }}</p>
       </form>
     </template>

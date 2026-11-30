@@ -2,6 +2,8 @@
 import { computed } from "vue";
 
 import { consoleDateTime } from "../client/format";
+import ConsoleField from "./console-field.vue";
+import ConsoleSelect from "./console-select.vue";
 
 type WorkspaceRevision = {
   id: string;
@@ -62,12 +64,12 @@ function selectRevision(value: unknown): void {
 
 <template>
   <section v-if="props.refs.length" class="flex flex-wrap items-end gap-3" aria-label="Workspace history">
-    <UFormField label="Ref">
-      <USelect :model-value="props.selectedRef" :items="refItems" class="w-40" aria-label="Workspace history ref" @update:model-value="emit('selectRef', String($event))" />
-    </UFormField>
-    <UFormField label="Revision">
-      <USelect :model-value="props.selectedRevision ?? currentFiles" :items="revisionItems" class="w-64" aria-label="Workspace history revision" @update:model-value="selectRevision" />
-    </UFormField>
+    <ConsoleField label="Ref">
+      <ConsoleSelect :model-value="props.selectedRef" :items="refItems" class="w-40" aria-label="Workspace history ref" @update:model-value="emit('selectRef', String($event))" />
+    </ConsoleField>
+    <ConsoleField label="Revision">
+      <ConsoleSelect :model-value="props.selectedRevision ?? currentFiles" :items="revisionItems" class="w-64" aria-label="Workspace history revision" @update:model-value="selectRevision" />
+    </ConsoleField>
     <UButton v-if="selectedUrl" :to="selectedUrl" target="_blank" rel="noreferrer" variant="ghost" icon="i-lucide-github" label="GitHub" aria-label="Open revision on GitHub" />
     <small v-if="selected" class="text-xs text-dimmed" :title="selected.createdAt">{{ revisionDate(selected) }}</small>
     <UButton v-if="props.cursor" variant="outline" :loading="props.loading" :label="props.loading ? 'Loading…' : 'Load older'" @click="emit('loadMore')" />

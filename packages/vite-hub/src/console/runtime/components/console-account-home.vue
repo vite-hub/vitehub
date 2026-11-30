@@ -20,6 +20,7 @@ import ConsoleAppLogo from "./console-app-logo.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 
 const props = defineProps<{
   status: Record<string, ConsoleAccountAppStatus>;
@@ -183,7 +184,7 @@ async function link(): Promise<void> {
 
     <section v-if="setupDone" class="grid grid-cols-1 gap-4" aria-labelledby="vitehub-account-title">
       <div class="flex items-center gap-2">
-        <UInput v-model="filter" type="search" icon="i-lucide-search" placeholder="Filter apps" aria-label="Filter apps" class="min-w-0 flex-1 sm:w-64 sm:flex-none" />
+        <ConsoleInput v-model="filter" type="search" icon="i-lucide-search" placeholder="Filter apps" aria-label="Filter apps" class="min-w-0 flex-1 sm:w-64 sm:flex-none" />
         <UButton v-if="manage" class="ms-auto" icon="i-lucide-plus" label="Link app" @click="projects.linkOpen.value = true" />
       </div>
       <div v-if="shownRows.length" class="overflow-x-auto rounded-lg border border-default">
@@ -301,7 +302,7 @@ async function link(): Promise<void> {
               </ConsoleCopyPrompt>
               <form class="vitehub-account-step__wide grid gap-1.5" @submit.prevent="link">
                 <div class="flex flex-wrap gap-2">
-                  <UInput v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" :aria-label="kind === 'site' ? 'Site URL' : 'App URL'" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="min-w-0 flex-1 basis-56" />
+                  <ConsoleInput v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" :aria-label="kind === 'site' ? 'Site URL' : 'App URL'" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="min-w-0 flex-1 basis-56" />
                   <UButton type="submit" icon="i-lucide-link" :label="kind === 'site' ? 'Register site' : 'Link app'" class="justify-center max-sm:w-full" :loading="busy" />
                 </div>
                 <p v-if="problem" id="vitehub-home-link-problem" role="alert" class="text-[13px] text-error">{{ problem }}</p>

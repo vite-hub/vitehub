@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
 
+import ConsoleField from "./console-field.vue";
+import ConsoleInput from "./console-input.vue";
+
 import type { ConsoleMediaItem, ConsoleMediaRequest } from "../client/media";
 
 /**
@@ -56,12 +59,12 @@ defineExpose({ pick });
         <p v-if="files.length" class="rounded-md bg-elevated/60 px-3 py-2 text-xs text-muted">
           The Console can't upload {{ files.join(", ") }} yet. Upload it to a Blob store, then enter its path.
         </p>
-        <UFormField label="Blob path or URL" required>
-          <UInput ref="srcInput" v-model="src" class="w-full font-mono" placeholder="media/launch-cover.png" autocomplete="off" />
-        </UFormField>
-        <UFormField label="Alt text" description="Describes the image for people who can't see it.">
-          <UInput v-model="alt" class="w-full" placeholder="The Console editor with the slash menu open" autocomplete="off" />
-        </UFormField>
+        <ConsoleField label="Blob path or URL" required>
+          <ConsoleInput ref="srcInput" v-model="src" class="w-full font-mono" placeholder="media/launch-cover.png" autocomplete="off" />
+        </ConsoleField>
+        <ConsoleField label="Alt text" description="Describes the image for people who can't see it.">
+          <ConsoleInput v-model="alt" class="w-full" placeholder="The Console editor with the slash menu open" autocomplete="off" />
+        </ConsoleField>
       </form>
     </template>
     <template #footer>

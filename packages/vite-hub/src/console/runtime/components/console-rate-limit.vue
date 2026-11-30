@@ -7,6 +7,7 @@ import type { ConsoleRateLimitPeek } from "../client/rate-limit";
 import { querySelection, useConsoleQuery } from "../client/route-query";
 import { useConsoleToast } from "../client/toast";
 import ConsoleConfirm from "./console-confirm.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsoleSection from "./console-section.vue";
 
 /**
@@ -122,7 +123,7 @@ onBeforeUnmount(() => request?.abort());
 <template>
   <ConsoleSection :level="3" title="Live counter">
     <form class="flex flex-wrap items-center gap-2" @submit.prevent="peek">
-      <UInput
+      <ConsoleInput
         v-model="key"
         class="w-full sm:w-72"
         placeholder="Key, for example a client IP or user ID"

@@ -53,6 +53,8 @@ import ConsoleAgentSession from "./console-agent-session.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleUsage from "./console-usage.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsolePopover from "./console-popover.vue";
 import { formatConsoleUsageCost } from "./console-usage-model";
 import { refreshCapabilityFilteredInvocations, useConsoleSessionBootstrap } from "./console-session-bootstrap";
 import "./console-session.css";
@@ -1085,11 +1087,12 @@ onBeforeUnmount(() => {
               @click="startNewChat"
             />
           </UTooltip>
-          <UPopover
+          <ConsolePopover
             v-if="!sessionsPanelError"
             v-model:open="filterOpen"
-            :content="{ align: 'end', collisionPadding: 12 }"
-            :ui="{ content: 'w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden p-0' }"
+            content-class="w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden p-0"
+            align="end"
+            :collision-padding="12"
           >
             <!-- A dot on the funnel marks active filters; the Sessions label says how many. -->
             <UButton
@@ -1147,7 +1150,7 @@ onBeforeUnmount(() => {
                 @update:model-value="updateSessionFilters"
               />
             </template>
-          </UPopover>
+          </ConsolePopover>
         </div>
       </template>
 
@@ -1216,7 +1219,7 @@ onBeforeUnmount(() => {
           }}</span>
         </h2>
         <div v-if="list.invocations.value.length || sessionSearch" class="shrink-0 px-2 pb-1.5">
-          <UInput
+          <ConsoleInput
             v-model="sessionSearch"
             class="w-full"
             icon="i-lucide-search"

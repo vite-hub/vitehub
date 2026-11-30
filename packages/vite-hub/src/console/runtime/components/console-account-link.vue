@@ -6,6 +6,8 @@ import { consoleLinkPrompt } from "../client/prompts/link";
 import ConsoleAccountLinkKind from "./console-account-link-kind.vue";
 import ConsoleAccountSnippet from "./console-account-snippet.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleField from "./console-field.vue";
+import ConsoleInput from "./console-input.vue";
 
 /**
  * Link an app to the active team of an `account` Console. The Console server makes the token, and the Console then
@@ -60,16 +62,16 @@ async function link(): Promise<void> {
           <p v-else class="text-sm text-pretty text-muted">Hosted Comments adds page review to any site. After you register it, the Console shows the script for its pages.</p>
         </div>
         <div class="grid gap-4">
-          <UFormField :label="kind === 'app' ? 'App URL' : 'Site URL'" name="url" required :error="problem" :ui="{ error: problem ? undefined : 'mt-0' }">
+          <ConsoleField :label="kind === 'app' ? 'App URL' : 'Site URL'" required :error="problem">
             <!-- Nuxt UI renders the error without a live region, so the message announces itself here. -->
             <template #error="{ error }">
               <span role="alert">{{ error }}</span>
             </template>
-            <UInput v-model="url" required type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" class="w-full" />
-          </UFormField>
-          <UFormField label="Name" name="label" hint="Optional">
-            <UInput v-model="label" class="w-full" />
-          </UFormField>
+            <ConsoleInput v-model="url" required type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" class="w-full" />
+          </ConsoleField>
+          <ConsoleField label="Name" hint="Optional">
+            <ConsoleInput v-model="label" class="w-full" />
+          </ConsoleField>
         </div>
       </form>
     </template>

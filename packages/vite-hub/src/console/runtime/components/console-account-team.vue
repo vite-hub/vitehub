@@ -7,6 +7,8 @@ import { canManageConsoleProjects, useConsoleProjects } from "../client/project-
 import { useConsoleToast } from "../client/toast";
 import ConsoleSettings from "./console-settings.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -121,11 +123,11 @@ async function copy(link: string): Promise<void> {
         <div class="flex flex-wrap items-end gap-2">
           <label class="grid min-w-0 flex-1 basis-56 gap-1.5">
             <span class="vitehub-account-label">GitHub email</span>
-            <UInput v-model="email" type="email" autocomplete="off" placeholder="name@example.com" aria-describedby="vitehub-team-invite-help" required size="md" class="w-full" />
+            <ConsoleInput v-model="email" type="email" autocomplete="off" placeholder="name@example.com" aria-describedby="vitehub-team-invite-help" required size="md" class="w-full" />
           </label>
           <label class="grid w-32 gap-1.5">
             <span class="vitehub-account-label">Role</span>
-            <USelect v-model="role" :items="roles" size="md" class="w-full" :content="{ align: 'start' }" :ui="{ content: 'min-w-72' }" />
+            <ConsoleSelect v-model="role" :items="roles" size="md" class="w-full" content-class="min-w-72" content-align="start" />
           </label>
           <UButton type="submit" icon="i-lucide-user-plus" label="Create link" size="md" class="justify-center max-sm:flex-1" :loading="inviting" />
         </div>

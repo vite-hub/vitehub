@@ -100,7 +100,7 @@ const stubs = {
   UModal: true,
   UTooltip: { template: "<slot />" },
   UFieldGroup: { template: "<slot />" },
-  UEmpty: true, UFormField: true, UInputDate: true, UInputTime: true,
+  UEmpty: true,
 }
 
 const wrappers: Array<{ unmount(): void }> = []

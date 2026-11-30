@@ -16,6 +16,9 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
 import ConsoleConfirm from "./console-confirm.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
+import ConsoleTextarea from "./console-textarea.vue";
 
 interface KVListResponse {
   cursor?: string;
@@ -423,8 +426,8 @@ onBeforeUnmount(() => {
         </template>
       </ConsolePageHeader>
       <ConsolePageToolbar v-if="stores.length > 1 || keys.length">
-        <USelect v-if="stores.length > 1" v-model="selectedStore" class="w-40" :items="storeItems" aria-label="KV store" />
-        <UInput v-model="keyFilter" class="w-full sm:w-64" icon="i-lucide-search" placeholder="Filter loaded keys…" aria-label="Filter loaded keys" />
+        <ConsoleSelect v-if="stores.length > 1" v-model="selectedStore" class="w-40" :items="storeItems" aria-label="KV store" />
+        <ConsoleInput v-model="keyFilter" class="w-full sm:w-64" icon="i-lucide-search" placeholder="Filter loaded keys…" aria-label="Filter loaded keys" />
         <span class="ms-auto text-xs text-muted tabular-nums" aria-live="polite">{{ keyFilter.trim() ? `${visibleKeys.length} of ${keyCount}` : keyCount }}</span>
       </ConsolePageToolbar>
 
@@ -495,9 +498,9 @@ onBeforeUnmount(() => {
               </template>
             </header>
             <div v-if="editing" class="flex min-h-0 flex-1 flex-col gap-2 p-4">
-              <UTextarea v-model="editText" class="min-h-0 flex-1 items-stretch" :rows="12" :ui="{ base: 'font-mono' }" aria-label="Value" autofocus />
+              <ConsoleTextarea v-model="editText" class="min-h-0 flex-1 items-stretch" :rows="12" textarea-class="font-mono" aria-label="Value" autofocus />
               <div class="flex flex-wrap items-center gap-2">
-                <UInput v-model="editTtl" class="w-40" type="number" min="1" placeholder="No expiry" aria-label="Expires in seconds" />
+                <ConsoleInput v-model="editTtl" class="w-40" type="number" min="1" placeholder="No expiry" aria-label="Expires in seconds" />
                 <span class="text-xs text-muted">Expires in seconds</span>
               </div>
               <p v-if="selectedValue.expiry === 'unknown'" class="text-xs text-warning" role="status">

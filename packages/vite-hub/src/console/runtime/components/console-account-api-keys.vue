@@ -8,8 +8,11 @@ import { consoleProjectDisplayName, useConsoleProjects } from "../client/project
 import { consoleLoginCommand, consoleLoginPrompt } from "../client/prompts/empty";
 import { useConsoleToast } from "../client/toast";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleField from "./console-field.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -168,22 +171,22 @@ function lifetime(key: ConsoleApiKey): string {
     >
       <template #body>
         <div v-if="created" class="flex gap-2">
-          <UInput :model-value="created" readonly aria-label="API key" class="min-w-0 flex-1 font-mono" @focus="($event.target as HTMLInputElement).select()" />
+          <ConsoleInput :model-value="created" readonly aria-label="API key" class="min-w-0 flex-1 font-mono" @focus="($event.target as HTMLInputElement).select()" />
           <CopyButton :value="created" variant="outline" label="Copy" @error="copyKeyFailed" />
         </div>
         <form v-else id="vitehub-api-key-create" class="grid gap-4" @submit.prevent="create">
-          <UFormField label="Name" name="name" required :error="createProblem" :ui="{ error: createProblem ? undefined : 'mt-0' }">
+          <ConsoleField label="Name" required :error="createProblem">
             <template #error="{ error }">
               <span role="alert">{{ error }}</span>
             </template>
-            <UInput v-model="name" required maxlength="100" placeholder="GitHub Actions" class="w-full" autofocus />
-          </UFormField>
-          <UFormField label="Projects" name="projects" hint="Optional" help="Without projects, the key opens every project of the team.">
-            <USelectMenu v-model="scope" :items="teamProjects" value-key="value" multiple placeholder="All projects" class="w-full" />
-          </UFormField>
-          <UFormField label="Expires after" name="days">
-            <USelect v-model="days" :items="lifetimes" class="w-full" />
-          </UFormField>
+            <ConsoleInput v-model="name" required maxlength="100" placeholder="GitHub Actions" class="w-full" autofocus />
+          </ConsoleField>
+          <ConsoleField label="Projects" hint="Optional" help="Without projects, the key opens every project of the team.">
+            <ConsoleSelect v-model="scope" :items="teamProjects" search multiple placeholder="All projects" class="w-full" />
+          </ConsoleField>
+          <ConsoleField label="Expires after">
+            <ConsoleSelect v-model="days" :items="lifetimes" class="w-full" />
+          </ConsoleField>
         </form>
       </template>
       <template #footer>

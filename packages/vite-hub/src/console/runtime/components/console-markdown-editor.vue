@@ -25,6 +25,8 @@ import ConsoleComarkComponent from "./console-comark-component.vue";
 import ConsoleMediaDialog from "./console-media-dialog.vue";
 import ConsoleLoading from "./console-loading.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsolePopover from "./console-popover.vue";
 
 import type { DropdownMenuItem, EditorCustomHandlers, EditorToolbarItem } from "@nuxt/ui";
 import type { Editor, JSONContent } from "@tiptap/vue-3";
@@ -517,7 +519,7 @@ watch(editor, (instance) => {
         @keydown.escape="editor.commands.focus()"
       >
         <template #link>
-          <UPopover :open="linkOpen" :portal="false" :content="{ align: 'start', side: 'bottom', sideOffset: 8 }" @update:open="openLink">
+          <ConsolePopover :open="linkOpen" :portal="false" align="start" side="bottom" :side-offset="8" @update:open="openLink">
             <UButton
               icon="i-lucide-link"
               variant="ghost"
@@ -527,12 +529,12 @@ watch(editor, (instance) => {
             />
             <template #content>
               <form class="flex w-72 items-center gap-1 p-1" @submit.prevent="applyLink">
-                <UInput v-model="linkHref" autofocus class="flex-1" variant="none" placeholder="https://vitehub.dev" aria-label="Link URL" />
+                <ConsoleInput v-model="linkHref" autofocus class="flex-1" variant="none" placeholder="https://vitehub.dev" aria-label="Link URL" />
                 <UButton type="submit" size="xs" variant="ghost" icon="i-lucide-corner-down-left" aria-label="Apply link" />
                 <UButton v-if="editor.isActive('link')" size="xs" variant="ghost" icon="i-lucide-link-2-off" aria-label="Remove link" @click="linkHref = ''; applyLink()" />
               </form>
             </template>
-          </UPopover>
+          </ConsolePopover>
         </template>
       </UEditorToolbar>
       <UEditorSuggestionMenu :editor="editor" :items="slashItems" :filter-fields="['label', 'keywords']" :limit="24" />

@@ -10,6 +10,7 @@ import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -105,7 +106,7 @@ function added(value: string | undefined): string {
   <ConsoleSettings label="Account settings">
     <ConsoleSettingsCard title="Name">
       <form id="vitehub-settings-name" @submit.prevent="save">
-        <UInput v-model="name" autocomplete="name" aria-label="Name" required size="md" class="w-full max-w-105" :ui="{ base: 'pointer-coarse:min-h-11' }" />
+        <ConsoleInput v-model="name" autocomplete="name" aria-label="Name" required size="md" class="w-full max-w-105" input-class="pointer-coarse:min-h-11" />
       </form>
       <template #action>
         <UButton type="submit" form="vitehub-settings-name" size="sm" class="pointer-coarse:min-h-11" label="Save" :loading="saving" :disabled="!name.trim() || name.trim() === account?.user.name" />

@@ -17,7 +17,7 @@ async function startRun(run: ConsoleWorkflowRunView) {
   const button = { inheritAttrs: false, props: ["label"], emits: ["click"], template: "<button v-bind=\"$attrs\" @click=\"$emit('click')\">{{ label }}</button>" }
   const wrapper = mount(WorkflowActions, {
     props: { base: "/_vitehub/api/workflow", canResume: false, canStart: true, workflow: run.workflow },
-    global: { stubs: { CopyButton: { template: "<button />" }, UButton: button, UTextarea: true, UTooltip: { template: "<slot />" } } },
+    global: { stubs: { CopyButton: { template: "<button />" }, UButton: button, UTooltip: { template: "<slot />" } } },
   })
   await wrapper.findAll("button").find(button => button.text() === "Start")!.trigger("click")
   await flushPromises()

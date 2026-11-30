@@ -13,6 +13,7 @@ import ConsoleUsageChart from "./console-usage-chart.vue";
 import ConsoleUsageModelDetail from "./console-usage-model-detail.vue";
 import ConsoleUsageShareBar from "./console-usage-share-bar.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import {
   consoleUsageCacheHitRate,
   consoleUsageMetricValue,
@@ -817,7 +818,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
 
         <!-- A quiet column for filters, like the sidebar of a usage dashboard. -->
         <aside class="usage-filters" aria-label="Usage filters">
-          <UInput v-model="searchInput" type="search" icon="i-lucide-search" placeholder="Search sessions" aria-label="Search sessions" size="sm" variant="ghost" class="w-full" :ui="{ base: 'text-base sm:text-sm' }" />
+          <ConsoleInput v-model="searchInput" type="search" icon="i-lucide-search" placeholder="Search sessions" aria-label="Search sessions" size="sm" variant="ghost" class="w-full" input-class="text-base sm:text-sm md:text-sm/4" />
           <section aria-labelledby="usage-filter-agents">
             <h2 id="usage-filter-agents"><span>Agents</span><small v-if="!keptSummary && agentRows.length">{{ agentRows.length }}</small></h2>
             <ul>

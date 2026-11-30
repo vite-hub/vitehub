@@ -10,6 +10,8 @@ import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
 
 import type { SetupCatalogFeature, SetupClient, SetupFeatureState, SetupLevel, SetupMissing, SetupPlanDocument, SetupPlanRequest, SetupStatusDocument } from "../client/setup";
 
@@ -342,7 +344,7 @@ onBeforeUnmount(() => events?.abort());
               <form v-if="selectedSupport?.level !== 'unsupported' || action === 'remove'" class="grid gap-4" @submit.prevent="makePlan">
                 <div v-for="item in fields" :key="item.field" class="grid gap-1.5">
                   <label :for="`setup-option-${item.field}`" class="font-mono text-xs text-highlighted">{{ item.field }}</label>
-                  <USelect
+                  <ConsoleSelect
                     v-if="item.choices?.length"
                     :id="`setup-option-${item.field}`"
                     v-model="values[item.field]"
@@ -351,7 +353,7 @@ onBeforeUnmount(() => events?.abort());
                     :items="item.choices.map(choice => typeof choice === 'string' ? choice : { label: choice.name ?? choice.id, value: choice.id })"
                     placeholder="Choose a value"
                   />
-                  <UInput v-else :id="`setup-option-${item.field}`" v-model="values[item.field]" class="w-64" size="sm" placeholder="Value" />
+                  <ConsoleInput v-else :id="`setup-option-${item.field}`" v-model="values[item.field]" class="w-64" size="sm" placeholder="Value" />
                 </div>
                 <UAlert
                   v-if="failure?.error"

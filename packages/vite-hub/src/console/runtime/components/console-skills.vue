@@ -8,6 +8,7 @@ import { rememberConsoleSection } from "../sections";
 import { consoleSkillFileSchema, consoleSkillsSchema, type ConsoleSkillFile, type ConsoleSkills } from "../skills";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
+import ConsoleSelect from "./console-select.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleSkillTree from "./console-skill-tree.vue";
 import ConsoleSkillFilePreview from "./console-skill-file.vue";
@@ -131,7 +132,7 @@ onBeforeUnmount(() => { catalogRequest?.abort(); fileRequest?.abort(); });
         <ConsolePageHeader title="Skills" :toggle="false">
           <template #right>
             <UButton label="Skill index" to="https://vitehub.dev/.well-known/skills/index.json" target="_blank" rel="noopener noreferrer" icon="i-lucide-arrow-up-right" :ui="{ label: 'hidden sm:inline' }" variant="ghost" aria-label="Open ViteHub's published Skill index" />
-            <USelect v-if="agents.length" :model-value="selectedAgent" :items="agents" aria-label="Agent" class="w-28 sm:w-44" @update:model-value="selectAgent" />
+            <ConsoleSelect v-if="agents.length" :model-value="selectedAgent" :items="agents" aria-label="Agent" class="w-28 sm:w-44" @update:model-value="selectAgent" />
             <UTooltip text="Refresh Skills">
               <UButton aria-label="Refresh Skills" icon="i-lucide-refresh-cw" variant="ghost" :disabled="loading" @click="loadCatalog" />
             </UTooltip>
