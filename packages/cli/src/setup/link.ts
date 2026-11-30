@@ -94,6 +94,7 @@ interface HostProject {
   project: { id?: string, name: string }
   created: boolean
   verified: boolean
+  linkedAt?: string
 }
 
 const linkHosts: readonly SetupLinkHost[] = ["cloudflare", "vercel", "netlify", "deno"]
@@ -239,9 +240,13 @@ async function linkVercel(name: string, options: SetupLinkOptions, token: string
   return { ...(accountId ? { account: { id: accountId } } : {}), created, project: { id: project.id, name: project.name }, verified: true }
 }
 
-function linkVercelLogin(name: string, options: SetupLinkOptions, context: ViteHubCliContext): HostProject {
+async function linkVercelLogin(root: string, name: string, options: SetupLinkOptions, context: ViteHubCliContext): Promise<HostProject> {
+  const saved = (await readSetupLinks(root)).targets.find(target => target.host === "vercel")
+  if (saved?.verified && saved.project.name === name && (options.account === undefined || options.account === saved.account?.id)) {
+    return { ...saved, created: false }
+  }
   const team = options.account ?? (context.env.VERCEL_TEAM_ID?.trim() || context.env.VERCEL_ORG_ID?.trim() || undefined)
-  context.stderr.write(`[vitehub] The saved vercel login gives no API token, so the link names ${name} without checking it on Vercel. \`vitehub deploy\` uses the login and creates the project when it is missing. Set VERCEL_TOKEN to check the link.\n`)
+  context.stderr.write(`[vitehub] The saved vercel login gives no API token, so the link names ${name} without checking it on Vercel. \`vitehub deploy\` uses the login. Set VERCEL_TOKEN to check the link.\n`)
   return { ...(team ? { account: { id: team } } : {}), created: false, project: { name }, verified: false }
 }
 
@@ -326,11 +331,11 @@ export async function linkSetupProject(project: SetupProject, options: SetupLink
   const credentials = await resolveHostCredentials(host, credentialsContext)
   const fetchImpl = context.fetch ?? globalThis.fetch
 
-  const vercelLogin = host === "vercel" && !credentials.ok && await hasVercelLogin(project.root, context)
+  const vercelLogin = host === "vercel" && !credentials.ok && !options.create && await hasVercelLogin(project.root, context)
 
   let linked: HostProject
   if (host === "deno") linked = await linkDeno(name, options, credentials.ok ? credentials.token : undefined, project.root, context)
-  else if (vercelLogin) linked = linkVercelLogin(name, options, context)
+  else if (vercelLogin) linked = await linkVercelLogin(project.root, name, options, context)
   else if (!credentials.ok) {
     throw setupFailure(cliErrorDiagnostics.SETUP_LINK_CREDENTIALS_MISSING({ fix: credentials.fix, host }), setupExitCodes.inputNeeded, {
       missing: credentials.missing.map(field => ({ field })),
@@ -345,7 +350,7 @@ export async function linkSetupProject(project: SetupProject, options: SetupLink
     ...(linked.account ? { account: linked.account } : {}),
     project: linked.project,
     verified: linked.verified,
-    linkedAt: new Date().toISOString(),
+    linkedAt: linked.linkedAt ?? new Date().toISOString(),
   }
   const { added, links } = await addSetupLink(project.root, link, { default: options.default === true })
   if (added) writeSeparateResourcesNote(context, host, links)

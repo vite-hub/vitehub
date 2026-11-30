@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises"
 
+import { abortable } from "@vite-hub/internal/abort"
 import { createVercelProvisionClient } from "@vite-hub/internal/provision"
 import { join } from "pathe"
 
@@ -13,7 +14,7 @@ export async function hasVercelLogin(root: string, context: ViteHubCliContext, s
   try {
     const [command, ...args] = hostCli("vercel", "vercel", root, context.env)
     const run = context.runHostCli ?? createDeployRun(context.stderr, [])
-    const result = await run(command, [...args, "whoami"], { cwd: root, env: context.env, ...(signal ? { signal } : {}) })
+    const result = await abortable(signal, "Vercel login check timed out", () => run(command, [...args, "whoami"], { cwd: root, env: context.env, ...(signal ? { signal } : {}) }))
     return result.exitCode === 0
   }
   catch {
