@@ -6,7 +6,7 @@ COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
 WORKDIR /app
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000
 COPY .output .output
-# The SQLite database. Run `vitehub database migrate` against this directory before the first start.
+# The SQLite database. The server applies pending migrations when it starts.
 VOLUME /app/.vitehub/data
 EXPOSE 3000
 CMD ["node", ".output/server/index.mjs"]
