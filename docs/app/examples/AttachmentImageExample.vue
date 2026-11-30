@@ -10,7 +10,7 @@ const images = [
   <div class="flex w-full max-w-sm flex-col gap-4">
     <AttachmentGroup class="w-full">
       <Attachment v-for="image in images" :key="image.name" orientation="vertical">
-        <AttachmentMedia variant="image">
+        <AttachmentMedia kind="image">
           <img :src="image.src" :alt="image.alt">
         </AttachmentMedia>
         <AttachmentContent>
@@ -18,15 +18,13 @@ const images = [
           <AttachmentDescription>{{ image.meta }}</AttachmentDescription>
         </AttachmentContent>
         <AttachmentActions>
-          <AttachmentAction icon="i-lucide-x" :aria-label="`Remove ${image.name}`" />
+          <AttachmentAction :label="`Remove ${image.name}`" />
         </AttachmentActions>
-        <AttachmentTrigger
-          as="a"
-          :href="image.src"
-          target="_blank"
-          rel="noreferrer"
-          :aria-label="`Open ${image.name}`"
-        />
+        <AttachmentTrigger>
+          <template #render="{ props }">
+            <a v-bind="props" :href="image.src" target="_blank" rel="noreferrer" :aria-label="`Open ${image.name}`" />
+          </template>
+        </AttachmentTrigger>
       </Attachment>
     </AttachmentGroup>
   </div>
