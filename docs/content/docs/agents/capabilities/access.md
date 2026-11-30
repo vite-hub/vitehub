@@ -106,7 +106,7 @@ export default defineAgent({
 })
 ```
 
-ViteHub sets `simulated` from the Channel definition, not from the request. The simulator runs only in `vite dev`, so `simulated` is always `false` in a production build, and no request can set it.
+ViteHub sets `simulated` from the adapter that delivered the message, not from the request. The simulator runs only in `vite dev`, so `simulated` is always `false` in a production build, and no request can set it.
 
 ### Instructions
 

@@ -121,10 +121,24 @@ describe("simulated chat Channels", () => {
     const lookalike = () => createWebAdapter({ userName: "agent", getUser: () => ({ id: "learner" }) })
     const define = () => defineAgent({
       capabilities: [ownerOnly],
-      channels: { slack: slack(), web: channelAdapter("web", { adapter: lookalike, webhooks: { secret: false } }) },
+      channels: { slack: slack() },
       driver: { run: context => `echo: ${lastUserText(context)}` },
     })
     try {
+      delete process.env[channelSimulationEnv]
+      const realAgent = defineAgent({
+        capabilities: [access({
+          chat: {
+            resolve: ({ invoker, simulated }) => {
+              seen.push({ invoker: invoker?.id, simulated })
+              return false
+            },
+          },
+        })],
+        channels: { real: channelAdapter("slack", { adapter: lookalike, webhooks: { secret: false } }) },
+        driver: { run: () => "unexpected reply" },
+      })
+      process.env[channelSimulationEnv] = "simulate"
       const dev = createChannelWebhookRouteHandler(define())
       const simulated = await dev(chatRequest("slack", "hi"), "slack", { agentName: "support", state })
       expect(simulated.status).toBe(200)
@@ -132,9 +146,9 @@ describe("simulated chat Channels", () => {
       expect(seen).toEqual([{ invoker: "slack:learner", simulated: true }])
 
       seen.length = 0
-      const real = await dev(chatRequest("web", "hi"), "web", { agentName: "support", state })
+      const real = await createChannelWebhookRouteHandler(realAgent)(chatRequest("real", "hi"), "real", { agentName: "support", state })
       expect(streamedText(await real.text())).toBe("")
-      expect(seen).toEqual([{ invoker: "web:learner", simulated: false }])
+      expect(seen).toEqual([{ invoker: "real:learner", simulated: false }])
 
       seen.length = 0
       process.env.NODE_ENV = "production"
