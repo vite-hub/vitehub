@@ -5,6 +5,7 @@ import { isRecordOrFunction as isObject } from "@vite-hub/internal/object"
 
 import { createMemoryLeaseStore, getInstanceId } from "@vite-hub/runtime"
 
+import { parseScheduleCronExpression } from "../cron.ts"
 import { createProcessWakeDriver, DEFAULT_CATCH_UP_MS } from "../internal/process-wake-runtime.ts"
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
 import { createScheduleError } from "../errors.ts"
@@ -113,6 +114,7 @@ async function loadStaticDefinitions(registry: ScheduleDefinitionRegistry, timin
     }
     const definition = unwrapDefinition(await load())
     if (!definition) return undefined
+    parseScheduleCronExpression(definition.cron, `Schedule "${name}"`)
     return { cron: definition.cron, definition: async () => definition, name, ...(definition.timeZone ? { timeZone: definition.timeZone } : {}) }
   }))
   return new Map(entries.flatMap(entry => entry ? [[entry.name, entry] as const] : []))
