@@ -37,8 +37,9 @@ describe("Link app snippet", () => {
     expect(html).toContain("}), nitro()],")
   })
 
-  it("tells a Node.js app to set publicUrl and build again", async () => {
+  it("tells Node.js users to configure the origin and link the full URL", async () => {
     const { html } = await renderSnippet()
-    expect(html).toMatch(/On the Node\.js host, also set <code[^>]*>publicUrl<\/code> to the URL that you link, and build again\./)
+    expect(html).toMatch(/On Node\.js, set <code[^>]*>publicUrl<\/code> to the app origin \(for example, <code[^>]*>https:\/\/app\.example\.com<\/code>\) and build again\./)
+    expect(html).toMatch(/Keep the base path in the App URL you link \(for example, <code[^>]*>https:\/\/app\.example\.com\/portal<\/code>\)\./)
   })
 })

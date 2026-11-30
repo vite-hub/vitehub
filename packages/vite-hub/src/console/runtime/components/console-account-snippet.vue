@@ -50,7 +50,8 @@ const tabs = Object.entries(snippets).map(([value, item]) => ({ label: item.labe
       >{{ item.code }}</CodeBlockContent>
     </CodeBlock>
     <p class="vitehub-account-snippet__node text-xs text-muted">
-      On the Node.js host, also set <code class="font-mono">publicUrl</code> to the URL that you link, and build again.
+      On Node.js, set <code class="font-mono">publicUrl</code> to the app origin (for example, <code class="font-mono">https://app.example.com</code>) and build again.
+      Keep the base path in the App URL you link (for example, <code class="font-mono">https://app.example.com/portal</code>).
     </p>
   </div>
 </template>
