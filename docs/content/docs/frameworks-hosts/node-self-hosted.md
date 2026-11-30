@@ -531,7 +531,9 @@ tells what the main thread does:
 `R` means that a synchronous task holds the thread. `S` means that a
 synchronous call sleeps, such as on a lock. `D` means that the kernel waits,
 usually for storage. A thread that runs beside the main thread writes the
-first line, so it appears while the loop is still blocked.
+first line, so it appears while the loop is still blocked. If the server
+cannot start a worker thread, it logs that the watcher could not start and
+continues without it.
 
 Set `node.eventLoopWarning` in `vitehub()` to change the limit, or to `false`
 to turn it off. The dev server never logs it, because a breakpoint or a

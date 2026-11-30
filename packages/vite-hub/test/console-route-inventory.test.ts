@@ -117,6 +117,7 @@ const plugins = [
   "app/.vitehub/nitro/durability/plugin.mjs",
   "app/.vitehub/nitro/env-start-check.mjs",
   "app/.vitehub/nitro/error-log.mjs",
+  "app/.vitehub/nitro/event-loop/plugin.mjs",
   "app/.vitehub/nitro/request-policy.mjs",
   "app/.vitehub/nitro/schedule/plugin.ts",
   "app/.vitehub/nitro/standard-context.mjs",

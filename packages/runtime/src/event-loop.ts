@@ -1,9 +1,9 @@
 import { Worker } from "node:worker_threads"
 
 export interface EventLoopWatchOptions {
-  /** How long the event loop may stay blocked before the server logs it. Default: 10 000 ms. */
+  /** How long the event loop may stay blocked before the server logs it. A whole number of at least 100 ms. Default: 10 000 ms. */
   afterMs?: number
-  /** Writes the line that the main thread logs when the event loop runs again. Default: `console.warn`. */
+  /** Writes recovery and watcher failure warnings from the main thread. Default: `console.warn`. */
   log?: (message: string) => void
 }
 
@@ -44,7 +44,7 @@ setInterval(() => {
     reported = last
     next = afterMs
   }
-  const blocked = Date.now() - Number(last)
+  const blocked = Number(process.hrtime.bigint() - last) / 1e6
   if (blocked < next) return
   next += repeatMs
   try {
@@ -63,21 +63,28 @@ setInterval(() => {
  */
 export function watchEventLoop(options: EventLoopWatchOptions = {}): EventLoopWatch {
   const afterMs = options.afterMs ?? defaultEventLoopWarningMs
+  if (!Number.isInteger(afterMs) || afterMs < 100) throw new RangeError("afterMs must be a whole number of milliseconds of 100 or more")
   const log = options.log ?? (message => console.warn(message))
   const tickMs = Math.max(10, Math.min(1_000, Math.floor(afterMs / 4)))
   const beat = new BigInt64Array(new SharedArrayBuffer(8))
-  let last = Date.now()
-  Atomics.store(beat, 0, BigInt(last))
+  Atomics.store(beat, 0, process.hrtime.bigint())
+  let worker: Worker
+  try {
+    worker = new Worker(watcherSource, { eval: true, workerData: { afterMs, beat, repeatMs: stillBlockedRepeatMs, tickMs } })
+  }
+  catch (error) {
+    log(`[vitehub] The event loop watcher could not start: ${error instanceof Error ? error.message : String(error)}`)
+    return { stop() {} }
+  }
   const timer = setInterval(() => {
-    const now = Date.now()
-    if (now - last >= afterMs) log(`[vitehub] The event loop was blocked for ${((now - last) / 1000).toFixed(1)} s. Requests and timers waited until it ran again.`)
-    last = now
-    Atomics.store(beat, 0, BigInt(now))
+    const now = process.hrtime.bigint()
+    const blocked = Number(now - Atomics.exchange(beat, 0, now)) / 1e6
+    if (blocked >= afterMs) log(`[vitehub] The event loop was blocked for ${(blocked / 1000).toFixed(1)} s. Requests and timers waited until it ran again.`)
   }, tickMs)
   timer.unref()
-  const worker = new Worker(watcherSource, { eval: true, workerData: { afterMs, beat, repeatMs: stillBlockedRepeatMs, tickMs } })
+  worker.on("error", error => log(`[vitehub] The event loop watcher stopped: ${error.message}`))
+  worker.once("exit", () => clearInterval(timer))
   worker.unref()
-  worker.on("error", error => log(`[vitehub] The event loop watcher stopped: ${error instanceof Error ? error.message : String(error)}`))
   return {
     stop() {
       clearInterval(timer)
