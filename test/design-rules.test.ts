@@ -94,6 +94,10 @@ const ownMotionFigures: Array<{ path: string, reason: string }> = [
     path: "docs/app/assets/hero-figure.css",
     reason: "The styles of the same hero figure scenes.",
   },
+  {
+    path: "docs/app/components/landing-demo/",
+    reason: "The queue scene of the landing demo moves jobs along the lane and opens each job pill with a clip-path. It is a decorative stage with `aria-hidden` and `data-motion=\"none\"`, and it rests on its final frame when the reader turns motion off. The tabs and the Replay button of the frame are outside it and use the layer.",
+  },
 ]
 
 const motionProperty = /^(?:transform|translate|scale|rotate|all|(?:min-|max-)?(?:width|height)|inset|top|right|bottom|left|margin(?:-\w+)?|clip-path|grid-template-(?:rows|columns)|flex-basis)$/
