@@ -10,7 +10,7 @@ it("returns focus to the plan picker on the first Escape and closes the dialog o
   const wrapper = mount(defineComponent({ setup: () => () => h(Dialog, {
     open: open.value,
     title: "Edit Plan",
-    "onUpdate:open": value => { open.value = value },
+    "onUpdate:open": (value: boolean) => { open.value = value },
   }, { body: () => h(Select, { items: ["Free", "Pro"], modelValue: "Free" }) }) }), { attachTo: document.body })
   try {
     const picker = document.querySelector<HTMLButtonElement>("[data-console=select-trigger]")!
