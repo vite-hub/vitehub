@@ -219,11 +219,11 @@ describe("vitehub deploy provisions the host", () => {
   })
 
   it.each([
-    ["folder link", "folder"],
-    ["environment", "env"],
-    ["ViteHub link", "link"],
-    ["name-only ViteHub link matching the folder", "folder"],
-  ])("uses the %s Vercel target for Blob, Env, and upload", async (target, source) => {
+    ["folder link", "folder", false],
+    ["environment", "env", false],
+    ["ViteHub link", "link", true],
+    ["name-only ViteHub link matching the folder", "folder", true],
+  ])("uses the %s Vercel target for Blob, Env, and upload", async (target, source, hasViteHubLink) => {
     const root = await builtProject("vercel", {
       ".vercel/project.json": JSON.stringify({ orgId: "team_folder", projectId: "prj_folder", projectName: "storefront" }),
       ".vercel/output/deployment.json": JSON.stringify({ host: "vercel", identity: { name: "my-app", source: "package" }, env: [{ names: ["API_KEY"], required: true, secret: true }] }),
@@ -260,6 +260,7 @@ describe("vitehub deploy provisions the host", () => {
       spawn: fakeBuild(root, []),
     }).finally(() => runner.mockRestore())
     expect(result.exitCode, JSON.stringify(result.json) + result.stderr).toBe(0)
+    expect(result.stderr.includes("the link wins")).toBe(hasViteHubLink)
     expect(result.json.provision?.changed).toEqual([expect.objectContaining({ kind: "vercel-blob-store" })])
     expect(calls.map(call => call.slice(0, 2))).toEqual([["env", "ls"], ["env", "add"], ["deploy", "--prebuilt"]])
     for (const call of calls) {
