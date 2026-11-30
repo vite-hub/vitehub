@@ -30,7 +30,7 @@ icon: i-lucide-code-2
 | `useUserSession`, `createAuthClient`, `loadAuthClient` from `vite-hub/auth/vue` | Read session state and call Better Auth from Vue. Better Auth loads on first use. |
 | `defineAuthClient` from `vite-hub/auth/vue` | Set the [client plugins](#client-plugins) of the default client in `auth.client.ts`. |
 | `authenticated` from `vite-hub/auth/agent` | Turn a Better Auth session into an Agent Invoker (who calls the Agent). |
-| `agentAuth` from `vite-hub/auth/agent` | The `auth` primitive that generated Agent routes pass to Capabilities. `agentAuth.user(actor)` reads the Auth user from `actor.meta.authUserId`, or returns `null`. `authenticated()` sets `authUserId` for a request with a session. Channel and anonymous Actors have none, unless your `invoker.resolve` adds it. |
+| `agentAuth` from `vite-hub/auth/agent` | The `auth` primitive that generated Agent routes pass to Capabilities. `agentAuth.user(actor)` reads the Auth user from `actor.meta.authUserId`, else from the `id` of an `authUser` Actor, or returns `null`. `authenticated()` sets `authUserId` for a request with a session, and for a run without a request that names `{ id, kind: "authUser" }` in `context.invoker`, such as a Schedule run. Channel and anonymous Actors have none, unless your `invoker.resolve` adds it. |
 | `getViteHubErrorShape` from `vite-hub/runtime` | Handle missing sessions and provider failures by Auth error code. |
 
 ## Use it at runtime
@@ -311,7 +311,23 @@ export default defineHandler(async (event) => {
 
 ### Authorize access routes
 
-Add `authorize` when a session alone is not enough. ViteHub calls it only after authentication.
+Add `role` when only users with a role may call the route. A user passes with any of the roles, and gets `403` without them. ViteHub reads `user.role`, where Better Auth's `admin()` plugin stores the roles of a user separated by commas:
+
+```ts [server/auth.ts]
+import { admin } from 'better-auth/plugins'
+import { defineAuth } from 'vite-hub/auth'
+import { authDatabase } from 'vite-hub/auth/database'
+
+export default defineAuth({
+  database: authDatabase(),
+  plugins: [admin()],
+  access: { routes: [{ route: '/api/admin/**', role: 'admin' }] },
+})
+```
+
+`hasRole(user, roles)` from `vite-hub/auth` checks the same rule in your own code.
+
+Add `authorize` for other rules. ViteHub calls it only after authentication, and after the `role` check when the route has both.
 
 | `authorize` returns | Result |
 | --- | --- |
