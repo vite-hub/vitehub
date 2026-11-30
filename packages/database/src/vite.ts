@@ -203,12 +203,8 @@ function renderDatabasesModule(config: ResolvedDBViteConfig | undefined, dev: bo
     // `runtime/d1` imports no libSQL client: `runtime/hosted` would add `@libsql/client/http`, which a local app does not use
     // and a WebContainer's `@libsql/client` does not export.
     ...(usesSqlite(config) ? [`import { ${dev ? "resolveDevRemoteConfig, " : ""}resolveRuntimeCloudflareConfig } from ${JSON.stringify(resolveRuntimeModule(computePackageDir(import.meta.url), "runtime/d1"))}`] : []),
-    ...(usesPostgres(config)
-      ? dev
-        ? [`import { createDevPostgresDatabase } from ${JSON.stringify(resolveRuntimeModule(computePackageDir(import.meta.url), "runtime/pglite"))}`]
-        : renderPostgresRuntimeImports(config, module => resolveRuntimeModule(computePackageDir(import.meta.url), module))
-      : []),
     ...imports,
+    ...renderPostgresRuntimeImports(config, module => resolveRuntimeModule(computePackageDir(import.meta.url), module), dev),
     "",
     "export const databases = {",
     ...entries,
