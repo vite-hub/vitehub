@@ -6,6 +6,7 @@ import { isExecutionBudgetExceededError } from "@vite-hub/runtime/internal/execu
 import { publishedDeliveryArtifactsFromUnknown } from "./delivery-artifacts.ts"
 import { isAsyncIterable } from "./internal/stream-result.ts"
 import { finalChannelOutputSelectedSymbol } from "./internal/final-channel-output.ts"
+import { gatewayAuthenticationRunError } from "./run-errors.ts"
 import { synthesizedAgentOutputSymbol } from "./internal/synthesized-agent-output.ts"
 import { decimalStringFromNumber, materializeAgentUsageCost } from "./internal/usage-pricing.ts"
 
@@ -817,10 +818,17 @@ export function toAgentStreamEvent(
     // SAFETY: Agent output normalization establishes the asserted stream result contract.
     const error = value.error
     const crossRealmError = crossRealmStreamError(error)
-    const errorMessage = crossRealmError
-      ? crossRealmError.message
-      : unbrandedSameRealmErrorMessage(error) ?? safeStreamErrorString(error)
-    const event = { error: errorMessage, ...(typeof value.id === "string" ? { id: value.id } : {}), ...optionalMessageId(messageId), ...(value.recoverable === true ? { recoverable: true } : {}), type: "error" as const }
+    const diagnostic = gatewayAuthenticationRunError(error)
+    const event = {
+      ...(diagnostic ? { code: diagnostic.code } : {}),
+      error: diagnostic
+        ? `${diagnostic.why} ${diagnostic.fix}`
+        : crossRealmError?.message ?? unbrandedSameRealmErrorMessage(error) ?? safeStreamErrorString(error),
+      ...(typeof value.id === "string" ? { id: value.id } : {}),
+      ...optionalMessageId(messageId),
+      ...(value.recoverable === true ? { recoverable: true } : {}),
+      type: "error" as const,
+    }
     if (crossRealmError) Object.defineProperty(event, agentStreamErrorSymbol, { value: crossRealmError.value })
     return event
   }

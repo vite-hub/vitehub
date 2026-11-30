@@ -1,0 +1,20 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-motion",
+  "type": "registry:block",
+  "title": "Motion example",
+  "description": "A save button whose icon, label, count, and list move.",
+  "dependencies": [
+    "@lucide/vue"
+  ],
+  "registryDependencies": [
+    "@vitehub/motion"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-motion/MotionExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { Bookmark, Check } from \"@lucide/vue\";\nimport { ref } from \"vue\";\nimport { MorphText, MotionList, RollNumber, SwapIcon } from \"../motion/index.ts\";\n\nconst saved = ref(false);\nconst saves = ref(41);\nconst files = ref([\"index.ts\", \"app.vue\"]);\nfunction toggle() {\n  saved.value = !saved.value;\n  saves.value += saved.value ? 1 : -1;\n  files.value = saved.value ? [...files.value, \"saved.md\"] : files.value.filter(file => file !== \"saved.md\");\n}\n</script>\n\n<template>\n  <div data-slot=\"example-motion\" style=\"display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem\">\n    <button data-slot=\"example-motion-toggle\" type=\"button\" style=\"display: inline-flex; align-items: center; gap: 0.375rem\" @click=\"toggle\">\n      <SwapIcon :name=\"saved ? 'check' : 'bookmark'\" :enter=\"saved ? 'draw' : undefined\">\n        <template #default=\"{ name }\">\n          <Check v-if=\"name === 'check'\" :size=\"16\" />\n          <Bookmark v-else :size=\"16\" />\n        </template>\n      </SwapIcon>\n      Save\n    </button>\n    <MorphText :text=\"saved ? 'Saved to your list' : 'Not saved'\" />\n    <RollNumber :value=\"saves\" />\n    <MotionList>\n      <template #render=\"{ props, children }\">\n        <ul v-bind=\"props\" style=\"margin: 0; padding-left: 1rem\">\n          <component :is=\"children\" />\n        </ul>\n      </template>\n      <li v-for=\"file in files\" :key=\"file\">{{ file }}</li>\n    </MotionList>\n  </div>\n</template>\n"
+    }
+  ]
+}

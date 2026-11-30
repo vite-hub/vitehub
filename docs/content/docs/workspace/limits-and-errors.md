@@ -12,7 +12,16 @@ Each Workspace name has one definition.
 
 - `WORKSPACE_B0003`: a discovered file and a [contributed Workspace](/docs/workspace/configure#contribute-workspace-definitions-from-a-package) share a name, or two contributions share one.
 - `WORKSPACE_B0004`: a contribution is not `{ name, definition: { module, export? }, reason? }`, or its `definition.module` is relative.
+- [`WORKSPACE_STORE_IN_WORKER_MEMORY`](/docs/workspace/diagnostics/workspace_store_in_worker_memory): a notice, not an error. A Workspace uses the default Memory Store on Cloudflare and loses written files when the isolate stops. Select [Cloudflare Artifacts](/docs/workspace/hosts#cloudflare-artifacts) or GitHub, or set `store: { driver: 'memory' }` to keep Memory on purpose.
 - `WORKSPACE_B0005`: the build cannot load a definition, and its source does not show a literal object with no `store` or with a literal store whose `driver` is not `cloudflare`. So the build cannot write the Artifacts binding that the store may need. Set the store in the `workspace` config.
+
+## Paths and Sources
+
+File methods, Sessions, and history commits throw these codes as a `ViteHubError`. The error also has `why` and `fix`, and `details.path` names the path.
+
+- [`WORKSPACE_PATH_INVALID`](/docs/workspace/diagnostics/workspace_path_invalid): the path uses a reserved name, or it is not a relative path inside the Workspace root.
+- [`WORKSPACE_SOURCE_READ_ONLY`](/docs/workspace/diagnostics/workspace_source_read_only): a write, removal, or move targets a path that a Source owns. `details.source` names the Source when the Workspace knows it. Write outside the Source mount, or change the file where the Source reads it. For a Source with `sync: true`, run `workspace.sync({ sources: ['handbook'] })` with its Source key in place of `handbook`. The Workspace operations answer with status 403.
+- `WORKSPACE_CONFLICT`: a conditional write found another digest or head. Read the file or ref again and retry.
 
 ## Retained history
 

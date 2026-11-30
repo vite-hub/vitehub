@@ -1,0 +1,48 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "sync-status",
+  "type": "registry:component",
+  "title": "Sync status",
+  "description": "The save state of a document: loading, saving, saved, or not saved.",
+  "registryDependencies": [
+    "@vitehub/core",
+    "@vitehub/motion"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/sync-status/SyncStatus.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./sync-status.css\";\nimport { provide, toRef } from \"vue\";\nimport { syncStatusKey } from \"./context.ts\";\nimport SyncStatusIndicator from \"./SyncStatusIndicator.vue\";\nimport SyncStatusLabel from \"./SyncStatusLabel.vue\";\nimport type { SyncStatusProps, SyncStatusSlots } from \"./types.ts\";\n\nconst props = defineProps<SyncStatusProps>();\ndefineSlots<SyncStatusSlots>();\nprovide(syncStatusKey, toRef(props, \"status\"));\n</script>\n\n<template>\n  <div data-slot=\"sync-status\" :data-status=\"status\" role=\"status\">\n    <slot :status=\"status\">\n      <SyncStatusIndicator />\n      <SyncStatusLabel />\n    </slot>\n  </div>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/sync-status/SyncStatusIndicator.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { inject, ref } from \"vue\";\nimport { syncStatusKey } from \"./context.ts\";\nimport type { SyncStatusValue } from \"./types.ts\";\n\nconst status = inject(syncStatusKey, ref<SyncStatusValue>(\"loading\"));\n</script>\n\n<template>\n  <span data-slot=\"sync-status-indicator\" :data-status=\"status\" aria-hidden=\"true\" />\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/sync-status/SyncStatusLabel.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { inject, ref } from \"vue\";\nimport { MorphText } from \"../motion/index.ts\";\nimport { syncStatusKey } from \"./context.ts\";\nimport type { SyncStatusLabelSlots, SyncStatusValue } from \"./types.ts\";\n\ndefineSlots<SyncStatusLabelSlots>();\nconst status = inject(syncStatusKey, ref<SyncStatusValue>(\"loading\"));\nconst labels: Record<SyncStatusValue, string> = {\n  error: \"Not saved\",\n  loading: \"Loading\",\n  synchronized: \"Saved\",\n  synchronizing: \"Saving\",\n};\n</script>\n\n<template>\n  <span data-slot=\"sync-status-label\" :data-status=\"status\">\n    <slot :status=\"status\"><MorphText :text=\"labels[status]\" /></slot>\n  </span>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/sync-status/context.ts",
+      "type": "registry:component",
+      "content": "import type { InjectionKey, Ref } from \"vue\";\nimport type { SyncStatusValue } from \"./types.ts\";\n\n// SAFETY: the symbol is private to this item and always provides this ref type.\nexport const syncStatusKey: InjectionKey<Readonly<Ref<SyncStatusValue>>> = Symbol(\"SyncStatus\");\n"
+    },
+    {
+      "path": "components/vitehub/sync-status/index.ts",
+      "type": "registry:component",
+      "content": "export { default as SyncStatus } from \"./SyncStatus.vue\";\nexport { default as SyncStatusIndicator } from \"./SyncStatusIndicator.vue\";\nexport { default as SyncStatusLabel } from \"./SyncStatusLabel.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/sync-status/sync-status.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  /* SyncStatus: a dot in the color of where local changes stand, and a label. */\n  [data-slot=\"sync-status\"] {\n    align-items: center;\n    color: var(--vh-muted);\n    display: inline-flex;\n    font-size: 0.75rem;\n    gap: 0.375rem;\n    line-height: 1rem;\n    white-space: nowrap;\n  }\n\n  [data-slot=\"sync-status-indicator\"] {\n    background: var(--vh-dimmed);\n    border-radius: 9999px;\n    flex: none;\n    height: 0.5rem;\n    position: relative;\n    width: 0.5rem;\n  }\n\n  [data-slot=\"sync-status-indicator\"][data-status=\"synchronized\"] {\n    background: var(--vh-success);\n  }\n\n  [data-slot=\"sync-status-indicator\"][data-status=\"synchronizing\"] {\n    background: var(--vh-warning);\n  }\n\n  [data-slot=\"sync-status-indicator\"][data-status=\"error\"] {\n    background: var(--vh-error);\n  }\n\n  [data-slot=\"sync-status\"][data-status=\"error\"] {\n    color: var(--vh-highlighted);\n  }\n\n  /* A pending state pulses while it waits, as a running workspace step does. Work that runs fades, it does not travel\n     (docs/design/motion.md, \"Spinners and fades\"). */\n  [data-slot=\"sync-status-indicator\"]:is([data-status=\"loading\"], [data-status=\"synchronizing\"]) {\n    animation: sync-status-pulse 1.5s ease-in-out infinite;\n  }\n\n  @keyframes sync-status-pulse {\n    50% {\n      opacity: 0.35;\n    }\n  }\n\n  @media (prefers-reduced-motion: reduce) {\n    [data-slot=\"sync-status-indicator\"] {\n      animation: none;\n    }\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/sync-status/types.ts",
+      "type": "registry:component",
+      "content": "export type SyncStatusValue = \"loading\" | \"synchronizing\" | \"synchronized\" | \"error\";\n\nexport interface SyncStatusProps {\n  status: SyncStatusValue;\n}\n\nexport interface SyncStatusSlots {\n  default?: (props: { status: SyncStatusValue }) => unknown;\n}\n\nexport interface SyncStatusLabelSlots {\n  default?: (props: { status: SyncStatusValue }) => unknown;\n}\n"
+    }
+  ]
+}

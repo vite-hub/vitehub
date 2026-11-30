@@ -228,7 +228,7 @@ describe("vitehub-options transform", () => {
       "export default defineConfig({",
       "  plugins: [vitehub()],",
       "  env: {",
-      "    public: { appName: env({ default: 'Acme', mode: 'build' }) },",
+      "    public: { appName: env({ default: 'Acme' }) },",
       "  },",
       "})",
     )
@@ -239,7 +239,7 @@ describe("vitehub-options transform", () => {
       "export default defineConfig({",
       "  plugins: [vitehub({",
       "    env: {",
-      "      public: { appName: env({ default: 'Acme', mode: 'build' }) },",
+      "      public: { appName: env({ default: 'Acme' }) },",
       "    },",
       "  })],",
       "})",

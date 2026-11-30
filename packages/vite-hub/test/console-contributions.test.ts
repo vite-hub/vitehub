@@ -96,7 +96,6 @@ describe("Console section contributions", () => {
   })
 
   it("keeps the playground descriptors equal to the owner descriptors", async () => {
-    // The playground is outside this package's TypeScript root, so load it at test time.
     const { playgroundConsoleContributions } = await vi.importActual<{
       playgroundConsoleContributions: ReadonlyArray<{ id: string }>
     }>("../../../playground/console/sections.ts")
@@ -132,9 +131,7 @@ describe("Console primitive catalog", () => {
   it("lists every built-in and contributed section once, with the owner label and icon", () => {
     const ids = consolePrimitives.map(entry => entry.id)
     expect(new Set(ids).size).toBe(ids.length)
-    // Tools, such as Setup and Site access, are not primitives.
     expect([...ids].sort()).toEqual([...consoleBuiltinSectionIds.filter(id => !consoleToolSectionIds.includes(id)), ...consoleContributedSections.keys()].sort())
-    // The Overview shows primitives that are not enabled, so the catalog repeats the owner descriptor.
     for (const [id, section] of consoleContributedSections) {
       const entry = consolePrimitives.find(primitive => primitive.id === id)
       expect(entry?.label).toBe(section.descriptor.label)
@@ -145,7 +142,7 @@ describe("Console primitive catalog", () => {
   it("links each primitive to its documentation and setup guide", () => {
     for (const entry of consolePrimitives) {
       expect(entry.docs).toMatch(/^https:\/\/vitehub\.dev\/docs\/[a-z/-]+$/)
-      expect(entry.setup).toMatch(/^https:\/\/vitehub\.dev\/docs\/[a-z/-]+$/)
+      expect(entry.setup).toMatch(/^https:\/\/vitehub\.dev\/docs\/[a-z/-]+(?:#[a-z0-9-]+)?$/)
       expect(entry.pitch.length).toBeGreaterThan(20)
     }
   })
@@ -156,7 +153,6 @@ describe("Console primitive catalog", () => {
     expect(content?.documents?.actions).toEqual({ export: "createContentConsoleActions", module: expect.stringMatching(/[\\/]content[\\/](?:src|dist)[\\/]runtime[\\/]console\.(?:ts|js)$/) })
     expect(existsSync(content!.documents!.actions.module)).toBe(true)
     expect(existsSync(generatedModules.consoleDocuments)).toBe(true)
-    // A document editor has no request-time record reader.
     expect(content?.runtime).toBeUndefined()
   })
 

@@ -261,9 +261,8 @@ export const WorkspacePreview = defineComponent({
               insetBottom: 16,
               modelValue: size.value,
               presets,
-              toolbar: false,
               "onUpdate:modelValue": (next: DeviceFrameSize) => { size.value = next; },
-            }, () => h("iframe", {
+            }, { toolbar: () => [], default: () => h("iframe", {
               // Reload by mounting a new frame when the preview script is not there.
               allow: "cross-origin-isolated; clipboard-read; clipboard-write",
               class: "vh-ws-preview-frame",
@@ -271,7 +270,7 @@ export const WorkspacePreview = defineComponent({
               ref: frame,
               src: src.value,
               title: props.title,
-            }))
+            }) })
           : h("div", { class: "vh-ws-empty" }, slots.empty?.() ?? [
               h("p", { class: "vh-ws-empty-title" }, "No preview yet"),
               h("p", { class: "vh-ws-muted" }, "The preview opens here when the dev server is ready."),
