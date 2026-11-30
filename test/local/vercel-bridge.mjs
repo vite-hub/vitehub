@@ -17,6 +17,8 @@ const staticContentTypes = new Map([
   [".svg", "image/svg+xml"],
   [".woff2", "font/woff2"],
 ])
+const queueFunctionEnv = "VITEHUB_VERCEL_QUEUE_FUNCTION"
+let pendingQueueFunctionImport = Promise.resolve()
 
 async function serveStatic(root, path, req, res) {
   if (!root || (req.method !== "GET" && req.method !== "HEAD")) return false
@@ -49,13 +51,35 @@ async function serveStatic(root, path, req, res) {
 async function loadFunction(outputDir, funcPath) {
   const entry = resolve(outputDir, "functions", funcPath, "index.mjs")
   if (!existsSync(entry)) throw new Error(`[e2e:local] Missing Vercel function entry: ${entry}`)
-  const mod = await import(pathToFileURL(entry).href)
+  const entryUrl = pathToFileURL(entry).href
+  const mod = funcPath.startsWith("api/vitehub/queues/vercel/")
+    ? await importQueueFunction(entryUrl, resolve(outputDir, "functions", funcPath, ".vc-config.json"))
+    : await import(entryUrl)
   const exported = mod.default ?? mod.handler ?? mod.fetch ?? mod.POST
   const handler = typeof exported?.fetch === "function" ? request => exported.fetch(request) : exported
   if (typeof handler !== "function") {
     throw new Error(`[e2e:local] Vercel function at ${entry} has no callable default/handler/fetch/POST export.`)
   }
   return handler
+}
+
+function importQueueFunction(entryUrl, configFile) {
+  const pending = pendingQueueFunctionImport.then(async () => {
+    const config = JSON.parse(await readFile(configFile, "utf8"))
+    const previous = process.env[queueFunctionEnv]
+    const consumer = config.environment?.[queueFunctionEnv]
+    if (consumer === undefined) delete process.env[queueFunctionEnv]
+    else process.env[queueFunctionEnv] = consumer
+    try {
+      return await import(entryUrl)
+    }
+    finally {
+      if (previous === undefined) delete process.env[queueFunctionEnv]
+      else process.env[queueFunctionEnv] = previous
+    }
+  })
+  pendingQueueFunctionImport = pending.then(() => {}, () => {})
+  return pending
 }
 
 async function findQueueConsumers(functionsDir, path = "") {
