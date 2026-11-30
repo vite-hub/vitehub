@@ -33,7 +33,7 @@ onMounted(() => {
     onError: error => emit("error", { error }),
     onState: (next) => {
       status.value = next;
-      emit("update:status", next);
+      emit("change", { status: next });
     },
     onUndo: () => emit("undo"),
     undoFor: props.undoFor,
