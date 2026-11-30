@@ -44,6 +44,12 @@ import Team from "../src/console/runtime/components/console-account-team.vue"
 const UButton = defineComponent({ props: { label: String }, setup: props => () => h("button", props.label) })
 const stubs = { UButton, UInput: true, USelect: true, USkeleton: true, UAvatar: true, UModal: true, UTooltip: true, Icon: true }
 
+function deferredMethods() {
+  let resolve!: (value: { github: boolean }) => void
+  const promise = new Promise<{ github: boolean }>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
 async function render(component: Component, props: Record<string, unknown> = {}) {
   const wrapper = mount(component, { props, global: { stubs } })
   await flushPromises()
@@ -60,7 +66,7 @@ afterEach(() => {
 
 describe("Invitations on a Console without GitHub sign-in", () => {
   it("keeps the invite form for existing accounts with an email", async () => {
-    const { promise, resolve } = Promise.withResolvers<{ github: boolean }>()
+    const { promise, resolve } = deferredMethods()
     state.methods = promise
     const wrapper = await render(Team)
     expect(wrapper.get("form").text()).toContain("Create invite link")
@@ -88,7 +94,7 @@ describe("Invitations on a Console without GitHub sign-in", () => {
   })
 
   it("tells a passkey account to connect GitHub when the Console has it", async () => {
-    const { promise, resolve } = Promise.withResolvers<{ github: boolean }>()
+    const { promise, resolve } = deferredMethods()
     state.methods = promise
     const wrapper = await render(SignIn, { invitation: "invite" })
     expect(wrapper.text()).not.toContain("Connect GitHub")
