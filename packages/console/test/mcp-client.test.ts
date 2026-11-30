@@ -29,6 +29,8 @@ const migrations = resolve(import.meta.dirname, "../server/databases/default/mig
 let origin = ""
 let requireOAuth = false
 let rotateRefreshTokens = false
+let keepRefreshTokens = false
+let keptAccessTokens = 0
 const refreshTokens = new Map<string, { person: string, used: boolean }>()
 let toolPages = 2
 const grants = new Map<string, string>()
@@ -110,6 +112,12 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     if (form.get("grant_type") === "refresh_token") {
       const grant = refreshTokens.get(form.get("refresh_token") ?? "")
       if (!grant || grant.used) return json(response, 400, { error: "invalid_grant" })
+      if (keepRefreshTokens) {
+        for (const [token, person] of grants) if (person === grant.person && token.startsWith("token-")) grants.delete(token)
+        const token = `token-${grant.person}-kept-${++keptAccessTokens}`
+        grants.set(token, grant.person)
+        return json(response, 200, { access_token: token, expires_in: 3_600, token_type: "Bearer" })
+      }
       grant.used = true
       return json(response, 200, issueTokens(grant.person))
     }
@@ -154,6 +162,8 @@ afterAll(() => new Promise<void>(done => http.close(() => done())))
 afterEach(async () => {
   requireOAuth = false
   rotateRefreshTokens = false
+  keepRefreshTokens = false
+  keptAccessTokens = 0
   toolPages = 2
   grants.clear()
   refreshTokens.clear()
@@ -371,10 +381,70 @@ describe("Console MCP client", () => {
       }
       toolCalls = 0
       const failed = await call(scopeOf(db, { records: racing }), "mcp-client.call", { id, tool: "whoami" })
-      expect(failed.error).toMatchObject({ code: "CONSOLE_CONFLICT", status: 409 })
+      expect(failed.error).toMatchObject({ code: "CONSOLE_MCP_SIGN_IN_NOT_SAVED", fix: expect.stringContaining("check its result"), status: 409 })
       expect(toolCalls).toBe(1)
       expect(otherSaves).toBeGreaterThan(5)
       expect((await records.connection("user-1", "project-1", id))?.oauth?.tokens?.refresh_token).toBe("refresh-Lucía-1")
+    })
+
+    async function signedInRace(db: Awaited<ReturnType<typeof database>>["db"]) {
+      const started = valueOf(await call(scopeOf(db), "mcp-client.connect", { server: `${origin}/mcp` }))
+      grants.set("code-4", "Lucía")
+      const id = String(valueOf(await call(scopeOf(db), "mcp-client.complete", { code: "code-4", state: new URL(String(started.authorizationUrl)).searchParams.get("state") })).id)
+      grants.delete("token-Lucía-1")
+      vi.resetModules()
+      const other: ConsoleMcpModule = await import("../src/mcp-client.ts")
+      const records = databaseConsoleMcpRecords(db, secret)
+      const racingWith = (run: () => Promise<unknown>): ConsoleMcpRecords => {
+        let raced = false
+        return {
+          ...records,
+          save: async (connection) => {
+            if (!raced) {
+              raced = true
+              await run()
+            }
+            return records.save(connection)
+          },
+        }
+      }
+      return { id, other, racingWith, records }
+    }
+
+    it("keeps the newer access token when the other instance refreshed the same refresh token after this one", async () => {
+      requireOAuth = true
+      rotateRefreshTokens = true
+      const { db } = await database()
+      const { id, other, racingWith, records } = await signedInRace(db)
+      keepRefreshTokens = true
+      const racing = racingWith(() => other.callConsoleMcpTool(scopeOf(db), { id, tool: "whoami" }))
+      const answer = valueOf(await call(scopeOf(db, { records: racing }), "mcp-client.call", { id, tool: "whoami" }))
+      expect(answer.result).toMatchObject({ content: [{ text: "Lucía", type: "text" }] })
+      const stored = (await records.connection("user-1", "project-1", id))?.oauth?.tokens
+      expect(stored).toMatchObject({ access_token: "token-Lucía-kept-2", refresh_token: "refresh-Lucía-1" })
+      expect(grants.has(String(stored?.access_token))).toBe(true)
+    })
+
+    it("does not bring back the old grant after the other instance signs in as another account and that grant is cleared", async () => {
+      requireOAuth = true
+      rotateRefreshTokens = true
+      const { db } = await database()
+      const { id, other, racingWith, records } = await signedInRace(db)
+      const racing = racingWith(async () => {
+        const scope = scopeOf(db)
+        const started = await other.reconnectConsoleMcp(scope, { id, prompt: "login" })
+        grants.set("code-5", "Ana")
+        await other.completeConsoleMcp(scope, { code: "code-5", state: new URL(String(started.authorizationUrl)).searchParams.get("state") ?? "" })
+        const ana = (await records.connection("user-1", "project-1", id))?.oauth?.tokens
+        grants.delete(String(ana?.access_token))
+        refreshTokens.get(String(ana?.refresh_token))!.used = true
+        await other.callConsoleMcpTool(scope, { id, tool: "whoami" }).catch((error: unknown) => error)
+      })
+      const answer = valueOf(await call(scopeOf(db, { records: racing }), "mcp-client.call", { id, tool: "whoami" }))
+      expect(answer.result).toMatchObject({ content: [{ text: "Lucía", type: "text" }] })
+      const stored = await records.connection("user-1", "project-1", id)
+      expect(stored?.oauth?.tokens).toBeUndefined()
+      expect(stored?.status).toBe("signed-out")
     })
   })
 
