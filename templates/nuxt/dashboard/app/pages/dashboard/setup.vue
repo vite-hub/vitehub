@@ -37,7 +37,7 @@ const { locale } = useLocale()
       </ul>
     </section>
 
-    <section class="flex flex-col gap-3">
+    <section v-if="!error" class="flex flex-col gap-3">
       <div class="flex flex-col gap-1">
         <h2 class="text-base font-semibold">{{ t`Webhook deliveries` }}</h2>
         <p class="text-sm text-pretty text-muted-foreground">
@@ -54,7 +54,7 @@ const { locale } = useLocale()
       <p v-else class="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">{{ t`No deliveries yet.` }}</p>
     </section>
 
-    <section class="flex flex-col gap-1">
+    <section v-if="!error" class="flex flex-col gap-1">
       <h2 class="text-base font-semibold">{{ t`Product analytics` }}</h2>
       <p class="text-sm text-pretty text-muted-foreground">
         {{ data?.observability.configured
