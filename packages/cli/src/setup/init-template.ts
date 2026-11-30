@@ -1,5 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 
+import { invariant } from "@vite-hub/internal/invariant"
+
 import agent from "../../../../templates/nuxt/agent/template.json" with { type: "json" }
 import dashboard from "../../../../templates/nuxt/dashboard/template.json" with { type: "json" }
 import jobs from "../../../../templates/nuxt/jobs/template.json" with { type: "json" }
@@ -33,7 +35,7 @@ export const templateRequiredFiles = ["README.md", "package.json"] as const
 export function templateVersion(): string {
   const manifest: unknown = JSON.parse(readFileSync(new URL(import.meta.resolve("@vite-hub/cli/package.json")), "utf8"))
   const version = manifest && typeof manifest === "object" ? Reflect.get(manifest, "version") : undefined
-  if (typeof version !== "string") throw new TypeError("[vitehub] The installed @vite-hub/cli package manifest has no version.")
+  invariant(typeof version === "string", "the installed @vite-hub/cli package manifest has a version")
   return version
 }
 
