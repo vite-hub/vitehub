@@ -12,12 +12,13 @@ import { fileURLToPath } from "node:url"
 import vue from "@vitejs/plugin-vue"
 import { chromium, firefox, webkit } from "playwright-core"
 import { createServer } from "vite"
+import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const root = fileURLToPath(new URL("./anchored/", import.meta.url))
 const screenshots = process.env.ANCHORED_SCREENSHOTS
 if (screenshots) mkdirSync(screenshots, { recursive: true })
 
-const server = await createServer({ configFile: false, logLevel: "warn", plugins: [vue()], root, server: { host: "127.0.0.1", port: 0 } })
+const server = await createServer({ configFile: false, logLevel: "warn", plugins: [registrySourceStyles(), vue()], root, server: { host: "127.0.0.1", port: 0 } })
 await server.listen()
 const base = server.resolvedUrls.local[0]
 after(() => server.close())

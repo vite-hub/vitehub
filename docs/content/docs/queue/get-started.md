@@ -184,7 +184,7 @@ export default defineConfig({
 
 `pnpm dev` still runs the jobs in the dev server, now with the Cloudflare rules: after a retryable failure, the handler runs again at once. [Dev delivery](/docs/queue/limits-and-errors#dev-delivery) lists the rules.
 
-Install Wrangler, the Cloudflare CLI, to deploy and read the logs:
+Install Wrangler, the Cloudflare CLI, to deploy and read the logs. With pnpm 11 or later, first [set the Wrangler builds in `allowBuilds`](/docs/frameworks-hosts/cloudflare#install-wrangler).
 
 ```bash pm [commands/install-wrangler]
 pnpm add -D wrangler

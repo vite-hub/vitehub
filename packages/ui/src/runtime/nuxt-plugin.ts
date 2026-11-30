@@ -1,6 +1,6 @@
 import { defineNuxtPlugin, useAppConfig, useRuntimeConfig, useState } from "#app";
 import { defineAsyncComponent } from "vue";
-import { provideRelativeNow } from "../components/relative-time.ts";
+import { provideRelativeNow } from "../headless/relative-time.ts";
 import { createViteHubUI, type ViteHubUIIconOptions, type ViteHubUIOptions } from "../config.ts";
 import { startRelativeClock } from "../internal/relative-now.ts";
 
