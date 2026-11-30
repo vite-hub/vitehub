@@ -413,29 +413,111 @@ function toOpenWorkflowRetryPolicy(name: string, options: WorkflowStepOptions): 
   }
 }
 
-function createOpenWorkflowProviderStep(step: OpenWorkflowStepApi, workflow: string): WorkflowProviderStep {
+const openWorkflowControlErrorNames: ReadonlySet<string> = new Set(["SleepSignal", "StaleExecutionBranchError", "StepError", "StepLimitExceededError"])
+
+function isOpenWorkflowControlError(error: unknown): boolean {
+  return error instanceof Error && openWorkflowControlErrorNames.has(error.name)
+}
+
+interface FailedStepResult {
+  "~vitehubStepError": { code?: string, message: string, name: string }
+}
+
+function toFailedStepResult(error: unknown): FailedStepResult {
+  if (!(error instanceof Error)) return { "~vitehubStepError": { message: String(error), name: "Error" } }
+  const code: unknown = Reflect.get(error, "code")
+  return { "~vitehubStepError": { ...(typeof code === "string" ? { code } : {}), message: error.message, name: error.name } }
+}
+
+function readFailedStepResult(value: unknown): Error | undefined {
+  if (typeof value !== "object" || value === null || !Object.hasOwn(value, "~vitehubStepError")) return undefined
+  // SAFETY: Only toFailedStepResult writes this key.
+  const { code, message, name } = (value as FailedStepResult)["~vitehubStepError"]
+  const error = new Error(message)
+  error.name = name
+  return code === undefined ? error : Object.assign(error, { code })
+}
+
+function createOpenWorkflowStepNames(): (name: string) => string {
+  const used = new Set<string>()
+  const nextIndex = new Map<string, number>()
+  return (name) => {
+    if (!used.has(name)) {
+      used.add(name)
+      return name
+    }
+    for (let index = nextIndex.get(name) ?? 1; ; index++) {
+      const resolved = `${name}:${index}`
+      if (used.has(resolved)) continue
+      nextIndex.set(name, index + 1)
+      used.add(resolved)
+      return resolved
+    }
+  }
+}
+
+interface OpenWorkflowExecution {
+  settle: (handler: Promise<unknown>) => Promise<unknown>
+  step: WorkflowProviderStep
+}
+
+function createOpenWorkflowExecution(step: OpenWorkflowStepApi, workflow: string, failedAttempts: (step: string) => Promise<number>): OpenWorkflowExecution {
+  let pending: { error: unknown } | undefined
+  const names = createOpenWorkflowStepNames()
+
+  function throwPending(): void {
+    if (pending) throw pending.error
+  }
+
+  async function control<T>(operation: () => Promise<T>): Promise<T> {
+    throwPending()
+    try {
+      return await operation()
+    }
+    catch (error) {
+      throwPending()
+      if (isOpenWorkflowControlError(error)) pending = { error }
+      throw error
+    }
+  }
+
   return {
-    async do(name, options, run) {
-      const output = await step.run({ name, retryPolicy: toOpenWorkflowRetryPolicy(name, options) }, async () => {
-        try {
-          return await withWorkflowStepTimeout(name, options.timeout, run)()
-        }
-        catch (error) {
-          const result = toNonRetryableStepResult(error)
-          if (result) return result
-          throw error
-        }
-      })
-      const error = readNonRetryableStepResult(output)
-      if (error) throw error
-      // SAFETY: Only a step that threw a NonRetryableError returns its result, and the check above throws for it.
-      return output as Awaited<ReturnType<typeof run>>
+    async settle(handler) {
+      const outcome = await handler.then(value => ({ value }), (error: unknown) => ({ error }))
+      throwPending()
+      if ("error" in outcome) throw outcome.error
+      return outcome.value
     },
-    sleep: async (name, milliseconds) => await step.sleep(name, `${milliseconds}ms`),
-    async waitForSignal(name, token) {
-      const received = await step.waitForSignal({ name, signal: token })
-      if (received === null) throw workflowErrorDiagnostics.WORKFLOW_SIGNAL_TIMEOUT({ name: workflow })
-      return received.data
+    step: {
+      do: async (name, options, run) => await control(async () => {
+        const stepName = names(name)
+        const { limit } = resolveWorkflowStepOptions(name, options).retries
+        const output = await step.run({ name, retryPolicy: toOpenWorkflowRetryPolicy(name, options) }, async () => {
+          try {
+            return await withWorkflowStepTimeout(name, options.timeout, run)()
+          }
+          catch (error) {
+            const result = toNonRetryableStepResult(error)
+            if (result) return result
+            if (!isOpenWorkflowControlError(error) && await failedAttempts(stepName) >= limit) return toFailedStepResult(error)
+            throw error
+          }
+        })
+        const error = readNonRetryableStepResult(output) ?? readFailedStepResult(output)
+        if (error) throw error
+        // SAFETY: Only a step that failed returns one of the results above, and the check above throws for them.
+        return output as Awaited<ReturnType<typeof run>>
+      }),
+      sleep: async (name, milliseconds) => await control(async () => {
+        names(name)
+        await step.sleep(name, `${milliseconds}ms`)
+      }),
+      waitForSignal: async (name, token) => await control(async () => {
+        names(name)
+        const received = await step.waitForSignal({ name, signal: token })
+        if (received === null) throw workflowErrorDiagnostics.WORKFLOW_SIGNAL_TIMEOUT({ name: workflow })
+        return received.data
+      }),
     },
   }
 }
@@ -473,14 +555,16 @@ export async function registerOpenWorkflowDefinition(
   runtime.definitions.set(name, definition)
   const workflow = runtime.client.defineWorkflow({ name }, async ({ input, run, step }) => {
     const stored = await runtime.backend.getWorkflowRun({ workflowRunId: run.id })
-    return await runSerializedWorkflowHandler({
+    const execution = createOpenWorkflowExecution(step, name, async stepName =>
+      (await listOpenWorkflowStepAttempts(runtime.backend, run.id)).filter(attempt => attempt.stepName === stepName && attempt.status === "failed").length)
+    return await execution.settle(runSerializedWorkflowHandler({
       id: stored?.idempotencyKey || run.id,
       name,
       payload: input,
       provider: "openworkflow",
       ...(definition.concurrency === undefined ? {} : { slots: runtime.slots(name, run.id) }),
-      step: createOpenWorkflowProviderStep(step, name),
-    }, openWorkflowDefinition)
+      step: execution.step,
+    }, openWorkflowDefinition))
   })
   runtime.workflows.set(name, workflow)
   return workflow
@@ -544,7 +628,7 @@ function toWorkflowRunStepError(error: unknown): WorkflowRunStep["error"] {
 function toWorkflowRunSteps(attempts: OpenWorkflowStepAttempt[]): WorkflowRunStep[] {
   const steps = new Map<string, WorkflowRunStep>()
   for (const attempt of attempts) {
-    const nonRetryable = readNonRetryableStepResult(attempt.output)
+    const nonRetryable = readNonRetryableStepResult(attempt.output) ?? readFailedStepResult(attempt.output)
     steps.set(attempt.stepName, {
       attempt: (steps.get(attempt.stepName)?.attempt ?? 0) + 1,
       ...(attempt.finishedAt ? { completedAt: attempt.finishedAt } : {}),
