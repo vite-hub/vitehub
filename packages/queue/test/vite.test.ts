@@ -882,9 +882,10 @@ describe("hubQueue", () => {
     await (plugin.configResolved as (config: unknown) => Promise<void>)(config as never)
 
     // SAFETY: hubQueue writes Nitro handler records with string handler paths and routes.
-    const handlers = Reflect.get(config.nitro, "handlers") as Array<{ handler: string, route?: string }>
+    const handlers = Reflect.get(config.nitro, "handlers") as Array<{ handler: string, meta?: object, route?: string }>
     const consumers = handlers.filter(handler => handler.route?.startsWith("/api/vitehub/queues/vercel/"))
     expect(consumers.map(handler => handler.route).sort()).toEqual(["/api/vitehub/queues/vercel/emails/digest", "/api/vitehub/queues/vercel/welcome"])
+    expect(consumers.map(handler => handler.meta)).toEqual([{ vitehubAuthAccess: "handler" }, { vitehubAuthAccess: "handler" }])
     expect(config).toHaveProperty(["nitro", "vercel", "functionRules", "/api/heavy"], { memory: 3009 })
     expect(config).toHaveProperty(["nitro", "vercel", "functionRules", "/api/vitehub/queues/vercel/welcome"], {
       experimentalTriggers: [{

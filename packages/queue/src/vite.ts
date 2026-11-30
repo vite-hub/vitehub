@@ -2,7 +2,7 @@ import { durabilityModuleFile } from "@vite-hub/internal/durability"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { composeNitroCloudflareProviderOutput, contributeCloudflareProviderOutput, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, hasNitroConfigContext, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { createNitroServerKit, mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
+import { createNitroServerKit, mergeNitroExternal, ownAccessHandlerMeta } from "@vite-hub/internal/nitro-kit"
 import { getHostingProvider, resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
 import { cloneRecord as cloneNitroConfig } from "@vite-hub/internal/object"
 import { resolve } from "pathe"
@@ -163,7 +163,7 @@ function addVercelQueueConsumers(kit: ReturnType<typeof createNitroServerKit>, d
   const vercel = cloneNitroConfig(kit.config.vercel)
   const functionRules = cloneNitroConfig(vercel.functionRules)
   for (const consumer of createVercelQueueConsumerRoutes(definitions)) {
-    kit.addHandler({ handler: root ? resolve(root, consumer.handler) : consumer.handler, route: consumer.route })
+    kit.addHandler({ handler: root ? resolve(root, consumer.handler) : consumer.handler, meta: { ...ownAccessHandlerMeta }, route: consumer.route })
     functionRules[consumer.route] = {
       ...cloneNitroConfig(functionRules[consumer.route]),
       experimentalTriggers: [{ consumer: consumer.consumer, topic: consumer.topic, type: "queue/v2beta" }],
