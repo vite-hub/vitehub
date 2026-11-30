@@ -1,7 +1,7 @@
 import { backoffDelay, randomUUID } from "@vite-hub/internal/browser-environment"
 
 import { syncErrors } from "../errors.ts"
-import { syncPushLimit } from "../protocol.ts"
+import { syncPushBytes, syncPushLimit } from "../protocol.ts"
 import { isProvisionalAccount, knownAccount } from "./account.ts"
 import { addedWrites, applyQueueChange, applyRowChange, storageLost } from "./storage.ts"
 import { SyncError } from "./types.ts"
@@ -93,6 +93,12 @@ interface LivePull {
 const livePullInterval = 300_000
 
 const actionName = /^[a-z]\w*$/i
+
+const encoder = new TextEncoder()
+
+function byteLength(text: string): number {
+  return encoder.encode(text).byteLength
+}
 
 function isRetryable(error: SyncError): boolean {
   return error.code === "SYNC_NETWORK" || error.code === "SYNC_SERVER_ERROR"
@@ -255,6 +261,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   let paused = false
   let wantPull = true
   let attempt = 0
+  let pushBytes = syncPushBytes
   let cancelRetry: (() => void) | undefined
   let cancelTick: (() => void) | undefined
   let running: Promise<void> | undefined
@@ -822,8 +829,8 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     }
   }
 
-  async function push(sentMeta: SyncMeta, sent: SyncQueuedWrite[]): Promise<boolean> {
-    const body: SyncPushRequest = {
+  function pushBody(sentMeta: SyncMeta, sendable: readonly SyncQueuedWrite[]): { sent: SyncQueuedWrite[], text: string, bytes: number } {
+    const head: SyncPushRequest = {
       account: sentMeta.account,
       cursor: sentMeta.cursor,
       scope: sentMeta.scope.id,
@@ -831,11 +838,33 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       ...(subset ? { where } : {}),
       paged: true,
       ...(sentMeta.after === undefined ? {} : { after: sentMeta.after }),
-      mutations: sent.map(write => toMutation(write, sentMeta)),
+      mutations: [],
     }
-    const answer = await request(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) })
+    const empty = JSON.stringify(head)
+    const sent: SyncQueuedWrite[] = []
+    const mutations: string[] = []
+    let bytes = byteLength(empty)
+    for (const write of sendable.slice(0, syncPushLimit)) {
+      const mutation = JSON.stringify(toMutation(write, sentMeta))
+      const separator = mutations.length ? 1 : 0
+      const size = byteLength(mutation) + separator
+      if (mutations.length && bytes + size > pushBytes) break
+      sent.push(write)
+      mutations.push(mutation)
+      bytes += size
+    }
+    return { sent, text: `${empty.slice(0, -2)}${mutations.join(",")}]}`, bytes }
+  }
+
+  async function push(sentMeta: SyncMeta, sendable: readonly SyncQueuedWrite[]): Promise<boolean> {
+    const { sent, text, bytes } = pushBody(sentMeta, sendable)
+    const answer = await request(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: text })
     if (!answer.ok) {
       const reason = answer.error
+      if (reason.status === 413 && sent.length > 1) {
+        pushBytes = Math.max(1, Math.floor(bytes / 2))
+        return true
+      }
       if (reason.code === "SYNC_ACCOUNT_CHANGED") {
         // The session belongs to another account now. The writes wait in the outbox for their account, and the pull
         // shows the rows of the new one.
@@ -932,7 +961,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
         }
         return
       }
-      if (!(await push(sentMeta, sendable.slice(0, syncPushLimit)))) return
+      if (!(await push(sentMeta, sendable))) return
     }
   }
 

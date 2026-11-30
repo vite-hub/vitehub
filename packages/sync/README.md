@@ -57,7 +57,7 @@ What the server guarantees:
 - An action applies all its writes, with the same checks as browser writes, in one batch with its ledger entry, or none of them. This includes its writes to other definitions with `sync(name)`: each one has the `where`, `write`, and `schema` of its own definition for the same caller. Every definition uses the one default Database, so one batch holds them all.
 - Unknown columns and a changed primary key are refused with `SYNC_INVALID`.
 - A pull reads the changed rows with a join, and a list in `where` is one `json_each()` parameter, so the number of query parameters stays below the D1 limit of 100 for any number of keys or teams. The check that the rows a write read did not change has one `json_each()` parameter for each table, also when an action reads hundreds of rows.
-- `POST` needs a JSON body of at most 1 MB from the app's own origin. Every answer has `Cache-Control: private, no-store`.
+- `POST` needs a JSON body of at most 1 MiB from the app's own origin. The client splits its queue into pushes below that size, and halves its pushes after a 413. Every answer has `Cache-Control: private, no-store`.
 
 Without a ViteHub app, make one services object, `{ db, identify, definitions }`, and pass it to `handleSyncRequest(name, definition, request, services)` from the route of each name and to `handleSyncLiveRequest(request, services)` from the live route. `definitions` has every definition by name, such as `{ todos, comments }`, for `sync(name)` in actions and for the live stream. The live route needs it: type the object as `SyncLiveServices` when you declare its type. With one object, a push wakes the live streams of its process. `db` is a Drizzle SQLite Database with `batch()`: libSQL or D1.
 
