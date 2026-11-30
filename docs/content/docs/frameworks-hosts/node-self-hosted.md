@@ -111,6 +111,11 @@ VITEHUB_PUBLIC_URL=https://shop.example.com PORT=3000 node .output/server/index.
 The value must be an `http` or `https` origin without a path. A `publicUrl` in
 the build wins over it.
 
+When a public URL is set, it is the origin of every request in production. Auth,
+Comments, Forms, and the other primitives build URLs and check origins against
+it, so a `Host` or `X-Forwarded-Host` header cannot change it. `vite dev` keeps
+the request origin.
+
 ## Run behind a reverse proxy
 
 A reverse proxy, such as Caddy or nginx, often ends HTTPS and sends plain HTTP
@@ -123,6 +128,14 @@ runs. The client address also becomes the last `X-Forwarded-For` value, which
 the proxy adds. Auth's rate limiter, `session.ipAddress`, and Rate Limit read
 it. Set `sameOriginWrites: true` to refuse browser writes with cookies that
 come from another origin.
+
+To turn on proxy trust for one deployment without a rebuild, set
+`VITEHUB_TRUST_PROXY=1` when the server starts. It does the same as
+`trustProxy: true`, and Server Env lists it with a description:
+
+```bash [Terminal]
+docker run -e VITEHUB_TRUST_PROXY=1 -e VITEHUB_PUBLIC_URL=https://shop.example.com -p 3000:3000 my-app
+```
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -195,7 +208,7 @@ export default defineConfig({
   prefix matches the path and the paths below it.
 
 ::warning
-Turn on `trustProxy` only when a proxy that you run sets `X-Forwarded-Proto`
+Turn on `trustProxy` or `VITEHUB_TRUST_PROXY` only when a proxy that you run sets `X-Forwarded-Proto`
 and overwrites `X-Forwarded-For` or appends its peer address. Keep Node reachable
 only through that proxy. If clients can supply either trusted value, they can
 make the server build `https://` URLs for plain HTTP requests or spoof the

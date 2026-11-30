@@ -1,9 +1,12 @@
 import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { configuredPublicOrigins } from "@vite-hub/runtime/internal/public-url"
 
 /** The request options of `vitehub({ trustProxy, sameOriginWrites })` that the generated Nitro plugin passes. */
 export interface RequestPolicyOptions {
   trustProxy?: boolean
   trustProxyAddress?: boolean
+  /** Make the one configured public origin, such as `VITEHUB_PUBLIC_URL`, the origin of every request. */
+  publicOrigin?: boolean
   /** Path prefixes that skip the same-origin check, or `false` for no check. */
   sameOriginWrites?: false | { exclude: string[] }
 }
@@ -84,14 +87,37 @@ function crossOriginWriteResponse(): Response {
   }, { status: 403, headers: { "cache-control": "no-store" } })
 }
 
+/** True when the `VITEHUB_TRUST_PROXY` variable of the server is `1` or `true`. It is read on each request. */
+export function trustProxyFromEnv(): boolean {
+  const value = globalThis.process?.env?.VITEHUB_TRUST_PROXY?.trim().toLowerCase()
+  return value === "1" || value === "true"
+}
+
 /**
- * Installs `vitehub({ trustProxy, sameOriginWrites })` on a Nitro app. `trustProxy` adds a `request` hook before the
- * hooks of other plugins. `sameOriginWrites` wraps `nitroApp.fetch`, the entry of every preset, so a cross-origin
- * write gets 403 before any middleware or route runs.
+ * Sets the protocol and host of the event URL to the one configured public origin, such as `VITEHUB_PUBLIC_URL`, so
+ * Auth and the other primitives build URLs and check origins against it, not against the Host header.
+ */
+export function usePublicOrigin(event: RequestEventLike): void {
+  const origins = configuredPublicOrigins()
+  if (origins.length !== 1) return
+  const origin = new URL(origins[0]!)
+  event.url.protocol = origin.protocol
+  event.url.hostname = origin.hostname
+  event.url.port = origin.port
+}
+
+/**
+ * Installs `vitehub({ trustProxy, sameOriginWrites })` on a Nitro app. A `request` hook runs before the hooks of other
+ * plugins: it trusts the proxy headers when `trustProxy` or `VITEHUB_TRUST_PROXY` is on, then applies `publicOrigin`.
+ * `sameOriginWrites` wraps `nitroApp.fetch`, the entry of every preset, so a cross-origin write gets 403 before any
+ * middleware or route runs.
  */
 export function installRequestPolicy(nitroApp: NitroAppLike, options: RequestPolicyOptions): void {
-  if (options.trustProxy && nitroApp.hooks) {
-    const hook = options.trustProxyAddress ? trustProxyHeaders : trustForwardedProto
+  if (nitroApp.hooks) {
+    const hook: RequestHook = (event) => {
+      if (options.trustProxy || trustProxyFromEnv()) (options.trustProxyAddress ? trustProxyHeaders : trustForwardedProto)(event)
+      if (options.publicOrigin) usePublicOrigin(event)
+    }
     const requestHooks = nitroApp.hooks._hooks?.request
     if (Array.isArray(requestHooks)) requestHooks.unshift(hook)
     else nitroApp.hooks.hook("request", hook)

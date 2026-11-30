@@ -53,7 +53,7 @@ import { defaultHealthRoute, healthVitePlugin, type HealthOptions } from "./heal
 import { resolveDeployManifest, writeIndexNowKeyFile, type DeployOptions } from "./deploy-options.ts"
 import { viteHubSeoPlugin, type SeoOptions } from "./seo/vite.ts"
 import { envStartCheckVitePlugin } from "./env-start-check-vite.ts"
-import { requestPolicyVitePlugin, type SameOriginWritesOptions } from "./request-policy-vite.ts"
+import { requestPolicyVitePlugin, trustProxyEnvPlugin, type SameOriginWritesOptions } from "./request-policy-vite.ts"
 import { resolveSecurityPolicy, type SecurityOptions } from "./security-vite.ts"
 import { redirectsVitePlugin, resolveRedirectsPolicy, type RedirectsOptions } from "./redirects-vite.ts"
 import { staleChunkReloadVitePlugin } from "./stale-chunk-reload.ts"
@@ -562,7 +562,8 @@ export interface ViteHubOptions {
    * the first `X-Forwarded-Proto` value is `https` and the server sees `http:`, the request URL becomes `https:` before
    * any middleware or route runs, so URLs built from the request start with `https://`. On the Node host only, the client
    * address becomes the last `X-Forwarded-For` value, which the proxy adds. It never reads `X-Forwarded-Host`.
-   * Turn it on only when a proxy that you run sets the trusted headers. Default: `false`.
+   * Turn it on only when a proxy that you run sets the trusted headers. Set `VITEHUB_TRUST_PROXY=1` on the server, such
+   * as with `docker run -e`, to turn it on for one deployment without a rebuild. Default: `false`.
    */
   trustProxy?: boolean
   /**
@@ -1700,6 +1701,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
           ...options.env?.runtimeImports,
         },
       })
+  if (envPlugin) plugins.push(trustProxyEnvPlugin())
   if (options.agent && envPlugin) {
     // Read the root and declarations after ordinary config hooks. The pre plugin's
     // post config hook declares Channel Env before this registry hook runs.
@@ -1757,7 +1759,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   plugins.push(resultErrorVitePlugin())
   plugins.push(evlogBridgeVitePlugin())
   const security = resolveSecurityPolicy(options.security)
-  if (options.trustProxy || options.sameOriginWrites || security) plugins.push(requestPolicyVitePlugin(host, options, security))
+  plugins.push(requestPolicyVitePlugin(host, options, security))
   if (options.health) {
     const resolvedKV = options.kv && kvVite ? kvVite.resolveKVViteConfig(configuredKV, { hosting: kvHosting }).kv : false
     plugins.push(healthVitePlugin(options.health === true ? {} : options.health, {

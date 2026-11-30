@@ -126,6 +126,20 @@ describe("Auth option resolution", () => {
     expect(callback).toHaveBeenCalledOnce()
   })
 
+  it("gives a Definition callback VITEHUB_PUBLIC_URL as requestOrigin, not the Host or forwarded headers", () => {
+    vi.stubEnv("VITEHUB_PUBLIC_URL", "https://shop.example.com")
+    try {
+      const callback = vi.fn(({ requestOrigin }: AuthRuntimeContext) => ({ baseURL: requestOrigin, secret: "callback-secret", advanced: { trustedProxyHeaders: true } }))
+      const request = new Request("http://10.0.0.5:3000/api/auth", { headers: { "x-forwarded-host": "evil.test", "x-forwarded-proto": "http" } })
+      const resolved = resolveAuthOptions(defineAuth(callback), { request })
+      expect(resolved.providerOptions.baseURL).toBe("https://shop.example.com")
+      expect(callback).toHaveBeenCalledWith(expect.objectContaining({ requestOrigin: "https://shop.example.com" }))
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it("keeps static request origins and avoids loading unused runtime environment", () => {
     const env = vi.fn(() => { throw new Error("Unused environment must not load") })
     const definition = defineAuth({ appName: "ViteHub", trustedOrigins: ["https://trusted.example.com"] })

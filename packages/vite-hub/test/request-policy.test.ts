@@ -3,14 +3,17 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { H3Event } from "h3"
-import { describe, expect, it } from "vitest"
+import { resolveConfig } from "vite"
+import type { Plugin } from "vite"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { getRequestIP } from "h3"
 
 import { getStandardContext, installStandardContext } from "../src/_internal/runtime/internal/h3.ts"
 
 import { installRequestPolicy, isCrossOriginWrite, trustForwardedProto, trustProxyHeaders } from "../src/_internal/runtime/request-policy.ts"
-import { renderRequestPolicyNitroPlugin, requestPolicyVitePlugin } from "../src/request-policy-vite.ts"
+import { hubEnv } from "@vite-hub/env/vite"
+import { renderRequestPolicyNitroPlugin, requestPolicyVitePlugin, trustProxyEnvPlugin } from "../src/request-policy-vite.ts"
 
 function post(url: string, headers: Record<string, string>, method = "POST"): Request {
   return new Request(url, { method, headers })
@@ -138,23 +141,76 @@ describe("installRequestPolicy", () => {
     expect(getRequestIP(event)).toBe("198.51.100.7")
   })
 
-  it("puts the trustProxy hook before the request hooks of other plugins, and changes nothing when both are off", () => {
+  it("puts the request hook before the request hooks of other plugins, and keeps fetch when sameOriginWrites is off", () => {
     const { app, requestHooks } = nitroApp()
+    const [pluginHook] = requestHooks
     const fetch = app.fetch
     installRequestPolicy(app, { trustProxy: false, sameOriginWrites: false })
     expect(app.fetch).toBe(fetch)
-    expect(requestHooks).toHaveLength(1)
+    expect(requestHooks).toHaveLength(2)
+    expect(requestHooks[1]).toBe(pluginHook)
+    const request = new Request("http://app.test/", { headers: { "x-forwarded-proto": "https" } })
+    const event = new H3Event(request)
+    const [hook] = requestHooks
+    if (typeof hook !== "function") throw new TypeError("Missing request hook")
+    hook(event)
+    expect(event.url.protocol).toBe("http:")
+  })
+})
 
-    installRequestPolicy(app, { trustProxy: true, trustProxyAddress: true, sameOriginWrites: false })
-    expect(requestHooks[0]).toBe(trustProxyHeaders)
-    expect(app.fetch).toBe(fetch)
+describe("runtime proxy trust and public origin", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  function install(options: Parameters<typeof installRequestPolicy>[1]) {
+    const requestHooks: unknown[] = []
+    installRequestPolicy({ hooks: { _hooks: { request: requestHooks }, hook: (_name: "request", handler: unknown) => requestHooks.push(handler) } }, options)
+    return (url: string, headers: Record<string, string> = {}) => {
+      const request = new Request(url, { headers })
+      Object.defineProperty(request, "ip", { configurable: true, value: "10.0.0.2" })
+      const event = new H3Event(request)
+      for (const hook of requestHooks) if (typeof hook === "function") hook(event)
+      return { href: event.url.href, ip: getRequestIP(event) }
+    }
+  }
+
+  const forwarded = { "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https" }
+
+  it("ignores forwarded headers by default and trusts them when VITEHUB_TRUST_PROXY is on, read on each request", () => {
+    const request = install({ trustProxyAddress: true })
+    expect(request("http://app.test/api/me", forwarded)).toEqual({ href: "http://app.test/api/me", ip: "10.0.0.2" })
+    for (const value of ["1", "true", " TRUE "]) {
+      vi.stubEnv("VITEHUB_TRUST_PROXY", value)
+      expect(request("http://app.test/api/me", forwarded)).toEqual({ href: "https://app.test/api/me", ip: "203.0.113.9" })
+    }
+    for (const value of ["", "0", "false", "yes"]) {
+      vi.stubEnv("VITEHUB_TRUST_PROXY", value)
+      expect(request("http://app.test/api/me", forwarded)).toEqual({ href: "http://app.test/api/me", ip: "10.0.0.2" })
+    }
+  })
+
+  it("trusts only the forwarded protocol off the Node host", () => {
+    vi.stubEnv("VITEHUB_TRUST_PROXY", "1")
+    expect(install({})("http://app.test/", forwarded)).toEqual({ href: "https://app.test/", ip: "10.0.0.2" })
+  })
+
+  it("makes VITEHUB_PUBLIC_URL the request origin, whatever the Host and forwarded headers say", () => {
+    vi.stubEnv("VITEHUB_PUBLIC_URL", "https://shop.example.com")
+    const request = install({ publicOrigin: true })
+    expect(request("http://10.0.0.5:3000/api/me?x=1", { "x-forwarded-host": "evil.test", "x-forwarded-proto": "http" }).href).toBe("https://shop.example.com/api/me?x=1")
+    expect(install({})("http://10.0.0.5:3000/api/me").href).toBe("http://10.0.0.5:3000/api/me")
+    vi.stubEnv("VITEHUB_PUBLIC_URL", "")
+    expect(request("http://10.0.0.5:3000/api/me").href).toBe("http://10.0.0.5:3000/api/me")
   })
 })
 
 describe("request policy Vite plugin", () => {
   it("passes the resolved options to the generated Nitro plugin", () => {
     expect(renderRequestPolicyNitroPlugin({ trustProxy: true, sameOriginWrites: { exclude: ["/hooks"] } }))
-      .toContain(`installRequestPolicy(nitroApp, {"trustProxy":true,"sameOriginWrites":{"exclude":["/hooks"]}})`)
+      .toContain(`installRequestPolicy(nitroApp, { ...{"trustProxy":true,"sameOriginWrites":{"exclude":["/hooks"]}}, publicOrigin: !import.meta.dev })`)
+    expect(renderRequestPolicyNitroPlugin({ trustProxy: false, trustProxyAddress: true, sameOriginWrites: false }))
+      .toContain(`installRequestPolicy(nitroApp, { ...{"trustProxy":false,"trustProxyAddress":true,"sameOriginWrites":false}, publicOrigin: !import.meta.dev })`)
   })
 
   it.each(["node", "cloudflare", "netlify", "vercel", "deno"] as const)("registers the %s policy before configured async plugins", async (host) => {
@@ -170,4 +226,19 @@ describe("request policy Vite plugin", () => {
       await rm(root, { force: true, recursive: true })
     }
   })
+})
+
+it("declares VITEHUB_TRUST_PROXY in Server Env with a description", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-trust-proxy-env-"))
+  try {
+    // SAFETY: hubEnv uses the same Vite plugin API across workspace peer dependency contexts.
+    await resolveConfig({ root, configFile: false, plugins: [trustProxyEnvPlugin(), hubEnv() as Plugin] }, "build")
+    const { describeServerEnv } = await import(join(root, ".vitehub", "env", "description.mjs")) as { describeServerEnv: () => { entries: { path?: string, description?: string, names?: string[] }[] } }
+    const entry = describeServerEnv().entries.find(item => item.path === "env.server.vitehub.trustProxy")
+    expect(entry).toMatchObject({ names: ["VITEHUB_TRUST_PROXY"], required: false, secret: false })
+    expect(entry?.description).toMatch(/proxy/i)
+  }
+  finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

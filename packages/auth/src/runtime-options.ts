@@ -264,8 +264,10 @@ export function resolveAuthOptions(
   const usesContext = !request || callback
   const env = usesContext ? input.env?.(input.event) ?? {} : {}
   const client = request && clientRequest(request)
-  const clientUrlOrigin = client ? new URL(client.url).origin : undefined
-  const proxiedOrigin = client ? forwardedRequestOrigin(client) : undefined
+  // A configured public origin, such as `VITEHUB_PUBLIC_URL`, is the request origin. The Host and forwarded headers cannot change it.
+  const publicOrigin = client ? resolvePublicUrl({ request: client, configuredOnly: true }) : undefined
+  const clientUrlOrigin = client ? publicOrigin ?? new URL(client.url).origin : undefined
+  const proxiedOrigin = client ? publicOrigin ?? forwardedRequestOrigin(client) : undefined
   const resolveAt = (origin: string | undefined) => {
     const context: AuthRuntimeContext = {
       env,
