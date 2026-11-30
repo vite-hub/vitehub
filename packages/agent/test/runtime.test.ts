@@ -3,6 +3,7 @@ import { asUnknownBoundary, isRuntimeRecord } from "../src/internal/runtime-type
 import { generateKeyPairSync } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import * as v from "valibot"
+import type { UIMessage, UIMessageStreamOnEndCallback } from "ai"
 
 import { createMessage, getMessageText } from "@vite-hub/agent"
 import { createExecutionContext, createTraceEventLog, deriveTraceRuns, ViteHubError } from "@vite-hub/runtime"
@@ -12679,21 +12680,30 @@ describe("agent message protocol", () => {
       })
 
       // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
-      const stream = await streamAgentTrigger(agent, {
+      const { uiMessageStreamFromResponse } = await import("../src/stream-output.ts")
+      const userMessage: UIMessage = { id: "user-1", role: "user", parts: [{ type: "text", text: "Say pong only." }] }
+      const onFinish = vi.fn<UIMessageStreamOnEndCallback<UIMessage>>()
+      const response = await streamAgentTrigger(agent, {
         memo: vi.fn(),
         runtime: "unknown",
         waitUntil: vi.fn(),
       }, "chat.message", {
         messages: [createMessage({ role: "user", text: "Say pong only." })],
-      }, { output: "ui-message-stream" }) as ReadableStream<never>
+      }, { onFinish, originalMessages: [userMessage] })
+      expect(response).toBeInstanceOf(Response)
       const messages = []
-      for await (const message of readUIMessageStream({ stream })) {
+      for await (const message of readUIMessageStream({ stream: uiMessageStreamFromResponse(response as Response & { body: ReadableStream<Uint8Array> }) as ReadableStream<never> })) {
         messages.push(message)
       }
 
       expect(messages.at(-1)?.parts).toEqual([
         { providerMetadata: undefined, state: "done", text: "pong", type: "text" },
       ])
+      expect(onFinish).toHaveBeenCalledOnce()
+      const finished = onFinish.mock.calls[0]![0]
+      expect(finished.isAborted).toBe(false)
+      expect(finished.responseMessage).toMatchObject({ id: "assistant-1", role: "assistant", parts: [{ text: "pong", type: "text" }] })
+      expect(finished.messages.map(message => message.id)).toEqual(["user-1", "assistant-1"])
     })
 
     it("queues discovered agent runs as Workflow Runs by default", async () => {
