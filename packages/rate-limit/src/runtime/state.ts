@@ -20,6 +20,7 @@ export interface RateLimitKVRuntime {
 }
 
 let runtimeConfig: RateLimitRuntimeConfig = { driver: "memory" }
+let prerendering = false
 let kvRuntime: RateLimitKVRuntime | undefined
 let activeDriver: Promise<RateLimitRuntimeConfig["driver"]> | undefined
 const runtimeLimiters = new Map<string, Map<string, RateLimiter>>()
@@ -30,11 +31,16 @@ function limiters(): Map<string, Map<string, RateLimiter>> {
 }
 
 /** `kv` needs the KV store of the app in `kv`. Other drivers ignore it. */
-export function setRateLimitRuntimeConfig(config: RateLimitRuntimeConfig, kv?: RateLimitKVRuntime): void {
+export function setRateLimitRuntimeConfig(config: RateLimitRuntimeConfig, kv?: RateLimitKVRuntime, prerender = false): void {
   runtimeConfig = config
+  prerendering = prerender
   kvRuntime = kv
   activeDriver = undefined
   runtimeLimiters.clear()
+}
+
+export function isRateLimitPrerender(): boolean {
+  return prerendering
 }
 
 /** In app tests, Rate Limit counts in memory for the current test, whatever the host. */

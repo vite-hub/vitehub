@@ -1,4 +1,5 @@
 import discoveredDefinition from "#vitehub/auth/definition"
+import { configuredPublicOrigins } from "@vite-hub/runtime/internal/public-url"
 import { betterAuth, getBaseURL } from "better-auth"
 import { isDevelopmentServer, resolveAuthOptions, trustsProxyHeaders } from "./runtime-options.ts"
 import { throwAuthenticationProviderError } from "./errors.ts"
@@ -9,7 +10,7 @@ import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { authRequestEvent } from "./request.ts"
 
 import type { AuthRuntimeEnvResolver } from "./runtime-state.ts"
-import type { PublicUrlConfig, ViteHubContext } from "@vite-hub/runtime"
+import type { ViteHubContext } from "@vite-hub/runtime"
 import type {
   AuthBetterAuthRuntimeOptions,
   AuthDefinition,
@@ -18,15 +19,12 @@ import type {
   ViteHubAuth,
 } from "./types.ts"
 
-declare const __VITEHUB_PUBLIC_URL__: PublicUrlConfig | undefined
-
 function hasRequestRuntimeOptions(definition: AuthDefinition): boolean {
   return typeof definition.options === "function" || trustsProxyHeaders(definition.options)
 }
 
 function hasConfiguredPublicUrl(): boolean {
-  return typeof __VITEHUB_PUBLIC_URL__ !== "undefined"
-    && Boolean(__VITEHUB_PUBLIC_URL__?.url || Object.keys(__VITEHUB_PUBLIC_URL__?.agents ?? {}).length)
+  return configuredPublicOrigins().length > 0
 }
 
 export function envResolverFor(definition: AuthDefinition): AuthRuntimeEnvResolver | undefined {
@@ -76,8 +74,6 @@ function cachedAuth<TAuth>(definition: AuthDefinition): TAuth {
   return state.auth as TAuth
 }
 
-// Better Auth builds its endpoints and context once per instance. Keep a few instances of one Definition, because a
-// callback that creates new functions or adapters on each request gives a new key on each request.
 const maxRequestProviders = 16
 
 /** The instance for these resolved options. Requests with an equal key share it; others get their own. */
@@ -100,7 +96,6 @@ export function requestProvider(
   const auth = createAuthenticationProvider<ViteHubAuth>(resolved.providerOptions)
   providers.set(key, auth)
   if (providers.size > maxRequestProviders) providers.delete(providers.keys().next().value!)
-  // A failed setup is not kept: the next request builds the instance again.
   const owner = providers
   void (async () => {
     try {

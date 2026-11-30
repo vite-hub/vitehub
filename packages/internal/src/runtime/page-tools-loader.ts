@@ -3,7 +3,7 @@ import { appearEffect, createSpring, installMotion, pressEffect, springs, writeM
 import { mountViteHubPageAccount, viteHubPageExitMenu } from "./page-account.ts"
 import { invariant } from "../invariant.ts"
 import { closeViteHubPagePill, dragViteHubPageDock, mountViteHubPagePill, storedViteHubPageDock, viteHubPageHexagonSize, viteHubPagePillStyles, viteHubPageSvgIcon, viteHubPillMotion } from "./page-pill.ts"
-import { createViteHubPageWindow, dockViteHubPageWindows } from "./page-tools-window.ts"
+import { createViteHubPageWindow, dockViteHubPageWindows, hideViteHubPageWindows, viteHubPageWindowShown, watchViteHubPageWindows } from "./page-tools-window.ts"
 import type { ViteHubPageToolsDock, ViteHubPageWindow, ViteHubPageWindowOptions } from "./page-tools-window.ts"
 
 export { viteHubPageToolsEdgeAt } from "./page-pill.ts"
@@ -456,6 +456,7 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
       ...(account && !account.guest ? { menu: (button: HTMLButtonElement) => viteHubPageExitMenu({ account, button, turnOff: { label: `Turn off ${controls.label}`, press: exit }, canExit, signal: pillController.signal }) } : {}),
     },
     onPlace: dockViteHubPageWindows,
+    windows: { shown: viteHubPageWindowShown, hide: hideViteHubPageWindows, watch: watchViteHubPageWindows },
     ...(controls === defaultPill ? { markOnly: { active: pageAsksForMark, watch: watchPageAsk, opened: turnedOn } } : {}),
     signal: pillController.signal,
   })
