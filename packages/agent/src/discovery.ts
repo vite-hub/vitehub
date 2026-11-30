@@ -562,7 +562,7 @@ export async function assertAgentDefaultExport(definition: Pick<DiscoveredAgentD
   const source = readFileSync(file, "utf8")
   if (exportNames(source, file).includes("default")) {
     if (!/\.(?:m)?ts$/i.test(file)) return
-    const { code } = await transformWithOxc(source, file, { sourcemap: false })
+    const { code } = await transformWithOxc(source, file, { sourcemap: false, tsconfig: false })
     if (exportNames(code, file).includes("default")) return
   }
   if (!/\.m[jt]s$/i.test(file)) {

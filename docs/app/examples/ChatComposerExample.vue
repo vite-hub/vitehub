@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { PromptInputSubmit } from "@vite-hub/ui";
+import type { PromptInputSubmitEvent } from "@vite-hub/ui";
 import type { ChatStatus, UIMessage } from "ai";
 import { onBeforeUnmount, ref } from "vue";
 
@@ -9,7 +9,7 @@ const status = ref<ChatStatus>("ready");
 let timeout: ReturnType<typeof setTimeout> | undefined;
 
 // The preview uses a local reply. In an application, call `sendMessage()` from `useChat()`.
-function submit({ text }: PromptInputSubmit) {
+function submit({ text }: PromptInputSubmitEvent) {
   messages.value = [
     ...messages.value,
     { id: `user-${messages.value.length}`, role: "user", parts: [{ type: "text", text }] },

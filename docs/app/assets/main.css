@@ -1,5 +1,10 @@
 /* ViteHub styles on top of the @vite-hub/docs theme. */
 
+/* The registry items draw Lucide icons as components. The docs draw every Lucide icon at 1.5px, as `docs.icons.stroke` does for the Nuxt UI icons. */
+svg.lucide {
+  stroke-width: 1.5;
+}
+
 /* The Reference page lays its package tables out as cards on phones, with each cell labeled by its column. */
 @media (max-width: 640px) {
   [data-path="/docs/reference"] .docs-content table,

@@ -7,12 +7,11 @@ import ConsolePropertyList from "./console-property-list.vue";
 
 const props = defineProps<{
   entry: ServerEnvDescriptionEntry;
-  /** The result of the last status check, when the page ran one. */
   status?: { label: string; tone: "error" | "neutral" | "success" | "warning" };
-  /** The host variable name that supplied the value, from the last status check. */
   suppliedBy?: string;
 }>();
 const properties = computed(() => [
+  ...(props.entry.description ? [{ label: "Description", value: props.entry.description }] : []),
   {
     label: "Source",
     value:

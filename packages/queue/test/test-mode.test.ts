@@ -32,7 +32,7 @@ it("records valid sends and deferred sends without a provider or handler, and re
   expect(sendError).toBeUndefined()
   dynamicQueue.defer("welcome", { userId: 2 })
   await Promise.all(pending)
-  const queue = await dynamicQueue.use("digest")
+  const queue = dynamicQueue.use("digest")
   const [error, sent] = await queue.sendBatch([{ body: { day: 1 }, delay: undefined }], { delay: "5s" })
 
   expect(error).toBeUndefined()
@@ -49,18 +49,33 @@ it("records valid sends and deferred sends without a provider or handler, and re
   expect(mode.peek("queue")).toBeUndefined()
 })
 
+it("returns a client before the runtime config exists, and reads the config on the first send", async () => {
+  setQueueRuntimeConfig(false)
+  const queue = dynamicQueue.use("welcome")
+  setQueueRuntimeConfig({ driver: "vercel" }, createClient)
+
+  expect(queue.provider).toBe("local")
+  const [error, sent] = await queue.send({ userId: 1 })
+
+  expect(error).toBeUndefined()
+  expect(mode.peek("queue")).toMatchObject([{ id: sent?.messageId, payload: { userId: 1 }, queue: "welcome" }])
+})
+
 it("rejects disabled Queues and unknown Definitions", async () => {
   setQueueRuntimeConfig(false)
-  await expect(dynamicQueue.use("welcome")).rejects.toMatchObject({ code: "QUEUE_DISABLED" })
+  expect(() => dynamicQueue.use("welcome").provider).toThrow(expect.objectContaining({ code: "QUEUE_DISABLED" }))
+  await expect(dynamicQueue.use("welcome").send({})).rejects.toMatchObject({ code: "QUEUE_DISABLED" })
   await expect(dynamicQueue.send("welcome", {})).rejects.toMatchObject({ code: "QUEUE_DISABLED" })
   setQueueRuntimeConfig({ driver: "cloudflare" })
   await expect(dynamicQueue.send("misspelled", {})).rejects.toMatchObject({ code: "QUEUE_DEFINITION_NOT_FOUND" })
+  const misspelled = dynamicQueue.use("misspelled")
+  await expect(misspelled.sendBatch([{ body: {} }])).rejects.toMatchObject({ code: "QUEUE_DEFINITION_NOT_FOUND" })
   expect(mode.peek("queue")).toBeUndefined()
 })
 
 it.each<QueueDriver>(["local", "vercel"])("deduplicates %s sends and batches by Queue and idempotency key until reset", async (provider) => {
   setQueueRuntimeConfig({ driver: provider })
-  const queue = await dynamicQueue.use("welcome")
+  const queue = dynamicQueue.use("welcome")
   const [error, first] = await queue.send({ userId: 1 }, { idempotencyKey: "signup" })
   expect(error).toBeUndefined()
   expect(await queue.send({ userId: 2 }, { idempotencyKey: "signup" })).toEqual([undefined, first])
@@ -73,7 +88,7 @@ it.each<QueueDriver>(["local", "vercel"])("deduplicates %s sends and batches by 
   expect(batch?.[0]).toEqual(first)
   expect(batch?.[2]).toEqual(batch?.[1])
 
-  const otherQueue = await dynamicQueue.use("digest")
+  const otherQueue = dynamicQueue.use("digest")
   await otherQueue.send({ userId: 6 }, { idempotencyKey: "signup" })
   await queue.send({ userId: 7 })
   await queue.send({ userId: 7 })
@@ -99,7 +114,7 @@ it.each<[QueueDriver, QueueEnqueueOptions]>([
   ["local", { region: "iad1" }],
 ])("preserves %s option validation in sends and batches (%j)", async (provider, options) => {
   setQueueRuntimeConfig({ driver: provider })
-  const queue = await dynamicQueue.use("welcome")
+  const queue = dynamicQueue.use("welcome")
   expect(await queue.send({}, options)).toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION" }, undefined])
   expect(await queue.sendBatch([{ body: {} }], options)).toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION" }, undefined])
   expect(mode.peek("queue")).toBeUndefined()
@@ -111,7 +126,7 @@ it("uses the configured local delivery rules", async () => {
 })
 
 it("rejects a batch item with an explicitly undefined legacy timing key", async () => {
-  const queue = await dynamicQueue.use("welcome")
+  const queue = dynamicQueue.use("welcome")
   expect(await queue.sendBatch([{ body: {} }, { body: {}, delaySeconds: undefined } as never])).toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION" }, undefined])
   expect(mode.peek("queue")).toBeUndefined()
 })

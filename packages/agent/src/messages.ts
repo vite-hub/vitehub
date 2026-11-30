@@ -378,7 +378,7 @@ export type StreamEvent =
   | { activity?: AgentActivity, durationMs?: number, error?: string, id: string, messageId?: string, name: string, output?: unknown, title?: string, type: "tool-result" }
   | { id: string, input?: unknown, messageId?: string, name: string, reason?: string, toolCallId?: string, type: "approval-request" }
   | { approved: boolean, decidedAt?: Date | string, id: string, messageId?: string, reason?: string, type: "approval-decision" }
-  | { error: string, id?: string, messageId?: string, recoverable?: boolean, type: "error" }
+  | { code?: "AGENT_MODEL_GATEWAY_UNAUTHENTICATED", error: string, id?: string, messageId?: string, recoverable?: boolean, type: "error" }
   | { messageId?: string, usageRecord: AgentUsageRecord, type: "usage" }
   | { messageId?: string, reason?: string, type: "finish" }
 
