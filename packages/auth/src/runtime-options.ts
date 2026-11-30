@@ -5,6 +5,7 @@ import { getAuthTables } from "better-auth/db"
 import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { isRecord as isPlainObject } from "@vite-hub/internal/object"
 import { resolvePublicUrl } from "@vite-hub/runtime"
+import { configuredAppOrigin } from "@vite-hub/runtime/internal/public-url"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { resolveAuthMountPath } from "./application-path.ts"
 import { createAdminClaimPlugin, readAdminClaim } from "./admin-claim.ts"
@@ -267,8 +268,7 @@ export function resolveAuthOptions(
   const usesContext = !request || callback
   const env = usesContext ? input.env?.(input.event) ?? {} : {}
   const client = request && clientRequest(request)
-  // A configured public origin, such as `VITEHUB_PUBLIC_URL`, is the request origin. The Host and forwarded headers cannot change it.
-  const publicOrigin = client ? resolvePublicUrl({ request: client, configuredOnly: true }) : undefined
+  const publicOrigin = client ? configuredAppOrigin(client) : undefined
   const clientUrlOrigin = client ? publicOrigin ?? new URL(client.url).origin : undefined
   const proxiedOrigin = client ? publicOrigin ?? forwardedRequestOrigin(client) : undefined
   const resolveAt = (origin: string | undefined) => {
@@ -301,7 +301,7 @@ export function resolveAuthOptions(
   let requestRuntimeOptions = (callback ? declared : {}) as AuthRuntimeOptions & Record<string, unknown>
   if (client) {
     const requestOrigin = trusted && proxiedOrigin ? proxiedOrigin : client.url
-    const baseURL = requestRuntimeOptions.baseURL || resolvePublicUrl({ request: { url: requestOrigin } })
+    const baseURL = requestRuntimeOptions.baseURL || publicOrigin || resolvePublicUrl({ request: { url: requestOrigin } })
     if (!baseURL) {
       throw authErrorDiagnostics.AUTH_R0022({ message: `[vitehub] The request host ${new URL(requestOrigin).host} is not an origin of vitehub({ publicUrl }), so Auth has no base URL.` })
     }

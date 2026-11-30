@@ -111,10 +111,10 @@ VITEHUB_PUBLIC_URL=https://shop.example.com PORT=3000 node .output/server/index.
 The value must be an `http` or `https` origin without a path. A `publicUrl` in
 the build wins over it.
 
-When a public URL is set, it is the origin of every request in production. Auth,
-Comments, Forms, and the other primitives build URLs and check origins against
-it, so a `Host` or `X-Forwarded-Host` header cannot change it. `vite dev` keeps
-the request origin.
+When one public origin is configured, production routes see it in `event.url`.
+Auth, Comments, and Forms use it to build URLs and check browser origins. The
+Console still checks the incoming host before serving `/_vitehub`. `vite dev`
+keeps the request origin.
 
 ## Run behind a reverse proxy
 

@@ -90,7 +90,7 @@ import {
 import type { DurableSockets, LocalRequestOptions, RealtimeDurableObjectNamespace, RealtimeRoomRequestResult } from "../request.ts"
 import { hasNativeCloudflareSql } from "../cloudflare-sql.ts"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
-import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { requestLog } from "@vite-hub/internal/runtime/request-log"
 import { logRealtime, realtimeRoomFields, realtimeRoomLabel } from "../log.ts"
 import type { RealtimeLogFields } from "../log.ts"
@@ -572,7 +572,7 @@ async function identify(request: Request, event: H3Event, definitionName: string
     return user
   }
   const origin = request.headers.get("origin")
-  const foreign = !!origin && origin !== forwardedRequestOrigin(request)
+  const foreign = !!origin && origin !== applicationRequestOrigin(request)
   const readsCallbackSession = typeof definition.authorize === "function" && !definition.identify && !!origin && (!foreign || !definition.origins)
   if (foreign && !readsCallbackSession && !(await refusing("origin", () => definition.origins?.({ definition: definitionName, event, origin, request })))) {
     throw refusal("origin", new HTTPError({ status: 403, message: "Realtime requests must come from the application origin." }))

@@ -8,6 +8,7 @@ import type { Plugin } from "vite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { getRequestIP } from "h3"
+import { applicationRequestOrigin, matchesPublicOrigin } from "@vite-hub/internal/runtime/request-origin"
 
 import { getStandardContext, installStandardContext } from "../src/_internal/runtime/internal/h3.ts"
 
@@ -124,6 +125,27 @@ describe("installRequestPolicy", () => {
 
     expect((await app.fetch(post("https://app.test/api/notes", { cookie: "session=1", origin: "https://app.test" }))).status).toBe(200)
     expect(calls).toHaveLength(1)
+  })
+
+  it("uses the public origin before the request hook and preserves the incoming host after it", async () => {
+    const { app, requestHooks } = nitroApp()
+    const origin = "https://shop.example.com"
+    vi.stubEnv("VITEHUB_PUBLIC_URL", origin)
+    try {
+      installRequestPolicy(app, { publicOrigin: true, sameOriginWrites: { exclude: [] } })
+      const request = post("http://upstream.example.com/api/notes", { cookie: "session=1", origin })
+      expect((await app.fetch(request)).status).toBe(200)
+      const event = new H3Event(request)
+      const [hook] = requestHooks
+      if (typeof hook !== "function") throw new TypeError("Missing request hook")
+      hook(event)
+      expect(event.url.origin).toBe(origin)
+      expect(applicationRequestOrigin(request)).toBe(origin)
+      expect(matchesPublicOrigin(request, [origin])).toBe(false)
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it("keeps the host's client address when only forwarded protocol is trusted", () => {

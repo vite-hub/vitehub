@@ -2,6 +2,18 @@ function firstHeaderValue(headers: Headers, name: string): string | undefined {
   return headers.get(name)?.split(",", 1)[0]?.trim() || undefined
 }
 
+const applicationOriginKey = Symbol.for("vitehub.request.application-origin")
+const requestGlobals: typeof globalThis & { [applicationOriginKey]?: WeakMap<object, string> } = globalThis
+
+export function setApplicationRequestOrigin(request: Pick<Request, "headers" | "url">, origin: string): void {
+  const origins = requestGlobals[applicationOriginKey] ??= new WeakMap<object, string>()
+  origins.set(request, origin)
+}
+
+export function applicationRequestOrigin(request: Pick<Request, "headers" | "url">): string {
+  return requestGlobals[applicationOriginKey]?.get(request) ?? forwardedRequestOrigin(request)
+}
+
 /**
  * The origin that the client used for `request`. A TLS-terminating proxy sends the client scheme in
  * `X-Forwarded-Proto` and the client host in `X-Forwarded-Host`. Each proxy appends its value, so the first value wins.

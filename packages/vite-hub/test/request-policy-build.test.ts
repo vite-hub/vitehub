@@ -1,3 +1,7 @@
+import { readdir } from "node:fs/promises"
+import { join } from "node:path"
+
+import { Miniflare } from "miniflare"
 import { createBuilder } from "vite"
 import { describe, expect, it } from "vitest"
 
@@ -20,7 +24,7 @@ describe("trustProxy and sameOriginWrites in a built Node server", () => {
       "server/middleware/writes.ts": "import { defineHandler, HTTPError } from 'h3'\nexport default defineHandler((event) => {\n  if (event.req.headers.get('x-reached') === 'fail') throw new HTTPError({ status: 500 })\n})\n",
     })
     const { nitro } = (await import("nitro/vite" as string)) as { nitro: () => unknown }
-    const app = [vitehub({ host: "node", trustProxy: true, sameOriginWrites: { exclude: ["/hooks"] } }), nitro()]
+    const app = [vitehub({ host: "node", console: true, trustProxy: true, sameOriginWrites: { exclude: ["/hooks"] } }), nitro()]
     const builder = await createBuilder({ cacheDir: `${root}.vite-cache`, logLevel: "silent", plugins: app, root, nitro: { plugins: [`${root}/server/plugins/async.ts`] } } as never)
     await builder.buildApp()
 
@@ -48,5 +52,72 @@ describe("trustProxy and sameOriginWrites in a built Node server", () => {
     finally {
       server.close()
     }
+
+    const origin = "https://shop.example.com"
+    const publicServer = await startBuiltServer(root, { VITEHUB_PUBLIC_URL: origin })
+    try {
+      const headers = { host: "upstream.example.com", cookie: "session=1", "sec-fetch-site": "same-origin" }
+      const own = await publicServer.fetch("/api/notes?draft=1", { method: "POST", headers: { ...headers, origin, "x-forwarded-host": "upstream.example.com" } })
+      expect(own.status).toBe(200)
+      expect(await own.json()).toMatchObject({ url: `${origin}/api/notes?draft=1`, req: "http://upstream.example.com/api/notes?draft=1" })
+      const foreign = await publicServer.fetch("/api/notes", { method: "POST", headers: { ...headers, origin: "https://other.example.com", "x-forwarded-host": "other.example.com", "x-forwarded-proto": "https" } })
+      expect(foreign.status).toBe(403)
+      expect((await publicServer.fetch("/_vitehub", { headers: { host: "other.example.com" }, redirect: "manual" })).status).toBe(404)
+      expect((await publicServer.fetch("/_vitehub", { headers: { host: "shop.example.com" }, redirect: "manual" })).headers.get("location")).toBeTruthy()
+    }
+    finally {
+      publicServer.close()
+    }
   }, 120_000)
 })
+
+it("uses Worker bindings for proxy trust and the production Forms origin", async () => {
+  const root = await createProject({
+    "package.json": JSON.stringify({ name: "worker-request-policy", private: true, type: "module" }),
+    "server/routes/api/url.ts": echo,
+    "server/routes/api/contact.post.ts": [
+      "import * as v from 'valibot'",
+      "import { defineForm, handleFormRequest } from 'vite-hub/forms'",
+      "const form = defineForm({ schema: v.object({ message: v.string() }), store: false, onSubmit: ({ data }) => Response.json(data) })",
+      "export default (event) => handleFormRequest('contact', form, event.req)",
+    ].join("\n"),
+  })
+  const { nitro } = (await import("nitro/vite" as string)) as { nitro: () => unknown }
+  const builder = await createBuilder({ cacheDir: `${root}.vite-cache`, logLevel: "silent", plugins: [vitehub({ host: "cloudflare" }), nitro()], root } as never)
+  await builder.buildApp()
+
+  const output = join(root, ".output/server")
+  const modules = (await readdir(output, { recursive: true })).filter(file => file.endsWith(".mjs"))
+  const startWorker = (bindings: Record<string, string>) => new Miniflare({
+    bindings,
+    compatibilityDate: "2026-04-20",
+    compatibilityFlags: ["nodejs_compat", "nodejs_compat_do_not_populate_process_env"],
+    modules: ["index.mjs", ...modules.filter(file => file !== "index.mjs")].map(file => ({ path: join(output, file), type: "ESModule" })),
+    modulesRoot: output,
+  })
+  const proxyWorker = startWorker({ VITEHUB_TRUST_PROXY: "1" })
+  try {
+    const result = await proxyWorker.dispatchFetch("http://upstream.example.com/api/url", { headers: { "x-forwarded-proto": "https" } })
+    expect(await result.json()).toMatchObject({ url: "https://upstream.example.com/api/url", req: "http://upstream.example.com/api/url" })
+  }
+  finally {
+    await proxyWorker.dispose()
+  }
+
+  const origin = "https://shop.example.com"
+  const formWorker = startWorker({ VITEHUB_PUBLIC_URL: origin })
+  try {
+    const submit = (submitter: string) => formWorker.dispatchFetch("http://upstream.example.com/api/contact", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: submitter, "x-forwarded-host": "upstream.example.com" },
+      body: JSON.stringify({ message: "Hello" }),
+    })
+    const allowed = await submit(origin)
+    expect(allowed.status).toBe(200)
+    expect(await allowed.json()).toEqual({ message: "Hello" })
+    expect((await submit("http://upstream.example.com")).status).toBe(403)
+  }
+  finally {
+    await formWorker.dispose()
+  }
+}, 120_000)
