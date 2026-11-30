@@ -224,6 +224,23 @@ describe("hubBrowser", () => {
     expect(await load(false)).toContain('"available":false')
   })
 
+  it("tells the runtime which host the build targets, so it can pick a Browser provider", async () => {
+    const load = async (preset: string, command: "build" | "serve") => {
+      const plugin = hubBrowser()
+      await runHook(plugin.config, { nitro: { preset }, root: tmpdir() }, { command })
+      const id = await runHook(plugin.resolveId, "#vitehub/browser/runtime")
+      return await runHook(plugin.load, id)
+    }
+
+    const vercel = await load("vercel", "build")
+    expect(vercel).toContain('"host": "vercel"')
+    expect(vercel).not.toContain("cloudflare:workers")
+    const worker = await load("cloudflare-module", "build")
+    expect(worker).toContain('"host": "cloudflare"')
+    expect(worker).toContain('import { env } from "cloudflare:workers"')
+    expect(await load("cloudflare-module", "serve")).not.toContain("cloudflare:workers")
+  })
+
   it("generates a bundleable Playwright loader for configured Chromium runtimes", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-browser-chromium-runtime-"))
     roots.push(root)

@@ -17,7 +17,7 @@ icon: i-lucide-cloud-cog
 | Vercel | Remote Chromium over CDP | `BROWSER_CDP_URL`, such as a Browserless or Browserbase WebSocket URL. |
 | Dev on Node | Local Chromium | The same as Node. Set `remote: true` to call Browser Run from Cloudflare dev. |
 | Dev in Miniflare | Browser Run | Set `remote: true`, or switch Nitro to `node-worker` for local Chromium. |
-| Netlify and Deno | None | `browser: true` fails the build. |
+| Netlify and Deno | Remote Chromium over CDP (not tested on these hosts) | `BROWSER_CDP_URL`. The build warns with `VITE_HUB_BROWSER_PROVIDER_FROM_ENV` if it is not set at build time. |
 
 On every Node host, `BROWSER_CDP_URL` wins over the local Chromium. Use it to share one Chromium between servers.
 
@@ -53,21 +53,31 @@ With `engine: 'chromium'`, install `@cloudflare/playwright` and `playwright-core
 
 ## Builds without Browser
 
-An app that deploys to several hosts can import Browser on all of them. A build without Browser still builds, but calls fail with `BROWSER_UNAVAILABLE`. The message names the host, the reason, and the fix. Call `isBrowserAvailable()` first to branch:
+An app that deploys to several hosts can import Browser on all of them. When the build turns Browser off, calls fail with `BROWSER_UNAVAILABLE`. The message names the host, the reason, and the fix. Call `isBrowserAvailable()` first to branch:
 
-```ts [server/api/example-html.get.ts]
-import { defineEventHandler } from 'h3'
-import { isBrowserAvailable, runBrowserContent } from 'vite-hub/browser'
+```ts [server/browsers/check-example-domain.ts]
+import { defineBrowser } from 'vite-hub/browser'
 
-export default defineEventHandler(async () => {
-  if (!isBrowserAvailable()) return { html: null }
-  const [error, html] = await runBrowserContent('https://example.com')
-  if (error) throw error
-  return { html }
+export default defineBrowser(async (_input, { browser }) => {
+  const { page } = await browser.open()
+  await page.goto('https://example.com')
+  return { found: (await page.locator('h1', { hasText: 'Example Domain' }).count()) > 0 }
 })
 ```
 
-`isBrowserAvailable()` reads the build, not the provider. It returns `true` in a build with `browser: true`, even when the binding is missing at runtime.
+```ts [server/api/check-example-domain.get.ts]
+import { defineEventHandler } from 'h3'
+import { isBrowserAvailable, runBrowser } from 'vite-hub/browser'
+
+export default defineEventHandler(async () => {
+  if (!isBrowserAvailable()) return { found: null }
+  const [error, result] = await runBrowser('check-example-domain')
+  if (error) throw error
+  return result
+})
+```
+
+`isBrowserAvailable()` checks that the build enables Browser and that Browser Run has a binding or a remote-only host has `BROWSER_CDP_URL`. On a local Chromium host, it returns `true` before looking for Chromium. If it cannot find Chromium when you open a session, the call gives `BROWSER_CHROMIUM_NOT_FOUND`.
 
 ## Related guides
 

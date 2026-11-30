@@ -219,9 +219,9 @@ export default defineAgent({
     enabledByDiscovery: ["browsers"],
     hosts: {
       cloudflare: native("cloudflare", "Browser Run", "Cloudflare Browser Run binding and provider output."),
-      deno: unsupported("Browser Definitions do not have a Deno provider."),
+      deno: unsupported("Browser Definitions can connect to `BROWSER_CDP_URL`, which is not tested on Deno yet."),
       dev: native("local", "Local Chromium", "Starts a Chromium on this machine, from `BROWSER_EXECUTABLE_PATH`, Playwright, or the system. `BROWSER_CDP_URL` connects to a remote Chromium. Set `browser: { remote: true }` to use Browser Run in Cloudflare dev.", "single-host"),
-      netlify: unsupported("Browser Definitions do not have a Netlify provider."),
+      netlify: unsupported("Browser Definitions can connect to `BROWSER_CDP_URL`, which is not tested on Netlify yet."),
       node: native("local", "Local Chromium", "Starts a Chromium on the server, from `BROWSER_EXECUTABLE_PATH`, Playwright, or the system. Install Chromium in the Docker image. `BROWSER_CDP_URL` connects to a remote Chromium.", "single-host"),
       vercel: native("cdp", "Remote CDP", "Connects to the Chromium at `BROWSER_CDP_URL`, such as Browserless or Browserbase."),
     },

@@ -74,7 +74,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 
 The table names built-in providers or adapters.
 
-- **Browser:** Browser Definitions use Browser Run on Cloudflare, a local Chromium on Node and in dev, and the Chromium at `BROWSER_CDP_URL` on Vercel. `BROWSER_EXECUTABLE_PATH` picks the local binary, and `BROWSER_CDP_URL` also works on Node. Cloudflare dev uses Browser Run with `remote: true`.
+- **Browser:** Browser Definitions use Browser Run on Cloudflare, a local Chromium on Node and in dev, and the Chromium at `BROWSER_CDP_URL` on Vercel. `BROWSER_EXECUTABLE_PATH` picks the local binary, and `BROWSER_CDP_URL` also works on Node. Cloudflare dev uses Browser Run with `remote: true`. Netlify and Deno can use `BROWSER_CDP_URL`, but remote CDP is not tested on those hosts.
 - **Email:** `email: true` selects Cloudflare Email on the Cloudflare host. On other hosts, `vite dev` keeps each message in the development outbox and sends nothing, and a production build fails with `VITE_HUB_R0089` until you set `email.driver`, such as `resend`.
 - **Realtime:** Production uses Cloudflare Durable Objects on Cloudflare. On Node, `auto` picks Redis with `REDIS_URL` or a Redis `KV_URL`, else Postgres with `REALTIME_POSTGRES_URL` or a Postgres Default Database, else memory in one process. On Vercel, Functions serve the WebSockets and `auto` picks the same way, but it has no memory fallback: without Redis or Postgres the first connection fails with `REALTIME_MISSING_SHARED_BUS`. Netlify and Deno builds with Realtime Definitions fail.
 

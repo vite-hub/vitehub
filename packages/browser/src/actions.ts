@@ -1,9 +1,11 @@
 import { browserRunErrors } from "./run-errors.ts"
 import { runtimeBinding } from "./internal/runtime-binding.ts"
 import { withBrowserTimeout } from "./internal/timeout.ts"
+import availability from "#vitehub/browser/availability"
 import runtimeConfig from "#vitehub/browser/runtime"
 
-import { browserUnavailableError, isBrowserAvailable } from "./availability.ts"
+import { browserActionsUnavailableError, browserUnavailableError } from "./availability.ts"
+import { isCloudflareBrowserHost } from "./internal/host-provider.ts"
 export { isBrowserAvailable } from "./availability.ts"
 import { cdp } from "./controllers/cdp.ts"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
@@ -63,9 +65,10 @@ function actionTimeoutMs(input: Record<string, unknown>): number {
 
 async function resolveBinding(): Promise<BrowserRunBinding> {
   const bindingOption = runtimeConfig.binding
-  if (!isBrowserAvailable() || runtimeConfig.driver !== "cloudflare" || !bindingOption) throw browserUnavailableError()
+  if (!availability.available || runtimeConfig.driver !== "cloudflare" || !bindingOption) throw browserUnavailableError()
   const binding = await runtimeBinding(bindingOption)
   if (!binding || typeof (binding as BrowserRunBinding).quickAction !== "function") {
+    if (!isCloudflareBrowserHost()) throw browserActionsUnavailableError()
     throw browserErrorDiagnostics.BROWSER_BINDING_MISSING({ binding: bindingOption })
   }
   return binding as BrowserRunBinding
@@ -169,7 +172,8 @@ export async function runBrowserAction(
   input: BrowserActionInput,
 ): Promise<BrowserRunResult> {
   try {
-    if (!isBrowserAvailable()) throw browserUnavailableError()
+    if (!availability.available) throw browserUnavailableError()
+    if (!runtimeConfig.driver) throw browserActionsUnavailableError()
     const normalized = normalizeInput(input)
     if (!usesBrowserRun()) return await runPageAction(action, normalized)
     const binding = await resolveBinding()
@@ -207,7 +211,8 @@ export async function runBrowserContent(
   const action = options.format === "markdown" ? "markdown" : "content"
   let response: Response
   try {
-    if (!isBrowserAvailable()) throw browserUnavailableError()
+    if (!availability.available) throw browserUnavailableError()
+    if (!runtimeConfig.driver) throw browserActionsUnavailableError()
     response = usesBrowserRun()
       ? await runQuickAction(await resolveBinding(), action, normalized)
       : await runPageAction(action, normalized)

@@ -21,3 +21,7 @@ declare module "#vitehub/browser/availability" {
 declare module "#vitehub/browser/chromium" {
   export const loadChromium: typeof import("./internal/chromium.ts").loadChromium
 }
+
+declare module "#vitehub/browser/local" {
+  export const localBrowser: typeof import("./providers/local.ts").localBrowser
+}

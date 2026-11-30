@@ -9,7 +9,6 @@ import {
   useProviderOutputCatalog,
 } from "@vite-hub/internal/build/deployment-output"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
-import { resolveHost } from "@vite-hub/internal/hosting"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
 import { cloneRecord } from "@vite-hub/internal/object"
@@ -22,6 +21,7 @@ import {
   shouldSkipViteProviderBuild,
   VITEHUB_SERVER_DIRS,
 } from "@vite-hub/internal/build/vite"
+import { resolveHost } from "@vite-hub/internal/hosting"
 import { mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
 
 import { discoverBrowserDefinitions } from "./discovery.ts"
@@ -172,6 +172,7 @@ function renderBrowserRegistryTypes(definitions: ReturnType<typeof discoverBrows
 export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin {
   let enabled = options !== false
   let resolvedOptions = resolveOptions(options)
+  let building = false
   let resolved: ResolvedConfig | undefined
   let providerOutput: ReturnType<typeof useProviderOutputCatalog> | undefined
   const providerOutputGenerations = createProviderDeploymentOutputGenerationState()
@@ -211,14 +212,18 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
       ...(host ? { host } : {}),
     } : {}
     const cloudflare = enabled && driver === "cloudflare"
+    const workerBuild = cloudflare && building
     return [
+      ...(workerBuild ? ['import { env } from "cloudflare:workers"'] : []),
       cloudflare && resolvedOptions.engine === "chromium"
         ? "export const loadCloudflarePlaywright = () => import(\"@cloudflare/playwright\")"
         : "export const loadCloudflarePlaywright = undefined",
       enabled && !cloudflare
         ? `export const loadHostDriver = async () => (await import(${JSON.stringify(hostDriverModule)})).hostBrowserDriver`
         : "export const loadHostDriver = undefined",
-      `export default ${JSON.stringify(config, null, 2)}`,
+      workerBuild
+        ? `export default { ...${JSON.stringify(config, null, 2)}, getWorkerEnv: () => env }`
+        : `export default ${JSON.stringify(config, null, 2)}`,
       "",
     ].join("\n")
   }
@@ -291,9 +296,11 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
       },
     },
     config(config, environment) {
+      building = environment?.command === "build"
       applyConfig(config, environment?.command)
     },
     async configResolved(config) {
+      building = config.command === "build"
       resolved = config
       providerOutput = useProviderOutputCatalog(config)
       applyConfig(config, config.command)

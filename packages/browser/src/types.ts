@@ -210,5 +210,6 @@ export interface BrowserRuntimeConfig {
   binding: string
   engine: BrowserEngine
   driver?: BrowserHostDriver
+  getWorkerEnv?: () => Record<string, unknown> | undefined
   host?: string
 }

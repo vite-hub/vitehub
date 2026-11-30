@@ -1,6 +1,6 @@
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { cdpBrowser } from "../providers/cdp.ts"
-import { localBrowser } from "../providers/local.ts"
+import { localBrowser } from "#vitehub/browser/local"
 
 import type { BrowserDriver } from "../types.ts"
 import type { CDPBrowserConnection } from "./connections.ts"
@@ -20,5 +20,5 @@ export function hostBrowserDriver(
     throw browserErrorDiagnostics.BROWSER_CDP_URL_REQUIRED()
   }
   const sandbox = env.BROWSER_SANDBOX?.trim().toLowerCase()
-  return localBrowser({ sandbox: sandbox !== "false" && sandbox !== "0" })
+  return localBrowser({ executablePath: env.BROWSER_EXECUTABLE_PATH?.trim() || undefined, sandbox: sandbox !== "false" && sandbox !== "0" })
 }

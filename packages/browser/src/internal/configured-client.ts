@@ -14,8 +14,8 @@ let cloudflareClient: BrowserClient<PlaywrightBrowserConnection> | undefined
 
 /** The Browser Client of this build: Browser Run on Cloudflare, else a local or remote Chromium over CDP. */
 export async function resolveConfiguredClient(): Promise<BrowserClient<PlaywrightBrowserConnection>> {
-  if (!isBrowserAvailable()) throw browserUnavailableError()
   if (runtimeConfig.driver !== "cloudflare") return await resolveHostClient()
+  if (!isBrowserAvailable()) throw browserUnavailableError()
   const configuredLoader = loadCloudflarePlaywright
     ?? (() => importBrowserOptionalPeer<CloudflarePlaywrightDriver>("@cloudflare/playwright"))
   cloudflareClient ??= createBrowser({

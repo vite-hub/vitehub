@@ -8,7 +8,7 @@ icon: i-lucide-circle-alert
 
 ## Limits
 
-- Browser Definitions run on Cloudflare, Node, and Vercel, and in dev. Netlify and Deno have no Browser driver.
+- Browser Definitions run on Cloudflare, Node, and Vercel, and in dev. Netlify and Deno can use remote CDP, but it is not tested on those hosts.
 - Off Cloudflare, the only quick action is `runBrowserContent()`. The others need Browser Run.
 - A Browser action waits 30 seconds by default. Timeout fields in the action input raise this to at most 6 minutes plus 30 seconds of grace.
 - The Kitesurf engine has no idle timeout and no live handoff.
@@ -18,7 +18,7 @@ icon: i-lucide-circle-alert
 
 ### BROWSER_UNAVAILABLE
 
-The build does not turn on Browser, so a Browser Definition or action cannot run. `runBrowserAction()` returns it in a `500` response, and `runBrowserContent()` returns `BROWSER_CONTENT_FAILED` with it in `error.cause`. `runBrowser()` and `browser.open()` in a Definition throw it, because it is a config error. `error.details` has the `host`, the `reason`, and the `fix`. On Cloudflare, Node, and Vercel, set `browser: true` in `vitehub()`. Netlify and Deno have no Browser driver, so check `isBrowserAvailable()` first. See [Builds without Browser](/docs/browser/hosts#builds-without-browser).
+The build does not turn on Browser, or a Browser Definition cannot use its Browser Run binding. `runBrowserAction()` returns this error in a `500` response for disabled builds, and `runBrowserContent()` returns `BROWSER_CONTENT_FAILED` with it in `error.cause`. `runBrowser()` and `browser.open()` in a Definition throw it. `error.details` has the `host`, the `reason`, and the `fix`. See [Builds without Browser](/docs/browser/hosts#builds-without-browser).
 
 See [Browser diagnostics](/docs/browser/diagnostics) for driver errors and fixes.
 

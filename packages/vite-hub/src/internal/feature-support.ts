@@ -5,24 +5,14 @@ import { featureSupport } from "@vite-hub/internal/features"
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 
-/** The features that `vitehub()` checks when the app turns them on, with the error for a host that cannot provide them. */
-const featureErrors = {
-  browser: () => viteHubErrorDiagnostics.VITE_HUB_R0088({ message: "[vitehub] Browser runs on the Cloudflare, Node, and Vercel hosts." }),
-} satisfies Partial<Record<FeatureId, () => Error>>
-
-export type CheckedFeature = keyof typeof featureErrors
-
 /**
- * Throws when `host` cannot provide the feature `id` that `options` turns on.
- * An `explicit` host needs the app to choose the provider. Only the `true` shorthand asks ViteHub to choose. An options
- * object goes to the owner package, which validates the option that the catalog names.
+ * The warning for `browser` on a host without a built-in Browser provider. The build continues, and the server uses the
+ * provider that `BROWSER_CDP_URL` names at runtime.
  */
-export function assertFeatureSupported(id: CheckedFeature, host: ViteHubHost, options: Partial<Record<CheckedFeature, unknown>>): void {
-  const value = options[id]
-  if (!value) return
-  const support = featureSupport(id, host)
-  if (support.level === "native" || (support.level === "explicit" && value !== true)) return
-  throw featureErrors[id]()
+export function browserProviderWarning(host: ViteHubHost, browser: unknown): ReturnType<typeof viteHubErrorDiagnostics.VITE_HUB_BROWSER_PROVIDER_FROM_ENV> | undefined {
+  if (!browser || featureSupport("browser", host).level === "native") return
+  if (process.env.BROWSER_CDP_URL?.trim()) return
+  return viteHubErrorDiagnostics.VITE_HUB_BROWSER_PROVIDER_FROM_ENV({ host })
 }
 
 /**

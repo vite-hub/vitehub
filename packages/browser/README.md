@@ -34,7 +34,7 @@ Install `@vite-hub/browser` directly when you compose Vite integrations yourself
 | Dev on Node | Local Chromium | The same as Node. |
 | Dev in Miniflare | Browser Run | Set `remote: true`, or use Nitro's `node-worker` runner for local Chromium. |
 
-Netlify and Deno have no driver, and `browser: true` fails the build there.
+Netlify and Deno can use `BROWSER_CDP_URL`, but remote CDP is not tested on those hosts. The build warns if the endpoint is not set at build time.
 
 On Node, `BROWSER_CDP_URL` wins over the local Chromium. A `ws://` or `wss://` URL is the browser WebSocket. An `http://` or `https://` URL is a Chromium with `--remote-debugging-port`. Both forms need support for fresh Browser Contexts: each session opens its own context and page and removes them when it closes. Use the CDP controller to attach to a remote session. The URL can hold a token, so keep it in a secret.
 

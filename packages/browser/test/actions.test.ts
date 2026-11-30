@@ -9,7 +9,7 @@ import {
 
 import type { BrowserAvailability } from "../src/types.ts"
 
-const runtimeConfig = vi.hoisted(() => ({ binding: "BROWSER", driver: "cloudflare" as string | undefined, engine: "chromium" }))
+const runtimeConfig = vi.hoisted(() => ({ binding: "BROWSER", driver: "cloudflare" as string | undefined, engine: "chromium", host: "cloudflare" }))
 const availability = vi.hoisted(() => ({ current: { available: true } as BrowserAvailability }))
 vi.mock("#vitehub/browser/runtime", async () => ({ default: runtimeConfig, loadCloudflarePlaywright: undefined, loadHostDriver: async () => (await import("../src/internal/host-driver.ts")).hostBrowserDriver }))
 vi.mock("#vitehub/browser/availability", () => ({

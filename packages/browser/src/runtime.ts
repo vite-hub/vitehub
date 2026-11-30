@@ -1,10 +1,11 @@
 import { withBrowserTimeout } from "./internal/timeout.ts"
 import browserRegistry from "#vitehub/browser/registry"
+import availability from "#vitehub/browser/availability"
 
 import { browserProviderError, browserSessionStateError } from "./errors.ts"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
 import { browserRunErrors } from "./run-errors.ts"
-import { browserUnavailableError, isBrowserAvailable } from "./availability.ts"
+import { browserUnavailableError } from "./availability.ts"
 import { cdp } from "./controllers/cdp.ts"
 import { runBrowserAction, runBrowserContent } from "./actions.ts"
 import { attachCDPPage } from "./internal/cdp-page.ts"
@@ -252,7 +253,7 @@ export function runBrowser<TName extends string>(
   input?: unknown,
 ): Promise<Result<unknown, BrowserRunErrorCode>>
 export async function runBrowser(name: string, input?: unknown): Promise<Result<unknown, BrowserRunErrorCode>> {
-  if (!isBrowserAvailable()) throw browserUnavailableError()
+  if (!availability.available) throw browserUnavailableError()
   const entry = Object.hasOwn(browserRegistry, name) ? browserRegistry[name] : undefined
   if (!entry) return [browserRunErrors.BROWSER_DEFINITION_NOT_FOUND({ name }), undefined]
 

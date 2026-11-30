@@ -15,6 +15,7 @@ export default defineConfig({
       "src/internal/chromium.ts",
       "src/internal/chromium.workerd.ts",
       "src/internal/host-driver.ts",
+      "src/internal/local.workerd.ts",
       "src/internal/runtime/empty-registry.ts",
       "src/internal/runtime/unavailable.ts",
       "src/internal/runtime/unconfigured.ts",
