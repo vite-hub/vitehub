@@ -1,6 +1,4 @@
 <script setup lang="ts">
-// The queue scene of the queue landing demo: three routes hand jobs to the queue, and the consumer runs them. The
-// frame comes from `queueFrame()`, a pure function of time, so this component only draws it.
 import { QUEUE_JOBS, QUEUE_LANE, lanePaths } from "~/utils/landing-demo/queue";
 import type { QueueFrame } from "~/utils/landing-demo/queue";
 import type { QueueSpec } from "~/utils/landing-demo/types";

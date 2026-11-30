@@ -9,7 +9,6 @@ const docsRoot = resolve(import.meta.dirname, "../content/docs");
 const keys = Object.keys(landingDemos) as (keyof typeof landingDemos)[];
 const pageOf = (key: string) => readFileSync(resolve(docsRoot, key, "index.md"), "utf8");
 
-/** The files of every `::code-tree` on a page, by path. A path that shows in more than one framework block keeps all its lines. */
 function treeFiles(page: string): Map<string, Set<string>> {
   const files = new Map<string, Set<string>>();
   for (const tree of page.matchAll(/^::code-tree\b[^\n]*\n([\s\S]*?)^::\s*$/gm)) {
@@ -32,8 +31,6 @@ describe("landing demos", () => {
     expect(demoTabs(landingDemos[key]).tabs.length).toBeLessThanOrEqual(MAX_DEMO_TABS);
   });
 
-  // A lit line is code that the reader can copy from the page. When the page has a tree file with the same path, the
-  // line must be in it. When it has none, the line must be in the demo's own file.
   it.each(keys)("%s: lights only lines of the page's code", (key) => {
     const spec = landingDemos[key];
     const tree = treeFiles(pageOf(key));
@@ -56,7 +53,6 @@ describe("landing demos", () => {
     expect(JSON.stringify(spec)).not.toMatch(/\u2014/);
   });
 
-  // A patch for an id that the result does not have would do nothing, and the demo would not play the state it names.
   it.each(keys)("%s: patches only items of its result", (key) => {
     const spec = landingDemos[key];
     if (spec.type === "queue") return;

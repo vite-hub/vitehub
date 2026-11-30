@@ -1,8 +1,4 @@
 <script setup lang="ts">
-// `:landing-demo{name="kv"}` is the demo frame in a primitive landing hero: the real files of the page in up to 3 tabs,
-// beside what the lit lines produce. It plays once when it comes into view and rests on its final frame. The server
-// renders that final frame, and every state of the demo has the same size, so nothing on the page moves while it
-// plays or when a tab changes. Specs live in `app/utils/landing-demo/specs`.
 import QueueStage from "~/components/landing-demo/QueueStage.vue";
 import { highlightLines, highlightedPreClass, langOfPath, plainLines } from "~/utils/highlight";
 import { demoState, demoTabs, isLandingDemoName, landingDemos, lastStepAt, rowAt, rowStates } from "~/utils/landing-demo";
@@ -11,7 +7,6 @@ import { useDemoPlayer } from "~/utils/landing-demo/player";
 import { queueFrame, queuePlan } from "~/utils/landing-demo/queue";
 
 const props = defineProps<{
-  /** The primitive, such as "kv". It names a spec in `app/utils/landing-demo/specs`. */
   name: string;
 }>();
 
@@ -22,8 +17,6 @@ const framework = useFramework();
 const frameworkKey = computed(() => (framework.value === "Nuxt" ? "nuxt" : framework.value === "Nitro" ? "nitro" : "vite"));
 const configPath = computed(() => (framework.value === "Nuxt" ? "nuxt.config.ts" : "vite.config.ts"));
 
-// The code of every pane: each file, and the config once per framework. Each config variant gets a pane, so a
-// framework switch cannot change the height either.
 interface Pane { id: string; tab: number; code: string; path: string; framework?: "nuxt" | "nitro" | "vite" }
 const panes = tabs.flatMap((tab, index): Pane[] => tab.kind === "file"
   ? [{ id: `${index}`, tab: index, code: tab.code, path: tab.path }]
@@ -32,7 +25,6 @@ const { data: highlighted } = await useAsyncData(`landing-demo-${props.name}`, a
   Object.fromEntries(await Promise.all(panes.map(async (pane) => [pane.id, await highlightLines(pane.code, langOfPath(pane.path))] as const))));
 const linesOf = (id: string, code: string) => highlighted.value?.[id] ?? plainLines(code);
 
-// Playback.
 const root = useTemplateRef<HTMLElement>("root");
 const plan = spec.type === "queue" ? queuePlan(spec) : undefined;
 const player = useDemoPlayer(root, spec.type === "queue"
@@ -49,7 +41,6 @@ const final = spec.type === "pins" ? demoState(spec.steps, Number.POSITIVE_INFIN
 const litLines = computed(() => queue.value?.lines ?? steps.value?.lines ?? []);
 const lit = computed(() => new Set(litLines.value.map((index) => at[index]).filter((place) => place && place[1] >= 0).map((place) => `${place![0]}:${place![1]}`)));
 
-// The open tab: the reader's pick, or else the tab of the first lit line.
 const picked = ref<number>();
 const litTab = computed(() => litLines.value.map((index) => at[index]?.[0]).find((tab) => tab !== undefined && tab >= 0));
 const openTab = computed(() => picked.value ?? litTab.value ?? 0);
@@ -72,7 +63,6 @@ function replay() {
   player.replay();
 }
 
-// A long file scrolls inside its pane, so playback scrolls it to the first lit line. Only the pane scrolls, never the page.
 const code = useTemplateRef<HTMLElement>("code");
 watch(litLines, async () => {
   await nextTick();
@@ -84,14 +74,11 @@ watch(litLines, async () => {
   pane.scrollTo({ top: Math.max(0, line.offsetTop - pane.clientHeight / 3), behavior: player.still.value || player.time.value === Number.POSITIVE_INFINITY ? "auto" : "smooth" });
 });
 
-// Result items. An item that a step shows starts hidden but keeps its place.
 const isShown = (id: string) => steps.value?.shown.has(id) ?? true;
 const isHot = (id: string) => steps.value?.hot.has(id) ?? false;
 const rowTone = (row: ResultRow) => (row.verdict === "allow" ? "ok" : row.verdict === "deny" ? "err" : row.tone);
-const surfaceLine = (line: SurfaceLine, state = steps.value) => ({ ...line, ...(state?.patches.get(line.id) ?? {}) });
+const surfaceLine = (line: SurfaceLine, state = steps.value) => ({ ...line, ...state?.patches.get(line.id) });
 
-// A row that steps patch, for example from an error to ok, also draws each of its states hidden in its own cell, so
-// it has the size of its largest state from the first frame.
 const rowSizes = spec.type === "code-result" || spec.type === "rule" ? spec.rows.map((row) => rowStates(row, spec.steps)) : [];
 const rows = computed(() => {
   if (spec.type !== "code-result" && spec.type !== "rule") return [];
@@ -103,7 +90,6 @@ const rows = computed(() => {
 });
 const messageKey = (message: ChatMessage) => message.id;
 
-// The host strip: hosts that share one provider take one row.
 const hostRows = computed(() => {
   const providers = spec.hosts.map(([, provider]) => provider ?? "");
   const rows: { label: string; value: string; off?: boolean }[] = [];

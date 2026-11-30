@@ -1,6 +1,3 @@
-// The queue landing demo. Ported from the landing preview (preview/demos/queue.js). Every lit line must be a line of
-// its file, and each file must match the page's ::code-tree file of the same path (test/landing-demos.test.ts).
-// Ben's job fails on attempt 1 and runs again with attempts = 2.
 import type { QueueSpec } from "../types";
 
 const spec: QueueSpec = {

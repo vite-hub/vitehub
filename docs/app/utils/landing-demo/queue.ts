@@ -1,7 +1,3 @@
-// The queue scene: a port of the queue hero figure (app/utils/hero-figure/scenes/queue.ts) with the same plan and job
-// logic. Times are multiplied by `spec.scale`, so the scene ends inside 6 s, and it rests on the still frame of the
-// original (the last job done) instead of looping. The request times are loop 0 of the original seeded plan.
-// Everything here is a pure function of time, so the server renders the final frame and the player only moves `t`.
 import type { QueueSpec } from "./types";
 
 type Point = [number, number];
@@ -14,7 +10,6 @@ const ease = (u: number) => {
 const easeIn = (u: number) => Math.min(Math.max(u, 0), 1) ** 3;
 const clamp = (u: number) => Math.min(Math.max(u, 0), 1);
 
-/** The x positions in percent of the lane, and its height in px. */
 export const QUEUE_LANE = { routeX: 33, queueX: 50, consumerX: 83.333, exitX: 100, height: 176, loop: 46 } as const;
 const { routeX: RX, queueX: QX, consumerX: CX, exitX: EXIT, height: LANE, loop: LOOP } = QUEUE_LANE;
 const GAP = 18;
@@ -35,14 +30,11 @@ export interface JobFrame { state: JobState; x: number; y: number; dx: number; a
 
 export interface QueueFrame {
   jobs: JobFrame[];
-  /** The `200 OK` under each route. */
   replied: boolean[];
   loop: boolean;
-  /** The note under the queue: a retry countdown, the final note, or nothing. */
   retry: { long: string; short: string } | null;
   waiting: number;
   done: number;
-  /** Excerpt lines that are lit. */
   lines: number[];
 }
 
@@ -55,7 +47,6 @@ const toQueue = (y: number): Curve => [[RX, y], [RX + 11, y], [QX - 11, 0], [QX,
 const loopBack: Curve = [[CX, 0], [CX - 2, LOOP * 1.35], [QX - 4, LOOP * 1.35], [QX, 0]];
 const line = (a: Point, b: Point): Curve => [a, a, b, b];
 
-/** SVG path data for a curve in the lane's 100 x 176 box. */
 export function lanePath(curve: Curve): string {
   const p = ([x, y]: Point) => `${x} ${LANE / 2 + y}`;
   return `M${p(curve[0])} C ${p(curve[1])}, ${p(curve[2])}, ${p(curve[3])}`;
@@ -140,7 +131,6 @@ function jobAt(spec: QueueSpec, plan: QueuePlan, job: Job, t: number): JobFrame 
   return frame("gone", [EXIT, 0], { alpha: 0 });
 }
 
-/** The scene at `t` ms. At or after `plan.end` it is the final frame. */
 export function queueFrame(spec: QueueSpec, plan: QueuePlan, time: number): QueueFrame {
   const final = time >= plan.end;
   const t = Math.min(time, plan.end);

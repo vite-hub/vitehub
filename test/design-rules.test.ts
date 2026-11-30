@@ -24,7 +24,6 @@ const allowed = [
   "packages/vite-hub/src/console/runtime/components/invocation/internal/brand-icons.ts",
   "packages/vite-hub/src/console/standalone-page.ts",
   "docs/app/data/brand-colors.ts",
-  // The brand colors of the languages, for the file icons of the workspace parts.
   "packages/ui/src/workspace/file-icons.ts",
   "docs/app/examples/",
 ]
@@ -48,21 +47,6 @@ const rules: Array<{ rule: string, pattern: RegExp }> = [
   { rule: "hand-made tabs", pattern: /role=["']tab(?:list)?["']|role:\s*["']tab(?:list)?["']/ },
 ]
 
-/**
- * Hand-written motion (docs/design/motion.md): motion comes from the motion layer of `@vite-hub/ui/motion` or from a
- * motion helper, never from code of its own. The rule reads the design surfaces and the plain TypeScript UI of the page
- * pill, the page tools, and the comments overlay.
- *
- * It finds motion that moves, resizes, or shakes: `@keyframes` and `animation` that change `transform`, position, or
- * size, transitions on `transform`, `scale`, `translate`, `rotate`, size, position, `margin`, `clip-path`, grid tracks, or
- * `all` (also when the declaration spans lines, and in style strings and `style.setProperty`), the Tailwind classes
- * `transition-transform`, `transition-all`, `animate-*`, hover or press `scale-*`, and the plain `transition` class next
- * to a state class that turns or moves, as in `transition group-open:rotate-90`, Vue `<Transition>` classes that
- * move, WAAPI `.animate()` calls that move, and `requestAnimationFrame` loops that write styles.
- *
- * Color and opacity fades are not motion. A loading spinner that turns forever (`animate-spin`, or `@keyframes` that only
- * rotate) and a skeleton pulse (`animate-pulse`) show that work runs, so they are allowed too.
- */
 const motionSurfaces = [
   ...surfaces,
   "packages/ui/theme.css",
@@ -74,17 +58,10 @@ const motionSurfaces = [
 ]
 
 const motionExempt = [
-  // The motion layer itself.
   "packages/ui/src/motion/",
   "packages/ui/src/motion.ts",
 ]
 
-/**
- * Own-motion figures: surfaces that draw their own picture, as a canvas or a chart does, and are not controls. Each sets
- * `data-motion="none"` on its root (docs/design/motion.md), so the motion layer skips it, and the rule skips its files.
- * A control, a label, a list, or a disclosure next to a figure still gets its motion from the layer. Keep this list as
- * short as the truth allows, and give each entry its reason.
- */
 const ownMotionFigures: Array<{ path: string, reason: string }> = [
   {
     path: "docs/app/utils/hero-figure/",
@@ -110,7 +87,6 @@ function cssWithoutComments(file: string, text: string): string {
   return result
 }
 
-/** The text between the bracket at `open` and its partner, or the rest of the text. */
 function balanced(text: string, open: number): string {
   const pairs: Record<string, string> = { "(": ")", "{": "}", "[": "]" }
   const close = pairs[text[open]!]!
@@ -122,7 +98,6 @@ function balanced(text: string, open: number): string {
   return text.slice(open + 1)
 }
 
-/** The parts of a list at depth 0, such as the transitions of `opacity 1s, transform 1s cubic-bezier(0, 0, 1, 1)`. */
 function splitList(value: string): string[] {
   const parts: string[] = []
   let depth = 0
@@ -138,7 +113,6 @@ function splitList(value: string): string[] {
   return [...parts, value.slice(start)].map(part => part.trim()).filter(Boolean)
 }
 
-/** True when a `transition` value animates a property that moves. A value that starts with a duration animates `all`. */
 function transitionMoves(value: string): boolean {
   return splitList(value).some((part) => {
     const first = part.split(/\s+/)[0]!
@@ -146,14 +120,12 @@ function transitionMoves(value: string): boolean {
   })
 }
 
-/** True when the frames of a `@keyframes` rule move. Frames that only turn, as a spinner does, do not count. */
 function keyframesMove(body: string): boolean {
   const declarations = [...body.matchAll(/([\w-]+)\s*:\s*([^;}]+)/g)].map(([, property, value]) => [property!, value!.trim()])
   const spinner = declarations.length > 0 && declarations.every(([property, value]) => property === "rotate" || (property === "transform" && /^rotate\([^)]*\)$/.test(value!)))
   return !spinner && motionDeclaration.test(body)
 }
 
-/** Every `@keyframes` rule of the motion surfaces, by name, and whether it moves. Tailwind's own come first. */
 function collectKeyframes(texts: Array<[string, string]>): Map<string, boolean> {
   const keyframes = new Map([["spin", false], ["pulse", false], ["ping", true], ["bounce", true]])
   for (const [file, text] of texts) {
@@ -166,7 +138,6 @@ function collectKeyframes(texts: Array<[string, string]>): Map<string, boolean> 
 
 const animationKeywords = new Set(["none", "initial", "inherit", "unset", "infinite", "linear", "ease", "ease-in", "ease-out", "ease-in-out", "forwards", "backwards", "both", "alternate", "alternate-reverse", "reverse", "normal", "running", "paused", "step-start", "step-end"])
 
-/** True when an `animation` value plays keyframes that move, or keyframes that no motion surface defines. */
 function animationMoves(value: string, keyframes: Map<string, boolean>): boolean {
   const names = value.split(/[\s,_]+/).filter(token => /^[a-z][\w-]*$/i.test(token) && !animationKeywords.has(token) && !/^(?:cubic-bezier|steps|var)$/.test(token))
   if (!names.length) return false
@@ -174,14 +145,6 @@ function animationMoves(value: string, keyframes: Map<string, boolean>): boolean
   return known.length ? known.some(name => keyframes.get(name)) : true
 }
 
-/**
- * Every declaration of `property` (`transition` or `animation`) with its value, in each form the surfaces write it:
- * - CSS, also in a `<style>` block, an inline `style` string, or a template string. A value can span lines, as in
- *   `transition:\n  opacity 1s,\n  transform 1s`, and ends at `;`, `{`, `}`, a quote, or a line that starts a new key.
- * - A quoted value in script or a template binding, as in `{ transition: 'transform 1s' }`. It ends at its quote.
- * - An assignment in script, as in `el.style.transition = value`. It ends at the end of its line.
- * - `style.setProperty("transition", "transform 1s")`.
- */
 function declarations(source: string, property: "transition" | "animation"): Array<{ index: number, text: string, value: string }> {
   const long = property === "transition" ? "-property" : "-name"
   const camel = property === "transition" ? "Property" : "Name"
@@ -195,7 +158,6 @@ function declarations(source: string, property: "transition" | "animation"): Arr
   return forms.flatMap(form => [...source.matchAll(form)].map(match => ({ index: match.index, text: match[0], value: match.at(-1)! })))
 }
 
-/** True when a function named `name` in `source` asks for the next frame with itself, as a frame loop does. */
 function selfScheduling(source: string, name: string): boolean {
   const declaration = new RegExp(`(?:function\\s+${name}\\s*\\([^)]*\\)\\s*|\\b${name}\\s*=\\s*(?:async\\s*)?(?:\\([^)]*\\)|\\w+)\\s*=>\\s*)\\{`).exec(source)
   if (!declaration) return false
@@ -216,12 +178,9 @@ function scanMotion(file: string, text: string, keyframes: Map<string, boolean>)
   for (const { index, text, value } of declarations(source, "transition")) {
     if (transitionMoves(value)) add(index, text)
   }
-  // Tailwind classes, with any variants in front.
   for (const match of source.matchAll(/(?<![\w-])(?:[\w\-[\]&=>.*()@/]+:)*transition-(?:transform|all|\[([^\]\s]+)\])(?![\w-])/g)) {
     if (match[1] === undefined || splitList(match[1].replace(/_/g, " ")).some(property => motionProperty.test(property))) add(match.index, match[0])
   }
-  // Tailwind's plain `transition` class also animates `transform`, `translate`, `scale`, and `rotate`, so it moves when the
-  // same class list turns or moves the element under a state, as in `transition group-open:rotate-90`.
   for (const match of source.matchAll(/(["'`])((?:(?!\1)[^\\]|\\[\s\S])*)\1/g)) {
     const plain = /(?<![\w\-:[])(?:[\w\-[\]&=>.*()@/]+:)*transition(?![\w\-:[])/.exec(match[2]!)
     if (plain && /(?<![\w-])(?:[\w\-[\]&=>.*()@/]+:)+-?(?:rotate|translate|scale)-/.test(match[2]!)) add(match.index + 1 + plain.index, plain[0])
@@ -235,7 +194,6 @@ function scanMotion(file: string, text: string, keyframes: Map<string, boolean>)
   for (const match of source.matchAll(/(?<![\w-])(?:[\w\-[\]&=>.*()@/]+:)*(?:active|hover|group-hover|group-active|peer-hover|peer-active)(?::[\w\-[\]&=>.*()@/]+)*:-?scale-[\w[\].]+/g)) {
     add(match.index, match[0])
   }
-  // A CSS press or hover that moves, such as `button:active { transform: scale(.97) }`.
   for (const match of source.matchAll(/:(?:active|hover)\b[^{};]*\{[^}]*?(?<![\w-])(?:transform|scale|translate|rotate)\s*:(?!\s*none\b)[^;}]+/g)) {
     add(match.index, match[0])
   }
@@ -304,7 +262,7 @@ function scan(): Finding[] {
     const files = surface.endsWith(".css") ? [root] : walkFiles(root, { ignoreDirs }).filter(file => sourceFile.test(file))
     for (const file of files) {
       const path = relative(repoRoot, file)
-      if (allowed.some(prefix => path.startsWith(prefix)) || /\.test\.ts$/.test(path)) continue
+      if (allowed.some(prefix => path.startsWith(prefix)) || path.endsWith(".test.ts")) continue
       const fileFindings = scanSource(path, readFileSync(file, "utf8"))
       findings.push(...(focusThemes.some(prefix => path.startsWith(prefix)) ? fileFindings.filter(finding => !finding.rule.startsWith("focus")) : fileFindings))
     }

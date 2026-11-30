@@ -1,32 +1,21 @@
 <script setup lang="ts">
-// `::product-hero` opens a product landing page. The copy comes from the page frontmatter and the
-// section manifest. The default slot renders in the right column: a `::code-tree` file tree, a
-// `::product-screenshot` of the Console, the animated `:hero-figure`, or the `:landing-demo` of the primitive.
-// With a `headline`, the page title moves to a small label above it, and the headline is the h1.
-// The only action is Get started. The sidebar lists the other product pages.
 
 const props = defineProps<{
-  /** What the primitive does for the developer, as one short sentence. The page title then shows above it. */
   headline?: string;
-  /** One sentence of 20 words or fewer, shown instead of the frontmatter description. */
   tagline?: string;
-  /** Comma-separated hosts the primitive deploys on, as the product's hosts page lists them. */
   hosts?: string;
-  /** Built-in inbound Agent Channels, or examples of application-owned outbound connectors. */
   channels?: string;
   channelMode?: "builtin" | "custom";
 }>();
 
 const found = useDocsPage();
 const page = computed(() => found.value?.page ?? null);
-// Text in backticks in the tagline is code, as in the Markdown around it.
 const taglineParts = computed(() =>
   (props.tagline || page.value?.description || "").split(/(`[^`]+`)/).filter(Boolean).map((part) =>
     part.startsWith("`") && part.endsWith("`") ? { code: true, text: part.slice(1, -1) } : { code: false, text: part }),
 );
 
 const section = useDocsSection();
-// Pages of the section other than its Overview, in sidebar order.
 const subpages = computed(() => section.value?.pages.filter(candidate => candidate.navigation && candidate.id !== "index") ?? []);
 const getStarted = computed(
   () => subpages.value.find((candidate) => candidate.id === "get-started") ?? subpages.value[0],
@@ -35,7 +24,6 @@ const hostsPage = computed(() =>
   section.value?.pages.find((candidate) => candidate.id === "hosts"),
 );
 
-/** Host marks. The row shows where the primitive deploys, not which driver it uses. */
 const hostIcons = new Map([
   ["cloudflare", "i-simple-icons-cloudflare"],
   ["vercel", "i-simple-icons-vercel"],
