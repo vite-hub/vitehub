@@ -220,13 +220,13 @@ onBeforeUnmount(() => {
               @click="load()"
             />
           </UTooltip>
-          <!-- The label names the next action, so the button is not a pressed toggle. -->
           <UButton
             variant="ghost"
+            data-compact
             :icon="following ? 'i-lucide-pause' : 'i-lucide-play'"
+            :label="following ? 'Pause' : 'Follow'"
             @click="following = !following"
-            >{{ following ? "Pause" : "Follow" }}</UButton
-          >
+          />
         </template>
       </ConsolePageHeader>
       <ConsolePageToolbar>
@@ -289,6 +289,7 @@ onBeforeUnmount(() => {
               <button
                 v-for="{ data: entry } in visibleEntries"
                 :key="entry.id"
+                data-touch-exact
                 class="log-row w-full rounded-md text-left hover:bg-elevated"
                 :class="[{ 'bg-elevated': marked(entry) }, mode]"
                 :style="{ height: `${rowHeight}px` }"

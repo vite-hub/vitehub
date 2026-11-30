@@ -25,25 +25,13 @@ pnpm add @vite-hub/connections @vite-hub/database drizzle-orm@1.0.0-rc.6
 pnpm add -D drizzle-kit@1.0.0-rc.6
 ```
 
-Update the ViteHub options in `nuxt.config.ts` or `vite.config.ts`, keeping your other options:
+Add ViteHub to `nuxt.config.ts` or `vite.config.ts`, keeping your other options:
 
 :::tabs{sync="framework"}
 ::::tabs-item{label="Nuxt"}
 ```ts [nuxt.config.ts]
-import { env } from 'vite-hub/env'
-
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
-  vitehub: {
-    env: {
-      server: {
-        google: {
-          clientId: env({ source: env.source('GOOGLE_CLIENT_ID') }),
-          clientSecret: env({ secret: true, source: env.source('GOOGLE_CLIENT_SECRET') }),
-        },
-      },
-    },
-  },
 })
 ```
 ::::
@@ -52,20 +40,10 @@ export default defineNuxtConfig({
 ```ts [vite.config.ts]
 import { nitro } from 'nitro/vite'
 import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        google: {
-          clientId: env({ source: env.source('GOOGLE_CLIENT_ID') }),
-          clientSecret: env({ secret: true, source: env.source('GOOGLE_CLIENT_SECRET') }),
-        },
-      },
-    },
-  }), nitro()],
+  plugins: [vitehub(), nitro()],
 })
 ```
 ::::
@@ -73,27 +51,17 @@ export default defineConfig({
 ::::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
 import { defineConfig } from 'vite'
 
 export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        google: {
-          clientId: env({ source: env.source('GOOGLE_CLIENT_ID') }),
-          clientSecret: env({ secret: true, source: env.source('GOOGLE_CLIENT_SECRET') }),
-        },
-      },
-    },
-  })],
+  plugins: [vitehub()],
 })
 ```
 ::::
 :::
 
 - You do not add a `connections` option. The Connection file that you create later, in `server/connections/`, turns on Connections.
-- `env.server.google` reads your Google client ID and secret from environment variables. `secret: true` hides the value until your code calls `unseal()`.
+- `google()` reads your Google client ID and secret from `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. ViteHub declares both keys in Server Env, so `vitehub env` lists them and marks the secret.
 
 Connections encrypts what it stores with a key. Make a random key:
 
@@ -124,15 +92,11 @@ To connect from a deployed app, also add its exact callback URL as an authorized
 Create `server/connections/google.ts`. The file name is the name of the Connection: `google`. This Connection can only read Gmail:
 
 ```ts [server/connections/google.ts]
-import { useServerEnv } from 'vite-hub/env'
 import { defineConnection } from 'vite-hub/connections'
 import { google } from 'vite-hub/connections/google'
 
 export default defineConnection({
-  provider: google({
-    clientId: () => useServerEnv().google.clientId,
-    clientSecret: () => useServerEnv().google.clientSecret.unseal(),
-  }),
+  provider: google(),
   scopes: ['https://www.googleapis.com/auth/gmail.readonly'],
   api: { gmail: ['users.labels.list'] },
   access: {
