@@ -792,7 +792,15 @@ async function postgresAgentStateDatabase(options: false | ResolvedAgentModuleOp
   const owner = config.plugins.find((plugin): plugin is DBVitePlugin => plugin.name === "@vite-hub/database/vite")
   if (!owner) return
   await owner.api.whenConfigResolved?.()
-  return owner.api.getConfig()?.databases.default?.dialect === "postgresql" ? "default" : undefined
+  const database = owner.api.getConfig()?.databases.default
+  if (database?.dialect !== "postgresql") return
+  if (config.command === "build" && database.driver === "drizzle-postgres") throw agentDiagnostics.AGENT_STATE_POSTGRES_DRIVER_UNSUPPORTED({ database: "default" })
+  return "default"
+}
+
+/** Fails the build when the Invocation journal would run on Drizzle's own Postgres driver, which it cannot use. */
+export function assertAgentInvocationsPostgresDriver(database: string, driver: string | undefined): void {
+  if (driver === "drizzle-postgres") throw agentDiagnostics.AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED({ database })
 }
 
 function warnMissingServerlessStateUrl(config: ViteHubHintsConfig, state: GeneratedLibsqlAgentStateOptions | undefined): void {

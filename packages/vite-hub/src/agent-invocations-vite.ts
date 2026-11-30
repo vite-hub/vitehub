@@ -271,7 +271,9 @@ export function agentInvocationsVitePlugin(options: AgentInvocationsPluginOption
       if (postgresJournalRoot && isDefaultAgentJournal(options.default)) {
         const owner = config.plugins?.find((plugin): plugin is DBVitePlugin => plugin.name === "@vite-hub/database/vite")
         await owner?.api.whenConfigResolved?.()
-        journalDatabase = owner?.api.getConfig()?.databases.default?.dialect === "postgresql" ? "default" : undefined
+        const database = owner?.api.getConfig()?.databases.default
+        journalDatabase = database?.dialect === "postgresql" ? "default" : undefined
+        if (journalDatabase && config.command === "build") requireOptionalOwner(ownerModules.agentVite, "agent").assertAgentInvocationsPostgresDriver(journalDatabase, database?.driver)
         assertAgentInvocationsRetention(options.default?.retention, { database: journalDatabase })
         if (journalDatabase) {
           await writeAgentInvocationsNitroPlugin({ database: true, default: options.default, journalDatabase, libsql, projectRoot: postgresJournalRoot, stateUrl: options.stateUrl })

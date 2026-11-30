@@ -24,6 +24,7 @@ import { generatedDatabaseTypesFile, removeGeneratedDatabaseTypes, renderContrib
 import { resolveSourceImport } from "./internal/source-dependencies.ts"
 import { assertDistinctLoadedSchemas, loadContributedDatabaseSchema, loadDefinitionSchemas, mergeLoadedSchemas } from "./internal/schema-tables.ts"
 import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
+import { assertDrizzlePostgresHost, installDrizzlePostgresTransport } from "./internal/drizzle-postgres.ts"
 import { collectDatabaseContributions, describeDatabaseContribution } from "./contributions.ts"
 import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, hasRemoteDefinitionRuntime, unsetConnectionUrlEnv, usesD1HttpOnly, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
 import { assertMigrateOnStartSupported, migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases, type MigrateOnStartSettings } from "./internal/migrate-on-start.ts"
@@ -307,6 +308,8 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           const pglite = building && runtime ? pgliteDatabases(runtime) : []
           if (pglite.length) throw databaseErrorDiagnostics.DATABASE_PGLITE_IN_BUILD({ databases: pglite })
           if (building && runtime) await assertContributedTablesGenerated(runtime, { alias: nuxtOptions.alias })
+          if (building && runtime) assertDrizzlePostgresHost(runtime, provider)
+          if (runtime) installDrizzlePostgresTransport(config, runtime)
           if (building && provider === "cloudflare") {
             assertDistinctNuxtD1Bindings(runtime, d1, config)
             // Without a D1 resource, the Vite build removes the hosted runtime and Nitro cannot load the

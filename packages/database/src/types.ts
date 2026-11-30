@@ -158,11 +158,15 @@ export interface PostgresConnectionConfig {
 /**
  * The client of a Postgres Database. Without `driver`, ViteHub uses postgres.js.
  *
+ * - `drizzle-postgres` uses Drizzle's own driver from `drizzle-orm/postgres`, so the app needs no driver package.
+ *   `db.$client` is its `Pool`. It runs on Node only: a Cloudflare build fails with it (drizzle-orm#6735). KV and
+ *   Agent State or Agent Invocations on its Database fail the build, because they need a postgres.js, `pg`, or PGlite
+ *   client.
  * - `node-postgres` uses the `pg` package and its `Pool`. Install `pg` in the app. `db.$client` is the Pool.
  * - `pglite` runs the Database on PGlite, a Postgres that runs in the Node process, in `vite dev`, app tests, and
  *   `vitehub database migrate`. It ignores `connection.url` and the PG* variables. A production build fails with it.
  */
-export type PostgresDatabaseDriver = "node-postgres" | "pglite"
+export type PostgresDatabaseDriver = "drizzle-postgres" | "node-postgres" | "pglite"
 
 export interface PostgresDatabaseDefinitionOptions<
   TSchema extends Record<string, unknown> = Record<string, unknown>,

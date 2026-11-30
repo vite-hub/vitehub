@@ -99,12 +99,16 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
 
     // Config errors.
     KV_DATABASE_UNAVAILABLE: {
-      why: ({ database, problem }: { database: string, problem: "missing" | "unsupported" }) => problem === "missing"
+      why: ({ database, problem }: { database: string, problem: "driver" | "missing" | "unsupported" }) => problem === "missing"
         ? `The KV \`database\` driver keeps keys in the Database "${database}", and the app has no Database with that name.`
-        : `The KV \`database\` driver needs the Database "${database}" to use Postgres, libSQL, or a native D1 binding or session. D1 over HTTP is not supported.`,
-      fix: ({ problem }: { database: string, problem: "missing" | "unsupported" }) => problem === "missing"
+        : problem === "driver"
+          ? `The KV \`database\` driver keeps keys in the Database "${database}", which sets \`driver: "drizzle-postgres"\`. KV cannot query through Drizzle's own Postgres driver yet.`
+          : `The KV \`database\` driver needs the Database "${database}" to use Postgres, libSQL, or a native D1 binding or session. D1 over HTTP is not supported.`,
+      fix: ({ problem }: { database: string, problem: "driver" | "missing" | "unsupported" }) => problem === "missing"
         ? "Add a Database Definition for this name, such as `server/databases/default.ts` for the default Database, or select another KV driver."
-        : "Point the Database at Postgres, libSQL, or a D1 binding, or select another KV driver.",
+        : problem === "driver"
+          ? "Remove `driver: \"drizzle-postgres\"` from the Database to use postgres.js, or select another KV driver."
+          : "Point the Database at Postgres, libSQL, or a D1 binding, or select another KV driver.",
     },
     KV_DENO_KV_UNAVAILABLE: {
       why: "The `deno-kv` driver needs `Deno.openKv()`, and this runtime does not have it.",

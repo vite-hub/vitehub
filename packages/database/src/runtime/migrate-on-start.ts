@@ -247,9 +247,10 @@ export async function migrateOnStart(databases: StartMigrationDatabase[], option
   const postgres = databases.filter(database => database.dialect === "postgresql").map((database): PostgresTarget => {
     const value: unknown = Reflect.get(Object(database.db), "$client")
     if (isPostgresClient(value)) return { client: value, database }
+    if (isDrizzlePostgresPool(value)) return { client: toDrizzlePostgresMigrationClient(value), database }
     if (isNodePostgresPool(value)) return { client: toPostgresMigrationClient(value), database }
     if (isPgliteClient(value)) return { client: toPgliteMigrationClient(value), createSchema: true, database, key: pgliteKey(value) }
-    throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: "Its client is not postgres.js, a node-postgres Pool, or PGlite." })
+    throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: "Its client is not postgres.js, a node-postgres Pool, a Drizzle Postgres Pool, or PGlite." })
   })
   // The SQLite files change only after every Postgres database passed its check under the lock.
   await migratePostgres(postgres, {
@@ -607,6 +608,40 @@ export function toPostgresMigrationClient(pool: NodePostgresPool): PostgresMigra
     reserve: async () => {
       const client = await pool.connect()
       return { ...nodePostgresSql(client), release: error => client.release(error) }
+    },
+  }
+}
+
+interface DrizzlePostgresQueryable {
+  query: (query: string, parameters: Array<number | string>, options: { mode: "object" }) => PromiseLike<{ rows: Array<Record<string, unknown>> }>
+}
+
+export interface DrizzlePostgresPool extends DrizzlePostgresQueryable {
+  begin: <T>(run: (connection: DrizzlePostgresQueryable) => Promise<T>) => Promise<T>
+  connect: () => Promise<{ client: DrizzlePostgresQueryable, release: () => void }>
+  execute: (query: string) => Promise<unknown>
+}
+
+function isDrizzlePostgresPool(value: unknown): value is DrizzlePostgresPool {
+  return typeof value === "object" && value !== null
+    && typeof Reflect.get(value, "begin") === "function"
+    && typeof Reflect.get(value, "connect") === "function"
+    && typeof Reflect.get(value, "execute") === "function"
+    && typeof Reflect.get(value, "query") === "function"
+}
+
+function drizzlePostgresSql(queryable: DrizzlePostgresQueryable): PostgresMigrationSql {
+  return { unsafe: async (query, parameters = []) => (await queryable.query(query, parameters, { mode: "object" })).rows }
+}
+
+/** Runs migrations on a Pool of Drizzle's Postgres driver. Each migration statement is one query. */
+export function toDrizzlePostgresMigrationClient(pool: DrizzlePostgresPool): PostgresMigrationClient {
+  return {
+    ...drizzlePostgresSql(pool),
+    begin: run => pool.begin(connection => run(drizzlePostgresSql(connection))),
+    reserve: async () => {
+      const { client, release } = await pool.connect()
+      return { ...drizzlePostgresSql(client), release: () => release() }
     },
   }
 }

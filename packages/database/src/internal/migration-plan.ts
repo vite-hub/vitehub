@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "pathe"
 import { resolveConfigValue } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { localPgliteDir, resolveLocalSqlitePath } from "../runtime/local-path.ts"
-import { findMisplacedMigrations, findPostgresLedger, groupPostgresTargets, migratePostgres, misplacedLedgerError, reconcilePostgresHistory, toPgliteMigrationClient, toPostgresMigrationClient } from "../runtime/migrate-on-start.ts"
+import { findMisplacedMigrations, findPostgresLedger, groupPostgresTargets, migratePostgres, misplacedLedgerError, reconcilePostgresHistory, toDrizzlePostgresMigrationClient, toPgliteMigrationClient, toPostgresMigrationClient } from "../runtime/migrate-on-start.ts"
 import { runsOnPglite } from "../runtime/postgres-env.ts"
 import { invariantError } from "@vite-hub/internal/invariant"
 
@@ -208,9 +208,9 @@ interface CliPostgresClient extends PostgresMigrationClient {
   end: () => Promise<unknown>
 }
 
-function requireProjectDriver(name: "pg" | "postgres", projectRoot: string): unknown {
+function requireProjectDriver(name: "drizzle-orm" | "pg" | "postgres", projectRoot: string, entry: string = name): unknown {
   try {
-    return createRequire(join(projectRoot, "package.json"))(name)
+    return createRequire(join(projectRoot, "package.json"))(entry)
   }
   catch (error) {
     throw databaseErrorDiagnostics.DATABASE_POSTGRES_DRIVER_MISSING({ cause: error, name })
@@ -239,6 +239,11 @@ function connectMigrationPostgres(target: { url?: string }, projectRoot: string,
     const { Pool } = requireProjectDriver("pg", projectRoot) as typeof import("pg")
     const pool = new Pool({ ...readPostgresServerOptions(env), ...target.url ? { connectionString: target.url } : {}, connectionTimeoutMillis: 10_000, max: 1 })
     return { ...toPostgresMigrationClient(pool), end: () => pool.end() }
+  }
+  if (driver === "drizzle-postgres") {
+    const { createPool } = requireProjectDriver("drizzle-orm", projectRoot, "drizzle-orm/postgres/client/node") as typeof import("drizzle-orm/postgres/client/node")
+    const pool = createPool({ ...target.url ? { url: target.url } : readPostgresServerOptions(env), connectTimeout: 10_000, max: 1 })
+    return { ...toDrizzlePostgresMigrationClient(pool), end: () => pool.end() }
   }
   const sql = connectPostgres(target, projectRoot, env)
   return { begin: run => sql.begin(run), end: () => sql.end({ timeout: 5 }), reserve: () => sql.reserve(), unsafe: (query, parameters) => sql.unsafe(query, parameters) }

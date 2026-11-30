@@ -369,9 +369,9 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_INVALID_DRIVER: {
       why: ({ file }: { file?: string }) => file
-        ? `The Database Definition "${file}" must set \`driver\` to the string literal "node-postgres" or "pglite".`
-        : "`defineDatabase().driver` must be `node-postgres` or `pglite`.",
-      fix: "Set `driver: 'node-postgres'` or `driver: 'pglite'` as a string literal, or remove `driver` to connect with postgres.js.",
+        ? `The Database Definition "${file}" must set \`driver\` to the string literal "drizzle-postgres", "node-postgres", or "pglite".`
+        : "`defineDatabase().driver` must be `drizzle-postgres`, `node-postgres`, or `pglite`.",
+      fix: "Set `driver: 'drizzle-postgres'`, `driver: 'node-postgres'`, or `driver: 'pglite'` as a string literal, or remove `driver` to connect with postgres.js.",
     },
     DATABASE_INVALID_MIGRATIONS_SCHEMA: {
       why: ({ file }: { file?: string }) => file
@@ -414,6 +414,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
         missing.length ? "Run `vitehub database generate`, commit the new migration folders, and apply them with `vitehub database migrate` or your deploy." : "",
         "Then build again.",
       ].filter(Boolean).join(" "),
+    },
+    DATABASE_DRIVER_HOST_UNSUPPORTED: {
+      why: ({ databases }: { databases: readonly string[] }) => `These Postgres Databases set \`driver: "drizzle-postgres"\`: ${quoteList(databases)}. The build targets Cloudflare, and Drizzle's Postgres driver cannot connect from Cloudflare Workers yet (https://github.com/drizzle-team/drizzle-orm/issues/6735).`,
+      fix: "Remove `driver: \"drizzle-postgres\"` to use postgres.js, which works on Cloudflare, or deploy to a Node host.",
     },
     DATABASE_DUPLICATE_DEFINITION: {
       why: ({ database, files }: { database: string, files: readonly string[] }) => `${database === "default" ? "Only one default Database Definition is allowed." : `Only one definition is allowed for the database "${database}".`}${fileList(files)}`,
@@ -529,8 +533,8 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Set `content: { database: { type: \"d1\", bindingName: \"DB\" } }` in nuxt.config.ts and declare that D1 binding with its `database_id` in the Wrangler config, or add a Database Definition in `server/databases/`.",
     },
     DATABASE_POSTGRES_DRIVER_MISSING: {
-      why: ({ name }: { name: "pg" | "postgres" }) => `Cannot load the \`${name}\` package from the project. Install it, for example with \`pnpm add ${name}\`.`,
-      fix: "Install the Postgres driver that the message names in the project: `pnpm add postgres`, or `pnpm add pg` for a Database with `driver: \"node-postgres\"`.",
+      why: ({ name }: { name: "drizzle-orm" | "pg" | "postgres" }) => `Cannot load the \`${name}\` package from the project. Install it, for example with \`pnpm add ${name}\`.`,
+      fix: "Install the Postgres driver that the message names in the project: `pnpm add postgres`, or `pnpm add pg` for a Database with `driver: \"node-postgres\"`, or `pnpm add drizzle-orm` for `driver: \"drizzle-postgres\"`.",
     },
   },
 })

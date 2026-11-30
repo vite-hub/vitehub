@@ -27,6 +27,7 @@ import { removeGeneratedDatabaseTypes, writeGeneratedDatabaseArtifacts } from ".
 import { pgliteDatabases, renderDatabaseConfigExpression, renderPostgresDatabaseExpression, renderPostgresRuntimeImports, usesD1ReadReplication, usesPostgres, usesSqlite } from "./internal/runtime-config-expression.ts"
 import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, dbPackageName, supportsHostedDatabaseRuntime, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
 import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
+import { assertDrizzlePostgresHost, DRIZZLE_POSTGRES_NODE_ENTRY_AND_TRANSPORT, drizzlePostgresDatabases, keepDrizzlePostgresTransport } from "./internal/drizzle-postgres.ts"
 import { migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy } from "./internal/migrate-on-deploy.ts"
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
@@ -667,6 +668,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       // and a local file. Under Nuxt the module checks this, where it can see an alias that the app sets.
       if (resolved && runtimeConfig && !(database && "nuxtHostResource" in database) && !shouldSkipViteProviderBuild(resolved.command)) {
         const provider = resolveHostedProvider(resolved, nitroOptions)
+        assertDrizzlePostgresHost(runtimeConfig, provider)
         if (provider === "cloudflare") {
           const { unresolved } = resolveCloudflareD1Bindings(runtimeConfig, { provisionState: readProvisionStateSync(resolved.root) })
           assertDefinitionD1Resources(runtimeConfig, contributions, unresolved.map(binding => binding.database))
@@ -765,9 +767,10 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       },
     },
     transform: {
-      filter: { id: /(?:^|[\\/])(?:@vite-hub[\\/]database|database)[\\/]dist[\\/]runtime[\\/]registry\.js$/ },
+      filter: { id: [/(?:^|[\\/])(?:@vite-hub[\\/]database|database)[\\/]dist[\\/]runtime[\\/]registry\.js$/, DRIZZLE_POSTGRES_NODE_ENTRY_AND_TRANSPORT] },
       handler(code, id) {
         if (DB_REGISTRY_ENTRY_PATTERN.test(normalize(id))) return rewriteRegistryVirtualImports(code)
+        if (resolved?.command === "build" && runtimeConfig && drizzlePostgresDatabases(runtimeConfig).length && DRIZZLE_POSTGRES_NODE_ENTRY_AND_TRANSPORT.test(id)) return keepDrizzlePostgresTransport(code)
       },
     },
     load: {

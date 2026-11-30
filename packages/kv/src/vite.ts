@@ -31,6 +31,7 @@ import { createKVCloudflareProvisionStep } from "./provision.ts"
 import { resolveUpstashRuntimeValues } from "./runtime/upstash.ts"
 import { kvRedisEnvHint } from "./config.ts"
 import { kvDeploymentEnv } from "./deployment-env.ts"
+import { kvErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { KVResolutionInput } from "./config.ts"
 import type { KVViteRuntimeConfig } from "./vite-config.ts"
@@ -112,7 +113,7 @@ function hasDatabaseStore(kv: KVViteRuntimeConfig["kv"]): boolean {
 }
 
 interface DatabaseVitePlugin {
-  api?: { getConfig?: () => { databases: Record<string, { dialect?: string } | undefined> } | undefined }
+  api?: { getConfig?: () => { databases: Record<string, { dialect?: string, driver?: string } | undefined> } | undefined }
 }
 
 function findDatabasePlugin(plugins: readonly Plugin[] | undefined): DatabaseVitePlugin | undefined {
@@ -398,7 +399,8 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
   let viteEnv: Record<string, string> | undefined
   let databasePlugin: DatabaseVitePlugin | undefined
   const databaseImport = input.databaseImport ?? "@vite-hub/database/runtime/registry"
-  const postgresDatabase = () => databasePlugin?.api?.getConfig?.()?.databases.default?.dialect === "postgresql"
+  const databaseConfig = (name: string) => databasePlugin?.api?.getConfig?.()?.databases[name]
+  const postgresDatabase = () => databaseConfig("default")?.dialect === "postgresql" && databaseConfig("default")?.driver !== "drizzle-postgres"
   let configuredHosting = input.hosting
   const hosting = () => resolvedNitroPreset ?? configuredHosting
   const resolutionInput = (): KVResolutionInput => ({ dev: command === "serve", env: command === "serve" ? viteEnv : undefined, hosting: hosting(), postgresDatabase: postgresDatabase() })
@@ -562,6 +564,11 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
         runtimeConfig = undefined
         providerOutputGenerations.capture(this, providerOutput)
         if (command !== "build" || !resolved) return
+        for (const store of kvStores(getConfig().kv)) {
+          if (store.driver === "database" && databaseConfig(store.database)?.driver === "drizzle-postgres") {
+            throw kvErrorDiagnostics.KV_DATABASE_UNAVAILABLE({ database: store.database, problem: "driver" })
+          }
+        }
         reportRedisEnvHint(resolved)
       },
     },

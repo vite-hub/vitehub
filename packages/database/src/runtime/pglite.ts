@@ -124,6 +124,8 @@ export async function createDevPostgresDatabase<TSchema extends Record<string, u
 ): Promise<RuntimePostgresDatabase<TSchema, TRelations>> {
   const create = definition.driver === "node-postgres"
     ? (await import("./node-postgres.ts")).createNodePostgresDatabase
-    : (await import("./postgres.ts")).createPostgresDatabase
+    : definition.driver === "drizzle-postgres"
+      ? (await import("./drizzle-postgres.ts")).createDrizzlePostgresDatabase
+      : (await import("./postgres.ts")).createPostgresDatabase
   return create(definition, defaults, await loadPglite(definition, defaults.url, options))
 }

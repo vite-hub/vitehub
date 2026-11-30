@@ -908,13 +908,14 @@ export default defineDatabase({
 | `connection.replicas` | `DatabaseConfigValue[]` | No | Read replica URLs. `db.$replica` reads from them. See [Read from replicas](#read-from-replicas). |
 | `cloudflare.binding` | `string` | No | Cloudflare Hyperdrive binding. Defaults to `HYPERDRIVE`, or `HYPERDRIVE_<NAME>` for a named database. |
 | `cloudflare.hyperdriveId` | `DatabaseConfigValue` | No | Hyperdrive config id. When it is known at build time, ViteHub adds the binding to the Wrangler config. |
-| `driver` | `'node-postgres' \| 'pglite'` | No | The client. Without it, ViteHub uses postgres.js. See the driver list below. |
+| `driver` | `'drizzle-postgres' \| 'node-postgres' \| 'pglite'` | No | The client. Without it, ViteHub uses postgres.js. See the driver list below. |
 | `migrationsSchema` | `string` | No | The schema of Drizzle's migrations table. Defaults to `drizzle`. ViteHub creates it only on PGlite, after the pending migrations. See [Keep the migrations table in a schema](#keep-the-migrations-table-in-a-schema). |
 
 | Driver | Package | Use it for |
 | --- | --- | --- |
 | none (default) | `postgres` | postgres.js. `db.$client` is its `sql` function. |
 | `'node-postgres'` | `pg` | node-postgres. `db.$client` is a `pg` Pool. See [Use node-postgres](#use-node-postgres). |
+| `'drizzle-postgres'` | none (`drizzle-orm`) | Drizzle's own driver, on Node only. `db.$client` is its Pool. See [Use Drizzle's Postgres driver](#use-drizzles-postgres-driver). |
 | `'pglite'` | `@electric-sql/pglite` | PGlite in development, app tests, and `vitehub database migrate`, even with a URL. A production build fails with it. See [Run Postgres locally with PGlite](#run-postgres-locally-with-pglite). |
 
 A Postgres Definition has its own connection. It ignores the top-level `connection`, the D1 options, and the local SQLite default. With a Hyperdrive binding at runtime, ViteHub uses its connection string, else `connection.url`. Outside a Cloudflare request with an empty URL, postgres.js reads `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` (or `PGUSERNAME`), and `PGPASSWORD`. When none is set, development uses PGlite, and a production query fails with `DATABASE_MISSING_CONNECTION`.
@@ -948,6 +949,35 @@ export default defineDatabase({
 
 > [!NOTE]
 > Cloudflare documents `pg` with Hyperdrive on Workers with `nodejs_compat`. ViteHub tests node-postgres on Node with a real Postgres server, and with fakes for Hyperdrive.
+
+### Use Drizzle's Postgres driver
+
+Set `driver: 'drizzle-postgres'` to use the driver that ships in `drizzle-orm/postgres`. The app needs no other driver package:
+
+```ts [server/databases/default.ts] fragment
+export default defineDatabase({
+  dialect: 'postgresql',
+  driver: 'drizzle-postgres',
+  connection: { url: process.env.DATABASE_URL },
+  schema,
+})
+```
+
+The driver is opt-in while it has open issues upstream. postgres.js stays the default ([#5885](https://github.com/vite-hub/vitehub/issues/5885)).
+
+- It needs `drizzle-orm` 1.0.0-rc.6 or later.
+- It runs on Node. A Cloudflare build fails with [`DATABASE_DRIVER_HOST_UNSUPPORTED`](/docs/database/diagnostics/database_driver_host_unsupported), because the driver cannot connect from Workers yet ([drizzle-orm#6735](https://github.com/drizzle-team/drizzle-orm/issues/6735)).
+- A bundler drops the Node transport of the driver, and the first query fails with `no transport` ([drizzle-orm#6715](https://github.com/drizzle-team/drizzle-orm/issues/6715)). ViteHub keeps it in the server bundle. When you bundle `drizzle-orm/postgres` without ViteHub, keep the side effects of `drizzle-orm/postgres/client/dist/node.js` and `dist/index.js`.
+- The connection rules do not change: `connection.url`, then the PG* variables. Development without either still runs on PGlite.
+- `migrateOnStart` and `vitehub database migrate` use the driver too, with the same advisory lock.
+- Request stats do not count its queries.
+
+Some features need a postgres.js, `pg`, or PGlite client:
+
+- KV infers no `database` store on this Database. A store with `driver: 'database'` on it fails the build with [`KV_DATABASE_UNAVAILABLE`](/docs/kv/diagnostics/kv_database_unavailable).
+- Agent State and the Agent Invocation journal fail the build with [`AGENT_STATE_POSTGRES_DRIVER_UNSUPPORTED`](/docs/agents/diagnostics/agent_state_postgres_driver_unsupported) and [`AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED`](/docs/agents/diagnostics/agent_invocations_postgres_driver_unsupported) when they would use this Database. Keep Agent State in libSQL with `VITEHUB_AGENT_STATE_URL`.
+- Realtime does not use this Database as its bus. Set `REALTIME_POSTGRES_URL` for a Postgres bus.
+- Queue opens its own postgres.js client on the Database URL, so it needs `postgres` installed.
 
 ### Keep the migrations table in a schema
 
