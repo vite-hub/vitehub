@@ -1,6 +1,6 @@
 import { effectScope, nextTick, ref } from "vue"
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai"
-import { array, object, parse, string } from "valibot"
+import { object, parse, string } from "valibot"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { updateAgentChatStreamedParts } from "../src/internal/chat-data.ts"
@@ -279,6 +279,7 @@ describe("Agent Vue clients", () => {
       headers: {
         "x-vitehub-invocation-id": "invocation-b",
         "x-vitehub-message-id": "message-b",
+        "x-vitehub-submission-id": "submission-b",
       },
       status: 204,
     }))
@@ -286,6 +287,7 @@ describe("Agent Vue clients", () => {
       headers: {
         "x-vitehub-invocation-id": "invocation-a",
         "x-vitehub-message-id": "message-a",
+        "x-vitehub-submission-id": "submission-a",
       },
       stream: createUIMessageStream({
         execute({ writer }) {
@@ -300,7 +302,7 @@ describe("Agent Vue clients", () => {
     expect(chat.invocationId.value).toBe("invocation-b")
     await chat.stop()
 
-    expect(fetch).toHaveBeenLastCalledWith("/_vitehub/agents/support/chat?id=chat-b&messageId=message-b", {
+    expect(fetch).toHaveBeenLastCalledWith("/_vitehub/agents/support/chat?id=chat-b&submissionId=submission-b", {
       credentials: "same-origin",
       method: "DELETE",
     })
@@ -417,12 +419,12 @@ describe("Agent Vue clients", () => {
     const reconnectResponse = new Promise<Response>((resolve) => {
       finishReconnect = resolve
     })
-    let submittedMessageId: string | undefined
+    let submittedSubmissionId: string | undefined
     const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
       if (init?.method === "GET") return await reconnectResponse
       if (init?.method === "DELETE") return new Response(null, { status: 204 })
-      const body = parse(object({ messages: array(object({ id: string() })) }), JSON.parse(String(init?.body)))
-      submittedMessageId = body.messages.at(-1)?.id
+      const body = parse(object({ submissionId: string() }), JSON.parse(String(init?.body)))
+      submittedSubmissionId = body.submissionId
       return createUIMessageStreamResponse({
         headers: { "x-vitehub-invocation-id": "invocation-fresh" },
         stream: createUIMessageStream({
@@ -451,6 +453,7 @@ describe("Agent Vue clients", () => {
       headers: {
         "x-vitehub-invocation-id": "invocation-stale",
         "x-vitehub-message-id": "user-1",
+        "x-vitehub-submission-id": "submission-stale",
       },
       stream: createUIMessageStream({
         execute({ writer }) {
@@ -469,7 +472,7 @@ describe("Agent Vue clients", () => {
     expect(chat.invocationId.value).toBe("invocation-fresh")
     expect(chat.messages.value).not.toContainEqual(expect.objectContaining({ id: "stale" }))
     await chat.stop()
-    expect(fetch).toHaveBeenLastCalledWith(`/_vitehub/agents/support/chat?id=chat-1&messageId=${submittedMessageId}`, {
+    expect(fetch).toHaveBeenLastCalledWith(`/_vitehub/agents/support/chat?id=chat-1&submissionId=${submittedSubmissionId}`, {
       credentials: "same-origin",
       method: "DELETE",
     })
@@ -481,7 +484,7 @@ describe("Agent Vue clients", () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
       if (init?.method === "DELETE") return new Response(null, { status: 204 })
       return createUIMessageStreamResponse({
-        headers: { "x-vitehub-message-id": "user-1" },
+        headers: { "x-vitehub-message-id": "user-1", "x-vitehub-submission-id": "submission-1" },
         stream: createUIMessageStream({
           execute({ writer }) {
             writer.write({ id: "answer", type: "text-start" })
@@ -510,7 +513,7 @@ describe("Agent Vue clients", () => {
     }))
     expect(chat.messages.value).toHaveLength(2)
     await chat.stop()
-    expect(fetch).toHaveBeenLastCalledWith("/_vitehub/agents/support/chat?id=chat-1&messageId=user-1", {
+    expect(fetch).toHaveBeenLastCalledWith("/_vitehub/agents/support/chat?id=chat-1&submissionId=submission-1", {
       credentials: "same-origin",
       method: "DELETE",
     })
@@ -563,7 +566,12 @@ describe("Agent Vue clients", () => {
 
   it("cancels a resumable server run only through the public stop helper", async () => {
     vi.stubGlobal("window", {})
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 204 }))
+    let submissionId: string | undefined
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+      if (init?.method !== "POST") return new Response(null, { status: 204 })
+      submissionId = parse(object({ submissionId: string() }), JSON.parse(String(init.body))).submissionId
+      return createUIMessageStreamResponse({ stream: createUIMessageStream({ execute() {} }) })
+    })
     vi.stubGlobal("fetch", fetch)
     const scope = effectScope()
     const chat = scope.run(() => useChat(useAgent("support"), {
@@ -573,11 +581,13 @@ describe("Agent Vue clients", () => {
       resume: true,
     }))!
 
+    await chat.sendMessage({ text: "Hello again" })
+    fetch.mockClear()
     scope.stop()
     expect(fetch).not.toHaveBeenCalled()
 
     await chat.stop()
-    expect(fetch).toHaveBeenCalledWith("/chat/support?id=chat-1&messageId=user-1", {
+    expect(fetch).toHaveBeenCalledWith(`/chat/support?id=chat-1&submissionId=${submissionId}`, {
       credentials: "same-origin",
       method: "DELETE",
     })
@@ -586,12 +596,14 @@ describe("Agent Vue clients", () => {
   it.each([
     ["regeneration", "regenerate-message", "assistant-1"],
     ["automatic continuation", "submit-message", "assistant-1"],
-  ])("cancels a resumable %s with its submitted message identity", async (_name, trigger, messageId) => {
+  ])("cancels a resumable %s with its submission identity", async (_name, trigger, messageId) => {
     vi.stubGlobal("window", {})
+    let submissionId: string | undefined
     const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
       if (init?.method === "DELETE") return new Response(null, { status: 204 })
       const body: unknown = JSON.parse(String(init?.body))
-      expect(body).toMatchObject({ messageId, trigger })
+      expect(body).toMatchObject({ messageId, submissionId: expect.any(String), trigger })
+      submissionId = parse(object({ submissionId: string() }), body).submissionId
       return createUIMessageStreamResponse({ stream: createUIMessageStream({ execute() {} }) })
     })
     vi.stubGlobal("fetch", fetch)
@@ -622,7 +634,7 @@ describe("Agent Vue clients", () => {
     await vi.waitFor(() => expect(chat.status.value).toBe("ready"))
     await chat.stop()
 
-    expect(fetch).toHaveBeenLastCalledWith(`/chat/support?id=chat-1&messageId=${messageId}`, {
+    expect(fetch).toHaveBeenLastCalledWith(`/chat/support?id=chat-1&submissionId=${submissionId}`, {
       credentials: "same-origin",
       method: "DELETE",
     })

@@ -8941,6 +8941,7 @@ export type AgentChannelChatRouteBody = {
   messages?: unknown
   run?: unknown
   session?: unknown
+  submissionId?: string
   timeout?: unknown
   trigger?: string
   triggerHistory?: AgentChatMessageTriggerInput["triggerHistory"]
@@ -8996,6 +8997,7 @@ function optionalBodyString(value: unknown, label: string): string | undefined {
 function validateAgentChannelChatRouteBody(body: AgentChannelChatRouteBody): AgentChannelChatRouteBody & { messages: UIMessage[] } {
   optionalBodyString(body.id, "id")
   optionalBodyString(body.messageId, "messageId")
+  optionalBodyString(body.submissionId, "submissionId")
   optionalBodyString(body.trigger, "trigger")
   if (!Array.isArray(body.messages)) {
     throw createRouteBodyError("Agent chat payload requires a messages array.")
@@ -9200,11 +9202,8 @@ export function createChannelChatRouteHandler(
         const searchParams = new URL(request.url).searchParams
         const id = optionalBodyString(searchParams.get("id") || undefined, "id")
         if (!id) throw createRouteBodyError("Resumable agent chat requires an id query parameter.")
-        const messageId = optionalBodyString(searchParams.get("messageId") || undefined, "messageId")
-        if (request.method === "DELETE" && !messageId) {
-          throw createRouteBodyError("Cancelling resumable agent chat requires a messageId query parameter.")
-        }
-        const body = { id, ...(messageId ? { messageId } : {}) }
+        const submissionId = optionalBodyString(searchParams.get("submissionId") || undefined, "submissionId")
+        const body = { id, ...(submissionId ? { submissionId } : {}) }
         const agentIdentity = routeAgentIdentity(handlerOptions)
         const agentName = agentIdentity?.name || "agent"
         const auth = await routeOptions.admission?.authenticate?.({
@@ -9232,7 +9231,8 @@ export function createChannelChatRouteHandler(
           },
         )
         if (request.method === "DELETE") {
-          await session.stop(messageId!)
+          if (!submissionId) throw agentDiagnostics.AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING()
+          await session.stop(submissionId)
           return new Response(null, { status: 204 })
         }
         return await session.latest() || new Response(null, { status: 204 })
@@ -9269,6 +9269,7 @@ export function createChannelChatRouteHandler(
       )
       const trustedInput = mergeAgentChannelChatRouteInput(baseInput, trustInput ? trustAgentChannelChatRouteInput(body, routeOptions.input) : undefined)
       const resumableMessageId = trustedInput.run?.messageId
+      const submissionId = optionalBodyString(parsed.body.submissionId, "submissionId")
       const currentMessage = structuredClone(chatMessageHookArgs(baseInput.messages.at(-1)))
       const inputContext = {
         agentName,
@@ -9298,7 +9299,8 @@ export function createChannelChatRouteHandler(
         }
       }
       if (resumableSession) {
-        const claim = await resumableSession.claim(resumableMessageId || "default")
+        if (!submissionId) throw agentDiagnostics.AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING()
+        const claim = await resumableSession.claim(submissionId)
         if (claim.kind === "existing") return await claim.response
         resumableClaim = claim
         if (claim.signal) {
@@ -9428,6 +9430,7 @@ export function createChannelChatRouteHandler(
       if (!resumableClaim) return runCancellation ? runCancellation.track(response) : response
       return await resumableClaim.complete(response, {
         messageId: resumableMessageId,
+        submissionId,
         runId: triggerInput.run?.runId,
         waitUntil: promise => context.waitUntil(promise),
       })

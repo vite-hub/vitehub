@@ -21,6 +21,7 @@ interface ResumableChatProcessIdentity {
 export interface ResumableChatProcessCompletion {
   messageId?: string
   runId?: string
+  submissionId?: string
   waitUntil: (promise: Promise<unknown>) => void
 }
 
@@ -264,6 +265,7 @@ export function createResumableChatProcessCustody<TContext>(
         const headers = new Headers(response.headers)
         headers.set("x-vitehub-message-id", completion.messageId || "")
         headers.set("x-vitehub-run-id", completion.runId || "")
+        headers.set("x-vitehub-submission-id", completion.submissionId || "")
         headers.delete("content-length")
         run.headers = headers
         run.status = response.status

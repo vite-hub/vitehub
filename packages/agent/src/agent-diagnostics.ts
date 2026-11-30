@@ -5,6 +5,7 @@ import { messageDiagnostics } from "./message-diagnostics.ts"
 import { formatUnknownAgentMessage } from "./registry-error.ts"
 
 const agentTypeDiagnosticCodes = new Set([
+  "AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING",
   "AGENT_R1040",
   "AGENT_R1041",
   "AGENT_R1042",
@@ -4803,6 +4804,10 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_RESUMABLE_CHAT_STREAM_FAILED: {
       why: "[vitehub] The resumable web chat stream with `scope: \"shared\"` failed before it started. The request that claimed it on another instance or tab failed first.",
       fix: "Read the error of the first request in the logs of the instance that ran it, fix that error, then send the message again.",
+    },
+    AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING: {
+      why: "[vitehub] A resumable web chat route keys each stream on the `submissionId` of one user action, such as a send, a regenerate, an edit or an approval. This request has no `submissionId`.",
+      fix: "Use `useChat()` from `vite-hub/agent/vue`. A custom client sends a new `submissionId` in the POST body for each user action, the same one when it retries that request, and the same one in the `submissionId` query parameter of the DELETE that stops it.",
     },
     AGENT_ROUTE_NOT_STATIC: {
       why: ({ label }: { label: string }) => `[vitehub] Agent ${label} requires a static route path.`,

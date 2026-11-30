@@ -155,7 +155,7 @@ describe("Agent chat route Stop", () => {
     ))
     const disconnect = new AbortController()
     const response = await fetch(api, {
-      body: JSON.stringify({ id: "chat-1", messageId: "message-1", messages: [{ id: "message-1", parts: [{ text: "Email everyone.", type: "text" }], role: "user" }] }),
+      body: JSON.stringify({ id: "chat-1", messageId: "message-1", submissionId: "submission-1", messages: [{ id: "message-1", parts: [{ text: "Email everyone.", type: "text" }], role: "user" }] }),
       headers: { "content-type": "application/json" },
       method: "POST",
       signal: disconnect.signal,

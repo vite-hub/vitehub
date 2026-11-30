@@ -1,5 +1,5 @@
 import { useChat as useAiChat } from "@ai-sdk/vue"
-import { DefaultChatTransport } from "ai"
+import { DefaultChatTransport, generateId } from "ai"
 import { computed, onScopeDispose, shallowRef, toValue, watch } from "vue"
 
 import { agentChatInvocationIdHeader, defaultAgentChatRoute, resolveAgentRoutePath } from "./internal/routes.ts"
@@ -81,7 +81,7 @@ export function useChat<UI_MESSAGE extends UIMessage = UIMessage>(
   const invocationId = shallowRef<string>()
   const reconnecting = shallowRef(false)
   const stopped = shallowRef(false)
-  let resumableMessageId = initialOptions.messages?.at(-1)?.id
+  let resumableSubmissionId: string | undefined
   let reconnectGeneration = 0
   let reconnectStatusGeneration = 0
   let chat!: UseChatHelpers<UI_MESSAGE>
@@ -97,7 +97,7 @@ export function useChat<UI_MESSAGE extends UIMessage = UIMessage>(
           invocationId.value = response.headers.get(agentChatInvocationIdHeader) || invocationId.value
         }
         if (init?.method === "GET" && generation === reconnectGeneration) {
-          resumableMessageId = response.headers.get("x-vitehub-message-id") || undefined
+          resumableSubmissionId = response.headers.get("x-vitehub-submission-id") || undefined
         }
         return response
       },
@@ -127,10 +127,12 @@ export function useChat<UI_MESSAGE extends UIMessage = UIMessage>(
       reconnecting.value = false
       stopped.value = false
       invocationId.value = undefined
-      resumableMessageId = args[0].messageId ?? args[0].messages.at(-1)?.id
+      const submissionId = generateId()
+      resumableSubmissionId = submissionId
       // The Agent's first page call must find the page in its room.
       await page?.ready
-      return await resolveTransport().sendMessages(...args)
+      const [request, ...rest] = args
+      return await resolveTransport().sendMessages({ ...request, body: { ...request.body, submissionId } }, ...rest)
     },
   }
   chat = useAiChat<UI_MESSAGE>(() => {
@@ -157,7 +159,7 @@ export function useChat<UI_MESSAGE extends UIMessage = UIMessage>(
       constructorOptions.value = next
       streamedParts.value = []
       invocationId.value = undefined
-      resumableMessageId = undefined
+      resumableSubmissionId = undefined
       const shouldReconnect = Boolean(next.resume && isBrowserRuntime() && next.messages?.length)
       reconnecting.value = shouldReconnect
       if (shouldReconnect) queueMicrotask(reconnect)
@@ -185,9 +187,9 @@ export function useChat<UI_MESSAGE extends UIMessage = UIMessage>(
     reconnectGeneration++
     await chat.stop()
     if (!latestOptions.value.resume || latestOptions.value.transport || !isBrowserRuntime()) return
-    if (!resumableMessageId) return
+    if (!resumableSubmissionId) return
     const route = latestOptions.value.api ?? agentChatRoute(agent.name)
-    await fetch(`${route}${route.includes("?") ? "&" : "?"}id=${encodeURIComponent(chat.id.value)}&messageId=${encodeURIComponent(resumableMessageId)}`, {
+    await fetch(`${route}${route.includes("?") ? "&" : "?"}id=${encodeURIComponent(chat.id.value)}&submissionId=${encodeURIComponent(resumableSubmissionId)}`, {
       credentials: "same-origin",
       method: "DELETE",
     }).then(() => undefined, () => undefined)

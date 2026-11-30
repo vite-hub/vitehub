@@ -126,7 +126,9 @@ export default defineAgent({
 })
 ```
 
-The route drops a repeated submission from the same owner, replays the stream from its first byte, follows the live response, and keeps a completed one for `ttlMs`.
+The route keys each stream on a `submissionId`. `useChat()` sends a new one for each user action: a send, a regenerate, an edit, or an approval. The route drops a repeated request with the same `submissionId` from the same owner, replays the stream from its first byte, follows the live response, and keeps a completed one for `ttlMs`. `chat.stop()` sends a `DELETE` with the `submissionId` of the current action.
+
+A custom client must send a new `submissionId` in the POST body for each user action, and the same one when it retries that request. A resumable route refuses a POST or `DELETE` without it with `AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING`.
 
 `scope` sets where the streams live:
 

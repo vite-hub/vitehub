@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { agentDiagnostics, isAgentTypeDiagnostic } from "../src/agent-diagnostics.ts"
 import { defineChatCapability } from "../src/chat-trigger.ts"
 import { defineAgent } from "../src/index.ts"
 import { createResumableChatProcessCustody } from "../src/internal/resumable-chat.ts"
@@ -12,11 +13,11 @@ function chatRequest(
   method: "DELETE" | "GET" | "POST",
   user: string,
   body?: Record<string, unknown>,
-  messageId = "message-1",
+  submissionId = "submission-1",
 ): Request {
   const url = method === "POST"
     ? "https://example.com/_vitehub/agents/support/chat"
-    : `https://example.com/_vitehub/agents/support/chat?id=chat-1${method === "DELETE" ? `&messageId=${messageId}` : ""}`
+    : `https://example.com/_vitehub/agents/support/chat?id=chat-1${method === "DELETE" ? `&submissionId=${submissionId}` : ""}`
   return new Request(url, {
     ...(body ? { body: JSON.stringify(body) } : {}),
     headers: { "content-type": "application/json", "x-user": user },
@@ -24,10 +25,11 @@ function chatRequest(
   })
 }
 
-function chatBody(messageId = "message-1"): Record<string, unknown> {
+function chatBody(messageId = "message-1", submissionId = messageId.replace("message", "submission")): Record<string, unknown> {
   return {
     id: "chat-1",
     messageId,
+    submissionId,
     messages: [{ id: messageId, parts: [{ text: "hello", type: "text" }], role: "user" }],
   }
 }
@@ -288,11 +290,13 @@ describe("resumable Agent chat routes", () => {
       id: "chat-1",
       messageId: "assistant-1",
       messages: [{ id: "user-1", parts: [{ text: "Ada", type: "text" }], role: "user" }],
+      submissionId: "submission-1",
       trigger: "regenerate-message",
     }), { agentName: "support" })
 
     expect(response.status).toBe(200)
     expect(response.headers.get("x-vitehub-message-id")).toBe("assistant-1")
+    expect(response.headers.get("x-vitehub-submission-id")).toBe("submission-1")
     await expect(response.text()).resolves.toBe("Ada")
   })
 
@@ -361,14 +365,14 @@ describe("resumable Agent chat routes", () => {
     const second = await handler(chatRequest("POST", "user-1", chatBody("message-b")), { agentName: "support" })
     await second.body!.cancel("browser disconnected")
 
-    await handler(chatRequest("DELETE", "user-1", undefined, "message-a"), { agentName: "support" })
+    await handler(chatRequest("DELETE", "user-1", undefined, "submission-a"), { agentName: "support" })
 
     expect(cancelledA).toHaveBeenCalledWith("Cancelled by the web chat client.")
     expect(cancelledB).not.toHaveBeenCalled()
-    await handler(chatRequest("DELETE", "user-1", undefined, "message-b"), { agentName: "support" })
+    await handler(chatRequest("DELETE", "user-1", undefined, "submission-b"), { agentName: "support" })
   })
 
-  it("fences cancellation with the client message when input mapping changes run metadata", async () => {
+  it("fences cancellation with the client submission when input mapping changes run metadata", async () => {
     const cancelled = vi.fn()
     const run = vi.fn(() => new Response(new ReadableStream<Uint8Array>({ cancel: cancelled })))
     const handler = createChannelChatRouteHandler(
@@ -383,9 +387,27 @@ describe("resumable Agent chat routes", () => {
 
     const response = await handler(chatRequest("POST", "user-1", chatBody("client-message")), { agentName: "support" })
     await response.body!.cancel("browser disconnected")
-    await handler(chatRequest("DELETE", "user-1", undefined, "client-message"), { agentName: "support" })
+    await handler(chatRequest("DELETE", "user-1", undefined, "client-submission"), { agentName: "support" })
 
     expect(cancelled).toHaveBeenCalledWith("Cancelled by the web chat client.")
+  })
+
+  it("refuses a POST or DELETE without a submissionId with a coded error", async () => {
+    const run = vi.fn(() => new Response("done"))
+    const handler = resumableHandler(run)
+    const { submissionId: _submissionId, ...body } = chatBody()
+
+    const posted = await handler(chatRequest("POST", "user-1", body), { agentName: "support" })
+    const deleted = await handler(new Request("https://example.com/_vitehub/agents/support/chat?id=chat-1", {
+      headers: { "x-user": "user-1" },
+      method: "DELETE",
+    }), { agentName: "support" })
+
+    expect(run).not.toHaveBeenCalled()
+    expect(posted.status).toBe(400)
+    expect(deleted.status).toBe(400)
+    expect(agentDiagnostics.AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING()).toMatchObject({ code: "AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING" })
+    expect(isAgentTypeDiagnostic(agentDiagnostics.AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING())).toBe(true)
   })
 
   it("does not share resumable claims across generated handler instances", async () => {
