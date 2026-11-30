@@ -43,10 +43,10 @@ function callerHeaders(caller: Caller | string | null): Record<string, string> {
  * statement, so tests can check D1's limit of 100. `calls()` counts the calls to the Database, where a batch is one
  * call, so tests can check D1's limit of 50 calls in a Worker invocation on the Free plan. `client` is not counted.
  */
-export async function createHarness<TTable, TRow, TArgs>(options: {
+export async function createHarness<TTable, TRow, TArgs, TInputs>(options: {
   name: string
   ddl: readonly string[]
-  definition: SyncDefinition<TTable, TRow, TArgs>
+  definition: SyncDefinition<TTable, TRow, TArgs, string, TInputs>
   live?: SyncServices["live"]
   /** The other definitions of the app, by name, for `sync(name)` in actions and for the live stream. */
   definitions?: Record<string, Pick<SyncDefinition, "~sync">>
