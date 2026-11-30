@@ -60,6 +60,10 @@ export const emailErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "The Email development outbox is disabled.",
       fix: "Remove `email.outbox: false` to capture messages in `vite dev`.",
     },
+    EMAIL_OUTBOX_IN_BUILD: {
+      why: "The Email outbox exists only in `vite dev`. Build output has no outbox.",
+      fix: "Run the command against the `vite dev` server. With `driver: 'log'`, check the server log. If you use a provider, check its delivery logs.",
+    },
     EMAIL_OUTBOX_MESSAGE_NOT_FOUND: {
       why: "Outbox message was not found. The outbox keeps only recent messages and a restart clears it.",
       fix: "Run `vitehub email outbox list` for the ids that the outbox holds.",

@@ -1615,11 +1615,14 @@ function generatedWebhookWarmupHelper(routeCapabilities: { requestOption: string
  * Lets the Console read Channel conversations through the same handlers, State, and identities as the webhook routes. A
  * Durable Object State needs the Cloudflare environment of the call, which the Console passes in.
  */
-function generatedChannelsConsoleHost(routeCapabilities: { requestOption: string }, runtimeRouteOption = "", cloudflare = false): string[] {
+function generatedChannelsConsoleHost(routeCapabilities: { requestOption: string }, runtimeRouteOption = "", cloudflare = false, chatUsesState = false): string[] {
   return [
     "installChannelsConsoleHost({",
     "  agents,",
     "  handlers: webhookHandlers,",
+    "  chatHandlers,",
+    `  chatOptions: (name, ${cloudflare ? "env" : "_env"}) => ({ agentIdentity: agentIdentities[name]${runtimeRouteOption}, ${routeCapabilities.requestOption}${cloudflare ? "cloudflare: env ? { env } : undefined, " : ""}${chatUsesState ? "state: viteHubChatStateResolver, " : ""}}),`,
+    "  outbound: outboundChannels,",
     ...(cloudflare
       ? [
           "  options: (name, env) => {",
@@ -1632,6 +1635,26 @@ function generatedChannelsConsoleHost(routeCapabilities: { requestOption: string
     "})",
     "",
   ]
+}
+
+const generatedOutboundChannelInventory = "agent/channel-inventory.ts"
+
+function outboundChannelLoaders(channels: readonly StandaloneChannel[], path: string, excludeOwned: boolean): string {
+  const loaders = channels.filter(channel => !channel.inbound).map((channel) => {
+    const name = JSON.stringify(channel.name)
+    const entry = `[${name}, () => import(${JSON.stringify(moduleImportSpecifier(path, channel.handler))})]`
+    return excludeOwned ? `...(channelHosts[${name}] ? [] : [${entry}])` : entry
+  })
+  return `Object.fromEntries([${loaders.join(", ")}])`
+}
+
+async function writeOutboundChannelInventory(root: string, channels: readonly StandaloneChannel[]): Promise<void> {
+  const path = join(root, generatedOutboundChannelInventory)
+  await writeFileIfChanged(path, [
+    `import { installChannelsConsoleHost } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
+    `installChannelsConsoleHost({ agents: {}, handlers: {}, options: () => ({}), outbound: ${outboundChannelLoaders(channels, path, false)} })`,
+    "",
+  ].join("\n"))
 }
 
 // Nitro's Netlify presets do not pass `context.waitUntil` (https://github.com/nitrojs/nitro/issues/5143, fix in
@@ -1885,6 +1908,7 @@ async function generateAgentDeploymentCatalog(
               `  agentIdentities[${JSON.stringify(channel.agent)}] = { name: ${JSON.stringify(channel.agent)} }`,
               "}",
             ]),
+            `const outboundChannels = ${outboundChannelLoaders(options.standaloneChannels ?? [], handlerPath, true)}`,
             "const chatHandlers = Object.fromEntries(Object.entries(agents).filter(([, agent]) => hasChannelChatRoute(agent)).map(([name, agent]) => [name, createChannelChatRouteHandler(agent)]))",
             "const webhookHandlers = Object.fromEntries(Object.entries({ ...agents, ...standaloneChannelAgents }).map(([name, agent]) => [name, createChannelWebhookRouteHandler(agent)]))",
           ]
@@ -2563,7 +2587,7 @@ async function generateAgentDenoServer(
     ...(options.libsqlState ? generatedLibsqlChatStateHelper(options.libsqlState, true) : []),
     ...generatedNamedChannelRoutes(options.standaloneChannels, true),
     ...routeCapabilities.setup,
-    ...(options.libsqlState ? generatedChannelsConsoleHost(routeCapabilities, ", runtime: 'deno'") : []),
+    ...(options.libsqlState ? generatedChannelsConsoleHost(routeCapabilities, ", runtime: 'deno'", false, true) : []),
     ...(options.libsqlState ? generatedWebhookQueueResumeHelper(routeCapabilities, true) : []),
     `await import(${JSON.stringify(options.denoCronImport ?? "../schedule/deno-cron.mjs")}).catch((error) => {`,
     "  if (error instanceof TypeError && String(error.message).includes('deno-cron.mjs')) return",
@@ -2896,12 +2920,13 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     if (config.command !== "serve" || cliDiscovery || !normalizeAgentOptions(agent)) return
     const server = {}
     const emulate = agent?.models?.emulate
+    const fallback = emulate === undefined && !process.env.AI_GATEWAY_API_KEY
     let acquiring: Promise<string | undefined> | undefined
     let released: Promise<void> | undefined
     const release = () => released ??= import("./internal/model-emulation-dev.ts").then(({ releaseDevModelEmulator }) => releaseDevModelEmulator(server, config.root))
     const acquire = async () => {
       const { acquireDevModelEmulator } = await import("./internal/model-emulation-dev.ts")
-      const url = await acquireDevModelEmulator(server, config.root, emulate, config.logger)
+      const url = await acquireDevModelEmulator(server, config.root, emulate, config.logger, fallback)
       // The miniflare dev runner gives the Worker its Wrangler vars, not process.env.
       const nitro = nitroInstance
       if (url && nitro?.options.dev && (nitro.options.devServer?.runner || process.env.NITRO_DEV_RUNNER) === "miniflare") {
@@ -2911,7 +2936,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         // inherit the top-level vars. When the inline config does not define that environment, the runner reads its top level.
         const environment = cloudflare.wranglerEnv ?? process.env.CLOUDFLARE_ENV
         const scope = (environment && wrangler.env?.[environment]) || wrangler
-        scope.vars = { ...scope.vars, VITEHUB_MODELS: "emulate", VITEHUB_EMULATE_URL: url }
+        scope.vars = { ...scope.vars, ...(fallback ? { VITEHUB_DEV_MODEL_FALLBACK_URL: url } : { VITEHUB_MODELS: "emulate", VITEHUB_EMULATE_URL: url }) }
       }
       return url
     }
@@ -3023,6 +3048,8 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     const definitionServerDirs = serverDirs ?? [join(config.root, "server")]
     const standaloneChannels = normalized ? discoverHostedChannels(config, definitionServerDirs) : []
     const hasHostedAgents = hasHostedAgentDefinitions(config.root, definitionServerDirs, standaloneChannels)
+    const outboundOnly = !hasHostedAgents && standaloneChannels.length > 0
+    if (outboundOnly) await writeOutboundChannelInventory(generatedRoot, standaloneChannels)
     const registryDefinitions = normalized
       ? [
           ...discoverAgentDefinitions({ mode: "vite-suffix", rootDir: config.root }),
@@ -3033,7 +3060,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     // inventory callers such as Vite Doctor can report it.
     for (const definition of registryDefinitions) await assertAgentDefaultExport(definition)
     await writeAgentRuntimeRegistry(generatedRoot, registryDefinitions, {
-      agentHost: normalized && hasHostedAgents && normalized.runtime !== "deno" ? generatedAgentHttpRoute : undefined,
+      agentHost: outboundOnly ? generatedOutboundChannelInventory : normalized && hasHostedAgents && normalized.runtime !== "deno" ? generatedAgentHttpRoute : undefined,
     })
     await writeFileIfChanged(resolve(viteHubProjectRoot(config), generatedAgentNameTypes), renderAgentNameTypes(registryDefinitions))
     if (normalized && config.command === "serve") {
@@ -3947,7 +3974,7 @@ export async function contributeAgentPageRealtime(context: { directory: string }
   await writeFileIfChanged(handler, [
     "// A room for each page that `connectPage()` joins, kept per person: the Agent's `page()` Capability asks the one",
     "// browser in the room of the run's own person. Pages need no sign-in, so the definition is public.",
-    "export default { access: \"public\", document: false, requests: true, scope: \"user\" }",
+    "export default /** @type {const} */ ({ access: \"public\", document: false, requests: true, scope: \"user\" })",
     "",
   ].join("\n"))
   return { definitions: [{ handler, name: pageRealtimeDefinition }] }

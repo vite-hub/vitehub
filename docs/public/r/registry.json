@@ -238,6 +238,214 @@
       ]
     },
     {
+      "name": "message",
+      "type": "registry:component",
+      "title": "Message",
+      "description": "One turn of a conversation: avatar, header, content, and footer, aligned to the start or end.",
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/message/Message.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/message/MessageAvatar.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/message/MessageContent.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/message/MessageFooter.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/message/MessageGroup.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/message/MessageHeader.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/message/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/message/message.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/message/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "bubble",
+      "type": "registry:component",
+      "title": "Bubble",
+      "description": "A frame for message text in five variants and a tone, with groups and reactions.",
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/bubble/Bubble.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/bubble/BubbleContent.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/bubble/BubbleGroup.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/bubble/BubbleReactions.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/bubble/bubble.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/bubble/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/bubble/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "attachment",
+      "type": "registry:component",
+      "title": "Attachment",
+      "description": "A file with its upload status as a row or a tile, with media, actions, and a group that scrolls.",
+      "dependencies": [
+        "@lucide/vue"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/attachment/Attachment.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/attachment/AttachmentAction.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/attachment/AttachmentActions.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/attachment/AttachmentContent.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/attachment/AttachmentDescription.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/attachment/AttachmentGroup.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/attachment/AttachmentMedia.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/attachment/AttachmentTitle.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/attachment/AttachmentTrigger.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/attachment/attachment.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/attachment/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/attachment/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "prompt-input",
+      "type": "registry:component",
+      "title": "Prompt input",
+      "description": "A chat input with file attachments and a submit button that follows the AI SDK chat status.",
+      "dependencies": [
+        "@lucide/vue",
+        "ai"
+      ],
+      "registryDependencies": [
+        "@vitehub/attachment",
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/prompt-input/PromptInput.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/prompt-input/PromptInputAttach.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/prompt-input/PromptInputAttachments.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/prompt-input/PromptInputSubmit.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/prompt-input/PromptInputTextarea.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/prompt-input/PromptInputToolbar.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/prompt-input/context.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/prompt-input/files.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/prompt-input/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/prompt-input/prompt-input.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/prompt-input/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
       "name": "button",
       "type": "registry:component",
       "title": "Button",
@@ -1267,6 +1475,574 @@
       ]
     },
     {
+      "name": "motion",
+      "type": "registry:component",
+      "title": "Motion",
+      "description": "Text that morphs, a number that rolls, an icon that swaps, and a list whose items move into place. The motion engine comes from @vite-hub/ui/motion.",
+      "dependencies": [
+        "@vite-hub/ui@^0.6.1"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/motion/MorphText.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/motion/MotionList.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/motion/RollNumber.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/motion/SwapIcon.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/motion/element.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/motion/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/motion/motion.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/motion/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "sync-status",
+      "type": "registry:component",
+      "title": "Sync status",
+      "description": "The save state of a document: loading, saving, saved, or not saved.",
+      "registryDependencies": [
+        "@vitehub/core",
+        "@vitehub/motion"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/sync-status/SyncStatus.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/sync-status/SyncStatusIndicator.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/sync-status/SyncStatusLabel.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/sync-status/context.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/sync-status/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/sync-status/sync-status.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/sync-status/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "connection-status",
+      "type": "registry:component",
+      "title": "Connection status",
+      "description": "The state of a live connection, with a delay so a short drop does not flash.",
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/connection-status/ConnectionStatus.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/connection-status/ConnectionStatusIndicator.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/connection-status/ConnectionStatusLabel.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/connection-status/connection-status.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/connection-status/context.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/connection-status/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/connection-status/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "progress",
+      "type": "registry:component",
+      "title": "Progress",
+      "description": "A bar for a known or unknown amount of work that finishes with a sweep.",
+      "dependencies": [
+        "@vite-hub/ui@^0.6.1"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/progress/Progress.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/progress/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/progress/progress.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/progress/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "drop-field",
+      "type": "registry:component",
+      "title": "Drop field",
+      "description": "A place to drop or pick files, with a grid of dots that leans toward the dragged file.",
+      "dependencies": [
+        "@vite-hub/ui@^0.6.1"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/drop-field/DropField.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/drop-field/drop-field.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/drop-field/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/drop-field/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "hold-to-delete",
+      "type": "registry:component",
+      "title": "Hold to delete",
+      "description": "A button that deletes on a long press and offers Undo before the real delete.",
+      "dependencies": [
+        "@vite-hub/ui@^0.6.1"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/hold-to-delete/HoldToDelete.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/hold-to-delete/frame.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/hold-to-delete/hold-to-delete.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/hold-to-delete/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/hold-to-delete/types.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/hold-to-delete/hold-to-delete.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/hold-to-delete/tween.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/hold-to-delete/visual-copy.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "avatar-stack",
+      "type": "registry:component",
+      "title": "Avatar stack",
+      "description": "The people on a page as overlapping avatars, with a +N item.",
+      "registryDependencies": [
+        "@vitehub/core",
+        "@vitehub/motion"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/avatar-stack/AvatarStack.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/avatar-stack/avatar-stack.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/avatar-stack/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/avatar-stack/initials.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/avatar-stack/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "marker",
+      "type": "registry:component",
+      "title": "Marker",
+      "description": "A short inline label with an icon, such as a branch or a step, and a separator.",
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/marker/Marker.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/marker/MarkerContent.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/marker/MarkerIcon.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/marker/MarkerSeparator.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/marker/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/marker/marker.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/marker/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "relative-time",
+      "type": "registry:component",
+      "title": "Relative time",
+      "description": "When something happened as words that stay current, such as 5 minutes ago, with the full date in a tooltip.",
+      "dependencies": [
+        "@ui-sdk/vue@0.1.0-beta.19",
+        "nostics"
+      ],
+      "registryDependencies": [
+        "@vitehub/core",
+        "@vitehub/tooltip"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/relative-time/RelativeTime.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/relative-time/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/relative-time/relative-time.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/relative-time/types.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/relative-time/relative-time.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/relative-time/describe-time.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/relative-time/relative-now.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/relative-time/error-diagnostics.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "filter-search",
+      "type": "registry:component",
+      "title": "Filter search",
+      "description": "A text box that turns typed words into filter choices through useChoices().",
+      "dependencies": [
+        "@lucide/vue",
+        "nostics"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/filter-search/FilterSearch.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/filter-search/filter-search.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/filter-search/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/filter-search/types.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/filter-search/choices-input.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/filter-search/error-diagnostics.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "device-frame",
+      "type": "registry:component",
+      "title": "Device frame",
+      "description": "A page at a phone's, a tablet's, or any size, with a device toolbar above it.",
+      "dependencies": [
+        "@lucide/vue"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/device-frame/DeviceFrame.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/device-frame/DeviceFrameToolbar.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/device-frame/context.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/device-frame/device-frame.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/device-frame/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/device-frame/presets.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/device-frame/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "code-block",
+      "type": "registry:component",
+      "title": "Code block",
+      "description": "A frame for code with a header, a title, actions, a copy button, numbered lines, and added, removed, or highlighted lines. It does not highlight syntax: give it HTML from useHighlightedCode of @vite-hub/ui/highlight.",
+      "registryDependencies": [
+        "@vitehub/copy-button",
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/code-block/CodeBlock.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/CodeBlockActions.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/CodeBlockContent.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/CodeBlockCopyButton.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/CodeBlockFooter.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/CodeBlockHeader.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/CodeBlockLine.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/CodeBlockTitle.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/code-block.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-block/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "code-view",
+      "type": "registry:component",
+      "title": "Code view",
+      "description": "Diffs and files with syntax highlighting: a patch, two files, a parsed diff, one file, a file with conflicts, and a list of files. The Pierre engine loads from @vite-hub/ui/diffs only when one renders.",
+      "dependencies": [
+        "@vite-hub/ui@>=0.6.2 <1.0.0"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/code-view/CodeView.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/FileDiff.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/FileView.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/MultiFileDiff.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/PatchDiff.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/UnresolvedFile.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/code-view.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/renderers.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/code-view/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "file-tree",
+      "type": "registry:component",
+      "title": "File tree",
+      "description": "A file tree with search and a selected path, on the Pierre tree engine of @vite-hub/ui/file-tree.",
+      "dependencies": [
+        "@vite-hub/ui@>=0.6.2 <1.0.0"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/file-tree/FileTree.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/file-tree/file-tree.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/file-tree/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/file-tree/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
       "name": "example-status",
       "type": "registry:block",
       "title": "Status example",
@@ -1292,6 +2068,73 @@
       "files": [
         {
           "path": "components/vitehub/example-copy-button/CopyButtonExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-message",
+      "type": "registry:block",
+      "title": "Message example",
+      "description": "A question from the user and an answer with a header and footer.",
+      "registryDependencies": [
+        "@vitehub/bubble",
+        "@vitehub/message"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-message/MessageExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-bubble",
+      "type": "registry:block",
+      "title": "Bubble example",
+      "description": "A group of bubbles with a reaction and a button, and the outline and destructive variants.",
+      "registryDependencies": [
+        "@vitehub/bubble"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-bubble/BubbleExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-attachment",
+      "type": "registry:block",
+      "title": "Attachment example",
+      "description": "Attachments in three sizes and statuses, and a group of chips.",
+      "dependencies": [
+        "@lucide/vue"
+      ],
+      "registryDependencies": [
+        "@vitehub/attachment"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-attachment/AttachmentExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-prompt-input",
+      "type": "registry:block",
+      "title": "Prompt input example",
+      "description": "A prompt that takes text and files and shows what it sent.",
+      "dependencies": [
+        "ai"
+      ],
+      "registryDependencies": [
+        "@vitehub/prompt-input"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-prompt-input/PromptInputExample.vue",
           "type": "registry:component"
         }
       ]
@@ -1669,6 +2512,225 @@
       "files": [
         {
           "path": "components/vitehub/example-app-shell/AppShellExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-motion",
+      "type": "registry:block",
+      "title": "Motion example",
+      "description": "A save button whose icon, label, count, and list move.",
+      "dependencies": [
+        "@lucide/vue"
+      ],
+      "registryDependencies": [
+        "@vitehub/motion"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-motion/MotionExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-sync-status",
+      "type": "registry:block",
+      "title": "Sync status example",
+      "description": "Every sync state, and a custom label.",
+      "registryDependencies": [
+        "@vitehub/sync-status"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-sync-status/SyncStatusExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-connection-status",
+      "type": "registry:block",
+      "title": "Connection status example",
+      "description": "Every connection state.",
+      "registryDependencies": [
+        "@vitehub/connection-status"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-connection-status/ConnectionStatusExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-progress",
+      "type": "registry:block",
+      "title": "Progress example",
+      "description": "A known amount, an unknown amount, and done.",
+      "registryDependencies": [
+        "@vitehub/progress"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-progress/ProgressExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-drop-field",
+      "type": "registry:block",
+      "title": "Drop field example",
+      "description": "A drop field for images that lists the picked files.",
+      "registryDependencies": [
+        "@vitehub/drop-field"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-drop-field/DropFieldExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-hold-to-delete",
+      "type": "registry:block",
+      "title": "Hold to delete example",
+      "description": "A row that hold to delete removes, and an icon button.",
+      "registryDependencies": [
+        "@vitehub/hold-to-delete"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-hold-to-delete/HoldToDeleteExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-avatar-stack",
+      "type": "registry:block",
+      "title": "Avatar stack example",
+      "description": "Four people in a stack of three.",
+      "registryDependencies": [
+        "@vitehub/avatar-stack"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-avatar-stack/AvatarStackExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-marker",
+      "type": "registry:block",
+      "title": "Marker example",
+      "description": "Markers with icons, a separator, an outline marker, and a link.",
+      "dependencies": [
+        "@lucide/vue"
+      ],
+      "registryDependencies": [
+        "@vitehub/marker"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-marker/MarkerExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-relative-time",
+      "type": "registry:block",
+      "title": "Relative time example",
+      "description": "A list of deploys with the time of each one.",
+      "registryDependencies": [
+        "@vitehub/relative-time"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-relative-time/RelativeTimeExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-filter-search",
+      "type": "registry:block",
+      "title": "Filter search example",
+      "description": "A filter box over a list of suppliers, with a local resolver.",
+      "registryDependencies": [
+        "@vitehub/filter-search"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-filter-search/FilterSearchExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-device-frame",
+      "type": "registry:block",
+      "title": "Device frame example",
+      "description": "A page shown at the size of an iPhone.",
+      "registryDependencies": [
+        "@vitehub/device-frame"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-device-frame/DeviceFrameExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-code-block",
+      "type": "registry:block",
+      "title": "Code block example",
+      "description": "Highlighted code with a title and a copy button, and a numbered diff with added and removed lines.",
+      "dependencies": [
+        "@vite-hub/ui@>=0.6.2 <1.0.0"
+      ],
+      "registryDependencies": [
+        "@vitehub/code-block"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-code-block/CodeBlockExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-code-view",
+      "type": "registry:block",
+      "title": "Code view example",
+      "description": "A patch shown as a diff.",
+      "registryDependencies": [
+        "@vitehub/code-view"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-code-view/CodeViewExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-file-tree",
+      "type": "registry:block",
+      "title": "File tree example",
+      "description": "A file tree with a selected file and the path it selects.",
+      "registryDependencies": [
+        "@vitehub/file-tree"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-file-tree/FileTreeExample.vue",
           "type": "registry:component"
         }
       ]

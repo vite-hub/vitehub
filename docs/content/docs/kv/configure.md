@@ -210,6 +210,10 @@ Without `--remote`, `vitehub seed` writes the stores of the running dev server. 
 
 ## Nitro cache in KV
 
+::copy-prompt
+Keep the Nitro cache of this app in KV with `cache: { driver: 'kv' }`, and turn on KV if it is off. Follow https://vitehub.dev/docs/kv/configure#nitro-cache-in-kv
+::
+
 Nitro keeps entries from `defineCachedFunction()`, `defineCachedEventHandler()`, and route rule caches in its `cache` storage. By default, that is memory in each server instance. Set `cache: { driver: 'kv' }` to keep them in the default KV store:
 
 ::tabs{sync="framework"}

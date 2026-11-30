@@ -6,7 +6,6 @@ import { MessageParts } from "./message-parts.ts";
 
 const roleLabels: Record<UIMessage["role"], string> = { assistant: "Assistant", system: "System", user: "User" };
 
-// One AI SDK message as a shadcn/ui Message: the user speaks from the end in a bubble, the assistant replies without a frame.
 export const ChatMessage = defineComponent({
   name: "ChatMessage",
   inheritAttrs: false,
@@ -18,10 +17,9 @@ export const ChatMessage = defineComponent({
     return () => {
       const { message } = props;
       const user = message.role === "user";
-      // The default slot replaces the body. Other slots go to MessageParts.
       const parts = () => h(MessageParts, { parts: message.parts, streaming: props.streaming }, slots);
       const body = slots.default?.({ message })
-        ?? (user ? h(Bubble, { align: "end", variant: "secondary" }, () => h(BubbleContent, parts)) : parts());
+        ?? (user ? h(Bubble, { align: "end", class: "vh-chat-message-bubble", variant: "soft" }, () => h(BubbleContent, parts)) : parts());
       return h(
         Message,
         {

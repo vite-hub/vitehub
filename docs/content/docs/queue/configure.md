@@ -154,6 +154,10 @@ Vercel topic names are `topic--<hex-name>`. Do not depend on them. Call `sendQue
 
 ## Define a queue
 
+::copy-prompt
+Add a Queue Definition to this app in `server/queues/`, and turn on Queue if it is off. Follow https://vitehub.dev/docs/queue/configure#define-a-queue
+::
+
 Create a Queue Definition (the file that handles one queue's jobs) in `server/queues/<name>.ts` or `src/<name>.queue.ts`.
 
 ```ts [server/queues/welcome-email.ts] fragment
