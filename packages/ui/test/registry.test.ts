@@ -9,7 +9,6 @@ import type { RegistryItem, RegistrySource } from "../registry/registry.ts";
 const ui = new URL("../", import.meta.url);
 const published = new URL("../../../docs/public/r/", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, ui), "utf8");
-const pinned = JSON.parse(read("package.json")).dependencies as Record<string, string>;
 const list = (directory: string) => {
   const url = new URL(directory, ui);
   return existsSync(url) ? readdirSync(url, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name) : [];
@@ -23,6 +22,7 @@ const items: RegistryItem[] = Object.entries(built)
   .map(([, content]) => JSON.parse(content));
 const index: { items: RegistryItem[] } = JSON.parse(built["registry.json"] ?? "");
 const item = (name: string) => items.find((entry) => entry.name === name);
+const { dependencies: pins }: { dependencies: Record<string, string> } = JSON.parse(read("package.json"));
 
 describe("@vitehub registry", () => {
   it("validates every item against the shadcn-vue item schema", () => {
@@ -65,11 +65,13 @@ describe("@vitehub registry", () => {
   it("derives the item and package dependencies from the imports", () => {
     expect(item("status")?.registryDependencies).toEqual(["@vitehub/core"]);
     expect(item("copy-button")?.registryDependencies).toEqual(["@vitehub/core"]);
-    expect(item("copy-button")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pinned["@ui-sdk/vue"]}`]);
-    expect(item("core")?.dependencies).toEqual([`@ui-sdk/core@${pinned["@ui-sdk/core"]}`]);
+    expect(item("copy-button")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pins["@ui-sdk/vue"]}`]);
+    expect(item("core")?.dependencies).toEqual([`@ui-sdk/core@${pins["@ui-sdk/core"]}`]);
     expect(item("example-status")?.registryDependencies).toEqual(["@vitehub/status"]);
     expect(item("example-copy-button")?.registryDependencies).toEqual(["@vitehub/copy-button"]);
     expect(item("base")?.registryDependencies).toEqual(["@vitehub/theme", "@vitehub/core"]);
+    expect(item("motion")?.dependencies).toEqual([`@vite-hub/ui@^${JSON.parse(read("package.json")).version}`]);
+    expect(item("avatar-stack")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/motion"]);
   });
 
   it("reads import statements and CSS imports, and pins ui-sdk to the npm package's release", () => {
@@ -92,6 +94,14 @@ import { ref } from "vue";
   it("matches the files in docs/public/r", () => {
     const files = Object.fromEntries(readdirSync(published).map((name) => [name, readFileSync(new URL(name, published), "utf8")]));
     expect(files).toEqual(built);
+  });
+
+  it("uses the installed core announcer in HoldToDelete", () => {
+    const hold = item("hold-to-delete");
+    const engine = hold?.files?.find((file) => file.path.endsWith("/hold-to-delete.ts"));
+    expect(hold?.registryDependencies).toContain("@vitehub/core");
+    expect(importsOf(engine?.content ?? "")).toContain("../core/announce.ts");
+    expect(item("core")?.files).toContainEqual(expect.objectContaining({ path: "components/vitehub/core/announce.ts" }));
   });
 
   it("puts fonts in theme and keeps light and dark tokens separate", () => {
@@ -131,6 +141,6 @@ import { ref } from "vue";
 
   it("inlines every item stylesheet that styles.css imports, and the core stylesheet is not one of them", () => {
     const imports = [...read("styles.css").matchAll(/^@import "\.\/registry\/([\w-]+)\/[\w-]+\.css";$/gm)].map(([, name]) => name);
-    expect(imports).toEqual(["status", "copy-button"]);
+    expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "avatar-stack", "marker", "tooltip", "relative-time", "filter-search", "device-frame"]);
   });
 });

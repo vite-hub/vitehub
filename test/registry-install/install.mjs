@@ -525,6 +525,67 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         await page.locator("[data-slot=copy-button][data-copied]").first().waitFor();
         assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "pnpm add @vite-hub/ui");
 
+        const bubble = await page.locator("[data-slot=bubble][data-variant=soft] [data-slot=bubble-content]").first().evaluate((element) => {
+          const style = getComputedStyle(element);
+          return { padding: style.paddingLeft, background: style.backgroundColor };
+        });
+        assert.notEqual(bubble.padding, "0px", "the soft bubble has its padding");
+        assert.notEqual(bubble.background, "rgba(0, 0, 0, 0)", "the soft bubble has its background");
+        assert.equal(await page.locator("[data-slot=bubble-content]").evaluateAll((elements) => elements.filter((element) => element.tagName === "BUTTON").length), 1, "the render slot makes a button");
+        assert.equal(await page.locator("[data-slot=attachment]").count(), 4);
+        assert.equal(await page.getByRole("button", { name: "Remove release-notes.pdf" }).count(), 1);
+        const submit = page.locator("[data-slot=prompt-input-submit]");
+        assert.equal((await submit.boundingBox())?.width, 28, "the send button is 28px wide");
+        assert.equal(await submit.isDisabled(), true, "the send button waits for text");
+        const textarea = page.locator("[data-slot=prompt-input-textarea]");
+        await textarea.fill("Hello");
+        await textarea.press("Enter");
+        await page.getByText("Sent: Hello").waitFor();
+
+        assert.equal(await page.locator("[data-slot=sync-status]").count(), 5);
+        assert.equal(await page.locator("[data-slot=connection-status]").count(), 3);
+        assert.equal(await page.locator("[data-slot=progress]").count(), 3);
+        assert.equal(await page.locator("[data-slot=hold-to-delete]").count(), 2);
+        assert.equal(await page.locator("[data-slot=drop-field]").count(), 1);
+        assert.equal(await page.locator("[data-slot=avatar-stack]").count(), 3);
+        assert.equal(await page.locator("[data-slot=marker]").count(), 4);
+        assert.equal(await page.locator("[data-slot=marker-separator]").count(), 1);
+        assert.equal(await page.locator("a[data-slot=marker]").count(), 1, "the render slot sets the element of a marker");
+        assert.equal(await page.locator("ul[data-slot=motion-list]").count(), 1, "the render slot sets the element of a motion list");
+        assert.equal(await page.locator("[data-slot=drop-field]").evaluate((element) => getComputedStyle(element).borderTopStyle), "solid");
+        assert.ok((await page.locator("[data-slot=sync-status-indicator]").first().boundingBox())?.width > 0, "the sync dot has a size");
+        assert.ok((await page.locator("[data-slot=avatar-stack-item]").first().boundingBox())?.width > 0, "the avatar has a size");
+        assert.notEqual(await page.locator("[data-slot=hold-to-delete]").first().evaluate((element) => getComputedStyle(element).paddingLeft), "0px");
+
+        await page.locator("[data-slot=example-motion-toggle]").click();
+        await page.locator("[data-slot=motion-list] li", { hasText: "saved.md" }).waitFor();
+
+        const time = page.locator("time[data-slot=relative-time]");
+        assert.equal(await time.count(), 4);
+        await page.locator("time[data-slot=relative-time][data-mode=relative]").nth(2).waitFor();
+        assert.equal(await page.locator("time[data-slot=relative-time][data-mode=relative]").count(), 3);
+        await time.first().hover();
+        await page.getByRole("tooltip").filter({ hasText: /\d{4}/ }).waitFor();
+        await page.mouse.move(0, 0);
+
+        const search = page.getByRole("textbox", { name: "Filter suppliers" });
+        assert.equal(await search.getAttribute("data-slot"), "filter-search-input");
+        assert.notEqual(await search.evaluate((element) => getComputedStyle(element).paddingLeft), "0px", "the filter input has its padding");
+        await search.fill("suppliers except vak");
+        await search.press("Enter");
+        await page.locator("[data-slot=filter-search-spinner]").waitFor();
+        await page.locator("[data-slot=example-filter-search-shown]", { hasText: "Acme, Nordic Parts" }).waitFor();
+        await page.locator("[data-slot=example-filter-search]").getByRole("button", { name: "Clear" }).click();
+        assert.equal(await search.inputValue(), "");
+
+        const frame = page.locator("[data-slot=device-frame][data-on]");
+        assert.equal(await frame.count(), 1);
+        assert.equal(await frame.getByRole("toolbar", { name: "Device" }).count(), 1);
+        const framePage = frame.locator("[data-slot=device-frame-page]");
+        assert.equal(await framePage.evaluate((element) => element.style.width), "393px");
+        await frame.getByRole("button", { name: "Rotate" }).click();
+        assert.equal(await framePage.evaluate((element) => element.style.width), "852px");
+
         if (screenshots) {
           await mkdir(screenshots, { recursive: true });
           await page.mouse.move(0, 0);

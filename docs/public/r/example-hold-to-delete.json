@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-hold-to-delete",
+  "type": "registry:block",
+  "title": "Hold to delete example",
+  "description": "A row that hold to delete removes, and an icon button.",
+  "registryDependencies": [
+    "@vitehub/hold-to-delete"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-hold-to-delete/HoldToDeleteExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { ref, useTemplateRef } from \"vue\";\nimport { HoldToDelete, type HoldToDeleteStatus } from \"../hold-to-delete/index.ts\";\n\nconst hidden = ref(false);\nconst deleted = ref(false);\nconst status = ref<HoldToDeleteStatus>(\"idle\");\nconst row = useTemplateRef<HTMLElement>(\"row\");\n</script>\n\n<template>\n  <div data-slot=\"example-hold-to-delete\" style=\"display: flex; align-items: center; gap: 0.75rem\">\n    <span v-show=\"!hidden\" ref=\"row\" data-slot=\"example-hold-to-delete-item\">{{ deleted ? \"Deleted\" : \"draft.md\" }}</span>\n    <HoldToDelete v-model:status=\"status\" :item=\"() => row\" :commit=\"() => { deleted = true }\" @delete=\"hidden = true\" @undo=\"hidden = false\" />\n    <HoldToDelete label=\"\" :commit=\"() => {}\" />\n  </div>\n</template>\n"
+    }
+  ]
+}

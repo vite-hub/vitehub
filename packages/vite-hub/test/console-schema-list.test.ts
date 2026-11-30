@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { mount } from "@vue/test-utils"
-import { defineComponent, h, ref } from "vue"
+import { defineComponent, Fragment, h, ref } from "vue"
 import { expect, it, vi } from "vitest"
 
 import { describeConsoleSchemaFields } from "../src/console/runtime/client/schema-form"
@@ -14,8 +14,8 @@ vi.mock("@vite-hub/ui", () => ({
     setup: () => () => h("button"),
   }),
   MotionList: defineComponent({
-    props: { tag: { type: String, required: true } },
-    setup: (props, { slots }) => () => h(props.tag, slots.default?.()),
+    inheritAttrs: false,
+    setup: (_, { attrs, slots }) => () => slots.render?.({ props: { ...attrs, "data-slot": "motion-list" }, children: h(Fragment, slots.default?.()) }),
   }),
 }))
 
