@@ -474,3 +474,38 @@ test(
     }
   },
 );
+
+test("Schedule publishing draws the date and time as outlined fields", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const controls = await fixture(page);
+    controls.documents[0].state = "changed";
+    await page.goto(`${origin}/_vitehub/content/en/weather`);
+    await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
+    await page.getByRole("button", { name: "More publish options" }).click();
+    await page.getByRole("menuitem", { name: /Schedule/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Schedule publishing" });
+    await dialog.waitFor();
+    await capture(page, "schedule-dialog");
+    const fields = await dialog.locator('[data-console="date-input"]').evaluateAll((inputs) =>
+      inputs.map((input) => ({
+        ring: getComputedStyle(input).boxShadow,
+        background: getComputedStyle(input).backgroundColor,
+        segments: [...input.querySelectorAll('[data-console="date-segment"]')].map((segment) => ({
+          type: segment.dataset.type,
+          width: segment.getBoundingClientRect().width,
+        })),
+      })),
+    );
+    assert.equal(fields.length, 2);
+    for (const field of fields) {
+      assert.notEqual(field.ring, "none", "the field has an outline ring");
+      assert.notEqual(field.background, "rgba(0, 0, 0, 0)", "the field has a background");
+      for (const segment of field.segments)
+        assert.ok(segment.width >= (segment.type === "year" ? 44 : 36), `${segment.type} is ${segment.width}px wide`);
+    }
+  } finally {
+    await browser.close();
+  }
+});

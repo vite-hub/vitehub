@@ -2747,7 +2747,7 @@ const menuItems = computed(() => [[
     <template #body>
       <div class="flex flex-wrap items-end gap-3">
         <ConsoleField label="Date">
-          <DateInput v-model:value="scheduleDate" :min="scheduleMinDate" data-console="date-input" class="w-40">
+          <DateInput v-model:value="scheduleDate" :min="scheduleMinDate" data-console="date-input" data-variant="outline" class="w-40">
             <template #default="{ state }">
               <DateInputSegment
                 v-for="segment in state.segments"
@@ -2760,7 +2760,7 @@ const menuItems = computed(() => [[
           </DateInput>
         </ConsoleField>
         <ConsoleField label="Time">
-          <TimeInput v-model:value="scheduleTime" :hour-cycle="24" data-console="date-input" class="w-24">
+          <TimeInput v-model:value="scheduleTime" :hour-cycle="24" data-console="date-input" data-variant="outline" class="w-24">
             <template #default="{ state }">
               <TimeInputSegment
                 v-for="segment in state.segments"
