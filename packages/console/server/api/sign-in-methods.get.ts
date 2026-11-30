@@ -1,4 +1,4 @@
-import { useAuth } from "vite-hub/auth"
+import { useAuth } from "vite-hub/auth/server"
 
 export default {
   async fetch(request: Request): Promise<Response> {
