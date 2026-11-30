@@ -1,0 +1,40 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "radio-group",
+  "type": "registry:component",
+  "title": "Radio group",
+  "description": "A set of choices where one is picked, as a list, a row or outline cards, with descriptions.",
+  "dependencies": [
+    "@ui-sdk/vue@0.1.0-beta.20"
+  ],
+  "registryDependencies": [
+    "@vitehub/core"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/radio-group/RadioGroup.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./radio-group.css\";\nimport { RadioGroup as RadioGroupPart } from \"@ui-sdk/vue/radio\";\nimport { computed } from \"vue\";\nimport RadioGroupItem from \"./RadioGroupItem.vue\";\nimport type { RadioGroupEmits, RadioGroupItemData, RadioGroupProps, RadioGroupSlots } from \"./types.ts\";\n\nconst model = defineModel<string | null | undefined>({ default: undefined });\nconst {\n  defaultValue,\n  items,\n  orientation = \"vertical\",\n  variant = \"ghost\",\n  disabled = false,\n  required = false,\n  name,\n  loop = false,\n} = defineProps<RadioGroupProps>();\ndefineEmits<RadioGroupEmits>();\ndefineSlots<RadioGroupSlots>();\n\nconst options = computed<RadioGroupItemData[]>(() => (items ?? []).map((item) => typeof item === \"string\" ? { label: item, value: item } : item));\n</script>\n\n<template>\n  <RadioGroupPart\n    v-model:value=\"model\"\n    :default-value=\"defaultValue ?? undefined\"\n    :disabled=\"disabled || undefined\"\n    :required=\"required || undefined\"\n    :name=\"name\"\n    :loop=\"loop || undefined\"\n    :aria-orientation=\"orientation\"\n    :data-orientation=\"orientation\"\n    :data-variant=\"variant\"\n  >\n    <slot>\n      <RadioGroupItem\n        v-for=\"item in options\"\n        :key=\"item.value\"\n        :value=\"item.value\"\n        :label=\"item.label\"\n        :description=\"item.description\"\n        :disabled=\"item.disabled\"\n      />\n    </slot>\n  </RadioGroupPart>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/radio-group/RadioGroupItem.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { Radio, RadioIndicator } from \"@ui-sdk/vue/radio\";\nimport { useId } from \"vue\";\nimport type { RadioGroupItemProps, RadioGroupItemSlots } from \"./types.ts\";\n\nconst { value, label, description, disabled = false } = defineProps<RadioGroupItemProps>();\nconst slots = defineSlots<RadioGroupItemSlots>();\nconst descriptionId = useId();\n</script>\n\n<template>\n  <label data-slot=\"radio-group-item\" :data-disabled=\"disabled || undefined\">\n    <Radio :value=\"value\" :disabled=\"disabled || undefined\" :aria-describedby=\"description || slots.description ? descriptionId : undefined\">\n      <template #render=\"{ props: part, children }\">\n        <button v-bind=\"part\" data-slot=\"radio-group-radio\"><component :is=\"children\" /></button>\n      </template>\n      <RadioIndicator>\n        <template #render=\"{ props: part, children }\">\n          <span v-bind=\"part\" data-slot=\"radio-group-indicator\"><component :is=\"children\" /></span>\n        </template>\n      </RadioIndicator>\n    </Radio>\n    <span data-slot=\"radio-group-text\">\n      <span data-slot=\"radio-group-label\"><slot>{{ label ?? value }}</slot></span>\n      <span v-if=\"description || slots.description\" :id=\"descriptionId\" data-slot=\"radio-group-description\"><slot name=\"description\">{{ description }}</slot></span>\n    </span>\n  </label>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/radio-group/index.ts",
+      "type": "registry:component",
+      "content": "export { default as RadioGroup } from \"./RadioGroup.vue\";\nexport { default as RadioGroupItem } from \"./RadioGroupItem.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/radio-group/radio-group.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  [data-slot=\"radio-group\"] {\n    display: flex;\n    flex-direction: column;\n    gap: 0.5rem;\n  }\n\n  [data-slot=\"radio-group\"][data-orientation=\"horizontal\"] {\n    flex-direction: row;\n    flex-wrap: wrap;\n    gap: 1rem;\n  }\n\n  [data-slot=\"radio-group-item\"] {\n    align-items: flex-start;\n    color: var(--vh-text);\n    cursor: pointer;\n    display: inline-flex;\n    font-size: 0.875rem;\n    gap: 0.5rem;\n    line-height: 1.25rem;\n  }\n\n  [data-slot=\"radio-group-item\"][data-disabled] {\n    cursor: not-allowed;\n    opacity: 0.5;\n  }\n\n  [data-slot=\"radio-group-radio\"] {\n    align-items: center;\n    background: var(--vh-bg);\n    border: 1px solid var(--vh-border-accented);\n    border-radius: 50%;\n    cursor: inherit;\n    display: inline-flex;\n    flex-shrink: 0;\n    height: 1rem;\n    justify-content: center;\n    margin-block-start: 0.125rem;\n    padding: 0;\n    width: 1rem;\n  }\n\n  [data-slot=\"radio-group-radio\"][data-checked] {\n    border-color: var(--vh-primary);\n  }\n\n  [data-slot=\"radio-group-radio\"]:focus-visible {\n    outline: 2px solid var(--vh-ring);\n    outline-offset: 2px;\n  }\n\n  [data-slot=\"radio-group-indicator\"] {\n    background: var(--vh-primary);\n    border-radius: 50%;\n    height: 0.5rem;\n    width: 0.5rem;\n  }\n\n  [data-slot=\"radio-group-text\"] {\n    display: flex;\n    flex-direction: column;\n    gap: 0.125rem;\n  }\n\n  [data-slot=\"radio-group-description\"] {\n    color: var(--vh-muted);\n    font-size: 0.75rem;\n    line-height: 1rem;\n  }\n\n  /* The outline variant: each choice is a card, and the checked card takes the primary border. */\n  [data-slot=\"radio-group\"][data-variant=\"outline\"] {\n    display: grid;\n    gap: 0.5rem;\n    grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));\n  }\n\n  [data-slot=\"radio-group\"][data-variant=\"outline\"] > [data-slot=\"radio-group-item\"] {\n    border: 1px solid var(--vh-border);\n    border-radius: var(--vh-radius);\n    padding: 0.75rem;\n  }\n\n  [data-slot=\"radio-group\"][data-variant=\"outline\"] > [data-slot=\"radio-group-item\"]:has([data-slot=\"radio-group-radio\"][data-checked]) {\n    border-color: var(--vh-primary);\n    box-shadow: 0 0 0 1px var(--vh-primary);\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/radio-group/types.ts",
+      "type": "registry:component",
+      "content": "export type RadioGroupOrientation = \"vertical\" | \"horizontal\";\nexport type RadioGroupVariant = \"ghost\" | \"outline\";\n\nexport interface RadioGroupItemData {\n  label: string;\n  value: string;\n  description?: string;\n  disabled?: boolean;\n}\n\nexport type RadioGroupItems = readonly (string | RadioGroupItemData)[];\n\nexport interface RadioGroupProps {\n  modelValue?: string | null;\n  defaultValue?: string | null;\n  items?: RadioGroupItems;\n  orientation?: RadioGroupOrientation;\n  variant?: RadioGroupVariant;\n  disabled?: boolean;\n  required?: boolean;\n  name?: string;\n  loop?: boolean;\n}\n\nexport interface RadioGroupEmits {\n  \"update:modelValue\": [value: string | null];\n}\n\nexport interface RadioGroupItemProps {\n  value: string;\n  label?: string;\n  description?: string;\n  disabled?: boolean;\n}\n\nexport interface RadioGroupSlots {\n  default?: () => unknown;\n}\n\nexport interface RadioGroupItemSlots {\n  default?: () => unknown;\n  description?: () => unknown;\n}\n"
+    }
+  ]
+}

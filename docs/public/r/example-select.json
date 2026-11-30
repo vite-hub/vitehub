@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-select",
+  "type": "registry:block",
+  "title": "Select example",
+  "description": "Selects with v-model, item descriptions, a disabled item, a small size, the ghost look and an invalid state.",
+  "registryDependencies": [
+    "@vitehub/select"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-select/SelectExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { Select } from \"../select/index.ts\";\nimport { ref } from \"vue\";\n\nconst region = ref<string | number | null>(\"auto\");\nconst regions = [\n  { label: \"Automatic\", value: \"auto\", description: \"The closest region to your users\" },\n  { label: \"Frankfurt\", value: \"fra\" },\n  { label: \"Virginia\", value: \"iad\" },\n  { label: \"Tokyo\", value: \"nrt\", disabled: true },\n];\n</script>\n\n<template>\n  <div data-slot=\"example-select\" style=\"display: flex; flex-direction: column; gap: 0.75rem; max-width: 16rem\">\n    <Select v-model=\"region\" :items=\"regions\" aria-label=\"Region\" />\n    <Select :items=\"['Production', 'Preview']\" size=\"sm\" placeholder=\"Environment\" aria-label=\"Environment\" />\n    <Select :items=\"['Nightly']\" variant=\"ghost\" default-value=\"Nightly\" aria-label=\"Channel\" />\n    <Select :items=\"['Node']\" placeholder=\"Runtime\" aria-label=\"Runtime\" invalid />\n  </div>\n</template>\n"
+    }
+  ]
+}

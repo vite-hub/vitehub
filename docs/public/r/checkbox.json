@@ -1,0 +1,36 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "checkbox",
+  "type": "registry:component",
+  "title": "Checkbox",
+  "description": "A checkbox with a label, a description and an indeterminate state.",
+  "dependencies": [
+    "@lucide/vue",
+    "@ui-sdk/vue@0.1.0-beta.20"
+  ],
+  "registryDependencies": [
+    "@vitehub/core"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/checkbox/Checkbox.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./checkbox.css\";\nimport { Check, Minus } from \"@lucide/vue\";\nimport { Checkbox as CheckboxPart, CheckboxIndicator } from \"@ui-sdk/vue/checkbox\";\nimport { useId } from \"vue\";\nimport type { CheckboxEmits, CheckboxProps, CheckboxSlots } from \"./types.ts\";\n\ndefineOptions({ inheritAttrs: false });\nconst model = defineModel<boolean | \"indeterminate\" | undefined>({ default: undefined });\nconst { defaultValue = false, label, description, disabled = false, required = false, name, value } = defineProps<CheckboxProps>();\ndefineEmits<CheckboxEmits>();\nconst slots = defineSlots<CheckboxSlots>();\nconst descriptionId = useId();\n</script>\n\n<template>\n  <label v-if=\"label || slots.default\" data-slot=\"checkbox-label\" :data-disabled=\"disabled || undefined\">\n    <CheckboxPart\n      v-bind=\"$attrs\"\n      v-model:checked=\"model\"\n      :default-checked=\"defaultValue || undefined\"\n      :disabled=\"disabled || undefined\"\n      :required=\"required || undefined\"\n      :name=\"name\"\n      :value=\"value\"\n      :aria-describedby=\"description || slots.description ? descriptionId : undefined\"\n    >\n      <CheckboxIndicator v-slot=\"{ state }\">\n        <Minus v-if=\"state.indeterminate\" aria-hidden=\"true\" />\n        <Check v-else aria-hidden=\"true\" />\n      </CheckboxIndicator>\n    </CheckboxPart>\n    <span data-slot=\"checkbox-text\">\n      <span data-slot=\"checkbox-title\"><slot>{{ label }}</slot></span>\n      <span v-if=\"description || slots.description\" :id=\"descriptionId\" data-slot=\"checkbox-description\"><slot name=\"description\">{{ description }}</slot></span>\n    </span>\n  </label>\n  <CheckboxPart\n    v-else\n    v-bind=\"$attrs\"\n    v-model:checked=\"model\"\n    :default-checked=\"defaultValue || undefined\"\n    :disabled=\"disabled || undefined\"\n    :required=\"required || undefined\"\n    :name=\"name\"\n    :value=\"value\"\n  >\n    <CheckboxIndicator v-slot=\"{ state }\">\n      <Minus v-if=\"state.indeterminate\" aria-hidden=\"true\" />\n      <Check v-else aria-hidden=\"true\" />\n    </CheckboxIndicator>\n  </CheckboxPart>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/checkbox/checkbox.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  [data-slot=\"checkbox\"]:focus-visible {\n    outline: 2px solid var(--vh-ring);\n    outline-offset: 2px;\n  }\n\n  [data-slot=\"checkbox-indicator\"] > svg {\n    height: 0.75rem;\n    stroke-width: 3;\n    width: 0.75rem;\n  }\n\n  [data-slot=\"checkbox-label\"] {\n    color: var(--vh-text);\n    cursor: pointer;\n  }\n\n  [data-slot=\"checkbox-label\"][data-disabled] {\n    cursor: not-allowed;\n    opacity: 0.75;\n  }\n\n  [data-slot=\"checkbox-text\"] {\n    display: flex;\n    flex-direction: column;\n    gap: 0.125rem;\n  }\n\n  [data-slot=\"checkbox-description\"] {\n    color: var(--vh-muted);\n    font-size: 0.75rem;\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/checkbox/index.ts",
+      "type": "registry:component",
+      "content": "export { default as Checkbox } from \"./Checkbox.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/checkbox/types.ts",
+      "type": "registry:component",
+      "content": "export type CheckboxValue = boolean | \"indeterminate\";\n\nexport interface CheckboxProps {\n  modelValue?: CheckboxValue;\n  defaultValue?: CheckboxValue;\n  label?: string;\n  description?: string;\n  disabled?: boolean;\n  required?: boolean;\n  name?: string;\n  value?: string;\n}\n\nexport interface CheckboxEmits {\n  \"update:modelValue\": [value: CheckboxValue];\n}\n\nexport interface CheckboxSlots {\n  default?: () => unknown;\n  description?: () => unknown;\n}\n"
+    }
+  ]
+}

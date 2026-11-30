@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-switch",
+  "type": "registry:block",
+  "title": "Switch example",
+  "description": "Switches with v-model, a small size, a disabled state and an aria-label only.",
+  "registryDependencies": [
+    "@vitehub/switch"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-switch/SwitchExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { Switch } from \"../switch/index.ts\";\nimport { ref } from \"vue\";\n\nconst previews = ref(true);\n</script>\n\n<template>\n  <div data-slot=\"example-switch\" style=\"display: flex; flex-direction: column; gap: 0.75rem\">\n    <Switch v-model=\"previews\" label=\"Preview deployments\" />\n    <Switch size=\"sm\" label=\"Email me on failure\" />\n    <Switch :default-value=\"true\" label=\"Locked\" disabled />\n    <Switch aria-label=\"Maintenance mode\" />\n  </div>\n</template>\n"
+    }
+  ]
+}

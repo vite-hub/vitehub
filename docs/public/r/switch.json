@@ -1,0 +1,35 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "switch",
+  "type": "registry:component",
+  "title": "Switch",
+  "description": "A toggle for an on or off setting, with a label and a small size.",
+  "dependencies": [
+    "@ui-sdk/vue@0.1.0-beta.20"
+  ],
+  "registryDependencies": [
+    "@vitehub/core"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/switch/Switch.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./switch.css\";\nimport { Switch as SwitchPart, SwitchThumb } from \"@ui-sdk/vue/switch\";\nimport type { SwitchEmits, SwitchProps, SwitchSlots } from \"./types.ts\";\n\ndefineOptions({ inheritAttrs: false });\nconst model = defineModel<boolean | undefined>({ default: undefined });\nconst { defaultValue = false, label, size = \"md\", disabled = false, required = false, name, value } = defineProps<SwitchProps>();\ndefineEmits<SwitchEmits>();\ndefineSlots<SwitchSlots>();\n</script>\n\n<template>\n  <label v-if=\"label || $slots.default\" data-slot=\"switch-label\" :data-disabled=\"disabled || undefined\">\n    <SwitchPart\n      v-bind=\"$attrs\"\n      v-model:checked=\"model\"\n      :data-size=\"size\"\n      :default-checked=\"defaultValue || undefined\"\n      :disabled=\"disabled || undefined\"\n      :required=\"required || undefined\"\n      :name=\"name\"\n      :value=\"value\"\n    >\n      <SwitchThumb />\n    </SwitchPart>\n    <span data-slot=\"switch-text\"><slot>{{ label }}</slot></span>\n  </label>\n  <SwitchPart\n    v-else\n    v-bind=\"$attrs\"\n    v-model:checked=\"model\"\n    :data-size=\"size\"\n    :default-checked=\"defaultValue || undefined\"\n    :disabled=\"disabled || undefined\"\n    :required=\"required || undefined\"\n    :name=\"name\"\n    :value=\"value\"\n  >\n    <SwitchThumb />\n  </SwitchPart>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/switch/index.ts",
+      "type": "registry:component",
+      "content": "export { default as Switch } from \"./Switch.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/switch/switch.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  [data-slot=\"switch\"] {\n    transition: background-color 150ms ease-out, border-color 150ms ease-out;\n  }\n\n  [data-slot=\"switch\"]:focus-visible {\n    outline: 2px solid var(--vh-ring);\n    outline-offset: 2px;\n  }\n\n  [data-slot=\"switch-thumb\"] {\n    transition: margin 150ms ease-out;\n  }\n\n  [data-slot=\"switch\"][data-size=\"sm\"] {\n    height: 1rem;\n    width: 1.75rem;\n  }\n\n  [data-slot=\"switch\"][data-size=\"sm\"] > [data-slot=\"switch-thumb\"] {\n    height: 0.625rem;\n    width: 0.625rem;\n  }\n\n  [data-slot=\"switch\"][data-size=\"xs\"] {\n    height: 0.875rem;\n    width: 1.5rem;\n  }\n\n  [data-slot=\"switch\"][data-size=\"xs\"] > [data-slot=\"switch-thumb\"] {\n    height: 0.5rem;\n    width: 0.5rem;\n  }\n\n  [data-slot=\"switch-label\"] {\n    color: var(--vh-text);\n    cursor: pointer;\n  }\n\n  [data-slot=\"switch-label\"][data-disabled] {\n    cursor: not-allowed;\n  }\n\n  @media (prefers-reduced-motion: reduce) {\n    :is([data-slot=\"switch\"], [data-slot=\"switch-thumb\"]) {\n      transition: none;\n    }\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/switch/types.ts",
+      "type": "registry:component",
+      "content": "export type SwitchSize = \"xs\" | \"sm\" | \"md\";\n\nexport interface SwitchProps {\n  modelValue?: boolean;\n  defaultValue?: boolean;\n  label?: string;\n  size?: SwitchSize;\n  disabled?: boolean;\n  required?: boolean;\n  name?: string;\n  value?: string;\n}\n\nexport interface SwitchEmits {\n  \"update:modelValue\": [value: boolean];\n}\n\nexport interface SwitchSlots {\n  default?: () => unknown;\n}\n"
+    }
+  ]
+}
