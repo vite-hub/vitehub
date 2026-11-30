@@ -1,7 +1,7 @@
 export { defineSandboxTask } from './registry'
 export type { SandboxTaskExecutionOptions, SandboxTaskRunResult } from '../module-types'
 import type { SandboxTaskRunArguments } from '../module-types'
-import { runSandboxTaskRuntime } from './runtime'
+import { checkSandboxTaskRuntime, runSandboxTaskRuntime, type SandboxTaskCheckResult } from './runtime'
 import type {
   SandboxTaskDefinitionName,
   SandboxTaskPayload,
@@ -27,4 +27,11 @@ export async function runSandboxTask(
   options?: import('../module-types').SandboxTaskExecutionOptions,
 ) {
   return await runSandboxTaskRuntime(name, payload, options)
+}
+
+export async function checkSandboxTask(
+  name: string,
+  options?: { signal?: AbortSignal },
+): Promise<SandboxTaskCheckResult> {
+  return await checkSandboxTaskRuntime(name, options)
 }

@@ -83,6 +83,7 @@
     "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/runtime": "workspace:*",
     "cron-schedule": "catalog:workflow",
+    "magic-string": "^1.4.5",
     "nostics": "catalog:runtime",
     "valibot": "catalog:runtime"
   },
@@ -91,6 +92,7 @@
     "@vite-hub/internal": "workspace:*",
     "@vite-hub/kv": "workspace:*",
     "esbuild": "catalog:tooling",
+    "nitro": "catalog:unjs",
     "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
@@ -100,10 +102,14 @@
   },
   "peerDependencies": {
     "@vite-hub/kv": "workspace:*",
+    "nitro": "catalog:nitro-compat",
     "vite": "catalog:vite-compat"
   },
   "peerDependenciesMeta": {
     "@vite-hub/kv": {
+      "optional": true
+    },
+    "nitro": {
       "optional": true
     },
     "vite": {

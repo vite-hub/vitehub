@@ -2,7 +2,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
 
-import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { env } from "@vite-hub/env/vite"
+import { resolveViteHubProjectRoot, VITEHUB_ENV_SERVER, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { findDefaultExportCall, objectProperties, scanModule, staticString } from "@vite-hub/internal/build/scan-module"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { isDefinitionSourceFile } from "@vite-hub/internal/definition-catalog"
@@ -13,6 +15,7 @@ import { webhooksErrors } from "./errors.ts"
 import { webhooksQueueName } from "./queue-name.ts"
 import { webhookEndpointsTableNames, webhooksTableNames } from "./table-names.ts"
 
+import type { EnvRuntimeConfigOptions } from "@vite-hub/env"
 import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import type { ContributionContext } from "@vite-hub/internal/contributions"
 import type { OperationContributions } from "@vite-hub/internal/operations"
@@ -53,6 +56,43 @@ export function discoverWebhooks(projectRoot: string, serverDirs: readonly strin
     }
   }
   return [...found.values()].sort((left, right) => left.name.localeCompare(right.name))
+}
+
+const variableName = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
+
+/**
+ * The variable names that a webhook file passes to `defineWebhook()` as string literals: `{ url?: "NAME", secret?: "NAME" }`.
+ * A name that the build cannot read, such as one from a constant, is omitted.
+ */
+export function readWebhookVariableNames(source: string, file?: string): { url?: string, secret?: string } {
+  const options = findDefaultExportCall(scanModule(source, file), ["defineWebhook"])?.options
+  if (!options) return {}
+  const properties = objectProperties(options)
+  const names: { url?: string, secret?: string } = {}
+  for (const field of ["url", "secret"] as const) {
+    const property = properties.findLast(property => property.key === field || property.key === undefined)
+    if (property?.key !== field) continue
+    const name = staticString(property.value)
+    if (name !== undefined && variableName.test(name)) names[field] = name
+  }
+  return names
+}
+
+/**
+ * Server Env declarations for the variables of each webhook, as `env.server.webhooks.<name>.url` and `.secret`. They read
+ * only the names in the webhook file, so the Console Env section, `describeServerEnv()`, `inspectServerEnv()`, and
+ * `vitehub env push` know them without a second declaration in the app.
+ */
+export function webhooksServerEnv(webhooks: readonly DiscoveredWebhook[]): EnvRuntimeConfigOptions | undefined {
+  const group: EnvRuntimeConfigOptions = {}
+  for (const webhook of webhooks) {
+    const names = readWebhookVariableNames(readFileSync(webhook.file, "utf8"), webhook.file)
+    const fields: EnvRuntimeConfigOptions = {}
+    if (names.url) fields.url = env({ optional: true, secret: true, source: env.source(names.url, { canonical: false }), description: `The receiver URL of the ${webhook.name} webhook.` })
+    if (names.secret) fields.secret = env({ optional: true, secret: true, source: env.source(names.secret, { canonical: false }), description: `Signs the ${webhook.name} webhook. The receiver checks the signature with it.` })
+    if (Object.keys(fields).length) group[webhook.name] = fields
+  }
+  return Object.keys(group).length ? group : undefined
 }
 
 /** Whether the app has a webhook. */
@@ -302,8 +342,6 @@ export function hubWebhooks(options: HubWebhooksOptions = {}): Plugin & {
         : [],
     },
     vitehub: {
-      // The Console, `vitehub webhooks`, and MCP list, test, flush, cancel, and redeliver through these operations. Member
-      // endpoints use them too; the `config` hook finds those before anything collects the operations.
       operations: () => memberEndpointsOn || usesWebhooks(project({}))
         ? [{ export: "webhooksOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).webhooksOperations, module: imports.operations }]
         : [],
@@ -352,6 +390,11 @@ export function hubWebhooks(options: HubWebhooksOptions = {}): Plugin & {
           ? await ensureDevelopmentKey(root, config.envDir === false ? false : resolve(config.root ?? root, config.envDir ?? "."), env.mode)
           : undefined
         const files = writeWebhooksFiles(root, webhooks, imports, { ...features, developmentKeyFile })
+        const serverEnv = webhooksServerEnv(webhooks)
+        if (serverEnv) {
+          const contributed: unknown = Reflect.get(config, VITEHUB_ENV_SERVER)
+          Reflect.set(config, VITEHUB_ENV_SERVER, { ...isPlainObject(contributed) ? contributed : {}, webhooks: serverEnv })
+        }
         if (!webhooks.length && !features.memberEndpoints) return
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
         kit.addPlugin(files.plugin)

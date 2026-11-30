@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-progress",
+  "type": "registry:block",
+  "title": "Progress example",
+  "description": "A known amount, an unknown amount, and done.",
+  "registryDependencies": [
+    "@vitehub/progress"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-progress/ProgressExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { Progress } from \"../progress/index.ts\";\n</script>\n\n<template>\n  <div data-slot=\"example-progress\" style=\"display: flex; flex-direction: column; gap: 0.75rem; max-width: 20rem\">\n    <Progress :value=\"0.6\" label=\"Upload cover.png\" />\n    <Progress :value=\"null\" label=\"Deploy\" />\n    <Progress done label=\"Sync\" />\n  </div>\n</template>\n"
+    }
+  ]
+}
