@@ -37,6 +37,11 @@
       "import": "./dist/durability.js",
       "default": "./dist/durability.js"
     },
+    "./event-loop": {
+      "types": "./dist/event-loop.d.ts",
+      "import": "./dist/event-loop.js",
+      "default": "./dist/event-loop.js"
+    },
     "./internal/console": {
       "types": "./dist/internal/console.d.ts",
       "import": "./dist/internal/console.js",

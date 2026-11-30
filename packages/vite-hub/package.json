@@ -692,6 +692,11 @@
       "import": "./dist/runtime/durability.js",
       "default": "./dist/runtime/durability.js"
     },
+    "./runtime/event-loop": {
+      "types": "./dist/runtime/event-loop.d.ts",
+      "import": "./dist/runtime/event-loop.js",
+      "default": "./dist/runtime/event-loop.js"
+    },
     "./sandbox": {
       "types": "./dist/sandbox.d.ts",
       "import": "./dist/sandbox.js",

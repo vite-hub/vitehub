@@ -515,6 +515,36 @@ primitive and how to make it shared. For example, the default `fs-lite` KV store
 fails with 3 instances. Set `KV_REST_API_URL` and `KV_REST_API_TOKEN` at build
 time to use Upstash Redis.
 
+## Blocked event loop
+
+A synchronous call can stop the event loop, such as a local SQLite file on a
+stalled disk or a long loop in a handler. The server then answers no request
+and runs no timer, and a health check only times out. A production server
+logs it after 10 seconds, and every minute while it lasts. On Linux, the line
+tells what the main thread does:
+
+```txt [Terminal]
+[vitehub] The event loop has not run for 10.0 s, so the server answers no request and runs no timer. Main thread: D (waiting in the kernel, usually for disk or network storage), in the kernel function folio_wait_bit_common.
+[vitehub] The event loop was blocked for 379.2 s. Requests and timers waited until it ran again.
+```
+
+`R` means that a synchronous task holds the thread. `S` means that a
+synchronous call sleeps, such as on a lock. `D` means that the kernel waits,
+usually for storage. A thread that runs beside the main thread writes the
+first line, so it appears while the loop is still blocked.
+
+Set `node.eventLoopWarning` in `vitehub()` to change the limit, or to `false`
+to turn it off. The dev server never logs it, because a breakpoint or a
+rebuild blocks the loop on purpose.
+
+```ts fragment
+node: { eventLoopWarning: { afterMs: 5000 } },
+```
+
+The log does not restart the server. With one instance, point a liveness
+check at the [health route](#check-health), so that the platform restarts a
+server that stops answering.
+
 ## Production notes
 
 Local files and memory belong to one process on one host. Replicas do not

@@ -119,6 +119,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ check }: { check: string }) => `\`health.checks\` lists ${JSON.stringify(check)}, which is not a health check name.`,
       fix: 'Use only "database", "kv", and "blob" in `health.checks`.',
     },
+    VITE_HUB_EVENT_LOOP_WARNING_INVALID: {
+      why: ({ value }: { value: string }) => `\`node.eventLoopWarning.afterMs\` is ${value}, and must be a whole number of milliseconds of 100 or more.`,
+      fix: "Set `afterMs` to a whole number of milliseconds of 100 or more, such as 10000, or set `node.eventLoopWarning` to `false`.",
+    },
     VITE_HUB_HOST_PROVIDER_CONFLICT: {
       why: ({ detected, host, variable }: { detected: string, host: string, variable: string }) => `\`vitehub({ host: "${host}" })\` builds ${host} output, but \`${variable}\` is set, so this build runs on the ${detected} host, which cannot run ${host} output.`,
       fix: ({ host }: { host: string }) => `Remove \`host\` from \`vitehub()\` to build for the host that the environment names. To build ${host} output on purpose, set \`VITEHUB_HOST=${host}\`.`,

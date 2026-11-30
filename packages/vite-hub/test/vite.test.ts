@@ -763,6 +763,8 @@ describe("vitehub", () => {
       "vite-hub/skills",
       "vite-hub/durability/nitro",
       "vite-hub/durability",
+      "vite-hub/event-loop/nitro",
+      "vite-hub/event-loop",
       "vite-hub/nitro-cache-bypass",
       "vite-hub/types",
       "vite-hub/nitro-order",

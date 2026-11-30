@@ -25,6 +25,7 @@ export type {
   DeployOptions,
   EmailOptions,
   EnvOptions,
+  EventLoopWarningOptions,
   HealthOptions,
   I18nOptions,
   KVOptions,
