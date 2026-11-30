@@ -177,6 +177,8 @@ The caller of the tools is the Agent's Invoker:
 - An Invoker without an Auth user, such as an anonymous visitor or a chat user with no linked account, calls as anonymous. When `mcp.auth` is `true` or `'optional'`, the Agent gets only the tools, prompts, and resources with `access: 'public'`, as an MCP client without a token does. With `mcp.auth: false`, it gets every tool.
 - `resolveCaller` and `onToolCall` of [`server/mcp.ts`](/docs/mcp/server-api#resolve-the-caller-and-log-tool-calls) run for these calls, as for a network request. `verifyToken` does not run, because there is no token.
 
+A run from the chat route or your own route has the user session of the request, so its tools get that user. A Schedule or Queue run has no session. Name the user in the input: `runAgent(agent, { prompt, context: { invoker: { id: user.id, kind: 'authUser' } } }, { schedule })`. `authenticated()` accepts that Invoker only for a run without a request, and the tools get that user as the caller. A run that names no user fails with `AUTHENTICATION_REQUIRED` before a tool runs. See [Run as a user without a request](/docs/agents/invokers#auth-can-provide-the-invoker).
+
 The route rules of the MCP route do not apply in process. The guard of the Agent route, its `invoker`, decides who reaches the tools. A network request to `/mcp` still needs a token, because only a direct call from `appMcp()` skips the token check, and no header can mark a request as in process.
 
 `appMcp()` needs `mcp` in `vitehub()`. Without it, the run fails with [`MCP_APP_SERVER_MISSING`](/docs/mcp/diagnostics/mcp_app_server_missing). It works on every host, Node, Cloudflare, and Vercel, because the build links the generated MCP handler into the server bundle.

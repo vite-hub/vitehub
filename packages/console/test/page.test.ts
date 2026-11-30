@@ -55,7 +55,7 @@ describe("renderConsolePage", () => {
 describe("consolePageServes", () => {
   it("serves the page on the Skills screen, and leaves routes and skill files to their own 404", () => {
     for (const path of ["/", "/skills", "/skills/", "/team", "/skillset", "/pages"]) expect(consolePageServes(path), path).toBe(true)
-    for (const path of ["/api", "/api/account", "/p/abc", "/assets/x.js", "/mcp", "/page", "/.well-known/skills/index.json", "/skills/latest/index.json", "/skills/0.5.0/.well-known/skills/index.json"]) expect(consolePageServes(path), path).toBe(false)
+    for (const path of ["/api", "/api/account", "/p/abc", "/assets/x.js", "/fonts/geist/geist-latin-wght-normal.woff2", "/mcp", "/page", "/.well-known/skills/index.json", "/skills/latest/index.json", "/skills/0.5.0/.well-known/skills/index.json"]) expect(consolePageServes(path), path).toBe(false)
   })
 })
 
