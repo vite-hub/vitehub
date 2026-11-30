@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 
 import { createProgram, flattenDiagnosticMessageText, getPreEmitDiagnostics, ModuleKind, ModuleResolutionKind, ScriptTarget } from "typescript"
@@ -117,6 +117,47 @@ describe("Database types in a Nuxt app", () => {
       rootNames: [serverFile, sharedFile, generatedTypes],
     })
     expect(getPreEmitDiagnostics(program).map(diagnostic => flattenDiagnosticMessageText(diagnostic.messageText, "\n"))).toEqual([])
+  }, 60_000)
+
+  it("types `db.$client` of a postgres.js Database in an app without `pg`", async () => {
+    const root = await createApp()
+    await writeModule(join(root, "server/databases/default.ts"), [
+      "import { defineDatabase } from '@vite-hub/database'",
+      "import { pgTable, serial } from 'drizzle-orm/pg-core'",
+      "export default defineDatabase({ dialect: 'postgresql', schema: { notes: pgTable('notes', { id: serial('id').primaryKey() }) } })",
+    ])
+    await mkdir(join(root, "node_modules"), { recursive: true })
+    await symlink(join(import.meta.dirname, "../node_modules/postgres"), join(root, "node_modules/postgres"))
+    const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
+    await hubDatabase()(undefined, {
+      hook: (name: string, callback: (config: Record<string, unknown>) => Promise<void> | void) => {
+        if (name === "nitro:config") hooks.push(callback)
+      },
+      options: { buildDir: join(root, ".nuxt"), dev: false, rootDir: root, serverDir: join(root, "server"), srcDir: join(root, "app"), vite: {} },
+    })
+    for (const hook of hooks) await hook({ alias: {}, preset: "node" })
+
+    const serverFile = join(root, "server/api/client.ts")
+    await writeModule(serverFile, [
+      "import { useDatabase } from '@vite-hub/database'",
+      "export const rows = () => useDatabase().db.$client`select 1 as n`",
+      "// @ts-expect-error A postgres.js client is not a `pg` Pool.",
+      "export const total = () => useDatabase().db.$client.totalCount",
+    ])
+    const program = createProgram({
+      options: {
+        module: ModuleKind.ESNext,
+        moduleResolution: ModuleResolutionKind.Bundler,
+        noEmit: true,
+        skipLibCheck: true,
+        strict: true,
+        target: ScriptTarget.ES2022,
+        types: [],
+      },
+      rootNames: [serverFile, join(root, ".vitehub/types/database.d.ts")],
+    })
+    expect(getPreEmitDiagnostics(program).map(diagnostic => flattenDiagnosticMessageText(diagnostic.messageText, "\n"))).toEqual([])
+    expect(program.getSourceFiles().map(file => file.fileName).filter(file => /\/node_modules\/(@types\/)?pg\//.test(file))).toEqual([])
   }, 60_000)
 
   it("typechecks the generated Cloudflare middleware without @cloudflare/workers-types", async () => {

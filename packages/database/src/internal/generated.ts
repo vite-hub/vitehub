@@ -243,6 +243,12 @@ function renderSchemaType(variables: string[]) {
   return rest.reduce((merged, next) => `Omit<${merged}, keyof ${next}> & ${next}`, first)
 }
 
+function postgresClientType(driver: ResolvedDrizzleDatabaseConfig["driver"]) {
+  if (driver === "node-postgres") return "import(\"pg\").Pool"
+  if (driver === "pglite") return "import(\"@electric-sql/pglite\").PGlite"
+  return "import(\"postgres\").Sql"
+}
+
 function renderGeneratedDatabaseTypes(file: string, config: ResolvedDBViteConfig, loadedContributions: ReadonlyMap<string, readonly ResolvedDatabaseContribution[]>) {
   const { definitions } = config
   const variables = definitions.map((definition, index) => schemaSourceVariables(definition, `database_${index}`, `database_${index}_`))
@@ -269,7 +275,9 @@ function renderGeneratedDatabaseTypes(file: string, config: ResolvedDBViteConfig
   const schemaDefinitionIndex = Math.max(0, definitions.findIndex(definition => definition.name === "default"))
   const registryEntries = definitions.flatMap((definition, index) => [
     `    ${JSON.stringify(definition.name)}: {`,
-    ...(config.databases[definition.name]?.dialect === "postgresql" ? ["      dialect: \"postgresql\""] : []),
+    ...(config.databases[definition.name]?.dialect === "postgresql"
+      ? [`      client: ${postgresClientType(config.databases[definition.name]!.driver)}`, "      dialect: \"postgresql\""]
+      : []),
     `      relations: ${relationsType(definition, index)}`,
     `      schema: ${schemaType(definition, index)}`,
     "    },",

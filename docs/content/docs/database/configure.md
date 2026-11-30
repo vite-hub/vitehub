@@ -917,6 +917,8 @@ export default defineDatabase({
 | `'node-postgres'` | `pg` | node-postgres. `db.$client` is a `pg` Pool. See [Use node-postgres](#use-node-postgres). |
 | `'pglite'` | `@electric-sql/pglite` | PGlite in development, app tests, and `vitehub database migrate`, even with a URL. A production build fails with it. See [Run Postgres locally with PGlite](#run-postgres-locally-with-pglite). |
 
+The generated types give `db.$client` the client type of the driver: `Sql` from `postgres`, `Pool` from `pg`, or `PGlite`. They import only the package of your driver, so an app without `pg` still typechecks. The development fallback to PGlite is the one case where the client at runtime is not that type. See [Run Postgres locally with PGlite](#run-postgres-locally-with-pglite).
+
 A Postgres Definition has its own connection. It ignores the top-level `connection`, the D1 options, and the local SQLite default. With a Hyperdrive binding at runtime, ViteHub uses its connection string, else `connection.url`. Outside a Cloudflare request with an empty URL, postgres.js reads `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` (or `PGUSERNAME`), and `PGPASSWORD`. When none is set, development uses PGlite, and a production query fails with `DATABASE_MISSING_CONNECTION`.
 
 The client drops the notices of the server, such as `relation already exists, skipping` for each `CREATE ... IF NOT EXISTS`, and prints each Postgres warning with `console.warn`. Errors still reject the query.
@@ -1027,6 +1029,7 @@ Keep `connection: { url: process.env.DATABASE_URL }`, and do not set `DATABASE_U
 - `vitehub database generate` and `vitehub database migrate` use the same rule, so `vitehub database migrate` applies the migrations to that folder. Its output names the target, for example `Database "default" (PGlite .vitehub/data/database/pglite)`.
 - App tests with `vite-hub/test` get an empty in-memory PGlite with the migrations of the Definition, again after each reset.
 - `vitehub inspect definitions --kind database` shows the folder in the `Development` field.
+- `db.$client` is a PGlite instance, but its type stays the client of your driver, the postgres.js `Sql` or the `pg` Pool. Code that calls `$client` directly works on both only when it uses a method that both clients have. Set `driver: 'pglite'` to get the `PGlite` type.
 
 > [!NOTE]
 > PGlite opens its folder in one process only. The dev server applies pending migrations when it starts. Stop it before you run `vitehub database migrate`.

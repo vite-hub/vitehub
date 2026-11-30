@@ -228,7 +228,15 @@ export type MergeDatabaseRelations<TSchema extends Record<string, unknown>, TPar
 export type RuntimePostgresDatabase<
   TSchema extends Record<string, unknown>,
   TRelations extends AnyRelations = SchemaRelations<TSchema>,
+  TClient = unknown,
 > = PgAsyncDatabase<PgQueryResultHKT, TRelations> & {
+  /**
+   * The client of the driver: the `sql` function of postgres.js, a `pg` Pool for `driver: "node-postgres"`, or a PGlite
+   * instance for `driver: "pglite"`. The generated `DatabaseRegistry` types it from `driver`. In development, a Database
+   * without `driver` that has no `connection.url` and no PG* variables runs on PGlite, so `$client` is then a PGlite
+   * instance while its type stays the client of postgres.js or `pg`.
+   */
+  readonly $client: TClient
   /**
    * The database on one read replica of `connection.replicas`, picked at random for each read. It is the primary
    * database when there are no replicas, or when Hyperdrive or PGlite serves the database. Writes belong on `db`.

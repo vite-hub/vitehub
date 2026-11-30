@@ -7,8 +7,11 @@ import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
 import { describe, expectTypeOf, it } from "vitest"
 
-import type { DatabaseDefinition, DatabaseNuxtIntegrationOptions, PostgresDatabaseDefinition, RuntimePostgresDatabase, WithIdempotencyErrorCode } from "@vite-hub/database"
+import type { PGlite } from "@electric-sql/pglite"
+import type { DatabaseDefinition, DatabaseNuxtIntegrationOptions, PostgresDatabaseDefinition, RuntimePostgresDatabase, SchemaRelations, WithIdempotencyErrorCode } from "@vite-hub/database"
 import type { Result } from "@vite-hub/runtime"
+import type { Pool } from "pg"
+import type { Sql } from "postgres"
 
 const analyticsSchema = {
   events: sqliteTable("events", { name: text("name").notNull() }),
@@ -38,6 +41,21 @@ declare module "@vite-hub/database" {
       schema: typeof analyticsSchema
     }
     reports: {
+      dialect: "postgresql"
+      schema: typeof reportsSchema
+    }
+    postgresReports: {
+      client: import("postgres").Sql
+      dialect: "postgresql"
+      schema: typeof reportsSchema
+    }
+    nodePostgresReports: {
+      client: import("pg").Pool
+      dialect: "postgresql"
+      schema: typeof reportsSchema
+    }
+    pgliteReports: {
+      client: import("@electric-sql/pglite").PGlite
       dialect: "postgresql"
       schema: typeof reportsSchema
     }
@@ -96,6 +114,19 @@ describe("published package types", () => {
     expectTypeOf(useDatabase("reports").db.select().from(reportsSchema.reports)).resolves.toEqualTypeOf<Array<{ title: string }>>()
     // @ts-expect-error Postgres Definitions do not accept D1 HTTP access.
     defineDatabase({ cloudflare: { http: true }, dialect: "postgresql", schema: reportsSchema })
+  })
+
+  it("types `db.$client` from the driver in the generated registry", () => {
+    expectTypeOf(useDatabase("reports").db.$client).toEqualTypeOf<unknown>()
+    expectTypeOf(useDatabase("postgresReports").db).toEqualTypeOf<RuntimePostgresDatabase<typeof reportsSchema, SchemaRelations<typeof reportsSchema>, Sql>>()
+    expectTypeOf(useDatabase("postgresReports").db.$client).toEqualTypeOf<Sql>()
+    expectTypeOf(useDatabase("postgresReports").db.$client.unsafe("select 1")).toMatchTypeOf<Promise<unknown>>()
+    expectTypeOf(useDatabase("nodePostgresReports").db.$client).toEqualTypeOf<Pool>()
+    expectTypeOf(useDatabase("nodePostgresReports").db.$client.totalCount).toEqualTypeOf<number>()
+    expectTypeOf(useDatabase("pgliteReports").db.$client).toEqualTypeOf<PGlite>()
+    expectTypeOf(useDatabase("pgliteReports").db.$client.query).toBeFunction()
+    // @ts-expect-error A postgres.js client is not a `pg` Pool.
+    void useDatabase("postgresReports").db.$client.totalCount
   })
 
   it("keeps the relations of defineDatabase on the Definition", () => {
