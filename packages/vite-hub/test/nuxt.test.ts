@@ -2183,12 +2183,15 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await mkdir(`${tmp}/vitehub-nuxt/.vitehub`, { recursive: true })
     await writeFile(`${tmp}/vitehub-nuxt/.vitehub/provision.json`, JSON.stringify({ cloudflare: { d1: { default: "d1-id" } } }))
     onTestFinished(() => rm(`${tmp}/vitehub-nuxt/.vitehub/provision.json`, { force: true }))
+    const linkFile = `${tmp}/vitehub-nuxt/.vitehub/link.json`
+    await writeFile(linkFile, JSON.stringify({ schemaVersion: 2, targets: { cloudflare: { project: { name: "shop-live" } } } }))
+    onTestFinished(() => rm(linkFile, { force: true }))
     const application = createNuxt(false)
-    await viteHubNuxtModule({ host: "cloudflare", agent: true, console: productionConsole, database: { migrateOnDeploy: true } }, application.nuxt)
+    await viteHubNuxtModule({ host: "cloudflare", name: "shop-renamed", agent: true, console: productionConsole, database: { migrateOnDeploy: true } }, application.nuxt)
 
     expect(await generatedAgentJournal(application, true)).toContain('d1: { binding: "DB",')
     const wrangler = (nitroOptions(application.nuxt).cloudflare as { wrangler: { d1_databases: Array<{ binding: string, database_id?: string, database_name?: string }> } }).wrangler
-    expect(wrangler.d1_databases).toContainEqual(expect.objectContaining({ binding: "DB", database_id: "d1-id", database_name: "vitehub-nuxt-db" }))
+    expect(wrangler.d1_databases).toContainEqual(expect.objectContaining({ binding: "DB", database_id: "d1-id", database_name: "shop-live-db" }))
     await application.runCloseHook()
   })
 
@@ -2215,6 +2218,40 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     expect(wrangler.d1_databases).toEqual(expect.arrayContaining(expected.map(binding => expect.objectContaining(binding))))
     expect(wrangler.d1_databases).toHaveLength(expected.length)
     expect(application.nuxt.options).toHaveProperty("content.database", { type: "sqlite", filename: "content.sqlite" })
+    await application.runCloseHook()
+  })
+
+  it.each([
+    { binding: undefined, provisioned: false },
+    { binding: "APP_DB", provisioned: false },
+    { binding: undefined, provisioned: true },
+    { binding: "APP_DB", provisioned: true },
+  ])("stores the Cloudflare Agent journal in the D1 binding of the implicit default Database: %j", async ({ binding, provisioned }) => {
+    await rm(agentJournalPlugin, { force: true })
+    await rm(`${tmp}/vitehub-nuxt/custom-server/databases`, { force: true, recursive: true })
+    const srcDir = `${tmp}/vitehub-nuxt/app`
+    await rm(`${srcDir}/.vitehub/provision.json`, { force: true })
+    if (provisioned) {
+      await mkdir(`${srcDir}/.vitehub`, { recursive: true })
+      await writeFile(`${srcDir}/.vitehub/provision.json`, JSON.stringify({ cloudflare: { d1Nuxt: { "app-db": "app-id" } } }))
+    }
+    const application = createNuxt(false)
+    Object.assign(application.nuxt.options.vite, { root: srcDir })
+    await viteHubNuxtModule({
+      host: "cloudflare",
+      agent: true,
+      console: productionConsole,
+      database: { driver: "cloudflare", databaseName: "app-db", ...(provisioned ? {} : { databaseId: "app-id" }), ...(binding ? { binding } : {}) },
+    }, application.nuxt)
+
+    const generated = await generatedAgentJournal(application)
+    const replayed = await generatedAgentJournal(application, true)
+    expect(nitroOptions(application.nuxt)).toMatchObject({
+      cloudflare: { wrangler: { d1_databases: [{ binding: binding ?? "DB", database_id: "app-id", database_name: "app-db" }] } },
+    })
+    expect(generated).toContain(`d1: { binding: "${binding ?? "DB"}",`)
+    expect(replayed).toContain(`d1: { binding: "${binding ?? "DB"}",`)
+    await rm(`${srcDir}/.vitehub/provision.json`, { force: true })
     await application.runCloseHook()
   })
 
