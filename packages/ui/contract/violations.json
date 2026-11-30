@@ -461,11 +461,6 @@
   {
     "component": "Markdown",
     "rule": "any-type",
-    "prop": "components"
-  },
-  {
-    "component": "Markdown",
-    "rule": "any-type",
     "prop": "options"
   },
   {
@@ -474,38 +469,9 @@
     "prop": "plugins"
   },
   {
-    "component": "Markdown",
-    "rule": "props-type"
-  },
-  {
-    "component": "Markdown",
-    "rule": "root-data-slot"
-  },
-  {
     "component": "MarkdownEditor",
     "rule": "any-type",
     "prop": "plugins"
-  },
-  {
-    "component": "MarkdownEditor",
-    "rule": "emits-type"
-  },
-  {
-    "component": "MarkdownEditor",
-    "rule": "model-without-default",
-    "prop": "modelValue"
-  },
-  {
-    "component": "MarkdownEditor",
-    "rule": "props-type"
-  },
-  {
-    "component": "MarkdownEditor",
-    "rule": "root-data-slot"
-  },
-  {
-    "component": "MarkdownEditor",
-    "rule": "slots-type"
   },
   {
     "component": "MarkerContent",
