@@ -21,6 +21,7 @@ export type BuiltInChannelEnv = {
   github: ForgeEnv["github"]
   gitlab: ForgeEnv["gitlab"]
   forgejo: ForgeEnv["forgejo"]
+  gmail: Record<"clientId" | "clientSecret" | "pubsubAudience" | "pubsubServiceAccount" | "pubsubSubscription" | "pubsubTopic" | "refreshToken", ChannelEnvField>
   slack: Record<"botToken" | "signingSecret", ChannelEnvField>
   teams: Record<"apiUrl" | "appId" | "appPassword" | "appTenantId", ChannelEnvField>
   telegram: Record<"apiBaseUrl" | "botToken" | "webhookSecret", ChannelEnvField>
@@ -35,6 +36,15 @@ export const builtInChannelEnv: BuiltInChannelEnv = {
   github: forgeEnv.github,
   gitlab: forgeEnv.gitlab,
   forgejo: forgeEnv.forgejo,
+  gmail: {
+    clientId: { names: ["GMAIL_CLIENT_ID"], description: "Google OAuth client ID that reads the mailbox of the Gmail Channel." },
+    clientSecret: { names: ["GMAIL_CLIENT_SECRET"], secret: true, description: "Google OAuth client secret of the Gmail Channel." },
+    pubsubAudience: { names: ["GMAIL_PUBSUB_AUDIENCE"], description: "Audience of the Pub/Sub push subscription that starts the Gmail Channel." },
+    pubsubServiceAccount: { names: ["GMAIL_PUBSUB_SERVICE_ACCOUNT"], description: "Service account that signs the Pub/Sub push requests of Gmail." },
+    pubsubSubscription: { names: ["GMAIL_PUBSUB_SUBSCRIPTION"], description: "Full name of the Pub/Sub subscription that pushes Gmail changes." },
+    pubsubTopic: { names: ["GMAIL_PUBSUB_TOPIC"], description: "Pub/Sub topic that the Gmail watch of vitehub channels sync publishes to." },
+    refreshToken: { names: ["GMAIL_REFRESH_TOKEN"], secret: true, description: "Refresh token of the mailbox with the gmail.modify scope." },
+  },
   slack: {
     botToken: { names: ["SLACK_BOT_TOKEN"], secret: true, canonical: false, description: "Slack bot token that posts replies as the Slack app." },
     signingSecret: { names: ["SLACK_SIGNING_SECRET"], secret: true, canonical: false, description: "Slack signing secret that checks the signature of each Slack request." },
