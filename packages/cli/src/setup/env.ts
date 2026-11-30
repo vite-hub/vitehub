@@ -598,11 +598,6 @@ export interface DeployEnvOptions {
    */
   consoleKeys?: Readonly<Record<string, string>>
   deferConsoleKey?: boolean
-  /**
-   * The project name of a deploy without `link`. On Vercel, the gate reads the names of that project when it exists,
-   * and `apply()` creates it when it does not, so deploy can set values before the first deploy.
-   */
-  projectName?: string
 }
 
 export interface DeployEnvPlan {
@@ -643,10 +638,8 @@ export async function checkDeployEnv(options: DeployEnvOptions): Promise<DeployE
   if (!entries.length) return { apply: async () => {}, onHost: new Set(), output, upload: {} }
 
   const target: HostEnvTarget = options.preview && host !== "cloudflare" ? "preview" : "production"
-  const firstVercel: SetupLink | undefined = !link && host === "vercel" && options.projectName ? { host, linkedAt: "", project: { name: options.projectName }, verified: false } : undefined
-  const hostLink = link ?? firstVercel
-  const hostContext = hostLink ? { env: context.env, fetch: context.fetch ?? globalThis.fetch, link: hostLink, root: options.root, run: options.run, secrets: options.secrets, target } : undefined
-  const hostEnv = hostContext ? hostEnvs[host](hostContext) : undefined
+  const hostContext = link ? { env: context.env, fetch: context.fetch ?? globalThis.fetch, link, root: options.root, run: options.run, secrets: options.secrets, target } : undefined
+  const hostEnv = hostContext ? host === "vercel" ? vercelEnv(hostContext, options.pushEnv) : hostEnvs[host](hostContext) : undefined
   const uncheckedVercel = host === "vercel" && hostContext && !hostContext.link.project.id ? vercelProject(hostContext) : undefined
   const newProject = uncheckedVercel && !await uncheckedVercel.exists() ? uncheckedVercel : undefined
   const onHost = new Set(hostEnv && !newProject ? await hostEnv.listSecretNames() : [])
@@ -693,22 +686,33 @@ export async function checkDeployEnv(options: DeployEnvOptions): Promise<DeployE
   const planned = await decryptPlanned(stored, options.root, context.env, options.secrets)
 
   output.missing = missing.map(diffEntry)
-  output.pushed = planned.map(item => item.name)
   if (output.missing.length) context.stderr.write(`Warning: optional env not set on ${host}: ${output.missing.map(entryLabel).join(", ")}.\n`)
-  for (const item of planned) {
-    context.stderr.write(item.source === "generated"
-      ? `Generated ${item.name} and set it on ${host}.\n`
-      : `Setting ${item.name} on ${host}${host === "cloudflare" ? " with the new version" : ""} from ${sourceLabel(item.source)}${item.encrypted ? ", decrypted" : ""}${onHost.has(item.name) ? ", replaced" : ""}.\n`)
+  const report = (items: typeof planned) => {
+    output.pushed = items.map(item => item.name)
+    if (output.generated && !output.pushed.includes(appSecretName)) delete output.generated
+    for (const item of items) {
+      context.stderr.write(item.source === "generated"
+        ? `Generated ${item.name} and set it on ${host}.\n`
+        : `Setting ${item.name} on ${host}${host === "cloudflare" ? " with the new version" : ""} from ${sourceLabel(item.source)}${item.encrypted ? ", decrypted" : ""}${onHost.has(item.name) ? ", replaced" : ""}.\n`)
+    }
   }
-  const deployedNames = new Set([...onHost, ...configVars, ...output.pushed])
+  if (!newProject) report(planned)
+  const deployedNames = new Set([...onHost, ...configVars, ...planned.map(item => item.name)])
   if (host === "cloudflare" || !hostEnv) return { apply: async () => {}, onHost: deployedNames, output, upload: host === "cloudflare" ? Object.fromEntries(planned.map(item => [item.name, item.value])) : {} }
   return {
     apply: async () => {
+      let writes = planned
       if (newProject && planned.length) {
         context.stderr.write(`Creating the ${newProject.name} project on ${host}, so deploy can set its variables.\n`)
         await newProject.create()
+        for (const name of await hostEnv.listSecretNames()) {
+          onHost.add(name)
+          deployedNames.add(name)
+        }
+        if (!options.pushEnv) writes = planned.filter(item => !onHost.has(item.name))
+        report(writes)
       }
-      for (const item of planned) await hostEnv.setSecret(item.name, item.value, { secret: item.secret })
+      for (const item of writes) await hostEnv.setSecret(item.name, item.value, { secret: item.secret })
     },
     onHost: deployedNames,
     output,

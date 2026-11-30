@@ -295,6 +295,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Run it again with --yes, or check the change first with a dry run when the command has one.",
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
+    SETUP_DEPLOY_VERCEL_PREVIEW_REQUIRES_PRODUCTION: {
+      fix: "Remove --preview to deploy to production first, then deploy again with --preview.",
+      why: () => "The Vercel project does not exist yet. Vercel requires a production deploy before a preview deploy.",
+    },
     SETUP_ENV_DECRYPT_FAILED: {
       fix: ({ file, key }: { file?: unknown, key?: unknown, name?: unknown, reason?: unknown }) => `Set ${String(key)} to the private key that encrypted ${String(file)}. Check it with \`dotenvx get -f ${String(file)}\`.`,
       why: ({ file, key, name, reason }: { file?: unknown, key?: unknown, name?: unknown, reason?: unknown }) => `${String(key)} cannot decrypt ${String(name)} in ${String(file)} (${String(reason)}).`,

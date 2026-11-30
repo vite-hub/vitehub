@@ -121,6 +121,10 @@ function wranglerTargets(config, url) {
 function vercel() {
   // Projects that exist live in `state.vercelProjects`. `project inspect` exits 1 for another name, as Vercel CLI does.
   if (argv[0] === "project" && argv[1] === "inspect") {
+    if (state.vercelInspectError) {
+      process.stderr.write(`${state.vercelInspectError}\n`)
+      process.exit(1)
+    }
     if (!(state.vercelProjects ?? []).includes(argv[2])) {
       process.stderr.write(`Error: There is no project for "${argv[2]}"\n`)
       process.exit(1)
@@ -129,6 +133,7 @@ function vercel() {
     return
   }
   if (argv[0] === "project" && argv[1] === "add") {
+    if (state.vercelOnCreate) state.vercel = state.vercelOnCreate
     state.vercelProjects = [...state.vercelProjects ?? [], argv[2]]
     save()
     process.stderr.write(`Success! Project ${argv[2]} added\n`)
