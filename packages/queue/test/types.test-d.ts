@@ -27,6 +27,7 @@ it("infers queue payload types", () => {
     id: string
     metadata?: unknown
     payload: { email: string }
+    signal: AbortSignal
   }]>()
 })
 

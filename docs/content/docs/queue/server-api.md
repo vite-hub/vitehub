@@ -45,6 +45,7 @@ export default defineQueue<{ email: string }>({
 | `id` | `string` | The message id. On the local and postgres providers and on Vercel, it is the `messageId` that `sendQueue()` returned. Cloudflare assigns its own id. |
 | `attempts` | `number` | Number of delivery attempts. |
 | `metadata` | `unknown` | Provider delivery metadata, if any. |
+| `signal` | `AbortSignal` | Aborts when the attempt reaches the `timeout` of the Queue Definition. |
 
 `sendQueue()` does not return the handler's result.
 
@@ -59,6 +60,23 @@ Providers can retry a failed delivery, so a handler must be safe to run again af
 | Vercel | Vercel decides. When the callback returns `undefined`, ViteHub acknowledges [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler), and Vercel retries the rest. | Return a directive from `callbackOptions.retry`, or `void` for the default. |
 
 In `vite dev`, Cloudflare and Vercel apps run jobs with the local provider and their provider's retry rules, without `onError` or `callbackOptions.retry`. See [Dev delivery](/docs/queue/limits-and-errors#dev-delivery).
+
+### Time out a job
+
+One attempt runs for at most the `timeout` of its Queue Definition, 15 minutes by default. At the limit, ViteHub aborts `job.signal` and fails the attempt with `QUEUE_JOB_TIMEOUT`. The provider retries the job as for any other failure, and the slot goes to the next job. Pass the signal to `fetch()` and other calls that accept one:
+
+```ts [server/queues/sync-invoices.ts]
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue<{ url: string }>({
+  timeout: '30s',
+  handler: async ({ payload, signal }) => {
+    await fetch(payload.url, { method: 'POST', signal })
+  },
+})
+```
+
+JavaScript cannot stop a function from the outside. A handler that ignores the signal keeps running after its attempt fails, so it can overlap its own retry. Make such a handler idempotent, or check `signal.aborted` between its steps.
 
 Throw `ViteHubError` to give a failure a stable code. The code does not choose the retry policy. Use `onError` or `callbackOptions.retry` for that.
 

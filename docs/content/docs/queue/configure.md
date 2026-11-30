@@ -195,6 +195,7 @@ export default defineQueue<{ reportId: string }>({
 | `onError` | `(error, message, batch) => 'ack' \| 'retry' \| { retry: { delay?: Duration } } \| void` | Cloudflare | Handles delivery errors. See [Handle failures](/docs/queue/server-api#handle-failures). |
 | `callbackOptions` | `{ retry?: VercelQueueRetryHandler, visibilityTimeoutSeconds?: number }` | Vercel | Callback options for `@vercel/queue` for this queue. |
 | `onDispatchError` | `(error, context) => unknown \| Promise<unknown>` | All | Handles dispatch errors from `deferQueue()`, not delivery errors. |
+| `timeout` | `Duration` | All | The longest time one attempt may run, such as `'30s'` or `'5 minutes'`. Default `'15 minutes'`. At the limit, `job.signal` aborts and the attempt fails, so the job retries and its slot is free for the next job. See [Time out a job](/docs/queue/server-api#time-out-a-job). |
 
 On Cloudflare, write Queue options in an object literal without spreads or computed keys. If you keep a Wrangler consumer for the same queue, its `max_batch_size` must match `maxBatchSize` when you set that option. The build rejects a missing or different value and leaves the consumer's other settings, such as `max_retries`, alone.
 

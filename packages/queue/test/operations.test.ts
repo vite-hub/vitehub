@@ -170,7 +170,7 @@ describe("queue job operations", () => {
       expect(await run("queue.jobs-list", {})).toMatchObject({ jobs: [] })
     })
     expect(handler).toHaveBeenCalledTimes(5)
-    expect(handler).toHaveBeenLastCalledWith({ attempts: 1, id, payload: { email: "ada@example.com" } })
+    expect(handler).toHaveBeenLastCalledWith({ attempts: 1, id, payload: { email: "ada@example.com" }, signal: expect.any(AbortSignal) })
 
     const { messageId: later } = await run("queue.send", { delay: "1h", payload: {}, queue: "welcome" }) as { messageId: string }
     await expect(run("queue.jobs-list", {})).resolves.toMatchObject({ jobs: [{ id: later, state: "pending" }] })

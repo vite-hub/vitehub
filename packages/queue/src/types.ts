@@ -242,6 +242,8 @@ export interface QueueJob<TPayload = unknown> {
   /** Delivery metadata of the provider, when it gives some. */
   metadata?: unknown
   payload: TPayload
+  /** Aborts when the attempt reaches the `timeout` of the Queue Definition. Pass it to `fetch()` and other calls. */
+  signal: AbortSignal
 }
 
 export type QueueHandler<TPayload = unknown, TResult = unknown> = (job: QueueJob<TPayload>) => TResult
@@ -258,6 +260,12 @@ export interface QueueDefinitionOptions {
   maxBatchSize?: number
   onDispatchError?: (error: unknown, context: { name: string }) => unknown | Promise<unknown>
   onError?: CloudflareQueueBatchHandlerOptions["onError"]
+  /**
+   * The longest time one attempt may run, such as `"30s"` or `"5 minutes"`. Default `"15 minutes"`. At the limit,
+   * `job.signal` aborts and the attempt fails with `QUEUE_JOB_TIMEOUT`, so the provider retries it. A handler that
+   * ignores the signal keeps running and can overlap its retry.
+   */
+  timeout?: Duration
 }
 
 /** A Queue Definition: `defineQueue({ handler, ...options })`. */

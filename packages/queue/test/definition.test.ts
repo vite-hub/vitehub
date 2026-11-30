@@ -22,4 +22,11 @@ describe("defineQueue", () => {
   it.each([0, 101, 2.5, Number.NaN])("rejects maxBatchSize %s with QUEUE_MAX_BATCH_SIZE_INVALID", (maxBatchSize) => {
     expect(() => defineQueue({ handler: async () => {}, maxBatchSize })).toThrow(expect.objectContaining({ code: "QUEUE_MAX_BATCH_SIZE_INVALID" }))
   })
+
+  it("accepts a timeout and rejects a zero or invalid one", () => {
+    expect(defineQueue({ handler: async () => {}, timeout: "5 minutes" }).timeout).toBe("5 minutes")
+    expect(() => defineQueue({ handler: async () => {}, timeout: "0s" })).toThrow(expect.objectContaining({ code: "QUEUE_INVALID_DEFINITION" }))
+    // @ts-expect-error A number is not a Duration.
+    expect(() => defineQueue({ handler: async () => {}, timeout: 60 })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID" }))
+  })
 })

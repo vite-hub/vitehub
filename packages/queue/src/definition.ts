@@ -1,4 +1,5 @@
 import { isRecord } from "@vite-hub/internal/object"
+import { parseDuration } from "@vite-hub/runtime"
 
 import type { QueueDefinition } from "./types.ts"
 import { queueErrorDiagnostics } from "./error-diagnostics.ts"
@@ -8,11 +9,11 @@ export function isQueueMaxBatchSize(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 100
 }
 
-const queueDefinitionKeys: ReadonlySet<string> = new Set(["cache", "callbackOptions", "concurrency", "handler", "maxBatchSize", "onDispatchError", "onError"])
+const queueDefinitionKeys: ReadonlySet<string> = new Set(["cache", "callbackOptions", "concurrency", "handler", "maxBatchSize", "onDispatchError", "onError", "timeout"])
 
 /**
  * Defines a Queue from one object: `defineQueue({ handler, concurrency })`. The handler receives one object,
- * `{ payload, id, attempts, metadata }`. The payload type of `handler` types `sendQueue()` for this Queue.
+ * `{ payload, id, attempts, metadata, signal }`. The payload type of `handler` types `sendQueue()` for this Queue.
  */
 export function defineQueue<TPayload = unknown, TResult = unknown>(definition: QueueDefinition<TPayload, TResult>): QueueDefinition<TPayload, TResult>
 export function defineQueue<TPayload = unknown, TResult = unknown>(definition: QueueDefinition<TPayload, TResult>, ...removed: unknown[]): QueueDefinition<TPayload, TResult> {
@@ -31,6 +32,9 @@ export function defineQueue<TPayload = unknown, TResult = unknown>(definition: Q
   }
   if (definition.maxBatchSize !== undefined && !isQueueMaxBatchSize(definition.maxBatchSize)) {
     throw queueErrorDiagnostics.QUEUE_MAX_BATCH_SIZE_INVALID({ where: "defineQueue()" })
+  }
+  if (definition.timeout !== undefined && !(parseDuration(definition.timeout, "timeout") > 0)) {
+    throw queueErrorDiagnostics.QUEUE_INVALID_DEFINITION({ reason: "`timeout` must be longer than 0, such as `\"5 minutes\"`." })
   }
 
   return definition

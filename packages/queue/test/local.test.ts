@@ -131,7 +131,7 @@ describe("local queue delivery", () => {
     expect(error).toBeUndefined()
     expect(result).toEqual({ messageId: expect.stringMatching(/^queue_/), status: "queued" })
     await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce())
-    expect(handler).toHaveBeenCalledWith({ attempts: 1, id: result?.messageId, payload: { at: "1970-01-01T00:00:00.000Z", email: "ada@example.com" } })
+    expect(handler).toHaveBeenCalledWith({ attempts: 1, id: result?.messageId, payload: { at: "1970-01-01T00:00:00.000Z", email: "ada@example.com" }, signal: expect.any(AbortSignal) })
     await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
   })
 
@@ -189,6 +189,23 @@ describe("local queue delivery", () => {
     await vi.waitFor(async () => expect((await engine.status()).queues.gone?.dead).toBe(1))
   })
 
+  it("fails an attempt at its timeout, aborts the signal, and runs the next job", async () => {
+    const ran: unknown[] = []
+    let aborted: unknown
+    const handler = (job: QueueJob) => {
+      if (job.payload !== "stuck") return void ran.push(job.payload)
+      job.signal.addEventListener("abort", () => { aborted = job.signal.reason })
+      return new Promise(() => {})
+    }
+    const engine = engineFor({ welcome: { handler, timeout: "50ms" } }, () => 60_000)
+
+    await engine.enqueue("welcome", [{ id: "stuck", payload: "stuck" }, { id: "next", payload: "next" }])
+
+    await vi.waitFor(() => expect(ran).toEqual(["next"]))
+    expect(aborted).toMatchObject({ code: "QUEUE_JOB_TIMEOUT" })
+    expect(await storedJobs()).toEqual([expect.objectContaining({ attempts: 1, error: expect.objectContaining({ code: "QUEUE_JOB_TIMEOUT" }), state: "pending" })])
+  })
+
   it("runs one job at a time unless the definition sets concurrency", async () => {
     let active = 0
     let peak = 0
@@ -220,7 +237,7 @@ describe("local queue durability", () => {
     const second = engineFor({ welcome: { handler } })
     expect((await second.status()).queues.welcome).toEqual({ dead: 0, pending: 1, running: 0 })
 
-    await vi.waitFor(() => expect(handler).toHaveBeenCalledWith({ attempts: 1, id: "job-1", payload: { email: "ada@example.com" } }))
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledWith({ attempts: 1, id: "job-1", payload: { email: "ada@example.com" }, signal: expect.any(AbortSignal) }))
     await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
   })
 
