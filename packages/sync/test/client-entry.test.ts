@@ -210,7 +210,7 @@ describe("createSync in the browser", () => {
     const write = store.insert({ title: "Eggs" })
     const updated = store.update(write.key, { title: "Milk" })
     const latest = store.update(write.key, { title: "Tea" })
-    expect(store.getState()).toMatchObject({ queued: 2, rows: [{ id: write.key, title: "Tea" }] })
+    expect(store.getState()).toMatchObject({ queued: 2, rows: [{ title: "Tea" }] })
     expect(store.pending(write.key)).toBe(true)
     await clearSync({ keepWrites: true })
     expect(write.state).toBe("queued")

@@ -51,9 +51,9 @@ describe("buildView", () => {
     expect(view.pending.size).toBe(0)
   })
 
-  it("keys an insert with `id` before the first pull, and adds the subset", () => {
+  it("does not guess a key column for an insert before the first pull, and adds the subset", () => {
     const view = buildView(new Map(), [write(1, { op: "insert", key: "k", account: null, value: { title: "Milk" } })], context({ meta: undefined, where: { issueId: "i1" } }))
-    expect([...view.rows.values()]).toEqual([{ id: "k", issueId: "i1", title: "Milk" }])
+    expect([...view.rows.entries()]).toEqual([["k", { issueId: "i1", title: "Milk" }]])
   })
 
   it("runs the optimistic function of an action, with keys from the action id", () => {

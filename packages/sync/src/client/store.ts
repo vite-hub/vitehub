@@ -5,7 +5,7 @@ import { syncPushLimit } from "../protocol.ts"
 import { isProvisionalAccount, knownAccount } from "./account.ts"
 import { addedWrites, applyQueueChange, applyRowChange, storageLost } from "./storage.ts"
 import { SyncError } from "./types.ts"
-import { buildView, clientError, generationOf, isActive, isOwnFailure, isPull, keyColumnOf, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readError, toMutation, toWireError, whereKey } from "./view.ts"
+import { buildView, clientError, generationOf, isActive, isOwnFailure, isPull, keyColumnOf, keyedWrite, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readError, toMutation, toWireError, whereKey } from "./view.ts"
 
 import type { SyncKey, SyncPullResponse, SyncPushRequest, SyncPushResponse, SyncRow, SyncValues } from "../protocol.ts"
 import type { SyncEnvironment } from "./environment.ts"
@@ -136,10 +136,12 @@ function lostError(): SyncError {
 const cancelled = new Error("The Sync round was cancelled.")
 
 /** A `SyncWrite` over `promise`. A write that nobody awaits must not report an unhandled rejection. */
-function thenable<TValue>(key: SyncKey, promise: Promise<TValue | undefined>, state: () => SyncWrite<TValue>["state"]): SyncWrite<TValue> {
+function thenable<TValue>(key: () => SyncKey, promise: Promise<TValue | undefined>, state: () => SyncWrite<TValue>["state"]): SyncWrite<TValue> {
   promise.catch(() => undefined)
   return {
-    key,
+    get key() {
+      return key()
+    },
     get state() {
       return state()
     },
@@ -436,7 +438,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
         const column = other.name === target ? other.key() : undefined
         if (column) return column
       }
-      return "id"
+      return undefined
     },
   }
 
@@ -476,6 +478,10 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     for (const [mutationId, handles] of handlesById) {
       if (waiting.has(mutationId)) continue
       const queued = stored.get(mutationId)
+      if (queued) {
+        const key = queued.op === "insert" ? keyedWrite(queued, meta?.key).key : queued.key
+        for (const handle of handles) handle.key = key
+      }
       if (queued?.error) {
         handlesById.delete(mutationId)
         for (const handle of handles) handle.settle("rejected", new SyncError(queued.error.code, queued.error.message, queued.error.issues ? { issues: queued.error.issues } : {}))
@@ -528,8 +534,9 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
         else reject(value)
       }
     })
-    pending.set(write.id, [...pending.get(write.id) ?? [], { key: write.key, op: write.op, settle }])
-    return thenable(write.key, promise, () => current)
+    const handle: PendingWrite = { key: write.key, op: write.op, settle }
+    pending.set(write.id, [...pending.get(write.id) ?? [], handle])
+    return thenable(() => handle.key, promise, () => current)
   }
 
   function assertOpen(): void {
@@ -595,7 +602,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       void loading.then(() => flush())
       return
     }
-    const batch = local.filter(write => !storing.has(write.id) && (!keeping || write.account !== null || meta)).map(write => write.account === null && meta ? { ...write, account: meta.account } : write)
+    const batch = local.filter(write => !storing.has(write.id) && (!keeping || write.account !== null || meta)).map(write => keyedWrite(write.account === null && meta ? { ...write, account: meta.account } : write, meta?.key))
     const removed = removals
     removals = []
     for (const write of batch) storing.add(write.id)
@@ -1205,9 +1212,11 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     pending: key => (current(), view.pending.has(key)),
     insert(value) {
       const fields: SyncRow = { ...value }
-      const given = fields[keyColumnOf(meta)]
-      const key = typeof given === "string" && given ? given : randomUUID()
-      return enqueue({ id: randomUUID(), account: owner(), key, op: "insert", value: fields })
+      const id = randomUUID()
+      const column = keyColumnOf(meta)
+      const given = fields[column ?? "id"]
+      const key = typeof given === "string" && given ? given : id
+      return enqueue({ id, account: owner(), key, op: "insert", value: fields, ...(column === undefined ? { unkeyed: true as const } : {}) })
     },
     update(key, patch) {
       assertOpen()

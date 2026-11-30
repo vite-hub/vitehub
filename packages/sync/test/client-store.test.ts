@@ -1881,7 +1881,8 @@ describe("persistence and tabs", () => {
     h.server.offline = true
     const { store } = h.open()
     const write = store.insert({ title: "Milk" })
-    expect(store.getState().rows).toMatchObject([{ id: write.key, title: "Milk" }])
+    expect(store.getState().rows).toEqual([{ title: "Milk" }])
+    expect(store.get(write.key)).toEqual({ title: "Milk" })
     h.server.offline = false
     await store.refresh()
     expect(await write).toEqual({ id: write.key, ownerId: "ada", title: "Milk" })

@@ -19,7 +19,8 @@ interface SyncMeta {
 /**
  * A write in the outbox. `seq` is its place in the queue. `account` is the account of the pull when it was made, or
  * `null` before the first pull. Writes of another account wait in the outbox until that account comes back. An insert
- * keeps the caller's value: the key and the scope values go in when it is sent. An action keeps its name and arguments,
+ * keeps the caller's value: the key and the scope values go in when it is sent. `unkeyed` marks an insert made before
+ * the first pull told the key column: its key is final once the store knows the column. An action keeps its name and arguments,
  * and `key` is its mutation id.
  */
 type SyncQueuedWrite = {
@@ -30,7 +31,7 @@ type SyncQueuedWrite = {
   key: SyncKey
   /** Set when the server refused the write. It then stays out of `rows` and is not sent. */
   error?: SyncWireError
-} & ({ op: "insert", value: SyncRow } | { op: "update", patch: SyncRow } | { op: "delete" } | { op: "action", name: string, args: unknown })
+} & ({ op: "insert", value: SyncRow, unkeyed?: true } | { op: "update", patch: SyncRow } | { op: "delete" } | { op: "action", name: string, args: unknown })
 
 /** A write before the storage gave it a `seq`. */
 type SyncNewWrite = SyncQueuedWrite extends infer TWrite ? TWrite extends unknown ? Omit<TWrite, "seq"> : never : never
