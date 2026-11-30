@@ -38,6 +38,7 @@ type RuntimeErrorCode =
   | "RUNTIME_CONSOLE_PATH_INVALID"
   | "RUNTIME_CONSOLE_PROJECT_URL_INVALID"
   | "RUNTIME_DURATION_INVALID"
+  | "RUNTIME_EVENT_LOOP_WARNING_INVALID"
   | "RUNTIME_EXECUTION_BUDGET_AMOUNT_INVALID"
   | "RUNTIME_EXECUTION_BUDGET_EXCEEDED"
   | "RUNTIME_EXECUTION_BUDGET_LIMIT_INVALID"
@@ -74,6 +75,10 @@ const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
     fix: ({ suggestion, unit = "milliseconds", value }) => suggestion
       ? `Write the time as a string with a unit: ${value} ${unit} is ${suggestion}.`
       : "Write a number of 0 or more and one unit: `ms`, `s`, `m`, `h`, `d`, or `w`, or a long name such as `minutes` or `days`. For example `\"30s\"`, `\"5m\"`, or `\"1 day\"`.",
+  },
+  RUNTIME_EVENT_LOOP_WARNING_INVALID: {
+    why: ({ value }) => `\`watchEventLoop()\` received \`afterMs: ${value}\`. The threshold must be a whole number of milliseconds of 100 or more.`,
+    fix: "Pass a whole number of milliseconds of 100 or more, or omit `afterMs` to use the default of 10 000 ms.",
   },
   RUNTIME_EXECUTION_BUDGET_AMOUNT_INVALID: {
     why: ({ counter }) => `[vitehub] Execution budget ${counter} amount must be a finite non-negative number.`,

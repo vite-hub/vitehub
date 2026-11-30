@@ -51,7 +51,7 @@ describe("watchEventLoop", () => {
     const { stdout, stderr } = await runChild([
       "watchEventLoop({ log }).stop()",
       "writeSync(1, 'started\\n')",
-    ], ["--permission", `--allow-fs-read=${fileURLToPath(source)}`])
+    ], ["--permission", `--allow-fs-read=${fileURLToPath(new URL("../../../", import.meta.url))}`])
     expect(stdout).toBe("started\n")
     expect(stderr).toMatch(/event loop watcher could not start: .*--allow-worker/)
   })
@@ -70,6 +70,9 @@ describe("watchEventLoop", () => {
   })
 
   it.each([0, 99, 1.5, Number.NaN, Infinity])("rejects invalid afterMs %s", (afterMs) => {
-    expect(() => watchEventLoop({ afterMs })).toThrow(RangeError)
+    expect(() => watchEventLoop({ afterMs })).toThrow(expect.objectContaining({
+      code: "RUNTIME_EVENT_LOOP_WARNING_INVALID",
+      why: expect.stringContaining(`afterMs: ${afterMs}`),
+    }))
   })
 })

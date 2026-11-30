@@ -1,5 +1,7 @@
 import { Worker } from "node:worker_threads"
 
+import { runtimeErrorDiagnostics } from "./error-diagnostics.ts"
+
 export interface EventLoopWatchOptions {
   /** How long the event loop may stay blocked before the server logs it. A whole number of at least 100 ms. Default: 10 000 ms. */
   afterMs?: number
@@ -63,7 +65,7 @@ setInterval(() => {
  */
 export function watchEventLoop(options: EventLoopWatchOptions = {}): EventLoopWatch {
   const afterMs = options.afterMs ?? defaultEventLoopWarningMs
-  if (!Number.isInteger(afterMs) || afterMs < 100) throw new RangeError("afterMs must be a whole number of milliseconds of 100 or more")
+  if (!Number.isInteger(afterMs) || afterMs < 100) throw runtimeErrorDiagnostics.RUNTIME_EVENT_LOOP_WARNING_INVALID({ value: String(afterMs) })
   const log = options.log ?? (message => console.warn(message))
   const tickMs = Math.max(10, Math.min(1_000, Math.floor(afterMs / 4)))
   const beat = new BigInt64Array(new SharedArrayBuffer(8))
