@@ -7,6 +7,8 @@ import process from "node:process"
 
 import { describe, expect, it } from "vitest"
 
+import { readBuildOutput } from "../src/setup/build-output.ts"
+import { checkDeployEnv } from "../src/setup/env.ts"
 import { buildOutput, builtProject, cliProcess, expectNoLeak, fakeHosts } from "./setup-deploy-helpers.ts"
 import { runSetup } from "./setup-helpers.ts"
 
@@ -52,6 +54,61 @@ function deploy(args: string[], root: string, env: NodeJS.ProcessEnv) {
 
 describe("vitehub deploy checks Server Env", () => {
   const migratingDeploy = "npx wrangler d1 migrations apply DB --remote --config ./server/wrangler.json && npx wrangler deploy --config ./server/wrangler.json"
+
+  it.each([
+    { mode: "CLI credentials only", pushEnv: false, stageEnv: "", pushed: [] },
+    {
+      mode: "dedicated credentials from the stage file",
+      pushEnv: true,
+      stageEnv: `VITE_SANDBOX_TOKEN=${canary}\nVITE_SANDBOX_TEAM_ID=team_sandbox\nVITE_SANDBOX_PROJECT_ID=prj_sandbox\n`,
+      pushed: ["VITE_SANDBOX_TOKEN", "VITE_SANDBOX_TEAM_ID", "VITE_SANDBOX_PROJECT_ID"],
+    },
+  ])("ignores legacy Vercel Sandbox aliases in existing build output: $mode", async ({ pushEnv, stageEnv, pushed }) => {
+    const root = await project("vercel", [
+      { names: ["VITE_SANDBOX_TOKEN", "VERCEL_TOKEN"], required: false, secret: true, hasDefault: false, owners: ["sandbox"] },
+      { names: ["VITE_SANDBOX_TEAM_ID", "VERCEL_TEAM_ID"], required: false, secret: false, hasDefault: false, owners: ["sandbox"] },
+      { names: ["VITE_SANDBOX_PROJECT_ID", "VERCEL_PROJECT_ID"], required: false, secret: false, hasDefault: false, owners: ["sandbox"] },
+    ], { files: { ".env.production": stageEnv } })
+    const build = await readBuildOutput(root, "vercel")
+    const hosts = await fakeHosts({ ...hostEnv.vercel, VERCEL_PROJECT_ID: "prj_cli" })
+    const written: string[] = []
+    const output = await checkDeployEnv({
+      context: {
+        cwd: root,
+        env: hosts.env,
+        rootDir: root,
+        async spawn(command) { throw new Error(`Unexpected spawn: ${command}`) },
+        stderr: { write() {} },
+        stdout: { write() {} },
+      },
+      entries: build.env,
+      envDir: build.envDir,
+      host: "vercel",
+      interactive: false,
+      link: { host: "vercel", ...links.vercel },
+      outputDir: build.outputDir,
+      preview: false,
+      pushEnv,
+      root,
+      async run(_command, [namespace, action, name]) {
+        if (namespace === "env" && action === "ls") return { exitCode: 0, stderr: "", stdout: '{"envs":[]}' }
+        if (namespace === "env" && action === "add" && name) {
+          written.push(name)
+          return { exitCode: 0, stderr: "", stdout: "" }
+        }
+        throw new Error(`Unexpected command: ${namespace} ${action}`)
+      },
+      secrets: [],
+      yes: true,
+    })
+    await output.apply()
+
+    expect(written).toEqual(pushed)
+    expect(output.output).toMatchObject({
+      checked: ["VITE_SANDBOX_TOKEN", "VITE_SANDBOX_TEAM_ID", "VITE_SANDBOX_PROJECT_ID"],
+      pushed,
+    })
+  })
 
   it("fails before any host write when a required name is on neither the host nor a local value", async () => {
     const root = await project("cloudflare", [apiKey, sentry], { deployCommand: migratingDeploy })

@@ -20,9 +20,11 @@ function run(event: { value: string }) {
   <Dialog v-model:open="open" :default-open="defaultOpen || undefined">
     <slot name="trigger" />
     <DialogBackdrop data-slot="dialog-backdrop" />
-    <!-- ui-sdk handles Escape and the Tab trap only on `dialog-content`, so the palette keeps that slot. -->
-    <DialogContent data-command-dialog="">
-      <!-- ui-sdk writes its own `data-slot` over an attribute. The render slots keep the item's names. -->
+    <!-- ui-sdk writes its own `data-slot` over an attribute. The render slots keep the item's names. -->
+    <DialogContent>
+      <template #render="{ props: part, children }">
+        <div v-bind="part" data-slot="command-dialog"><component :is="children" /></div>
+      </template>
       <DialogTitle>
         <template #render="{ props: part }">
           <h2 v-bind="part" data-slot="command-dialog-title">{{ title }}</h2>
