@@ -348,6 +348,23 @@ describe("createChannel", () => {
     }
   })
 
+  it("sends through a Channel that an Agent defines inline when no Channel file has the name", async () => {
+    const send = vi.fn(() => ({ id: "inline-1" }))
+    const loadAgentChannel = vi.fn(async (name: string) => name === "slack" ? { kind: "slack", send } : undefined)
+    setChannelRuntimeRegistry({}, loadAgentChannel)
+    try {
+      const [error, receipt] = await useChannel("slack" as string).send("Deploy finished.", { recipient: { user: "U1" } })
+      expect(error).toBeUndefined()
+      expect(receipt).toMatchObject({ id: "inline-1", channel: "slack" })
+      expect(send).toHaveBeenCalledWith("Deploy finished.", { recipient: { user: "U1" } })
+      const [missing] = await useChannel("teams" as string).send("Deploy finished.")
+      expect(missing?.cause).toHaveProperty("message", expect.stringContaining('No Channel Definition was discovered for "teams", and no Agent defines it inline'))
+    }
+    finally {
+      setChannelRuntimeRegistry(undefined)
+    }
+  })
+
   it.each(["direct", "module"])("normalizes raw Channel options from a %s registry entry", async (shape) => {
     const send = vi.fn(() => ({ id: "raw-1" }))
     const options = { adapter: { kind: "configured", send } }
