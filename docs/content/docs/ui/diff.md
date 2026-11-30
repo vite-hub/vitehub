@@ -73,7 +73,7 @@ Parse a multi-file patch once with `parsePatchFiles()`, then render each file.
 
 ## Helpers
 
-The package re-exports Pierre's `getSingularPatch`, `parseDiffFromFile`, and `parsePatchFiles`, and the types `FileContents`, `FileDiffMetadata`, `FileDiffOptions`, `DiffLineAnnotation`, `SelectedLineRange`, and `UnresolvedFileOptions`.
+The package re-exports Pierre's `getSingularPatch`, `parseDiffFromFile`, and `parsePatchFiles`, and the types `FileContents`, `FileDiffMetadata`, `FileDiffOptions`, `DiffLineAnnotation`, `SelectedLineRange`, and `UnresolvedFileOptions`. `@vite-hub/ui` exports them, and `@vite-hub/ui/diffs` exports them without the components, for an app that installs the `@vitehub/code-view` registry item.
 
 ## Styling
 
@@ -96,7 +96,7 @@ Pass Pierre's `theme` option for other syntax colors. Backgrounds and diff color
 
 ## API Reference
 
-The components take Pierre's options and annotations. See the Pierre types for option fields. Other attributes go to the Pierre view.
+The components take Pierre's options and annotations. See the Pierre types for option fields. Other attributes go to the Pierre view. Each root has a `data-slot`: `patch-diff`, `multi-file-diff`, `file-diff`, or `unresolved-file`. Each component exports its props type, such as `PatchDiffProps`.
 
 ### PatchDiff
 

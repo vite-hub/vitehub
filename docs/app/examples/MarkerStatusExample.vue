@@ -6,11 +6,11 @@
       </MarkerIcon>
       <MarkerContent>Compacting the conversation</MarkerContent>
     </Marker>
-    <Marker variant="separator" role="status">
+    <MarkerSeparator role="status">
       <MarkerIcon>
         <UIcon name="i-lucide-circle-dashed" />
       </MarkerIcon>
       <MarkerContent>Running pnpm test</MarkerContent>
-    </Marker>
+    </MarkerSeparator>
   </div>
 </template>

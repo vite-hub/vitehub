@@ -27,7 +27,7 @@ if (mode !== "url") {
   }
 }
 
-const files = ["test/templates/coverage.test.ts", ...values["no-gates"] || mode === "url" ? [] : ["test/templates/gates.test.ts"], "test/templates/smoke.test.ts"]
+const files = ["test/templates/build-lock.test.ts", "test/templates/coverage.test.ts", ...values["no-gates"] || mode === "url" ? [] : ["test/templates/gates.test.ts"], "test/templates/smoke.test.ts"]
 const result = spawnSync(vp, ["test", "run", "--config", "test/templates/vitest.config.ts", ...files], {
   cwd: root,
   env: {
