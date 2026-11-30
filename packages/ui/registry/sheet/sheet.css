@@ -46,18 +46,17 @@
     display: none;
   }
 
-  /*
-   * Sheet: a panel on one edge, on a shadow. ui-sdk's drawer viewport puts it on its `data-side`. The content keeps
-   * ui-sdk's `drawer-content` slot, which ui-sdk needs for Escape and the Tab trap, so `data-sheet` scopes these rules.
-   */
-  [data-slot="drawer-content"][data-sheet] {
+  /* Sheet: a panel on one edge, on a shadow. ui-sdk's drawer viewport puts it on its `data-side`. */
+  [data-slot="sheet-content"] {
     background: var(--vh-bg);
+    border: 1px solid var(--ui-border);
     box-shadow: var(--vh-shadow-dialog);
     color: var(--vh-text);
     display: flex;
     flex-direction: column;
     font-size: 0.875rem;
     gap: 1rem;
+    line-height: var(--ui-line-height);
     max-height: 85dvh;
     outline: none;
     overflow-y: auto;
@@ -67,30 +66,33 @@
     width: 100%;
   }
 
-  /* web.css draws a drag handle on the drawer. A sheet has none. */
-  [data-slot="drawer-content"][data-sheet]::after {
-    content: none;
+  [data-slot="sheet-content"]:is([data-side="bottom"], [data-side="top"]) {
+    height: fit-content;
+    margin-inline: auto;
+    max-width: 32rem;
   }
 
-  [data-slot="drawer-content"][data-sheet]:is([data-side="left"], [data-side="right"]) {
+  [data-slot="sheet-content"]:is([data-side="left"], [data-side="right"]) {
     height: 100%;
     max-height: none;
     max-width: 85vw;
     width: 24rem;
   }
 
-  [data-slot="drawer-content"][data-sheet][data-side="bottom"] {
+  [data-slot="sheet-content"][data-side="bottom"] {
+    border-bottom: 0;
     border-start-end-radius: calc(var(--vh-radius) * 1.5);
     border-start-start-radius: calc(var(--vh-radius) * 1.5);
   }
 
-  [data-slot="drawer-content"][data-sheet][data-side="top"] {
+  [data-slot="sheet-content"][data-side="top"] {
     border-end-end-radius: calc(var(--vh-radius) * 1.5);
     border-end-start-radius: calc(var(--vh-radius) * 1.5);
+    border-top: 0;
   }
 
   /* The icon-only close button sits in the top end corner, as in shadcn. */
-  [data-slot="drawer-content"][data-sheet] > [data-slot="sheet-close"][aria-label]:has(> svg:only-child) {
+  [data-slot="sheet-content"] > [data-slot="sheet-close"][aria-label]:has(> svg:only-child) {
     background: transparent;
     border-color: transparent;
     color: var(--vh-muted);
@@ -103,7 +105,7 @@
   }
 
   @media (hover: hover) {
-    [data-slot="drawer-content"][data-sheet] > [data-slot="sheet-close"][aria-label]:has(> svg:only-child):hover {
+    [data-slot="sheet-content"] > [data-slot="sheet-close"][aria-label]:has(> svg:only-child):hover {
       background: var(--vh-bg-muted);
       color: var(--vh-text);
     }
