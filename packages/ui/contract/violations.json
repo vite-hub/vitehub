@@ -216,42 +216,12 @@
     "rule": "slots-type"
   },
   {
-    "component": "CodeBlock",
-    "rule": "props-type"
-  },
-  {
-    "component": "CodeBlock",
-    "rule": "size-values",
-    "prop": "size"
-  },
-  {
-    "component": "CodeBlock",
-    "rule": "slots-type"
-  },
-  {
-    "component": "CodeBlock",
-    "rule": "variant-values",
-    "prop": "variant"
-  },
-  {
     "component": "CodeBlockActions",
     "rule": "props-type"
   },
   {
     "component": "CodeBlockActions",
     "rule": "slots-type"
-  },
-  {
-    "component": "CodeBlockContent",
-    "rule": "props-type"
-  },
-  {
-    "component": "CodeBlockContent",
-    "rule": "slots-type"
-  },
-  {
-    "component": "CodeBlockCopyButton",
-    "rule": "props-type"
   },
   {
     "component": "CodeBlockCopyButton",
@@ -274,33 +244,12 @@
     "rule": "slots-type"
   },
   {
-    "component": "CodeBlockLine",
-    "rule": "props-type"
-  },
-  {
-    "component": "CodeBlockLine",
-    "rule": "slots-type"
-  },
-  {
-    "component": "CodeBlockLine",
-    "rule": "variant-values",
-    "prop": "variant"
-  },
-  {
     "component": "CodeBlockTitle",
     "rule": "props-type"
   },
   {
     "component": "CodeBlockTitle",
     "rule": "slots-type"
-  },
-  {
-    "component": "CodeView",
-    "rule": "props-type"
-  },
-  {
-    "component": "CodeView",
-    "rule": "root-data-slot"
   },
   {
     "component": "CommentComposer",
@@ -506,39 +455,6 @@
     "rule": "props-type"
   },
   {
-    "component": "FileDiff",
-    "rule": "props-type"
-  },
-  {
-    "component": "FileDiff",
-    "rule": "root-data-slot"
-  },
-  {
-    "component": "FileTree",
-    "rule": "emits-type"
-  },
-  {
-    "component": "FileTree",
-    "rule": "model-without-default",
-    "prop": "selectedPath"
-  },
-  {
-    "component": "FileTree",
-    "rule": "props-type"
-  },
-  {
-    "component": "FileTree",
-    "rule": "root-data-slot"
-  },
-  {
-    "component": "FileView",
-    "rule": "props-type"
-  },
-  {
-    "component": "FileView",
-    "rule": "root-data-slot"
-  },
-  {
     "component": "FilterSearch",
     "rule": "root-data-slot"
   },
@@ -723,22 +639,6 @@
     "rule": "slots-type"
   },
   {
-    "component": "MultiFileDiff",
-    "rule": "props-type"
-  },
-  {
-    "component": "MultiFileDiff",
-    "rule": "root-data-slot"
-  },
-  {
-    "component": "PatchDiff",
-    "rule": "props-type"
-  },
-  {
-    "component": "PatchDiff",
-    "rule": "root-data-slot"
-  },
-  {
     "component": "StatusIndicator",
     "rule": "props-type"
   },
@@ -849,14 +749,6 @@
   {
     "component": "TraceTitle",
     "rule": "slots-type"
-  },
-  {
-    "component": "UnresolvedFile",
-    "rule": "props-type"
-  },
-  {
-    "component": "UnresolvedFile",
-    "rule": "root-data-slot"
   },
   {
     "component": "Workspace",

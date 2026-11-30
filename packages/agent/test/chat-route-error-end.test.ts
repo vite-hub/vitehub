@@ -46,9 +46,9 @@ describe("Agent chat route errors", () => {
     // SAFETY: agentName is the only route option this test needs.
     const response = await handler(new Request("https://example.com/_vitehub/agents/support/chat", { body, headers: { "content-type": "application/json" }, method: "POST" }), { agentName: "support" } as never)
 
-    // The body ends with [DONE] after the error frame, so the client reads a complete stream.
     const text = await response.text()
-    expect(text).toContain('"errorText":"AGENT_R1016: The ChatGPT Connection cannot provide plan access (sign-in).","type":"error"')
+    const frames = text.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)))
+    expect(frames).toContainEqual({ type: "error", errorText: "AGENT_R1016: The ChatGPT Connection cannot provide plan access (sign-in)." })
     expect(text.endsWith("data: [DONE]\n\n")).toBe(true)
   })
 

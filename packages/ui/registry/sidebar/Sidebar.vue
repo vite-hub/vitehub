@@ -18,8 +18,10 @@ const isCollapsed = computed(() => collapsible !== "none" && collapsed.value);
         <div v-bind="part" data-slot="sidebar-overlay" />
       </template>
     </DrawerBackdrop>
-    <!-- ui-sdk handles Escape and the Tab trap only on `drawer-content`, so the mobile sidebar keeps that slot. -->
-    <DrawerContent data-sidebar="" :aria-label="label">
+    <DrawerContent :aria-label="label">
+      <template #render="{ props: part, children }">
+        <div v-bind="part" data-slot="sidebar-sheet"><component :is="children" /></div>
+      </template>
       <DrawerTitle>
         <template #render="{ props: part, children }">
           <h2 v-bind="part" data-slot="sidebar-title"><component :is="children" /></h2>
