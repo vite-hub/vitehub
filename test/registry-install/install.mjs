@@ -231,13 +231,14 @@ function serveRegistry(tarballs = new Map()) {
   return new Promise((done) => {
     const server = createServer((request, response) => {
       const { port } = server.address();
-      const tarball = [...tarballs.values()].find(({ url }) => url === request.url);
+      const requestURL = new URL(request.url ?? "/", "http://localhost");
+      const tarball = [...tarballs.values()].find(({ url }) => url === requestURL.pathname);
       if (tarball) {
         response.writeHead(200, { "content-type": "application/gzip" });
         createReadStream(tarball.file).pipe(response);
         return;
       }
-      const name = decodeURIComponent(new URL(request.url ?? "/", "http://localhost").pathname.replace(/^\/r\//, ""));
+      const name = decodeURIComponent(requestURL.pathname.replace(/^\/r\//, ""));
       const file = join(published, name);
       if (!file.startsWith(published) || !existsSync(file)) {
         response.writeHead(404).end();

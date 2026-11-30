@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, shallowRef } from "vue";
 
-import type { ConsoleTeamDetails, ConsoleTeamMember } from "../client/account";
-import { cancelConsoleInvitation, earlyConsoleTeam, inviteConsoleMember, loadConsoleTeam, removeConsoleMember } from "../client/account";
+import type { ConsoleSignInMethods, ConsoleTeamDetails, ConsoleTeamMember } from "../client/account";
+import { cancelConsoleInvitation, earlyConsoleTeam, inviteConsoleMember, loadConsoleSignInMethods, loadConsoleTeam, removeConsoleMember } from "../client/account";
 import { canManageConsoleProjects, useConsoleProjects } from "../client/project-session";
 import { useConsoleToast } from "../client/toast";
 import ConsoleSettings from "./console-settings.vue";
@@ -15,6 +15,7 @@ const team = computed(() => account.value?.teams.find(item => item.id === accoun
 const manage = computed(() => account.value ? canManageConsoleProjects(account.value) : false);
 const details = shallowRef<ConsoleTeamDetails>();
 const loadProblem = ref<string>();
+const methods = shallowRef<ConsoleSignInMethods>();
 
 const email = ref("");
 const role = ref<"member" | "admin">("member");
@@ -44,7 +45,10 @@ async function load(answer = loadConsoleTeam()): Promise<void> {
   }
 }
 
-onMounted(() => load(earlyConsoleTeam.take()));
+onMounted(() => {
+  void load(earlyConsoleTeam.take());
+  void loadConsoleSignInMethods().then((value) => { methods.value = value; });
+});
 
 function initials(text: string): string {
   return text.split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]).join("").toUpperCase();
@@ -120,7 +124,7 @@ async function copy(link: string): Promise<void> {
       <form class="grid gap-1.5" @submit.prevent="invite">
         <div class="flex flex-wrap items-end gap-2">
           <label class="grid min-w-0 flex-1 basis-56 gap-1.5">
-            <span class="vitehub-account-label">GitHub email</span>
+            <span class="vitehub-account-label">Email</span>
             <UInput v-model="email" type="email" autocomplete="off" placeholder="name@example.com" aria-describedby="vitehub-team-invite-help" required size="md" class="w-full" />
           </label>
           <label class="grid w-32 gap-1.5">
@@ -130,7 +134,11 @@ async function copy(link: string): Promise<void> {
           <UButton type="submit" icon="i-lucide-user-plus" label="Create link" size="md" class="justify-center max-sm:flex-1" :loading="inviting" />
         </div>
         <p v-if="inviteProblem" id="vitehub-team-invite-help" role="alert" class="text-sm text-error">{{ inviteProblem }}</p>
-        <p v-else id="vitehub-team-invite-help" class="text-xs text-muted">Send the link to the invitee.</p>
+        <p v-else id="vitehub-team-invite-help" class="text-xs text-muted">
+          <template v-if="methods?.github">Use their GitHub email.</template>
+          <template v-else-if="methods">Use the email on their existing Console account. A new passkey account has no email and cannot accept this invitation.</template>
+          Send the link to the invitee.
+        </p>
       </form>
     </section>
 
