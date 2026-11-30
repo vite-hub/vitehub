@@ -15,9 +15,11 @@ export interface ForgeArchiveOptions {
  * (https://github.com/danielroe/forges/issues/191).
  */
 export async function forgeArchive(provider: ForgeProvider, repo: RepoRef, options: ForgeArchiveOptions): Promise<ReadableStream<Uint8Array>> {
-  if (provider.forge !== "github") {
-    throw forgeDiagnostics.FORGE_R0002({ message: `Repository archives are not supported for ${provider.forge}.` })
-  }
+  assertArchiveProvider(provider)
+  return downloadForgeArchive(provider, repo, options)
+}
+
+async function downloadForgeArchive(provider: ForgeProvider, repo: RepoRef, options: ForgeArchiveOptions): Promise<ReadableStream<Uint8Array>> {
   const owner = encodeURIComponent(repo.owner)
   const name = encodeURIComponent(repo.name)
   const ref = options.ref.split("/").map(encodeURIComponent).join("/")
@@ -31,7 +33,7 @@ export async function forgeArchive(provider: ForgeProvider, repo: RepoRef, optio
 export interface ReadForgeArchiveOptions {
   /** Branch, tag or commit sha. A branch or tag resolves to its commit first, so `commit` names the archived tree. */
   ref: string
-  /** The largest archive to read, compressed. Default: 64 MiB. A larger archive rejects with `FORGE_ARCHIVE_TOO_LARGE`. */
+  /** The largest archive to read, compressed. Pass a non-negative safe integer. Default: 64 MiB. */
   maxBytes?: number
   signal?: AbortSignal
 }
@@ -54,12 +56,16 @@ const defaultArchiveMaxBytes = 64 * 1024 * 1024
  * ```
  */
 export async function readForgeArchive(provider: ForgeProvider, repo: RepoRef, options: ReadForgeArchiveOptions): Promise<ForgeArchive> {
+  assertArchiveProvider(provider)
   const maxBytes = options.maxBytes ?? defaultArchiveMaxBytes
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+    throw new RangeError("Pass a non-negative safe integer as maxBytes to readForgeArchive().")
+  }
   const commit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(options.ref)
     ? options.ref
     : await provider.contents.resolveRef(repo, options.ref, { signal: options.signal })
   const tooLarge = () => forgeDiagnostics.FORGE_ARCHIVE_TOO_LARGE({ commit, limit: formatBytes(maxBytes), repo: `${repo.owner}/${repo.name}` })
-  const reader = (await forgeArchive(provider, repo, { ref: commit, signal: options.signal })).getReader()
+  const reader = (await downloadForgeArchive(provider, repo, { ref: commit, signal: options.signal })).getReader()
   const chunks: Uint8Array[] = []
   let size = 0
   try {
@@ -81,6 +87,12 @@ export async function readForgeArchive(provider: ForgeProvider, repo: RepoRef, o
     offset += chunk.byteLength
   }
   return { commit, bytes }
+}
+
+function assertArchiveProvider(provider: ForgeProvider): void {
+  if (provider.forge !== "github") {
+    throw forgeDiagnostics.FORGE_R0002({ message: `Repository archives are not supported for ${provider.forge}.` })
+  }
 }
 
 function formatBytes(bytes: number): string {

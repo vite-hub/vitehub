@@ -13,6 +13,22 @@ function repo(provider: Awaited<ReturnType<typeof forgeProvider>>, owner: string
 const sha = "0123456789abcdef0123456789abcdef01234567"
 
 describe("readForgeArchive", () => {
+  it.each([NaN, Infinity, -1, 0.5])("rejects an invalid byte limit (%s) before making a request", async (maxBytes) => {
+    const fixture = fixtureFetch([])
+    const provider = await forgeProvider({ forge: "github", fetch: fixture.fetch as typeof fetch })
+
+    await expect(readForgeArchive(provider, repo(provider, "acme", "app"), { ref: "main", maxBytes })).rejects.toThrow(RangeError)
+    expect(fixture.calls).toHaveLength(0)
+  })
+
+  it("rejects an unsupported forge before resolving the ref", async () => {
+    const fixture = fixtureFetch([])
+    const provider = await forgeProvider({ forge: "gitlab", fetch: fixture.fetch as typeof fetch })
+
+    await expect(readForgeArchive(provider, repo(provider, "acme", "app"), { ref: "main" })).rejects.toMatchObject({ code: "FORGE_R0002" })
+    expect(fixture.calls).toHaveLength(0)
+  })
+
   it("resolves a branch to its commit and reads the archive of that commit", async () => {
     const fixture = fixtureFetch([
       {
