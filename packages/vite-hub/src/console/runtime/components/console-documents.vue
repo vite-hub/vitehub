@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, defineAsyncComponent, h, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { consoleDiagnostic } from "../diagnostics";
@@ -15,6 +16,7 @@ import { consoleSectionPageRouteName, consoleSectionPageSegment, consoleSectionR
 import ConsoleDocumentDashboard from "./console-document-dashboard.vue";
 import ConsoleDocumentList from "./console-document-list.vue";
 import ConsoleDocumentSettings from "./console-document-settings.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsoleMediaLibrary from "./console-media-library.vue";
 import ConsoleMediaPicker from "./console-media-picker.vue";
 import ConsolePageHeader from "./console-page-header.vue";
@@ -23,6 +25,7 @@ import ConsoleSetupHint from "./console-setup-hint.vue";
 import ConsoleLoading from "./console-loading.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 // The editor brings Tiptap, the Comark kit, and the code highlighter, most of this page's code. The dashboard and the
 // lists show without it, and the page loads it in the background so a document opens without a wait.
@@ -317,21 +320,21 @@ onBeforeUnmount(() => {
       <template #header="{ collapsed }">
         <div v-if="!collapsed" class="vitehub-console__panel-title">
           <span class="min-w-0 flex-1 truncate">{{ details.label }}</span>
-          <UTooltip text="Reload">
-            <UButton aria-label="Reload collections and counts" icon="i-lucide-refresh-cw" size="xs" variant="ghost" :loading="loading" @click="reload" />
-          </UTooltip>
-          <UTooltip text="Collapse sidebar">
+          <ConsoleTooltip text="Reload">
+            <Button aria-label="Reload collections and counts" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="reload"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
+          </ConsoleTooltip>
+          <ConsoleTooltip text="Collapse sidebar">
             <UDashboardSidebarCollapse class="hidden lg:inline-flex" size="xs" aria-label="Collapse sidebar" />
-          </UTooltip>
+          </ConsoleTooltip>
         </div>
-        <UTooltip v-else text="Expand sidebar" :content="{ side: 'right' }">
+        <ConsoleTooltip v-else text="Expand sidebar" side="right">
           <UDashboardSidebarCollapse class="mx-auto" size="sm" aria-label="Expand sidebar" />
-        </UTooltip>
+        </ConsoleTooltip>
       </template>
 
       <template #default="{ collapsed }">
         <nav class="vitehub-console__section-nav" :class="{ 'is-collapsed': collapsed }" :aria-label="details.label">
-          <UTooltip v-for="entry in leadingPages" :key="entry.id" :text="entry.label" :content="{ side: 'right' }" :disabled="!collapsed">
+          <ConsoleTooltip v-for="entry in leadingPages" :key="entry.id" :text="entry.label" side="right" :disabled="!collapsed">
             <RouterLink
               :to="pageRoute(entry)"
               class="vitehub-console__section-link"
@@ -342,7 +345,7 @@ onBeforeUnmount(() => {
               <Icon :name="entry.icon" class="vitehub-console__section-icon" aria-hidden="true" />
               <span v-if="!collapsed" class="truncate">{{ entry.label }}</span>
             </RouterLink>
-          </UTooltip>
+          </ConsoleTooltip>
 
           <p v-if="!collapsed && pages.length && showCollections" class="vitehub-console__section-heading">Collections</p>
           <div v-else-if="pages.length && showCollections" class="vitehub-console__section-rule" aria-hidden="true" />
@@ -366,14 +369,14 @@ onBeforeUnmount(() => {
           </div>
           <template v-else-if="loading && !collections.length">
             <!-- Two rows at the 2rem height of a collection link, so a usual section keeps its sidebar layout. -->
-            <USkeleton v-for="index in 2" :key="index" class="h-8" />
+            <div v-for="index in 2" :key="index" data-slot="skeleton" aria-hidden="true" class="h-8" />
           </template>
           <template v-else-if="listCollections.length">
-            <UTooltip
+            <ConsoleTooltip
               v-for="entry in listCollections"
               :key="entry.name"
               :text="collapsed ? [entry.label, pendingLabel(counts.get(entry.name))].filter(Boolean).join(' · ') : pendingLabel(counts.get(entry.name)) ?? ''"
-              :content="{ side: 'right' }"
+              side="right"
               :disabled="!collapsed && !pendingLabel(counts.get(entry.name))"
             >
               <RouterLink
@@ -401,23 +404,23 @@ onBeforeUnmount(() => {
                 </template>
                 <span v-else-if="pendingLabel(counts.get(entry.name))" class="vitehub-console__collapsed-dot" aria-hidden="true" />
               </RouterLink>
-            </UTooltip>
+            </ConsoleTooltip>
           </template>
-          <UEmpty v-else-if="!collapsed && !singletons.length && setup?.access" variant="naked" size="xs" title="No one can read documents yet">
+          <ConsoleEmpty v-else-if="!collapsed && !singletons.length && setup?.access" variant="naked" size="xs" title="No one can read documents yet">
             <template #description><ConsoleSetupHint :hint="setup.access" inline /></template>
-          </UEmpty>
-          <UEmpty
+          </ConsoleEmpty>
+          <ConsoleEmpty
             v-else-if="!collapsed && !singletons.length"
             variant="naked"
             size="xs"
             title="No collections you can read"
             description="Ask an admin for read access to a collection."
-          />
+           />
 
           <template v-for="group in pageGroups" :key="group.label">
             <p v-if="!collapsed" class="vitehub-console__section-heading">{{ group.label }}</p>
             <div v-else class="vitehub-console__section-rule" aria-hidden="true" />
-            <UTooltip v-for="entry in group.items" :key="entry.id" :text="entry.label" :content="{ side: 'right' }" :disabled="!collapsed">
+            <ConsoleTooltip v-for="entry in group.items" :key="entry.id" :text="entry.label" side="right" :disabled="!collapsed">
               <RouterLink
                 :to="pageRoute(entry)"
                 class="vitehub-console__section-link"
@@ -428,7 +431,7 @@ onBeforeUnmount(() => {
                 <Icon :name="entry.icon" class="vitehub-console__section-icon" aria-hidden="true" />
                 <span v-if="!collapsed" class="truncate">{{ entry.label }}</span>
               </RouterLink>
-            </UTooltip>
+            </ConsoleTooltip>
           </template>
         </nav>
       </template>
@@ -475,14 +478,14 @@ onBeforeUnmount(() => {
       />
       <template v-else-if="unknownPage !== undefined">
         <ConsolePageHeader :title="details.label" />
-        <UEmpty
+        <ConsoleEmpty
           class="min-h-0 flex-1"
           variant="naked"
           icon="i-lucide-file-question"
           :title="unknownPage ? `No page named ${unknownPage}` : 'No page here'"
           :description="`${details.label} has no such page.`"
           :actions="[{ label: `Open ${indexPage?.label ?? details.label}`, color: 'neutral', variant: 'outline', to: indexPage ? pageRoute(indexPage) : { name: mainRouteName() } }]"
-        />
+         />
       </template>
       <template v-else-if="collection && (editorDocumentId || creating) && mediaPending">
         <ConsolePageHeader :title="collection.label" />
@@ -507,21 +510,21 @@ onBeforeUnmount(() => {
       </template>
       <template v-else-if="!loading && collectionName && !error">
         <ConsolePageHeader :title="details.label" />
-        <UEmpty
+        <ConsoleEmpty
           class="min-h-0 flex-1"
           variant="naked"
           icon="i-lucide-folder-x"
           :title="`No collection named ${collectionName}`"
           description="It does not exist, or you cannot read its drafts."
           :actions="collections[0] ? [{ label: `Open ${collections[0].label}`, to: collectionRoute(collections[0].name) }] : []"
-        />
+         />
       </template>
       <template v-else>
         <ConsolePageHeader :title="details.label" />
         <ConsoleLoading v-if="loading" label="Loading collections…" />
         <ConsoleState v-else-if="error" title="Couldn't load collections" :error="error" :retry="loadCollections" />
         <div v-else class="flex min-h-0 flex-1 items-center justify-center">
-          <UEmpty
+          <ConsoleEmpty
             v-if="setup?.access"
             variant="naked"
             icon="i-lucide-lock"
@@ -530,14 +533,14 @@ onBeforeUnmount(() => {
             <template #description>
               <ConsoleSetupHint :hint="setup.access" />
             </template>
-          </UEmpty>
-          <UEmpty
+          </ConsoleEmpty>
+          <ConsoleEmpty
             v-else
             variant="naked"
             :icon="details.icon"
             title="Nothing to edit yet"
             :description="details.view.notice"
-          />
+           />
         </div>
       </template>
     </UDashboardPanel>

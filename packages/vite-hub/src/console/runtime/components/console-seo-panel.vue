@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 import { consoleImageUrl, consoleTruncate } from "../client/documents"
@@ -124,18 +125,19 @@ const placeholderRows = computed(() => {
 
 <template>
   <section class="mt-1 grid gap-px" :aria-label="`${name} settings`">
-    <UButton
-      variant="ghost"
+    <Button
       class="w-fit max-w-full"
-      :icon="open ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
       :aria-expanded="open"
       :aria-controls="`${controlId('group')}`"
+      data-variant="ghost"
+      data-size="sm"
       @click="open = !open"
     >
+      <Icon :name="open ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" data-slot="leadingIcon" />
       <span class="text-highlighted">SEO</span>
       <span class="truncate text-dimmed">{{ summary }}</span>
       <span v-if="hasIssue && !open" class="size-1.5 shrink-0 rounded-full bg-error" aria-hidden="true" />
-    </UButton>
+    </Button>
 
     <div v-show="open" :id="controlId('group')" class="grid gap-px">
       <ConsolePropertyRow icon="i-lucide-heading" label="Title" :control="controlId('title')" :error="error('title')">

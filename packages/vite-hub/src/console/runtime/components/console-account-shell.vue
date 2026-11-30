@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Component } from "vue";
+import { Button } from "@ui-sdk/vue/button";
 import { computed, defineAsyncComponent, inject, nextTick, onMounted, reactive, ref, shallowReactive, watch, watchEffect } from "vue";
 
 import type { ConsoleAccountAppStatus, ConsoleAccountCheck, ConsoleAccountProject } from "../client/account";
@@ -240,9 +241,9 @@ async function retry(): Promise<void> {
               <ConsoleDocsButton :href="gate.problem.docs" />
             </ConsoleCopyPrompt>
             <div class="flex flex-wrap gap-2">
-              <UButton :color="problemPrompt ? 'neutral' : 'primary'" :variant="problemPrompt ? 'outline' : 'solid'" icon="i-lucide-refresh-cw" label="Try again" :loading="busy" @click="retry" />
+              <Button :data-variant="problemPrompt ? 'outline' : 'solid'" :data-color="problemPrompt ? 'neutral' : 'primary'" data-size="sm" :disabled="busy" :aria-busy="busy || undefined" @click="retry"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /><span data-slot="label">Try again</span></Button>
               <ConsoleDocsButton v-if="!problemPrompt" :href="gate.problem.docs" variant="ghost" size="md" />
-              <UButton v-if="manage && projects.current.value?.id" color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${appName(projects.current.value)}`" @click="unlinking = true" />
+              <Button v-if="manage && projects.current.value?.id" data-variant="ghost" data-size="sm" @click="unlinking = true"><Icon name="i-lucide-unlink" data-slot="leadingIcon" /><span data-slot="label">{{ `Unlink ${appName(projects.current.value)}` }}</span></Button>
             </div>
             <ConsoleAccountUnlink v-if="manage && projects.current.value?.id" v-model:open="unlinking" :project-id="projects.current.value.id" :name="appName(projects.current.value)" />
           </div>

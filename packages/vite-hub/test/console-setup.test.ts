@@ -18,6 +18,7 @@ vi.mock("../src/console/runtime/client/setup", async (original) => ({
 vi.mock("../src/console/runtime/components/console-search.vue", () => ({ default: {} }))
 
 import Setup from "../src/console/runtime/components/console-setup.vue"
+import { ButtonStub } from "./console-button"
 
 function mountSetup() {
   type SetupComponent = DefineComponent<{ agentsBase: string, definitionsBase: string, kvBase: string, searchBase: string, sectionsBase: string }>
@@ -26,9 +27,9 @@ function mountSetup() {
     global: { stubs: {
       UDashboardPanel: { template: "<div><slot /></div>" },
       UTooltip: { template: "<slot />" },
-      UButton: { props: ["label"], template: "<button>{{ label }}</button>" },
+      Button: ButtonStub,
       ConsoleInput: { props: ["modelValue"], template: "<input :value='modelValue' @input='$emit(\"update:modelValue\", $event.target.value)' />" },
-      ULink: true, UEmpty: true, UAlert: { props: ["title", "description"], template: "<div>{{ title }} {{ description }}</div>" },
+      ULink: true, UAlert: { props: ["title", "description"], template: "<div>{{ title }} {{ description }}</div>" },
     } },
   })
 }

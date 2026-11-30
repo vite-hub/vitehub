@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref } from "vue";
 
 import { leaveConsoleTeam, renameConsoleTeam } from "../client/account";
 import { canManageConsoleProjects, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
 import { useConsoleToast } from "../client/toast";
+import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
@@ -77,7 +79,7 @@ function closeLeave(): void {
           <ConsoleInput v-model="name" aria-label="Team name" required size="md" class="w-full max-w-105" />
         </form>
         <template #action>
-          <UButton type="submit" form="vitehub-team-settings-name" size="sm" label="Save" :loading="renaming" :disabled="!name.trim() || name.trim() === team?.name" />
+          <Button form="vitehub-team-settings-name" data-variant="solid" data-size="sm" type="submit" :disabled="(!name.trim() || name.trim() === team?.name) || renaming" :aria-busy="renaming || undefined"><Icon v-if="renaming" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
         </template>
       </ConsoleSettingsCard>
       <ConsoleSettingsCard v-else title="Team name">
@@ -98,7 +100,7 @@ function closeLeave(): void {
     >
       <template #footer>The apps of the team keep running.</template>
       <template #action>
-        <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-log-out" label="Leave team" @click="leaving = true" />
+        <Button data-variant="outline" data-size="sm" @click="leaving = true"><Icon name="i-lucide-log-out" data-slot="leadingIcon" /><span data-slot="label">Leave team</span></Button>
       </template>
     </ConsoleSettingsCard>
 
@@ -115,8 +117,8 @@ function closeLeave(): void {
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <UButton color="neutral" variant="outline" label="Cancel" :disabled="leaveBusy" @click="closeLeave" />
-          <UButton color="error" label="Leave team" :loading="leaveBusy" @click="leave" />
+          <Button data-variant="outline" data-size="sm" :disabled="leaveBusy" @click="closeLeave"><span data-slot="label">Cancel</span></Button>
+          <Button data-variant="solid" data-color="error" data-size="sm" :disabled="leaveBusy" :aria-busy="leaveBusy || undefined" @click="leave"><Icon v-if="leaveBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Leave team</span></Button>
         </div>
       </template>
     </UModal>

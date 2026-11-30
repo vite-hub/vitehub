@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import type { AuthConsoleActivity, AuthConsoleActivityQuery } from "@vite-hub/auth/console";
@@ -6,6 +7,7 @@ import { readAuthConsole } from "../client/auth-management";
 import { querySelection, useConsoleQuery } from "../client/route-query";
 import ConsoleAuthEventList from "./console-auth-event-list.vue";
 import ConsoleAuthEventSetup from "./console-auth-event-setup.vue";
+import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSelect from "./console-select.vue";
@@ -115,13 +117,15 @@ onBeforeUnmount(() => controller?.abort());
           placeholder="Subject user ID"
           class="min-w-40 flex-1 sm:max-w-64"
         />
-        <UButton type="submit" variant="ghost">Apply</UButton>
-        <UButton
+        <Button data-variant="ghost" data-size="sm" type="submit">Apply</Button>
+        <Button
           v-if="userId || group !== 'all'"
-          variant="ghost"
+          data-variant="ghost"
+          data-size="sm"
           @click="filter('all', '')"
-          >Clear filters</UButton
         >
+          Clear filters
+        </Button>
       </form>
     </ConsolePageToolbar>
     <div class="min-h-0 flex-1 overflow-y-auto" :aria-busy="loading">
@@ -143,19 +147,21 @@ onBeforeUnmount(() => controller?.abort());
     >
       <span class="tabular-nums">{{ cursors[0] === undefined ? `Page ${page + 1} · ` : "" }}Newest first</span>
       <div class="flex gap-1">
-        <UButton
-          variant="ghost"
-          size="xs"
+        <Button
+          data-variant="ghost"
+          data-size="xs"
           :disabled="loading || !cursor"
           @click="previous"
-          >Previous</UButton
-        ><UButton
-          variant="ghost"
-          size="xs"
+        >
+          Previous
+        </Button><Button
+          data-variant="ghost"
+          data-size="xs"
           :disabled="loading || Boolean(error) || !data?.nextCursor"
           @click="next"
-          >Next</UButton
         >
+          Next
+        </Button>
       </div>
     </footer>
       </div>

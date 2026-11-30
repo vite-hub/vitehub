@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { createCommentsClient } from "@vite-hub/comments/client";
 import { type CommentAttachmentLink, type CommentCan, CommentThread, provideComments, useComments } from "@vite-hub/ui";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
@@ -19,7 +20,9 @@ import type { ConsoleOperationView } from "../definitions";
 import { operationLink } from "../client/operation-view";
 import { consoleQueryText } from "../client/route-query";
 import { useConsoleToast } from "../client/toast";
+import Icon from "./console-icon.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
  * One comment thread in a side panel, opened from the Comments page. It uses the comment parts of `@vite-hub/ui`, and
@@ -255,7 +258,7 @@ async function reopen(): Promise<void> {
       <div ref="root" class="console-comment-thread flex h-full min-h-0 flex-col">
         <div v-if="error || !thread" class="flex items-center justify-between gap-2 border-b border-default py-1.5 ps-3 pe-2">
           <span class="font-semibold text-highlighted">{{ title }}</span>
-          <UButton aria-label="Close" icon="i-lucide-x" size="xs" variant="ghost" @click="emit('close')" />
+          <Button aria-label="Close" data-variant="ghost" data-size="xs" data-square @click="emit('close')"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
         </div>
         <ConsoleState v-if="error" :error="error" title="Couldn't load the thread" :retry="load" />
         <p v-else-if="!thread" role="status" class="p-4 text-sm text-muted">Loading the thread…</p>
@@ -276,9 +279,9 @@ async function reopen(): Promise<void> {
           @close="close"
         >
           <template #actions>
-            <UTooltip v-if="link" :text="view.link?.label ?? 'Open page'">
-              <UButton :aria-label="view.link?.label ?? 'Open page'" icon="i-lucide-external-link" size="xs" variant="ghost" :href="link" external target="_blank" rel="noreferrer" />
-            </UTooltip>
+            <ConsoleTooltip v-if="link" :text="view.link?.label ?? 'Open page'">
+              <a data-slot="button" :aria-label="view.link?.label ?? 'Open page'" data-variant="ghost" data-size="xs" data-square :href="link" target="_blank" rel="noreferrer"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /></a>
+            </ConsoleTooltip>
           </template>
           <template #anchor="{ thread: current }">
             <p class="mx-3 mt-3 text-xs text-muted">
@@ -289,7 +292,7 @@ async function reopen(): Promise<void> {
         </CommentThread>
         <p v-if="attachmentError" role="alert" class="border-t border-default px-3 py-2 text-xs text-muted">
           Some attachments could not be loaded.
-          <UButton label="Retry" size="xs" variant="ghost" @click="loadAttachments" />
+          <Button data-variant="ghost" data-size="xs" @click="loadAttachments"><span data-slot="label">Retry</span></Button>
         </p>
         <p v-if="thread && !loading && !canWrite && !sessionError" class="border-t border-default px-3 py-2 text-xs text-muted">
           You can read this thread. The app's <code>authorize</code> policy does not let you reply to it.

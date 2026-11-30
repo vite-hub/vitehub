@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref, watch } from "vue";
 
 import { consoleMcpEndpoint, requestConsoleMcp } from "../client/mcp-client";
 import { projectAppUrl } from "../client/project";
 import ConsoleCheckbox from "./console-checkbox.vue";
 import ConsoleField from "./console-field.vue";
+import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleRadioGroup from "./console-radio-group.vue";
 import ConsoleState from "./console-state.vue";
@@ -114,16 +116,17 @@ async function submit(): Promise<void> {
           />
           <div v-if="servers.length" class="mt-2 flex flex-wrap items-center gap-1.5">
             <span class="text-xs text-dimmed">This app:</span>
-            <UButton
+            <Button
               v-for="candidate in servers"
               :key="candidate.url"
-              size="xs"
-              variant="outline"
               :class="server === candidate.url ? 'bg-elevated' : undefined"
               :aria-pressed="server === candidate.url"
-              :label="`${candidate.label} · ${consoleMcpEndpoint(candidate.url)}`"
+              data-variant="outline"
+              data-size="xs"
               @click="server = candidate.url"
-            />
+            >
+              <span data-slot="label">{{ `${candidate.label} · ${consoleMcpEndpoint(candidate.url)}` }}</span>
+            </Button>
           </div>
         </ConsoleField>
 
@@ -158,8 +161,8 @@ async function submit(): Promise<void> {
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton label="Cancel" variant="ghost" @click="open = false" />
-        <UButton form="vitehub-mcp-connect" type="submit" :label="method === 'oauth' && !usesSession ? 'Continue' : 'Connect'" :loading="pending" :disabled="!canSubmit" />
+        <Button data-variant="ghost" data-size="sm" @click="open = false"><span data-slot="label">Cancel</span></Button>
+        <Button form="vitehub-mcp-connect" data-variant="solid" data-size="sm" type="submit" :disabled="!canSubmit || pending" :aria-busy="pending || undefined"><Icon v-if="pending" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ method === 'oauth' && !usesSession ? 'Continue' : 'Connect' }}</span></Button>
       </div>
     </template>
   </UModal>

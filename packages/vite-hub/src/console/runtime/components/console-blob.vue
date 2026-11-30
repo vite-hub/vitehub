@@ -11,6 +11,7 @@ import { consoleFolderName, consoleFolderTrail, consoleMediaTypes } from "../cli
 import { queryChoice, queryFlag, querySelection, queryText, useConsoleQuery } from "../client/route-query";
 import { rememberConsoleSection } from "../sections";
 import ConsoleBlobDetail from "./console-blob-detail.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsoleMediaBrowser from "./console-media-browser.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
@@ -189,7 +190,7 @@ onMounted(async () => {
           @close="open(undefined)"
           @open="openContents(active)"
         />
-        <UEmpty
+        <ConsoleEmpty
           v-else-if="activeError"
           variant="naked"
           class="vitehub-media-library__detail justify-center"
@@ -197,7 +198,7 @@ onMounted(async () => {
           :title="`Couldn't open ${file}`"
           :description="activeError"
           :actions="[{ label: 'Close', variant: 'outline', onClick: () => open(undefined) }]"
-        />
+         />
       </div>
     </UDashboardPanel>
 </template>

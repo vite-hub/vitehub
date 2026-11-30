@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import type { ButtonProps } from "@nuxt/ui";
 import { CopyButton } from "@vite-hub/ui";
 import { computed } from "vue";
 
 import { consoleProblem } from "../client/problem";
 import { consoleProblemPrompt } from "../client/prompts/problem";
 import { consolePrimitives } from "../sections";
+import type { ConsoleAction } from "./console-action-button.vue";
+import ConsoleActionButton from "./console-action-button.vue";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleDocsButton from "./console-docs-button.vue";
+import ConsoleEmpty from "./console-empty.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
  * One Console state: an error, an empty list, or a primitive that is not configured.
@@ -23,7 +26,7 @@ import ConsoleDocsButton from "./console-docs-button.vue";
 const props = withDefaults(
   defineProps<{
     /** Extra buttons, such as "Clear filters". They come after the main action. */
-    actions?: ButtonProps[];
+    actions?: ConsoleAction[];
     /** An inline alert for sidebars and detail panels instead of a centered state. */
     compact?: boolean;
     description?: string;
@@ -64,7 +67,7 @@ function reload(): void {
   window.location.reload();
 }
 
-const docsAction = computed<ButtonProps | undefined>(() =>
+const docsAction = computed<ConsoleAction | undefined>(() =>
   docsURL.value
     ? {
         // A compact state sits in a narrow sidebar, so its docs link stays short enough to share a row.
@@ -76,8 +79,8 @@ const docsAction = computed<ButtonProps | undefined>(() =>
     : undefined,
 );
 
-const stateActions = computed<ButtonProps[]>(() => {
-  const main: ButtonProps[] = [];
+const stateActions = computed<ConsoleAction[]>(() => {
+  const main: ConsoleAction[] = [];
   const action = problem.value?.action;
   if (action === "sign-in") {
     main.push({ label: "Sign in again", icon: "i-lucide-log-in", onClick: reload });
@@ -86,10 +89,10 @@ const stateActions = computed<ButtonProps[]>(() => {
   else if (action === "retry" && props.retry) main.push({ label: "Try again", icon: "i-lucide-refresh-cw", onClick: () => void props.retry?.() });
   // A full state replaces the page, so its first button is the main action of the view. A compact state sits beside
   // other content, so its first button is an outline button. Later buttons are ghost buttons.
-  const lead: ButtonProps = props.compact ? { variant: "outline", size: "xs" } : prompt.value ? { color: "neutral", variant: "outline" } : {};
-  const rest: ButtonProps = props.compact ? { variant: "ghost", size: "xs" } : { variant: "ghost" };
+  const lead: Partial<ConsoleAction> = props.compact ? { variant: "outline", size: "xs" } : prompt.value ? { color: "neutral", variant: "outline" } : {};
+  const rest: Partial<ConsoleAction> = props.compact ? { variant: "ghost", size: "xs" } : { variant: "ghost" };
   const first = main[0];
-  const buttons: ButtonProps[] = first ? [{ ...lead, ...first }] : [];
+  const buttons: ConsoleAction[] = first ? [{ ...lead, ...first }] : [];
   if (docsAction.value && !prompt.value) buttons.push({ ...(buttons.length ? rest : lead), ...docsAction.value });
   for (const extra of props.actions ?? []) buttons.push({ ...rest, ...extra });
   return buttons;
@@ -121,8 +124,8 @@ const fix = computed(() => {
       <slot />
     </template>
     <template v-if="stateActions.length || problem" #actions>
-      <UButton v-for="(button, index) in stateActions" :key="index" v-bind="button" />
-      <UTooltip v-if="problem" text="Copy error code">
+      <ConsoleActionButton v-for="(button, index) in stateActions" :key="index" :action="button" />
+      <ConsoleTooltip v-if="problem" text="Copy error code">
         <CopyButton
           :value="problem.code"
           size="xs"
@@ -131,10 +134,10 @@ const fix = computed(() => {
         >
           {{ problem.code }} <span v-if="problem.status" class="whitespace-nowrap">· {{ problem.status }}</span>
         </CopyButton>
-      </UTooltip>
+      </ConsoleTooltip>
     </template>
   </UAlert>
-  <UEmpty
+  <ConsoleEmpty
     v-else
     :role="problem ? 'alert' : 'status'"
     :icon="stateIcon"
@@ -154,13 +157,13 @@ const fix = computed(() => {
       <!-- Extra content for the state, such as a code example for an empty state. -->
       <slot />
       <div v-if="stateActions.length || problem" class="flex flex-wrap items-center justify-center gap-1">
-        <UButton v-for="(button, index) in stateActions" :key="index" v-bind="button" />
-        <UTooltip v-if="problem" text="Copy error code">
+        <ConsoleActionButton v-for="(button, index) in stateActions" :key="index" :action="button" />
+        <ConsoleTooltip v-if="problem" text="Copy error code">
           <CopyButton :value="problem.code" class="font-mono text-dimmed" :aria-label="`Copy error code ${problem.code}`">
             {{ problem.code }}<span v-if="problem.status"> · {{ problem.status }}</span>
           </CopyButton>
-        </UTooltip>
+        </ConsoleTooltip>
       </div>
     </template>
-  </UEmpty>
+  </ConsoleEmpty>
 </template>

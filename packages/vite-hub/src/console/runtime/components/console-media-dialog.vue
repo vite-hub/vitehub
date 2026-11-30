@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, nextTick, ref } from "vue";
 
 import ConsoleField from "./console-field.vue";
 import ConsoleInput from "./console-input.vue";
 
 import type { ConsoleMediaItem, ConsoleMediaRequest } from "../client/media";
+
+import Icon from "./console-icon.vue";
 
 /**
  * The editor's own image picker, used when no media picker is provided. It inserts an image by Blob path or URL, since
@@ -69,8 +72,8 @@ defineExpose({ pick });
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton variant="ghost" label="Cancel" @click="finish([])" />
-        <UButton type="submit" form="vitehub-media-dialog" label="Insert" :disabled="!src.trim()" />
+        <Button data-variant="ghost" data-size="sm" @click="finish([])"><span data-slot="label">Cancel</span></Button>
+        <Button form="vitehub-media-dialog" data-variant="solid" data-size="sm" type="submit" :disabled="!src.trim()"><span data-slot="label">Insert</span></Button>
       </div>
     </template>
   </UModal>

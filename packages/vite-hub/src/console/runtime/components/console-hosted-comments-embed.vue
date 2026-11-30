@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from "@vite-hub/ui";
 import { computed, ref } from "vue";
 
@@ -89,7 +90,7 @@ function opened(event: Event): void {
           <ConsoleField label="Expires in">
             <ConsoleSelect v-model="days" :items="lifetimes" />
           </ConsoleField>
-          <UButton label="Create invite" type="submit" :disabled="busy || !name.trim()" />
+          <Button data-variant="solid" data-size="sm" type="submit" :disabled="busy || !name.trim()"><span data-slot="label">Create invite</span></Button>
         </div>
         <p v-if="problem" class="text-sm text-error" role="alert">{{ problem }}</p>
         <div v-if="inviteUrl" class="flex items-end gap-2">
@@ -102,11 +103,11 @@ function opened(event: Event): void {
       <ul v-if="access" class="mt-3 divide-y divide-default">
         <li v-for="item in access.invites" :key="item.id" class="flex items-center justify-between gap-2 py-2 text-sm">
           <span>{{ item.name }} · Open invite · {{ grantSummary("guest", item.grants, access.grants) }}</span>
-          <UButton v-if="manage" label="Revoke" :aria-label="`Revoke the invite for ${item.name}`" color="neutral" variant="ghost" size="xs" :disabled="busy" @click="run(() => revokeHostedCommentsAccess(projectId, 'invites', item.id))" />
+          <Button v-if="manage" :aria-label="`Revoke the invite for ${item.name}`" data-variant="ghost" data-size="xs" :disabled="busy" @click="run(() => revokeHostedCommentsAccess(projectId, 'invites', item.id))"><span data-slot="label">Revoke</span></Button>
         </li>
         <li v-for="item in access.sessions" :key="item.id" class="flex items-center justify-between gap-2 py-2 text-sm">
           <span>{{ item.person.name }} · {{ item.device }} · {{ grantSummary("guest", item.grants, access.grants) }}</span>
-          <UButton v-if="manage" label="Revoke" :aria-label="`Revoke access for ${item.person.name}`" color="neutral" variant="ghost" size="xs" :disabled="busy" @click="run(() => revokeHostedCommentsAccess(projectId, 'sessions', item.id))" />
+          <Button v-if="manage" :aria-label="`Revoke access for ${item.person.name}`" data-variant="ghost" data-size="xs" :disabled="busy" @click="run(() => revokeHostedCommentsAccess(projectId, 'sessions', item.id))"><span data-slot="label">Revoke</span></Button>
         </li>
       </ul>
     </details>

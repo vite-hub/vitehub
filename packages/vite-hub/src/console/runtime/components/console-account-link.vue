@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref, watch } from "vue";
 
 import { linkAccountProject } from "../client/project-session";
@@ -7,6 +8,7 @@ import ConsoleAccountLinkKind from "./console-account-link-kind.vue";
 import ConsoleAccountSnippet from "./console-account-snippet.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleField from "./console-field.vue";
+import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 
 /**
@@ -77,8 +79,8 @@ async function link(): Promise<void> {
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton color="neutral" variant="ghost" label="Cancel" @click="open = false" />
-        <UButton type="submit" form="vitehub-account-link" :label="kind === 'site' ? 'Register site' : 'Link app'" :loading="busy" />
+        <Button data-variant="ghost" data-size="sm" @click="open = false"><span data-slot="label">Cancel</span></Button>
+        <Button form="vitehub-account-link" data-variant="solid" data-size="sm" type="submit" :disabled="busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ kind === 'site' ? 'Register site' : 'Link app' }}</span></Button>
       </div>
     </template>
   </UModal>

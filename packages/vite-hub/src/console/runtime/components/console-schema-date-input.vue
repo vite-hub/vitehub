@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import {
   Calendar,
   CalendarDay,
@@ -16,7 +17,6 @@ import { computed, ref } from "vue";
 
 import Icon from "./console-icon.vue";
 import ConsolePopover from "./console-popover.vue";
-
 /** The control of a schema form date field: a date, or a UTC date and time with `kind: "date-time"`. */
 const props = defineProps<{
   disabled?: boolean;
@@ -78,7 +78,7 @@ function pick(value: string | null) {
         />
         <span data-console="date-trailing">
           <ConsolePopover v-model:open="calendarOpen" align="start">
-            <UButton variant="ghost" size="xs" icon="i-lucide-calendar" :aria-label="`Pick ${label.toLowerCase()} from a calendar`" :disabled="disabled" />
+            <Button :aria-label="`Pick ${label.toLowerCase()} from a calendar`" data-variant="ghost" data-size="xs" data-square :disabled="disabled"><Icon name="i-lucide-calendar" data-slot="leadingIcon" /></Button>
             <template #content>
               <Calendar :value="date" class="p-2 tabular-nums" @update:value="pick">
                 <div data-console="calendar-header">

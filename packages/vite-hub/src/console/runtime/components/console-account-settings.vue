@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, nextTick, onMounted, ref, shallowRef } from "vue";
 
 import type { ConsolePasskey } from "../client/account";
@@ -11,6 +12,7 @@ import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -109,7 +111,7 @@ function added(value: string | undefined): string {
         <ConsoleInput v-model="name" autocomplete="name" aria-label="Name" required size="md" class="w-full max-w-105" input-class="pointer-coarse:min-h-11" />
       </form>
       <template #action>
-        <UButton type="submit" form="vitehub-settings-name" size="sm" class="pointer-coarse:min-h-11" label="Save" :loading="saving" :disabled="!name.trim() || name.trim() === account?.user.name" />
+        <Button class="pointer-coarse:min-h-11" form="vitehub-settings-name" data-variant="solid" data-size="sm" type="submit" :disabled="(!name.trim() || name.trim() === account?.user.name) || saving" :aria-busy="saving || undefined"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
       </template>
     </ConsoleSettingsCard>
 
@@ -121,15 +123,15 @@ function added(value: string | undefined): string {
             <span class="text-sm font-medium text-highlighted">GitHub</span>
             <span class="text-xs text-muted">{{ github ? "Connected" : "Sign in with GitHub, and accept invitations sent to its email." }}</span>
           </span>
-          <UButton v-if="providers && !github" size="sm" color="neutral" variant="outline" class="pointer-coarse:min-h-11" label="Connect" :loading="busy === 'github'" @click="run('github', () => linkConsoleGitHub(`${projects.pageOrigin}/settings`))" />
+          <Button v-if="providers && !github" class="pointer-coarse:min-h-11" data-variant="outline" data-size="sm" :disabled="busy === 'github'" :aria-busy="(busy === 'github') || undefined" @click="run('github', () => linkConsoleGitHub(`${projects.pageOrigin}/settings`))"><Icon v-if="busy === 'github'" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Connect</span></Button>
         </li>
         <!-- Two rows, GitHub and a passkey, the list of most accounts. -->
         <template v-if="!passkeys && !loadProblem">
           <li v-for="index in 2" :key="index" class="vitehub-account-list__row" aria-hidden="true">
-            <USkeleton class="vitehub-account-icon shrink-0" />
+            <div data-slot="skeleton" aria-hidden="true" class="vitehub-account-icon shrink-0" />
             <span class="grid flex-1 gap-1.5 py-0.5">
-              <USkeleton class="h-3.5 w-24" />
-              <USkeleton class="h-3 w-40" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-3.5 w-24" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-3 w-40" />
             </span>
           </li>
         </template>
@@ -139,9 +141,9 @@ function added(value: string | undefined): string {
             <span class="truncate text-sm font-medium text-highlighted">Passkey</span>
             <span class="text-xs text-muted"><ConsoleRelativeTime v-if="passkey.createdAt" prefix="Added" :value="passkey.createdAt" /><template v-else>Added before dates were kept</template></span>
           </span>
-          <UTooltip v-if="methodCount > 1" text="Remove passkey">
-            <UButton icon="i-lucide-trash-2" size="xs" color="neutral" variant="ghost" class="vitehub-account-row-action" :aria-label="`Remove the passkey ${added(passkey.createdAt).toLowerCase()}`" :loading="busy === passkey.id" @click="removing = passkey" />
-          </UTooltip>
+          <ConsoleTooltip v-if="methodCount > 1" text="Remove passkey">
+            <Button class="vitehub-account-row-action" :aria-label="`Remove the passkey ${added(passkey.createdAt).toLowerCase()}`" data-variant="ghost" data-size="xs" data-square :disabled="busy === passkey.id" :aria-busy="(busy === passkey.id) || undefined" @click="removing = passkey"><Icon v-if="busy === passkey.id" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-trash-2" data-slot="leadingIcon" /></Button>
+          </ConsoleTooltip>
         </li>
       </ul>
       <UModal
@@ -157,18 +159,18 @@ function added(value: string | undefined): string {
         </template>
         <template #footer>
           <div class="flex w-full justify-end gap-2">
-            <UButton color="neutral" variant="outline" label="Cancel" :disabled="removeBusy" @click="closeRemove" />
-            <UButton color="error" label="Remove passkey" :loading="removeBusy" @click="removePasskey" />
+            <Button data-variant="outline" data-size="sm" :disabled="removeBusy" @click="closeRemove"><span data-slot="label">Cancel</span></Button>
+            <Button data-variant="solid" data-color="error" data-size="sm" :disabled="removeBusy" :aria-busy="removeBusy || undefined" @click="removePasskey"><Icon v-if="removeBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Remove passkey</span></Button>
           </div>
         </template>
       </UModal>
       <div v-if="loadProblem" role="alert" class="mt-3 flex items-center gap-2 text-sm text-error">
         The sign-in methods did not load.
-        <UButton size="xs" color="neutral" variant="ghost" label="Retry" @click="load()" />
+        <Button data-variant="ghost" data-size="xs" @click="load()"><span data-slot="label">Retry</span></Button>
       </div>
       <template #footer>The Console keeps at least one way to sign in.</template>
       <template v-if="passkeySupport" #action>
-        <UButton size="sm" color="neutral" variant="outline" class="pointer-coarse:min-h-11" icon="i-lucide-plus" label="Add passkey" :loading="busy === 'passkey'" @click="run('passkey', addConsolePasskey, 'Passkey added')" />
+        <Button class="pointer-coarse:min-h-11" data-variant="outline" data-size="sm" :disabled="busy === 'passkey'" :aria-busy="(busy === 'passkey') || undefined" @click="run('passkey', addConsolePasskey, 'Passkey added')"><Icon v-if="busy === 'passkey'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Add passkey</span></Button>
       </template>
     </ConsoleSettingsCard>
 

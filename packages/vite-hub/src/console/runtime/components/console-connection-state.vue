@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button"
+
+import ConsoleEmpty from "./console-empty.vue"
+import Icon from "./console-icon.vue"
+
 /**
  * The Agent server stopped answering. `compact` is an alert above the last loaded session; without it, the state
  * replaces the empty session view.
@@ -20,21 +25,23 @@ defineEmits<{ retry: []; openSessions: [] }>();
     />
   </div>
   <div v-else role="alert" class="relative flex h-full min-h-0 w-full shrink-0 flex-col">
-    <UButton
+    <Button
       class="absolute left-3 top-3 md:hidden"
-      icon="i-lucide-menu"
-      variant="ghost"
-      size="xs"
       aria-label="Open sessions"
+      data-variant="ghost"
+      data-size="xs"
+      data-square
       @click="$emit('openSessions')"
-    />
-    <UEmpty
+    >
+      <Icon name="i-lucide-menu" data-slot="leadingIcon" />
+    </Button>
+    <ConsoleEmpty
       variant="naked"
       icon="i-lucide-wifi-off"
       title="Unable to connect"
       description="The agent server may be restarting or offline. Try reconnecting in a moment."
       :actions="[{ label: retrying ? 'Reconnecting…' : 'Reconnect', icon: 'i-lucide-refresh-cw', variant: 'outline', size: 'xs', disabled: retrying, onClick: () => $emit('retry') }]"
       class="min-h-0 flex-1"
-    />
+     />
   </div>
 </template>

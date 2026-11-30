@@ -17,6 +17,7 @@ vi.mock("vue-router", () => ({
 
 import Definitions from "../src/console/runtime/components/console-definitions.vue"
 import type { ConsoleContributedSection } from "../src/console/runtime/definitions"
+import { ButtonStub } from "./console-button"
 
 describe("Console definition loading announcements", () => {
   it.each(["definition-catalog", "record-table"] as const)("populates the existing %s status after mount and on later loads", async (kind) => {
@@ -42,10 +43,10 @@ describe("Console definition loading announcements", () => {
         ConsoleFrame: false,
         ConsolePageHeader: { template: "<header><slot name='right' /></header>" },
         UDashboardPanel: { template: "<div><slot /></div>" },
-        UTooltip: { props: ["text"], template: "<slot />" },
-        UButton: { template: "<button><slot /></button>" },
+        ConsoleTooltip: { props: ["text"], template: "<slot />" },
+        Button: ButtonStub,
         UDashboardSidebar: { template: "<aside><slot name='header' :collapsed='false' /></aside>" },
-        UAvatar: true, UEmpty: true, UIcon: true, USkeleton: true, USlideover: true,
+        UAvatar: true, UIcon: true, USlideover: true,
       } },
     })
     try {

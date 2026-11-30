@@ -27,20 +27,11 @@ import { ConsoleRequestError } from "../src/console/runtime/client/request"
 import { loadConsoleNavigation } from "../src/console/runtime/client/sections"
 import ConsoleHome from "../src/console/runtime/components/console-home.vue"
 import ConsoleRail from "../src/console/runtime/components/console-rail.vue"
+import { buttonLabel } from "./console-button"
 
 const slot = defineComponent({ setup: (_props, { slots }) => () => h("div", slots.default?.()) })
 const stubs: Record<string, Component> = {
-  UButton: defineComponent({
-    props: { label: String, loading: Boolean, onClick: Function, to: String },
-    setup: props => () => props.to
-      ? h("a", { href: props.to }, props.label)
-      : h("button", { "data-button": props.label, "data-loading": props.loading, onClick: props.onClick }, props.label),
-  }),
   UDashboardNavbar: defineComponent({ props: { title: String }, setup: props => () => h("h1", props.title) }),
-  UEmpty: defineComponent({
-    props: { description: String, title: String },
-    setup: (props, { attrs, slots }) => () => h("div", attrs, [h("h2", props.title), slots.description?.() ?? props.description, slots.body?.()]),
-  }),
   UDashboardPanel: defineComponent({ setup: (_props, { slots }) => () => h("div", [slots.header?.(), slots.body?.()]) }),
   UDropdownMenu: defineComponent({
     props: { items: Array },
@@ -50,7 +41,6 @@ const stubs: Record<string, Component> = {
     })]),
   }),
   UIcon: defineComponent({ props: { name: String }, setup: props => () => h("span", { "data-icon": props.name }) }),
-  USkeleton: defineComponent({ setup: () => () => h("div", { "data-skeleton": "" }) }),
   UTooltip: slot,
   RouterLink: defineComponent({
     props: { to: Object },
@@ -67,17 +57,17 @@ function mount(component: Component, props: Record<string, unknown>) {
   app.config.warnHandler = () => {}
   app.mount(root)
   // A sidebar row is named by its label text, which stays in the row while the sidebar is collapsed.
-  const buttons = () => [...root.querySelectorAll("button")].map(button => button.getAttribute("data-button") ?? button.getAttribute("aria-label") ?? button.querySelector(".vitehub-sidebar__label")?.textContent ?? null)
-  const click = (label: string) => root.querySelector(`[data-button="${label}"]`)?.dispatchEvent(new view.MouseEvent("click"))
+  const buttons = () => [...root.querySelectorAll("button")].map(button => button.getAttribute("data-button") ?? buttonLabel(button) ?? button.getAttribute("aria-label") ?? button.querySelector(".vitehub-sidebar__label")?.textContent ?? null)
+  const click = (label: string) => [...root.querySelectorAll("button")].find(button => (button.getAttribute("data-button") ?? buttonLabel(button)) === label)?.dispatchEvent(new view.MouseEvent("click"))
   return { app, buttons, click, root }
 }
 
 const signedOut = () => Promise.reject(new ConsoleRequestError(401))
 
-/** A document whose visibility the test sets. The Overview reads only these members. */
+/** A document whose visibility the test sets. The Overview and the ui-sdk Button read only these members. */
 function stubDocument() {
   const target = new EventTarget()
-  const document = Object.assign(target, { querySelector: () => null, visibilityState: "hidden" })
+  const document = Object.assign(target, { querySelector: () => null, querySelectorAll: () => [], visibilityState: "hidden" })
   vi.stubGlobal("document", document)
   return {
     document,
@@ -162,7 +152,7 @@ describe("Console that the app refuses", () => {
     const base = "/rail/sections"
     const { app, buttons, root } = mount(ConsoleRail, { sectionsBase: base })
     try {
-      await vi.waitFor(() => expect(root.querySelector("[data-skeleton]")).toBeNull())
+      await vi.waitFor(() => expect(root.querySelector("[data-slot=skeleton]")).toBeNull())
       expect(buttons()).not.toContain("Retry loading primitives")
 
       // The Overview loads the sections again. The rail shows what that request returned.
@@ -177,7 +167,7 @@ describe("Console that the app refuses", () => {
     mocks.requestConsole.mockRejectedValue(new ConsoleRequestError(503))
     const { app, buttons, root } = mount(ConsoleRail, { sectionsBase: "/rail-unavailable/sections" })
     try {
-      await vi.waitFor(() => expect(root.querySelector("[data-skeleton]")).toBeNull())
+      await vi.waitFor(() => expect(root.querySelector("[data-slot=skeleton]")).toBeNull())
       expect(buttons()).toContain("Retry loading primitives")
     }
     finally { app.unmount() }

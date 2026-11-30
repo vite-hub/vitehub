@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { RollNumber, Status } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -26,7 +27,9 @@ import { describeConsoleSchemaFields, humanizeConsoleFieldIssues } from "../clie
 import { useConsoleDocumentSessions } from "../client/presence";
 import { useConsoleToast } from "../client/toast";
 import ConsoleCheckbox from "./console-checkbox.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsoleField from "./console-field.vue";
+import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
@@ -35,6 +38,7 @@ import ConsolePresenceAvatars from "./console-presence-avatars.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleDocumentCollection, ConsoleDocumentPage, ConsoleDocumentPublishExpectation, ConsoleDocumentsClient, ConsoleDocumentSummary, ConsoleListState } from "../client/documents";
 import type { ConsoleDocumentSetup } from "../definitions";
@@ -342,11 +346,17 @@ onBeforeUnmount(() => {
     <template #right>
       <Status v-if="publishing" label="Publishing…" pulse />
       <UPopover v-if="collection.access.publish && pendingChanges" v-model:open="publishOpen">
-        <UButton variant="outline" label="Publish" :loading="publishing" :disabled="loading" :aria-label="`Publish ${pendingChanges} ${pendingChanges === 1 ? 'change' : 'changes'}`">
-          <template #trailing>
-            <UBadge size="sm" class="tabular-nums"><RollNumber :value="pendingChanges" /></UBadge>
-          </template>
-        </UButton>
+        <Button
+          :aria-label="`Publish ${pendingChanges} ${pendingChanges === 1 ? 'change' : 'changes'}`"
+          data-variant="outline"
+          data-size="sm"
+          :disabled="loading || publishing"
+          :aria-busy="publishing || undefined"
+        >
+          <Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" />
+          <span data-slot="label">Publish</span>
+          <UBadge size="sm" class="tabular-nums"><RollNumber :value="pendingChanges" /></UBadge>
+        </Button>
         <template #content>
           <div class="grid max-w-72 gap-3 p-3">
             <p class="text-[13px] text-muted">
@@ -355,13 +365,13 @@ onBeforeUnmount(() => {
               <template v-if="blockedChanges"> {{ blockedChanges === 1 ? "1 draft with field issues stays" : `${blockedChanges} drafts with field issues stay` }} unpublished.</template>
             </p>
             <div class="flex justify-end gap-2">
-              <UButton variant="ghost" label="Cancel" @click="publishOpen = false" />
-              <UButton label="Publish all" :loading="publishing" @click="publish(publishableChanges)" />
+              <Button data-variant="ghost" data-size="sm" @click="publishOpen = false"><span data-slot="label">Cancel</span></Button>
+              <Button data-variant="solid" data-size="sm" :disabled="publishing" :aria-busy="publishing || undefined" @click="publish(publishableChanges)"><Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Publish all</span></Button>
             </div>
           </div>
         </template>
       </UPopover>
-      <UButton v-if="collection.access.write" icon="i-lucide-plus" label="New" @click="create" />
+      <Button v-if="collection.access.write" data-variant="solid" data-size="sm" @click="create"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">New</span></Button>
     </template>
   </ConsolePageHeader>
 
@@ -386,20 +396,21 @@ onBeforeUnmount(() => {
       aria-label="Search documents"
     />
     <div v-if="activeFilters.length" class="flex flex-wrap items-center gap-1.5">
-      <UButton
+      <Button
         v-for="filter in activeFilters"
         :key="filter.name"
-        variant="outline"
-        size="xs"
-        trailing-icon="i-lucide-x"
-        :label="`${filter.label}: ${filter.value}`"
         :aria-label="`Remove filter ${filter.label}: ${filter.value}`"
+        data-variant="outline"
+        data-size="xs"
         @click="removeFilter(filter.name)"
-      />
+      >
+        <span data-slot="label">{{ `${filter.label}: ${filter.value}` }}</span>
+        <Icon name="i-lucide-x" data-slot="trailingIcon" />
+      </Button>
     </div>
     <div class="ms-auto flex items-center gap-2">
       <ConsolePopover v-if="facetFields.length" align="end">
-        <UButton variant="outline" icon="i-lucide-list-filter" label="Filter" />
+        <Button data-variant="outline" data-size="sm"><Icon name="i-lucide-list-filter" data-slot="leadingIcon" /><span data-slot="label">Filter</span></Button>
         <template #content>
           <div class="grid w-64 gap-3 p-3">
             <ConsoleField v-for="field in facetFields" :key="field.name" :label="field.label">
@@ -419,7 +430,7 @@ onBeforeUnmount(() => {
                 :placeholder="`Any ${field.label.toLowerCase()}`"
               />
             </ConsoleField>
-            <UButton v-if="activeFilters.length" class="justify-self-start" variant="ghost" size="xs" label="Clear filters" @click="filters = {}" />
+            <Button v-if="activeFilters.length" class="justify-self-start" data-variant="ghost" data-size="xs" @click="filters = {}"><span data-slot="label">Clear filters</span></Button>
           </div>
         </template>
       </ConsolePopover>
@@ -429,15 +440,18 @@ onBeforeUnmount(() => {
 
   <div v-if="collection.access.publish && selected.size" class="flex items-center gap-3 border-b border-default px-4 py-1.5">
     <p class="min-w-0 flex-1 text-[13px] text-muted tabular-nums">{{ selected.size }} selected</p>
-    <UButton variant="ghost" size="xs" label="Clear" @click="selected = new Set()" />
-    <UButton
+    <Button data-variant="ghost" data-size="xs" @click="selected = new Set()"><span data-slot="label">Clear</span></Button>
+    <Button
       v-if="selectedPublishable.length"
-      variant="outline"
-      size="xs"
-      :loading="publishing"
-      :label="`Publish ${selectedPublishable.length}`"
+      data-variant="outline"
+      data-size="xs"
+      :disabled="publishing"
+      :aria-busy="publishing || undefined"
       @click="publish(selectedPublishable)"
-    />
+    >
+      <Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" />
+      <span data-slot="label">{{ `Publish ${selectedPublishable.length}` }}</span>
+    </Button>
   </div>
 
   <p class="sr-only" role="status">{{ publishing ? 'Publishing changes…' : loading ? 'Loading documents…' : error ? 'Documents could not be loaded.' : `${page?.total ?? 0} documents` }}</p>
@@ -463,14 +477,14 @@ onBeforeUnmount(() => {
       :error="error"
       :retry="() => load()"
     />
-    <UEmpty
+    <ConsoleEmpty
       v-if="!loading && !error && !items.length"
       class="m-4 flex-1 py-12"
       icon="i-lucide-file-text"
       :title="emptyState?.title ?? `No ${collection.label.toLowerCase()} yet`"
       :description="emptyState?.description ?? (collection.access.write ? 'Create the first document.' : 'Documents appear here when someone saves one.')"
       :actions="emptyState ? (emptyState.action ? [{ label: 'Clear filters', color: 'neutral', variant: 'outline', onClick: () => { search = ''; state = 'all'; filters = {} } }] : []) : collection.access.write ? [{ label: 'New document', icon: 'i-lucide-plus', onClick: create }] : []"
-    />
+     />
     <table v-if="items.length || loading" class="w-full table-fixed text-left" aria-label="Documents">
       <thead class="sticky top-0 z-10 bg-default text-xs text-muted shadow-[inset_0_-1px_0_var(--border)]">
         <tr class="h-9">
@@ -487,19 +501,19 @@ onBeforeUnmount(() => {
       <tbody class="divide-y divide-default">
         <template v-if="loading && !items.length">
           <tr v-for="index in 9" :key="index" class="h-18 sm:h-12" aria-hidden="true">
-            <td v-if="collection.access.publish" class="ps-4"><USkeleton class="size-4 animate-none" /></td>
+            <td v-if="collection.access.publish" class="ps-4"><div data-slot="skeleton" aria-hidden="true" class="size-4 animate-none" /></td>
             <td class="px-2 py-2 sm:py-1.5">
               <div class="mb-1 h-4">
                 <span v-if="index === 1" class="text-xs text-muted">Loading documents…</span>
-                <USkeleton v-else class="h-4 w-2/3 animate-none" />
+                <div v-else data-slot="skeleton" aria-hidden="true" class="h-4 w-2/3 animate-none" />
               </div>
-              <USkeleton class="h-3 w-1/3 animate-none" />
-              <USkeleton class="mt-1 h-4 w-16 animate-none sm:hidden" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-3 w-1/3 animate-none" />
+              <div data-slot="skeleton" aria-hidden="true" class="mt-1 h-4 w-16 animate-none sm:hidden" />
             </td>
-            <td class="hidden px-2 sm:table-cell"><USkeleton class="h-3 w-16 animate-none" /></td>
-            <td v-if="tagField" class="hidden px-2 lg:table-cell"><USkeleton class="h-3 w-12 animate-none" /></td>
-            <td v-if="dateField" class="hidden px-2 md:table-cell"><USkeleton class="h-3 w-16 animate-none" /></td>
-            <td class="hidden px-4 sm:table-cell"><USkeleton class="ms-auto h-3 w-12 animate-none" /></td>
+            <td class="hidden px-2 sm:table-cell"><div data-slot="skeleton" aria-hidden="true" class="h-3 w-16 animate-none" /></td>
+            <td v-if="tagField" class="hidden px-2 lg:table-cell"><div data-slot="skeleton" aria-hidden="true" class="h-3 w-12 animate-none" /></td>
+            <td v-if="dateField" class="hidden px-2 md:table-cell"><div data-slot="skeleton" aria-hidden="true" class="h-3 w-16 animate-none" /></td>
+            <td class="hidden px-4 sm:table-cell"><div data-slot="skeleton" aria-hidden="true" class="ms-auto h-3 w-12 animate-none" /></td>
           </tr>
         </template>
         <tr
@@ -543,15 +557,15 @@ onBeforeUnmount(() => {
           <td class="hidden px-2 sm:table-cell">
             <span class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
               <Status :tone="consoleDocumentStateColor(item.state)" :label="consoleDocumentStateLabel(item.state)" class="text-[13px]" />
-              <UTooltip v-if="item.issues" :text="consoleFixFieldsLabel(item.issues)" :content="{ side: 'top' }">
+              <ConsoleTooltip v-if="item.issues" :text="consoleFixFieldsLabel(item.issues)" side="top">
                 <Status tone="error" :label="item.issues === 1 ? '1 issue' : `${item.issues} issues`" class="text-[13px]" />
-              </UTooltip>
-              <UTooltip v-if="item.conflict" text="Open it to compare with the site before you publish" :content="{ side: 'top' }">
+              </ConsoleTooltip>
+              <ConsoleTooltip v-if="item.conflict" text="Open it to compare with the site before you publish" side="top">
                 <Status tone="warning" label="Changed on the site too" class="text-[13px]" />
-              </UTooltip>
-              <UTooltip v-if="item.schedule" :text="consoleDocumentScheduleHint(item.schedule, setup)" :content="{ side: 'top' }">
+              </ConsoleTooltip>
+              <ConsoleTooltip v-if="item.schedule" :text="consoleDocumentScheduleHint(item.schedule, setup)" side="top">
                 <Status :tone="consoleDocumentScheduleTone(item.schedule)" :label="consoleDocumentScheduleLabel(item.schedule)" class="text-[13px]" />
-              </UTooltip>
+              </ConsoleTooltip>
               <Status v-for="entry in consoleTranslationsToDo(item.translations)" :key="entry.locale" :tone="entry.tone" :label="entry.label" class="text-[13px]" />
             </span>
           </td>
@@ -565,7 +579,7 @@ onBeforeUnmount(() => {
       </tbody>
     </table>
     <div v-if="page?.nextCursor" class="flex justify-center p-4">
-      <UButton variant="outline" label="Load more" :loading="loadingMore" @click="load(true)" />
+      <Button data-variant="outline" data-size="sm" :disabled="loadingMore" :aria-busy="loadingMore || undefined" @click="load(true)"><Icon v-if="loadingMore" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Load more</span></Button>
     </div>
     <p v-if="loading || items.length" class="flex flex-wrap gap-x-3 px-4 py-3 text-xs text-muted">
       <span v-if="loading">{{ items.length ? 'Updating documents…' : 'Loading documents…' }}</span>

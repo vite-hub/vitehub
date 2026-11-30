@@ -2,6 +2,7 @@
 import { computed, ref, useId } from "vue";
 
 import type { ConsoleUsageChartPoint } from "./console-usage-model";
+import ConsoleEmpty from "./console-empty.vue";
 import { consoleUsageChartState, consoleUsageChartTicks, describeConsoleUsageChart } from "./console-usage-model";
 import Icon from "./console-icon.vue";
 
@@ -170,7 +171,7 @@ function hover(event: PointerEvent): void {
       </div>
     </div>
     <!-- The empty chart keeps the height of the chart, so the first point moves nothing. -->
-    <UEmpty
+    <ConsoleEmpty
       v-else
       class="h-40"
       :title="state === 'unavailable' ? unavailable : empty"
@@ -182,7 +183,7 @@ function hover(event: PointerEvent): void {
       <template v-if="state === 'unavailable' && $slots.unavailable" #actions>
         <slot name="unavailable" />
       </template>
-    </UEmpty>
+    </ConsoleEmpty>
     <details v-if="points.length" class="group mt-3 text-xs" data-slot="usage-chart-data">
       <summary class="inline-flex cursor-pointer items-center gap-1 rounded-md text-muted select-none hover:text-highlighted">
         <Icon name="i-lucide-chevron-right" class="size-3.5 group-open:rotate-90" aria-hidden="true" />

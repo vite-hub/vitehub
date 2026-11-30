@@ -85,17 +85,6 @@ const stubs = {
     emits: ["click"],
     setup(props, { attrs, emit, slots }) { return () => h("button", { ...attrs, type: "button", onClick: () => emit("click") }, slots.default?.() ?? props.label) },
   }),
-  UEmpty: defineComponent({
-    props: { actions: { default: () => [], type: Array }, description: { default: "", type: String }, title: { default: "", type: String } },
-    setup(props, { attrs, slots }) {
-      return () => h("div", { ...attrs, "data-test": "empty" }, [
-        h("p", props.title),
-        h("p", props.description),
-        ...props.actions.map(action => h("button", { onClick: (action as { onClick: () => void }).onClick, type: "button" }, (action as { label: string }).label)),
-        slots.actions?.(),
-      ])
-    },
-  }),
   UDashboardPanel: defineComponent({ setup(_props, { slots }) { return () => h("div", [slots.header?.(), slots.body?.()]) } }),
   UDashboardNavbar: defineComponent({ setup(_props, { slots }) { return () => h("header", slots.right?.()) } }),
   // The stub marks the selected tab and renders its panel. Nuxt UI renders the tab and tabpanel roles, which the

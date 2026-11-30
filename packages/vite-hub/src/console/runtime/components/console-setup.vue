@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { MultiFileDiff } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
@@ -6,12 +7,14 @@ import { ConsoleRequestError } from "../client/request";
 import { loadConsoleNavigation } from "../client/sections";
 import { connectSetup, setupCommand, waitForSetupRestart } from "../client/setup";
 import { rememberConsoleSection } from "../sections";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleSelect from "./console-select.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { SetupCatalogFeature, SetupClient, SetupFeatureState, SetupLevel, SetupMissing, SetupPlanDocument, SetupPlanRequest, SetupStatusDocument } from "../client/setup";
 
@@ -273,9 +276,9 @@ onBeforeUnmount(() => events?.abort());
   <UDashboardPanel id="setup" :ui="{ body: 'min-h-0 overflow-hidden p-0 gap-0' }">
     <ConsolePageHeader title="Setup" description="development only" :toggle="false">
       <template #right>
-        <UTooltip text="Read the project again">
-          <UButton aria-label="Read the project again" icon="i-lucide-refresh-cw" size="sm" variant="ghost" :loading="loading" :disabled="step === 'apply' || step === 'restart'" @click="load" />
-        </UTooltip>
+        <ConsoleTooltip text="Read the project again">
+          <Button aria-label="Read the project again" data-variant="ghost" data-size="sm" data-square :disabled="(step === 'apply' || step === 'restart') || loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
+        </ConsoleTooltip>
       </template>
     </ConsolePageHeader>
 
@@ -285,22 +288,22 @@ onBeforeUnmount(() => events?.abort());
         <dl class="vitehub-setup__project grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 px-4 py-3 text-xs">
           <dt class="text-muted">Framework</dt>
           <dd class="min-w-0 truncate text-highlighted">
-            <USkeleton v-if="loading && !status" class="h-3.5 w-16" />
+            <div v-if="loading && !status" data-slot="skeleton" aria-hidden="true" class="h-3.5 w-16" />
             <template v-else>{{ frameworkLabel }} <span class="text-dimmed">detected</span></template>
           </dd>
           <dt class="text-muted">Host</dt>
           <dd class="min-w-0 truncate text-highlighted">
-            <USkeleton v-if="loading && !status" class="h-3.5 w-20" />
+            <div v-if="loading && !status" data-slot="skeleton" aria-hidden="true" class="h-3.5 w-20" />
             <template v-else>{{ hostName }} <span class="text-dimmed">{{ hostSource }}</span></template>
           </dd>
           <dt class="text-muted">Config</dt>
           <dd class="min-w-0 truncate font-mono text-highlighted">
-            <USkeleton v-if="loading && !status" class="h-3.5 w-24" />
+            <div v-if="loading && !status" data-slot="skeleton" aria-hidden="true" class="h-3.5 w-24" />
             <template v-else>{{ status?.config.file ?? "none" }}</template>
           </dd>
         </dl>
         <template v-if="loading && !catalog.length">
-          <USkeleton v-for="index in 10" :key="index" class="mx-2 my-1 h-8 rounded-md" />
+          <div v-for="index in 10" :key="index" data-slot="skeleton" aria-hidden="true" class="mx-2 my-1 h-8 rounded-md" />
         </template>
         <section v-for="group in groups" :key="group.id" class="px-2 py-2" :aria-labelledby="`setup-group-${group.id}`">
           <h2 :id="`setup-group-${group.id}`" class="px-2 pb-1 text-[11px] font-medium text-muted">{{ group.label }}</h2>
@@ -321,7 +324,7 @@ onBeforeUnmount(() => events?.abort());
       <section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Change">
         <div class="min-h-0 flex-1 overflow-y-auto">
           <div v-if="!selected" class="p-6">
-            <UEmpty v-if="!loading" variant="naked" icon="i-lucide-blocks" title="Choose a feature" description="Pick a feature on the left to turn it on or off." />
+            <ConsoleEmpty v-if="!loading" variant="naked" icon="i-lucide-blocks" title="Choose a feature" description="Pick a feature on the left to turn it on or off." />
           </div>
 
           <div v-else class="grid max-w-3xl gap-5 p-6">
@@ -363,7 +366,7 @@ onBeforeUnmount(() => events?.abort());
                   :description="[failure.error.why === failure.error.message ? '' : failure.error.why, failure.error.fix].filter(Boolean).join(' ')"
                 />
                 <div class="flex gap-2">
-                  <UButton type="submit" :label="action === 'add' ? 'Show the changes' : 'Show what goes'" :icon="action === 'add' ? 'i-lucide-plus' : 'i-lucide-minus'" :loading="planning" />
+                  <Button data-variant="solid" data-size="sm" type="submit" :disabled="planning" :aria-busy="planning || undefined"><Icon v-if="planning" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else :name="action === 'add' ? 'i-lucide-plus' : 'i-lucide-minus'" data-slot="leadingIcon" /><span data-slot="label">{{ action === 'add' ? 'Show the changes' : 'Show what goes' }}</span></Button>
                 </div>
               </form>
               <p v-else class="text-sm text-muted">{{ selected.title }} does not run on {{ hostName }}. Set another preset in vitehub() to use it.</p>
@@ -393,9 +396,9 @@ onBeforeUnmount(() => events?.abort());
               <UAlert v-if="failure?.error" color="error" variant="subtle" :title="failure.error.message" :description="[failure.error.why === failure.error.message ? '' : failure.error.why, failure.error.fix].filter(Boolean).join(' ')" />
               <pre v-if="logs" class="max-h-56 overflow-auto rounded-md border border-default bg-elevated/50 p-3 font-mono text-xs leading-5 text-toned" aria-label="Install output" aria-live="polite">{{ logs }}</pre>
               <div class="flex gap-2">
-                <UButton v-if="plan?.planId && !readOnly" label="Apply" icon="i-lucide-check" :loading="step === 'apply'" @click="apply" />
-                <UButton v-else-if="failure?.error" label="Plan again" icon="i-lucide-refresh-cw" @click="makePlan" />
-                <UButton label="Back" variant="ghost" :disabled="step === 'apply'" @click="select(selected.id)" />
+                <Button v-if="plan?.planId && !readOnly" data-variant="solid" data-size="sm" :disabled="step === 'apply'" :aria-busy="(step === 'apply') || undefined" @click="apply"><Icon v-if="step === 'apply'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-check" data-slot="leadingIcon" /><span data-slot="label">Apply</span></Button>
+                <Button v-else-if="failure?.error" data-variant="solid" data-size="sm" @click="makePlan"><Icon name="i-lucide-refresh-cw" data-slot="leadingIcon" /><span data-slot="label">Plan again</span></Button>
+                <Button data-variant="ghost" data-size="sm" :disabled="step === 'apply'" @click="select(selected.id)"><span data-slot="label">Back</span></Button>
               </div>
             </template>
 
@@ -420,9 +423,9 @@ onBeforeUnmount(() => events?.abort());
         <footer class="flex min-h-11 items-center gap-2 border-t border-default px-4 py-2">
           <span class="shrink-0 text-xs text-muted">CLI</span>
           <code class="min-w-0 flex-1 truncate font-mono text-xs text-highlighted" :title="command">{{ command }}</code>
-          <UTooltip text="Copy the command">
-            <UButton aria-label="Copy the command" icon="i-lucide-copy" size="xs" variant="ghost" @click="copyCommand" />
-          </UTooltip>
+          <ConsoleTooltip text="Copy the command">
+            <Button aria-label="Copy the command" data-variant="ghost" data-size="xs" data-square @click="copyCommand"><Icon name="i-lucide-copy" data-slot="leadingIcon" /></Button>
+          </ConsoleTooltip>
         </footer>
       </section>
     </div>

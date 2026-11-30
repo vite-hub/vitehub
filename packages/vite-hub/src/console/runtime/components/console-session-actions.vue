@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref, watch } from "vue";
 
 import { deleteConsoleInvocation, startConsoleAgentInvocation } from "../client/invocation";
+import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 export type ConsoleSessionRerun =
   | { available: true; invokerProfileId?: string; prompt: string }
@@ -111,46 +114,51 @@ async function deleteInvocation(): Promise<void> {
     class="max-w-56 truncate text-xs text-error"
     :title="error"
   >{{ error }}</span>
-  <UTooltip :text="rerunLabel">
-    <UButton
-      data-slot="session-rerun"
-      icon="i-lucide-rotate-ccw"
-      variant="ghost"
-      size="xs"
-      :disabled="!props.rerun.available || Boolean(pending)"
+  <ConsoleTooltip :text="rerunLabel">
+    <Button
+      data-part="session-rerun"
       :aria-label="rerunLabel"
+      data-variant="ghost"
+      data-size="xs"
+      data-square
+      :disabled="!props.rerun.available || Boolean(pending)"
       @click="rerunInvocation"
-    />
-  </UTooltip>
+    >
+      <Icon name="i-lucide-rotate-ccw" data-slot="leadingIcon" />
+    </Button>
+  </ConsoleTooltip>
   <UPopover
     v-model:open="confirmOpen"
     :content="{ align: 'end', collisionPadding: 12 }"
     :ui="{ content: 'w-64 max-w-[calc(100vw-1.5rem)] p-3' }"
   >
-    <UTooltip :text="deleteLabel">
-      <UButton
-        data-slot="session-delete"
-        icon="i-lucide-trash-2"
-        variant="ghost"
-        size="xs"
-        :disabled="!deletable || Boolean(pending)"
+    <ConsoleTooltip :text="deleteLabel">
+      <Button
+        data-part="session-delete"
         :aria-label="deleteLabel"
-      />
-    </UTooltip>
+        data-variant="ghost"
+        data-size="xs"
+        data-square
+        :disabled="!deletable || Boolean(pending)"
+      >
+        <Icon name="i-lucide-trash-2" data-slot="leadingIcon" />
+      </Button>
+    </ConsoleTooltip>
     <template #content>
       <div class="grid gap-3">
         <p class="text-sm">Delete this session and its usage record?</p>
         <div class="flex justify-end gap-1">
-          <UButton label="Cancel" size="xs" variant="ghost" @click="confirmOpen = false" />
-          <UButton
-            data-slot="session-delete-confirm"
-            color="error"
-            label="Delete"
-            size="xs"
-            variant="soft"
+          <Button data-variant="ghost" data-size="xs" @click="confirmOpen = false"><span data-slot="label">Cancel</span></Button>
+          <Button
+            data-part="session-delete-confirm"
+            data-variant="soft"
+            data-color="error"
+            data-size="xs"
             :disabled="Boolean(pending)"
             @click="deleteInvocation"
-          />
+          >
+            <span data-slot="label">Delete</span>
+          </Button>
         </div>
       </div>
     </template>
