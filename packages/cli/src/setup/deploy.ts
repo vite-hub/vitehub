@@ -18,7 +18,7 @@ import { createDeployRun, readDeployCommit } from "./deploy/host.ts"
 import { readLiveDeployment } from "./deployments.ts"
 import { netlifyAdapter } from "./deploy/netlify.ts"
 import { provisionForDeploy } from "./deploy/provision.ts"
-import { hasVercelLogin, vercelAdapter } from "./deploy/vercel.ts"
+import { hasVercelLogin, vercelAdapter, vercelDeployLink } from "./deploy/vercel.ts"
 import { setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { checkDeployEnv, hostEnvs } from "./env.ts"
 import { addSetupLink, ensureViteHubGitignore, hostRequired, readSetupLinks, selectSetupLink, writeSeparateResourcesNote } from "./link.ts"
@@ -300,6 +300,7 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
   const projectName = link?.project.name ?? output.identityName
   if (!args.temporary && link && output.identityName && output.identityName !== link.project.name) writeLinkedNameNote(context, host, link, output.identityName)
   if (!projectName) throw setupFailure(cliErrorDiagnostics.SETUP_LINK_NAME_REQUIRED(), setupExitCodes.inputNeeded, { missing: [{ field: "project" }], rerun: "vitehub link --project <name>" })
+  const deployLink = host === "vercel" && !args.temporary ? await vercelDeployLink(project.root, projectName, link, context.env) : link
   const secrets = credentials.ok ? [credentials.token] : []
   const run = createDeployRun(context.stderr, secrets)
   const consoleStep = args.console && !args.temporary && readsConsoleKey(output.env) ? await openDeployConsole(context) : undefined
@@ -312,7 +313,7 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
     envDir: output.envDir,
     host,
     interactive,
-    link: args.temporary ? undefined : link,
+    link: args.temporary ? undefined : deployLink,
     outputDir: output.outputDir,
     preview: args.preview,
     pushEnv: args.pushEnv,
@@ -326,7 +327,7 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
     credentials,
     env: context.env,
     fetch: context.fetch ?? globalThis.fetch,
-    link,
+    link: deployLink,
     outputDir: output.outputDir,
     preview: args.preview,
     projectName,

@@ -13,7 +13,7 @@ import { assertAuthDatabaseIdStrategy, authDatabaseName, authMemoryDatabaseError
 import { assertAuthDatabaseNames } from "./database-schema-options.ts"
 import { withPasswordHasher } from "./password.ts"
 import { applyAuthPreset } from "./preset-options.ts"
-import { deriveAuthSecret } from "./secret.ts"
+import { resolveAuthSecrets } from "./secret.ts"
 import { validateAuthEvents } from "./events-config.ts"
 import { createAuthEventsPlugin } from "./event-plugin.ts"
 import { createRequestLogPlugin, withRequestLogger } from "./request-log.ts"
@@ -76,7 +76,7 @@ declare const __VITEHUB_AUTH_DEV__: boolean | undefined
  * True on a development server. The Auth Vite plugin sets `__VITEHUB_AUTH_DEV__` in the server bundle: `true` for
  * `vite dev` and a Nitro dev server, `false` for a build. A Cloudflare Worker has no `NODE_ENV`, so the flag decides there.
  */
-function isDevelopmentServer(): boolean {
+export function isDevelopmentServer(): boolean {
   if (typeof __VITEHUB_AUTH_DEV__ === "boolean") return __VITEHUB_AUTH_DEV__
   if (getViteHubTestMode()) return true
   // Code that a ViteHub build did not bundle, such as a test runner, has no flag.
@@ -102,29 +102,27 @@ function withRateLimitDefaults(
  * Better Auth reads the client IP from `X-Forwarded-For` by default, which a client can set and Cloudflare does not
  * send. Auth gives it the address that the host reports instead, also with `trustedProxyHeaders`: on the Node host behind a proxy,
  * `vitehub({ trustProxy: true })` makes that address the last `X-Forwarded-For` value, which the proxy adds.
+ * Better Auth also turns off its Origin and CSRF checks when `TEST` or `NODE_ENV=test` is set, such as in a server that
+ * a Vitest run starts. Auth serves real requests, so only `advanced.disableOriginCheck` turns them off.
  */
-function withClientAddressHeaders(advanced: BetterAuthOptions["advanced"]): NonNullable<BetterAuthOptions["advanced"]> {
-  if (advanced?.ipAddress?.ipAddressHeaders) return advanced
-  return { ...advanced, ipAddress: { ...advanced?.ipAddress, ipAddressHeaders: [clientAddressHeader] } }
+function withAdvancedDefaults(advanced: BetterAuthOptions["advanced"]): NonNullable<BetterAuthOptions["advanced"]> {
+  const disableOriginCheck = advanced?.disableOriginCheck ?? false
+  if (advanced?.ipAddress?.ipAddressHeaders) return { ...advanced, disableOriginCheck }
+  return { ...advanced, disableOriginCheck, ipAddress: { ...advanced?.ipAddress, ipAddressHeaders: [clientAddressHeader] } }
 }
-
-// Better Auth reads these variables when it builds an instance, so an instance keeps the values of that time.
-const betterAuthSetupVariables = ["AUTH_SECRET", "BETTER_AUTH_SECRET", "BETTER_AUTH_SECRETS", "BETTER_AUTH_TRUSTED_ORIGINS"] as const
 
 /**
  * The environment values that an instance for these options uses. Auth reads a value only when the options use it, so
  * the instance key and the instance read the same values, and a value that the options replace cannot fail a request.
  */
 function readProviderEnvironment(options: AuthRuntimeOptions & Record<string, unknown>, event?: ViteHubContext) {
-  const env: Record<string, unknown> = { ...globalThis.process?.env, ...authCloudflareEnv(event) }
+  const bindings = authCloudflareEnv(event)
   return {
     admins: readAdmins(event),
     members: readMembers(event),
     adminClaim: options.adminClaim === false ? undefined : readAdminClaim(event),
-    // Presence is significant here: Better Auth must validate an explicitly empty secret
-    // instead of silently replacing it with the ViteHub-derived fallback.
-    secret: Object.hasOwn(options, "secret") || Object.hasOwn(options, "secrets") ? undefined : deriveAuthSecret(event),
-    betterAuth: betterAuthSetupVariables.map(name => env[name] ?? null),
+    ...resolveAuthSecrets(options, bindings, isDevelopmentServer()),
+    trustedOrigins: bindings?.BETTER_AUTH_TRUSTED_ORIGINS ?? globalThis.process?.env?.BETTER_AUTH_TRUSTED_ORIGINS,
   }
 }
 
@@ -212,7 +210,7 @@ function stripViteHubOptions(
     ...(databaseHooks ? { databaseHooks } : {}),
     plugins: [...plugins, ...(eventPlugin ? [eventPlugin] : []), createRequestLogPlugin()],
     logger: withRequestLogger(rest.logger),
-    advanced: withClientAddressHeaders(rest.advanced),
+    advanced: withAdvancedDefaults(rest.advanced),
     rateLimit,
     ...(eventPlugin ? {
       hooks: { ...rest.hooks, after: Object.assign(async (...args: Parameters<typeof after>) => {
@@ -243,9 +241,9 @@ function withSessionRefresh(options: Pick<AuthRuntimeOptions, "plugins" | "sessi
   }
 }
 
-/** Without a configured secret, Better Auth signs with the secret derived from `VITEHUB_SECRET`. */
-function withDerivedSecret(options: AuthBetterAuthRuntimeOptions, { secret }: ProviderEnvironment): AuthBetterAuthRuntimeOptions {
-  return secret ? { ...options, secret } : options
+function withResolvedSecrets(options: AuthBetterAuthRuntimeOptions, { secret, secrets, secretMissing }: ProviderEnvironment): AuthBetterAuthRuntimeOptions {
+  if (secretMissing) throw authErrorDiagnostics.AUTH_SECRET_MISSING()
+  return { ...options, ...(secret ? { secret } : {}), ...(secrets ? { secrets } : {}) }
 }
 
 export function trustsProxyHeaders(options: unknown): boolean {
@@ -321,7 +319,7 @@ export function resolveAuthOptions(
     get providerOptions() {
       const options = resolveSnapshot()
       const environment = resolveEnvironment()
-      return withDerivedSecret(withPasswordHasher(stripViteHubOptions(definition, options, environment)), environment)
+      return withResolvedSecrets(withPasswordHasher(stripViteHubOptions(definition, options, environment)), environment)
     },
     /** Equal for two resolutions of this Definition that give Better Auth equal options, else `undefined`. */
     get providerKey() {

@@ -193,7 +193,7 @@ const facts = computed(() => [
         </p>
       </section>
 
-      <ConsoleSection :level="3" title="Description" class="border-t border-default p-4">
+      <ConsoleSection :level="3" title="Description" class="p-4">
         <template #actions>
           <span class="text-xs text-dimmed" aria-live="polite">{{ saving ? "Saving…" : saved ? "Saved" : "" }}</span>
         </template>
@@ -225,7 +225,7 @@ const facts = computed(() => [
         </UFormField>
       </ConsoleSection>
 
-      <section class="grid gap-3 border-t border-default p-4" aria-label="File information">
+      <section class="grid gap-3 p-4" aria-label="File information">
         <ConsoleStatGrid :items="facts" />
         <div class="grid gap-1">
           <span class="text-xs text-dimmed">Pathname</span>
@@ -248,12 +248,12 @@ const facts = computed(() => [
         :level="3"
         title="Crops"
         description="Framing for other layouts. Upload a replacement when a phone needs a different image."
-        class="border-t border-default p-4"
+        class="p-4"
       >
         <ConsoleMediaCrops :client="client" :file="file" :served="served" :disabled="!access.write" @updated="emit('updated', $event)" />
       </ConsoleSection>
 
-      <ConsoleSection :level="3" title="Used in" class="border-t border-default p-4">
+      <ConsoleSection :level="3" title="Used in" class="p-4">
         <div v-if="usageError" class="flex items-center gap-2 text-xs text-muted">
           <span class="min-w-0 flex-1">Couldn't find the documents that use this file.</span>
           <UButton variant="ghost" size="xs" label="Try again" @click="loadUsage" />

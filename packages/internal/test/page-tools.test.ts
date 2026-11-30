@@ -731,6 +731,16 @@ describe("page tools on the public origin only", () => {
     expect(await page("http://prerender.invalid/guide", { "x-nitro-prerender": "/guide" })).toContain(bootstrap)
   })
 
+  it("reads the origins on each request when they are a function", async () => {
+    const app = nitro3App()
+    registerViteHubPageTool(app, comments)
+    let origins: string[] = []
+    installViteHubPageTools(app, { origins: () => origins })
+    origins = [publicUrl]
+    expect(await (await app.fetch(new Request(`${publicUrl}/?vitehub`))).text()).toContain(loaderTag)
+    expect(await (await app.fetch(new Request("https://preview.example.com/?vitehub"))).text()).toBe("<html><body>Page</body></html>")
+  })
+
   it("serves every origin without origins", async () => {
     const app = nitro3App()
     registerViteHubPageTool(app, comments)

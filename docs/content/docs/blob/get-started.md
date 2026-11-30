@@ -18,6 +18,10 @@ In this tutorial, you build one API route that uploads `hello.txt` and one that 
 ::tutorial-step{title="Enable Blob"}
 ## Enable Blob
 
+:::copy-prompt
+Install `@vite-hub/blob` and set `blob: true` in the ViteHub options of this app, and keep its other features and plugins. Follow https://vitehub.dev/docs/blob/get-started#enable-blob
+:::
+
 Install the Blob package:
 
 ```bash pm [commands/install-blob]

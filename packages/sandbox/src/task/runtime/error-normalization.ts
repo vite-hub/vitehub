@@ -1,4 +1,6 @@
 import { isSandboxTaskError, sandboxTaskError } from '../sandbox-task/errors'
+import { readCloudflareFailure } from '../../internal/cloudflare-failure.ts'
+import { sandboxTaskErrorDiagnostics } from '../error-diagnostics.ts'
 import { getViteHubErrorShape } from '@vite-hub/runtime'
 import { types as nodeTypes } from 'node:util'
 
@@ -30,6 +32,10 @@ export function toSandboxTaskError(error: unknown) {
   if (isSandboxTaskError(error))
     return error
 
+  const containerFailure = toContainerFailureDiagnostic(error)
+  if (containerFailure)
+    return sandboxTaskError(containerFailure.message, { code: containerFailure.code, provider: 'cloudflare', cause: containerFailure })
+
   const metadata = readSandboxTaskErrorMetadata(error)
   if (isErrorValue(error)) {
     const message = readErrorMessage(error)
@@ -60,6 +66,14 @@ export function combineSandboxTaskErrors(error: unknown, cleanupError: unknown) 
   })
 }
 
+function toContainerFailureDiagnostic(error: unknown) {
+  const containerFailure = readCloudflareFailure(error).containerFailure
+  if (containerFailure?.code === 'SANDBOX_CLOUDFLARE_CONTAINER_MISSING')
+    return sandboxTaskErrorDiagnostics.SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING({ cause: error })
+  if (containerFailure?.code === 'SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED')
+    return sandboxTaskErrorDiagnostics.SANDBOX_TASK_CLOUDFLARE_CONTAINER_START_FAILED({ cause: error, detail: containerFailureDetail(containerFailure.error) })
+}
+
 function isErrorValue(value: unknown): value is Error {
   if (value instanceof Error) return true
   try {
@@ -84,4 +98,10 @@ function readErrorMessage(error: Error): string | undefined {
 
 function sandboxTaskCode(code: string | undefined): `SANDBOX_TASK_${string}` {
   return code?.startsWith('SANDBOX_TASK_') ? code as `SANDBOX_TASK_${string}` : 'SANDBOX_TASK_RUNTIME_ERROR'
+}
+
+function containerFailureDetail(error: Error) {
+  const data: unknown = Reflect.get(error, 'data')
+  const detail: unknown = typeof data === 'object' && data !== null ? Reflect.get(data, 'detail') : undefined
+  return typeof detail === 'string' ? detail : error.message
 }
