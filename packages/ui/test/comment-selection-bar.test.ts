@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import { TooltipProvider, TooltipRoot, TooltipTrigger } from "reka-ui";
-import { defineComponent, h } from "vue";
+import { defineAsyncComponent, defineComponent, h } from "vue";
 import { CommentSelectionBar } from "../src/index.ts";
 
 const UIcon = defineComponent({ props: { name: String }, setup: (props) => () => h("span", { "data-icon": props.name }) });
@@ -56,9 +56,10 @@ describe("CommentSelectionBar", () => {
     setup: (_props, { slots }) => () => h(TooltipRoot, null, () => h(TooltipTrigger, { asChild: true }, () => slots.default?.())),
   });
 
-  it("shows both actions with their titles when a registered tooltip has no provider", async () => {
-    const bar = mount(CommentSelectionBar, { global: { components: { UIcon, UTooltip: RekaTooltip } }, props: { suggest: true } });
-    await bar.vm.$nextTick();
+  it.each([false, true])("shows titled actions when a registered tooltip has no provider (async: %s)", async (lazy) => {
+    const tooltip = lazy ? defineAsyncComponent(() => Promise.resolve(RekaTooltip)) : RekaTooltip;
+    const bar = mount(CommentSelectionBar, { global: { components: { UIcon, UTooltip: tooltip } }, props: { suggest: true } });
+    await flushPromises();
     expect(bar.findAll("[data-slot='comment-selection-bar-action']").map((action) => [action.text(), action.attributes("title")])).toEqual([
       ["Comment", "Comment on the selected text (C)"],
       ["Suggest", "Suggest new words (E)"],

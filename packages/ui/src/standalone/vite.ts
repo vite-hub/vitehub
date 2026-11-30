@@ -17,8 +17,8 @@ const uiSdkImport = /\bimport\(\s*["']\.\.\/ui-sdk\/components\.ts["']\s*\)/;
 const unusedStyles = /@import\s+["'](?:katex\/dist\/katex\.min\.css|comark-chat\/style\.css|@xterm\/xterm\/css\/xterm\.css)["']/;
 
 // The default components that the comment parts render have stand-ins in `nuxt-ui.ts`. The others render nothing.
-const standIns = ["UButton", "UIcon", "UModal"];
-const empty = ["UDropdownMenu", "UEditorDragHandle", "UEditorSuggestionMenu", "UEditorToolbar", "UInput", "UTabs", "UTooltip"];
+const standIns = ["UButton", "UIcon", "UModal", "UTooltip"];
+const empty = ["UDropdownMenu", "UInput", "UTabs"];
 
 const icons: Record<string, string> = Object.fromEntries([
   "arrow-left",

@@ -1,4 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { build } from "vite";
 import { describe, expect, it } from "vitest";
 import { verifyBuiltPackageExports } from "../../internal/test-utils/built-package-exports.js";
 
@@ -61,7 +63,7 @@ const sourceStylesheet = readFileSync(new URL("../styles.css", import.meta.url),
 
 // The root holds every component. An entry of its own is only for parts whose dependencies a chat page must not load, and
 // for modules that load without the components: the theme, which apps import from nuxt.config, and the share links.
-const publicEntries = [".", "./diffs", "./file-tree", "./headless", "./highlight", "./markdown-editor", "./motion", "./motion/core", "./nuxt", "./playground", "./theme", "./vite", "./workspace"];
+const publicEntries = [".", "./diffs", "./editor", "./file-tree", "./headless", "./highlight", "./markdown", "./markdown-editor", "./motion", "./motion/core", "./nuxt", "./playground", "./theme", "./vite", "./workspace"];
 
 describe("@vite-hub/ui package contract", () => {
   it("exposes the documented entrypoints", () => {
@@ -76,7 +78,6 @@ describe("@vite-hub/ui package contract", () => {
       // The ui-sdk editor parts' drag handle and its placement.
       "@floating-ui/dom": { optional: true },
       "@iconify-json/lucide": { optional: true },
-      // MarkdownEditor's Tiptap, only for apps that import @vite-hub/ui/markdown-editor.
       "@tiptap/core": { optional: true },
       "@tiptap/extension-drag-handle": { optional: true },
       "@tiptap/extension-drag-handle-vue-3": { optional: true },
@@ -129,10 +130,32 @@ describe("@vite-hub/ui package contract", () => {
   it("keeps Tiptap out of the root barrel and its own dependency", () => {
     const dist = new URL("../dist/", import.meta.url);
     expect(readFileSync(new URL("index.js", dist), "utf8")).not.toContain("@tiptap/");
-    // Bundled Tiptap would be a second copy beside the one Nuxt UI's editor menus use.
-    const editor = readdirSync(dist).find((name) => /^markdown-editor-[^/]+\.js$/.test(name));
-    expect(editor && readFileSync(new URL(editor, dist), "utf8")).toMatch(/from\s*"@tiptap\/vue-3"/);
+    // Bundled Tiptap would be a second copy beside the one the app installs.
+    expect(readFileSync(new URL("markdown-editor.js", dist), "utf8")).toMatch(/from\s*"@tiptap\/vue-3"/);
   });
+
+  it("builds a Chat consumer without Nuxt UI or editor peers", async () => {
+    const entry = "\0chat-consumer";
+    await build({
+      configFile: false,
+      logLevel: "silent",
+      build: { write: false, minify: false, rolldownOptions: { input: entry } },
+      plugins: [{
+        name: "chat-consumer",
+        enforce: "pre",
+        resolveId(id) {
+          if (id === entry) return id;
+          if (id === "@vite-hub/ui") return fileURLToPath(new URL("../dist/index.js", import.meta.url));
+          if (/^@(?:nuxt\/ui(?:\/|$)|tiptap\/)/.test(id)) this.error(`Chat must not resolve ${id}`);
+          return undefined;
+        },
+        load(id) {
+          if (id === entry) return 'import { Chat } from "@vite-hub/ui"; document.title = Chat.name;';
+          return undefined;
+        },
+      }],
+    });
+  }, 30_000);
 
   it("keeps KaTeX out of the global stylesheet", () => {
     expect(sourceStylesheet).not.toContain("katex");

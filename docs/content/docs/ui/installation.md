@@ -33,27 +33,19 @@ The styled components render ui-sdk components by default, so they need no Nuxt 
 Install the package and its peers:
 
 ```bash [commands/install-nuxt]
-pnpm add vite-hub @vite-hub/ui @nuxt/ui ai tailwindcss vue @iconify-json/lucide
+pnpm add vite-hub @vite-hub/ui @vite-hub/kit ai vue
 ```
 
-Add Nuxt UI and ViteHub to `nuxt.config.ts`. Register Nuxt UI first:
+Add ViteHub and the stylesheets to `nuxt.config.ts`:
 
 ```ts [nuxt/nuxt.config.ts]
 export default defineNuxtConfig({
-  modules: ["@nuxt/ui", "vite-hub/nuxt"],
-  css: ["~/assets/css/main.css"],
+  modules: ["vite-hub/nuxt"],
+  css: ["@vite-hub/kit/styles/tokens.css", "@vite-hub/kit/styles/default.css", "vite-hub/ui/styles.css"],
 });
 ```
 
-Load Tailwind CSS, Nuxt UI, and the package styles in this order:
-
-```css [nuxt/assets/css/main.css]
-@import "tailwindcss";
-@import "@nuxt/ui";
-@import "vite-hub/ui/styles.css";
-```
-
-`vite-hub/nuxt` auto-imports every public component, for example `Chat`, `Markdown`, and `Trace`. It also adds their icons to the `@nuxt/icon` client bundle. The components render ui-sdk components by default. To keep Nuxt UI's look, pass the Nuxt UI components, as [Nuxt UI components](#nuxt-ui-components) shows. You do not register a Vue plugin. The stylesheet stays an explicit import, so you choose where it loads.
+`vite-hub/nuxt` auto-imports public components such as `Chat`, `Markdown`, and `Trace`, and installs their runtime plugin. The components render ui-sdk parts by default. If you already use Nuxt UI and want to keep its look, use [Nuxt UI components](#nuxt-ui-components) and keep your Nuxt UI stylesheet instead of loading the kit family.
 
 For explicit imports, import every component from `vite-hub/ui`. A production build keeps only the components that the app uses. Only `MarkdownEditor` (`vite-hub/ui/markdown-editor`) and the workspace parts (`vite-hub/ui/workspace`) have their own entries, because their dependencies are large. The theme (`vite-hub/ui/theme`) and the share links (`vite-hub/ui/playground`) have their own too, because they load without the components.
 
@@ -144,7 +136,6 @@ export default defineNuxtConfig({
     public: {
       viteHubUI: {
         defaults: {
-          markdown: { class: "vh-typeset vh-typeset-chat" },
           messageScroller: { edgeThreshold: 8, previousItemPeek: 64 },
         },
       },
@@ -157,7 +148,6 @@ export default defineNuxtConfig({
 app.use(
   createViteHubUI({
     defaults: {
-      markdown: { class: "vh-typeset vh-typeset-chat" },
       messageScroller: { edgeThreshold: 8, previousItemPeek: 64 },
     },
   }),
@@ -166,7 +156,6 @@ app.use(
 
 | Default                            | Initial value                | Used by                                |
 | ---------------------------------- | ---------------------------- | -------------------------------------- |
-| `markdown.class`                   | `vh-typeset vh-typeset-chat` | `Markdown`                        |
 | `messageScroller.edgeThreshold`    | `8`                          | `Chat` when its prop is not set   |
 | `messageScroller.previousItemPeek` | `64`                         | `Chat` when its prop is not set   |
 
@@ -176,25 +165,23 @@ Read the defaults in your components with `useViteHubUI()`.
 
 The parts render a few components by Nuxt UI's names, such as `UButton`, `UModal`, and `UTooltip`. By default these are ui-sdk components, which load on the first render of a part. A Nuxt UI app keeps Nuxt UI's look when it passes the Nuxt UI components. `@nuxt/ui/vue-plugin` registers no components, so pass them by name:
 
+Register overrides in a Nuxt app plugin instead of installing ViteHub's Vue plugin a second time. This preserves the runtime defaults, icons, and motion settings.
+
 ```ts [nuxt/components/plugins/vitehub-ui.ts]
-import { createViteHubUI } from "vite-hub/ui";
+import { defineNuxtPlugin } from "nuxt/app";
 import { defineAsyncComponent } from "vue";
 
 export default defineNuxtPlugin((nuxtApp) => {
-  nuxtApp.vueApp.use(createViteHubUI({
-    components: {
-      UButton: defineAsyncComponent(() => import("@nuxt/ui/components/Button.vue")),
-      UIcon: defineAsyncComponent(() => import("@nuxt/ui/components/Icon.vue")),
-      UModal: defineAsyncComponent(() => import("@nuxt/ui/components/Modal.vue")),
-      UTooltip: defineAsyncComponent(() => import("@nuxt/ui/components/Tooltip.vue")),
-    },
-  }));
+  nuxtApp.vueApp.component("UButton", defineAsyncComponent(() => import("@nuxt/ui/components/Button.vue")));
+  nuxtApp.vueApp.component("UIcon", defineAsyncComponent(() => import("@nuxt/ui/components/Icon.vue")));
+  nuxtApp.vueApp.component("UModal", defineAsyncComponent(() => import("@nuxt/ui/components/Modal.vue")));
+  nuxtApp.vueApp.component("UTooltip", defineAsyncComponent(() => import("@nuxt/ui/components/Tooltip.vue")));
 });
 ```
 
 The names are `UButton`, `UDropdownMenu`, `UEditorDragHandle`, `UEditorSuggestionMenu`, `UEditorToolbar`, `UIcon`, `UInput`, `UModal`, `UTabs`, and `UTooltip`. In Vue with Vite, add `@nuxt/ui/vite` before `viteHubUI()` and take `UIcon` from `@nuxt/ui/runtime/vue/components/Icon.vue`.
 
-A part uses the component given here first, then a global one with the same name from `app.component()`, then the ui-sdk one.
+A part uses an override passed to `createViteHubUI({ components })` first, then a global one from `app.component()` as shown above, then the ui-sdk one.
 
 ## Icons
 

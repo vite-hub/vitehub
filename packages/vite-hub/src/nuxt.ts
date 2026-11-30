@@ -32,7 +32,7 @@ import { mergeGeneratedSourceNitroConfig, type GeneratedSourceHandler } from "@v
 import { createLogger, mergeConfig } from "vite"
 
 import { isIncludedNitroPlugin } from "@vite-hub/internal/build/included-nitro-registry"
-import { applyCloudflareNodeCompatOptOut, cloudflareResourceScope, resolveDeploymentIdentity, resolveSandboxTaskDriver, viteHubPlugins, type ViteHubOptions } from "./plugins.ts"
+import { applyCloudflareNodeCompatOptOut, cloudflareResourceScope, resolveCloudflareNames, resolveDeploymentIdentity, resolveSandboxTaskDriver, viteHubPlugins, type ViteHubOptions } from "./plugins.ts"
 import { installBrowserErrorsNuxt } from "./browser-errors-vite.ts"
 import { installStaleChunkReloadNuxt, staleChunkReloadPluginName } from "./stale-chunk-reload.ts"
 import { markCmsPresetFeaturesResolved, resolveCmsPresetFeatures } from "./internal/cms-preset-features.ts"
@@ -898,14 +898,11 @@ type ViteHubNuxtModule = {
  * they must not receive a plugin that imports it.
  */
 async function installViteHubUIRuntime(nuxt: NuxtLike): Promise<void> {
-  if (!nuxt.hook || !isPackageInstalled("@nuxt/ui")) return
+  if (!nuxt.hook) return
   const ui = await importOptionalOwner("@vite-hub/ui", () => import("@vite-hub/ui/nuxt"))
   if (!ui) return
   const hook = nuxt.hook
   nuxt.hook("modules:done", () => {
-    // The package can be present for the Console alone. Only Nuxt UI's module generates its component themes.
-    // Wait until every module has installed, including modules that enable Nuxt UI after vite-hub/nuxt.
-    if (!nuxt.options._installedModules?.some(({ meta }) => meta.name === "@nuxt/ui")) return
     ui.addViteHubUIRuntime({
       hook: (name, callback) => Reflect.apply(hook, nuxt, [name, callback]),
       options: {
@@ -1225,9 +1222,12 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     )
     // Cloudflare SQLite Definitions default to D1 unless a driver is explicit.
     const defaultD1 = plan.host === "cloudflare" && !("driver" in databaseOptions) && !definitions.onlyPostgres
-    const databaseName = defaultD1 && !definitions.found && databaseOptions.databaseName === undefined && !hasCompleteNitroD1Binding(nuxt.options.nitro, databaseOptions.binding ?? "DB")
-      ? cloudflareResourceScope(resolveDeploymentIdentity(viteRoot, options.name, process.env.WRANGLER_CI_OVERRIDE_NAME).name)
-      : undefined
+    let databaseName: string | undefined
+    if (defaultD1 && !definitions.found && databaseOptions.databaseName === undefined && !hasCompleteNitroD1Binding(nuxt.options.nitro, databaseOptions.binding ?? "DB")) {
+      const workersBuildsName = process.env.WRANGLER_CI_OVERRIDE_NAME
+      const identity = resolveDeploymentIdentity(viteRoot, options.name, workersBuildsName)
+      databaseName = cloudflareResourceScope(resolveCloudflareNames(identity, rootDir, workersBuildsName).resourceScope)
+    }
     const { hubDatabase: hubDatabaseNuxt } = requireOptionalOwner(await importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/nuxt")), options.connections ? "connections" : "database")
     await hubDatabaseNuxt(defaultD1 ? { driver: "cloudflare", ...databaseOptions, ...databaseName ? { databaseName } : {} } : databaseOptions)(undefined, nuxt)
   }
@@ -1743,7 +1743,6 @@ viteHubNuxtModule.getModuleDependencies = async (nuxt) => {
   startPackageChecks()
   const image = nuxtImageProviderDependency((nuxt as { options?: Parameters<typeof nuxtImageProviderDependency>[0] } | undefined)?.options ?? {})
   const content = await resolveNuxtContentDatabaseDependencies(nuxt)
-  if (!isPackageInstalled("@nuxt/ui")) return { ...content, ...image }
   const ui = await importOptionalOwner("@vite-hub/ui", () => import("@vite-hub/ui/nuxt"))
   return { ...ui?.viteHubUIIconDependencies, ...content, ...image }
 }

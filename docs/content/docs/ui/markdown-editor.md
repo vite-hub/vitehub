@@ -1,19 +1,23 @@
 ---
 title: Markdown Editor
-description: "Edit Markdown with comark-ui's editor and its ui-sdk menus. Pasted, dropped, and picked files upload to Blob with a placeholder that shows the percentage."
+description: "Edit Markdown with comark-ui's editor and the ui-sdk menus. Pasted, dropped, and picked files upload to Blob with a placeholder that shows the percentage."
 navigation.order: 36
 navigation.group: Collaboration
 icon: i-lucide-notebook-pen
 ---
 
-`MarkdownEditor` edits Markdown with [comark-ui's editor](https://comark-ui.onmax.me/guide/editor/). Comark syntax stays intact on save. A document it can't save unchanged opens read-only. The ui-sdk set adds the bubble toolbar, "/" menu, and drag handle, or Nuxt UI's when the app passes them. The text uses the [Markdown](/docs/ui/markdown) typeset, so editing looks like reading.
+`MarkdownEditor` edits Markdown with [comark-ui's editor](https://comark-ui.onmax.me/guide/editor/). Comark syntax stays intact on save. A document it can't save unchanged opens read-only. The ui-sdk parts supply the bubble toolbar, "/" menu, and drag handle unless the app overrides them. The text uses the [Markdown](/docs/ui/markdown) typeset, so editing looks like reading.
 
 ::example{name="MarkdownEditorExample" reset height=8}
 ::
 
 ## Installation
 
-Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. Also install the Tiptap packages, at 3.31.4 or a later 3.x: `@tiptap/core`, `@tiptap/pm`, `@tiptap/vue-3`, `@tiptap/starter-kit`, `@tiptap/extension-image`, `@tiptap/extension-list`, and `@tiptap/extension-table`. The default drag handle also needs `@tiptap/extension-drag-handle`, `@tiptap/extension-drag-handle-vue-3`, and `@floating-ui/dom`.
+Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. Also install the Tiptap packages, at 3.31.4 or a later 3.x: `@tiptap/core`, `@tiptap/pm`, `@tiptap/vue-3`, `@tiptap/starter-kit`, `@tiptap/extension-image`, `@tiptap/extension-list`, `@tiptap/extension-table`, `@tiptap/extension-drag-handle`, `@tiptap/extension-drag-handle-vue-3`, and `@floating-ui/dom`. Or add the `@vitehub/markdown-editor` registry item, which adds them for you:
+
+```sh
+npx shadcn-vue@latest add @vitehub/markdown-editor
+```
 
 Import the component from its own entry. It is not in `vite-hub/ui`, so pages that only render Markdown don't load Tiptap:
 
@@ -34,7 +38,7 @@ const markdown = ref("# Release notes\n");
 </script>
 
 <template>
-  <MarkdownEditor v-model="markdown" upload="/api/uploads" @upload-error="(error, file) => console.error(file.name, error)" />
+  <MarkdownEditor v-model="markdown" upload="/api/uploads" @error="({ error, file }) => console.error(file.name, error)" />
 </template>
 ```
 
@@ -72,10 +76,11 @@ The keyboard edits text and moves through the "/" menu. The bubble toolbar shows
 | Prop | Description |
 | --- | --- |
 | `modelValue` | The Markdown, bound with `v-model`. |
+| `defaultValue` | The first Markdown when there is no `v-model`. |
 | `editor` | A Tiptap editor to use instead of `modelValue`. Read once, at mount. |
 | `upload` | A Blob upload route, or `(file, progress) => Promise<url>` for other storage. `progress` takes 0 to 1. |
 | `accept` | Files to take. Images, video, and audio by default. |
 | `plugins` | The parse plugins the page renders with, so a document that needs them opens read-only. |
 | `extensions` | More Tiptap extensions for the editor bound to `modelValue`. |
 
-`upload-error` fires with the error and file when an upload fails. Its placeholder is gone by then. A string `upload` uses `blobUpload(route)`.
+`error` fires with `{ error, file }` when an upload fails. Its placeholder is gone by then. A string `upload` uses `blobUpload(route)`.

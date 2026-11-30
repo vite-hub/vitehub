@@ -7,24 +7,20 @@ navigation.group: Start
 icon: i-lucide-arrow-right-left
 ---
 
-The [AI components](/docs/ui/ai-components) render ui-sdk components by default, so they need no Nuxt UI. A Nuxt UI app can keep its look: pass the Nuxt UI components to `createViteHubUI({ components })`, as the ViteHub Console and these docs do for now. You can add ui-sdk parts to a Nuxt UI app one page at a time.
+The [AI components](/docs/ui/ai-components) render ui-sdk components by default, so they need no Nuxt UI. A Nuxt UI app can keep its look by registering Nuxt UI overrides in an app plugin, as these docs do. You can add ui-sdk parts to a Nuxt UI app one page at a time.
 
 ## Works today
 
 - **AI components with Nuxt UI's look.** Pass the Nuxt UI components by name, and the parts render them instead of the ui-sdk ones:
 
   ```ts [nuxt/plugins/vitehub-ui.ts]
-  import { createViteHubUI } from "vite-hub/ui";
+  import { defineNuxtPlugin } from "nuxt/app";
   import { defineAsyncComponent } from "vue";
 
   export default defineNuxtPlugin((nuxtApp) => {
-    nuxtApp.vueApp.use(createViteHubUI({
-      components: {
-        UButton: defineAsyncComponent(() => import("@nuxt/ui/components/Button.vue")),
-        UModal: defineAsyncComponent(() => import("@nuxt/ui/components/Modal.vue")),
-        UTooltip: defineAsyncComponent(() => import("@nuxt/ui/components/Tooltip.vue")),
-      },
-    }));
+    nuxtApp.vueApp.component("UButton", defineAsyncComponent(() => import("@nuxt/ui/components/Button.vue")));
+    nuxtApp.vueApp.component("UModal", defineAsyncComponent(() => import("@nuxt/ui/components/Modal.vue")));
+    nuxtApp.vueApp.component("UTooltip", defineAsyncComponent(() => import("@nuxt/ui/components/Tooltip.vue")));
   });
   ```
 

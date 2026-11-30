@@ -141,16 +141,15 @@ describe("public package export contracts", () => {
     expect(plugin?.optionalDeclarationPeers).toEqual(["vite"])
   })
 
-  it("classifies MarkdownEditor's eager editor peers", () => {
+  it("classifies MarkdownEditor's eager editor peers, without Nuxt UI", () => {
     const manifest = readPackageManifest("ui")
-    const contract = publicPackageExportContracts.find(contract => contract.specifier === "@vite-hub/ui/markdown-editor")
-    for (const peer of Object.keys(manifest.peerDependencies || {}).filter(name => name.startsWith("@tiptap/"))) {
-      if (peer === "@tiptap/extension-drag-handle" || peer === "@tiptap/extension-drag-handle-vue-3") {
-        expect(contract?.optionalRuntimePeers).not.toContain(peer)
-      } else {
-        expect(contract?.optionalRuntimePeers, `${peer} is needed to import the editor`).toContain(peer)
+    for (const specifier of ["@vite-hub/ui/editor", "@vite-hub/ui/markdown-editor"]) {
+      const contract = publicPackageExportContracts.find(contract => contract.specifier === specifier)
+      for (const peer of Object.keys(manifest.peerDependencies || {}).filter(name => name === "@floating-ui/dom" || name.startsWith("@tiptap/"))) {
+        expect(contract?.optionalRuntimePeers, `${peer} is needed to import ${specifier}`).toContain(peer)
+        expect(contract?.optionalDeclarationPeers, `${peer} is needed to typecheck ${specifier}`).toContain(peer)
       }
-      expect(contract?.optionalDeclarationPeers, `${peer} is needed to typecheck the editor`).toContain(peer)
+      expect(contract?.optionalRuntimePeers, specifier).not.toContain("@nuxt/ui")
     }
   })
 

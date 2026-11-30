@@ -759,6 +759,7 @@ export async function buildVercelNativeWorkflowOutput(rootDir: string, definitio
           keepNames: true,
           platform: "node",
           plugins: [
+            createViteHubEntrySideEffectsPlugin(),
             createVercelStepAliasPlugin(aliases),
             createPseudoPackagePlugin(),
             createOptionalPackagesEsbuildPlugin(rootDir),
@@ -866,6 +867,25 @@ function createVercelStepAliasPlugin(aliases: Record<string, string>): EsbuildPl
   }
 }
 
+function createViteHubEntrySideEffectsPlugin(): EsbuildPlugin {
+  return {
+    name: "vitehub-workflow-entry-side-effects",
+    setup(build) {
+      build.onResolve({ filter: /^vite-hub(?:\/|$)/ }, async (args) => {
+        if (args.pluginData?.vitehubWorkflowEntryResolved) return
+        const result = await build.resolve(args.path, {
+          importer: args.importer,
+          kind: args.kind,
+          namespace: args.namespace,
+          resolveDir: args.resolveDir,
+          pluginData: { ...args.pluginData, vitehubWorkflowEntryResolved: true },
+        })
+        return result.errors.length ? result : { ...result, sideEffects: true }
+      })
+    },
+  }
+}
+
 function resolveWorkflowUserAppEntry(rootDir: string, entry: true | string) {
   return resolveUserAppEntry(rootDir, entry === true ? {} : { names: [entry] })
 }
@@ -934,6 +954,7 @@ interface GenerateProviderOutputsOptions {
   serverDirs?: string[]
   serverFunctionName?: string
   nitroServer?: boolean
+  nitroAliases?: Record<string, string>
   nativeOutputInNitro?: boolean
   sourceRootDir?: string
   includeUserAppEntry?: boolean | string
@@ -1922,6 +1943,14 @@ export function assertVercelWorkflowsRunNatively(definitions: DiscoveredWorkflow
   }
 }
 
+export function resolveVercelNativeWorkflowAliases(providerAliases: Record<string, string>, nitroAliases: Record<string, string> = {}): Record<string, string> {
+  return {
+    ...nitroAliases,
+    ...providerAliases,
+    ...Object.fromEntries(Object.entries(nitroAliases).filter(([find]) => find.startsWith("@vite-hub/") || find.startsWith("#vitehub/"))),
+  }
+}
+
 export async function writeNitroVercelNativeWorkflowOutput(rootDir: string, artifacts: GeneratedWorkflowArtifacts, aliases: Record<string, string>, bundleDefines: Record<string, string>): Promise<void> {
   await withProviderDeploymentOutputLock(rootDir, async () => {
     assertVercelWorkflowsRunNatively(artifacts.providerDefinitions)
@@ -2046,10 +2075,10 @@ async function generateProviderOutputsWithinLock(
       handler: publishedSource(definition.handler),
       ...(definition.steps ? { steps: definition.steps.map(publishedSource) } : {}),
     }))
-    const nativeAliases = Object.fromEntries(Object.entries({
+    const nativeAliases = Object.fromEntries(Object.entries(resolveVercelNativeWorkflowAliases({
       ...options.providerImportAliases,
       ...options.providerRuntimeImportAliases?.vercel,
-    }).map(([alias, target]) => [alias, publishedSource(target)]))
+    }, options.nitroAliases)).map(([alias, target]) => [alias, publishedSource(target)]))
     if (!options.nativeOutputInNitro && vercelWorkflow && hasVercelNativeWorkflowEntry(options.rootDir, nativeDefinitions, nativeAliases, artifacts.vercelNativeFiles)) {
       assertNoExternalCanonicalWorkflowOutput(previousNativeOutput)
     }
