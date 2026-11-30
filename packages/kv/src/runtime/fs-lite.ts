@@ -16,6 +16,7 @@ const layoutRecordName = ".unstorage-tmp-vitehub-layout-v1"
 const layoutMarkerName = ".unstorage-tmp-vitehub-record"
 const keyPrefix = "key-"
 const canonicalInteger = /^(?:0|-?[1-9]\d{0,15})$/
+const lockRetries = { retries: 100, minTimeout: 20, maxTimeout: 100 }
 
 function fileName(key: string): string {
   return keyPrefix + key.replace(/[%:]/g, encodeURIComponent)
@@ -88,7 +89,7 @@ async function migrateKeys(root: string): Promise<string> {
       await rm(temporary, { force: true })
     }
   }
-  const release = await lock(layout, { lockfilePath: join(layout, "lock"), retries: { retries: 100, minTimeout: 20, maxTimeout: 100 } })
+  const release = await lock(layout, { lockfilePath: join(layout, "lock"), retries: lockRetries })
   try {
     for (const candidate of candidates) {
       if (candidate !== layout) await rm(candidate, { force: true, recursive: true })
@@ -129,6 +130,64 @@ async function migrateKeys(root: string): Promise<string> {
   }
 }
 
+interface LockedTask {
+  runAndReturnSettle(): Promise<() => void>
+  fail(error: unknown): void
+}
+
+const maxTasksPerLock = 100
+const folderQueues = new Map<string, LockedTask[]>()
+
+function queueUnderFolderLock<T>(layout: string, operation: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolveTask, rejectTask) => {
+    const task: LockedTask = {
+      runAndReturnSettle: async () => {
+        try {
+          const value = await operation()
+          return () => resolveTask(value)
+        }
+        catch (error) {
+          return () => rejectTask(error)
+        }
+      },
+      fail: rejectTask,
+    }
+    const queue = folderQueues.get(layout)
+    if (queue) {
+      queue.push(task)
+      return
+    }
+    const created = [task]
+    folderQueues.set(layout, created)
+    void drainFolderQueue(layout, created)
+  })
+}
+
+async function drainFolderQueue(layout: string, queue: LockedTask[]): Promise<void> {
+  while (queue.length) {
+    const tasks = queue.splice(0, maxTasksPerLock)
+    let release: () => Promise<void>
+    try {
+      release = await lock(layout, { lockfilePath: join(layout, "lock"), retries: lockRetries })
+    }
+    catch (error) {
+      for (const task of tasks) task.fail(error)
+      continue
+    }
+    const settles: (() => void)[] = []
+    for (const task of tasks) settles.push(await task.runAndReturnSettle())
+    try {
+      await release()
+    }
+    catch (error) {
+      for (const task of tasks) task.fail(error)
+      continue
+    }
+    for (const settle of settles) settle()
+  }
+  folderQueues.delete(layout)
+}
+
 function ttlMilliseconds(ttl: number): number {
   if (!Number.isFinite(ttl) || ttl <= 0) throw kvErrorDiagnostics.KV_INVALID_TTL()
   const ms = Math.ceil(ttl * 1000)
@@ -158,11 +217,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     return Number.isSafeInteger(expiresAt) ? expiresAt : undefined
   }
 
-  async function synchronized<T>(operation: () => Promise<T>): Promise<T> {
-    const release = await lock(layout, { lockfilePath: join(layout, "lock"), retries: { retries: 100, minTimeout: 20, maxTimeout: 100 } })
-    try { return await operation() }
-    finally { await release() }
-  }
+  const synchronized = <T>(operation: () => Promise<T>): Promise<T> => queueUnderFolderLock(layout, operation)
 
   async function writeExpiry(key: string, expiresAt: number | undefined): Promise<void> {
     if (expiresAt === undefined) {
