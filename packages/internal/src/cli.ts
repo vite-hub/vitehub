@@ -10,6 +10,19 @@ import type { ProvisionProvider, ProvisionStep } from "./provision.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { isPlainObject } from "./object.ts"
 
+const missingCliVite = Symbol.for("vitehub.cli.missing-vite")
+
+export function rethrowCliViteImportError(error: unknown, importer: string): never {
+  if (error instanceof Error && Reflect.get(error, "code") === "ERR_MODULE_NOT_FOUND" && error.message === `Cannot find package 'vite' imported from ${importer}`) {
+    Object.assign(error, { [missingCliVite]: true })
+  }
+  throw error
+}
+
+export function isCliViteMissing(error: unknown): boolean {
+  return error instanceof Error && Reflect.get(error, missingCliVite) === true
+}
+
 /** Validate an explicit `--url` before sending a Console request. The caller adds the RPC path. */
 export function appUrlError(url: string): string | undefined {
   let base: URL
@@ -57,7 +70,18 @@ export type ViteHubCliSpawn = (
   options?: ViteHubCliSpawnOptions,
 ) => Promise<ViteHubCliSpawnResult>
 
+/** Where a call to an app goes through the Console: the operation endpoint of the app's Console project, and the token of `vitehub login`. */
+export interface ViteHubCliConsoleRoute {
+  authorization: string
+  target: string
+}
+
 export interface ViteHubCliContext extends ViteHubCliStreams {
+  /**
+   * Finds the app at `url` in the Console of `vitehub login` and returns the route that lets the Console sign the call.
+   * Returns nothing when the command must call the app directly, such as when a `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` is set.
+   */
+  consoleRoute?: (url: string, signal: AbortSignal) => Promise<ViteHubCliConsoleRoute | undefined>
   cwd: string
   env: NodeJS.ProcessEnv
   /** Replaces `fetch` for commands that call a running app, so tests need no server. */

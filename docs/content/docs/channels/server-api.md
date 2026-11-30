@@ -65,7 +65,7 @@ The handler returns a result like this:
 }
 ```
 
-For each send, Channels tries to write `outbound.started` and either `outbound.completed` or `outbound.failed` JSON events under the `vitehub.channel.send` scope. Input checks and definition loading return before logging starts. Logging is best effort, and a logging failure does not change the result.
+For each send, Channels tries to write `outbound.started` and either `outbound.completed` or `outbound.failed` JSON events under the `vitehub.channel.send` scope. Input checks and definition loading return before logging starts. Logging is best effort, and a logging failure does not change the result. In development (`NODE_ENV=development`, as in `vite dev` and `nuxt dev`), Channels prints one readable line for each finished send instead, such as `[channels] release: sent with slack, message 123 (delivery …)`.
 
 The events include `deliveryId`, the Channel, the adapter `kind`, and, when available, the provider message ID or the error message. ViteHub leaves out the message text and the options. Failed events include up to 2,000 characters of the thrown error message, so adapters must remove credentials and message content from provider errors before they throw.
 
@@ -251,6 +251,53 @@ Set `thread.root` on the first send so the temporary message is a reply, not the
 ViteHub stores the new receipt, then deletes the old message. A failed delete returns the error, and a retry with the same options deletes again. A message the platform no longer has counts as deleted.
 
 ViteHub stores roots and receipts in KV under the channel name, such as `teams:` or `slack:`, and keeps them until you remove them. Sends with the same key run one after another within one process. Two processes that send with the same new key at the same time can each post a root, so keep one sender per key or one replica.
+
+## Draw a chat page for a demo
+
+`renderSimulatorPage()` from `vite-hub/channels/simulator` returns a full HTML page that looks like a direct message with a bot in Slack, Discord, Microsoft Teams, or Telegram. [Simulated Agent Channels](/docs/agents/channels#try-channels-without-credentials) serve the same page. It needs no Vue and no Agent, so it also works for a demo on a landing page or in docs.
+
+::example{name="ChatSimulatorExample" height=30 flush}
+::
+
+Pick a chat app above the page. In an iframe, the page shows only the chat, as here. Opened as its own page, it also shows the app's sidebars.
+
+`@vite-hub/channels` is an optional peer of `vite-hub`. Install it to import `vite-hub/channels/simulator`:
+
+```bash
+pnpm add @vite-hub/channels
+```
+
+```ts [server/routes/demo/[platform].get.ts]
+import { defineEventHandler, getRouterParam, HTTPError } from 'h3'
+import { isSimulatorPlatform, renderSimulatorPage, simulatorPlatforms } from 'vite-hub/channels/simulator'
+
+export default defineEventHandler((event) => {
+  const platform = getRouterParam(event, 'platform') ?? ''
+  if (!isSimulatorPlatform(platform)) throw new HTTPError({ status: 404 })
+  const page = renderSimulatorPage({
+    agent: 'Support Bot',
+    platform,
+    messages: [
+      { role: 'user', text: 'My invoice shows the wrong address.' },
+      { role: 'assistant', text: 'I updated it. The **new invoice** is in your inbox.' },
+    ],
+    links: simulatorPlatforms.map(name => ({ platform: name, href: `/demo/${name}`, current: name === platform })),
+  })
+  return new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+})
+```
+
+| Option | Value |
+| --- | --- |
+| `agent` | The name of the bot. |
+| `platform` | `"slack"`, `"discord"`, `"teams"`, or `"telegram"`. |
+| `messages` | Optional. The messages that the page shows when it opens, each with `role`, `text`, and an optional `at` date. Bold, italic, links, code, lists, and quotes render as Markdown. |
+| `route` | Optional. An AI SDK chat route. The page POSTs the whole conversation to it, the opening messages first, and streams the reply. Without it, the message box is off. |
+| `links` | Optional. Links in the top bar, each with `platform`, `href`, an optional `name` shown in brackets, and `current` for this page. The bar shows with two or more links. |
+| `theme` | Optional. `"dark"` or `"light"`. Without it, the page follows the system theme. Set it for an iframe on a site with its own theme switch, as here, because a browser gives the iframe the system theme. |
+| `user` | Optional. The name of the person who chats. Defaults to `You`. |
+
+The page uses no logo, font, or asset of the chat app and loads nothing from the network. A strip at the top says that it is an unofficial simulator. In an iframe, it hides the app chrome and posts `{ type: 'vitehub:channel-reply' }` to its parent when a reply ends.
 
 ## Errors
 

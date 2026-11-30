@@ -1,19 +1,24 @@
 import { readFile } from "node:fs/promises"
+import { stripVTControlCharacters } from "node:util"
 
+import { abortable } from "@vite-hub/internal/abort"
 import { createVercelProvisionClient } from "@vite-hub/internal/provision"
 import { join } from "pathe"
 
+import { cliErrorDiagnostics } from "../../error-diagnostics.ts"
+import { setupExitCodes, setupFailure } from "../envelope.ts"
 import { createDeployRun, hostCli, hostCliFailed, hostListFailed, isoTime, isRecord, lastJsonObject, optionalString } from "./host.ts"
 
 import type { ViteHubCliContext } from "@vite-hub/internal/cli"
+import type { SetupLink } from "../link.ts"
 import type { DeployAdapter, DeployContext, DeployResult, HostDeployment, HostDeploymentSource, HostEnv, HostEnvContext, ListDeployments } from "./host.ts"
 
 /** Check the CLI's saved session without reading its auth files or exposing a token. */
-export async function hasVercelLogin(root: string, context: ViteHubCliContext): Promise<boolean> {
+export async function hasVercelLogin(root: string, context: ViteHubCliContext, signal?: AbortSignal): Promise<boolean> {
   try {
     const [command, ...args] = hostCli("vercel", "vercel", root, context.env)
     const run = context.runHostCli ?? createDeployRun(context.stderr, [])
-    const result = await run(command, [...args, "whoami"], { cwd: root, env: context.env })
+    const result = await abortable(signal, "Vercel login check timed out", () => run(command, [...args, "whoami"], { cwd: root, env: context.env, ...(signal ? { signal } : {}) }))
     return result.exitCode === 0
   }
   catch {
@@ -34,10 +39,32 @@ async function readClaim(root: string): Promise<DeployResult["claim"]> {
   return { url, ...(typeof value.expiresAt === "number" ? { expiresAt: new Date(value.expiresAt).toISOString() } : {}) }
 }
 
+function vercelScope(env: NodeJS.ProcessEnv): string | undefined {
+  return optionalString(env.VERCEL_TEAM_ID?.trim()) ?? optionalString(env.VERCEL_ORG_ID?.trim())
+}
+
+export async function vercelDeployLink(root: string, name: string, link: SetupLink | undefined, env: NodeJS.ProcessEnv): Promise<SetupLink> {
+  const target: SetupLink = link ?? { host: "vercel", project: { name }, verified: false, linkedAt: "" }
+  const scope = target.account?.id ?? vercelScope(env)
+  const file = await readFile(join(root, ".vercel", "project.json"), "utf8").catch((error: unknown) => {
+    if (isRecord(error) && error.code === "ENOENT") return undefined
+    throw error
+  })
+  const folder: unknown = file === undefined ? undefined : JSON.parse(file)
+  if (isRecord(folder)) {
+    const folderScope = optionalString(folder.orgId)
+    const folderId = optionalString(folder.projectId)
+    const matchesProject = target.project.id ? target.project.id === folderId : folder.projectName === name
+    if (folderScope && folderId && matchesProject && (!scope || scope === folderScope)) {
+      return { ...target, account: target.account ?? { id: folderScope }, project: { id: folderId, name } }
+    }
+  }
+  return scope && !target.account ? { ...target, account: { id: scope } } : target
+}
+
 export function vercelAdapter(context: DeployContext): DeployAdapter {
   const vercel = hostCli("vercel", "vercel", context.root, context.env)
-  const credentialTeam = context.credentials.ok ? context.credentials.teamId : optionalString(context.env.VERCEL_TEAM_ID?.trim()) ?? optionalString(context.env.VERCEL_ORG_ID?.trim())
-  const team = (context.link?.host === "vercel" ? context.link.account?.id : undefined) ?? credentialTeam
+  const team = context.link?.account?.id ?? vercelScope(context.env)
   const project = context.link?.host === "vercel" ? context.link.project.id ?? context.projectName : context.projectName
   const target = context.temporary ? [] : ["--project", project, ...(team ? ["--scope", team] : [])]
   const run = (args: readonly string[], options: { stdin?: string, show?: boolean } = {}) =>
@@ -45,9 +72,12 @@ export function vercelAdapter(context: DeployContext): DeployAdapter {
 
   return {
     async deploy() {
-      const args = ["deploy", "--prebuilt", "--yes", "--json", ...(context.preview ? [] : ["--prod"])]
+      const args = ["deploy", "--prebuilt", "--yes", "--json", ...(context.preview ? ["--environment", "preview"] : ["--prod"])]
       if (context.temporary) args.push("--temporary")
-      else args.push(...target, "--create-if-missing")
+      else {
+        args.push(...target)
+        if (!context.preview) args.push("--create-if-missing")
+      }
       if (context.commit) args.push("--meta", `vitehubCommit=${context.commit.sha}`, "--meta", `vitehubDirty=${context.commit.dirty}`)
       const result = await run(args, { show: true })
       if (result.exitCode !== 0) throw hostCliFailed("vercel deploy", result, context.secrets)
@@ -58,7 +88,35 @@ export function vercelAdapter(context: DeployContext): DeployAdapter {
       if (!url) throw hostCliFailed("vercel deploy printed no URL", result, context.secrets)
       const id = optionalString(deployment?.id)
       const claim = context.temporary ? await readClaim(context.root) : undefined
-      return { url, ...(productionUrl ? { productionUrl } : {}), ...(id ? { deploymentId: id } : {}), ...(claim ? { claim } : {}), ...(context.temporary ? {} : { project: { name: context.projectName, ...(team ? { accountId: team } : {}) } }) }
+      const projectId = context.link?.project.id
+      return { url, ...(productionUrl ? { productionUrl } : {}), ...(id ? { deploymentId: id } : {}), ...(claim ? { claim } : {}), ...(context.temporary ? {} : { project: { name: context.projectName, ...(projectId ? { id: projectId } : {}), ...(team ? { accountId: team } : {}) } }) }
+    },
+  }
+}
+
+function vercelProjectCli(context: HostEnvContext) {
+  const vercel = hostCli("vercel", "vercel", context.root, context.env)
+  const team = context.link.account?.id ?? vercelScope(context.env)
+  const run = (args: readonly string[], stdin?: string) =>
+    context.run(vercel[0], [...vercel.slice(1), ...args], { cwd: context.root, env: context.env, ...(stdin === undefined ? {} : { stdin }) })
+  return { project: context.link.project.id ?? context.link.project.name, run, scope: team ? ["--scope", team] : [] }
+}
+
+export function vercelProject(context: HostEnvContext): { name: string, exists: () => Promise<boolean>, create: () => Promise<void> } {
+  const { project, run, scope } = vercelProjectCli(context)
+  return {
+    name: project,
+    async exists() {
+      const result = await run(["project", "inspect", project, ...scope])
+      if (result.exitCode === 0) return true
+      const missingProject = stripVTControlCharacters(result.stderr).split("\n").some(line => line.trim() === `Error: There is no project for "${project}"`)
+      if (!missingProject) throw hostCliFailed(`vercel project inspect ${project}`, result, context.secrets)
+      if (context.target === "preview") throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_VERCEL_PREVIEW_REQUIRES_PRODUCTION(), setupExitCodes.inputNeeded)
+      return false
+    },
+    async create() {
+      const result = await run(["project", "add", project, ...scope])
+      if (result.exitCode !== 0) throw hostCliFailed(`vercel project add ${project}`, result, context.secrets)
     },
   }
 }
@@ -69,12 +127,9 @@ export function vercelAdapter(context: DeployContext): DeployAdapter {
  * replaces the value in the same environment. `env ls --json` prints readable values too, so its stdout never goes
  * into an error.
  */
-export function vercelEnv(context: HostEnvContext): HostEnv {
-  const vercel = hostCli("vercel", "vercel", context.root, context.env)
-  const team = context.link.account?.id ?? optionalString(context.env.VERCEL_TEAM_ID?.trim()) ?? optionalString(context.env.VERCEL_ORG_ID?.trim())
-  const project = ["--project", context.link.project.id ?? context.link.project.name, ...(team ? ["--scope", team] : [])]
-  const run = (args: readonly string[], stdin?: string) =>
-    context.run(vercel[0], [...vercel.slice(1), ...args], { cwd: context.root, env: context.env, ...(stdin === undefined ? {} : { stdin }) })
+export function vercelEnv(context: HostEnvContext, overwrite = true): HostEnv {
+  const { project: name, run, scope } = vercelProjectCli(context)
+  const project = ["--project", name, ...scope]
 
   return {
     async listSecretNames() {
@@ -89,7 +144,7 @@ export function vercelEnv(context: HostEnvContext): HostEnv {
       })
     },
     async setSecret(name, value, { secret }) {
-      const result = await run(["env", "add", name, "--environment", context.target, secret ? "--sensitive" : "--no-sensitive", "--force", "--yes", ...project], value)
+      const result = await run(["env", "add", name, "--environment", context.target, secret ? "--sensitive" : "--no-sensitive", ...(overwrite ? ["--force"] : []), "--yes", ...project], value)
       if (result.exitCode !== 0) throw hostCliFailed(`vercel env add ${name}`, result, context.secrets)
     },
   }

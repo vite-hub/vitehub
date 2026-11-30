@@ -29,6 +29,20 @@ async function createProject(config: "nuxt" | "vite") {
 
 describe("ViteHub CLI config loading", () => {
   it.each([
+    { args: ["--help"] },
+    { args: ["env", "--help"] },
+  ])("keeps the diagnostic when a project plugin cannot import Vite ($args)", async ({ args }) => {
+    const cwd = await createProject("vite")
+    const plugin = join(cwd, "linked-plugin.mjs")
+    await writeFile(plugin, "export default { name: 'linked-plugin', async config() { await import('vite') } }\n")
+    await writeFile(join(cwd, "vite.config.ts"), "import plugin from './linked-plugin.mjs'\nexport default { plugins: [plugin] }\n")
+    const stderr = vi.fn()
+
+    await expect(runViteHubCli({ args, cwd, loadConfig: loadViteHubCliConfig, stderr: { write: stderr }, stdout: { write: vi.fn() } })).resolves.toBe(1)
+    expect(stderr.mock.calls.flat().join("")).toContain("Cannot find package 'vite'")
+  })
+
+  it.each([
     "export default { vitehub: { agent: false } }\n",
     "export default { vitehub: { agent: { cli: false } } }\n",
     "import { vitehub } from 'vite-hub'\nexport default { plugins: [vitehub({ agent: false })] }\n",
@@ -138,7 +152,8 @@ describe("ViteHub CLI config loading", () => {
     [vite("host: 'node', agent: { invocations: { store: 'journal' } }, database: true"), postgresDatabase(envUrl), { DATABASE_URL: "postgres://db/app" }, undefined],
     [vite("host: 'node', agent: { invocations: { databaseUrl: 'file:x.sqlite' } }, database: true"), postgresDatabase(envUrl), { DATABASE_URL: "postgres://db/app" }, undefined],
     [vite("host: 'node', agent: false, database: true"), postgresDatabase(envUrl), { DATABASE_URL: "postgres://db/app" }, undefined],
-    [vite("host: 'node', agent: {}"), postgresDatabase(envUrl), { DATABASE_URL: "postgres://db/app" }, undefined],
+    [vite("host: 'node', agent: {}"), postgresDatabase(envUrl), { DATABASE_URL: "postgres://db/app" }, { url: "postgres://db/app" }],
+    [vite("host: 'node', agent: {}, database: false"), postgresDatabase(envUrl), { DATABASE_URL: "postgres://db/app" }, undefined],
     [vite("host: 'node', dataDir: '.data', agent: true, database: true"), postgresDatabase(envUrl), { DATABASE_URL: "postgres://db/app" }, undefined],
     [vite("host: 'node', agent: true, database: true"), postgresDatabase(envUrl), { DATABASE_URL: "postgres://db/app", VITEHUB_HOST_SOURCE: "cli", VITEHUB_HOST: "cloudflare-module" }, undefined],
     [vite("host: 'vercel', agent: true, database: true"), postgresDatabase(envUrl), { DATABASE_URL: "postgres://db/app", VITEHUB_HOST_SOURCE: "cli", VITEHUB_HOST: "node-server" }, { url: "postgres://db/app" }],

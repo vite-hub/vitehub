@@ -162,7 +162,7 @@ it("creates distinct IDs for simultaneous new chats", async () => {
 
 it.each(["reindex-console", "sched_console_reindex", "unknown-schedule"])("rejects non-runnable Schedule %j", async (name) => {
   await expect(playgroundRequest("/_vitehub/api/schedule-run", { name }, 404))
-    .resolves.toEqual({ message: "Schedule run is not available. Set manual: true on the Schedule Definition and enable Console invocation." })
+    .resolves.toEqual({ message: "The app has no Static Schedule Definition with this name, or the Console cannot run Schedules because `console.invoke` is off." })
 })
 
 it.each([null, {}, { name: "" }, { name: 42 }])("rejects invalid Schedule payload %j", async (input) => {

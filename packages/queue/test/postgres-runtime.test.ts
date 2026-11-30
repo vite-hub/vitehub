@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { closePostgresQueues, createPostgresQueueRuntimeClient, startPostgresQueue } from "../src/internal/runtime/postgres-client.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 import { createPostgresQueueEngine } from "../src/providers/postgres.ts"
-import { dynamicQueue } from "../src/runtime/client.ts"
+import { dynamicQueue, loadQueueClient } from "../src/runtime/client.ts"
 
 import type { PostgresQueueEngine } from "../src/providers/postgres.ts"
 
@@ -55,7 +55,7 @@ it("rejects a connection replacement from a send whose Definition finishes loadi
   } })
   setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
   startPostgresQueue(config)
-  const held = await dynamicQueue.use("jobs")
+  const held = await loadQueueClient("jobs")
   holdDefinition = true
   const engine = created[0]!
   const close = engine.close.bind(engine)

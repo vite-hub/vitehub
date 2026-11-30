@@ -3,8 +3,11 @@ import { Window } from "happy-dom"
 import { createApp, defineComponent, h, type Component } from "vue"
 import { describe, expect, it, vi } from "vitest"
 
+import { consoleHintPrompt, consoleProblemPrompt, consoleProjectProblemPrompt, consolePromptCodes } from "../src/console/runtime/client/prompts/problem"
 import { ConsoleRequestError } from "../src/console/runtime/client/request"
+import ConsoleSetupHint from "../src/console/runtime/components/console-setup-hint.vue"
 import ConsoleState from "../src/console/runtime/components/console-state.vue"
+import { consoleDiagnostic, type ConsoleDiagnosticCode } from "../src/console/runtime/diagnostics"
 
 const UButton = defineComponent({
   props: { label: String, onClick: Function, target: String, to: String },
@@ -27,9 +30,9 @@ const UAlert = defineComponent({
 const UIcon = defineComponent({ props: { name: String }, setup: props => () => h("span", { "data-icon": props.name }) })
 const UTooltip = defineComponent({ setup: (_props, { slots }) => () => slots.default?.() })
 
-function render(props: Record<string, unknown>) {
+function render(props: Record<string, unknown>, component: Component = ConsoleState as Component) {
   const root = new Window().document.createElement("div")
-  const app = createApp(ConsoleState as Component, props)
+  const app = createApp(component, props)
   app.component("UAlert", UAlert).component("UButton", UButton).component("UEmpty", UEmpty).component("UIcon", UIcon).component("UTooltip", UTooltip)
   app.mount(root)
   const buttons = [...root.querySelectorAll("[data-button]")].map(button => button.getAttribute("data-button"))
@@ -105,5 +108,95 @@ describe("Console state", () => {
       expect(root.querySelector("a")?.getAttribute("href")).toBe("https://vitehub.dev/docs/kv/get-started")
     }
     finally { app.unmount() }
+  })
+
+  it("leads with a Copy prompt when the fix is a change to the app, and keeps the fix and docs by hand", () => {
+    const { app, buttons, root } = render({ error: new ConsoleRequestError(500, { code: "CONSOLE_KEY_NOT_CONFIGURED" }), retry: vi.fn(), title: "Could not load KV" })
+    try {
+      const prompt = root.querySelector("[data-slot=copy-prompt-text]")?.textContent
+      expect(prompt).toContain("set the `VITEHUB_CONSOLE_KEY_<NAME>` value on its host with the public key shown in its Console link")
+      const byHand = root.querySelector("[data-slot=copy-prompt-by-hand]")
+      expect(byHand?.textContent).toContain("wrangler secret put")
+      expect(byHand?.querySelector("a")?.getAttribute("href")).toBe("https://vitehub.dev/docs/console/signed-requests")
+      expect(buttons).toEqual([])
+    }
+    finally { app.unmount() }
+  })
+
+  it("keeps a problem with nothing to change in the app as it was", () => {
+    const { app, root } = render({ error: new ConsoleRequestError(503), retry: vi.fn(), title: "Could not load keys" })
+    try { expect(root.querySelector("[data-slot=copy-prompt-text]")).toBeNull() }
+    finally { app.unmount() }
+  })
+
+  it("puts the setup guide of an empty state under Do it by hand when it has a prompt", () => {
+    const prompt = "Add ViteHub KV to this app. Follow https://vitehub.dev/docs/kv/get-started"
+    const { app, root } = render({ description: "Add a KV store.", prompt, section: "kv", title: "No keys yet" })
+    try {
+      expect(root.querySelector("[data-slot=copy-prompt-text]")?.textContent).toBe(prompt)
+      expect(root.querySelector("[data-slot=copy-prompt-by-hand] a")?.getAttribute("href")).toBe("https://vitehub.dev/docs/kv/get-started")
+    }
+    finally { app.unmount() }
+  })
+})
+
+describe("Console problem prompts", () => {
+  it("has a prompt for each code whose fix changes the app, and none for the others", () => {
+    expect(consolePromptCodes).toEqual(expect.arrayContaining(["CONSOLE_KEY_NOT_CONFIGURED", "CONSOLE_DEVELOPMENT_ONLY", "CONSOLE_FEATURE_DISABLED"]))
+    for (const code of consolePromptCodes) expect(consoleProblemPrompt({ code, docs: consoleDiagnostic(code).docs }), code).toMatch(new RegExp(`^Fix \`${code}\``))
+    const others: ConsoleDiagnosticCode[] = ["CONSOLE_SIGN_IN_REQUIRED", "CONSOLE_ACCESS_DENIED", "CONSOLE_UNAVAILABLE", "CONSOLE_REQUEST_FAILED", "CONSOLE_NOT_FOUND", "CONSOLE_SIGNATURE_STALE", "CONSOLE_MCP_UNREACHABLE"]
+    for (const code of others) expect(consoleProblemPrompt({ code, docs: consoleDiagnostic(code).docs }), code).toBeUndefined()
+    expect(consoleProblemPrompt({ code: "OWNER_FAILED", docs: "https://vitehub.dev/docs/kv" })).toBeUndefined()
+  })
+
+  it("has a prompt for a project that must change, and none for one that is down or refused access", () => {
+    const docs = "https://vitehub.dev/docs/console/get-started#link-a-deployed-app"
+    expect(consoleProjectProblemPrompt({ kind: "missing", docs })).toMatch(/^Set `console: true`/)
+    expect(consoleProjectProblemPrompt({ kind: "signed", code: "CONSOLE_KEY_UNKNOWN", docs })).toMatch(/^Fix `CONSOLE_KEY_UNKNOWN`/)
+    expect(consoleProjectProblemPrompt({ kind: "unreachable", docs })).toBeUndefined()
+    expect(consoleProjectProblemPrompt({ kind: "failed", code: "CONSOLE_ACCESS_DENIED", docs })).toBeUndefined()
+  })
+
+  it("never puts the value of a key in a prompt", () => {
+    for (const code of consolePromptCodes) expect(consoleProblemPrompt({ code, docs: consoleDiagnostic(code).docs })).not.toMatch(/VITEHUB_CONSOLE_KEY_\w*=/)
+  })
+
+  it("offers local CLI use or signed remote access when the dev server refuses non-loopback calls", () => {
+    const code = "CONSOLE_LOOPBACK_ONLY"
+    const prompt = consoleProblemPrompt({ code, docs: consoleDiagnostic(code).docs })
+    expect(prompt).toContain("use the ViteHub CLI on the dev server's machine")
+    expect(prompt).toContain("configure a `VITEHUB_CONSOLE_KEY_<NAME>` public key, and use signed calls")
+    expect(prompt).toContain("/console/development#share-a-development-server")
+  })
+
+  it("turns an owner hint with docs into a prompt, and leaves one without docs or with another site alone", () => {
+    expect(consoleHintPrompt({ message: "Add `authorize` to `defineContent()`.", docs: "https://vitehub.dev/docs/content/configure#access" })).toBe("Add `authorize` to `defineContent()`. Follow https://vitehub.dev/docs/content/configure#access")
+    expect(consoleHintPrompt({ message: "Publish documents with Publish instead." })).toBeUndefined()
+    expect(consoleHintPrompt({ message: "Add a policy.", docs: "https://example.com/docs" })).toBeUndefined()
+    expect(consoleHintPrompt({ message: "you should add a policy.", docs: "https://vitehub.dev/docs/content/configure#access" })).toBeUndefined()
+  })
+})
+
+describe("Console setup hint", () => {
+  const hint = { message: "Add `authorize` to `defineContent()` to decide who may read, edit, and publish documents.", docs: "https://vitehub.dev/docs/content/configure#access" }
+
+  it("leads with a Copy prompt and keeps the sentence and docs link by hand", () => {
+    const { app, root } = render({ hint }, ConsoleSetupHint as Component)
+    try {
+      expect(root.querySelector("[data-slot=copy-prompt-text]")?.textContent).toBe(`${hint.message} Follow ${hint.docs}`)
+      expect(root.querySelector("[data-slot=copy-prompt-by-hand] a")?.getAttribute("href")).toBe(hint.docs)
+    }
+    finally { app.unmount() }
+  })
+
+  it("stays one line when inline or without docs", () => {
+    for (const props of [{ hint, inline: true }, { hint: { message: hint.message } }]) {
+      const { app, root } = render(props, ConsoleSetupHint as Component)
+      try {
+        expect(root.querySelector("[data-slot=copy-prompt-text]")).toBeNull()
+        expect(root.textContent).toContain("authorize")
+      }
+      finally { app.unmount() }
+    }
   })
 })

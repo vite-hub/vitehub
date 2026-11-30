@@ -576,6 +576,16 @@ describe("posted messages", () => {
     expect(wrapper.get("i").text()).toBe("a.png");
     expect(wrapper.find("[data-slot=comment-reply-body]").exists()).toBe(false);
   });
+
+  it("renders the footer below the message, but not in a preview", () => {
+    const footer = ({ message: item }: { message: CommentMessage }) => h("button", { class: "fix" }, item.id);
+    const wrapper = keep(mount(CommentReply, { global, props: { message: message("m1") }, slots: { footer } }));
+    const content = wrapper.get("[data-slot=comment-reply-content]").element;
+    expect(content.lastElementChild?.getAttribute("data-slot")).toBe("comment-reply-footer");
+    expect(wrapper.get("[data-slot=comment-reply-footer] .fix").text()).toBe("m1");
+    const preview = keep(mount(CommentReply, { global, props: { compact: true, message: message("m1") }, slots: { footer } }));
+    expect(preview.find("[data-slot=comment-reply-footer]").exists()).toBe(false);
+  });
 });
 
 describe("thread slots", () => {
@@ -591,9 +601,11 @@ describe("thread slots", () => {
         anchor: scope("anchor"),
         body: ({ message: item }: { message: CommentMessage }) => h("p", { class: "body" }, item.body),
         extra: () => h("span", { class: "extra" }),
+        footer: ({ message: item }: { message: CommentMessage }) => h("span", { class: "footer" }, item.id),
       },
     }));
     expect(wrapper.get("[data-slot=comment-thread-actions] .action").text()).toBe("4");
+    expect(wrapper.findAll("[data-slot=comment-reply-footer] .footer").length).toBe(quoted.messages.length);
     expect(wrapper.get(".anchor").text()).toBe("4");
     expect(wrapper.find("[data-slot=comment-thread-quote]").exists()).toBe(false);
     expect(wrapper.get("[data-slot=comment-thread-after] .after").text()).toBe("4");
@@ -973,7 +985,7 @@ describe("sizes", () => {
 describe("icons", () => {
   const UIcon = defineComponent({ setup: (_props, { attrs }) => () => h("span", { "data-icon": attrs.name }) });
   const icons = (wrapper: VueWrapper) => [
-    ...wrapper.findAll("button[aria-label]").map(button => `${button.attributes("aria-label")}: ${button.attributes("icon")}`),
+    ...wrapper.findAll("button[aria-label]").map(button => `${button.attributes("aria-label")}: ${button.attributes("icon") ?? button.element.querySelector("[data-icon]")?.getAttribute("data-icon")}`),
     ...wrapper.findAll("[data-icon]").map(icon => `icon: ${icon.attributes("data-icon")}`),
   ];
 
@@ -1309,7 +1321,9 @@ describe("composer layout", () => {
 
   it("opens a new comment on the layer as a one-line bubble of the layer's size, framed by the bubble", async () => {
     const { state, wrapper } = await draftLayer();
-    state.startDraft("page");
+    const target = document.createElement("div");
+    document.body.append(target);
+    state.startDraft(target, { point: { x: 100, y: 100 } });
     await flushPromises();
     expect(wrapper.get("[data-draft=true] > [data-slot=comment-layer-popover] > [data-slot=comment-composer]").attributes())
       .toMatchObject({ "data-frame": "none", "data-layout": "row", "data-size": "sm" });
@@ -1383,21 +1397,139 @@ describe("composer layout", () => {
     expect(x + Number.parseFloat(popover.element.style.getPropertyValue("--vh-comment-draft-left"))).toBe(left);
   });
 
-  it.each([375, 1024])("centers the page draft's bubble in a %s px viewport", async (viewport) => {
-    vi.spyOn(window, "innerWidth", "get").mockReturnValue(viewport);
-    const { state, wrapper } = await draftLayer();
-    state.startDraft("page");
-    await flushPromises();
-    const item = wrapper.get<HTMLElement>("[data-draft=true]");
-    const popover = item.get<HTMLElement>("[data-slot=comment-layer-popover]");
-    expect(Number.parseFloat(item.element.style.left) + Number.parseFloat(popover.element.style.getPropertyValue("--vh-comment-draft-left")) + 144).toBe(viewport / 2);
-  });
-
   it("draws attach as a ghost icon in a row box and as an outlined button in a bordered one", () => {
     const attach = (layout?: "row") =>
       keep(mount(withState(() => h(CommentComposer, { autofocus: false, guard: false, layout })), { attachTo: document.body, global }))
-        .get('button[aria-label="Add attachment"]').attributes("variant");
+        .get('button[aria-label="Add attachment"]').attributes("data-variant");
     expect(attach()).toBe("outline");
     expect(attach("row")).toBe("ghost");
+  });
+});
+
+describe("page island", () => {
+  async function islandLayer(threads: CommentThreadModel[] = [], props: { readOnly?: boolean } = {}) {
+    const comments = client(threads);
+    let state!: ReturnType<typeof useComments>;
+    const wrapper = keep(mount(defineComponent({
+      setup() {
+        state = useComments({ client: comments, subject: pricing });
+        return () => h(CommentLayer, { comments: state, ...props });
+      },
+    }), { attachTo: document.body, global }));
+    await vi.waitFor(() => expect(comments.status).toBe("ready"));
+    await flushPromises();
+    const island = () => wrapper.get("[data-slot=comment-page-island]");
+    return { comments, island, state, wrapper };
+  }
+
+  it("shows nothing without whole-page threads, the open count in view mode, and a call to comment in comment mode", async () => {
+    const empty = await islandLayer();
+    expect(empty.island().attributes("data-state")).toBe("none");
+    empty.state.enter();
+    await flushPromises();
+    expect(empty.island().attributes("data-state")).toBe("hint");
+    expect(empty.island().get("[data-slot=comment-page-island-trigger]").attributes("aria-label")).toBe("Comment on the whole page");
+    expect(empty.island().get("[data-slot=comment-page-island-label]").text()).toBe("Comment on the whole page");
+    expect(empty.island().get("[data-slot=comment-page-island-card]").attributes("data-motion-appear"), "it comes down when comment mode turns on").toBe("");
+    empty.state.exit();
+    await flushPromises();
+    expect(empty.island().find("[data-slot=comment-page-island-card]").exists()).toBe(false);
+
+    const target = { anchor: { kind: "element", selector: "#hero", x: 0, y: 0 } } as const;
+    const { island, state } = await islandLayer([thread(1), thread(2, { author: ben }), thread(3, { status: "resolved" }), thread(4, target)]);
+    expect(island().attributes("data-state")).toBe("count");
+    expect(island().get("[data-slot=comment-page-island-label]").text()).toBe("2");
+    expect(island().findAll("[data-slot=comment-page-island-faces] [data-slot=avatar-stack-item]")).toHaveLength(2);
+    expect(island().get("[data-slot=comment-page-island-trigger]").attributes("aria-label")).toBe("2 comments on the whole page");
+    expect(island().get("[data-slot=comment-page-island-card]").attributes("data-motion-appear"), "it does not play on page load").toBeUndefined();
+    state.enter();
+    await flushPromises();
+    expect(island().get("[data-slot=comment-page-island-label]").text()).toBe("Comment on the whole page");
+  });
+
+  it("shows no call to comment to a reader, and only the call to comment while comments are hidden", async () => {
+    const reader = await islandLayer([], { readOnly: true });
+    reader.state.enter();
+    await flushPromises();
+    expect(reader.island().attributes("data-state")).toBe("none");
+
+    const { island, state } = await islandLayer([thread(1)]);
+    state.visibility.value = "hidden";
+    await flushPromises();
+    expect(island().attributes("data-state")).toBe("none");
+    state.enter();
+    await flushPromises();
+    expect(island().attributes("data-state")).toBe("hint");
+    expect(island().find("[data-slot=comment-page-island-faces]").exists()).toBe(false);
+    await island().get("[data-slot=comment-page-island-trigger]").trigger("click");
+    await flushPromises();
+    expect(state.draft.value?.anchor.kind).toBe("page");
+    expect(island().find("[data-slot=comment-page-island-item]").exists()).toBe(false);
+  });
+
+  it("opens the island with a focused box for a whole-page comment, with no pin on the page", async () => {
+    const { island, state, wrapper } = await islandLayer();
+    state.enter();
+    await flushPromises();
+    await island().get("[data-slot=comment-page-island-trigger]").trigger("click");
+    await flushPromises();
+    expect(state.draft.value?.anchor.kind).toBe("page");
+    expect(island().attributes("data-state")).toBe("open");
+    expect(island().get("[data-slot=comment-page-island-trigger]").attributes("aria-expanded")).toBe("true");
+    const box = island().get("[data-slot=comment-page-island-composer] > [data-slot=comment-composer]");
+    expect(box.attributes()).toMatchObject({ "data-frame": "none", "data-layout": "row" });
+    await vi.waitFor(() => expect(document.activeElement).toBe(box.get("textarea").element));
+    expect(wrapper.find("[data-slot=comment-pin]").exists()).toBe(false);
+    expect(wrapper.find("[data-slot=comment-layer-popover]").exists()).toBe(false);
+
+    await box.get("textarea").setValue("About the whole page");
+    await box.get("form").trigger("submit");
+    await vi.waitFor(() => expect(state.pageThreads.value).toHaveLength(1));
+    expect(state.pageThreads.value[0]).toMatchObject({ anchor: { kind: "page" }, messages: [{ body: "About the whole page" }] });
+    expect(wrapper.find("[data-slot=comment-pin]").exists()).toBe(false);
+  });
+
+  it("lists the whole-page threads in the open island and opens one in place", async () => {
+    const { island, state, wrapper } = await islandLayer([thread(1), thread(2, { author: ben })]);
+    await island().get("[data-slot=comment-page-island-trigger]").trigger("click");
+    await flushPromises();
+    expect(island().attributes("data-state")).toBe("open");
+    const rows = island().findAll("[data-slot=comment-page-island-item]");
+    expect(rows.map(row => row.attributes("data-thread-id"))).toEqual(["thread-1", "thread-2"]);
+    await rows[0]!.trigger("click");
+    await flushPromises();
+    expect(state.opened.value?.id).toBe("thread-1");
+    expect(island().find("[data-slot=comment-thread]").exists()).toBe(true);
+    expect(wrapper.findAll("[data-slot=comment-thread]")).toHaveLength(1);
+  });
+
+  it("opens a whole-page thread named by the link in the island, not in a card on the page", async () => {
+    const { island, state, wrapper } = await islandLayer([thread(1)]);
+    state.open(state.pageThreads.value[0]!);
+    await flushPromises();
+    expect(island().attributes("data-state")).toBe("open");
+    expect(island().get("[data-slot=comment-thread]").text()).toContain("Comment 1");
+    expect(wrapper.findAll("[data-slot=comment-thread]")).toHaveLength(1);
+  });
+
+  it("closes with Esc when the box is empty, and keeps a typed comment", async () => {
+    const { island, state } = await islandLayer();
+    state.enter();
+    await flushPromises();
+    await island().get("[data-slot=comment-page-island-trigger]").trigger("click");
+    await flushPromises();
+    await island().get("textarea").setValue("Draft");
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape" }));
+    await flushPromises();
+    expect(island().attributes("data-state")).toBe("open");
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    await flushPromises();
+    expect(island().attributes("data-state")).toBe("open");
+
+    await island().get("textarea").setValue("");
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape" }));
+    await flushPromises();
+    expect(state.draft.value).toBeNull();
+    expect(island().attributes("data-state")).toBe("hint");
   });
 });

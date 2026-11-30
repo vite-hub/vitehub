@@ -52,15 +52,17 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     WORKFLOW_RUNS_UNAVAILABLE: {
       why: "This runtime keeps no Workflow run history that ViteHub can read. OpenWorkflow stores its runs, and `vite dev` records inline runs.",
-      fix: "Run the app with `vite dev`. On a deployment, read one run with `vitehub workflow runs get <runId> --workflow <name>`, or use the provider dashboard.",
+      fix: "Run the app with its dev server (`nuxt dev` or `vite dev`). On a deployment, read one run with `vitehub workflow runs get <runId> --workflow <name>`, or use the provider dashboard.",
     },
     WORKFLOW_RUN_AMBIGUOUS: {
       why: ({ id, workflows }: { id: string, workflows: string }) => `Runs of ${workflows} have the id ${id}.`,
       fix: "Pass the name of the Workflow with `--workflow <name>`.",
     },
     WORKFLOW_RUN_UNKNOWN: {
-      why: ({ runId }: { runId: string }) => `Run ${runId} was not started by \`workflow.start\` in this runtime.`,
-      fix: "Pass the name of the Workflow with `--workflow <name>`.",
+      why: ({ operation, runId, stored }: { operation: "cancel" | "get", runId: string, stored: boolean }) => stored
+        ? `No run has the id ${runId}. OpenWorkflow storage, the inline runs that \`vite dev\` recorded, and the runs that this runtime started with \`workflow.start\` do not have it.`
+        : `ViteHub needs the Workflow name to ${operation === "get" ? "read" : "cancel"} run ${runId}. Without the name, it finds only ${operation === "get" ? "the inline runs that `vite dev` recorded and " : ""}the runs that this runtime started with \`workflow.start\`.`,
+      fix: "Check the run id. On OpenWorkflow, check that the app uses the database that stores the run. On other providers, pass the name of the Workflow with `--workflow <name>`.",
     },
 
     // Published numbered errors.
@@ -122,7 +124,7 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     WORKFLOW_C0015: {
       ...dynamicError,
-      fix: "Pass one object to `defineWorkflow()`, such as `defineWorkflow({ handler, native })`, with only `handler`, `native`, and `rootStep`. The file path is the Workflow name, so do not pass a name.",
+      fix: "Pass one object to `defineWorkflow()`, such as `defineWorkflow({ handler, native })`, with only `concurrency`, `handler`, `native`, and `rootStep`. The file path is the Workflow name, so do not pass a name.",
     },
     WORKFLOW_C0016: {
       ...dynamicError,
@@ -139,6 +141,18 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKFLOW_CLOUDFLARE_RUN_ID_INVALID: {
       why: ({ id }: { id: string }) => `[vitehub] Cloudflare does not accept the run id ${JSON.stringify(id)}. A Cloudflare instance id starts with a letter, a digit, or \`_\`, then uses only letters, digits, \`-\`, and \`_\`, up to 100 characters.`,
       fix: "Build the id from allowed characters only, for example `checkout-${orderId}` instead of `checkout:${orderId}`. Hash a long or free-form value first.",
+    },
+    WORKFLOW_CONCURRENCY_BINDING_MISSING: {
+      why: ({ name }: { name: string }) => `[vitehub] The Workflow ${JSON.stringify(name)} sets \`concurrency\`, but the Worker has no \`VITEHUB_WORKFLOW_CONCURRENCY\` Durable Object binding to count its runs. The build adds the binding when it reads \`concurrency\` as a number in the \`defineWorkflow()\` call.`,
+      fix: "Write `concurrency` as a number literal in the object that the Workflow file passes to `defineWorkflow()`, such as `defineWorkflow({ concurrency: 3, handler })`, and build again.",
+    },
+    WORKFLOW_CONCURRENCY_INVALID: {
+      why: ({ value }: { value: string }) => `[vitehub] \`defineWorkflow()\` received \`concurrency: ${value}\`. It must be a whole number of 1 or more.`,
+      fix: "Set `concurrency` to the most runs that can run at the same time, such as `concurrency: 3`, or remove it.",
+    },
+    WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED: {
+      why: ({ name }: { name: string }) => `[vitehub] The Workflow ${JSON.stringify(name)} sets \`concurrency\`. Vercel Workflow has no store that counts the runs of a Workflow on all instances, so ViteHub cannot keep the limit on Vercel.`,
+      fix: "Run the Workflow on Cloudflare or OpenWorkflow to keep the limit. On Vercel, remove `concurrency` and limit the work inside the steps, for example with a Queue consumer that starts fewer runs.",
     },
     WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED: {
       why: "DATABASE_URL contains a Postgres URL, but OpenWorkflow no longer selects storage from DATABASE_URL alone. Falling back to a local SQLite file would leave existing Postgres runs behind and stop sharing runs between servers.",

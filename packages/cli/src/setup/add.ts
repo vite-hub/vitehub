@@ -5,14 +5,14 @@ import { createInterface } from "node:readline/promises"
 
 import { editViteHubConfig } from "@vite-hub/internal/config-edit"
 import { i18nLocaleListProblem, mcpPublicRouteNeedsSignedAuth } from "@vite-hub/internal/feature-inputs"
-import { featureIds, featurePackages, features, featureSupport, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
+import { featureIds, features, featureSupport, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
 import { createTwoFilesPatch } from "diff"
 import { dirname, join, relative, resolve } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { readSetupProject } from "./project.ts"
-import { formatInstallCommand, installArgs, installCommand, missingProviderOption, setupStatus, shellQuote } from "./status.ts"
+import { formatInstallCommand, installArgs, installCommand, missingProviderOption, rateLimitUsesVercelKV, setupFeaturePackages, setupStatus, shellQuote } from "./status.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { ConfigEdit, JsonValue } from "@vite-hub/internal/config-edit"
@@ -69,6 +69,12 @@ const optionChoices: Partial<Record<string, { values: readonly [string, ...strin
   "realtime.driver": { values: ["memory"] },
   "sandboxTask.driver": { values: ["vercel"] },
   "workflow.driver": { values: ["openworkflow"] },
+}
+
+const optionExamples: Partial<Record<string, readonly [string, ...string[]]>> = {
+  "blob.driver": ["blob.driver=s3", "blob.bucket=<bucket>"],
+  "database.connection": ["database.connection.url=libsql://<host>"],
+  "workspace.store": ["workspace.store.driver=github", "workspace.store.repo=<owner>/<repo>"],
 }
 
 const providerKeys = ["driver", "store"]
@@ -355,7 +361,11 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
         const choices = optionChoices[support.option]
         missing.push({ field, ...(choices ? { choices: choices.values } : {}) })
         if (choices) setPath(defaults[id] ??= {}, field.split(".").slice(1), choices.values[0])
-        else rerunnable = false
+        else {
+          const example = optionExamples[field]
+          inputFixes.push(`${example ? `Pass ${example.map(option => `\`--option ${option}\``).join(" ")}, or set \`${field}\` in the config.` : `Set \`${field}\` with --option or in the config.`} ${support.detail}`)
+          rerunnable = false
+        }
       }
     }
     for (const [field, choice] of Object.entries(optionChoices)) {
@@ -435,12 +445,18 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
       rerunnable = false
     }
   }
+  if (inputFeatures.includes("rateLimit") && keep.includes("kv") && !requires.includes("kv") && site?.keys.rateLimit?.kind !== "expression" && rateLimitUsesVercelKV(host, valueFor("rateLimit"))) {
+    missing.push({ field: "kv" })
+    inputFixes.push("Add `kv` to the command for shared counts, or pass `--option rateLimit.driver=memory` for counts in one function instance.")
+    rerunnable = false
+  }
   if (missing.length) {
     const fields = missing.map(item => `\`${item.field}\``).join(", ")
     const fix = inputFixes.length ? inputFixes.join(" ") : undefined
-    throw setupFailure(cliErrorDiagnostics.SETUP_INPUT_NEEDED({ fix, message: `[vitehub] Set ${fields} to add ${args.features.join(", ")} on the ${host} host.` }), setupExitCodes.inputNeeded, {
+    const command = rerunnable ? rerun(args, defaults, requires) : undefined
+    throw setupFailure(cliErrorDiagnostics.SETUP_INPUT_NEEDED({ fix, message: `[vitehub] Set ${fields} to add ${args.features.join(", ")} on the ${host} host.`, rerun: command }), setupExitCodes.inputNeeded, {
       missing,
-      ...(rerunnable ? { rerun: rerun(args, defaults, requires) } : {}),
+      ...(command ? { rerun: command } : {}),
     })
   }
 
@@ -506,7 +522,9 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   const implied = impliedFeatures([...new Set([...alreadyOn, ...addedFeatures])], keep.filter(id => !requires.includes(id))).filter(id => !addedFeatures.includes(id))
   const enabled = new Set([...alreadyOn, ...addedFeatures, ...implied])
   const packageFeatures = [...new Set([...addedFeatures, ...implied, ...inputFeatures, ...(enabled.has("console") ? ["console" as const] : [])])]
-  const packages = packageFeatures.flatMap(id => featurePackages(id, valueFor(id), host, [...enabled]))
+  const plannedKV = edits.find(edit => edit.key === "kv")
+  const packageValue = (id: FeatureId) => id === "kv" && plannedKV?.op === "set" ? plannedKV.value : valueFor(id)
+  const packages = packageFeatures.flatMap(id => setupFeaturePackages(id, packageValue, host, [...enabled]))
   const install: SetupAddPlanned["install"] = {
     dev: [...new Set(packageFeatures.flatMap(id => features[id].devPackages))].filter(name => !project.declared(name, true)),
     prod: [...new Set(packages)].filter(name => !project.declared(name, false)),
