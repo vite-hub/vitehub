@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
+import { createMemoryHistory, createRouter } from "vue-router"
 
-import { browserConsoleChunkHost, consoleChunkFailedTitle, consoleChunkOfflineTitle, createConsoleChunkRecovery, forgetConsoleChunkReload, isConsoleChunkError } from "../src/console/runtime/client/chunk-recovery"
+import { browserConsoleChunkHost, consoleChunkFailedTitle, consoleChunkOfflineTitle, consoleProjectChunkHref, createConsoleChunkRecovery, installConsoleRouterChunkRecovery, isConsoleChunkError } from "../src/console/runtime/client/chunk-recovery"
 
 function memoryStorage() {
   const values = new Map<string, string>()
@@ -24,15 +25,16 @@ function host(online: boolean) {
       for (const listener of listeners.splice(0)) listener()
     },
   }
-  const recover = createConsoleChunkRecovery({
+  const pageHost = {
     online: () => state.online,
-    onceOnline: listener => listeners.push(listener),
+    onceOnline: (listener: () => void) => void listeners.push(listener),
+    href: (path: string) => path,
     load: state.load,
     open: state.open,
     notify: state.notify,
     storage: state.storage,
-  })
-  return { state, recover, listeners }
+  }
+  return { state, ...createConsoleChunkRecovery(pageHost), listeners, pageHost }
 }
 
 describe("Console page code recovery", () => {
@@ -69,21 +71,82 @@ describe("Console page code recovery", () => {
     expect(state.open).not.toHaveBeenCalled()
   })
 
+  it("settles a superseded lazy page and retries only the latest page", () => {
+    const { state, recover } = host(false)
+    const retryMembers = vi.fn()
+    const failMembers = vi.fn()
+    const retrySettings = vi.fn()
+    recover("/team", retryMembers, failMembers)
+    recover("/team-settings", retrySettings)
+    expect(failMembers).toHaveBeenCalledOnce()
+    state.backOnline()
+    expect(retryMembers).not.toHaveBeenCalled()
+    expect(retrySettings).toHaveBeenCalledOnce()
+  })
+
+  it("settles a lazy load when the document reload did not help", () => {
+    const { recover } = host(true)
+    recover("/team")
+    const retry = vi.fn()
+    const fail = vi.fn()
+    recover("/team", retry, fail)
+    expect(fail).toHaveBeenCalledOnce()
+    expect(retry).not.toHaveBeenCalled()
+  })
+
+  it.each(["/kv", "/"])("does not replay a failed route after the user selects %s", async (next) => {
+    const { state, pageHost } = host(false)
+    const page = { render: () => null }
+    const error = new TypeError("Failed to fetch dynamically imported module")
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/", component: page },
+        { path: "/kv", component: page },
+        { path: "/logs", component: () => Promise.reject(error) },
+      ],
+    })
+    installConsoleRouterChunkRecovery(router, pageHost)
+    await router.push("/")
+    await expect(router.push("/logs")).rejects.toBe(error)
+    expect(state.notify).toHaveBeenCalledExactlyOnceWith(consoleChunkOfflineTitle)
+    await router.push(next)
+    state.backOnline()
+    expect(state.open).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.fullPath).toBe(next)
+  })
+
+  it("keeps the hosted app and full route in the document reload URL", () => {
+    const { state, pageHost } = host(true)
+    const project = { id: "app-2", url: "https://app.example.com/portal" }
+    const path = "/env?scope=production#keys"
+    const { recover, loaded } = createConsoleChunkRecovery({ ...pageHost, href: to => consoleProjectChunkHref("/console/", project, to) })
+    recover(path)
+    const href = state.load.mock.calls[0]?.[0] ?? ""
+    const url = new URL(href, "https://console.example.com")
+    expect(url.pathname).toBe("/console/open")
+    expect(Object.fromEntries(url.searchParams)).toEqual({ project: project.url, app: project.id, path })
+    loaded("/logs")
+    recover(path)
+    expect(state.load).toHaveBeenCalledOnce()
+    expect(state.notify).toHaveBeenCalledExactlyOnceWith(consoleChunkFailedTitle)
+  })
+
   it("loads the page from the server once after a deploy renamed its code, and says so when that did not help", () => {
-    const { state, recover } = host(true)
+    const { state, recover, loaded } = host(true)
     recover("/kv")
     expect(state.load).toHaveBeenCalledExactlyOnceWith("/kv")
     recover("/kv")
     expect(state.load).toHaveBeenCalledOnce()
     expect(state.notify).toHaveBeenCalledExactlyOnceWith(consoleChunkFailedTitle)
-    expect(forgetConsoleChunkReload(state.storage)).toBe(true)
+    loaded("/kv")
     recover("/kv")
     expect(state.load).toHaveBeenCalledTimes(2)
   })
 
   it("does not load the page again and again when this browser keeps no session storage", () => {
-    const { state } = host(true)
-    const recover = createConsoleChunkRecovery({ ...state, onceOnline: () => {}, online: () => true, storage: undefined })
+    const { state, pageHost } = host(true)
+    const { recover } = createConsoleChunkRecovery({ ...pageHost, storage: undefined })
     recover("/kv")
     expect(state.load).not.toHaveBeenCalled()
     expect(state.notify).toHaveBeenCalledExactlyOnceWith(consoleChunkFailedTitle)
@@ -103,7 +166,8 @@ describe("Console page code recovery", () => {
     pageHost.onceOnline(() => pageHost.open("/kv"))
     for (const listener of listeners) listener()
     expect(open).toHaveBeenCalledExactlyOnceWith("/kv")
-    pageHost.load("/kv")
+    browser.navigator.onLine = true
+    createConsoleChunkRecovery(pageHost).recover("/kv")
     expect(browser.location.assign).toHaveBeenCalledExactlyOnceWith("/console/kv")
     expect(pageHost.storage).toBe(browser.sessionStorage)
   })

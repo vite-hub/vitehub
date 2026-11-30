@@ -35,7 +35,7 @@ import {
 import { consoleSectionRouteName, describeConsoleSectionRoutes, isConsoleSectionId } from "../sections";
 import App from "./app.vue";
 import { consoleAccountViewsKey } from "./account-views";
-import { browserConsoleChunkHost, createConsoleChunkRecovery, forgetConsoleChunkReload, isConsoleChunkError } from "./chunk-recovery";
+import { browserConsoleChunkHost, consoleProjectChunkHref, installConsoleRouterChunkRecovery } from "./chunk-recovery";
 import { consoleAppearanceKey, consoleDarkSchemeQuery, startConsoleAppearance } from "./appearance";
 import { addViteHubIcons, deferLucideIcons } from "./icons";
 import { loadConsolePageTools } from "./page-tools";
@@ -490,14 +490,17 @@ subscribeConsoleNavigation(sectionsBase, (navigation) => {
   if (isConsoleSectionRevoked(router.currentRoute.value.meta.consoleSection, navigation)) void router.replace({ name: "vitehub-console" });
 });
 
-const pageCodeHost = browserConsoleChunkHost(window, path => void router.push(path), path => router.resolve(path).href);
-const recoverPageCode = createConsoleChunkRecovery(pageCodeHost);
-router.onError((error, to) => {
-  if (isConsoleChunkError(error)) recoverPageCode(to.fullPath);
+const projects = useConsoleProjects();
+const pageCodeHost = browserConsoleChunkHost(window, path => void router.push(path).catch(() => undefined), (path) => {
+  if (!account) return router.resolve(path).href;
+  const project = projects.current.value;
+  if (project && projects.gate.value.kind === "ready") return consoleProjectChunkHref(projects.home, project, path);
 });
-router.afterEach((_to, _from, failure) => {
-  if (!failure) forgetConsoleChunkReload(pageCodeHost.storage);
-});
+const cancelChunkRecovery = installConsoleRouterChunkRecovery(router, pageCodeHost);
+watch(() => projects.current.value?.id, cancelChunkRecovery, { flush: "sync" });
+watch(() => projects.gate.value.kind, (_kind, previous) => {
+  if (previous === "ready") cancelChunkRecovery();
+}, { flush: "sync" });
 
 router.beforeEach(async (to) => {
   // The first page waits until the project opens, so its requests go to the open project.

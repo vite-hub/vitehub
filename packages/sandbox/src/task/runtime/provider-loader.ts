@@ -5,6 +5,7 @@ import type { SandboxTaskExecutionProvider } from './task-sandbox'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
 
 export interface ResolvedTaskSandbox {
+  check?: (signal?: AbortSignal) => Promise<void>
   provider: SandboxTaskExecutionProvider
   resolveSandbox: (requirements: readonly string[]) => Promise<Sandbox>
   sandboxId?: string
@@ -25,6 +26,11 @@ export async function loadSandboxTaskRuntimeProvider(provider: SandboxTaskDriver
   if (provider === 'cloudflare') {
     const { resolveCloudflareTaskSandbox } = await dynamicImport<typeof import('./providers/cloudflare')>('./providers/cloudflare.js')
     return { resolveTaskSandbox: resolveCloudflareTaskSandbox }
+  }
+
+  if (provider === 'container') {
+    const { resolveContainerTaskSandbox } = await dynamicImport<typeof import('./providers/container')>('./providers/container.js')
+    return { resolveTaskSandbox: resolveContainerTaskSandbox }
   }
 
   if (provider === 'vercel') {

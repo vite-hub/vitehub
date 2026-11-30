@@ -17,6 +17,10 @@ In this tutorial, you declare an app name, `Acme`, and return it from a server r
 ::tutorial-step{title="Declare the value"}
 ## Declare the value
 
+:::copy-prompt
+Declare the env values of this app with `env()` under the ViteHub `env` option, and keep its other options. Follow https://vitehub.dev/docs/env/get-started#declare-the-value
+:::
+
 Add an `env` block to your config, under `vitehub({ env })` in Vite or `vitehub.env` in Nuxt. Keep your existing options.
 
 ::tabs{sync="framework"}
@@ -29,7 +33,7 @@ export default defineNuxtConfig({
   vitehub: {
     env: {
       public: {
-        appName: env({ default: 'Acme', mode: 'build' }),
+        appName: env({ default: 'Acme' }),
       },
     },
   },
@@ -48,7 +52,7 @@ export default defineConfig({
   plugins: [vitehub({
     env: {
       public: {
-        appName: env({ default: 'Acme', mode: 'build' }),
+        appName: env({ default: 'Acme' }),
       },
     },
   }), nitro()],
@@ -66,7 +70,7 @@ export default defineConfig({
   plugins: [vitehub({
     env: {
       public: {
-        appName: env({ default: 'Acme', mode: 'build' }),
+        appName: env({ default: 'Acme' }),
       },
     },
   })],
@@ -77,7 +81,7 @@ export default defineConfig({
 
 - `public` holds values that browser code can read. Any visitor can see them, so never put a password or an API key here. Put secrets in `env.server`, and read them only in server code.
 - `default: 'Acme'` is the value when no environment variable sets it. So this tutorial needs no environment variable.
-- `mode: 'build'` reads the value once, when you build the app. The value is then part of the build output.
+- ViteHub reads an `env.public` value once, when you build the app. The value is then part of the build output.
 
 ::
 
