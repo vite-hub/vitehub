@@ -1,6 +1,12 @@
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
+import { isAuthRole } from "./roles.ts"
 
 import type { AuthPages } from "./nuxt-types.ts"
+
+/** Whether an `access.pages` value needs a signed-in user: `'user'` or `{ role }`. */
+export function isUserPage(mode: unknown): boolean {
+  return mode === "user" || (typeof mode === "object" && mode !== null)
+}
 
 /**
  * Normalizes a path as Nuxt does before it matches route rules: it decodes percent-encoding and, unless the router is
@@ -84,7 +90,12 @@ export function assertAuthPages(pages: unknown): asserts pages is AuthPages {
   const shapes = new Map<string, string>()
   for (const [path, mode] of Object.entries(pages)) {
     const invalid = (reason: string) => authErrorDiagnostics.AUTH_PAGE_ROUTES_INVALID({ message: `\`defineAuth()\` access.pages has ${JSON.stringify(path)}: ${JSON.stringify(mode)}. ${reason}` })
-    if (mode !== "user" && mode !== "guest" && mode !== false) throw invalid("A value must be 'user', 'guest', or false.")
+    if (typeof mode === "object" && mode !== null && !Array.isArray(mode)) {
+      if (Object.keys(mode).some(key => key !== "role") || !isAuthRole(Reflect.get(mode, "role"))) {
+        throw authErrorDiagnostics.AUTH_ACCESS_ROLE_INVALID({ message: `\`defineAuth()\` access.pages has ${JSON.stringify(path)}: ${JSON.stringify(mode)}. An object value has only \`role\`, a role name or a non-empty list of role names.` })
+      }
+    }
+    else if (mode !== "user" && mode !== "guest" && mode !== false) throw invalid("A value must be 'user', 'guest', false, or `{ role }`.")
     const segments = path.split("/").slice(1)
     if (!path.startsWith("/") || (path !== "/" && !segments.every((segment, index) => pageSegment.test(segment) || (segment === "**" && index === segments.length - 1)))) {
       throw invalid("A key must start with `/` and have only static segments, `:name`, and a last `**`.")

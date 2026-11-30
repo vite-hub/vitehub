@@ -10,7 +10,7 @@ import { createRealtimeHandler, refreshRealtimeDocument } from "../src/server.ts
 import { appendParagraph, createMemoryAdapter, createMemoryBusNetwork, createStubEditor, createTestServer, FakeSql, settle } from "./harness.ts"
 
 import type { RealtimeHandlerOptions } from "../src/server.ts"
-import type { RealtimeDefinition } from "../src/types.ts"
+import type { RealtimeAuthorizeContext, RealtimeDefinition } from "../src/types.ts"
 
 afterEach(() => {
   setEvlogBridge(undefined)
@@ -120,7 +120,7 @@ describe("Realtime refusals on the upgrade request's wide event", () => {
   it("does not print a presence room URL from an upgrade error", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
     const token = "private-room-upgrade"
-    const response = await server({ document: false, authorize: ({ request }) => { throw new Error(`Could not authorize ${request.url}`) } })(token)
+    const response = await server({ document: false, authorize: ({ request }: RealtimeAuthorizeContext) => { throw new Error(`Could not authorize ${request.url}`) } })(token)
 
     expect(response.status).toBe(500)
     expect(consoleError).toHaveBeenCalledExactlyOnceWith("[vitehub] Realtime refused a connection.", {
@@ -158,7 +158,7 @@ describe("Realtime refusals on the upgrade request's wide event", () => {
 
   it("sets a refusal of a document request", async () => {
     const log = requestLogger()
-    const response = await server({ identify: () => ({ id: "writer" }), authorize: ({ mode }) => mode === "read" })("guides/welcome.md?document=save", { method: "POST", log })
+    const response = await server({ identify: () => ({ id: "writer" }), authorize: ({ mode }: RealtimeAuthorizeContext) => mode === "read" })("guides/welcome.md?document=save", { method: "POST", log })
 
     expect(response.status).toBe(403)
     expect(realtimeFields(log)).toEqual([{ definition: "docs", room: "guides/welcome.md", refused: "authorize", status: 403 }])

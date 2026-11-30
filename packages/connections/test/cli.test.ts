@@ -303,6 +303,26 @@ describe("vitehub connections", () => {
     expect(output.stderr).toContain("`connections: { management: { actor } }`")
   })
 
+  it("keeps the actor's fix for an uncoded 404", async () => {
+    const output = { stderr: "", stdout: "" }
+    const context = { env: { ...devServerEnv }, stderr: { write: (chunk: string | Uint8Array) => (output.stderr += String(chunk)) }, stdout: { write: () => true } }
+    const fix = "Pass a session for this workspace with --cookie."
+    const fetch = (async () => Response.json({ message: "Workspace not found.", fix }, { status: 404 })) as typeof globalThis.fetch
+    expect(await runConnectionsCli("list", ["--url", "https://app.example.com"], context, { fetch })).toBe(1)
+    expect(output.stderr).toContain(fix)
+    expect(output.stderr).not.toContain("If the management route is not mounted")
+  })
+
+  it("shows the management hint, not the Console fix, when the Console catch-all answers the route", async () => {
+    const output = { stderr: "", stdout: "" }
+    const context = { env: { ...devServerEnv }, stderr: { write: (chunk: string | Uint8Array) => (output.stderr += String(chunk)) }, stdout: { write: () => true } }
+    const fetch = (async () => Response.json({ code: "CONSOLE_NOT_FOUND", fix: "Reload the Console to see the current data.", message: "Nothing serves this path. ViteHub routes below /_vitehub have their own paths.", ok: false, status: 404 }, { status: 404 })) as typeof globalThis.fetch
+    expect(await runConnectionsCli("list", ["--url", "https://app.example.com"], context, { fetch })).toBe(1)
+    expect(output.stderr).toContain("(CONSOLE_NOT_FOUND)")
+    expect(output.stderr).toContain("`connections: { management: { actor } }`")
+    expect(output.stderr).not.toContain("Reload the Console")
+  })
+
   it("shows the code and message of a ViteHub error from the app, such as a missing Env value", async () => {
     const output = { stderr: "", stdout: "" }
     const context = { env: { ...devServerEnv }, stderr: { write: (chunk: string | Uint8Array) => (output.stderr += String(chunk)) }, stdout: { write: () => true } }

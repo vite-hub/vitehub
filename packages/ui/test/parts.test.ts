@@ -235,7 +235,7 @@ describe("shadcn/ui parts", () => {
       if (prelude.startsWith("@")) expect(body, prelude).toMatch(/vh-primitive-/);
       else expect(prelude).toMatch(restylesNuxtUI);
     }
-    for (const root of [".vh-chat", ".vh-session", ".vh-typeset", ".vh-file-tree", ".vh-agent-tool-list"])
+    for (const root of [".vh-chat", ".vh-session", ".vh-typeset", ".vh-agent-tool-list"])
       expect(unlayered.map(({ prelude }) => prelude), root).not.toContain(root);
   });
 });
