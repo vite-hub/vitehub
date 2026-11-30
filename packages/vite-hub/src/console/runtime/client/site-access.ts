@@ -9,6 +9,8 @@ import { openConsoleLink } from "./site-link"
 
 import type { ConsoleLink } from "./site-link"
 
+export const hostedCommentsInstallInstructions = "Add the Comments script to the page at the app's URL and to each page you want to review. The page at the URL completes sign-in."
+
 export const siteAccessOperations = {
   link: "site.link",
   sessions: "site.sessions",

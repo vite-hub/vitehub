@@ -19,6 +19,7 @@ Forge has no `vitehub()` option. It reads its credentials from the env when you 
 | `VITEHUB_GITHUB_APP_OWNER` | The repository owner of `VITEHUB_GITHUB_INSTALLATION_ID`, such as `acme`. |
 | `VITEHUB_GITHUB_APP_INSTALLATIONS` | Optional. A JSON object that maps repository owners to installation IDs, such as `{"acme":123,"other":456}`. |
 | `VITEHUB_GITHUB_TOKEN` | A token to use when there is no App, such as `${{ secrets.GITHUB_TOKEN }}` in GitHub Actions. |
+| `VITEHUB_GITHUB_BASE_URL` | Optional. The API base of GitHub Enterprise Server, such as `https://github.example.com/api/v3`. Without it, `https://api.github.com`. |
 | `VITEHUB_GITLAB_TOKEN`, `VITEHUB_GITLAB_BASE_URL` | GitLab. |
 | `VITEHUB_FORGEJO_TOKEN`, `VITEHUB_FORGEJO_BASE_URL` | Forgejo. Without a base URL, Codeberg. |
 | `VITEHUB_GITEA_TOKEN`, `VITEHUB_GITEA_BASE_URL` | Gitea. Without a base URL, gitea.com. |
@@ -45,6 +46,7 @@ Each field reads its `VITEHUB_` name first, then the `FORGES_` name that the [`f
 | --- | --- |
 | `github.token` | `VITEHUB_GITHUB_TOKEN`, `FORGES_GITHUB_TOKEN` |
 | `github.appId` | `VITEHUB_GITHUB_APP_ID`, `FORGES_GITHUB_APP_ID` |
+| `github.baseUrl` | `VITEHUB_GITHUB_BASE_URL`, `FORGES_GITHUB_BASE_URL` |
 | `github.privateKey` | `VITEHUB_GITHUB_PRIVATE_KEY`, `FORGES_GITHUB_PRIVATE_KEY` |
 | `github.privateKeyPath` | `VITEHUB_GITHUB_PRIVATE_KEY_PATH` |
 | `github.installationId` | `VITEHUB_GITHUB_INSTALLATION_ID`, `FORGES_GITHUB_INSTALLATION_ID` |
@@ -59,7 +61,7 @@ For Gitea, `useForge()` uses `VITEHUB_GITEA_WEBHOOK_SECRET` (or `FORGES_GITEA_WE
 
 ## Who reads the same names
 
-- `useForge()` and the GitHub Channel read the same App credentials. See [Forge access for Git and Drivers](/docs/agents/channels#forge-access-for-git-and-drivers).
+- `useForge()` and the GitHub Channel read the same App credentials. See [Forge access for Git and Drivers](/docs/agents/github-pull-requests#forge-access-for-git-and-drivers).
 - The [`forge()` Capability](/docs/agents/capabilities/forge) and the [GitLab and Forgejo Channels](/docs/agents/forge-channels) read the same names. They do not support Gitea yet. Use `useForge({ forge: 'gitea' })` from server code.
 - The Workspace GitHub store uses an explicit `token` first. Without one, it mints App installation tokens through `useForge()` when `VITEHUB_GITHUB_APP_ID` or `FORGES_GITHUB_APP_ID` is set. If neither App ID is set, it reads `VITEHUB_GITHUB_TOKEN`, then `FORGES_GITHUB_TOKEN`.
 - When `auth` is omitted, GitHub Sources read `VITEHUB_GITHUB_TOKEN`, then `FORGES_GITHUB_TOKEN`. They do not mint App installation tokens. For private repositories, set an env token or pass `auth` as a token or a callback that returns one.

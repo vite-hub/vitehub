@@ -11,7 +11,7 @@ import { cliErrorDiagnostics } from "./error-diagnostics.ts"
 import { consoleClient } from "./setup/console-apps.ts"
 import { selectConsole } from "./setup/console-auth.ts"
 
-import type { ViteHubCliCommandNamespace, ViteHubCliContext, ViteHubCliFeature } from "@vite-hub/internal/cli"
+import type { ViteHubCliCommandNamespace, ViteHubCliConsoleRoute, ViteHubCliContext, ViteHubCliFeature } from "@vite-hub/internal/cli"
 import type { AnyOperation, OperationFailure } from "@vite-hub/internal/operations"
 
 type JsonSchema = Record<string, unknown>
@@ -221,19 +221,28 @@ function readWholeInput(raw: string, cwd: string): Record<string, unknown> {
   return value
 }
 
+function positionalKeysSkippingLeadingOptionals(positional: readonly string[], flags: readonly Flag[], named: ReadonlySet<string>, count: number): string[] {
+  const keys: string[] = []
+  for (const [index, key] of positional.entries()) {
+    const requiredAfter = positional.slice(index + 1).filter(next => !named.has(next) && flags.find(flag => flag.key === next)?.required !== false).length
+    const optional = flags.find(flag => flag.key === key)?.required === false
+    if (optional && count - keys.length <= requiredAfter) continue
+    keys.push(key)
+  }
+  return keys
+}
+
 function parseCall(operation: AnyOperation, flags: readonly Flag[], args: readonly string[], cwd: string): ParsedCall {
   const parsed: ParsedCall = { help: false, input: {}, json: false, yes: false }
-  const positional = [...(operationCliOptions(operation)?.positional ?? [])]
+  const positional = operationCliOptions(operation)?.positional ?? []
+  const assignments: Array<string | (() => void)> = []
+  const named = new Set<string>()
   const { command, namespace } = operationCliPath(operation)
   let whole: Record<string, unknown> = {}
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!
     if (arg === "--") {
-      for (const rest of args.slice(index + 1)) {
-        const key = positional.shift()
-        if (!key) throw usageError(`Unexpected argument ${JSON.stringify(rest)}.`)
-        assign(parsed.input, flags.find(flag => flag.key === key), key, kebab(key), rest)
-      }
+      assignments.push(...args.slice(index + 1))
       break
     }
     if (arg === "-h" || arg === "--help") parsed.help = true
@@ -262,18 +271,29 @@ function parseCall(operation: AnyOperation, flags: readonly Flag[], args: readon
         const key = camel(negated ? name.slice(3) : name)
         const flag = flags.find(entry => entry.key === key)
         if (!flag) throw usageError(`Unknown option --${name}. Run \`vitehub ${namespace} ${command} --help\` for the input.`)
+        named.add(key)
         if (flag.type === "boolean") {
           const next = args[index + 1]
           const value = inline !== undefined ? convertScalar("boolean", name, inline) : !negated && (next === "true" || next === "false") ? (index++, next === "true") : true
-          parsed.input[key] = negated ? false : value
+          assignments.push(() => { parsed.input[key] = negated ? false : value })
         }
-        else assign(parsed.input, flag, key, name, take())
+        else {
+          const raw = take()
+          assignments.push(() => assign(parsed.input, flag, key, name, raw))
+        }
       }
     }
+    else assignments.push(arg)
+  }
+  for (const key of Object.keys(whole)) named.add(key)
+  const keys = positionalKeysSkippingLeadingOptionals(positional, flags, named, assignments.filter(value => typeof value === "string").length)
+  let position = 0
+  for (const assignment of assignments) {
+    if (typeof assignment !== "string") assignment()
     else {
-      const key = positional.shift()
-      if (!key) throw usageError(`Unexpected argument ${JSON.stringify(arg)}.`)
-      assign(parsed.input, flags.find(flag => flag.key === key), key, kebab(key), arg)
+      const key = keys[position++]
+      if (key === undefined) throw usageError(`Unexpected argument ${JSON.stringify(assignment)}.`)
+      assign(parsed.input, flags.find(flag => flag.key === key), key, kebab(key), assignment)
     }
   }
   parsed.input = { ...whole, ...parsed.input }
@@ -315,7 +335,8 @@ function acceptedRoots(rootDir: string): string[] {
   return [...new Set([rootDir, resolveViteHubProjectRoot(rootDir)])]
 }
 
-async function throughConsole(url: string, context: ViteHubCliContext, signal: AbortSignal): Promise<{ target: string, authorization: string } | undefined> {
+/** The Console route for a call on `url` after `vitehub login`, or nothing when the CLI calls the app directly. Never throws. */
+export async function throughConsole(url: string, context: Pick<ViteHubCliContext, "cwd" | "env" | "fetch" | "stderr">, signal: AbortSignal): Promise<ViteHubCliConsoleRoute | undefined> {
   if (Object.keys(context.env).some(name => name.startsWith("VITEHUB_CONSOLE_PRIVATE_KEY_") && context.env[name])) return
   const warnDiscoveryFailed = () => {
     context.stderr.write("Warning: Console discovery failed. The CLI will call the app directly if time remains.\n")

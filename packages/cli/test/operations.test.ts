@@ -4,9 +4,9 @@ import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import * as v from "valibot"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { writeViteHubDevServerFile } from "@vite-hub/internal/cli"
+import { type ViteHubCliContext, writeViteHubDevServerFile } from "@vite-hub/internal/cli"
 import { consoleBodySha256, createConsoleKeyPair, readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
-import { type AnyOperation, createOperationRegistry, defineOperation, operationExpectedRootsHeader, operationRootHeader, projectRootHash, runOperation } from "@vite-hub/internal/operations"
+import { type AnyOperation, callOperationFromCli, createOperationRegistry, defineOperation, operationExpectedRootsHeader, operationRootHeader, projectRootHash, runOperation } from "@vite-hub/internal/operations"
 
 import { runViteHubCli } from "../src/index.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
@@ -183,6 +183,27 @@ describe("generated operation commands", () => {
     expect(result.code).toBe(0)
     expect(JSON.parse(result.stdout)).toEqual({ limit: 5, team: "acme" })
     expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { limit: 5, tags: ["a", "b", "c"], team: "acme" }, operation: "reports.list" })
+  })
+
+  it("leaves out a leading optional positional when the arguments fill only the required ones", async () => {
+    const deliveries = defineOperation({ cli: { positional: ["agent", "channel"] }, description: "List the deliveries.", input: v.strictObject({ agent: v.optional(v.string()), channel: v.string() }), kind: "read", name: "channels.deliveries", run: input => input, section: "channels" })
+    const operations = [deliveries]
+    const options = { fetch: server("http://localhost:5173", {}, operations), operations }
+
+    const alone = await run(["channels", "deliveries", "builds"], options)
+    expect(alone.code).toBe(0)
+    expect(operationRpcRequest(alone.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { channel: "builds" }, operation: "channels.deliveries" })
+    const both = await run(["channels", "deliveries", "support", "slack"], options)
+    expect(operationRpcRequest(both.fetch.mock.calls.at(-1)![1]!.body)).toEqual({ input: { agent: "support", channel: "slack" }, operation: "channels.deliveries" })
+    for (const args of [["support", "--channel", "portal"], ["--channel=portal", "support"], ["support", "slack", "--channel", "portal"], ["support", "--input", '{"channel":"portal"}']]) {
+      const mixed = await run(["channels", "deliveries", ...args], options)
+      expect(mixed.code).toBe(0)
+      expect(operationRpcRequest(mixed.fetch.mock.calls.at(-1)![1]!.body)).toEqual({ input: { agent: "support", channel: "portal" }, operation: "channels.deliveries" })
+    }
+    const extra = await run(["channels", "deliveries", "support", "slack", "more"], options)
+    expect(extra.code).toBe(1)
+    expect(extra.stderr).toContain('Unexpected argument "more".')
+    expect((await run(["channels", "deliveries", "--help"], options)).stdout).toContain("Usage: vitehub channels deliveries [agent] <channel>")
   })
 
   it("lists the command in the namespace help and prints usage from the schema", async () => {
@@ -372,6 +393,81 @@ describe("generated operation commands", () => {
       const read = await run(["reports", "list", "acme", "--url", app.url], { cwd, env: { XDG_CONFIG_HOME: configHome }, fetch, root })
       expect(read.code, read.stderr).toBe(0)
       expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/${app.id}/_vitehub/rpc`])
+
+      fetch.mockClear()
+      const show = {
+        name: "show",
+        async run(_args: string[], context: ViteHubCliContext) {
+          const result = await callOperationFromCli({ consoleRoute: context.consoleRoute, env: context.env, fetch: context.fetch, rootDir: context.rootDir, url: app.url }, "reports.list", { team: "acme" })
+          return result.ok ? 0 : 1
+        },
+      }
+      const stderr = stream()
+      const code = await runViteHubCli({ args: ["reports", "show"], cwd, env: { XDG_CONFIG_HOME: configHome }, fetch: fetch as unknown as typeof globalThis.fetch, runtimeFeatures: [{ features: [show], name: "reports" }], stderr, stdout: stream() })
+      expect(code, stderr.output()).toBe(0)
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/${app.id}/_vitehub/rpc`])
+    })
+
+    it("sends a package command on --url through the Console, as kv and blob commands call it", async () => {
+      const fetch = consoleServer()
+      const stdout = stream()
+      const stderr = stream()
+      const show = {
+        name: "show",
+        async run(args: string[], context: ViteHubCliContext) {
+          const result = await callOperationFromCli({ consoleRoute: context.consoleRoute, env: context.env, fetch: context.fetch, rootDir: context.rootDir, url: args[1] }, "reports.list", { team: args[0] })
+          context.stdout.write(JSON.stringify(result))
+          return result.ok ? 0 : 1
+        },
+      }
+      const code = await runViteHubCli({ args: ["reports", "show", "acme", "https://app.example.com"], cwd: "/app", env, fetch: fetch as unknown as typeof globalThis.fetch, runtimeFeatures: [{ features: [show], name: "reports" }], stderr, stdout })
+      expect(code, stdout.output() + stderr.output()).toBe(0)
+      expect(JSON.parse(stdout.output())).toEqual({ ok: true, value: { limit: null, team: "acme" } })
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/a1b2c3d4-0/_vitehub/rpc`])
+    })
+
+    it("signs remote seed operations directly with the stage private key", async () => {
+      const root = await project()
+      const { privateKey, publicKey } = await createConsoleKeyPair()
+      await writeFile(join(root, ".env.production"), `VITEHUB_CONSOLE_PRIVATE_KEY_CI=${privateKey}\n`)
+      const discovery = consoleServer()
+      const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(url).startsWith(console)) return await discovery(url, init)
+        const headers = new Headers(init?.headers)
+        const keys = readConsolePublicKeys({ VITEHUB_CONSOLE_KEY_CI: publicKey })
+        if (!(keys instanceof Map)) throw new Error(keys.message)
+        expect(headers.has("authorization")).toBe(false)
+        await expect(verifyConsoleSignature({ headers, keys, method: "POST", origin: app.url, url: String(url) })).resolves.toMatchObject({
+          bodySha256: await consoleBodySha256(String(init?.body)),
+          key: "CI",
+          ok: true,
+        })
+        return operationRpcResponse(init?.body, { ok: true, value: null })
+      })
+      const seeds = ["kv", "blob"].map(name => ({
+        files: `server/seed/${name}/`,
+        name,
+        async run({ url }: { url?: string }, context: ViteHubCliContext) {
+          const result = await callOperationFromCli({ consoleRoute: context.consoleRoute, env: context.env, fetch: context.fetch, rootDir: context.rootDir, url }, name === "kv" ? "kv.set" : "blob.put", {})
+          return result.ok ? 0 : 1
+        },
+      }))
+      const stderr = stream()
+      const code = await runViteHubCli({
+        args: ["seed", "kv", "blob", "--remote", "--stage", "production", "--url", app.url],
+        cwd: root,
+        env,
+        fetch: fetch as unknown as typeof globalThis.fetch,
+        loadConfig: async () => ({ plugins: [{ vitehub: { cli: { namespaces: [], seeds } } }], root }),
+        stderr,
+        stdout: stream(),
+      })
+      expect(discovery).not.toHaveBeenCalled()
+      expect(code, stderr.output()).toBe(0)
+      expect(fetch.mock.calls.map(([url, init]) => [String(url), operationRpcRequest(init?.body).operation])).toEqual([
+        [`${app.url}/_vitehub/rpc`, "kv.set"],
+        [`${app.url}/_vitehub/rpc`, "blob.put"],
+      ])
     })
 
     it("calls the app itself when the Console does not have it, or with a private key", async () => {
@@ -589,7 +685,7 @@ describe("generated operation commands", () => {
     const result = await run(["reports", "list", "acme"], { env: {} })
     expect(result.code).toBe(1)
     expect(result.stderr).toContain("CLI_R0005: No dev server is running for /app.")
-    expect(result.stderr).toContain("Fix: Start `vite dev`")
+    expect(result.stderr).toContain("Fix: Start the dev server in this project (`nuxt dev` or `vite dev`)")
     expect(result.fetch).not.toHaveBeenCalled()
   })
 
