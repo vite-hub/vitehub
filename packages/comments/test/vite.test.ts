@@ -15,10 +15,10 @@ import { comments, componentNames, githubRepository, hubComments, readCommentsBu
 
 import type { ConfigEnv, Plugin, UserConfig } from "vite"
 import type { NitroConfig } from "nitro/types"
-import type { RealtimeDefinition } from "@vite-hub/realtime"
 import type { createCommentsHandler } from "../src/runtime/handler.ts"
+import type { commentsRealtime } from "../src/realtime.ts"
 
-function authorizer(definition: RealtimeDefinition) {
+function authorizer(definition: ReturnType<typeof commentsRealtime>) {
   const { authorize } = definition
   if (typeof authorize !== "function") throw new Error("Expected an authorize() callback.")
   return authorize
@@ -292,7 +292,7 @@ export async function commentsAuthSession() { calls.push(true); throw new Error(
     const response = await app.fetch(new Request("http://site.test/_vitehub/comments/session"))
     expect(await response.json()).toMatchObject({ data: { user: { id: "custom", name: "Custom" }, can: { read: true } } })
 
-    const { default: room } = await import(pathToFileURL(join(directory, "comments.mjs")).href) as { default: RealtimeDefinition }
+    const { default: room } = await import(pathToFileURL(join(directory, "comments.mjs")).href) as { default: ReturnType<typeof commentsRealtime> }
     // SAFETY: the room only keys access by this event; the Auth reader must never run.
     const event = new H3Event(new Request("http://site.test/"))
     const context = { event, definition: "comments", request: new Request("http://site.test?page=%2F") }
