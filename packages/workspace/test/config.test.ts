@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { normalizeWorkspaceOptions, normalizeWorkspaceStoreOptions, resolveRuntimeVercelBlobWorkspaceStore } from "../src/config.ts"
 import { defineWorkspace } from "../src/core/define.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
-import { createWorkspaceStoreFromProvider } from "../src/storage/provider.ts"
+import { createWorkspaceStoreFromProvider, resolveWorkspaceDefinitionStore } from "../src/storage/provider.ts"
 
 describe("workspace config", () => {
   it("rejects unknown workspace definition options", () => {
@@ -98,6 +98,34 @@ describe("workspace config", () => {
     const store = createMemoryWorkspaceStore()
 
     expect(createWorkspaceStoreFromProvider({ name: "memory", store })).toBe(store)
+  })
+
+  it("uses the memory Store inside workerd without VITEHUB_HOST", async () => {
+    vi.stubEnv("VITEHUB_HOST", "")
+    vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" })
+    try {
+      const store = createWorkspaceStoreFromProvider({ name: "worker", rootDir: "/nonexistent" })
+      await store.writeFile("notes.md", { path: "notes.md", content: "hello" })
+      expect((await store.readFile("notes.md"))?.content).toBe("hello")
+      expect(resolveWorkspaceDefinitionStore({ name: "worker" })).toEqual({ driver: "memory" })
+    }
+    finally {
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("keeps the local Store on Node with emulated Cloudflare bindings", () => {
+    const host = globalThis as { __env__?: Record<string, unknown> }
+    vi.stubEnv("VITEHUB_HOST", "")
+    host.__env__ = {}
+    try {
+      expect(resolveWorkspaceDefinitionStore({ name: "worker", rootDir: "/app" })).toMatchObject({ driver: "local" })
+    }
+    finally {
+      delete host.__env__
+      vi.unstubAllEnvs()
+    }
   })
 
   it("defaults to memory on Cloudflare hosting", () => {

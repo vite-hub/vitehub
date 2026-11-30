@@ -35,6 +35,7 @@ import { publishBranchPrefix } from "./source-access.ts"
 import type { ViteHubErrorDetails } from "@vite-hub/runtime"
 import type { ArrayCollectionQuery, Collection, CollectionFacets } from "@vite-hub/source"
 import type { WorkspaceRetainedHistory, WorkspaceRevision, WorkspaceRevisionView, WorkspaceWriteCommit, WorkspaceWriteInput } from "@vite-hub/workspace/files"
+import type { MarkdownDocument } from "comark"
 import type { JsonSchema, Source as ComarkContentSource } from "comark-content"
 import type {
   CompiledDocumentsPath,
@@ -124,6 +125,11 @@ export interface ContentDocument<TData = Record<string, unknown>> {
    * comes first. `get()` sets it in a collection with `locales` and `url`. `contentHead()` turns it into `hreflang` links.
    */
   alternates?: ContentAlternate[]
+  /**
+   * The parsed Markdown of the file, as `content.get(path)` returns it, for `renderContentHtml()` or the Vue renderer.
+   * `get()` sets it in a Markdown collection. Absent on `list()` items and in JSON and YAML collections.
+   */
+  nodes?: MarkdownDocument["nodes"]
 }
 
 /** The page of a document in one locale. */
@@ -674,6 +680,8 @@ export interface ContentCollectionsOptions {
   live?: "auto" | false
   /** `pr` publishes through a pull request on a Store that has them. Defaults to `commit`. */
   publish?: "commit" | "pr"
+  /** Parses a Markdown file with the app's Comark options, so `get()` returns `nodes`. */
+  parseMarkdown?: (collection: string, path: string, text: string, schema: JsonSchema) => Promise<MarkdownDocument["nodes"]>
 }
 
 export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime, "documentSchedules"> {
@@ -836,6 +844,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   const workspaceName = options.workspace
   const defaultRef = options.defaultRef ?? (() => "published" as const)
   const previewFrame = options.previewFrame ?? (() => undefined)
+  const parseMarkdown = options.parseMarkdown
   const texts = new BoundedCache<string>(32 * 1024 * 1024, text => text.length * 2)
   const lineages = new BoundedCache<Promise<{ digest: string, derivedFrom?: ContentDerivedFrom }>>(10_000)
   const revisions = new BoundedCache<Promise<OpenedRevision>>(16)
@@ -1413,6 +1422,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     warnUntypedFields(name, schema)
     const comarkSchema: JsonSchema = comarkJsonSchema(schema)
     const parsedTexts = new BoundedCache<Promise<ParsedText>>(10_000)
+    const parsedNodes = new BoundedCache<Promise<MarkdownDocument["nodes"]>>(256)
     const sessionCollection: SessionCollection = {
       name,
       lease: definition.editing.lease,
@@ -1610,27 +1620,34 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
      * The draft of the framed document: the version the frame posted, read like a stored file, else the stored draft.
      * A posted version that cannot be read as a file falls back to the stored draft.
      */
-    async function frameDraft(target: { id: string, path: string, document?: { data: Record<string, unknown>, body?: string } }): Promise<IndexedDocument | null> {
+    async function frameDraft(target: { id: string, path: string, document?: { data: Record<string, unknown>, body?: string } }, withNodes = false): Promise<IndexedDocument | null> {
       const opened = (await refState("draft")).opened
       if (!opened) return null
       const updatedAt = (await updatedAtOf(opened, [target.path])).get(target.path) ?? null
       const frontmatter = target.document && normalizeFrontmatter(target.document.data)
       // Fields that are not data render the stored draft.
       if (target.document && frontmatter && "data" in frontmatter) {
+        let posted: { text: string, document: IndexedDocument } | undefined
         try {
           const text = renderDocumentFile(inFieldOrder(frontmatter.data), format === "markdown" ? target.document.body ?? "" : "", format)
           const parsed = await parseText(text)
-          if (!parsed.malformed) return documentOf(target.id, { path: target.path, digest: await sha256(text) }, parsed, opened.revision, updatedAt, sourceLocale)
+          if (!parsed.malformed) posted = { text, document: documentOf(target.id, { path: target.path, digest: await sha256(text) }, parsed, opened.revision, updatedAt, sourceLocale) }
         }
         catch {
           // A draft that its format cannot write renders the stored draft too.
+        }
+        if (posted) {
+          const { document, text } = posted
+          return withNodes ? await addNodes(document, () => text) : document
         }
       }
       const digest = opened.files.get(target.path)
       if (digest === undefined) return null
       const entry = { path: target.path, digest }
       const parsed = await parseEntry(opened, entry)
-      return listable(opened, parsed) ? documentOf(target.id, entry, parsed, opened.revision, updatedAt, sourceLocale) : null
+      if (!listable(opened, parsed)) return null
+      const document = documentOf(target.id, entry, parsed, opened.revision, updatedAt, sourceLocale)
+      return withNodes ? await addNodes(document, () => readText(opened, entry.path)) : document
     }
 
     async function list(options: ContentListOptions = {}): Promise<ContentPage> {
@@ -1685,7 +1702,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const locale = localeOf(options.locale)
       const path = pathFor(id, locale)
       const target = framed(options)
-      if (target?.path === path) return await withLocales(await frameDraft(target), (await refState("draft")).opened)
+      if (target?.path === path) return await withLocales(await frameDraft(target, true), (await refState("draft")).opened)
       const opened = await openFor("get", options)
       if (!opened) return null
       if (opened.files.has(path)) return await withLocales(await read(opened, id, locale), opened)
@@ -1693,6 +1710,13 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (locale === sourceLocale) return null
       const source = await read(opened, id, sourceLocale)
       return await withLocales(source && fallbackOf(source, locale), opened)
+    }
+
+    async function addNodes(document: IndexedDocument, text: () => string | Promise<string>): Promise<IndexedDocument> {
+      if (!parseMarkdown || format !== "markdown") return document
+      const { path, digest } = document
+      document.nodes = await memoize(parsedNodes, `${digest}:${path}`, async () => await parseMarkdown(name, path, await text(), comarkSchema))
+      return document
     }
 
     /**
@@ -1730,7 +1754,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const entry = { path, digest }
       const parsed = await parseEntry(opened, entry)
       if (parsed.malformed || (parsed.issues && opened.revision.ref === "published")) throw contentInvalid(name, id, path, parsed.issues)
-      return documentOf(id, entry, parsed, opened.revision, (await updatedAtOf(opened, [path])).get(path) ?? null, locale)
+      const document = documentOf(id, entry, parsed, opened.revision, (await updatedAtOf(opened, [path])).get(path) ?? null, locale)
+      return await addNodes(document, () => readText(opened, path))
     }
 
     async function raw(id: string, options: ContentReadOptions = {}): Promise<ContentRawDocument | null> {

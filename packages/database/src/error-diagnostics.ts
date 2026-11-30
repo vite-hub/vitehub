@@ -12,6 +12,21 @@ interface MisplacedLedger {
   unverified: readonly string[]
 }
 
+interface MissingD1Resource {
+  binding?: string
+  databases: readonly string[]
+  missing: string
+  unsetUrlEnv?: readonly { database: string, names: readonly string[] }[]
+}
+
+function describeMissingD1Resource(problem: MissingD1Resource) {
+  if (problem.binding) return `The Nuxt D1 binding ${JSON.stringify(problem.binding)} needs ${problem.missing}.`
+  const details = (problem.unsetUrlEnv ?? []).map(({ database, names }) =>
+    `For ${JSON.stringify(database)}, set ${names.map(name => `\`${name}\``).join(" or ")} for \`connection.url\` in the shell that runs the build to use libSQL instead of D1.`,
+  )
+  return [`Cloudflare D1 output needs ${problem.missing} for ${quoteList(problem.databases)}.`, ...details].join(" ")
+}
+
 function quoteList(values: readonly string[]): string {
   return values.map(value => JSON.stringify(value)).join(", ")
 }
@@ -435,8 +450,14 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Run `npx @vite-hub/codemods define-forms`. It moves `config.ts` to `<name>/index.ts`, moves the migrations of the default Database, and updates the imports.",
     },
     DATABASE_MISSING_D1_RESOURCE: {
-      why: ({ databases, missing }: { databases: readonly string[], missing: string }) => `Cloudflare D1 output needs ${missing} for ${quoteList(databases)}.`,
-      fix: "Set `cloudflare.databaseId` and `cloudflare.databaseName` at build time, or run `vitehub provision run --host cloudflare`. For values that resolve at runtime, use D1 HTTP or a remote libSQL connection.",
+      why: describeMissingD1Resource,
+      fix: (problem: MissingD1Resource) => problem.binding
+        ? "Set `database.databaseId` and `database.databaseName` at build time, or run `vitehub provision run --host cloudflare`. If you do not need this binding, remove the module's D1 settings and configure the connection in a Database Definition."
+        : "Set `cloudflare.databaseId` and `cloudflare.databaseName` at build time, or run `vitehub provision run --host cloudflare`. To use libSQL, the Cloudflare build must see a remote URL in place of a D1 resource. Set the URL variable in the shell that runs the build. For values that resolve only at runtime, use D1 HTTP.",
+    },
+    DATABASE_MISSING_HOSTED_CONNECTION: {
+      why: ({ databases }: { databases: readonly string[] }) => `Vercel output needs a hosted connection for ${quoteList(databases)}. A Vercel Function keeps no local SQLite file.`,
+      fix: "Set `connection.url` and `connection.authToken` to a remote libSQL database, for example `env({ source: env.source('TURSO_DATABASE_URL') })`. In Nuxt, set them in `vitehub.database.connection`. D1 over HTTP and Postgres also work.",
     },
     DATABASE_MIXED_DEFINITIONS: {
       why: ({ files }: { files: readonly string[] }) => `\`src/database.ts\` defines the default Database, so other Databases cannot use the Vite form beside it.${fileList(files)}`,

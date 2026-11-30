@@ -61,7 +61,7 @@ function download(value: string, filename: string) {
         <CodeBlockLine
           v-for="(line, index) in lines"
           :key="index"
-          :variant="index >= 5 && index <= 9 ? 'highlighted' : 'default'"
+          :kind="index >= 5 && index <= 9 ? 'highlighted' : undefined"
         >
           <component :is="line" />
         </CodeBlockLine>

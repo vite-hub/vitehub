@@ -8,11 +8,12 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import type { Rolldown } from "vite"
 
 import { createImportPath } from "./paths.ts"
-import { importRolldown } from "./rolldown.ts"
+import { createResolvedAliasPlugin, importRolldown } from "./rolldown.ts"
 import { copyRetainedSourceTree, isPublishedPackagePath, publishedPackagePaths, unlessGone } from "./runtime-package-files.ts"
 import { maskLiterals, scanModule, walk } from "./scan-module.ts"
 
 interface RetainProviderOutputSourcesOptions {
+  aliases?: Record<string, string>
   artifactDir: string
   paths?: string[]
   roots: string[]
@@ -232,6 +233,10 @@ const ignoredSourceDirectories = new Set([
 
 const ignoredGeneratedDirectories = new Set([".vitehub", ".vitest-tmp"])
 
+function crossesIgnoredDirectory(parent: string, child: string): boolean {
+  return relative(parent, child).split(sep).some(segment => ignoredSourceDirectories.has(segment) || ignoredGeneratedDirectories.has(segment))
+}
+
 function isTransientSourceDirectory(path: string): boolean {
   return basename(path).startsWith(".drizzle-generate-")
 }
@@ -341,8 +346,28 @@ async function linkDependencies(
   }
 }
 
-/** Removes retained provider output after readers release it, tolerating transient filesystem contention. */
-export async function removeProviderOutputArtifactDir(path: string): Promise<void> {
+const keptFailedProviderOutputArtifactDirs = new Set<string>()
+
+function failureText(failure: unknown): string {
+  return failure instanceof Error ? `${failure.message}\n${failure.stack ?? ""}` : String(failure)
+}
+
+/**
+ * Removes retained provider output after readers release it, tolerating transient filesystem contention. Pass the
+ * build failure when a failed build discards its generation: with `VITEHUB_KEEP_FAILED_BUILD=1` the folder stays
+ * for inspection.
+ */
+export async function removeProviderOutputArtifactDir(path: string, failure?: unknown): Promise<void> {
+  if (failure !== undefined) {
+    const shown = relative(process.cwd(), path) || path
+    if (/^(?:1|true)$/i.test(process.env.VITEHUB_KEEP_FAILED_BUILD ?? "")) {
+      if (!existsSync(path)) return
+      if (!keptFailedProviderOutputArtifactDirs.has(path)) console.warn(`[vitehub] The build failed. ViteHub kept its provider sources in ${shown} so you can inspect them. Remove the folder when you are done.`)
+      keptFailedProviderOutputArtifactDirs.add(path)
+      return
+    }
+    if (failureText(failure).includes(basename(path))) console.warn(`[vitehub] The build error names files in ${shown}, which ViteHub removes after a failed build. Set VITEHUB_KEEP_FAILED_BUILD=1 to keep them.`)
+  }
   await rm(path, {
     force: true,
     maxRetries: 5,
@@ -625,7 +650,7 @@ function traceComputedModuleSources(
   return paths
 }
 
-async function traceImportedSources(paths: string[], root: string, configuredRoots: string[]): Promise<Set<string>> {
+async function traceImportedSources(paths: string[], root: string, configuredRoots: string[], aliases?: Record<string, string>): Promise<Set<string>> {
   const entries = paths.filter(path => traceableSourceExtensions.has(extname(path)))
   if (!entries.length) return new Set()
   // Load Rolldown when a trace runs, so code that only imports these helpers does not load it.
@@ -744,7 +769,7 @@ async function traceImportedSources(paths: string[], root: string, configuredRoo
               if (log.code === "UNRESOLVED_IMPORT") throw Object.assign(new Error(log.message), { code: log.code })
             },
             platform: variant.platform,
-            plugins: [tracePlugin],
+            plugins: [createResolvedAliasPlugin(aliases, configuredRoots[0] ?? root, root, false), tracePlugin],
             resolve: { conditionNames: variant.conditions },
           })
           try {
@@ -918,6 +943,12 @@ function resolveTsconfigReference(config: string, reference: string): string | u
   }
 }
 
+function resolveTsconfigProjectReference(config: string, reference: string): string | undefined {
+  const path = resolve(dirname(config), reference)
+  const file = existsSync(path) && statSync(path).isDirectory() ? resolve(path, "tsconfig.json") : path
+  return existsSync(file) && statSync(file).isFile() ? file : undefined
+}
+
 async function tsconfigSourcesForPaths(root: string, paths: string[]): Promise<string[]> {
   const pending: string[] = []
   for (const path of paths) {
@@ -939,11 +970,13 @@ async function tsconfigSourcesForPaths(root: string, paths: string[]): Promise<s
     if (sources.has(config)) continue
     sources.add(config)
     try {
-      // SAFETY: TypeScript config inheritance only reads the optional string or string-array `extends` field.
-      const parsed = parseJsonWithComments(await readFile(config, "utf8")) as { extends?: string | string[] }
-      const references = Array.isArray(parsed.extends) ? parsed.extends : parsed.extends ? [parsed.extends] : []
-      for (const reference of references) {
-        const resolved = resolveTsconfigReference(config, reference)
+      // SAFETY: TypeScript config inheritance reads the optional `extends` field and the project `references` paths.
+      const parsed = parseJsonWithComments(await readFile(config, "utf8")) as { extends?: string | string[], references?: Array<{ path?: unknown }> }
+      const extended = (Array.isArray(parsed.extends) ? parsed.extends : parsed.extends ? [parsed.extends] : [])
+        .map(reference => resolveTsconfigReference(config, reference))
+      const projects = (Array.isArray(parsed.references) ? parsed.references : [])
+        .map(reference => typeof reference?.path === "string" ? resolveTsconfigProjectReference(config, reference.path) : undefined)
+      for (const resolved of [...extended, ...projects]) {
         if (resolved && !sources.has(resolved)) pending.push(resolved)
       }
     }
@@ -993,7 +1026,7 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
     const [index, root] = next.value
     const requested = paths.filter(path => path !== root && pathContains(root, path))
     const nestedConfiguredRoots = configuredRoots.filter(path => pathContains(root, path))
-    const importedSources = await traceImportedSources(requested, root, nestedConfiguredRoots)
+    const importedSources = await traceImportedSources(requested, root, nestedConfiguredRoots, options.aliases)
     const materializedSourcePaths = [...requested, ...importedSources]
     const tsconfigSources = await tsconfigSourcesForPaths(root, materializedSourcePaths)
     materializedSourcePaths.push(...tsconfigSources)
@@ -1127,7 +1160,7 @@ export async function retainProviderOutputSources(options: RetainProviderOutputS
         const packageOutput = scopedSegments[ignoredIndex] === "dist" && !containingConfiguredRoot
           && (ignoredIndex === 0 ? packageRoots.has(root) : referencedPackages.has(resolve(root, ...scopedSegments.slice(0, ignoredIndex))))
         if (nestedGeneratedOutput || (ignoredIndex !== -1 && !packageOutput)) {
-          return requested.some(path => pathContains(resolvedSource, path) || pathContains(path, resolvedSource))
+          return requested.some(path => pathContains(resolvedSource, path) || (pathContains(path, resolvedSource) && !crossesIgnoredDirectory(path, resolvedSource)))
             || [...importedSources].some(path => pathContains(resolvedSource, path) || pathContains(path, resolvedSource))
             || requestedOutputRoots.some(outputRoot => pathContains(outputRoot, resolvedSource))
             || configuredOutputClosures.some(outputRoot => pathContains(outputRoot, resolvedSource)
