@@ -972,10 +972,13 @@ The driver is opt-in while it has open issues upstream. postgres.js stays the de
 - It runs on Node. A Cloudflare build fails with [`DATABASE_DRIVER_HOST_UNSUPPORTED`](/docs/database/diagnostics/database_driver_host_unsupported), because the driver cannot connect from Workers yet ([drizzle-orm#6735](https://github.com/drizzle-team/drizzle-orm/issues/6735)).
 - A bundler drops the Node transport of the driver, and the first query fails with `no transport` ([drizzle-orm#6715](https://github.com/drizzle-team/drizzle-orm/issues/6715)). ViteHub keeps it in the server bundle. When you bundle `drizzle-orm/postgres` without ViteHub, keep the side effects of `drizzle-orm/postgres/client/dist/node.js` and `dist/index.js`.
 - The connection rules do not change: `connection.url`, then the PG* variables. Development without either still runs on PGlite.
-- `migrateOnStart` and `vitehub database migrate` use the driver too, with the same advisory lock.
+- TLS follows postgres.js: `sslmode` or `ssl` in the URL, then `PGSSL`. `disable` turns TLS off, `require` encrypts without a certificate check, and other values, such as `verify-full` or `sslrootcert=system`, check the certificate. Drizzle has no plaintext fallback, so `prefer` and `allow` act as `require`.
+- `migrateOnStart` and `vitehub database migrate` use the driver too, with the same advisory lock. A migration file can hold more than one statement.
 - Request stats do not count its queries.
 
 Some features need a postgres.js, `pg`, or PGlite client:
+
+- `vitehub database sql`, `drop`, `reset`, and `vitehub seed` open a postgres.js client, so they need `postgres` installed.
 
 - KV infers no `database` store on this Database. A store with `driver: 'database'` on it fails the build with [`KV_DATABASE_UNAVAILABLE`](/docs/kv/diagnostics/kv_database_unavailable).
 - Agent State and the Agent Invocation journal fail the build with [`AGENT_STATE_POSTGRES_DRIVER_UNSUPPORTED`](/docs/agents/diagnostics/agent_state_postgres_driver_unsupported) and [`AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED`](/docs/agents/diagnostics/agent_invocations_postgres_driver_unsupported) when they would use this Database. Keep Agent State in libSQL with `VITEHUB_AGENT_STATE_URL`.

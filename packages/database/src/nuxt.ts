@@ -24,7 +24,7 @@ import { generatedDatabaseTypesFile, removeGeneratedDatabaseTypes, renderContrib
 import { resolveSourceImport } from "./internal/source-dependencies.ts"
 import { assertDistinctLoadedSchemas, loadContributedDatabaseSchema, loadDefinitionSchemas, mergeLoadedSchemas } from "./internal/schema-tables.ts"
 import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
-import { assertDrizzlePostgresHost, installDrizzlePostgresTransport } from "./internal/drizzle-postgres.ts"
+import { assertDrizzlePostgresHost, drizzlePostgresDatabases, installDrizzlePostgresTransport } from "./internal/drizzle-postgres.ts"
 import { collectDatabaseContributions, describeDatabaseContribution } from "./contributions.ts"
 import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, hasRemoteDefinitionRuntime, unsetConnectionUrlEnv, usesD1HttpOnly, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
 import { assertMigrateOnStartSupported, migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases, type MigrateOnStartSettings } from "./internal/migrate-on-start.ts"
@@ -318,7 +318,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           const pglite = building && runtime ? pgliteDatabases(runtime) : []
           if (pglite.length) throw databaseErrorDiagnostics.DATABASE_PGLITE_IN_BUILD({ databases: pglite })
           if (building && runtime) await assertContributedTablesGenerated(runtime, { alias: nuxtOptions.alias })
-          if (building && runtime) assertDrizzlePostgresHost(runtime, provider)
+          if (building && runtime) installNitroDrizzlePostgresHostCheck(config, runtime)
           if (runtime) installDrizzlePostgresTransport(config, runtime)
           if (building && provider === "cloudflare") {
             assertDistinctNuxtD1Bindings(runtime, d1, config)
@@ -825,6 +825,14 @@ function mergeNitroDatabaseRuntimeAlias(
 function resolveNitroHostingProvider(config: Record<string, unknown>, nuxtOptions: NuxtLike["options"]) {
   const host = resolveHost({ hosting: nuxtOptions.nitro?.preset, nitro: config })
   return host === "node" ? undefined : host
+}
+
+// Nitro resolves the preset, with host autodetection, after this hook. A Nitro module sees the final host.
+function installNitroDrizzlePostgresHostCheck(config: Record<string, unknown>, runtime: ResolvedDBViteConfig) {
+  if (!drizzlePostgresDatabases(runtime).length) return
+  const modules = Array.isArray(config.modules) ? [...config.modules] : []
+  modules.push(({ options }: { options: Record<string, unknown> }) => assertDrizzlePostgresHost(runtime, resolveHost({ nitro: options })))
+  config.modules = modules
 }
 
 function installNitroVercelDatabase(config: Record<string, unknown>, root: string, runtime: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions, building: boolean, migrateOnStart: MigrateOnStartSettings | undefined) {
