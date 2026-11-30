@@ -31,12 +31,12 @@ export function consolePageBoot(request: Request): ConsolePageBoot {
 export const consoleAccountPath = "/api/account"
 
 /**
- * Whether the HTML fallback serves the Console page at a path. Routes and assets under /api, /p, /assets, /mcp, /page
- * and /.well-known answer a JSON 404 instead, and so do the skill files under /skills/<version>/. The bare /skills path
+ * Whether the HTML fallback serves the Console page at a path. Routes and assets under /api, /p, /assets, /fonts, /mcp,
+ * /page and /.well-known answer a JSON 404 instead, and so do the skill files under /skills/<version>/. The bare /skills path
  * is the Skills screen of the Console page.
  */
 export function consolePageServes(pathname: string): boolean {
-  return !/^\/(?:(?:api|p|assets|mcp|page|\.well-known)(?:\/|$)|skills\/.)/.test(pathname)
+  return !/^\/(?:(?:api|p|assets|fonts|mcp|page|\.well-known)(?:\/|$)|skills\/.)/.test(pathname)
 }
 
 /**
