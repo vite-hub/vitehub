@@ -477,7 +477,7 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-.session-inspector__tree.vh-file-tree {
+.session-inspector__tree[data-slot="file-tree"] {
   --trees-padding-inline-override: 0.5rem;
   border: 0;
   border-radius: 0;

@@ -360,11 +360,31 @@ function unauthorized(request: Request, route: string, error: { code: string, me
 }
 
 /**
+ * The handler of the app MCP server. Nitro calls it for each request to the route. `serveInProcess()` serves a request
+ * that the app made in the same process, such as the calls of an Agent through `appMcp()` of `vite-hub/mcp/agent`.
+ */
+export interface McpHandler {
+  (event: H3Event): Promise<Response>
+  /** The route of the server, with the base URL, such as `/mcp`. */
+  readonly route: string
+  /**
+   * Serves the request of the event as `caller`, without a token check. A defined caller is signed in with every scope
+   * that the tools declare. An `undefined` caller is anonymous: when the server checks tokens, it gets only the
+   * definitions with `access: "public"`. `resolveCaller` of `server/mcp.ts` still maps the caller.
+   */
+  serveInProcess(event: H3Event, caller: McpToolCaller | undefined): Promise<Response>
+}
+
+interface McpServeAs {
+  caller: McpToolCaller | undefined
+}
+
+/**
  * The handler of the app MCP server: stateless Streamable HTTP with JSON answers, one tool, prompt, or resource per
  * file. With `verify`, a request without a valid access token gets a `401` that names the protected resource metadata.
  * With `optional`, a request without a token is anonymous instead, and only an invalid token gets the `401`.
  */
-export function createMcpHandler(options: McpHandlerOptions): (event: H3Event) => Promise<Response> {
+export function createMcpHandler(options: McpHandlerOptions): McpHandler {
   const optional = Boolean(options.verify && options.optional)
   if (!options.publicRoute && !optional) {
     const named = Object.entries(options.tools).filter(([, definition]) => definition.access !== undefined).map(([name]) => name)
@@ -379,12 +399,17 @@ export function createMcpHandler(options: McpHandlerOptions): (event: H3Event) =
   const tools = Object.entries(options.tools).map(([name, definition]) => ({ definition, listed: listedTool(name, definition, options.verify ? securitySchemes(definition, optional) : undefined) }))
   const prompts = Object.entries(options.prompts ?? {}).map(([name, definition]) => ({ definition, listed: listedPrompt(name, definition) }))
   const resources = Object.entries(options.resources ?? {}).map(([name, definition]) => ({ definition, name }))
-  return async (event) => {
+  const declaredScopes = [...new Set(tools.flatMap(tool => tool.definition.scopes ?? []))]
+  const serve = async (event: H3Event, inProcess?: McpServeAs): Promise<Response> => {
     const request = event.req
     const hooks = options.hooks
     let caller: McpToolCaller | undefined
     let anonymous = false
-    if (options.verify) {
+    if (inProcess) {
+      caller = inProcess.caller && { ...inProcess.caller, scopes: [...new Set([...inProcess.caller.scopes, ...declaredScopes])] }
+      anonymous = !caller && Boolean(options.verify)
+    }
+    else if (options.verify) {
       const [error, verified] = await options.verify(request)
       caller = verified
       anonymous = optional && error?.code === "AUTH_MCP_TOKEN_MISSING"
@@ -406,19 +431,23 @@ export function createMcpHandler(options: McpHandlerOptions): (event: H3Event) =
       elicitationUnsupportedHost: options.elicitationUnsupportedHost,
       // SAFETY: `McpCaller` is the type that `resolveCaller` returns, or the signed-in caller without it.
       context: () => context ??= (async () => ({ event, caller: (hooks?.resolveCaller ? await hooks.resolveCaller({ caller, event }) : caller) as McpToolContext["caller"] }))(),
-      ...(optional ? { refuse: (tool: string, definition: McpToolDefinition) => refusal(request, options.route, signedIn, tool, definition) } : {}),
+      ...(optional && !inProcess ? { refuse: (tool: string, definition: McpToolDefinition) => refusal(request, options.route, signedIn, tool, definition) } : {}),
     }
     const visible = <T extends { definition: { access?: "public" } }>(entries: T[]) => anonymous ? entries.filter(entry => entry.definition.access === "public") : entries
     return serveMcp(request, {
       instructions,
       serverInfo: resolveServerInfo(serverInfo, request),
-      tools: tools.map(tool => toMcpTool(tool.listed, tool.definition, scope)),
+      tools: (inProcess ? visible(tools) : tools).map(tool => toMcpTool(tool.listed, tool.definition, scope)),
       ...(caller ? { principal: JSON.stringify([caller.user.id, caller.clientId]) } : {}),
       prompts: visible(prompts).map(prompt => toMcpPrompt(prompt.listed, prompt.definition, scope)),
       resources: visible(resources).map(({ name, definition }) => toMcpResource(name, definition, scope)),
-      ...(caller && !optional ? { scopes: caller.scopes, challenge: async (missing: readonly string[]) => scopeChallenge(request, options.route, `Sign in again and approve ${missing.join(" ")}.`, missing) } : {}),
+      ...(caller && !optional && !inProcess ? { scopes: caller.scopes, challenge: async (missing: readonly string[]) => scopeChallenge(request, options.route, `Sign in again and approve ${missing.join(" ")}.`, missing) } : {}),
     })
   }
+  return Object.assign((event: H3Event) => serve(event), {
+    route: options.route,
+    serveInProcess: (event: H3Event, caller: McpToolCaller | undefined) => serve(event, { caller }),
+  })
 }
 
 /** The middleware that answers the OAuth discovery documents of `mcpOAuth()` at the origin root. */

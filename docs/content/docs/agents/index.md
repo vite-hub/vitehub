@@ -22,6 +22,10 @@ For a single model call without tools, such as a summary or fields read from tex
 
 ## Define and run
 
+::copy-prompt
+Define an Agent in this app and run it from a route, so the Console shows its Invocations and usage. Follow https://vitehub.dev/docs/agents#define-and-run
+::
+
 An Agent Definition picks a Driver to do the work, and an Invocation runs it with one input. This example needs no model or credentials:
 
 ```ts
