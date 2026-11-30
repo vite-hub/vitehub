@@ -15,7 +15,6 @@ const manage = computed(() => account.value ? canManageConsoleProjects(account.v
 const details = shallowRef<ConsoleTeamDetails>();
 const loadProblem = ref<string>();
 const methods = shallowRef<ConsoleSignInMethods>();
-const invitesNeedGitHub = computed(() => methods.value?.github === false);
 
 const email = ref("");
 const role = ref<"member" | "admin">("member");
@@ -119,17 +118,18 @@ async function copy(link: string): Promise<void> {
 
     <section v-if="manage" class="grid gap-3" aria-labelledby="vitehub-team-invite">
       <h2 id="vitehub-team-invite" class="text-sm font-semibold text-highlighted">Invite people</h2>
-      <p v-if="invitesNeedGitHub" class="text-sm text-pretty text-muted">
-        An invitation goes to the email of a GitHub account, and this Console has no GitHub sign-in. To invite people, set <code class="font-mono">GITHUB_CLIENT_ID</code> and <code class="font-mono">GITHUB_CLIENT_SECRET</code> on the Console server.
-      </p>
-      <form v-else class="grid gap-1.5" @submit.prevent="invite">
+      <form class="grid gap-1.5" @submit.prevent="invite">
         <div class="flex flex-wrap gap-2">
           <UInput v-model="email" type="email" autocomplete="off" placeholder="name@example.com" aria-label="Email" aria-describedby="vitehub-team-invite-help" required class="min-w-0 flex-1 basis-56" />
           <USelect v-model="role" :items="[{ label: 'Member', value: 'member' }, { label: 'Admin', value: 'admin' }]" aria-label="Role" class="w-28" />
           <UButton type="submit" icon="i-lucide-user-plus" label="Create invite link" class="justify-center max-sm:flex-1" :loading="inviting" />
         </div>
         <p v-if="inviteProblem" id="vitehub-team-invite-help" role="alert" class="text-[13px] text-error">{{ inviteProblem }}</p>
-        <p v-else id="vitehub-team-invite-help" class="text-xs text-muted">Use their GitHub email. Copy and send the link yourself.</p>
+        <p v-else id="vitehub-team-invite-help" class="text-xs text-muted">
+          <template v-if="methods?.github">Use their GitHub email.</template>
+          <template v-else-if="methods">Use the email on their existing Console account. A new passkey account has no email and cannot accept this invitation.</template>
+          Copy and send the link yourself.
+        </p>
       </form>
     </section>
 

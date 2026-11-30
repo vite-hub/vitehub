@@ -43,12 +43,15 @@ function mergeRecords(build: readonly ConsoleRecord[], runtime: readonly Console
   ]
 }
 
-function markRunnableSchedules(records: readonly ConsoleRecord[]): ConsoleRecord[] {
-  const runnable = getConsoleSchedules()
-  // Schedule Definition records use the `definition:` id prefix and have no `kind` cell.
-  return records.map(record => record.id.startsWith("definition:") && record.cells.schedule && Object.hasOwn(runnable, record.cells.schedule)
-    ? { ...record, runnable: true }
-    : record)
+function markRunnableSchedules(records: readonly ConsoleRecord[], runtimeRecords?: readonly ConsoleRecord[]): ConsoleRecord[] {
+  const registry = getConsoleSchedules()
+  const runnable = runtimeRecords && new Set(runtimeRecords.filter(record => record.runnable).map(record => record.id))
+  return records.map(({ runnable: _runnable, ...record }) => {
+    const name = record.cells.schedule
+    return record.id.startsWith("definition:") && name && Object.hasOwn(registry, name) && (!runnable || runnable.has(record.id))
+      ? { ...record, runnable: true }
+      : record
+  })
 }
 
 /** The definitions of one Console section, for the `definitions.list` operation. */
@@ -78,6 +81,7 @@ export async function listConsoleDefinitions(input: { section: string }, access:
   }
   const reader = readers && Object.hasOwn(readers, section) ? readers[section] : undefined
   if (content.kind !== "record-table") return { ...content, section }
-  const records = reader ? mergeRecords(content.records, await readRuntimeRecords(reader)) : content.records
-  return { kind: "record-table", records: section === "schedules" ? markRunnableSchedules(records) : records, section }
+  const runtimeRecords = reader ? await readRuntimeRecords(reader) : undefined
+  const records = runtimeRecords ? mergeRecords(content.records, runtimeRecords) : content.records
+  return { kind: "record-table", records: section === "schedules" ? markRunnableSchedules(records, runtimeRecords) : records, section }
 }

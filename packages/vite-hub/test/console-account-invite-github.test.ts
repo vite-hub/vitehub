@@ -3,7 +3,7 @@ import { flushPromises, mount } from "@vue/test-utils"
 import { defineComponent, h, type Component } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-const state = vi.hoisted(() => ({ github: false, hasEmail: false }))
+const state = vi.hoisted(() => ({ github: false, hasEmail: false, signedIn: true, methods: undefined as Promise<{ github: boolean }> | undefined }))
 
 vi.mock("../src/console/runtime/client/account", () => ({
   acceptConsoleInvitation: vi.fn(),
@@ -11,7 +11,7 @@ vi.mock("../src/console/runtime/client/account", () => ({
   earlyConsoleTeam: { take: () => Promise.resolve({ members: [], invitations: [] }) },
   inviteConsoleMember: vi.fn(),
   linkConsoleGitHub: vi.fn(),
-  loadConsoleSignInMethods: () => Promise.resolve({ github: state.github }),
+  loadConsoleSignInMethods: () => state.methods ?? Promise.resolve({ github: state.github }),
   loadConsoleTeam: () => Promise.resolve({ members: [], invitations: [] }),
   removeConsoleMember: vi.fn(),
   signInWithGitHub: vi.fn(),
@@ -34,7 +34,7 @@ vi.mock("../src/console/runtime/client/project-session", async () => {
     consoleSiteLink: () => undefined,
     finishConsoleSignIn: vi.fn(),
     reloadConsoleAccount: vi.fn(),
-    useConsoleProjects: () => ({ account: shallowRef(account()), pageOrigin: "http://localhost" }),
+    useConsoleProjects: () => ({ account: shallowRef(state.signedIn ? account() : undefined), pageOrigin: "http://localhost" }),
   }
 })
 
@@ -53,14 +53,22 @@ async function render(component: Component, props: Record<string, unknown> = {})
 afterEach(() => {
   state.github = false
   state.hasEmail = false
+  state.signedIn = true
+  state.methods = undefined
+  vi.unstubAllGlobals()
 })
 
 describe("Invitations on a Console without GitHub sign-in", () => {
-  it("does not offer an invite form that nobody can accept", async () => {
+  it("keeps the invite form for existing accounts with an email", async () => {
+    const { promise, resolve } = Promise.withResolvers<{ github: boolean }>()
+    state.methods = promise
     const wrapper = await render(Team)
-    expect(wrapper.text()).toContain("this Console has no GitHub sign-in")
-    expect(wrapper.text()).toContain("GITHUB_CLIENT_ID")
-    expect(wrapper.find("form").exists()).toBe(false)
+    expect(wrapper.get("form").text()).toContain("Create invite link")
+    expect(wrapper.text()).not.toContain("Use their GitHub email.")
+    resolve({ github: false })
+    await flushPromises()
+    expect(wrapper.get("form").text()).toContain("Create invite link")
+    expect(wrapper.text()).toContain("Use the email on their existing Console account.")
     wrapper.unmount()
   })
 
@@ -80,9 +88,31 @@ describe("Invitations on a Console without GitHub sign-in", () => {
   })
 
   it("tells a passkey account to connect GitHub when the Console has it", async () => {
-    state.github = true
+    const { promise, resolve } = Promise.withResolvers<{ github: boolean }>()
+    state.methods = promise
     const wrapper = await render(SignIn, { invitation: "invite" })
+    expect(wrapper.text()).not.toContain("Connect GitHub")
+    resolve({ github: true })
+    await flushPromises()
     expect(wrapper.text()).toContain("Connect GitHub")
+    wrapper.unmount()
+  })
+
+  it("explains passkey sign-in to signed-out invitees with an existing email", async () => {
+    state.signedIn = false
+    vi.stubGlobal("PublicKeyCredential", class {})
+    const wrapper = await render(SignIn, { invitation: "invite" })
+    expect(wrapper.text()).toContain("Sign in with a passkey")
+    expect(wrapper.text()).toContain("already has the invited email")
+    expect(wrapper.text()).not.toContain("Create an account with a passkey")
+    wrapper.unmount()
+  })
+
+  it("offers acceptance to signed-in accounts with an email independently of the provider check", async () => {
+    state.hasEmail = true
+    state.methods = new Promise(() => {})
+    const wrapper = await render(SignIn, { invitation: "invite" })
+    expect(wrapper.text()).toContain("Accept invitation")
     wrapper.unmount()
   })
 })
