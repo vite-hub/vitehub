@@ -1,4 +1,4 @@
-import { createCloudflareProvisionClient, isShellSafeProvisionValue, listCloudflarePages, resolveCloudflareProvisionConfig } from "@vite-hub/internal/provision"
+import { cloudflareProvisionSkipWarning, createCloudflareProvisionClient, isShellSafeProvisionValue, listCloudflarePages, resolveCloudflareProvisionConfig } from "@vite-hub/internal/provision"
 
 import { resolveConfigValue } from "./config-value.ts"
 import { resolveDBViteConfig } from "./config.ts"
@@ -115,7 +115,7 @@ export function createDatabaseProvisionStep(
     async plan(context) {
       const config = resolveCloudflareProvisionConfig(context.env)
       if (!config) {
-        context.logger.warn("database: skipping Cloudflare D1, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN.")
+        context.logger.warn(cloudflareProvisionSkipWarning("database: skipping Cloudflare D1"))
         context.markPlanUnchecked?.()
         return []
       }

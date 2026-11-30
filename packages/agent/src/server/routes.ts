@@ -1,6 +1,6 @@
 import { releaseReconcileRun } from "../internal/github-reconcile-branch.ts"
 import { formatChannelCitationMessage, formatChannelCitationStream, formatChannelCitationText, transformChannelTextStream } from "../internal/channel-citations.ts"
-import { isChannelSimulated, isSimulatedChatAdapter } from "../internal/channel-simulation.ts"
+import { isChannelSimulated, isSimulatedChatAdapter, simulatedChatUserId } from "../internal/channel-simulation.ts"
 import { agentRecoverySweepGraceMs, startAgentRecoverySweep, type AgentRecoverySweep } from "./recovery-sweep.ts"
 import { isDurableAgentState, requireAtomicAgentStateLock, type AgentStateCacheMutation, type AtomicAgentStateLockAdapter } from "../internal/state-lock.ts"
 import { parseStandardSchema } from "@vite-hub/internal/http-request"
@@ -9825,7 +9825,9 @@ async function simulatedChannelPageResponse(
   const channelId = match?.registration.channelId
   const channel = channelId ? channels[channelId] : undefined
   if (!match || !channelId || !isRuntimeRecord(channel) || typeof channel.kind !== "string" || !isChannelSimulated(channel.kind)) return undefined
-  const { renderChannelSimulatorPage } = await import("../internal/channel-simulator/page.ts")
+  const { isSimulatorPlatform, renderSimulatorPage } = await import("@vite-hub/channels/simulator")
+  const platform = channel.kind
+  if (!isSimulatorPlatform(platform)) return undefined
   const route = new URL(request.url).pathname
   // The other Channels share the route and differ in the webhook selector. Declared paths and aliases need not share
   // that shape, so they link only themselves.
@@ -9837,12 +9839,12 @@ async function simulatedChannelPageResponse(
     ? []
     : simulatedChannels(agent).flatMap(channel => {
         const registration = registrations.find(match => match.registration.channelId === channel.id)?.registration
-        return registration ? [{ ...channel, route: [...segments.slice(0, index), encodeURIComponent(registration.id || registration.provider), ...segments.slice(index + 1)].join("/") }] : []
+        if (!registration || !isSimulatorPlatform(channel.kind)) return []
+        const href = [...segments.slice(0, index), encodeURIComponent(registration.id || registration.provider), ...segments.slice(index + 1)].join("/")
+        return [{ current: channel.id === channelId, href, name: channel.id === channel.kind ? undefined : channel.id, platform: channel.kind }]
       })
-  const page = renderChannelSimulatorPage(channel.kind, { agent: routeAgentIdentity(options)?.name || "agent", channel: channelId, channels: links, route })
-  return page === undefined
-    ? undefined
-    : new Response(page, { headers: { "cache-control": "no-store", "content-type": "text/html; charset=utf-8" } })
+  const page = renderSimulatorPage({ agent: routeAgentIdentity(options)?.name || "agent", links, platform, route, user: simulatedChatUserId })
+  return new Response(page, { headers: { "cache-control": "no-store", "content-type": "text/html; charset=utf-8" } })
 }
 
 export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRouteRuntimeContext>): AgentChannelWebhookRouteHandler {
