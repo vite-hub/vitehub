@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url"
 import { build, loadNuxt } from "nuxt"
 import { expect, it } from "vitest"
 
+import type { ModuleOptions as FontsOptions } from "@nuxt/fonts"
 import type { NuxtConfig } from "nuxt/schema"
 
 const files: Record<string, string> = {
@@ -29,7 +30,7 @@ it.each(["Markdown", "Vue", "redirect", "missing"])("collapses the sidebar to a 
     }
     if (rootType === "Vue") await writeFile(join(root, "app/pages/index.vue"), "<template><main>Lumen</main></template>\n")
     await writeFile(join(root, "nuxt.config.ts"), "export default defineNuxtConfig({})\n")
-    const config: NuxtConfig = {
+    const config = {
       dev: false,
       devtools: { enabled: false },
       fonts: { providers: { google: false, googleicons: false, bunny: false, fontshare: false, fontsource: false } },
@@ -42,7 +43,7 @@ it.each(["Markdown", "Vue", "redirect", "missing"])("collapses the sidebar to a 
       }]],
       routeRules: rootType === "redirect" ? { "/": { redirect: "/docs/guide" } } : {},
       nitro: { prerender: { routes: ["/play"] } },
-    }
+    } satisfies NuxtConfig & { fonts: FontsOptions }
     nuxt = await loadNuxt({ cwd: root, overrides: Object.assign(config, { _generate: true }), ready: true })
     await build(nuxt)
     const page = (path: string) => readFile(join(root, ".output/public", path, "index.html"), "utf8").catch(() => readFile(join(root, ".output/public", `${path}.html`), "utf8"))
