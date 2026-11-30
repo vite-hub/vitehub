@@ -49,6 +49,10 @@ async function copyPrompt(): Promise<void> {
   overflow-wrap: anywhere;
 }
 
+.vitehub-copy-prompt > .ui-sdk {
+  background: transparent;
+}
+
 .vitehub-copy-prompt__by-hand > summary {
   list-style: none;
 }

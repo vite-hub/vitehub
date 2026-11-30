@@ -111,7 +111,7 @@ describe("Email development outbox output", () => {
       expect(source).not.toContain("createEmailDevOutboxDriver")
       expect(source).not.toContain("vitehub.email.outbox")
       await import(pathToFileURL(definition).href)
-      expect(Reflect.get(globalThis, captureState)).toBe(false)
+      expect(Reflect.get(globalThis, captureState)).toBe("build")
       expect(JSON.stringify(config.nitro)).not.toContain("email/dev")
     }
   })

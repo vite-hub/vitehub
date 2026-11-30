@@ -197,5 +197,9 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "Timed out waiting for trusted-host processes to exit after SIGKILL.",
       fix: "Find the processes of the trusted-host Sandbox that still run, for example with `ps -ef`, end them, and open a new Sandbox.",
     },
+    SANDBOX_VERCEL_CREDENTIALS_MISSING: {
+      why: "Vercel Sandbox could not sign in with OIDC and did not receive a token, team ID, and project ID in the runtime options.",
+      fix: "Outside Vercel, run `npx vercel link` and `npx vercel env pull` in the app and load `.env.local` into the server env, so the server reads `VERCEL_OIDC_TOKEN`. Or pass `token`, `teamId`, and `projectId` in the `vercel` runtime options. On a Vercel deployment, turn on OIDC Federation in the project settings.",
+    },
   },
 })
