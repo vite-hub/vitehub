@@ -2137,6 +2137,7 @@ const menuItems = computed(() => [[
           :aria-busy="applyingLocal || undefined"
         >
           <Icon v-if="applyingLocal" name="i-lucide-loader-circle" data-slot="spinner" />
+          <Icon v-else :name="local ? 'i-lucide-laptop' : 'i-lucide-users'" data-slot="leadingIcon" />
           <span class="hidden sm:inline">{{ local ? "Local only" : "Collaborative" }}</span>
           <Icon name="i-lucide-chevron-down" data-slot="trailingIcon" />
         </Button>

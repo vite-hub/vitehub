@@ -63,7 +63,7 @@
   }
 
   [data-slot="button"][data-variant="outline"][data-color="error"]:not(.ui-sdk *) {
-    @apply text-(--vh-text-error) ring ring-error/50 ring-inset hover:bg-error/10 focus-visible:ring-error active:bg-error/10 button-disabled:bg-transparent;
+    @apply text-(--vh-text-error) ring ring-error/50 ring-inset hover:bg-error/10 active:bg-error/10 button-disabled:bg-transparent;
   }
 
   [data-slot="button"][data-variant="soft"]:not([data-color="error"], [data-color="primary"], .ui-sdk *) {
