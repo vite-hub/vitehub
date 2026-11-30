@@ -50,7 +50,10 @@ interface InternalRateLimitOptions extends RateLimitOptions {
 type ResolvedRateLimitDriver = RateLimitRuntimeConfig["driver"]
 
 export type RateLimitVitePluginOptions = RateLimitOptions
-export type RateLimitVitePlugin = Plugin & { vitehub: ViteHubCliPluginMetadata & ViteHubInspectionPluginMetadata & DurabilityPluginMetadata & { operations: readonly OperationContributionEntry[] } }
+export type RateLimitVitePlugin = Plugin & {
+  nitro: { name: string, setup: (nitro: { options: { dev?: boolean, preset?: string } }) => void }
+  vitehub: ViteHubCliPluginMetadata & ViteHubInspectionPluginMetadata & DurabilityPluginMetadata & { operations: readonly OperationContributionEntry[] }
+}
 type RateLimitConfig = UserConfig | ResolvedConfig
 
 type KVConfigReader = () => { kv: false | { store: { driver: string } } }
@@ -131,6 +134,7 @@ function renderRuntimeInstaller(runtimeConfig: RateLimitRuntimeConfig, kvImport:
     "",
     `const config = ${JSON.stringify(runtimeConfig)}`,
     "export default definePlugin(() => {",
+    "  if (import.meta.prerender) return setRateLimitRuntimeConfig({ driver: 'memory' }, undefined, true)",
     "  setRateLimitRuntimeConfig(config, { driver: () => getKVStoreDriver(), storage: kv, store: 'default' })",
     "  void resolveRateLimitDriver().catch(error => console.error('[vitehub] Rate Limit could not read the KV store. Each request tries again.', error))",
     "})",
@@ -152,10 +156,11 @@ function resolveDriver(options: RateLimitOptions, command: "build" | "serve", ni
   if (command === "serve") return "memory"
   const hosting = getHostingProvider(resolveHost({ nitro }))
   if (hosting === "cloudflare") return "cloudflare"
+  if (hosting === "vercel") return "kv"
+  if (deferUnknown) return
   if (hosting) {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_B0002({ message: `[vitehub] Rate Limit has no native ${hosting} driver. Configure a custom Rate Limiter instead of falling back to per-instance memory.` })
   }
-  if (deferUnknown) return
   throw rateLimitErrorDiagnostics.RATE_LIMIT_B0003({ message: "[vitehub] Rate Limit driver cannot be inferred for a production build. Set rateLimit.driver to \"cloudflare\" or explicitly choose \"memory\" for a known single-process deployment." })
 }
 
@@ -174,6 +179,7 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
   let driver: ResolvedRateLimitDriver = "memory"
   let projectRoot: string | undefined
   let resolved: ResolvedConfig | undefined
+  let resolvedNitroOptions: { preset?: string } | undefined
   let warnedAboutMemory = false
 
   const discoverRateLimitCatalog = createRateLimitCatalogDiscovery()
@@ -205,7 +211,8 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
     if (driver === "kv" && !(rateLimit as InternalRateLimitOptions).memoryFallback) {
       const kv = kvStoreDriver(resolved)
       const store = kv ? `the default KV store uses ${kv}, which has no shared atomic increment` : "the app has no KV store"
-      throw rateLimitErrorDiagnostics.RATE_LIMIT_KV_STORE_UNSUPPORTED({ message: `[vitehub] rateLimit.driver is "kv", but ${store}. Each server process would count in its own memory.` })
+      const subject = rateLimit.driver === "kv" ? "rateLimit.driver is \"kv\"" : "Rate Limit on this host counts in KV"
+      throw rateLimitErrorDiagnostics.RATE_LIMIT_KV_STORE_UNSUPPORTED({ message: `[vitehub] ${subject}, but ${store}. Each server process would count in its own memory.` })
     }
     const strict = declarations.find(declaration => normalizeRateLimitPolicy(declaration.policy).enforcement === "strict")
     if (strict) {
@@ -247,6 +254,12 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
     },
     name: pluginName,
     enforce: "pre",
+    nitro: {
+      name: "@vite-hub/rate-limit/host",
+      setup({ options }) {
+        if (!options.dev && options.preset && options.preset !== "nitro-prerender") resolvedNitroOptions = options
+      },
+    },
     vitehub: {
       durability: () => [{ export: "rateLimitDurability", input: { driver }, module: durabilityModuleFile(import.meta.url), primitive: "rate-limit" }],
       operations: [{ export: "rateLimitOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).rateLimitOperations, module: operationsModule }],
@@ -270,6 +283,7 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
     config: {
       order: "pre",
       handler(config, env) {
+        resolvedNitroOptions = undefined
         rateLimit = getResolvedFeatureOptions<RateLimitOptions>(config, "rateLimit") ?? rateLimit
         const configuredNitro = (config as { nitro?: unknown }).nitro
         projectRoot = resolveViteHubProjectRoot(config.root || process.cwd(), { projectRoot: rateLimit.projectRoot })
@@ -297,7 +311,7 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
       projectRoot = resolveViteHubProjectRoot(config.root, { projectRoot: rateLimit.projectRoot })
       const configuredNitro = (config as { nitro?: unknown }).nitro
       const nitroCloudflare = resolveHost({ nitro: configuredNitro }) === "cloudflare"
-      driver = resolveDriver(rateLimit, config.command, configuredNitro)!
+      driver = resolveDriver(rateLimit, config.command, resolvedNitroOptions ?? configuredNitro)!
       cloudflareBindings = nitroCloudflare && driver === "cloudflare"
       checkCloudflarePolicies = config.command === "serve" && buildTargetsCloudflare(config, rateLimit, configuredNitro)
       collectDeclarations()

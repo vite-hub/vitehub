@@ -86,7 +86,7 @@ function withVercelTaskErrors(create: (options: VercelSandboxCreateOptions) => P
       return await create(createOptions)
     }
     catch (error) {
-      if (error instanceof Error && (error.name === 'LocalOidcContextError' || error.name === 'VercelOidcContextError'))
+      if (Reflect.get(Object(error), 'code') === 'SANDBOX_VERCEL_CREDENTIALS_MISSING')
         throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING({ cause: error })
       const limit = error instanceof Error ? vercelTimeoutLimit(error.message) : undefined
       if (limit && createOptions.timeout !== undefined)
