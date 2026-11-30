@@ -318,6 +318,12 @@ async function flows({ browser, url, app, theme, width }) {
   };
   const closed = () => page.waitForFunction(() => !document.querySelector("[role=dialog], [role=menu]"), undefined, { timeout: 5000 });
   const outline = (locator) => locator.evaluate((element) => getComputedStyle(element).outlineStyle);
+  const trapsTab = async (content, name) => {
+    for (let step = 0; step < 4; step++) {
+      await page.keyboard.press("Tab");
+      assert.ok(await content.evaluate((element) => element.contains(document.activeElement)), `${at}: Tab ${step + 1} stays in the ${name}`);
+    }
+  };
   try {
     await page.goto(url, { waitUntil: "networkidle" });
     await page.locator("[data-test=examples]").waitFor();
@@ -342,9 +348,10 @@ async function flows({ browser, url, app, theme, width }) {
     await shell.scrollIntoViewIfNeeded();
     await shell.locator("[data-slot=sidebar-trigger]").click();
     if (width < 768) {
-      const sheet = page.locator("[data-slot=drawer-content][data-sidebar]");
+      const sheet = page.locator("[data-slot=sidebar-sheet]");
       await sheet.waitFor();
       await shot("sidebar-open");
+      await trapsTab(sheet, "sidebar sheet");
       const deploys = sheet.getByRole("link", { name: "Deploys" });
       await deploys.click({ modifiers: ["ControlOrMeta"] });
       assert.ok(await sheet.isVisible(), `${at}: a modified click leaves the sheet open`);
@@ -369,13 +376,16 @@ async function flows({ browser, url, app, theme, width }) {
     await page.keyboard.press("Escape");
     await closed();
 
-    await page.locator("[data-slot=sheet-trigger]").click();
-    const sheet = page.locator("[data-slot=drawer-content][data-sheet]");
+    const sheetTrigger = page.locator("[data-slot=sheet-trigger]");
+    await sheetTrigger.click();
+    const sheet = page.locator("[data-slot=sheet-content]");
     await sheet.waitFor();
     assert.ok(await sheet.evaluate((element) => element.scrollHeight > element.clientHeight && getComputedStyle(element).overflowY === "auto"), `${at}: the long sheet scrolls`);
     await shot("sheet");
+    await trapsTab(sheet, "sheet");
     await page.keyboard.press("Escape");
     await closed();
+    assert.ok(await sheetTrigger.evaluate((element) => element.contains(document.activeElement)), `${at}: Escape gives focus back to the sheet trigger`);
 
     await page.locator("[data-slot=dropdown-menu-trigger]").click();
     await page.locator("[data-slot=dropdown-menu-content]").waitFor();
@@ -385,12 +395,13 @@ async function flows({ browser, url, app, theme, width }) {
     await closed();
 
     await page.locator("[data-slot=example-command] [data-slot=dialog-trigger]").click();
-    await page.locator("[data-slot=dialog-content][data-command-dialog]").waitFor();
+    await page.locator("[data-slot=command-dialog]").waitFor();
     await page.waitForFunction(() => document.activeElement?.getAttribute("data-slot") === "command-input");
     await page.keyboard.type("dep");
     await shot("command");
+    await trapsTab(page.locator("[data-slot=command-dialog]"), "command dialog");
     await page.keyboard.press("Escape");
-    if (await page.locator("[data-slot=dialog-content][data-command-dialog]").count()) await page.keyboard.press("Escape");
+    if (await page.locator("[data-slot=command-dialog]").count()) await page.keyboard.press("Escape");
     await closed();
 
     await page.locator("[data-slot=tabs-trigger]", { hasText: "Deploys" }).click();

@@ -34,6 +34,14 @@ function createTestKVStore(): ScheduleKVStorage {
   }
 }
 
+it("reports an unsupported dynamic cron when the Process Runtime loads the Definition", async () => {
+  const cron = ["59", "23", "L", "*", "*"].join(" ")
+  await expect(installProcessScheduleRuntime({
+    registry: { closeMonth: async () => defineSchedule({ cron, handler: vi.fn() }) },
+    scheduleRunStore: createMemoryScheduleRunStore(),
+  })).rejects.toMatchObject({ code: "SCHEDULE_CRON_UNSUPPORTED", cause: expect.any(Error) })
+})
+
 function createColonKVStore(): ScheduleKVStorage {
   const store = createTestKVStore()
   const normalize = (key: string) => key.replaceAll("/", ":")
