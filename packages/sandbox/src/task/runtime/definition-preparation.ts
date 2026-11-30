@@ -8,34 +8,42 @@ const projectPreparations = new Map<string, Promise<void>>()
 
 export const SANDBOX_TASK_PREPARATION_TIMEOUT_MS = 300_000
 
-type PreparationOptions = { onCommandStart?: () => void, signal?: AbortSignal, timeout?: number }
+type PreparationOptions = {
+  onCommandStart?: () => void
+  signal?: AbortSignal
+  outsideRunTimeout: <T>(work: () => Promise<T>) => Promise<T>
+}
 
 export async function prepareSandboxTaskDefinition(
   sandbox: TaskSandbox,
   bundle: SandboxTaskDefinitionBundle,
   baseDir: string,
-  options: { onCommandStart?: () => void, signal?: AbortSignal },
+  options: PreparationOptions,
 ) {
   if (!bundle.project) {
     await writeSandboxTaskDefinitionBundle(sandbox, baseDir, bundle, options.signal)
     return { directory: baseDir, cwd: baseDir }
   }
+  return await prepareProject(sandbox, { ...bundle, project: bundle.project }, options)
+}
+
+async function installProjectPackages(sandbox: TaskSandbox, install: NonNullable<SandboxTaskDefinitionBundle['project']>['install'], cwd: string, options: PreparationOptions) {
   const timeout = SANDBOX_TASK_PREPARATION_TIMEOUT_MS
   const deadline = new AbortController()
-  let timeoutId: ReturnType<typeof setTimeout> | undefined
-  const expired = new Promise<never>((_, reject) => {
-    timeoutId = setTimeout(() => {
-      const error = sandboxTaskErrorDiagnostics.SANDBOX_TASK_PREPARATION_TIMEOUT({ timeout })
-      deadline.abort(error)
-      reject(error)
-    }, timeout)
-  })
   const signal = options.signal ? AbortSignal.any([options.signal, deadline.signal]) : deadline.signal
+  signal.throwIfAborted()
+  options.onCommandStart?.()
+  const timeoutId = setTimeout(() => deadline.abort(sandboxTaskErrorDiagnostics.SANDBOX_TASK_PREPARATION_TIMEOUT({ timeout })), timeout)
   try {
-    return await Promise.race([
-      prepareProject(sandbox, { ...bundle, project: bundle.project }, { onCommandStart: options.onCommandStart, signal, timeout }),
-      expired,
-    ])
+    const result = await sandbox.exec(install.command, install.args, { signal, timeout, cwd })
+    signal.throwIfAborted()
+    return result
+  }
+  catch (error) {
+    if (deadline.signal.aborted && signal.reason === deadline.signal.reason && error !== signal.reason) {
+      throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_PREPARATION_TIMEOUT({ timeout, cause: error })
+    }
+    throw error
   }
   finally {
     clearTimeout(timeoutId)
@@ -95,16 +103,9 @@ async function prepareSandboxTaskProjectAtomically(
   try {
     await sandbox.mkdir(staging, { recursive: true, signal: options.signal })
     await writeSandboxTaskDefinitionBundle(sandbox, staging, bundle, options.signal)
-    options.onCommandStart?.()
-    const result = await sandbox.exec(
-      bundle.project.install.command,
-      bundle.project.install.args,
-      {
-        signal: options.signal,
-        timeout: options.timeout,
-        cwd: resolveSandboxTaskModulePath(staging, bundle.project.install.cwd),
-      },
-    )
+    const install = bundle.project.install
+    const cwd = resolveSandboxTaskModulePath(staging, install.cwd)
+    const result = await options.outsideRunTimeout(() => installProjectPackages(sandbox, install, cwd, options))
     if (!result.ok) {
       throw sandboxTaskError('Sandbox package preparation failed.', {
         code: 'SANDBOX_TASK_EXECUTION_ERROR',

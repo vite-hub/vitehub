@@ -233,6 +233,17 @@ describe("vitehub env push", () => {
     ".env.preview": "VITEHUB_SECRET=preview-secret\n",
   }
 
+  it("does not write secrets when the linked Cloudflare Worker is missing", async () => {
+    const root = await linkedProject(["cloudflare"], local)
+    const hosts = await fakeHosts(hostEnv.cloudflare)
+    await seed(hosts, { missingWorker: true })
+    const result = await envCommand<PushJson>(["push", "--host", "cloudflare", "--yes"], root, hosts.env)
+
+    expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["secret", "list"]])
+    expect(result.exitCode).toBe(1)
+    expect(result.json.error).toMatchObject({ code: "SETUP_DEPLOY_FAILED", why: expect.stringContaining('Worker "my-app" not found.') })
+  })
+
   it.each(["cloudflare", "vercel", "deno"] as const)("sends values on stdin only on %s, and never prints them", async (host) => {
     const root = await linkedProject([host], local)
     const hosts = await fakeHosts({ ...hostEnv[host], VITEHUB_GITHUB_TOKEN: "gh-from-shell" })

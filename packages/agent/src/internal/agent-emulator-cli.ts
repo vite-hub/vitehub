@@ -52,7 +52,7 @@ function writeUsage(context: AgentEmulatorCliContext): void {
   context.stdout.write([
     "Usage: vitehub agent emulator [--url <url>] [--json]",
     "",
-    "Show the AI emulator that answers Agent models under VITEHUB_MODELS=emulate: its URL, its rules with the",
+    "Show the AI emulator that answers Agent models in dev: its URL, its rules with the",
     "budget that is left, and its recent calls with the rule that answered each one.",
     "",
     "Options:",

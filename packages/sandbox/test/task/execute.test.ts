@@ -1439,12 +1439,43 @@ describe("executeSandboxTaskDefinition", () => {
     expect(execCalls.filter(call => call.cmd === "pnpm")).toHaveLength(1)
   })
 
+  it("counts project file uploads against the task timeout", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const { sandbox, execCalls } = createFakeSandbox()
+    let uploadStarted = false
+    const writeFile = sandbox.files.write.bind(sandbox.files)
+    vi.spyOn(sandbox.files, "write").mockImplementation(async (path, content, options) => {
+      if (path.endsWith("/package.json")) {
+        uploadStarted = true
+        await new Promise(resolve => setTimeout(resolve, 2_000))
+        options?.signal?.throwIfAborted()
+      }
+      await writeFile(path, content, options)
+    })
+    const run = executeSandboxTaskDefinition(sandbox, "slow-upload", { timeout: 1_000 }, {
+      entry: "index.mjs",
+      modules: { "index.mjs": "export default () => ({ ok: true })" },
+      project: {
+        digest: "a".repeat(64),
+        files: { "package.json": { contents: "e30=", encoding: "base64" } },
+        install: { args: ["install"], command: "pnpm", cwd: "." },
+        packagePath: ".",
+      },
+    }).catch((error: unknown) => error)
+
+    await vi.waitFor(() => expect(uploadStarted).toBe(true))
+    await vi.advanceTimersByTimeAsync(2_000)
+    await expect(run).resolves.toMatchObject({ code: "SANDBOX_TASK_TIMEOUT" })
+    expect(execCalls.some(call => call.cmd === "pnpm")).toBe(false)
+  })
+
   it("ends a package install that passes its own deadline with SANDBOX_TASK_PREPARATION_TIMEOUT", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
     onTestFinished(() => {
       vi.useRealTimers()
     })
-    const { sandbox, execCalls } = createFakeSandbox({ holdInstall: true })
+    const { sandbox, execCalls, releaseInstall } = createFakeSandbox({ holdInstall: true })
 
     const run = executeSandboxTaskDefinition(sandbox, "image-optimizer", { timeout: 1_000 }, {
       entry: ".vitehub-sandbox-task/definition.js",
@@ -1465,6 +1496,7 @@ describe("executeSandboxTaskDefinition", () => {
     await vi.waitFor(() => expect(execCalls.some(call => call.cmd === "pnpm")).toBe(true))
     await vi.advanceTimersByTimeAsync(60_000)
     await vi.advanceTimersByTimeAsync(240_000)
+    releaseInstall()
 
     await expect(settled).resolves.toMatchObject({
       code: "SANDBOX_TASK_PREPARATION_TIMEOUT",

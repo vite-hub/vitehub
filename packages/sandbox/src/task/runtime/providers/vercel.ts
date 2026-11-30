@@ -3,6 +3,7 @@ import { resolveVercelSandbox } from '../../../internal/vercel.ts'
 import { loadVercelSandbox, type VercelSandboxCreateOptions, type VercelSandboxInstance } from '../../../vercel.ts'
 import { resolveVercelSandboxTaskVcpus } from '../../size.ts'
 import { readEnv } from '@vite-hub/internal/env'
+import { getVercelOidcToken } from '@vercel/oidc'
 import { sandboxTaskErrorDiagnostics } from '../../error-diagnostics.ts'
 import { DEFAULT_SANDBOX_TASK_TIMEOUT_MS } from '../provider-resolution'
 import { SANDBOX_TASK_PREPARATION_TIMEOUT_MS } from '../definition-preparation'
@@ -61,31 +62,57 @@ export async function resolveVercelTaskSandbox(options: SandboxTaskOptions) {
     ...credentials,
   }
   return {
+    check: async () => {
+      await loadVercelSandbox()
+      if (!credentials) {
+        try {
+          await getVercelOidcToken()
+        }
+        catch (cause) {
+          throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING({ cause })
+        }
+      }
+    },
     provider: 'vercel' as const,
     resolveSandbox: async (requirements: readonly string[]) => await resolveVercelSandbox(
       {
         ...sandboxOptions,
-        timeout: requirements.some(requirement => requirement !== 'node')
-          ? sandboxOptions.timeout + SANDBOX_TASK_PREPARATION_TIMEOUT_MS
-          : sandboxOptions.timeout,
-        create: withPlanLimitError(await loadVercelSandbox()),
+        create: withVercelTaskErrors(await loadVercelSandbox(), requirements.some(requirement => requirement !== 'node')),
       },
       requirements,
     ),
   }
 }
 
-function withPlanLimitError(create: (options: VercelSandboxCreateOptions) => Promise<VercelSandboxInstance>) {
+function withVercelTaskErrors(create: (options: VercelSandboxCreateOptions) => Promise<VercelSandboxInstance>, installsPackages: boolean) {
   return async (createOptions: VercelSandboxCreateOptions) => {
     try {
-      return await create(createOptions)
+      return await createWithInstallHeadroom(create, createOptions, installsPackages)
     }
     catch (error) {
+      if (Reflect.get(Object(error), 'code') === 'SANDBOX_VERCEL_CREDENTIALS_MISSING')
+        throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING({ cause: error })
       const limit = error instanceof Error ? vercelTimeoutLimit(error.message) : undefined
       if (limit && createOptions.timeout !== undefined)
         throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_TIMEOUT_LIMIT({ cause: error, limit, timeout: createOptions.timeout })
       throw error
     }
+  }
+}
+
+async function createWithInstallHeadroom(create: (options: VercelSandboxCreateOptions) => Promise<VercelSandboxInstance>, options: VercelSandboxCreateOptions, installsPackages: boolean) {
+  if (!installsPackages || options.timeout === undefined) return await create(options)
+  try {
+    return await create({ ...options, timeout: options.timeout + SANDBOX_TASK_PREPARATION_TIMEOUT_MS })
+  }
+  catch (error) {
+    const limit = error instanceof Error ? vercelTimeoutLimit(error.message) : undefined
+    if (!limit) throw error
+    const duration = /^`timeout` restricted to <= (\d+)(m|h)\b/.exec(limit)
+    const maximum = duration ? Number(duration[1]) * (duration[2] === 'h' ? 3_600_000 : 60_000) : options.timeout
+    if (maximum < options.timeout) throw error
+    options.signal?.throwIfAborted()
+    return await create({ ...options, timeout: maximum })
   }
 }
 

@@ -100,6 +100,17 @@ describe("Vercel Sandbox Task timeout", () => {
     expect(vercel.createOptions[0]?.timeout).toBe(331_000)
   })
 
+  it.each([2_400_000, 2_670_000])("keeps package tasks with timeout %i runnable on Hobby", async (timeout) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    registerTask({ timeout }, true)
+
+    const response = runSandboxTaskRuntime("slow")
+    await vi.waitFor(() => expect(vercel.handlerStarted).toBe(true))
+    expect(vercel.createOptions.map(options => options.timeout)).toEqual([timeout + 330_000, 2_700_000])
+    await vi.advanceTimersByTimeAsync(timeout)
+    await expect(response).resolves.toMatchObject([{ cause: { code: "SANDBOX_TASK_TIMEOUT" } }, undefined])
+  })
+
   it("ends a task with no timeout at the 5 minute default with SANDBOX_TASK_TIMEOUT", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
     vercel.setupLatency = 60

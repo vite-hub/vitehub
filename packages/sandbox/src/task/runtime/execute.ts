@@ -101,11 +101,11 @@ async function executeSandboxTaskDefinitionOnce<TPayload>(
     await sandbox.mkdir(files.baseDir, { recursive: true, signal })
     throwIfAborted()
     let inputJson = bundle.project ? await encodeInput() : undefined
-    const prepare = () => prepareSandboxTaskDefinition(sandbox, bundle, files.baseDir, {
+    const prepared = await prepareSandboxTaskDefinition(sandbox, bundle, files.baseDir, {
       onCommandStart: lifecycle?.onCommandStart,
+      outsideRunTimeout,
       signal,
     })
-    const prepared = bundle.project ? await outsideRunTimeout(prepare) : await prepare()
     inputJson ||= await encodeInput()
     const definitionPath = resolveSandboxTaskModulePath(prepared.directory, bundle.entry)
     const local = sandbox.provider === 'local'
@@ -265,21 +265,25 @@ export async function executeSandboxTaskDefinition<TPayload>(
   })
   let remaining = timeout ?? 0
   let clockStartedAt = 0
+  const expireRunClock = () => {
+    timeoutError = createTimeoutError(sandbox.provider, timeout!)
+    timedOut = true
+    abortController.abort(timeoutError)
+    rejectOnTimeout(timeoutError)
+    return timeoutError
+  }
   const startRunClock = () => {
     if (timeout === undefined || timeout <= 0) return
     clockStartedAt = Date.now()
-    timeoutId = setTimeout(() => {
-      timeoutError = createTimeoutError(sandbox.provider, timeout)
-      timedOut = true
-      abortController.abort(timeoutError)
-      rejectOnTimeout(timeoutError)
-    }, remaining)
+    timeoutId = setTimeout(expireRunClock, remaining)
   }
   const outsideRunTimeout = async <T>(work: () => Promise<T>) => {
+    signal.throwIfAborted()
     if (!timeoutId) return await work()
     clearTimeout(timeoutId)
     timeoutId = undefined
-    remaining = Math.max(0, remaining - (Date.now() - clockStartedAt))
+    remaining -= Date.now() - clockStartedAt
+    if (remaining <= 0) throw expireRunClock()
     const result = await work()
     startRunClock()
     return result
