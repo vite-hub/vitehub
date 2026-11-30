@@ -17,12 +17,10 @@ const UButton = defineComponent({
       : h("button", { "data-button": props.label, onClick: props.onClick }, props.label ?? slots.default?.())
   },
 })
-// UEmpty as ConsoleState uses it: the title, the description, and the body.
 const UEmpty = defineComponent({
   props: { description: String, title: String },
   setup: (props, { attrs, slots }) => () => h("div", attrs, [h("h2", props.title), slots.description?.() ?? props.description, slots.body?.(), slots.actions?.()]),
 })
-// UAlert as the compact state uses it: the title, the description, and the actions.
 const UAlert = defineComponent({
   props: { description: String, title: String },
   setup: (props, { attrs, slots }) => () => h("div", attrs, [h("h2", props.title), slots.description?.() ?? props.description, slots.actions?.()]),
@@ -66,7 +64,6 @@ describe("Console state", () => {
     const { app, buttons, root } = render({ error: new ConsoleRequestError(401), retry: vi.fn(), title: "Could not load Env" })
     try {
       expect(buttons).toEqual(["Sign in again", "Read the docs"])
-      // The fix "Sign in again." only repeats the button, so the state shows the button alone.
       expect([...root.querySelectorAll("p")].map(paragraph => paragraph.textContent)).toEqual(["You are not signed in, or your session ended."])
     }
     finally { app.unmount() }
@@ -131,11 +128,12 @@ describe("Console state", () => {
 
   it("builds a Copy prompt from the code, fix, and docs of another server problem", () => {
     const docs = "https://vitehub.dev/docs/content/diagnostics/content_r0021"
-    const error = new ConsoleRequestError(500, { code: "CONTENT_R0021", message: "The app has no KV store.", fix: "Remove `kv: false` from `vitehub()`. Content keeps the head in KV.", docs })
+    const fix = "Remove `kv: false` from `vitehub()` so Content can keep the head in KV."
+    const error = new ConsoleRequestError(500, { code: "CONTENT_R0021", message: "The app has no KV store.", fix, docs })
     const { app, root } = render({ error, title: "Could not load Content" })
     try {
-      expect(root.querySelector("[data-slot=copy-prompt-text]")?.textContent).toBe(`Fix \`CONTENT_R0021\` in this app: Remove \`kv: false\` from \`vitehub()\`. Follow ${docs}`)
-      expect(root.querySelector("[data-slot=copy-prompt-by-hand]")?.textContent).toContain("Content keeps the head in KV.")
+      expect(root.querySelector("[data-slot=copy-prompt-text]")?.textContent).toBe(`Fix \`CONTENT_R0021\` in this app: ${fix} Follow ${docs}`)
+      expect(root.querySelector("[data-slot=copy-prompt-by-hand]")?.textContent).toContain(fix.replaceAll("`", ""))
     }
     finally { app.unmount() }
   })

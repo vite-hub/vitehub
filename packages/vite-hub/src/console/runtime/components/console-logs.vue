@@ -18,10 +18,8 @@ import ConsolePropertyList from "./console-property-list.vue";
 import ConsoleSection from "./console-section.vue";
 
 const props = defineProps<{ logsBase: string; sectionsBase: string }>();
-// The rail's Search button and Cmd+K open the search of the page. Its API routes sit next to the sections route.
 const apiBase = props.sectionsBase.replace(/\/sections$/, "");
 const levelValues = ["all", "debug", "info", "warn", "error"] as const;
-// The view, search, level, and open event live in the URL, so a reload or a shared link opens the same view.
 const { entry: selectedId, level, q: text, view: mode } = useConsoleQuery({
   entry: querySelection(),
   level: queryChoice(levelValues, "all"),
@@ -37,7 +35,6 @@ function clearFilters(): void {
   text.value = "";
   level.value = "all";
 }
-// The row shows the day without the year; the title of the time shows the exact timestamp.
 const logDateFormat = new Intl.DateTimeFormat("en", { day: "numeric", month: "short" });
 function logDate(timestamp: string) {
   const time = Date.parse(timestamp);
@@ -51,10 +48,8 @@ const {
   scrollTo,
 } = useVirtualList(entries, { itemHeight: 32, overscan: 8 });
 const source = ref<LogSourceInfo>();
-// Without an open event in the URL, or when the open event left the list, the newest event shows.
 const selected = computed(() => entries.value.find((entry) => entry.id === selectedId.value) ?? entries.value[0]);
 const cursor = ref<string>();
-// The first load starts on mount, so the page opens in its loading state instead of the empty state.
 const loading = ref(true);
 const error = ref<unknown>();
 const following = ref(false);
@@ -79,7 +74,6 @@ const levels = [
   { label: "Warn", value: "warn" },
   { label: "Error", value: "error" },
 ];
-/** The color of a level in the event list and in the event details. */
 const modeItems = [
   { label: "Explorer", value: "explorer" },
   { label: "Stream", value: "stream" },

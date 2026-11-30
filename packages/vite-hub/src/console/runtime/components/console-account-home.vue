@@ -406,12 +406,10 @@ async function link(): Promise<void> {
 
 .vitehub-account-invite {
   align-items: center;
-  border-top: 1px solid var(--border);
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
   margin-top: 2rem;
-  padding-top: 1.25rem;
 }
 
 /* On a phone, the code and the form use the width under the step number too, so the open step has no rail. */

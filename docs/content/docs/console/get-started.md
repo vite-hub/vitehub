@@ -101,7 +101,9 @@ The Console does not turn on [Comments](/docs/comments). Add `server/comments.ts
 
 ### Unlink an app
 
-Unlink the app under **Danger zone** in its Console settings, or run `vitehub apps unlink <id> --delete-hosted-comments`. The key of the link stops working and the hosted comments of the app are deleted. The site keeps running. Then remove the `VITEHUB_CONSOLE_KEY_*` variable of the link from the host and deploy again.
+Unlink the app under **Danger zone** in its Console settings, or run `vitehub apps unlink <id> --delete-hosted-comments`. The key of the link stops working and the hosted comments of the app are deleted. The site keeps running.
+
+Remove the `VITEHUB_CONSOLE_KEY_*` variable for that link from the host. If no Console key remains in the deployment, set `console: false` in `vitehub()` before you build again. Then run `vitehub deploy --no-console` so the CLI does not link the app again.
 
 ## Teams and members
 

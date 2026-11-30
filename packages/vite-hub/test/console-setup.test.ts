@@ -103,9 +103,15 @@ describe("Console Setup actions", () => {
   it.each([
     { name: "a fix and a docs link", docs: "https://vitehub.dev/docs/cli/project#setup-config-manual", prompt: "Fix `SETUP_CONFIG_MANUAL` in this app: Add `kv: true` to the `vitehub()` options. Follow https://vitehub.dev/docs/cli/project#setup-config-manual" },
     { name: "a fix without a docs link", docs: undefined, prompt: undefined },
-  ])("shows a failed plan with $name", async ({ docs, prompt }) => {
+    {
+      name: "the manual MCP fix when Setup cannot determine Auth",
+      docs: "https://vitehub.dev/docs/cli/project#setup-config-manual",
+      fix: 'Confirm Auth is enabled in the app. Include `mcpOAuth()` from `vite-hub/auth/mcp` in the `plugins` of `defineAuth()` in the Auth Definition. Add this key to the vitehub() options by hand:\nmcp: { auth: true },',
+      prompt: undefined,
+    },
+  ])("shows a failed plan with $name", async ({ docs, prompt, fix = "Add `kv: true` to the `vitehub()` options." }) => {
     const support = { level: "native", detail: "KV support" } as const
-    const error = { code: "SETUP_CONFIG_MANUAL", message: "Setup cannot edit vite.config.ts", why: "There is no vitehub() call.", fix: "Add `kv: true` to the `vitehub()` options.", ...(docs ? { docs } : {}) }
+    const error = { code: "SETUP_CONFIG_MANUAL", message: "Setup cannot edit vite.config.ts", why: "ViteHub cannot edit the vitehub() options in vite.config.ts without running the config.", fix, ...(docs ? { docs } : {}) }
     const client: SetupClient = {
       serverId: "test-server",
       catalog: async () => ({ hosts: ["node"], features: [{ id: "kv", title: "KV", summary: "Store data", docs: "/kv", hosts: { node: support } }] }),
@@ -122,7 +128,7 @@ describe("Console Setup actions", () => {
       await flushPromises()
       const copy = wrapper.find("console-copy-prompt-stub")
       expect(copy.exists() ? copy.attributes("prompt") : undefined).toBe(prompt)
-      expect(wrapper.text().includes("Add `kv: true`")).toBe(!prompt)
+      expect(wrapper.text().includes(fix)).toBe(!prompt)
     }
     finally { wrapper.unmount() }
   })

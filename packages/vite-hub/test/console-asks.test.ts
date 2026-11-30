@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { parse } from "vue/compiler-sfc";
 
@@ -177,13 +178,25 @@ function isPrompt(node: TemplateNode | undefined): boolean {
   return node?.type === 1 && !!node.tag && tagName(node.tag) === promptName;
 }
 
-/** A fix may show alone where no Copy prompt exists: under `v-if="!prompt"`, or in the `v-else` of `<ConsoleCopyPrompt v-if="prompt" :prompt="prompt">`. */
+function excludesPrompt(expression: ts.Expression, prompts: string[]): boolean {
+  if (ts.isParenthesizedExpression(expression)) return excludesPrompt(expression.expression, prompts);
+  if (ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+    return excludesPrompt(expression.left, prompts) || excludesPrompt(expression.right, prompts);
+  }
+  return ts.isPrefixUnaryExpression(expression) && expression.operator === ts.SyntaxKind.ExclamationToken &&
+    prompts.includes(expression.operand.getText());
+}
+
 function withoutPrompt(node: TemplateNode, prompts: string[], previous: TemplateNode | undefined): boolean {
   const condition = directive(node, "if") ?? directive(node, "else-if");
-  if (condition && prompts.some((prompt) => condition.includes(`!${prompt}`))) return true;
+  if (condition) {
+    const [statement] = ts.createSourceFile("condition.ts", `(${condition})`, ts.ScriptTarget.Latest, true).statements;
+    if (statement && ts.isExpressionStatement(statement) && excludesPrompt(statement.expression, prompts)) return true;
+  }
   if (!(node.props ?? []).some((prop) => prop.type === 7 && prop.name === "else")) return false;
-  const shown = previous && isPrompt(previous) ? directive(previous, "bind", "prompt") : undefined;
-  return !!shown && directive(previous!, "if") === shown;
+  if (!previous || !isPrompt(previous)) return false;
+  const shown = directive(previous, "bind", "prompt");
+  return !!shown && directive(previous, "if") === shown;
 }
 
 function templateAsks(file: string, root: TemplateNode, tags: Set<string>): Ask[] {
@@ -217,7 +230,9 @@ function templateAsks(file: string, root: TemplateNode, tags: Set<string>): Ask[
     let sibling: TemplateNode | undefined;
     for (const child of node.children ?? []) {
       visit(child, inside, fixCovered || inside, sibling);
-      if (child.type === 1) sibling = child;
+      if (child.type !== 3 && (child.type !== 2 || typeof child.content !== "string" || child.content.trim())) {
+        sibling = child;
+      }
     }
   };
   visit(root, false, false);
@@ -396,6 +411,14 @@ describe("ask detection", () => {
       check(`<ConsoleCopyPrompt v-if="ready" :prompt="fixPrompt" /><p v-else>{{ problem.fix }}</p>`),
     ).toEqual(["problem.fix"]);
   });
+
+  it.each(["", 'v-if="!fixPrompt || forceShow"', 'v-if="!fixPromptExtra"'])(
+    "rejects a fix after the prompt without a fallback guard: %s",
+    (guard) => {
+      expect(check(`<ConsoleCopyPrompt v-if="fixPrompt" :prompt="fixPrompt" /><p ${guard}>{{ problem.fix }}</p>`))
+        .toEqual(["problem.fix"]);
+    },
+  );
 
   it("ignores prose that names ViteHub", () => {
     expect(check(`<p>ViteHub runs vite-hub here. The vitehub CLI reads it.</p>`)).toEqual([]);

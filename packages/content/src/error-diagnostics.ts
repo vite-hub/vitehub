@@ -79,7 +79,7 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     /** A new commit of a `github()` Source failed validation, so the head stays on the last valid commit. */
     CONTENT_R0019: {
-      fix: "Fix the document in the repository and push a new commit, then run `vitehub content advance` or call `content.sources.advance()`. `vitehub content head` and `content.sources.head()` show the rejected commit and the reason.",
+      fix: "Fix the document in the repository and push a new commit, then run `vitehub content advance` or call `content.sources.advance()`; for the rejection reason, use `vitehub content head` or `content.sources.head()`.",
       why: ({ source, sha, reason, head }: { source: string, sha: string, reason: string, head: string | null }) => `[vitehub] Commit ${sha} of Content source ${JSON.stringify(source)} failed validation, so Content keeps ${head ? `commit ${head}` : "no head"}: ${reason}`,
     },
     /** A `github()` Source has no token, so it has no head commit. */

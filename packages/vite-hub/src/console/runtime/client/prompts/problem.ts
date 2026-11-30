@@ -39,23 +39,15 @@ export interface ConsoleFix {
 
 const text = (value: unknown): string | undefined => typeof value === "string" && value.trim() ? value.trim() : undefined
 
-function firstSentence(fix: string): string {
-  const end = /[.!?](?=\s)/.exec(fix.replace(/`[^`]*`/g, code => "x".repeat(code.length)))
-  return end ? fix.slice(0, end.index + 1) : fix
-}
-
 /**
- * A Copy prompt built from the code, the fix, and the docs link of a diagnostic, or `undefined` when one is missing or
- * the prompt breaks the prompt rule, such as a fix that is too long. The fix then shows by itself. A fix of more than
- * one sentence keeps its first sentence, and the docs page has the rest.
+ * Build a Copy prompt with the full diagnostic fix. If it does not pass the prompt rules, show the fix by itself.
  */
 export function consoleFixPrompt(diagnostic: ConsoleFix): string | undefined {
   const code = text(diagnostic.code)
   const fix = text(diagnostic.fix)
   const docs = text(diagnostic.docs)
   if (!code || !fix || !docs?.startsWith(agentPromptDocsBase)) return undefined
-  const steps = firstSentence(fix)
-  return checked(agentPrompt({ task: `Fix \`${code}\` in this app: ${/[.!?]$/.test(steps) ? steps : `${steps}.`}`, docs }))
+  return checked(agentPrompt({ task: `Fix \`${code}\` in this app: ${/[.!?]$/.test(fix) ? fix : `${fix}.`}`, docs }))
 }
 
 export function consoleProblemPrompt(problem: Pick<ConsoleProblem, "code" | "docs"> & ConsoleFix): string | undefined {
@@ -89,7 +81,7 @@ export const promptSamples: Record<string, readonly (readonly unknown[])[]> = {
     [{ kind: "failed", code: "CONSOLE_KEY_NOT_CONFIGURED", docs: "https://vitehub.dev/docs/console/signed-requests" }],
   ] satisfies Parameters<typeof consoleProjectProblemPrompt>[],
   consoleFixPrompt: [
-    [{ code: "CONTENT_R0020", fix: "Set `VITEHUB_GITHUB_TOKEN` in the Server Env, or pass `github({ auth })`. Content then serves one validated commit at a time from ViteHub KV.", docs: "https://vitehub.dev/docs/content/cli" }],
+    [{ code: "CONTENT_R0020", fix: "Set `VITEHUB_GITHUB_TOKEN` in the Server Env, or pass `github({ auth })`.", docs: "https://vitehub.dev/docs/content/cli" }],
     [{ code: "QUEUE_PROVIDER_FAILED", fix: "Check the credentials of the Queue provider", docs: "https://vitehub.dev/docs/queue/limits-and-errors#queue-provider-failed" }],
   ] satisfies Parameters<typeof consoleFixPrompt>[],
   consoleProblemPrompt: [

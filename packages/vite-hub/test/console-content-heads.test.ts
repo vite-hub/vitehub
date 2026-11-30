@@ -62,10 +62,12 @@ describe("Content Source heads", () => {
   })
 
   it("leads a diagnostic with its docs link with a Copy prompt", async () => {
-    const blog: ConsoleContentHead = { ...docs, source: "blog", pinned: false, webhook: null, diagnostic: { code: "CONTENT_R0019", message: "Commit 1234567 failed validation.", fix: "Fix the document and push again. The head waits.", docs: "https://vitehub.dev/docs/content/diagnostics/content_r0019" } }
+    const fix = "Fix the document in the repository and push a new commit, then run `vitehub content advance` or call `content.sources.advance()`; for the rejection reason, use `vitehub content head` or `content.sources.head()`."
+    const docsLink = "https://vitehub.dev/docs/content/diagnostics/content_r0019"
+    const blog: ConsoleContentHead = { ...docs, source: "blog", pinned: false, webhook: null, diagnostic: { code: "CONTENT_R0019", message: "Commit 1234567 failed validation.", fix, docs: docsLink } }
     const wrapper = await render(() => ({ heads: [blog] }))
-    expect(wrapper.find("[data-slot=copy-prompt-text]").text()).toBe("Fix `CONTENT_R0019` in this app: Fix the document and push again. Follow https://vitehub.dev/docs/content/diagnostics/content_r0019")
-    expect(wrapper.find("[data-slot=copy-prompt-by-hand]").text()).toContain("Fix the document and push again. The head waits.")
+    expect(wrapper.find("[data-slot=copy-prompt-text]").text()).toBe(`Fix \`CONTENT_R0019\` in this app: ${fix} Follow ${docsLink}`)
+    expect(wrapper.find("[data-slot=copy-prompt-by-hand]").text()).toContain(fix)
   })
 
   it("stays hidden for an app without a github() Source", async () => {
