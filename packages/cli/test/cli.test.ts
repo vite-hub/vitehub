@@ -12,6 +12,7 @@ import { runViteHubCli, runViteHubCliEntrypoint } from "../src/index.ts"
 import { setupCommands } from "../src/setup/commands.ts"
 import { cliProcess } from "./setup-deploy-helpers.ts"
 import { setupCommandNames } from "@vite-hub/internal/operations"
+import { rethrowCliViteImportError } from "@vite-hub/internal/cli"
 
 import type { HostCliRun } from "@vite-hub/internal/host-credentials"
 import type { ProvisionContext } from "@vite-hub/internal/provision"
@@ -650,6 +651,45 @@ export default {
     expect(stderr.output()).toContain("SWEEP_CONFIG_WAS_LOADED\n")
     expect(stdout.output()).toContain("Usage: vitehub env <feature>")
     expect(stdout.output().match(/^ {2}\S+/gm)).toEqual(["  diff", "  push", "  pull"])
+  })
+
+  it.each([{ args: [] }, { args: ["--help"] }, { args: ["-h"] }, { args: ["env", "--help"] }, { args: ["kv", "--help"] }, { args: ["inspect", "-h"] }])("prints help and exits 0 when vite is not installed ($args)", async ({ args }) => {
+    const stdout = stream()
+    const stderr = stream()
+    const loadConfig = vi.fn(async () => {
+      const importer = "/empty/node_modules/vite-hub/dist/cli-config.js"
+      return rethrowCliViteImportError(Object.assign(new Error(`Cannot find package 'vite' imported from ${importer}`), { code: "ERR_MODULE_NOT_FOUND" }), importer)
+    })
+
+    expect(await runViteHubCli({ args, cwd: "/empty", loadConfig, stderr, stdout })).toBe(0)
+    expect(stderr.output()).not.toContain("ERR_MODULE_NOT_FOUND")
+    expect(stderr.output()).not.toContain("did not load")
+    expect(stderr.output()).toContain("Vite is not installed here")
+    expect(stdout.output()).toMatch(/^Usage: vitehub /)
+  })
+
+  it.each([
+    { args: ["cache", "delete", "--yes", "--", "--help"] },
+    { args: ["cache", "list", "--prefix", "-h"] },
+  ])("does not treat a literal argument as help without Vite ($args)", async ({ args }) => {
+    const stdout = stream()
+    const importer = "/empty/node_modules/vite-hub/dist/cli-config.js"
+    const error = Object.assign(new Error(`Cannot find package 'vite' imported from ${importer}`), { code: "ERR_MODULE_NOT_FOUND" })
+    const loadConfig = async () => rethrowCliViteImportError(error, importer)
+
+    await expect(runViteHubCli({ args, cwd: "/empty", loadConfig, stderr: stream(), stdout })).rejects.toBe(error)
+    expect(stdout.output()).toBe("")
+  })
+
+  it("keeps a load failure of another missing package in root help", async () => {
+    const stderr = stream()
+    const loadConfig = vi.fn(async () => {
+      throw Object.assign(new Error("Cannot find package '@vitejs/plugin-vue' imported from /app/vite.config.ts"), { code: "ERR_MODULE_NOT_FOUND" })
+    })
+
+    expect(await runViteHubCli({ args: ["--help"], cwd: "/app", loadConfig, stderr, stdout: stream() })).toBe(1)
+    expect(stderr.output()).toContain("@vitejs/plugin-vue")
+    expect(stderr.output()).toContain("The project config did not load")
   })
 
   it("lists project env commands in env help when the project loads", async () => {
@@ -1404,6 +1444,29 @@ export default function (_options, nuxt) {
       stateFile: null,
       warnings: ["test: skipping optional lookup"],
     })
+  })
+
+  it("names the Provision State file under the config root, such as the Nuxt srcDir", async () => {
+    const projectDir = await createTempDir()
+    const rootDir = join(projectDir, "app")
+    await mkdir(join(rootDir, ".vitehub"), { recursive: true })
+    await writeFile(join(rootDir, ".vitehub", "provision.json"), JSON.stringify({ cloudflare: { d1: { default: "database-id" } } }))
+    const env = { CLOUDFLARE_ACCOUNT_ID: "test-account", CLOUDFLARE_API_TOKEN: "secret-token" }
+    const loadConfig = async () => ({ plugins: [provisionPlugin(async () => ({ ids: { cloudflare: { test: { demo: "id" } } } }))], root: rootDir })
+
+    const status = stream()
+    await expect(runViteHubCli({ runHostCli: noHostCli, args: ["provision", "status", "--host", "cloudflare"], cwd: projectDir, env, loadConfig, stdout: status })).resolves.toBe(0)
+    expect(status.output()).toContain("recorded cloudflare ids (app/.vitehub/provision.json):\n")
+    expect(status.output()).toContain("then remove the entry from app/.vitehub/provision.json.\n")
+
+    const statusJson = stream()
+    await expect(runViteHubCli({ runHostCli: noHostCli, args: ["provision", "status", "--host", "cloudflare", "--json"], cwd: projectDir, env, loadConfig, stdout: statusJson })).resolves.toBe(0)
+    expect(JSON.parse(statusJson.output())).toMatchObject({ stateFile: "app/.vitehub/provision.json" })
+
+    const run = stream()
+    await expect(runViteHubCli({ runHostCli: noHostCli, args: ["provision", "run", "--host", "cloudflare"], cwd: projectDir, env, loadConfig, stdout: run })).resolves.toBe(0)
+    expect(run.output()).toContain("provision: wrote ids to app/.vitehub/provision.json\n")
+    expect(JSON.parse(await readFile(join(rootDir, ".vitehub", "provision.json"), "utf8"))).toMatchObject({ cloudflare: { test: { demo: "id" } } })
   })
 
   it("shows recorded ids and pending actions without applying", async () => {
