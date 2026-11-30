@@ -5,7 +5,7 @@ import { createServer as createHttpServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { VITEHUB_APP_BASE_URL, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PREPARE } from "@vite-hub/internal/build/vite";
+import { VITEHUB_APP_BASE_URL, VITEHUB_ENV_SERVER, VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PREPARE } from "@vite-hub/internal/build/vite";
 import { mergeConfig, normalizePath, resolveConfig } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -52,6 +52,31 @@ describe("discoverConnectionDefinitions", () => {
 });
 
 describe("hubConnections", () => {
+  it("declares the Google client keys in Server Env for a google() Connection", async () => {
+    const { describeServerEnv } = await import("@vite-hub/env/server");
+    const { createRuntimeEnvRegistry, hubEnv } = await import("@vite-hub/env/vite");
+    const root = await createTempProject();
+    await mkdir(join(root, "server/connections"), { recursive: true });
+    await writeFile(join(root, "server/connections/gmail.ts"), "import { defineConnection } from \"vite-hub/connections\"\nimport { google } from \"vite-hub/connections/google\"\nexport default defineConnection({ provider: google(), access: {} })\n");
+    const config = { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true };
+    await (hubConnections().config as unknown as ConfigHook)(config, { command: "build", mode: "production" });
+    const declarations = hubEnv({}).api.resolveDeclarations(config);
+    expect(describeServerEnv(createRuntimeEnvRegistry(declarations?.server)).entries).toEqual([
+      { path: "env.server.google.clientId", description: "The OAuth client ID of the Google Cloud project that google() Connections sign in with.", names: ["GOOGLE_CLIENT_ID"], source: "env", secret: false, required: false, hasDefault: false, type: "string" },
+      { path: "env.server.google.clientSecret", description: "The OAuth client secret of the Google Cloud project that google() Connections sign in with.", names: ["GOOGLE_CLIENT_SECRET"], source: "env", secret: true, required: false, hasDefault: false, type: "string" },
+    ]);
+  });
+
+  it("declares no Google keys when the app passes its own client id and secret", async () => {
+    const root = await createTempProject();
+    await mkdir(join(root, "server/connections"), { recursive: true });
+    await writeFile(join(root, "server/connections/gmail.ts"), "import { google } from \"@vite-hub/connections/google\"\nexport default { provider: google({ clientId: () => process.env.MY_ID, clientSecret: () => process.env.MY_SECRET }), access: {} }\n");
+    await writeFile(join(root, "server/connections/github.ts"), "export default {}\n");
+    const config: Record<PropertyKey, unknown> = { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true };
+    await (hubConnections().config as unknown as ConfigHook)(config, { command: "build", mode: "production" });
+    expect(config[VITEHUB_ENV_SERVER]).toBeUndefined();
+  });
+
   it("filters resolveId and load to the Connections registry", () => {
     const plugin = hubConnections();
     const resolveFilter = (plugin.resolveId as { filter: { id: RegExp } }).filter.id;

@@ -1,7 +1,9 @@
-import { existsSync, statSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, posix, resolve, sep } from "node:path";
 
+import { env } from "@vite-hub/env/vite";
+import { isPlainObject } from "@vite-hub/internal/object";
 import * as v from "valibot";
 
 import {
@@ -14,6 +16,7 @@ import {
   publishViteHubDevServer,
   resolveViteHubProjectRoot,
   VITEHUB_APP_BASE_URL,
+  VITEHUB_ENV_SERVER,
   VITEHUB_SERVER_DIRS,
 } from "@vite-hub/internal/build/vite";
 import { addViteHubDevPeerDevHandler } from "@vite-hub/internal/dev-peer";
@@ -219,6 +222,29 @@ function isConnectionDefinitionFile(
   });
 }
 
+const googleProviderImport = /["'](?:@vite-hub|vite-hub)\/connections\/google["']/;
+
+/**
+ * Server Env declarations for the keys that `google()` reads by default, as `env.server.google.clientId` and
+ * `.clientSecret`. A Connection file that passes its own `clientId` or `clientSecret` declares nothing for that key.
+ */
+export function googleServerEnv(definitions: readonly DiscoveredConnectionDefinition[]): Record<string, unknown> | undefined {
+  const fields: Record<string, unknown> = {};
+  for (const definition of definitions) {
+    let source: string;
+    try {
+      source = readFileSync(definition.handler, "utf8");
+    }
+    catch {
+      continue;
+    }
+    if (!googleProviderImport.test(source)) continue;
+    if (!/\bclientId\b/.test(source)) fields.clientId ??= env({ optional: true, source: env.source("GOOGLE_CLIENT_ID", { canonical: false }), description: "The OAuth client ID of the Google Cloud project that google() Connections sign in with." });
+    if (!/\bclientSecret\b/.test(source)) fields.clientSecret ??= env({ optional: true, secret: true, source: env.source("GOOGLE_CLIENT_SECRET", { canonical: false }), description: "The OAuth client secret of the Google Cloud project that google() Connections sign in with." });
+  }
+  return Object.keys(fields).length ? fields : undefined;
+}
+
 export function hubConnections(options: ConnectionsVitePluginOptions = {}): ConnectionsVitePlugin {
   const packageLoading = createNativePackageLoading();
   const importBase = options.importBase ?? "@vite-hub/connections";
@@ -320,10 +346,13 @@ export function hubConnections(options: ConnectionsVitePluginOptions = {}): Conn
       const generatedDir = resolve(root, ".vitehub", "nitro", "connections");
       nitroRegistryFile = resolve(generatedDir, "registry.ts");
       const handlerFile = resolve(generatedDir, "handler.ts");
-      await writeFileIfChanged(
-        nitroRegistryFile,
-        renderRegistry(discoverConnectionDefinitions({ rootDir: root, serverDirs }), database, activityRetention, databaseName),
-      );
+      const discovered = discoverConnectionDefinitions({ rootDir: root, serverDirs });
+      await writeFileIfChanged(nitroRegistryFile, renderRegistry(discovered, database, activityRetention, databaseName));
+      const googleEnv = googleServerEnv(discovered);
+      if (googleEnv) {
+        const contributed: unknown = Reflect.get(config, VITEHUB_ENV_SERVER);
+        Reflect.set(config, VITEHUB_ENV_SERVER, { ...isPlainObject(contributed) ? contributed : {}, google: googleEnv });
+      }
 
       const nitroInput: unknown = Reflect.get(config, "nitro");
       const nitro = v.parse(
