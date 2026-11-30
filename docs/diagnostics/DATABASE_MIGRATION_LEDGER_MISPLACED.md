@@ -19,4 +19,4 @@ The fix prints no row for an unverified migration, because `drizzle` does not sh
 
 An empty table in `migrationsSchema` does not prove that the table in `drizzle` is safe to use. Only remove `migrationsSchema` if you have verified that `drizzle` lists all migrations this app has applied and does not mistake another app's migrations for yours. If the chosen ledger already lists migrations or the guard cannot verify a match, keep `migrationsSchema` and verify your history before recording any row.
 
-See [Keep the migrations table in a schema](/docs/database/configure#keep-the-migrations-table-in-a-schema).
+See [Keep the migrations table in a schema](/docs/database/postgres#keep-the-migrations-table-in-a-schema).

@@ -1163,9 +1163,9 @@ App code does work that a ViteHub built-in already does. The hand-written copy m
 
 | Code | Built-in |
 | --- | --- |
-| A `drizzle.config.*` file whose `out` or `schema` points into `databases/` of a server directory, where Database Definitions live | [`vitehub database generate` and `vitehub database migrate`](/docs/database/configure#apply-migrations) |
-| SQL that reads or writes `d1_migrations`, the ledger of a hand-written D1 migrator | [`database.migrateOnDeploy`](/docs/database/configure#migrate-when-you-deploy), or `vitehub database migrate` for D1 over HTTP |
-| SQL with `VACUUM INTO`, which copies a SQLite file | [`database.migrateOnStart: { backup: true }`](/docs/database/configure#back-up-sqlite-before-migrations), or [`vitehub database export`](/docs/database/configure#export-a-database) |
+| A `drizzle.config.*` file whose `out` or `schema` points into `databases/` of a server directory, where Database Definitions live | [`vitehub database generate` and `vitehub database migrate`](/docs/database/migrations#apply-migrations) |
+| SQL that reads or writes `d1_migrations`, the ledger of a hand-written D1 migrator | [`database.migrateOnDeploy`](/docs/database/migrations#migrate-when-you-deploy), or `vitehub database migrate` for D1 over HTTP |
+| SQL with `VACUUM INTO`, which copies a SQLite file | [`database.migrateOnStart: { backup: true }`](/docs/database/migrations#back-up-sqlite-before-migrations), or [`vitehub database export`](/docs/database/manage-data#export-a-database) |
 | A sign-in proxy header, such as `x-auth-request-access-token`, `x-forwarded-email`, `cf-access-jwt-assertion`, or `tailscale-user-login` | [`forwardAuth()`](/docs/auth/configure#sign-in-through-a-trusted-proxy) |
 | A `const` that hard-codes the bound parameter limit, such as `const D1_MAX_BINDINGS = 100` | [`chunkParameters()`](/docs/database/server-api#stay-under-the-bound-parameter-limit) |
 | `--secrets-file` in a file that runs `wrangler deploy --config .output/server/wrangler.json`, the build's Worker | [`vitehub deploy`](/docs/cli/project#check-env-before-a-deploy), which sends only the declared env |
@@ -1202,8 +1202,8 @@ A `package.json` script runs a tool that a ViteHub command wraps. The rule reads
 
 | Script | Command |
 | --- | --- |
-| `drizzle-kit generate`, `migrate`, or `up`, when its config points into `databases/` of a server directory | [`vitehub database generate`, `migrate`, or `up`](/docs/database/configure#apply-migrations), which run Drizzle Kit on each Database Definition |
-| `wrangler d1 migrations apply DB --remote --config .output/server/wrangler.json` | [`database.migrateOnDeploy`](/docs/database/configure#migrate-when-you-deploy) with `vitehub deploy` |
+| `drizzle-kit generate`, `migrate`, or `up`, when its config points into `databases/` of a server directory | [`vitehub database generate`, `migrate`, or `up`](/docs/database/migrations#apply-migrations), which run Drizzle Kit on each Database Definition |
+| `wrangler d1 migrations apply DB --remote --config .output/server/wrangler.json` | [`database.migrateOnDeploy`](/docs/database/migrations#migrate-when-you-deploy) with `vitehub deploy` |
 | `wrangler deploy --config .output/server/wrangler.json --secrets-file ...` | [`vitehub deploy`](/docs/cli/project#check-env-before-a-deploy) |
 | `vitehub types prepare` in a Nuxt app whose `nuxt.config` registers `vite-hub/nuxt` | `nuxt prepare`, where [the Nuxt module writes the types](/docs/development/generated-files#include-generated-types) |
 
