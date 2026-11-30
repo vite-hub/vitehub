@@ -1,5 +1,6 @@
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
+import { installViteHubPageTools, registerViteHubPageTool } from "@vite-hub/internal/runtime/page-tools"
 import { describe, expect, it } from "vitest"
 
 import { serveHostedComments } from "../src/assets.ts"
@@ -30,6 +31,16 @@ describe("the hosted Comments embed", () => {
     expect(html).toContain("data-project=\"p-1\"")
     expect(html).toContain(`src="${commentsEmbedFrameScript}"`)
     expect(html).not.toMatch(/token|secret|sealed|key/i)
+  })
+
+  it.each(["", "?vitehub"])("keeps the Console page tools out of the frame for a request with %s", async (search) => {
+    const db = await database()
+    const app = { fetch: (request: Request) => serveCommentsEmbed(request, db) }
+    registerViteHubPageTool(app, { id: "comments", label: "Comments", icon: "i-lucide-message-circle", script: "/comments.js", allowed: async () => true })
+    installViteHubPageTools(app)
+    const direct = await (await serveCommentsEmbed(get("/comments/p-1/embed"), db)).text()
+    const page = await app.fetch(new Request(`https://console.example.com/comments/p-1/embed${search}`, { headers: { cookie: "vitehub-tools=1" } }))
+    expect(await page.text()).toBe(direct)
   })
 
   it("refuses unknown projects and other methods", async () => {
