@@ -200,6 +200,8 @@ Turn it on only when a proxy you run sets these headers. Without one, a client c
 
 The callback first runs with the request URL's origin. If proxy trust is then on and the forwarded origin differs, they run again with that origin. If that run turns trust off, Auth drops the forwarded values and proxy trust. By default, Auth checks each request's `Origin` against the final `baseURL`.
 
+Auth keeps the `Origin` check on in dev, in tests, and in production. A `POST` that carries the session cookie, and every sign-in or sign-up `POST` that sends an `Origin`, answers `403` with `INVALID_ORIGIN` when the `Origin` is not `baseURL` or in `trustedOrigins`. Better Auth turns this check off when `TEST` or `NODE_ENV=test` is set, but Auth does not, so a server that a Vitest run starts checks the `Origin` as production does. To turn the check off, set `advanced.disableOriginCheck: true`.
+
 ## Sessions without a database
 
 Use the `stateless()` preset when users sign in only with social providers and the app has no database. Each session lives in an encrypted cookie, so it survives restarts and works across replicas and Workers.
@@ -372,11 +374,19 @@ export default defineAuth({
 })
 ```
 
+Install Database, and Drizzle Kit to write the migration of the tables. Then generate and apply it:
+
+```bash pm
+pnpm add @vite-hub/database
+pnpm add -D drizzle-kit@1.0.0-rc.6
+```
+
 ```bash [Terminal]
 pnpm vitehub database generate
 pnpm vitehub database migrate
 ```
 
+- `authDatabase()` turns the Database on. You do not set `database` in `vitehub()`. `database: false` with `authDatabase()` fails the build with `AUTH_DATABASE_DISABLED`.
 - `authDatabase()` uses the `default` Database. For a Named Database, pass its name, such as `authDatabase('content')`. Write the call inline in `defineAuth()`, in the object or the object the callback returns, so the Vite integration can read it.
 - Keep one unconditional Database target. A callback must return one object with the inline call. Branches cannot pick another target. Other runtime options still work.
 - The tables use text IDs and references. Use Better Auth's default ID generator or a custom function that returns strings. `advanced.database.generateId` values `serial`, `uuid`, and `false` need another adapter and your own schema. `authDatabase()` rejects them with `AUTH_C0053`.
@@ -387,6 +397,28 @@ pnpm vitehub database migrate
 - Without the tables, the adapter fails with `AUTH_R0019`. It never falls back to the in-memory store.
 
 If you upgrade an existing app and want to keep the Admin columns, add `admin()` before running `vitehub database generate`. Otherwise, the generated migration drops those columns and `vitehub database migrate` refuses to apply it by default. If you intend to drop them, review the generated SQL and follow the [data-loss migration instructions](/docs/database/migrations#apply-migrations).
+
+### Deploy to Cloudflare D1
+
+A Cloudflare build keeps the tables in D1, and it needs the name and the ID of the D1 database. Without a Database Definition, the `default` Database has no D1 ID, and the build fails with `DATABASE_MISSING_D1_RESOURCE`. Create the database, then name it in a Database Definition. `schema: {}` is enough when the Database has only the Auth tables:
+
+```bash [Terminal]
+pnpm wrangler d1 create app-db
+```
+
+```ts [server/databases/default.ts]
+import { defineDatabase } from 'vite-hub/database'
+
+export default defineDatabase({
+  cloudflare: {
+    databaseId: process.env.CLOUDFLARE_D1_DATABASE_ID,
+    databaseName: process.env.CLOUDFLARE_D1_DATABASE_NAME,
+  },
+  schema: {},
+})
+```
+
+Set both variables before you build. To let ViteHub create the database, set only `databaseName` and run `pnpm vitehub provision run --host cloudflare`. Then generate the migration, build, and apply it with Wrangler, as [Use Cloudflare D1](/docs/guides/cloudflare-d1#generate-and-apply-the-d1-migration) shows.
 
 ### Add fields and plugin tables
 
@@ -475,7 +507,7 @@ A manual host that turns requests into plain Web `Request` objects must call the
 
 ## Give the first admin role
 
-Set `VITEHUB_ADMINS` to the social accounts that get the admin role, separated by commas. Each entry is `<provider>:<account id>`, the pair that Better Auth stores in the `account` table:
+Set `VITEHUB_ADMINS` to the social accounts and emails that get the admin role, separated by commas. An account entry is `<provider>:<account id>`, the pair that Better Auth stores in the `account` table:
 
 ```bash [Terminal]
 VITEHUB_ADMINS=github:22072217 pnpm dev
@@ -487,11 +519,15 @@ When a listed account signs in, or is linked to a user, the user gets the first 
 
 On Cloudflare, store it as a Worker variable or secret, for example `pnpm exec wrangler secret put VITEHUB_ADMINS`. Without `admin()` in `plugins`, Auth fails with `AUTH_C0051`.
 
-`VITEHUB_ADMINS` takes no emails. An email and password sign-up does not prove that the person owns the email, so the first person to sign up with the admin's email would get the role. An email entry fails with `AUTH_C0058`, and the removed `VITEHUB_ADMIN_EMAILS` fails with `AUTH_C0057`.
+An email entry, such as `ada@example.com`, matches only a verified email. An email and password sign-up does not prove that the person owns the email, so the user gets the role when they open the verification link of [`emailVerification`](https://www.better-auth.com/docs/concepts/email#email-verification), or sign in with a provider that verified the email. Write the email without a prefix: `email:ada@example.com` fails with `AUTH_C0058`. The removed `VITEHUB_ADMIN_EMAILS` fails with `AUTH_C0057`.
+
+```bash [Terminal]
+VITEHUB_ADMINS=github:22072217,ada@example.com pnpm dev
+```
 
 ### Claim the admin role with a code
 
-An app with only email and password sign-in has no social account to list. Create a one-time claim code instead:
+An app with only email and password sign-in and no email verification has no account or verified email to list. Create a one-time claim code instead:
 
 ```bash [Terminal]
 $ vitehub auth claim
@@ -525,7 +561,7 @@ VITEHUB_MEMBERS=github:22072217,ada@example.com,@acme.com,github-org:acme pnpm d
 | `@acme.com` | Users with a verified email at this domain. Subdomains do not match. |
 | `github-org:acme` | Active members of this GitHub organization. Auth adds the `read:org` scope to the GitHub provider. |
 
-The accounts in `VITEHUB_ADMINS` and users with the admin role of `admin()` can always sign in.
+The accounts and verified emails in `VITEHUB_ADMINS` and users with the admin role of `admin()` can always sign in.
 
 - Auth refuses to create a user that no entry lets in, so a refused sign-up leaves no row. A refused request answers `403` with the code [`AUTH_NOT_MEMBER`](/docs/auth/diagnostics/auth_not_member). An OAuth sign-in redirects to its `errorCallbackURL` with `?error=AUTH_NOT_MEMBER`.
 - An email that is not verified does not count. With email and password sign-in, turn on `emailAndPassword.requireEmailVerification`, so the person signs in after they open the link.

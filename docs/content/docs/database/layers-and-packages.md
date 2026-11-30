@@ -24,8 +24,8 @@ export default defineDatabase({
 })
 ```
 
-- `connection` and `cloudflare` come from one Definition, as an object literal. App options replace all layer options. Two layers that set options fail until the app sets them.
-- An app table replaces a layer table with the same key. Two layers with one key fail.
+- One Definition supplies the database options, such as `connection`, `cloudflare`, and `remote`. If the app sets any option, it must repeat every top-level database option set by the layers, with its own values or the same values. The app and each layer that sets options must then pass an object literal to `defineDatabase()`. If the app sets no options, only one layer can set them.
+- An app table replaces a layer table with the same key. Two layers that define the same table key fail unless the app defines that key itself.
 - `relations` merge, and the app wins a name. A layer that replaces a table must also define that table's relations. Relate tables across layers with `defineRelationsPart()`.
 - Migrations go to the app, in `server/databases/<name>/migrations`.
 

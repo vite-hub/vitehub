@@ -158,7 +158,12 @@ What the name sets:
 - Nested files give nested names. `server/databases/tenants/eu.ts` is named `tenants/eu`, with the binding `DB_TENANTS_EU`.
 - A folder that contains `index.ts` is one database.
 - Without `index.ts`, every other file in the folder is its own Definition, so `server/databases/default/schema.ts` becomes the database `default/schema`. Use the folder form for schema modules.
-- In production, give each named database its own `connection.url`, `cloudflare.databaseId` or `databaseName`, or `cloudflare.hyperdriveId`, else names can share one database. A libSQL Definition without `connection.url` uses `database.connection`. A D1 Definition without its own ID or name uses the top-level `databaseId` and `databaseName` under its own binding, else the ID that provisioning stored for its name. Postgres Definitions without `connection.url` all read the same `PG*` variables.
+
+In production, separate names and bindings do not guarantee separate databases:
+
+- For native D1, give `analytics` a distinct `cloudflare.databaseName`, such as `'app-analytics'`. Set the matching `cloudflare.databaseId` or provision that Definition to record its ID before building. Without either field, a named Definition can inherit the top-level D1 resource under its own binding. Setting either field stops inheritance of both. An active D1 binding takes precedence over `connection.url`.
+- For libSQL, give each Definition its own `connection.url`. Without one, it uses `database.connection`. A libSQL URL does not override D1 over HTTP or an active D1 binding.
+- For Postgres, give each Definition its own `connection.url`, or its own `cloudflare.hyperdriveId` when using Hyperdrive. Without a URL or Hyperdrive, the Definitions read the same `PG*` variables.
 
 ### Vite apps without a server folder
 
@@ -195,7 +200,7 @@ A Vite app can keep Definitions in `src/` with `database: true`.
 - Without `cloudflare.databaseId` or `databaseName`, a Definition uses the top-level D1 resource. With either, it owns its resource and inherits no ID, name, or preview ID.
 - HTTP URL and token inherit per field. HTTP access needs both.
 - Without `cloudflare.binding`, a named Definition uses its per-name binding and the default one keeps the top-level binding. Binding names must be unique.
-- A Definition that owns a native resource needs a database ID and name at build time.
+- A Definition that owns a native resource needs a database name and either a configured or provisioned ID at build time.
 - For a native binding, write `cloudflare` as a literal. An opaque value fails the Cloudflare build unless a D1 HTTP or libSQL connection is known.
 - For a fully opaque Definition, set `database: { driver: 'cloudflare' }`, or ViteHub writes no native D1 output. An opaque Definition with its own resource uses HTTP or libSQL and gets no top-level provisioned IDs.
 - Provisioned IDs fill unset runtime env values. Provision State is read from the Vite root, even with `projectRoot`.
@@ -268,7 +273,7 @@ export default defineConfig({
 | `database.previewDatabaseId` | `DatabaseConfigValue` | none | D1 preview database id. |
 | `database.databaseName` | `DatabaseConfigValue` | none | D1 database name. Nuxt without a Definition uses the deployment name. |
 | `database.migrationsTable` | `string` | provider default | D1 migrations table. |
-| `database.migrateOnStart` | `boolean` or `{ allowDataLoss?, backup? }` | on for Postgres and local SQLite | [Migrates when the server starts](/docs/database/migrations#migrate-when-the-server-starts). |
+| `database.migrateOnStart` | `boolean` or `{ allowDataLoss?, backup? }` | on for Postgres and local SQLite in Node builds, and for local SQLite and PGlite in development | Node also migrates local SQLite when the URL comes from the environment. `true` adds D1 over HTTP; remote libSQL is not supported. See [Migrate when the server starts](/docs/database/migrations#migrate-when-the-server-starts). |
 | `database.migrateOnDeploy` | `boolean` | `false` | [Migrates D1 in the deploy command](/docs/database/migrations#migrate-when-you-deploy). |
 | `database.readReplication` | `boolean` | `false` | Reads from [D1 read replicas](/docs/database/hosts#read-from-d1-replicas). |
 

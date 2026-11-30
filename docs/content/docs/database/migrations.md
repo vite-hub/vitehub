@@ -142,10 +142,11 @@ A Node server with only `.output` can apply pending migrations before its first 
 | --- | --- | --- | --- |
 | Postgres | PGlite only | Migrates | Migrates |
 | Local SQLite `file:` URL | Migrates | Migrates | Migrates |
+| SQLite URL from the environment | Migrates local files only | Migrates local files, skips remote libSQL | Migrates local files, fails for remote libSQL |
 | D1 over HTTP | No | No | Migrates in `d1_migrations` |
 | Remote libSQL | No | No | `DATABASE_MIGRATE_ON_START_UNSUPPORTED` |
 
-The default needs a `file:` URL in the config. Set `true` for env URLs and D1 over HTTP, or `false` to use only the CLI. On other hosts, `true` fails the build with `DATABASE_MIGRATE_ON_START_UNSUPPORTED`. Dev servers log failures and keep running.
+On Node, the default migrates Postgres, including URLs from the environment, and local SQLite files. ViteHub selects a literal SQLite `file:` URL at build time. When a SQLite URL is known only at runtime, ViteHub checks it at startup and migrates only if it opens a local file. Set `true` to include D1 over HTTP; opting in also fails on remote libSQL with `DATABASE_MIGRATE_ON_START_UNSUPPORTED`. Set `false` to use only the CLI. On other hosts, `true` fails the build with the same diagnostic. Dev servers log failures and keep running.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -181,9 +182,9 @@ export default defineConfig({
 :::
 ::
 
-The build bundles the migrations, and a Nitro plugin applies them before the server listens. Prerendering skips them. SQLite and Postgres use `__drizzle_migrations`, one transaction per database. D1 over HTTP uses `d1_migrations` and `d1-migrations.json`, so commit it. A row with no folder fails with `DATABASE_MIGRATE_ON_START_UNSUPPORTED`.
+The build bundles the migrations, and a Nitro plugin applies them before the server listens. Prerendering skips them. SQLite and Postgres use `__drizzle_migrations`. SQLite uses one transaction per database. Postgres does too unless a pending [migration marked `-- vitehub:no-transaction`](#run-a-postgres-migration-outside-a-transaction) splits the run into separate transactions. D1 over HTTP uses `d1_migrations` and `d1-migrations.json`, so commit it. A row with no folder fails with `DATABASE_MIGRATE_ON_START_UNSUPPORTED`.
 
-A failure stops the server before it listens, with `DATABASE_MIGRATION_FAILED` on Postgres. SQLite and Postgres roll back every pending migration. On D1 over HTTP, use one migration owner per ledger. If a request fails, earlier requests and their rows stay applied. Data loss stops it with `DATABASE_MIGRATION_DATA_LOSS`. Back up, then set `migrateOnStart: { allowDataLoss: true }`, or allow one start:
+A failure stops the server before it listens. On SQLite, or Postgres with no pending marked file, a failed transaction rolls back all pending migrations for that database. On Postgres with a pending marked file, previously committed batches and statements stay applied. On D1 over HTTP, use one migration owner per ledger. If a request fails, earlier requests and their rows stay applied. Data loss stops startup with `DATABASE_MIGRATION_DATA_LOSS`. Back up, then set `migrateOnStart: { allowDataLoss: true }`, or allow one start:
 
 ```bash
 docker run -e VITEHUB_DATABASE_ALLOW_DATA_LOSS=1 my-app
@@ -216,7 +217,7 @@ Each instance takes `pg_try_advisory_xact_lock(hashtext('vitehub:migrations'))` 
 `vitehub database migrate` holds the same lock. A 5s `lock_timeout` stops queued DDL from blocking reads. Query `pg_locks` to find the holder. Do not run `drizzle-kit migrate` while instances start.
 
 ::details{summary="Shared Postgres databases and read-only roles"}
-Definitions on one database share a ledger, found by `current_database()` and server start time. They need the same `current_user` and `current_schemas(false)`, or they fail with `DATABASE_MIGRATE_ON_START_UNSUPPORTED`. Their migrations run in one transaction in folder timestamp order. A folder name must keep its SQL across Definitions and after it is applied, else `DATABASE_MIGRATE_ON_START_UNSUPPORTED`.
+Definitions on one database share a ledger, found by `current_database()` and server start time. They need the same `current_user` and `current_schemas(false)`, or they fail with `DATABASE_MIGRATE_ON_START_UNSUPPORTED`. Their migrations run in folder timestamp order, in one transaction unless a pending marked file splits the run. A folder name must keep its SQL across Definitions and after it is applied, else `DATABASE_MIGRATE_ON_START_UNSUPPORTED`.
 
 A migrated database needs only `USAGE` on the schemas and `SELECT` on `drizzle.__drizzle_migrations`, or the table in `migrationsSchema`, at startup. Without `USAGE`, it fails with `DATABASE_MIGRATION_SCHEMA_DENIED`.
 ::
@@ -232,7 +233,7 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS "posts_slug_idx" ON "posts" ("slug");
 
 ViteHub runs it statement by statement and records it at the end. Without the marker, it fails with `DATABASE_MIGRATION_FAILED`.
 
-- A failure keeps earlier statements and restarts at the first, so use `IF NOT EXISTS`.
+- ViteHub commits the preceding batch before it runs a marked file. If a statement fails, committed statements stay applied, but ViteHub rolls back any transaction the file opened and did not commit. Retrying an unrecorded file starts at its first statement, so use `IF NOT EXISTS` where applicable.
 - An invalid index or a failed record fails with `DATABASE_MIGRATION_PARTLY_APPLIED`. Drop each listed index with `DROP INDEX CONCURRENTLY IF EXISTS`.
 - The run holds `pg_try_advisory_lock(...)` on one session connection, so use a direct connection or a session-mode pooler. It gets no 5s `lock_timeout`.
 - Mark an `ALTER TYPE ... ADD VALUE` file so it commits first.

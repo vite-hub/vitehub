@@ -14,7 +14,7 @@ A seed file writes starting rows. Put it beside the migrations folder of its dat
 import type { DatabaseSeed } from 'vite-hub/database'
 
 export default (async ({ db, schema }) => {
-  await db.insert(schema.notes).values([{ title: 'Welcome' }]).onConflictDoNothing()
+  await db.insert(schema.notes).values([{ id: 1, title: 'Welcome' }]).onConflictDoNothing()
 }) satisfies DatabaseSeed
 ```
 
@@ -31,7 +31,7 @@ pnpm vitehub seed database --remote --stage staging
 - The command writes only the local SQLite file or PGlite folder. D1, libSQL, and Postgres servers need `--remote`.
 - An in-memory SQLite URL is refused. D1 needs `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`.
 - Pending migrations stop the seed.
-- The seed runs every time, with no transaction. Use `.onConflictDoNothing()` to run it again safely, and `db.transaction()` to keep all rows or none.
+- The seed runs every time, with no transaction. For safe retries, use a stable value covered by a primary key or unique constraint with `.onConflictDoNothing()`. The example uses `id: 1` on an empty database and leaves that row unchanged on a retry. Use `db.transaction()` to keep all rows or none.
 
 For fake data, call `seed(db, schema)` from [`drizzle-seed`](https://orm.drizzle.team/docs/seed-overview) in the seed file. `vitehub seed` alone also writes [KV seeds](/docs/kv/configure#seed-values) and [Blob seeds](/docs/blob/configure#seed-files). Read [the seed flags](/docs/cli/primitives#seed-data) and [seed errors](/docs/database/limits-and-errors#seed-errors).
 
@@ -49,7 +49,7 @@ pnpm vitehub database export --remote --database analytics --output backups/anal
 | --- | --- |
 | Local SQLite, or native D1 without `--remote` | Reads the file in one read transaction. |
 | Remote libSQL | Reads `connection.url` in one read transaction. |
-| Native D1 or `cloudflare.http: true` | Calls the D1 export API with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. |
+| Native D1 with `--remote`, or `cloudflare.http: true` | Calls the D1 export API with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. For native D1 with a remote libSQL URL, uses libSQL instead. |
 | Object-form `cloudflare.http` | Reads the tables through the proxy. |
 | Postgres | Runs `pg_dump` from `PATH`, with the password in `PGPASSWORD`. |
 
@@ -68,12 +68,14 @@ pnpm vitehub database drop --yes
 pnpm vitehub database reset
 ```
 
-`--remote`, `--stage`, and `--database` work as for `export`.
+These commands use the same target rules as `export`. Unlike `export`, `sql`, `drop`, and `reset` require `--database` when the app has several Definitions. `--stage` loads the Vite environment files for that mode.
+
+Check the target before you run `drop` or `reset`: if a Definition has both a native D1 binding and a remote libSQL URL, `--remote` selects libSQL even though the deployed app uses the active D1 binding.
 
 - `sql` reads the argument, or stdin. SQLite and D1 split statements at semicolons, so a trigger cannot run. Postgres gets one query.
 - `drop` asks first. Without a terminal, it needs `--yes`, else it fails with `DATABASE_DROP_NOT_CONFIRMED`. It runs in one transaction.
 - Failures print `DATABASE_SQL_FAILED` or `DATABASE_DROP_FAILED`. A missing local file is not created.
-- `reset` reads the migrations folder before it drops and does not run seeds. For native D1 with `--remote`, run `drop --remote`, then `wrangler d1 migrations apply <name> --remote`.
+- `reset` reads the migrations folder before it drops and does not run seeds. If `--remote` selects native D1, use `drop --remote`, then `wrangler d1 migrations apply <name> --remote`.
 
 | Database | `drop` removes |
 | --- | --- |
