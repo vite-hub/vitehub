@@ -19,7 +19,7 @@ Set up provider credentials and permissions first.
 ::supported-channels
 ::
 
-A Channel is a connection in `server/channels/<name>.ts` defined with `defineChannel()` from `vite-hub/channels`, and also sends from server code with `useChannel(name).send()`. For HTTP webhooks routed to handlers, Queues, or Workflows, see [Channels](/docs/channels).
+A Channel is a connection in `server/channels/<name>.ts` defined with `defineChannel()` from `vite-hub/channels`, or inline in the Agent. Server code sends through it with `useChannel(name).send()`. For HTTP webhooks routed to handlers, Queues, or Workflows, see [Channels](/docs/channels).
 
 ## Add a Channel
 
@@ -64,6 +64,7 @@ export default defineAgent({
 - ViteHub reads the names from the Agent file, so write them as string literals.
 - A Channel that adds an Agent Workspace goes inline: `channels: { github: github({ pullRequest: { workspace: true } }) }`.
 - Code that builds an Agent outside `server/agents`, such as a test, also passes its Channels inline, by name.
+- Server code, such as a Schedule, sends through any of these Channels with `useChannel(name).send()`, also when the Channel is inline: `useChannel('slack').send('Deploy finished.', { recipient: { user: 'U0456' } })`. See [Send through a chat adapter](/docs/channels/server-api#send-through-a-chat-adapter).
 - The `github()`, `gitlab()`, and `forgejo()` Channels talk to the Forge through [Forge](/docs/forge). Install it with `pnpm add @vite-hub/forge`. The build stops with this command when the app uses one of these Channels without it. Apps without them do not install or bundle Forge.
 
 The server bundle contains only the adapters that you import. Every Channel also answers webhooks at `/_vitehub/channels/<name>`. See [Webhook paths](/docs/agents/channel-webhooks#webhook-paths).
@@ -121,6 +122,8 @@ curl -N http://localhost:3000/_vitehub/agents/support/webhooks/discord \
 
 Open the same URL in a browser to chat in an unofficial simulator page that looks like the platform. It streams replies from the same route, and its top bar links the other simulated Channels of the Agent. You can also point an AI SDK `useChat` client at the route.
 
+The page comes from `@vite-hub/channels/simulator`. Use `renderSimulatorPage()` from it to draw the same page for a demo, with fixed messages or your own AI SDK chat route. See the [Channels server API](/docs/channels/server-api#draw-a-chat-page-for-a-demo).
+
 To find the simulated Channels:
 
 - `pnpm vitehub channels list` marks each one and prints the path of its chat page.
@@ -133,6 +136,7 @@ What a simulation does and does not do:
 - Delivery runs inline in the HTTP request, also with `messages.durable: true` or an active Workflow runtime.
 - A simulated Channel is a direct message with one user. Mentions, threads, cards, and buttons are not simulated.
 - Webhook verification, Telegram polling, and the Discord Gateway are off.
+- The simulated user is `learner`. An `access({ chat })` rule that admits only an owner refuses it. Admit it with the `simulated` flag of the rule's context. See [Chat admission](/docs/agents/capabilities/access#chat-admission).
 - The Channels need no bot token or webhook secret. In a simulated `vite dev`, Server Env declares their values optional, so `useServerEnv()` works without them. A build still requires them.
 
 The option sets the Server Env value `VITEHUB_CHANNELS=simulate` in `vite dev` only, and `vite dev` prints a line when it does. `VITEHUB_CHANNELS=simulate vite dev` works too. The runtime ignores the value when `NODE_ENV` is `production`.

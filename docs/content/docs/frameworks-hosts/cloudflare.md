@@ -29,6 +29,17 @@ The app name comes from `vitehub({ name })`, then `WRANGLER_CI_OVERRIDE_NAME`
 in Workers Builds, then the `package.json` name. It is also the Worker name
 unless `nitro.cloudflare.wrangler.name` is set.
 
+When `.vitehub/link.json` links the app to a Cloudflare project, the build
+uses the exact linked Worker name. Default resource names use the project
+name, or the resource scope that `vitehub deploy` saved on the first deploy.
+This keeps the same R2 bucket, default D1 database, and Queues when you change
+`name`. Workers Builds uses `WRANGLER_CI_OVERRIDE_NAME` ahead of the link.
+
+If an older link has no `resourceScope` and your existing resources use a name
+that differs from the linked Worker, set their names explicitly before you
+deploy (for example, set `blob.bucketName` and `queue.namePrefix`). Changing
+a resource name does not migrate its data.
+
 ## Workers Logs
 
 Cloudflare keeps no Worker logs unless `wrangler.json` turns on
@@ -52,6 +63,28 @@ the project `wrangler.json`. ViteHub then leaves the key as you wrote it.
 | Credentials | Provider env vars for provisioning, or runtime secrets through Server Env. |
 | Runtime context | Runtime Host Context from the host integration, not global app state. |
 | Agent state | Agent state provider configuration when you select Cloudflare state. |
+
+## Install Wrangler
+
+`vitehub deploy`, `vitehub provision`, and the Cloudflare guides use Wrangler,
+the Cloudflare CLI. Install it in the project:
+
+```bash [Terminal]
+pnpm add -D wrangler
+```
+
+pnpm 11 and later stop this install with `ERR_PNPM_IGNORED_BUILDS`, because
+`workerd` and `esbuild` have build scripts that pnpm did not approve. Wrangler
+works without these scripts. Before you install, set them to `false` in
+`allowBuilds`, and create the file when the app has none:
+
+```yaml [pnpm-workspace.yaml]
+allowBuilds:
+  esbuild: false
+  workerd: false
+```
+
+In a pnpm workspace, edit the `pnpm-workspace.yaml` at the workspace root.
 
 ## Configure the host
 
