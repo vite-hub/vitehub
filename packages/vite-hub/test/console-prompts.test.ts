@@ -46,7 +46,7 @@ function headingSlugs(file: URL): Set<string> {
     const heading = fenced ? undefined : /^#{2,4}\s+(.+)$/.exec(line)?.[1]
     if (!heading) continue
     const id = /\{#([\w-]+)\}\s*$/.exec(heading)?.[1]
-    slugs.add(id ?? heading.toLowerCase().replace(/[`'"]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))
+    slugs.add(id ?? heading.toLowerCase().replace(/[`'"]/g, "").replace(/[^a-z0-9_]+/g, "-").replace(/^-|-$/g, ""))
   }
   return slugs
 }
