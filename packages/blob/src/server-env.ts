@@ -19,7 +19,6 @@ function storeFields(name: string, store: ResolvedBlobStoreConfig, host: string 
       if (!isMaskedBlobRuntimeValue(store.token)) return {}
       return { token: { names: store.tokenFromConfig ? ["BLOB_READ_WRITE_TOKEN"] : ["BLOB_STORE_ID", "BLOB_READ_WRITE_TOKEN"], secret: true, description: `The Vercel Blob credential of ${label}.` } }
     case "cloudflare": {
-      // On Cloudflare, the binding holds the store and the driver reads the HTTP credentials only for signed URLs.
       const use = host === "cloudflare" ? "signs the URLs of" : "connects to"
       return {
         ...(!store.accountId || isMaskedBlobRuntimeValue(store.accountId) ? { accountId: { names: r2CredentialNames.accountId, secret: true, description: `The Cloudflare account that owns the R2 bucket of ${label}.` } } : {}),
@@ -36,7 +35,6 @@ function storeFields(name: string, store: ResolvedBlobStoreConfig, host: string 
         return names.length ? [[option, { names, secret: true, description: `${credentialDescriptions[option]} that connects to ${label}.` }]] : []
       }))
     case "fs":
-      // `VITEHUB_SECRET` belongs to ViteHub, not to Blob.
       return {}
     default:
       return Object.fromEntries(Object.entries(secretEnv).map(([option, envName]) => [option, { names: [envName], secret: true, description: `The ${option} credential of ${label}.` }]))

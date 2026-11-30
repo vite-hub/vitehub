@@ -106,7 +106,6 @@ function mergeDeclarationGroups(base: EnvRuntimeConfigOptions, overrides: EnvRun
   }
 }
 
-/** Declare the fields that ViteHub packages add with `contributeServerEnv()` as optional `env()` values. */
 function declarePackageFields(value: unknown): unknown {
   if (!isDeclarationGroup(value)) return value
   if (value.kind === PACKAGE_SERVER_ENV_FIELD) {

@@ -20,7 +20,7 @@ import { forgeServerEnvPlugin } from "../src/internal/forge-server-env.ts"
 import type { DeploymentEnvContext, DeploymentEnvEntry } from "@vite-hub/internal/build/deployment-plan-output"
 import type { Plugin } from "vite"
 
-type Host = DeploymentEnvContext["host"]
+type Host = Extract<DeploymentEnvContext["host"], "cloudflare" | "node" | "vercel">
 interface OwnerPlugin { api: { deploymentEnv: (context: DeploymentEnvContext) => readonly DeploymentEnvEntry[] } }
 interface Case {
   name: string
@@ -40,7 +40,7 @@ const cases: Case[] = [
   { name: "Realtime reads the Redis bus on Node", host: "node", plugin: () => hubRealtime({ driver: "redis" }), files: { "server/realtime/board.ts": "export default {}\n" } },
   { name: "Realtime reads a bus on Vercel", host: "vercel", plugin: () => hubRealtime(), files: { "server/realtime/board.ts": "export default {}\n" } },
   { name: "Sandbox reads the Vercel credentials outside Vercel", host: "node", plugin: () => hubSandboxTask({ driver: "vercel" }), files: { "src/build.sandbox-task.ts": "export default { handler: () => ({}) }\n" } },
-  { name: "Workflow reads an OpenWorkflow Postgres URL from env()", host: "node", plugin: () => hubWorkflow({ driver: "openworkflow", postgres: { url: env({ secret: true, source: env.source("JOBS_DATABASE_URL") }) } }) },
+  { name: "Workflow reads an OpenWorkflow Postgres URL from env()", host: "node", plugin: () => hubWorkflow({ driver: "openworkflow", postgres: { url: { kind: "env-variable", source: { kind: "env", name: "JOBS_DATABASE_URL" } } } }) },
 ]
 
 function isOneSentence(description: string | undefined) {
@@ -72,7 +72,8 @@ describe("Server Env of the provider keys that ViteHub packages read", () => {
   it.each(cases)("$name", async ({ host, plugin, files }) => {
     const owner = plugin()
     const { entries } = await serverEnvEntries(host, [owner], files)
-    const read = owner.api.deploymentEnv({ host }).filter(entry => !entry.names.includes("VITEHUB_SECRET"))
+    const deploymentEnv: OwnerPlugin["api"]["deploymentEnv"] = owner.api.deploymentEnv
+    const read = deploymentEnv({ host }).filter(entry => !entry.names.includes("VITEHUB_SECRET"))
     expect(read.length).toBeGreaterThan(0)
     const undeclared = read.flatMap(entry => entry.names).filter(name => !entries.some(declared => declared.names?.includes(name)))
     expect(undeclared).toEqual([])

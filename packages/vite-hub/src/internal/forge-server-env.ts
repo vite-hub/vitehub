@@ -6,7 +6,6 @@ import type { Plugin } from "vite"
 
 import { isPackageInstalledInApp } from "./optional-owners.ts"
 
-/** The GitHub fields that `useForge()` reads. GitHub is its default Forge. A GitHub webhook secret belongs to its reader. */
 const githubFields = ["appId", "privateKey", "privateKeyPath", "installationId", "appOwner", "appInstallations", "token", "baseUrl"] as const
 
 /**

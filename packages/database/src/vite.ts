@@ -641,7 +641,6 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       handler(config, env) {
         markViteConfigPlugin(env, DB_VITE_PLUGIN_NAME)
         serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
-        // Env reads its declarations in its own config hook, before `configResolved` resolves the Definitions again.
         const database = getResolvedFeatureOptions<DatabaseOptions>(config, "database") ?? options
         if (database !== false) {
           const root = databaseRoot(database, config.root ?? process.cwd())
@@ -651,7 +650,6 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
             definitions = resolveDBViteConfig(database, root, { implicitDefault, provisionState: {}, serverDirs: databaseServerDirs(database, root) })
           }
           catch {
-            // `configResolved` resolves the Definitions again and reports the error. `vite dev` keeps running meanwhile.
           }
           contributeServerEnv(config, "database", databaseServerEnv(definitions, resolveHost({ nitro: Reflect.get(config, "nitro") })))
         }

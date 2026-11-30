@@ -6,7 +6,6 @@ function databaseLabel(name: string): string {
   return name === "default" ? "the default Database" : `the ${name} Database`
 }
 
-/** The field of a config value that the server reads from env, such as `url: env.source("TURSO_DATABASE_URL")`. A literal reads none. */
 function valueField(value: DatabaseConfigValue | undefined, description: string): PackageServerEnvField | undefined {
   if (value === undefined || typeof value === "string") return
   const names = value.source?.names ?? (value.source?.name ? [value.source.name] : [])
@@ -14,7 +13,6 @@ function valueField(value: DatabaseConfigValue | undefined, description: string)
 }
 
 function databaseFields(name: string, database: ResolvedDrizzleDatabaseConfig, host: string | undefined): PackageServerEnvFields {
-  // On Cloudflare, a D1 binding or a Hyperdrive binding holds the connection, so the server reads no variable.
   if (host === "cloudflare" && (database.cloudflare || database.hyperdrive)) return {}
   const label = databaseLabel(name)
   const fields: Record<string, PackageServerEnvField | undefined> = {}
