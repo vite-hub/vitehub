@@ -185,7 +185,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_R0136: {
       ...dynamicError,
-      fix: "Run the `pnpm add` command that the message shows in your app, then start the build again.",
+      fix: "Run the `pnpm add` command that the message shows in your app, then restart the dev server or start the build again.",
     },
     VITE_HUB_R0137: {
       ...dynamicError,
@@ -205,7 +205,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_R0144: {
       ...dynamicError,
-      fix: "Remove `rateLimit.driver` to use the driver of the host, or use the `node` host to count in KV.",
+      fix: "Remove `rateLimit.driver` to use the driver of the host, or use the `node` or `vercel` host to count in KV. On Vercel, Rate Limit needs KV, so remove `kv: false`.",
     },
     VITE_HUB_R0116: {
       ...dynamicError,
@@ -473,7 +473,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_B0009: {
       ...dynamicError,
-      fix: "Remove `nitro.preset` or `vitehub.host` from nuxt.config.ts, or make them name the same host. Without `vitehub.host`, ViteHub takes the host from `nitro.preset`.",
+      fix: "Check where the preset is set: `nitro.preset` in `nuxt.config.ts`, the Nuxt CLI `--preset` or `--target` flag, or the `NITRO_PRESET` or `SERVER_PRESET` environment variable. Change or remove that preset setting, or set `vitehub.host` in `nuxt.config.ts` to the host that matches the preset.",
     },
     VITE_HUB_B0011: {
       ...dynamicError,
@@ -485,7 +485,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_B0013: {
       ...dynamicError,
-      fix: "Set `database: true` in `vitehub()`, or remove the Database import that the message names.",
+      fix: "Add a Database Definition in `server/databases/` or set `database: true` in `vitehub()`, remove `database: false` if the app sets it, or remove the Database import that the message names.",
     },
     VITE_HUB_B0015: {
       ...dynamicError,
@@ -629,7 +629,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_SANDBOX_DRIVER_HOST_UNSUPPORTED: {
       ...dynamicError,
-      fix: "Use `sandboxTask: { driver: \"vercel\" }` with Vercel credentials, or use the `cloudflare` host.",
+      fix: "Remove `driver` to use the Sandbox of the host, use `sandboxTask: { driver: \"vercel\" }` with Vercel credentials, or use the host that the driver names: `cloudflare` for Cloudflare Sandbox, `node` for the container Sandbox.",
     },
     VITE_HUB_SECURITY_HEADER_INVALID: {
       why: ({ name }: { name: string }) => `\`security.headers\` sets ${name}, which is not a valid header name, or its value has a line break or a character that a header cannot hold.`,

@@ -388,7 +388,7 @@ On a Postgres Database, the adapter uses two tables, and shared resumable web ch
 | --- | --- |
 | `vitehub_agent_invocations` | One row for each Invocation: the record and its summary as JSON text, the status, Agent name, and other columns that lists filter on, a revision, and the claim of the run that owns it (`claim_id`, `claim_token`, `claim_expires_at`). |
 | `vitehub_agent_invocations_observations` | The observations that a running Invocation appends, one row each. When the Invocation ends, the store moves them into its record and deletes the rows. Deleting an Invocation deletes its rows. |
-| `vitehub_agent_chat_streams` and `vitehub_agent_chat_stream_chunks` | The streams of web chat routes with [`resumable.scope: 'shared'`](/docs/agents/channels#resume-a-web-chat): one row for each stream, and its bytes as chunk rows. |
+| `vitehub_agent_chat_streams` and `vitehub_agent_chat_stream_chunks` | The streams of web chat routes with [`resumable.scope: 'shared'`](/docs/agents/web-chat#resume-a-web-chat): one row for each stream, and its bytes as chunk rows. |
 
 The store does not create these tables, because the Database user can lack the `CREATE` privilege. ViteHub adds them to the schema of the target Database, the Database of `agent.invocations` or `default`, when that Database uses Postgres. The default journal of a Node build uses separate tables, `vitehub_default_agent_invocations` and `vitehub_default_agent_invocations_observations`, in the `default` Database. Its retention policy does not prune explicit journals. Write and apply their migration with the other tables:
 
@@ -480,7 +480,7 @@ When the record cannot reproduce its input, the result has `available: false` an
 | `input-has-abort-signal` | A caller-provided cancellation signal. |
 | `input-prompt-changed` | A Capability or input hook changed the prompt. |
 
-The journal keeps `input.prompt` only when `metadataContent` or `content: 'content'` includes it. An Invoker Profile (a saved run identity) is resolved again when the new Invocation starts. `invokerProfileId` holds the profile ID from the start observation, even if a resolver changed the identity. Direct identities, structured input, and call options are not replayed. [Channel history replay](/docs/agents/channels#replay-channel-history) is different: it uses Channel item identities and strict claims.
+The journal keeps `input.prompt` only when `metadataContent` or `content: 'content'` includes it. An Invoker Profile (a saved run identity) is resolved again when the new Invocation starts. `invokerProfileId` holds the profile ID from the start observation, even if a resolver changed the identity. Direct identities, structured input, and call options are not replayed. [Channel history replay](/docs/agents/channel-replay#replay-channel-history) is different: it uses Channel item identities and strict claims.
 
 ## Choose what to retain
 
