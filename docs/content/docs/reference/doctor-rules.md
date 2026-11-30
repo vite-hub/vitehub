@@ -773,7 +773,7 @@ export default defineWorkflow<{ email: string }>({
 
 **Use a valid portable cron expression.** Rule `vitehub/valid-schedule-cron`.
 
-`defineSchedule()` checks only that the cron has five fields. The rule checks a literal cron in `defineSchedule({ cron })`:
+This portability rule checks literal crons in `defineSchedule({ cron })`. Its checks overlap with, but do not match, the parser used by the Process Runtime:
 
 - each value is in its range: minute 0-59, hour 0-23, day of month 1-31, month 1-12, day of week 0-7
 - ranges do not run backwards, and steps are positive numbers
