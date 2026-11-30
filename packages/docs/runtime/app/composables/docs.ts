@@ -1,37 +1,38 @@
 import { computed, type ComputedRef } from "vue"
-import { useError, useRoute, useRuntimeConfig } from "#imports"
+import { getRouteRules, useError, useRoute, useRouter, useRuntimeConfig } from "#imports"
 import { useDocsSidebarExpanded } from "./tutorial"
 import manifest from "#docs/manifest"
-import { docsSectionForPath, docsSidebarCollapses, findDocsPage, normalizeDocsPath } from "#docs/navigation"
+import { docsAppPath, docsHomePath, docsSectionForPath, docsSidebarCollapses, findDocsPage, normalizeDocsPath } from "#docs/navigation"
 
 import type { DocsAppPage, DocsManifest, DocsPublicConfig, DocsSection } from "@vite-hub/docs"
 
-/**
- * Sections and pages of the site, computed from the content folder at build time. Each page has its `DocsAppPage`
- * fields: navigation, title, description, and layout. The page route returns the rest, such as `seo` and `credits`.
- */
 export function useDocsManifest(): DocsManifest<DocsAppPage> {
   return manifest
 }
 
-/** The `docs` options of `nuxt.config`, as the app reads them. */
 export function useDocsConfig(): DocsPublicConfig {
   return useRuntimeConfig().public.docs
 }
 
-/** Whether a path is one of the site pages that `start.links` lists. They open inside the start section. */
+export function useDocsBrandLink() {
+  if (getRouteRules({ path: "/" }).redirect) return { to: docsAppPath("/", useRuntimeConfig().app.baseURL), external: true }
+  if (findDocsPage(manifest, "/")) return { to: "/" }
+  const router = useRouter()
+  const hasAppRoot = router.getRoutes().some(route => route.name !== "docs-page" && (route.path === "/" || route.path.startsWith("/:")))
+    && router.resolve("/").matched.some(route => route.name !== "docs-page")
+  return { to: hasAppRoot ? "/" : docsHomePath(manifest, useDocsConfig().start) ?? "/" }
+}
+
 export function isDocsStartLink(config: DocsPublicConfig, path: string): boolean {
   const normalized = normalizeDocsPath(path)
   return (config.start?.links ?? []).some(link => link.to !== config.base && normalizeDocsPath(link.to) === normalized)
 }
 
-/** The docs page of the current route, or `null` on other pages. */
 export function useDocsPage(): ComputedRef<{ page: DocsAppPage, section: DocsSection<DocsAppPage> | null } | null> {
   const route = useRoute()
   return computed(() => findDocsPage(manifest, route.path))
 }
 
-/** The section of the current route. A start link page resolves to the start section. */
 export function useDocsSection(): ComputedRef<DocsSection<DocsAppPage> | null> {
   const route = useRoute()
   const config = useDocsConfig()
@@ -42,21 +43,11 @@ export function useDocsSection(): ComputedRef<DocsSection<DocsAppPage> | null> {
   })
 }
 
-/**
- * Whether the current route renders in the docs shell, whose sidebar carries the site navigation on wide screens. That
- * is the `docs` layout: docs pages get it from the module's middleware, and an app page sets it itself. Any other
- * page, such as a `home` page or an app page under a base of `/`, keeps the site header.
- */
 export function useDocsShell(): ComputedRef<boolean> {
   const route = useRoute()
   return computed(() => route.meta.layout === "docs")
 }
 
-/**
- * How the current route shows the sidebar on wide screens: `open`, `collapsed` to a strip whose button opens it, or
- * `hidden`. A docs page sets it in its frontmatter and an app page in `definePageMeta({ layout: "docs", sidebar })`.
- * Code panel tutorials start collapsed. Once the reader opens a collapsed sidebar, it stays open on every such page.
- */
 export function useDocsSidebar(): ComputedRef<{ state: "open" | "collapsed" | "hidden", collapsible: boolean }> {
   const shell = useDocsShell()
   const found = useDocsPage()
@@ -73,10 +64,6 @@ export function useDocsSidebar(): ComputedRef<{ state: "open" | "collapsed" | "h
   })
 }
 
-/**
- * Whether the route shows the sidebar column, open or collapsed. On wide screens that column then carries the brand,
- * search, and the site links, and the site header hides. A page with `sidebar: false` keeps the header.
- */
 export function useDocsSidebarShown(): ComputedRef<boolean> {
   const sidebar = useDocsSidebar()
   return computed(() => sidebar.value.state !== "hidden")
