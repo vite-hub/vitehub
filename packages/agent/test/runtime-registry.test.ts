@@ -558,14 +558,15 @@ it('refreshes discovered agents and their first instructions when files are adde
   const graph = server.environments.ssr.moduleGraph
   const invalidateModule = graph.invalidateModule.bind(graph)
   async function refresh(event: 'add' | 'unlink', path: string) {
-    const refreshed = Promise.withResolvers<void>()
+    let resolveRefresh!: () => void
+    const refreshed = new Promise<void>(resolve => { resolveRefresh = resolve })
     const spy = vi.spyOn(graph, 'invalidateModule').mockImplementation((module, ...args) => {
       invalidateModule(module, ...args)
-      if (module.id === registryId) refreshed.resolve()
+      if (module.id === registryId) resolveRefresh()
     })
     try {
       server.watcher.emit(event, path)
-      await refreshed.promise
+      await refreshed
     } finally { spy.mockRestore() }
   }
   try {
