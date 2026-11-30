@@ -129,11 +129,11 @@ const dashboard = useConsoleDashboard();
   scrollbar-width: none;
 }
 
-.vitehub-page-header__tabs > [data-slot="root"] {
+.vitehub-page-header__tabs > [data-slot="tabs"] {
   width: max-content;
 }
 
-.vitehub-page-header__tabs :is([data-slot="root"], [data-slot="list"], [data-slot="trigger"]) {
+.vitehub-page-header__tabs :is([data-slot="tabs"], [data-slot="tabs-list"], [data-slot="tabs-tab"]) {
   height: 100%;
 }
 
@@ -161,7 +161,7 @@ const dashboard = useConsoleDashboard();
     padding-inline: 0.25rem;
   }
 
-  .vitehub-page-header__tabs [data-slot="trigger"] [data-slot="leadingIcon"] {
+  .vitehub-page-header__tabs [data-slot="tabs-tab"] [data-slot="leadingIcon"] {
     display: none;
   }
 
