@@ -9,7 +9,7 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   codes: {
     BROWSER_ATTACH_TIMEOUT: {
       why: ({ timeoutMs }: { timeoutMs: number }) => `The browser did not accept a Chrome DevTools Protocol connection within ${timeoutMs / 1000} seconds.`,
-      fix: "With the default `kitesurf` engine in local `wrangler dev`, the first Chrome download can outlast this deadline. If Wrangler prints `Downloading browser...`, retry after `downloaded browser`, or set `browser: { remote: true }` to use hosted Browser Run. On a deployed Worker, check that your account has a free Browser Run session.",
+      fix: "In local `wrangler dev`, set `browser: { remote: true }` to use hosted Browser Run for untrusted pages. If Wrangler prints `Chrome failed to start` and `No usable sandbox!`, retrying does not fix the sandbox failure. Only for trusted test pages in a trusted local setup, run `CI=1 wrangler dev`. This disables Chrome's sandbox. If Wrangler only prints `Downloading browser...`, retry after `downloaded browser`. On a deployed Worker, check that your account has a free Browser Run session.",
     },
     BROWSER_B0001: { ...dynamicError, fix: "Set `browser: { binding }` in `vitehub()` to letters, digits, and `_` that do not start with a digit, such as `\"BROWSER\"`, or remove `binding`." },
     BROWSER_B0002: { ...dynamicError, fix: "Set `browser: { engine }` in `vitehub()` to `\"kitesurf\"` or `\"chromium\"`, or remove `engine` to use Kitesurf." },
