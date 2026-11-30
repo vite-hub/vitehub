@@ -287,7 +287,6 @@
   "packages/vite-hub/test/agent-page.browser.mjs": 38,
   "packages/vite-hub/test/agent-startup.test.ts": 13,
   "packages/vite-hub/test/agent-workflow-cloudflare-route.test.ts": 5,
-  "packages/vite-hub/test/app-test-fixture.test.ts": 4,
   "packages/vite-hub/test/auth-database.test.ts": 6,
   "packages/vite-hub/test/browser-errors.test.ts": 3,
   "packages/vite-hub/test/bundle-cli-runtime.test.ts": 2,
