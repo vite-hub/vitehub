@@ -84,6 +84,8 @@ function rejectTransportOwnedHeaders(headers: Record<string, string> | undefined
 
 export default function cloudflareEmailDriver(options: CloudflareEmailDriverOptions): EmailDriver {
   requiredOption("cloudflare", options?.binding, "binding");
+  if (typeof options.binding.send !== "function")
+    throw emailProviderError("cloudflare", "NOT_CONFIGURED", "binding must have a send method.");
   const Constructor =
     options.EmailMessage ??
     (globalThis as typeof globalThis & { EmailMessage?: CloudflareEmailMessageConstructor })

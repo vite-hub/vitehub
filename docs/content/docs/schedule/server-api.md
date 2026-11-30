@@ -59,6 +59,8 @@ export default defineEventHandler(async (event) => {
 - once, at the first minute at or after `at`, when you pass `at`: a `Date` or an ISO 8601 date-time with `Z` or an offset;
 - on each occurrence of `cron` in `timeZone` (UTC by default), when you pass `cron`, until you cancel it.
 
+`startSchedule()` takes a `StartableScheduleName`, the name of a Definition without `cron`, from `.vitehub/schedule.d.ts`. A typo, or the name of a Static Schedule, fails typecheck. A `string` that your code reads at runtime still type-checks.
+
 Pass `at` or `cron`, not both. `payload` is a JSON value that the handler gets as `context.payload`. The run has `scheduleId` set to the id of the started Schedule and `target` set to `name`.
 
 | Function | Returns |
@@ -120,6 +122,8 @@ export default defineEventHandler(async () => {
 })
 ```
 
+ViteHub writes the discovered names to `.vitehub/schedule.d.ts`. `runSchedule()` takes a `ScheduleName`, a Static Schedule name, so a typo such as `runSchedule('daily-reprot')` fails typecheck. A name that your code reads at runtime as a `string` still type-checks, and an unknown name throws `SCHEDULE_DEFINITION_NOT_FOUND` when the call runs.
+
 Pass `scheduledAt` to run the Definition as if its cron fired at that time: `runSchedule('daily-report', { scheduledAt: '2026-01-31T23:59:00Z' })`. It takes a `Date` or an ISO 8601 date-time with `Z` or an offset. The handler gets it as `scheduledAt`, and the run records it. It defaults to now.
 
 `runSchedule()` returns `[error, run]`. When the handler fails, `run` has `status: 'failed'`, and `error` is `undefined`. `error` is:
@@ -168,7 +172,7 @@ Call `controller.close()` on shutdown. It waits for active runs and their `waitU
 
 ## See Schedule runs in logs
 
-With the evlog Nitro module, added through `vitehub({ observability })` or by hand, each Schedule handler run inside Nitro gets its own evlog event. Standalone provider output runs outside Nitro and does not send these events. Standalone is the default for Vercel and Deno cron wakes and can also be selected on Cloudflare and Netlify.
+With the evlog Nitro module, added through `vitehub({ observability })` or by hand, each Schedule handler run inside Nitro gets its own evlog event. Standalone provider output runs outside Nitro and does not send these events. Standalone is the default for Deno cron wakes and can also be selected on Cloudflare, Vercel, and Netlify.
 
 A run has no request, so it has no request fields:
 
