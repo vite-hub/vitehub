@@ -1,7 +1,7 @@
 {
   "packages/vite-hub/src/console/runtime/client/app.vue": 3,
   "packages/vite-hub/src/console/runtime/components/console-account-api-keys.vue": 13,
-  "packages/vite-hub/src/console/runtime/components/console-account-env.vue": 20,
+  "packages/vite-hub/src/console/runtime/components/console-account-env.vue": 16,
   "packages/vite-hub/src/console/runtime/components/console-account-home.vue": 5,
   "packages/vite-hub/src/console/runtime/components/console-account-link.vue": 5,
   "packages/vite-hub/src/console/runtime/components/console-account-menu.vue": 5,
