@@ -624,6 +624,8 @@ function entryNames(entries: readonly DeploymentEnvEntry[]): string[] {
   return [...new Set(entries.flatMap(entry => [...entry.names, ...(entry.prefix ? [`${entry.prefix}*`] : [])]))]
 }
 
+const legacyVercelSandboxAliases = new Set(["VERCEL_TOKEN", "VERCEL_TEAM_ID", "VERCEL_PROJECT_ID"])
+
 /**
  * The Env gate of `vitehub deploy`. It runs after provisioning and the build, before migrations, env writes, or publishing code. Each required entry must be on
  * the host or have a local value (the shell, then the stage env files, as `env push` reads them). Deploy sets every
@@ -632,14 +634,23 @@ function entryNames(entries: readonly DeploymentEnvEntry[]): string[] {
  * omitted secret cannot inherit from another stage. Other hosts use their env CLI before the deploy.
  */
 export async function checkDeployEnv(options: DeployEnvOptions): Promise<DeployEnvPlan> {
-  const { context, entries, host, link } = options
+  const { context, host, link } = options
+  const entries = host === "vercel" ? options.entries.flatMap((entry) => {
+    if (!entry.owners?.includes("sandbox")) return [entry]
+    const names = entry.names.filter(name => !legacyVercelSandboxAliases.has(name))
+    return names.length || entry.prefix ? [{ ...entry, names }] : []
+  }) : options.entries
   const stage = options.preview ? "preview" : defaultStage
   const output: DeployEnvOutput = { checked: entryNames(entries), missing: [], pushed: [], stage }
   if (!entries.length) return { apply: async () => {}, onHost: new Set(), output, upload: {} }
 
   const target: HostEnvTarget = options.preview && host !== "cloudflare" ? "preview" : "production"
   const hostContext = link ? { env: context.env, fetch: context.fetch ?? globalThis.fetch, link, root: options.root, run: options.run, secrets: options.secrets, target } : undefined
-  const hostEnv = hostContext ? host === "vercel" ? vercelEnv(hostContext, options.pushEnv) : hostEnvs[host](hostContext) : undefined
+  const hostEnv = hostContext && (
+    host === "cloudflare" ? cloudflareEnv(hostContext, "deploy")
+      : host === "vercel" ? vercelEnv(hostContext, options.pushEnv)
+      : hostEnvs[host](hostContext)
+  )
   const uncheckedVercel = host === "vercel" && hostContext && !hostContext.link.project.id ? vercelProject(hostContext) : undefined
   const newProject = uncheckedVercel && !await uncheckedVercel.exists() ? uncheckedVercel : undefined
   const onHost = new Set(hostEnv && !newProject ? await hostEnv.listSecretNames() : [])
