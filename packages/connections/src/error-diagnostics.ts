@@ -143,7 +143,8 @@ const codes = {
     },
   },
   CONNECTIONS_INVALID_DEFINITION: {
-    why: ({ bucket, connection, problem, provider }: { bucket?: string, connection?: string, problem: "client-id" | "definition" | "instance" | "registration" | "request-bucket" | "revocation" | "verify-result", provider?: string }): string => {
+    why: ({ bucket, connection, problem, provider, variable }: { bucket?: string, connection?: string, problem: "client-id" | "definition" | "instance" | "not-configured" | "registration" | "request-bucket" | "revocation" | "verify-result", provider?: string, variable?: string }): string => {
+      if (problem === "not-configured") return `Provider "${provider}" is not configured: \`${variable}\` has no value. Set it in Server Env, or pass the value to \`${provider}()\`.`
       if (problem === "request-bucket") return `Connections that share request bucket "${bucket}" use different rate intervals.`
       if (problem === "client-id") return `Provider "${provider}" has no client id.`
       if (problem === "instance") return `The Connection Definition of instance "${connection}" is invalid.`

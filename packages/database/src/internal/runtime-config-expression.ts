@@ -2,7 +2,7 @@ import { resolve } from "pathe"
 
 import { localPgliteDir } from "../runtime/local-path.ts"
 
-import type { PgliteOptions } from "../runtime/pglite.ts"
+import type { DevPostgresDriver, PgliteOptions } from "../runtime/pglite.ts"
 import type { PostgresDatabaseDefaults } from "../runtime/postgres-database.ts"
 import type { ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../types.ts"
 
@@ -31,17 +31,18 @@ export function renderDatabaseConfigExpression(name: string, config: ResolvedDBV
 /**
  * Renders the `createPostgresDatabase()` call for a Postgres Definition in a generated runtime module.
  * `schemaExpression` and `relationsExpression` are the merged schema and relations, because Nuxt layers and contributed
- * tables add tables and relations that the evaluated Definition does not hold. A development module renders
- * `createDevPostgresDatabase()` instead, which can run the Database on PGlite. It is awaited at the top level.
+ * tables add tables and relations that the evaluated Definition does not hold. In development, the factory can
+ * fall back to PGlite. The call is sync, so it works inside the lazy `configured()` of the runtime module.
  */
 export function renderPostgresDatabaseExpression(name: string, config: ResolvedDBViteConfig, definitionVariable: string, schemaExpression: string, relationsExpression: string, dev = false) {
   const database = config.databases[name]!
   const defaults: PostgresDatabaseDefaults = { binding: database.hyperdrive?.binding ?? "HYPERDRIVE" }
   if (database.connection?.url !== undefined) defaults.url = database.connection.url
   const definition = `{ ...${definitionVariable}, relations: ${relationsExpression}, schema: ${schemaExpression} }`
-  if (!dev) return `${database.driver === "node-postgres" ? "createNodePostgresDatabase" : "createPostgresDatabase"}(${definition}, ${JSON.stringify(defaults)})`
+  const create = postgresCreateFunction(postgresDriver(database.driver), dev)
+  if (!dev) return `${create}(${definition}, ${JSON.stringify(defaults)})`
   const pglite: PgliteOptions = { dataDir: resolve(config.rootDir, localPgliteDir(name)), migrationsDir: resolve(config.rootDir, database.migrationsDir) }
-  return `await createDevPostgresDatabase(${definition}, ${JSON.stringify(defaults)}, ${JSON.stringify(pglite)})`
+  return `${create}(${definition}, ${JSON.stringify(defaults)}, ${JSON.stringify(pglite)})`
 }
 
 /** Lists the Postgres Databases that set `driver: "pglite"`. A production build fails with them. */
@@ -53,15 +54,30 @@ export function usesPostgres(config: ResolvedDBViteConfig) {
   return config.databaseNames.some(name => config.databases[name]?.dialect === "postgresql")
 }
 
+function postgresDriver(driver: string | undefined): DevPostgresDriver {
+  return driver === "node-postgres" ? "node-postgres" : "postgres"
+}
+
+function postgresCreateFunction(driver: DevPostgresDriver, dev: boolean) {
+  if (dev) return driver === "node-postgres" ? "createDevNodePostgresDatabase" : "createDevPostgresDatabase"
+  return driver === "node-postgres" ? "createNodePostgresDatabase" : "createPostgresDatabase"
+}
+
 /**
- * The imports of the production Postgres runtime: postgres.js for the Postgres Databases without `driver`, and
- * node-postgres for `driver: "node-postgres"`. An app imports only the drivers that its Definitions use.
+ * The imports of the Postgres runtime: postgres.js for the Postgres Databases without `driver`, and node-postgres for
+ * `driver: "node-postgres"`. An app imports only the drivers that its Definitions use. In development, PGlite
+ * loads on demand, so evaluating the bundled registry stays synchronous.
  */
-export function renderPostgresRuntimeImports(config: ResolvedDBViteConfig, resolveModule: (module: "runtime/node-postgres" | "runtime/postgres") => string): string[] {
-  const drivers = new Set(config.databaseNames.filter(name => config.databases[name]?.dialect === "postgresql").map(name => config.databases[name]!.driver))
+export function renderPostgresRuntimeImports(config: ResolvedDBViteConfig, resolveModule: (module: "runtime/node-postgres" | "runtime/pglite" | "runtime/postgres") => string, dev = false): string[] {
+  const drivers = new Set(config.databaseNames.filter(name => config.databases[name]?.dialect === "postgresql").map(name => postgresDriver(config.databases[name]!.driver)))
+  const ordered = (["postgres", "node-postgres"] as const).filter(driver => drivers.has(driver))
+  const imports = ordered.map(driver => `import { ${postgresCreateFunction(driver, false)} } from ${JSON.stringify(resolveModule(driver === "node-postgres" ? "runtime/node-postgres" : "runtime/postgres"))}`)
+  if (!dev || !ordered.length) return imports
+  const pglite = JSON.stringify(resolveModule("runtime/pglite"))
   return [
-    ...[...drivers].some(driver => driver !== "node-postgres") ? [`import { createPostgresDatabase } from ${JSON.stringify(resolveModule("runtime/postgres"))}`] : [],
-    ...drivers.has("node-postgres") ? [`import { createNodePostgresDatabase } from ${JSON.stringify(resolveModule("runtime/node-postgres"))}`] : [],
+    ...imports,
+    `import { withDevPglite } from ${pglite}`,
+    ...ordered.map(driver => `const ${postgresCreateFunction(driver, true)} = withDevPglite(${postgresCreateFunction(driver, false)}, ${pglite})`),
   ]
 }
 
