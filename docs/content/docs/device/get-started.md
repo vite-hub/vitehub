@@ -1,13 +1,13 @@
 ---
-title: Show a project list at once on a reload
-description: Keep the last answer of a server read in the browser with ViteHub Device, so a reload shows it before the server answers.
+title: Show a saved project list on reload
+description: Keep the last project list in the browser with ViteHub Device so it can show while the browser asks the server for a fresh list.
 layout: tutorial
 navigation.title: Get started
 navigation.order: 2
 icon: i-lucide-rocket
 ---
 
-On a reload, a list that the browser fetches shows a spinner until the server answers. You build a project list that shows the last projects at once in its place, then the new ones when the server answers. You need a Nuxt app, or a Vue app with Vite, and a route that returns the projects as JSON, such as `GET /api/projects`.
+On reload, a list that the browser fetches can show a spinner until the server answers. You build a project list that can show a saved copy while it fetches a fresh one. A client-only app can show the copy on its first render. A server-rendered Nuxt app starts with an empty list and can show the copy after hydration. You need a Nuxt app, or a Vue app with Vite, and a route that returns the projects as JSON, such as `GET /api/projects`.
 
 ::tutorial-step{title="Install Device"}
 ## Install Device
@@ -92,7 +92,7 @@ export function useSession() {
 }
 ```
 
-Call `useSession()` in `App.vue`. The answer of the session read is stored under its account, and the next visit shows it at once. The other reads store only the answers of requests that start after the session answered. A read that started before shows its answer and asks again. Another account, or `null` after a sign-out, deletes every copy. A stored copy of the session names no account. An answer that is not 2xx names no account either. Only a session that the server sent names the account.
+Call `useSession()` in `App.vue`. The answer of the session read is stored under its account and can show on the next visit. The other reads store only the answers of requests that start after the session answered. A read that started before shows its answer and asks again. Another account, or `null` after a sign-out, deletes every copy. A stored copy of the session names no account. An answer that is not 2xx names no account either. Only a session that the server sent names the account.
 
 If your app knows the account another way, such as from the HTML or an auth client, call `setDeviceAccount(id)` instead.
 
@@ -116,8 +116,9 @@ const { data: projects, status, storedAt } = useStoredFetch<Project[]>('/api/pro
 </script>
 
 <template>
-  <p v-if="storedAt">Saved {{ storedAt.toLocaleString() }}. Checking for changes.</p>
-  <p v-else-if="status === 'error'">Could not load the projects.</p>
+  <p v-if="storedAt">Saved {{ storedAt.toLocaleString() }}.</p>
+  <p v-if="status === 'pending'">Checking for changes…</p>
+  <p v-else-if="status === 'error'">Could not load the latest projects.</p>
   <ul>
     <li v-for="project in projects" :key="project.id">{{ project.name }}</li>
   </ul>
@@ -135,7 +136,7 @@ For a request that is not a GET of JSON, use `useStoredData()` with your own loa
 ::tutorial-step{title="Reload the page"}
 ## Reload the page
 
-Open the page and wait for the list. Reload it. Without server rendering, the list shows in the first render, with "Saved" above it. With server rendering, the page shows the server HTML first, and the list shows right after hydration. When the server answers, the new list replaces it and the "Saved" line goes away.
+Open the page and wait for the list to load after the app names the account. Reload it. If a copy is available, a client-only app shows it in the first render, with "Saved" above it. With server rendering, the page starts with the server's empty list. The saved list can show after hydration if it is ready before the fresh answer. When the server answers, the new list replaces it and the "Saved" line goes away.
 
 To see what the device holds, log `inspectDevice()` from your app:
 

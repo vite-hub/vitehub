@@ -2,26 +2,29 @@
 title: Device
 layout: landing
 navigation.title: Overview
-description: Show the last server answer on a reload in place of a spinner, then ask the server again. The copies belong to the signed-in account.
+description: Use a saved server answer on reload while the browser asks the server for a fresh one.
 navigation.order: 1
 icon: i-lucide-hard-drive
 ---
 
-::product-hero{tagline="A reload shows the last project list at once, not a spinner. Then the page asks the server again and shows the new list."}
+::product-hero{tagline="Show a saved project list instead of waiting on a spinner. Ask the server for a fresh list on each reload."}
   :::code-tree
-  ```vue [app/components/ProjectList.vue] fragment
+  ```vue [components/ProjectList.vue] fragment
   <script setup lang="ts">
+  import { useStoredFetch } from 'vite-hub/device/vue'
+
   interface Project { id: string, name: string }
 
-  // Same shape as useFetch(): the last answer at once, then the new one
-  const { data: projects, storedAt } = useStoredFetch<Project[]>(
+  const { data: projects, status, storedAt } = useStoredFetch<Project[]>(
     '/api/projects',
     { default: () => [] },
   )
   </script>
 
   <template>
-    <p v-if="storedAt">Saved {{ storedAt.toLocaleString() }}. Checking…</p>
+    <p v-if="storedAt">Saved {{ storedAt.toLocaleString() }}.</p>
+    <p v-if="status === 'pending'">Checking for changes…</p>
+    <p v-else-if="status === 'error'">Could not load the latest projects.</p>
     <ul>
       <li v-for="project in projects" :key="project.id">
         {{ project.name }}
@@ -30,27 +33,52 @@ icon: i-lucide-hard-drive
   </template>
   ```
 
-  ```ts [nuxt.config.ts]
-  export default defineNuxtConfig({
-    // Opens the device and auto-imports useStoredFetch()
-    modules: ['vite-hub/nuxt'],
-    vitehub: { device: { version: '1' } },
-  })
-  ```
+    ::::framework{name="Nuxt"}
+    ```ts [nuxt.config.ts]
+    export default defineNuxtConfig({
+      modules: ['vite-hub/nuxt'],
+      vitehub: { device: { version: '1' } },
+    })
+    ```
+    ::::
+
+    ::::framework{name="Nitro"}
+    ```ts [src/main.ts]
+    import { createApp } from 'vue'
+    import { openDevice } from 'vite-hub/device'
+    import App from './App.vue'
+
+    await openDevice({ version: '1' })
+    createApp(App).mount('#app')
+    ```
+    ::::
+
+    ::::framework{name="Vite"}
+    ```ts [src/main.ts]
+    import { createApp } from 'vue'
+    import { openDevice } from 'vite-hub/device'
+    import App from './App.vue'
+
+    await openDevice({ version: '1' })
+    createApp(App).mount('#app')
+    ```
+    ::::
   :::
 ::
+
+[Install `@vite-hub/device`](/docs/device/get-started#install-device) before you use this example. In Nuxt, ViteHub Auth can name the account for you. Otherwise, [name the account in your app](/docs/device/get-started#name-the-account) so Device can save the list.
 
 ## The problem
 
 When the browser fetches the data of a page, each reload starts empty. The screen shows a spinner or an empty list until the server answers, also when the data did not change since the last visit.
 
-Device keeps the last answer of each read in the browser, in IndexedDB. On the next visit, the page shows that copy at once, asks the server again, and replaces the copy with the new answer.
+Device keeps server answers in IndexedDB in the browser. When a client-only app opens Device before it mounts, the first render can show a saved copy. In the server-rendered Nuxt example, the list starts empty. A usable copy can show after hydration if the fresh answer has not arrived yet.
 
 | On a reload | Without Device | With Device |
 | --- | --- | --- |
-| Before the server answers | A spinner or an empty list | The project list from the last visit, and `storedAt` |
+| Before the server answers | A spinner or an empty list | The last project list and `storedAt` once a usable copy is ready |
 | When the server answers | The project list | The new project list replaces the copy |
-| When the request fails | An error | The copy stays on the screen, and `error` has the failure |
+| When the request fails | An error | A displayed copy stays on the screen, and `error` has the failure |
 
 ## How you use it
 
@@ -58,8 +86,8 @@ You replace `useFetch()` with `useStoredFetch()`, or `useAsyncData()` with `useS
 
 The "device" is this store of copies in the browser. It holds the copies of one signed-in account:
 
-- **Your account only.** With ViteHub Auth in Nuxt, the module names the signed-in account for you. Without it, your session read names it, or you call `setDeviceAccount()`.
-- **Sign-out deletes them.** A sign-out or another account deletes every copy, in every tab.
+- **One account at a time.** With ViteHub Auth in Nuxt, the module names the signed-in account for you. Without it, your session read names it, or you call `setDeviceAccount()`. On a shared browser, the previous account's copies can show until the app identifies the current account. See [Device limits](/docs/device/limits-and-errors#what-a-stored-copy-is-not).
+- **Sign-out deletes them.** Naming a different account or calling `setDeviceAccount(null)` at sign-out clears the stored copies across tabs. ViteHub Auth in Nuxt does this for you.
 - **No account, no disk.** Until the page names an account, the device stores nothing.
 - **The server still checks every request.** A copy only changes what the screen shows first. Each read still calls your route, and your route checks the session.
 
@@ -78,6 +106,6 @@ Device is not a server cache and does not keep writes. To edit rows offline and 
 
 ## Next
 
-- [Get started](/docs/device/get-started): a project list that shows at once on a reload.
+- [Get started](/docs/device/get-started): build a project list that can show a saved copy on reload.
 - [Browser API](/docs/device/browser-api): every function and option.
 - [Limits and errors](/docs/device/limits-and-errors): what the device does not do, and the `DEVICE_*` codes.
