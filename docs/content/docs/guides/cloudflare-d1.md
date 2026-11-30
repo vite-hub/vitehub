@@ -33,7 +33,7 @@ or create one. Before deploying, rebuild with the ID of the database you
 intend to use.
 
 Create a new database with Wrangler, and note the name and the `database_id`
-in the output:
+in the output. With pnpm 11 or later, first [set the Wrangler builds in `allowBuilds`](/docs/frameworks-hosts/cloudflare#install-wrangler).
 
 ```bash [Terminal]
 pnpm add -D wrangler

@@ -80,7 +80,13 @@ export default defineConfig({
 A connection in the Database Definition wins over these options. If the app
 still reads SQLite, remove the old connection from the Definition.
 
-Set the variables in the migration shell and the server environment:
+Set the variables in the migration shell and the server environment. For a
+Cloudflare build without a usable D1 resource for this Database, also set
+`TURSO_DATABASE_URL` to a remote URL in the shell that runs the build. Otherwise
+the build fails validation with
+[`DATABASE_MISSING_D1_RESOURCE`](/docs/database/limits-and-errors#database_missing_d1_resource).
+This check does not decide whether the build includes the libSQL client. The
+build does not copy the URL into the output:
 
 ```bash [Terminal]
 export TURSO_DATABASE_URL='libsql://your-database.turso.io'
