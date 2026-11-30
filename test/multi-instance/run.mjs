@@ -8,6 +8,7 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
+import { pathToFileURL } from "node:url"
 import { parseArgs } from "node:util"
 
 import { checks } from "./checks.mjs"
@@ -25,12 +26,15 @@ const { values: options } = parseArgs({
   },
 })
 
-const fixturePackages = ["vite-hub", "blob", "cli", "database", "kv", "queue", "rate-limit", "realtime", "schedule", "workflow"]
+const fixturePackages = ["vite-hub", "agent", "blob", "channels", "cli", "database", "gateways", "kv", "queue", "rate-limit", "realtime", "schedule", "workflow", "workspace"]
 
 const appDependencies = {
+  "@ai-sdk/openai-compatible": "3.0.94",
+  ai: "7.0.179",
   "drizzle-kit": "1.0.0-rc.6",
   "drizzle-orm": "1.0.0-rc.6",
   h3: "2.0.8",
+  "multi-instance-host": "link:./host-preset",
   nitro: "3.0.261102-rc",
   nuxt: "npm:nuxt-nightly@5.0.0-2611031025-9496b7e",
   openworkflow: "0.9.2",
@@ -89,6 +93,36 @@ async function freePort() {
   return port
 }
 
+const emulatorRules = [
+  { id: "slow", match: { textContains: "slow-" }, reply: [{ type: "text", text: "late reply" }], timing: { ttftMs: 600_000 } },
+  { id: "stream", match: { textContains: "stream-" }, reply: [{ type: "text", text: Array.from({ length: 40 }, (_, index) => `word${index + 1}`).join(" ") }], timing: { chunkDelayMs: 150 } },
+  { id: "reply", match: { textContains: "harness-" }, reply: [{ type: "text", text: "harness reply" }] },
+]
+
+async function startEmulator() {
+  const load = async (name) => {
+    const directory = join(repoRoot, "packages/agent/node_modules", name)
+    const manifest = JSON.parse(await readFile(join(directory, "package.json"), "utf8"))
+    return import(pathToFileURL(join(directory, manifest.exports["."].import)).href)
+  }
+  const [{ createServer: createEmulator, serve }, { aiPlugin, seedFromConfig }] = await Promise.all([load("@emulators/core"), load("@emulators/ai")])
+  let app
+  const server = serve({ fetch: request => app?.fetch(request) ?? new Response("Starting", { status: 503 }), hostname: "127.0.0.1", port: 0, abortOnClose: true })
+  await once(server, "listening")
+  const url = `http://127.0.0.1:${server.address().port}`
+  const runtime = createEmulator(aiPlugin, { baseUrl: url, port: server.address().port })
+  seedFromConfig(runtime.store, url, { rules: emulatorRules })
+  app = runtime.app
+  cleanups.push(() => new Promise((done) => {
+    server.close(() => done())
+    server.closeAllConnections()
+  }))
+  return {
+    url,
+    calls: async () => (await fetch(`${url}/_ai/calls`)).json(),
+  }
+}
+
 async function startBackends(project) {
   const env = {
     MULTI_INSTANCE_POSTGRES_PORT: String(await freePort()),
@@ -124,7 +158,8 @@ async function buildApp(workDir, backends) {
   await mkdir(packDir, { recursive: true })
   const specs = await packWorkspace(packDir)
   await cp(join(here, "app"), appDir, { recursive: true })
-  const featurePackages = Object.fromEntries(Object.entries(specs).filter(([name]) => fixturePackages.includes(name.replace("@vite-hub/", ""))))
+  const { peerDependencies } = JSON.parse(await readFile(join(repoRoot, "packages/vite-hub/package.json"), "utf8"))
+  const featurePackages = Object.fromEntries(Object.entries(specs).filter(([name]) => fixturePackages.includes(name.replace("@vite-hub/", "")) || name in peerDependencies))
   await writeFile(join(appDir, "package.json"), `${JSON.stringify({
     dependencies: { ...appDependencies, ...featurePackages },
     packageManager: "pnpm@10.33.0",
@@ -159,13 +194,13 @@ async function buildApp(workDir, backends) {
   return appDir
 }
 
-async function startInstance(name, appDir, workDir, backends) {
+async function startInstance(name, appDir, workDir, backends, emulator) {
   const port = await freePort()
   const cwd = join(workDir, `instance-${name}`)
   await rm(cwd, { force: true, recursive: true })
   await mkdir(cwd, { recursive: true })
   const logPath = join(workDir, `instance-${name}.log`)
-  const logStream = createWriteStream(logPath)
+  const logStream = createWriteStream(logPath, { flags: "a" })
   const child = spawn(process.execPath, [join(appDir, ".output/server/index.mjs")], {
     cwd,
     env: {
@@ -176,6 +211,8 @@ async function startInstance(name, appDir, workDir, backends) {
       MULTI_INSTANCE_ORACLE_URL: backends.databaseUrl,
       NODE_ENV: "production",
       PORT: String(port),
+      VITEHUB_EMULATE_URL: emulator.url,
+      VITEHUB_INSTANCE_ID: name,
       ...backends.redisEnv,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -195,8 +232,15 @@ async function startInstance(name, appDir, workDir, backends) {
     origin: `http://127.0.0.1:${port}`,
     port,
   }
-  cleanups.push(() => stopInstance(instance))
   return instance
+}
+
+async function killInstance(instance) {
+  const { child } = instance
+  if (child.exitCode !== null || child.signalCode !== null) return
+  const exited = once(child, "exit")
+  child.kill("SIGKILL")
+  await exited
 }
 
 async function stopInstance(instance) {
@@ -266,20 +310,35 @@ async function main() {
   cleanups.push(() => sql.end({ timeout: 5 }))
   await sql`create table oracle_events (id serial primary key, kind text not null, key text not null, instance text not null, at timestamptz not null default now())`
 
+  const emulator = await startEmulator()
+  log(`AI emulator: ${emulator.url}`)
+
   const startedAt = Date.now()
-  const instances = await Promise.all(instanceNames.map(name => startInstance(name, appDir, workDir, backends)))
+  const instances = await Promise.all(instanceNames.map(name => startInstance(name, appDir, workDir, backends, emulator)))
+  cleanups.push(() => Promise.all(instances.map(instance => stopInstance(instance))))
   const boot = await Promise.all(instances.map(instance => waitForInstance(instance)))
+  const named = name => instances.find(instance => instance.name === name)
+  const restart = async (name) => {
+    const index = instances.findIndex(instance => instance.name === name)
+    await stopInstance(instances[index])
+    Object.assign(instances[index], await startInstance(name, appDir, workDir, backends, emulator))
+    boot[index] = await waitForInstance(instances[index])
+    if (!boot[index].ok) throw new Error(`instance ${name} did not start again: ${boot[index].error}`)
+  }
 
   const context = {
     appDir,
     appRequire,
     backends,
     boot,
+    emulator,
     instances,
+    kill: name => killInstance(named(name)),
     mode,
+    restart,
     sql,
     startedAt,
-    stop: name => stopInstance(instances.find(instance => instance.name === name)),
+    stop: name => stopInstance(named(name)),
     workDir,
   }
   const selected = options.only ? checks.filter(check => options.only.split(",").includes(check.id)) : checks
