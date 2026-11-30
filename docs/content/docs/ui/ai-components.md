@@ -52,9 +52,8 @@ The package does not send messages. Use `useChat()` from `@ai-sdk/vue` or from `
 | `vite-hub/ui/markdown-editor` | `MarkdownEditor`. It has its own entry, so pages without it never load Tiptap. |
 | `vite-hub/ui/workspace` | The workspace parts and `Workspace` with the `webContainer()` and `render()` runners, for tutorials and playgrounds. `WorkspaceShell` puts the output at the side of the code (`side`), the guide over the code (`guide-top`), or the guide in a column on the left (`guide-side`). It has its own entry, so pages without it never load CodeMirror or xterm. |
 | `vite-hub/ui/playground` | Share links and zips for a playground, with no UI. They run in Node too. |
-| `vite-hub/ui/theme` and `vite-hub/ui/theme.css` | `vitehubTheme`, the Nuxt UI app config, and the design tokens. Import the theme from `nuxt.config`. |
 | `vite-hub/ui/vite`       | Vite plugin for Vue apps. Configures Comark. |
-| `vite-hub/ui/styles.css` | Stylesheet. Load it after the kit styles, or after Tailwind CSS and Nuxt UI. |
+| `vite-hub/ui/styles.css` | Stylesheet. Load it after the kit styles. |
 
 Each `vite-hub/ui/*` path re-exports the same path of `@vite-hub/ui`.
 

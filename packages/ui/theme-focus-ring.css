@@ -4,7 +4,7 @@
   outline-offset: 2px;
 }
 
-/* Row comment fields share this frame through both styles.css and theme.css. Its specificity keeps the row's soft
+/* Row comment fields share this frame through styles.css. Its specificity keeps the row's soft
    focus and drag states above the theme's general data-focus-frame rule, regardless of import order. */
 [data-slot="comment-composer"][data-layout="row"] {
   & [data-slot="prompt-input-textarea"]:focus-visible {

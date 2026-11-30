@@ -94,7 +94,7 @@ interface AgentToolInspection {
 }
 ```
 
-Icons use the ui-sdk `UIcon`. To replace it, see [Nuxt UI components](/docs/ui/installation#nuxt-ui-components).
+The parts draw the Lucide icons. To draw other icon names, pass `createViteHubUI({ iconComponent })`. See [Icons](/docs/ui/installation#icons).
 
 ## Related
 

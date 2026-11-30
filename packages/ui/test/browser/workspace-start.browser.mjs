@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import { join } from "node:path"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import nuxtUi from "@nuxt/ui/vite"
 import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
@@ -14,7 +13,7 @@ const server = await createServer({
   cacheDir: join(root, "node_modules/.vite"),
   configFile: false,
   logLevel: "warn",
-  plugins: [registrySourceStyles(), vue(), nuxtUi({ dts: false })],
+  plugins: [registrySourceStyles(), vue()],
   resolve: {
     alias: [
       { find: "@vite-hub/ui/styles.css", replacement: join(dist, "styles.css") },
@@ -31,7 +30,7 @@ after(async () => {
   await server.close()
 })
 
-test("the start screen of Workspace with Nuxt UI opens without console errors, and a pick opens the example", async () => {
+test("the start screen of Workspace opens without console errors, and a pick opens the example", async () => {
   const page = await browser.newPage()
   const errors = []
   page.on("pageerror", error => errors.push(error.message))

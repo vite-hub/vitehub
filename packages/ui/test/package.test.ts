@@ -62,12 +62,12 @@ const stylesheet = readFileSync(new URL("../dist/styles.css", import.meta.url), 
 const sourceStylesheet = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 
 // The root holds every component. An entry of its own is only for parts whose dependencies a chat page must not load, and
-// for modules that load without the components: the theme, which apps import from nuxt.config, and the share links.
-const publicEntries = [".", "./diffs", "./editor", "./file-tree", "./headless", "./highlight", "./markdown", "./markdown-editor", "./motion", "./motion/core", "./nuxt", "./playground", "./theme", "./vite", "./workspace"];
+// for modules that load without the components, such as the share links.
+const publicEntries = [".", "./diffs", "./editor", "./file-tree", "./headless", "./highlight", "./markdown", "./markdown-editor", "./motion", "./motion/core", "./nuxt", "./playground", "./vite", "./workspace"];
 
 describe("@vite-hub/ui package contract", () => {
   it("exposes the documented entrypoints", () => {
-    expect(Object.keys(packageJson.exports).sort()).toEqual([...publicEntries, "./comment-marks.css", "./package.json", "./styles.css", "./theme.css"].sort());
+    expect(Object.keys(packageJson.exports).sort()).toEqual([...publicEntries, "./comment-marks.css", "./package.json", "./styles.css"].sort());
     expect(packageJson.peerDependencies).toMatchObject({
       "@iconify-json/lucide": expect.any(String),
       ai: expect.any(String),

@@ -20,13 +20,13 @@ The package is pre-1.0. Pin its version and read the changes before you upgrade.
 | `vue`                                     | All entry points.                                         |
 | `ai`                                      | All entry points. Components use AI SDK types. |
 | `@ai-sdk/vue`                              | `useChat()` and other Vue helpers. Optional when the app has its own state. |
-| `@vite-hub/kit`                           | The styles of the default ui-sdk components in Vue with Vite. |
-| `@nuxt/ui` and `tailwindcss`              | Nuxt, and an app that passes Nuxt UI components. Not needed for `vite-hub/ui/headless`. |
+| `@vite-hub/kit`                           | The styles of the ui-sdk components that the parts render. |
+| `@nuxt/ui` and `tailwindcss`              | Optional. Only an app that also renders Nuxt UI components. See [Nuxt UI apps](#nuxt-ui-apps). |
 | `vite` and `@vitejs/plugin-vue`           | The `vite-hub/ui/vite` plugin.                           |
 | `vite-hub`                                | All entry points: the `vite-hub/ui` paths. In Nuxt, `vite-hub/nuxt` gives the components their Nuxt runtime. |
 | `@iconify-json/lucide`                    | Nuxt. `vite-hub/nuxt` adds the component icons to the `@nuxt/icon` client bundle. |
 
-The styled components render ui-sdk components by default, so they need no Nuxt UI. `vite` is an optional peer, so an app that uses only the headless entry does not need it.
+The styled components render ui-sdk components, so they need no Nuxt UI. `vite` is an optional peer, so an app that uses only the headless entry does not need it.
 
 ## Install in Nuxt
 
@@ -45,9 +45,9 @@ export default defineNuxtConfig({
 });
 ```
 
-`vite-hub/nuxt` auto-imports public components such as `Chat`, `Markdown`, and `Trace`, and installs their runtime plugin. The components render ui-sdk parts by default. If you already use Nuxt UI and want to keep its look, use [Nuxt UI components](#nuxt-ui-components) and keep your Nuxt UI stylesheet instead of loading the kit family.
+`vite-hub/nuxt` auto-imports public components such as `Chat`, `Markdown`, and `Trace`, and installs their runtime plugin. The components render ui-sdk parts, so they need the kit styles. If the app also renders Nuxt UI, see [Nuxt UI apps](#nuxt-ui-apps).
 
-For explicit imports, import every component from `vite-hub/ui`. A production build keeps only the components that the app uses. Only `MarkdownEditor` (`vite-hub/ui/markdown-editor`) and the workspace parts (`vite-hub/ui/workspace`) have their own entries, because their dependencies are large. The theme (`vite-hub/ui/theme`) and the share links (`vite-hub/ui/playground`) have their own too, because they load without the components.
+For explicit imports, import every component from `vite-hub/ui`. A production build keeps only the components that the app uses. Only `MarkdownEditor` (`vite-hub/ui/markdown-editor`) and the workspace parts (`vite-hub/ui/workspace`) have their own entries, because their dependencies are large. The share links (`vite-hub/ui/playground`) have their own entry too, because they load without the components.
 
 ## Install in Vue with Vite
 
@@ -161,31 +161,34 @@ app.use(
 
 Read the defaults in your components with `useViteHubUI()`.
 
-## Nuxt UI components
+## Nuxt UI apps
 
-The parts render a few components by Nuxt UI's names, such as `UButton`, `UModal`, and `UTooltip`. By default these are ui-sdk components, which load on the first render of a part. A Nuxt UI app keeps Nuxt UI's look when it passes the Nuxt UI components. `@nuxt/ui/vue-plugin` registers no components, so pass them by name:
+The parts render ui-sdk components, not Nuxt UI components. They do not use components that the app registers, such as `UButton`. In an app that also renders Nuxt UI, load the scoped kit family, `@vite-hub/kit/styles/default.scoped.css`, instead of `default.css`. It styles only the elements inside an element with the `ui-sdk` class, so Nuxt UI keeps its look outside it:
 
-Register overrides in a Nuxt app plugin instead of installing ViteHub's Vue plugin a second time. This preserves the runtime defaults, icons, and motion settings.
-
-```ts [nuxt/components/plugins/vitehub-ui.ts]
-import { defineNuxtPlugin } from "nuxt/app";
-import { defineAsyncComponent } from "vue";
-
-export default defineNuxtPlugin((nuxtApp) => {
-  nuxtApp.vueApp.component("UButton", defineAsyncComponent(() => import("@nuxt/ui/components/Button.vue")));
-  nuxtApp.vueApp.component("UIcon", defineAsyncComponent(() => import("@nuxt/ui/components/Icon.vue")));
-  nuxtApp.vueApp.component("UModal", defineAsyncComponent(() => import("@nuxt/ui/components/Modal.vue")));
-  nuxtApp.vueApp.component("UTooltip", defineAsyncComponent(() => import("@nuxt/ui/components/Tooltip.vue")));
-});
+```css [nuxt/nuxt-ui/assets/css/main.css]
+@layer theme, base, comark, ui-sdk, components, utilities;
+@import "tailwindcss";
+@import "@nuxt/ui";
+@import "@vite-hub/kit/styles/tokens.css";
+@import "@vite-hub/kit/styles/default.scoped.css";
+@import "vite-hub/ui/styles.css";
 ```
 
-The names are `UButton`, `UDropdownMenu`, `UEditorDragHandle`, `UEditorSuggestionMenu`, `UEditorToolbar`, `UIcon`, `UInput`, `UModal`, `UTabs`, and `UTooltip`. In Vue with Vite, add `@nuxt/ui/vite` before `viteHubUI()` and take `UIcon` from `@nuxt/ui/runtime/vue/components/Icon.vue`.
+```vue [nuxt/nuxt-ui/app/pages/support.vue]
+<template>
+  <section class="ui-sdk">
+    <Chat :messages="messages" />
+  </section>
+</template>
+```
 
-A part uses an override passed to `createViteHubUI({ components })` first, then a global one from `app.component()` as shown above, then the ui-sdk one.
+Put no Nuxt UI component inside a scope root. Write the layer order line first, or the kit styles win over the utility classes. A dialog, menu, or tooltip of a part stays inside its scope root.
 
 ## Icons
 
 The parts read their icons by name. A name that Nuxt UI has, such as `close` or `check`, comes from Nuxt UI's `appConfig.ui.icons`, so the parts follow the same icon set as Nuxt UI's own components. A name that Nuxt UI does not have, such as `edit` or `delete`, comes from `appConfig.viteHubUI.icons`. Each name falls back to Lucide.
+
+The parts draw the Lucide icons that they use. To draw other names, such as `i-ph-trash`, pass a component with `iconComponent`. It gets the icon name in its `name` prop.
 
 ```ts [nuxt/icons/app/app.config.ts]
 export default defineAppConfig({
@@ -198,12 +201,20 @@ export default defineAppConfig({
 });
 ```
 
-The Nuxt module reads both for you and follows changes to the app config. A name in `viteHubUI.icons` wins over the same name in `ui.icons`, for the ViteHub parts only. In Vue with Vite, pass one object with all the names. A ref or a getter keeps them reactive:
+The Nuxt module reads both for you and follows changes to the app config. A name in `viteHubUI.icons` wins over the same name in `ui.icons`, for the ViteHub parts only. The module cannot take a component from `nuxt.config`, so to draw names outside Lucide, install `createViteHubUI({ iconComponent })` in a Nuxt plugin with the `Icon` component of `@nuxt/icon`. Pass the same `defaults` and `motion` that you set in `nuxt.config` too, because the second install replaces them.
+
+In Vue with Vite, pass one object with all the names, and the component that draws them. A ref or a getter keeps the names reactive:
 
 ```ts [vite/icons/src/main.ts] fragment
-import { vitehubTheme } from "vite-hub/ui/theme";
+import { createViteHubUI } from "vite-hub/ui";
+import { defineComponent, h } from "vue";
 
-app.use(createViteHubUI({ icons: { ...vitehubTheme.icons, delete: "i-ph-trash", edit: "i-ph-pencil-simple" } }));
+const ClassIcon = defineComponent({
+  props: { name: { type: String, required: true } },
+  setup: props => () => h("span", { "class": props.name, "aria-hidden": "true" }),
+});
+
+app.use(createViteHubUI({ iconComponent: ClassIcon, icons: { delete: "i-ph-trash", edit: "i-ph-pencil-simple" } }));
 ```
 
 | Name | Source | Default | Used by |
@@ -248,12 +259,10 @@ The variables are `--vh-ui-radius`, `--vh-ui-border`, `--vh-ui-border-accented`,
 
 ### Design system tokens
 
-`vite-hub/ui/theme.css` is the ViteHub design system for a whole app. It sets the colors and the radius under their [shadcn/ui names](https://ui.shadcn.com/docs/theming), and Nuxt UI's `--ui-*` tokens read those names. To change one, set its name after the theme: on `:root` for light, and on `:root.dark` for dark.
+`@vite-hub/kit/styles/tokens.css` holds the ViteHub design tokens. It sets the colors and the radius under their [shadcn/ui names](https://ui.shadcn.com/docs/theming), and the `--ui-*` tokens read those names. To change one, set its name after `tokens.css`: on `:root` for light, and on `:root.dark` for dark.
 
 ```css [nuxt/tokens/assets/css/main.css]
-@import "tailwindcss";
-@import "@nuxt/ui";
-@import "vite-hub/ui/theme.css";
+@import "@vite-hub/kit/styles/tokens.css";
 
 :root {
   --radius: 0.375rem;
@@ -279,9 +288,9 @@ The variables are `--vh-ui-radius`, `--vh-ui-border`, `--vh-ui-border-accented`,
 
 `--radius` is Nuxt UI's smallest step (`rounded-sm`), as in `@vite-hub/kit`. It is not the card radius of shadcn/ui. Nuxt UI multiplies it: buttons get 1.5 times, cards 2 times, and menus 3 times.
 
-Do not load `@vite-hub/kit/styles/default.css` in an app with Nuxt UI. That style family is ui-sdk's `web.css`, which is only for apps without Nuxt UI. It styles plain `a`, `kbd`, and `button`, shares 8 `data-slot` names with Nuxt UI, and sets Nuxt UI's own `--ui-border`, `--ui-primary`, and `--ui-radius`, with `--ui-radius` as the whole radius. Loaded together, the two restyle each other.
+Do not load `@vite-hub/kit/styles/default.css` in an app with Nuxt UI. Load `default.scoped.css` instead, as [Nuxt UI apps](#nuxt-ui-apps) shows. `default.css` is ui-sdk's `web.css`, which is only for apps without Nuxt UI. It styles plain `a`, `kbd`, and `button`, shares 8 `data-slot` names with Nuxt UI, and sets Nuxt UI's own `--ui-border`, `--ui-primary`, and `--ui-radius`, with `--ui-radius` as the whole radius. Loaded together, the two restyle each other.
 
-The other Nuxt UI steps have no shadcn/ui name, so you set them on the token itself, in both blocks: `--ui-text`, `--ui-text-toned`, `--ui-text-dimmed`, `--ui-bg-muted`, `--ui-bg-accented`, `--ui-border-muted`, and `--ui-border-accented`. The status colors, such as `--ui-error`, come from the `colors` of the Nuxt UI app config. The theme also supplies `--primary-foreground`, `--input`, `--destructive`, `--overlay`, `--popover-foreground`, `--shadow-popover`, and `--shadow-dialog` for the scoped kit family. Its aliases read these names inside `.ui-sdk` without replacing Nuxt UI’s aliases. The theme does not set unused names such as `--card`.
+The other steps have no shadcn/ui name, so you set them on the token itself, in both blocks: `--ui-text`, `--ui-text-toned`, `--ui-text-dimmed`, `--ui-bg-muted`, `--ui-bg-accented`, `--ui-border-muted`, and `--ui-border-accented`. `tokens.css` also sets the status colors, such as `--ui-error`.
 
 ## Server rendering
 

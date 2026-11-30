@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
 import postcss from "postcss"
@@ -6,8 +5,7 @@ import { describe, expect, it } from "vitest"
 
 import { docsThemeCss } from "../src/theme-css.ts"
 
-const themeUrl = import.meta.resolve("@vite-hub/ui/theme.css")
-const file = fileURLToPath(themeUrl)
+const file = fileURLToPath(new URL("../runtime/theme/vitehub.css", import.meta.url))
 
 describe("the design system inside an app", () => {
   it("keeps every shared selector, including imported focus rules and system dark mode, on docs pages", () => {
@@ -51,18 +49,10 @@ describe("the design system inside an app", () => {
       if (rule?.type === "rule" && rule.selector === ":root:where(.vh-docs)") values.set(declaration.prop, declaration.value)
     })
 
-    // A shadcn/ui name that theme.css adds must join the list in src/theme-css.ts, or it overrides the app's own token.
+    // A shadcn/ui name that vitehub.css adds must join the list in src/theme-css.ts, or it overrides the app's own token.
     expect([...declared].filter(name => !/^--(?:ui|vh|trees|tw|font)-/.test(name))).toEqual([])
     expect(values.get("--ui-bg")).toBe("oklch(1 0 0)")
     expect(values.get("--ui-radius")).toBe("0.25rem")
     expect(values.get("--vh-focus")).toMatch(/^oklch\(/)
-  })
-
-  it("scans the shared component classes from the generated stylesheet's location", () => {
-    const sources: string[] = []
-    postcss.parse(docsThemeCss(file)).walkAtRules("source", rule => { sources.push(JSON.parse(rule.params)) })
-
-    expect(sources).toEqual([fileURLToPath(new URL("./theme.js", themeUrl))])
-    expect(sources.every(source => existsSync(source))).toBe(true)
   })
 })

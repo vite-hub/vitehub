@@ -3,12 +3,12 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@nuxt/ui": "catalog:nuxt",
     "@vite-hub/ui": "workspace:*",
     "vue": "catalog:ui",
     "vue-router": "^5.5.1"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
     "@types/node": "catalog:tooling",
     "@vitejs/plugin-vue": "^6.0.11",
     "valibot": "catalog:runtime",

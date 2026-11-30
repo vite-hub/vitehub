@@ -18,6 +18,8 @@ const surfaces = [
 
 const allowed = [
   "packages/ui/theme.css",
+  // The Console tokens: the one place that sets the Console colors and draws its focus ring.
+  "packages/vite-hub/src/console/runtime/client/theme.css",
   "packages/kit/src/styles/tokens.css",
   "packages/ui/src/theme.ts",
   "packages/docs/runtime/app/components/OgImage/",
@@ -65,7 +67,6 @@ const rules: Array<{ rule: string, pattern: RegExp }> = [
  */
 const motionSurfaces = [
   ...surfaces,
-  "packages/ui/theme.css",
   "packages/ui/comment-marks.css",
   "packages/kit/src",
   "packages/internal/src/runtime",

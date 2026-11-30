@@ -1,4 +1,4 @@
-import { defineComponent, h, type PropType } from "vue";
+import { defineComponent, getCurrentInstance, h, type PropType } from "vue";
 import { payloadText } from "../internal/payload-text.ts";
 import type { AgentToolInspection } from "../types.ts";
 import { ViteHubIcon } from "../ui-sdk/components.ts";
@@ -49,7 +49,7 @@ export const ToolList = defineComponent({
     },
   },
   setup(props, { emit }) {
-    // A tool can name any icon. The icon component of `createViteHubUI({ iconComponent })` draws it.
+    const instance = getCurrentInstance();
     const toolIcon = (tool: AgentToolInspection) => tool.icon
       ? h("span", { "aria-hidden": "true", class: "vh-agent-tool-list__icon" }, [h(ViteHubIcon, { name: tool.icon })])
       : null;

@@ -10,7 +10,6 @@ vi.mock("../src/console/runtime/components/console-icon.vue", async () => {
     setup(props) { return () => h("span", { "data-icon-name": props.name }) },
   }) }
 })
-vi.mock("@nuxt/ui/composables", () => ({ defineShortcuts: vi.fn() }))
 vi.mock("@vite-hub/auth/vue", () => ({ createAuthClient: vi.fn() }))
 vi.mock("vue-router", () => ({
   useRoute: () => ({ name: "vitehub-console", params: {} }),

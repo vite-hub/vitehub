@@ -40,10 +40,10 @@ const ButtonStub = defineComponent({
 });
 
 const global = {
-  components: {
-    UButton: ButtonStub,
-    UIcon: defineComponent({ setup: () => () => h("span") }),
-    UModal: defineComponent({ setup: (_, { slots }) => () => slots.default?.() }),
+  stubs: {
+    ViteHubButton: ButtonStub,
+    ViteHubIcon: defineComponent({ setup: () => () => h("span") }),
+    ViteHubModal: defineComponent({ setup: (_, { slots }) => () => slots.default?.() }),
   },
 };
 const submitButton = '[data-slot="prompt-input-toolbar"] > button:last-child';

@@ -8,7 +8,7 @@ const runtime = fileURLToPath(new URL("../runtime/", import.meta.url))
 const design = readFileSync(join(runtime, "theme/design.css"), "utf8")
 const sharedUi = readFileSync(fileURLToPath(new URL("../../ui/styles.css", import.meta.url)), "utf8")
 // The ViteHub design system declares the colors. design.css adds layout and the grain on top of it.
-const theme = readFileSync(fileURLToPath(new URL("../../ui/theme.css", import.meta.url)), "utf8")
+const theme = readFileSync(join(runtime, "theme/vitehub.css"), "utf8")
 
 function files(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? files(join(dir, entry.name)) : [join(dir, entry.name)])

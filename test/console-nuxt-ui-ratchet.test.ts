@@ -7,6 +7,13 @@ import { parse } from "vue/compiler-sfc"
 
 const repoRoot = resolve(import.meta.dirname, "..")
 const consoleSources = [join(repoRoot, "packages/vite-hub/src/console/runtime")]
+// Every place that builds or runs the Console. None of them may name Nuxt UI as a module, so the Console builds without it.
+const consoleRoots = [
+  "packages/vite-hub/src/console",
+  "packages/vite-hub/console.account.vite.config.ts",
+  "playground/console",
+]
+const consoleManifests = ["packages/vite-hub/package.json", "playground/console/package.json"]
 const baselineFile = join(import.meta.dirname, "fixtures/console-nuxt-ui-ratchet.json")
 
 function countNuxtUITags(sfc: string, filename: string): number {
@@ -58,4 +65,35 @@ it("keeps the Console free of Nuxt UI tags", () => {
     "The Console moved off Nuxt UI (vite-hub/vitehub#5258).",
     "Build Console UI with ui-sdk components (@ui-sdk/vue) and @vite-hub/kit parts instead of <U*> components.",
   ].join(" ")).toEqual({})
+})
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) return entry.name === "node_modules" || entry.name.startsWith(".") ? [] : sourceFiles(path)
+    return entry.isFile() && /\.(?:[cm]?[jt]s|vue|css|html)$/.test(entry.name) ? [path] : []
+  })
+}
+
+function nuxtUIImports(): string[] {
+  const found: string[] = []
+  const files = consoleRoots.flatMap((root) => {
+    const path = join(repoRoot, root)
+    if (/\.\w+$/.test(root)) return [path]
+    return sourceFiles(path)
+  })
+  for (const file of files) {
+    readFileSync(file, "utf8").split("\n").forEach((line, index) => {
+      if (line.includes("@nuxt/ui")) found.push(`${relative(repoRoot, file)}:${index + 1}`)
+    })
+  }
+  return found
+}
+
+it("keeps Nuxt UI out of the Console build", () => {
+  expect(nuxtUIImports(), "The Console builds without Nuxt UI. Use @ui-sdk/vue and @vite-hub/kit (vite-hub/vitehub#5258).").toEqual([])
+  for (const manifest of consoleManifests) {
+    const { dependencies = {}, devDependencies = {}, peerDependencies = {} } = JSON.parse(readFileSync(join(repoRoot, manifest), "utf8")) as Record<string, Record<string, string> | undefined>
+    expect(Object.keys({ ...dependencies, ...devDependencies, ...peerDependencies }), manifest).not.toContain("@nuxt/ui")
+  }
 })

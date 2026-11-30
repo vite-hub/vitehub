@@ -5,7 +5,6 @@ import { iconComponentKey } from "../internal/icon-component.ts";
 import { lucideStroke } from "../internal/icon-shapes.ts";
 import { uiSdkIcons } from "./icons.ts";
 
-/** Draws the Lucide icons that the parts use, from shapes in the bundle. Another name draws an empty icon. */
 const DrawnIcon = defineComponent({
   name: "ViteHubDrawnIcon",
   inheritAttrs: false,

@@ -47,8 +47,6 @@ export default defineConfig({
         "@comark/vue",
         /^@comark\/vue\//,
         "@nuxt/kit",
-        "@nuxt/ui",
-        /^@nuxt\/ui\//,
         "ai",
         "nuxt",
         "vue",

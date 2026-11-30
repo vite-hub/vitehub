@@ -6,7 +6,7 @@ navigation.group: Parts
 icon: i-lucide-copy
 ---
 
-`CopyButton` copies text to the clipboard. After a copy its icon swaps to a check for 2 seconds, its label changes to "Copied", and it tells screen readers "Copied". It is a Nuxt UI `UButton` with the theme defaults: neutral, ghost, and icon-only unless you give it a label.
+`CopyButton` copies text to the clipboard. After a copy its icon swaps to a check for 2 seconds, its label changes to "Copied", and it tells screen readers "Copied". It is a ui-sdk `Button`: ghost, small, and icon-only unless you give it a label.
 
 ::example{name="CopyButtonExample" height=8}
 ::
@@ -104,7 +104,7 @@ The button is named "Copy" when it has no label and no `aria-label`. Give an ico
 
 ### CopyButton
 
-Renders a Nuxt UI `UButton` with `data-slot="copy-button"`, and `data-copied` for `duration` ms after a copy. Its leading slot holds a `SwapIcon` in `data-slot="swap-icon"`: the copy icon, the spinner while the text loads, or the check. Other attributes, such as `class` and `color`, pass to the button.
+Renders a ui-sdk `Button` with `data-slot="copy-button"`, and `data-copied` for `duration` ms after a copy. Its leading slot holds a `SwapIcon` in `data-slot="swap-icon"`: the copy icon, the spinner while the text loads, or the check. Other attributes, such as `class` and `color`, pass to the button.
 
 #### Props
 

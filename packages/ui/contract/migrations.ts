@@ -88,4 +88,12 @@ export const uiMigrations: readonly UIMigration[] = [
   { component: "ConnectProviderRow", from: "oauth", fromKind: "event", to: "authorize", kind: "event", note: "Listen to `@authorize`." },
   { component: "ConnectProviderRow", from: "copy-command", fromKind: "event", to: "copy", kind: "event", note: "Listen to `@copy`." },
   { component: "BrowserSupportNotice", from: "copied", fromKind: "event", to: "copy", kind: "event", note: "Listen to `@copy`. The payload is `{ url }`." },
+
+  { component: "createViteHubUI", from: "components", fromKind: "prop", to: null, kind: "removed", note: "The parts always render the ui-sdk components and ignore Nuxt UI components. Remove `components`." },
+  { component: "createViteHubUI", from: "components.UIcon", fromKind: "prop", to: "iconComponent", kind: "prop", note: "Pass your icon component as `iconComponent`. It gets the icon name in its `name` prop. Without it, the parts draw their Lucide icons." },
+  { component: "ViteHubUIComponents", from: "ViteHubUIComponents", fromKind: "component", to: null, kind: "removed", note: "The type of the removed `components` option. Remove it." },
+  { component: "ViteHubUIComponentName", from: "ViteHubUIComponentName", fromKind: "component", to: null, kind: "removed", note: "The type of the removed `components` option. Remove it." },
+  { component: "uiSdkComponents", from: "uiSdkComponents", fromKind: "component", to: null, kind: "removed", note: "The parts use the ui-sdk components by default. Remove `components: uiSdkComponents`." },
+  { component: "vitehubTheme", from: "vitehubTheme", fromKind: "component", to: null, kind: "removed", note: "The parts do not read the Nuxt UI app config. Keep your own `ui` in `app.config.ts`, and load the kit styles for the parts." },
+  { component: "theme.css", from: "./theme.css", fromKind: "entry", to: "@vite-hub/kit/styles/tokens.css", kind: "entry", note: "Load `@vite-hub/kit/styles/tokens.css` and `@vite-hub/kit/styles/default.css`. Next to Nuxt UI, load `default.scoped.css` and put the parts in a `ui-sdk` element." },
 ]

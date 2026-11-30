@@ -1,5 +1,5 @@
 // Measures the workspace parts in headless Chromium and checks their rects against the approved prototype. The page
-// is `workspace-parts/`: it mounts one fixture from `workspace-parts/fixtures/` by name, with the ui-sdk set and the
+// is `workspace-parts/`: it mounts one fixture from `workspace-parts/fixtures/` by name, with the ui-sdk parts and the
 // fake WebContainer of the ui-sdk page. Each file in `workspace-parts/checks/` adds its tests, so a new part needs a
 // fixture and a check file and no change here. The prototype numbers are in `workspace-parts/prototype.mjs`.
 //
@@ -29,7 +29,7 @@ const server = await createServer({
   plugins: [
     registrySourceStyles(), vue(),
     {
-      // The parts render their controls through the ui-sdk set, so a Nuxt UI import fails the page, as on the ui-sdk page.
+      // The parts render their controls on ui-sdk, so a Nuxt UI import fails the page, as on the ui-sdk page.
       name: "no-nuxt-ui",
       enforce: "pre",
       resolveId: id => id.startsWith("@nuxt/ui/") ? `\0no-nuxt-ui:${id}` : undefined,

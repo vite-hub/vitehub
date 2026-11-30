@@ -20,12 +20,12 @@ import { CommentPanel, CommentThread, provideComments, useComments, type Comment
 const ana: CommentUser = { id: "ana", name: "Ana Ruiz" };
 const pricing = { id: "/pricing", kind: "page" };
 
-const UButton = defineComponent({
+const ButtonStub = defineComponent({
   setup(_props, { attrs }) {
     return () => h("button", { ...attrs, type: "button" }, typeof attrs.label === "string" ? attrs.label : undefined);
   },
 });
-const global = { components: { UButton, UIcon: defineComponent({ setup: () => () => h("span") }) } };
+const global = { stubs: { ViteHubButton: ButtonStub, ViteHubIcon: defineComponent({ setup: () => () => h("span") }) } };
 
 const mounted: VueWrapper[] = [];
 afterEach(() => {

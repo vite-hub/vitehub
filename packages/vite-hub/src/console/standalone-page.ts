@@ -10,22 +10,24 @@ export function consoleStandaloneHeader(escapedSite: string): string {
 }
 
 /**
- * The theme colors of the browser chrome (`<meta name="theme-color">`): the page color of `@vite-hub/ui/theme.css`.
+ * The theme colors of the browser chrome (`<meta name="theme-color">`): the page color of the Console tokens
+ * (`runtime/client/theme.css`).
  * A meta tag cannot read a CSS variable, so the values live here, next to the token block below.
  */
 export const consoleThemeColors = { light: "#ffffff", dark: "#0a0a0a" } as const
 
 /**
  * Colors of the page tool, which draws on the developer's own page, where no theme token exists: amber 500 marks the
- * draft, as a warning dot does in the Console, and the focus blue of theme.css outlines the field that the picker targets.
+ * draft, as a warning dot does in the Console, and the focus blue of the Console tokens outlines the field that the
+ * picker targets.
  */
 export const consolePageToolColors = { draft: "oklch(0.769 0.188 70.08)", picker: "oklch(0.588 0.158 241.966)" } as const
 
 /**
  * Styles of the standalone pages. The page CSP must allow `style-src 'unsafe-inline'`.
  *
- * These pages have no Tailwind and no Nuxt UI, and the server bundle cannot read `@vite-hub/ui/theme.css`, so this is
- * the one copy of the theme tokens that the server writes. The names and values match theme.css, and
+ * These pages have no Tailwind, and the server bundle cannot read the Console tokens (`runtime/client/theme.css`), so
+ * this is the one copy of the theme tokens that the server writes. The names and values match that file, and
  * `test/console-standalone-page.test.ts` fails when they drift. The focus rule is the theme's: one 2px blue ring, and a
  * text field turns its own frame blue.
  *
@@ -46,7 +48,7 @@ export const consoleStandaloneStyles = `
         --ui-text-inverted: light-dark(oklch(1 0 0), oklch(0.145 0 0));
         --ui-primary: light-dark(oklch(0.205 0 0), oklch(0.985 0 0));
         --vh-focus: light-dark(oklch(0.588 0.158 241.966), oklch(0.746 0.16 232.661));
-        /* theme.css reads these from the Nuxt UI palette: red 700 / 400 and amber 800 / 400. */
+        /* theme.css reads these from the Tailwind palette: red 700 / 400 and amber 800 / 400. */
         --vh-text-error: light-dark(oklch(0.505 0.213 27.518), oklch(0.704 0.191 22.216));
         --vh-text-warning: light-dark(oklch(0.473 0.137 46.201), oklch(0.828 0.189 84.429));
         font-family: "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;

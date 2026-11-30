@@ -205,7 +205,7 @@ describe("WorkspaceShell", () => {
         terminal: () => h("p", "terminal"),
       },
     });
-    // The strip is the ui-sdk UTabs, which loads on first render.
+    // The strip is ViteHubTabs, which loads on first render.
     await vi.waitFor(() => expect(wrapper.findAll("[role='tab']")).toHaveLength(3), { timeout: 5_000 });
     const tabs = wrapper.findAll("[role='tab']");
     expect(tabs.map(tab => tab.text())).toEqual(["Preview", "Terminal", "Connect"]);
@@ -288,7 +288,7 @@ describe("WorkspacePreview", () => {
     expect(frame.attributes("src")).toBe("https://abc.webcontainer.io/api/hello");
     expect(wrapper.get("a[aria-label='Open preview in a new tab']").attributes()).toMatchObject({ href: "https://abc.webcontainer.io/api/hello", target: "_blank" });
 
-    // The path field is Nuxt UI's UInput, which loads on first render.
+    // The path field is ViteHubInput, which loads on first render.
     await vi.waitFor(() => expect(wrapper.find("input").exists()).toBe(true), { timeout: 5_000 });
     await wrapper.get("input").setValue("todos");
     await wrapper.get("form").trigger("submit");

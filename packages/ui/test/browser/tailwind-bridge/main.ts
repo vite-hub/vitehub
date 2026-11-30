@@ -1,5 +1,5 @@
 // One element for each utility. The check reads their computed colors. `?nuxt-ui` loads Nuxt UI and its color plugin,
-// as the Console does; without it the page has only Tailwind, the kit tokens, and the kit bridge.
+// as the docs do; without it the page has only Tailwind, the kit tokens, and the kit bridge.
 import { createApp, h } from "vue";
 
 const nuxtUI = new URLSearchParams(location.search).has("nuxt-ui");

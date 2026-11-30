@@ -1,5 +1,5 @@
-// Renders every part that uses a component by name with the default ui-sdk set, given no components, and the kit style
-// family, in headless Chromium, and drives each one with the keyboard and the pointer. The page is `ui-sdk/`.
+// Renders every part that draws its controls with the ui-sdk components, with the kit style family, in headless
+// Chromium, and drives each one with the keyboard and the pointer. The page is `ui-sdk/`.
 //
 // Run: pnpm --filter @vite-hub/ui test:ui-sdk
 // Set UI_SDK_SCREENSHOTS=<dir> to save a screenshot of the page.
@@ -25,8 +25,7 @@ const server = await createServer({
   plugins: [
     registrySourceStyles(), vue(),
     {
-      // The page runs without Nuxt UI. The parts import a Nuxt UI component only for a name that no component replaces,
-      // so each of those imports becomes a component that fails the page when it renders.
+      // The page runs without Nuxt UI. Each import of it becomes a component that fails the page when it renders.
       name: "no-nuxt-ui",
       enforce: "pre",
       resolveId: id => id.startsWith("@nuxt/ui/") ? `\0no-nuxt-ui:${id}` : undefined,

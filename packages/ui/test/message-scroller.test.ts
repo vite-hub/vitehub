@@ -45,7 +45,7 @@ class MutationObserverStub {
 const resizeObservers: ResizeObserverStub[] = [];
 
 const ChatButtonStub = defineComponent({
-  name: "UButton",
+  name: "ChatButtonStub",
   inheritAttrs: false,
   props: {
     color: String,
@@ -133,7 +133,7 @@ describe("message scroller behavior", () => {
   it("renders the styled jump control through Nuxt UI without component-slot warnings", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const wrapper = mount(Chat, {
-      global: { components: { UButton: ChatButtonStub } },
+      global: { stubs: { ViteHubButton: ChatButtonStub } },
     });
 
     expect(wrapper.getComponent(ChatButtonStub).props()).toMatchObject({
@@ -156,7 +156,7 @@ describe("message scroller behavior", () => {
 
   it("preserves custom jump-control content", () => {
     const wrapper = mount(Chat, {
-      global: { components: { UButton: ChatButtonStub } },
+      global: { stubs: { ViteHubButton: ChatButtonStub } },
       props: { scrollButtonLabel: "Jump to newest" },
       slots: { "scroll-button": () => "Newest message" },
     });

@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 
 import type { ChatStatus, FileUIPart } from "ai";
-import UButton from "@nuxt/ui/components/Button.vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type DefineComponent, h } from "vue";
@@ -20,7 +19,7 @@ const filePart: FileUIPart = {
 
 async function renderPrompt(status: ChatStatus = "ready") {
   const wrapper = mount(PromptInput, {
-    global: { components: { UButton }, stubs: { UIcon: true } },
+    global: { stubs: { ViteHubIcon: true } },
     props: { modelValue: "Read these notes", status },
   });
   await flushPromises();
@@ -64,7 +63,7 @@ describe("PromptInput submission with Nuxt UI", () => {
 
   it("takes no input while disabled, and keeps Stop pressable", async () => {
     const wrapper = mount(PromptInput, {
-      global: { components: { UButton }, stubs: { UIcon: true } },
+      global: { stubs: { ViteHubIcon: true } },
       props: { disabled: true, files: [filePart], modelValue: "Read these notes" },
     });
     await flushPromises();

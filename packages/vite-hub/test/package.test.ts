@@ -758,7 +758,8 @@ describe("framework package contract", () => {
     expect(consoleRail).toContain('label="Retry loading primitives" icon="i-lucide-refresh-cw" @click="loadNavigation"');
     expect(consoleRail).toContain("open('vitehub-console')");
     expect(consoleRail).toContain("subscribeConsoleNavigation(props.sectionsBase");
-    expect(consoleRail).toContain('import { defineShortcuts } from "@nuxt/ui/composables";');
+    expect(consoleRail).not.toContain("@nuxt/ui");
+    expect(consoleRail).toContain('window.addEventListener("keydown", onGoToKeydown)');
     expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-usage.vue`)).toBe(
       true,
     );

@@ -1,6 +1,5 @@
-// Drives the editor parts with the keyboard and the pointer, with Nuxt UI's parts and with the ui-sdk set
-// (`uiSdkComponents`), in headless Chromium: the "/" menu, the bubble toolbar, the drag handle, and a block menu on the
-// handle. Both sets run the same steps. The pages are `editor/nuxt-ui/` and `editor/ui-sdk/`.
+// Drives the editor parts on ui-sdk with the keyboard and the pointer, in headless Chromium: the "/" menu, the bubble
+// toolbar, the drag handle, and a block menu on the handle. The page is `editor/ui-sdk/`.
 //
 // Run: pnpm --filter @vite-hub/ui test:editor
 // Set EDITOR_SCREENSHOTS=<dir> to save a screenshot of each state.
@@ -9,7 +8,6 @@ import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { after, describe, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import nuxtUi from "@nuxt/ui/vite"
 import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
@@ -19,16 +17,12 @@ const screenshots = process.env.EDITOR_SCREENSHOTS
 if (screenshots) mkdirSync(screenshots, { recursive: true })
 
 const sets = {
-  "nuxt-ui": { plugins: [registrySourceStyles(), vue(), nuxtUi({ dts: false })] },
   "ui-sdk": {
-    // The dependency scan follows the parts' Nuxt UI imports and fails on its `#build` aliases, which would leave the
-    // optimizer to find dependencies while the test runs and reload the page.
-    optimizeDeps: { exclude: ["@nuxt/ui"] },
     plugins: [
     registrySourceStyles(),
     vue(),
     {
-      // The ui-sdk set loads no Nuxt UI. Each import of it becomes a component that fails the page when it renders.
+      // The parts load no Nuxt UI. Each import of it becomes a component that fails the page when it renders.
       name: "no-nuxt-ui",
       enforce: "pre",
       resolveId: id => id.startsWith("@nuxt/ui/") ? `\0no-nuxt-ui:${id}` : undefined,
@@ -56,7 +50,7 @@ for (const [set, config] of Object.entries(sets)) {
     test("loads the page", async () => {
       const server = await createServer({
         configFile: false,
-        // Nuxt UI's links warn in the console without a router. The page's own errors fail the last test.
+        // The page's own errors fail the last test.
         logLevel: "error",
         ...config,
         root: fileURLToPath(new URL(`./editor/${set}/`, import.meta.url)),
@@ -76,10 +70,8 @@ for (const [set, config] of Object.entries(sets)) {
       await page.locator("[data-fixture=block-menu] .ProseMirror").waitFor()
       // The editor parts load on first render. Their drag handles are in the page once they have.
       await page.waitForFunction(() => document.querySelectorAll("[data-dragging]").length === 2)
-      if (set === "ui-sdk") {
-        const modules = await page.evaluate(() => performance.getEntriesByType("resource").map(entry => entry.name))
-        assert.deepEqual(modules.filter(name => name.includes("@nuxt/ui") || name.includes("@nuxt_ui")), [])
-      }
+      const modules = await page.evaluate(() => performance.getEntriesByType("resource").map(entry => entry.name))
+      assert.deepEqual(modules.filter(name => name.includes("@nuxt/ui") || name.includes("@nuxt_ui")), [])
     })
 
     const shot = async name => screenshots && page.screenshot({ path: join(screenshots, `${set}-${name}.png`) })
@@ -152,7 +144,7 @@ for (const [set, config] of Object.entries(sets)) {
       assert.match(await output("markdown-editor"), /\n> Said\n$/)
     })
 
-    // MarkdownEditor's toolbar is ui-sdk's in both sets, and its toggle says when it is pressed.
+    // MarkdownEditor's toolbar is ui-sdk's, and its toggle says when it is pressed.
     const isPressed = async (button) => (await button.getAttribute("aria-pressed")) === "true"
     // The toolbar follows the editor's state a frame after it changes.
     async function pressed(button, expected) {
@@ -207,7 +199,7 @@ for (const [set, config] of Object.entries(sets)) {
 
     const handle = fixture => page.locator(`[data-fixture="${fixture}"] [data-dragging] button`).first()
     const order = async fixture => (await editor(fixture).locator(":scope > *").allTextContents())
-    // Hovers a block and waits until its handle has moved beside it. Nuxt UI's handle glides there in 200ms.
+    // Hovers a block and waits until its handle has moved beside it.
     async function hoverBlock(fixture, block) {
       await block.hover()
       const target = await block.boundingBox()

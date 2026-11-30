@@ -6,11 +6,11 @@ import { defineComponent, h, nextTick, type PropType } from "vue";
 import { groupExamples, WorkspaceBar, type WorkspaceExample, WorkspaceExamples, WorkspaceSidebar, WorkspaceStart } from "../src/workspace.ts";
 
 type Item = { label: string, type?: string, checked?: boolean, description?: string, onSelect?: () => void };
-const UButton = defineComponent({
+const ButtonStub = defineComponent({
   props: { label: { default: undefined, type: String } },
   setup: (props, { attrs, slots }) => () => h("button", { ...attrs, type: "button" }, slots.default?.() ?? props.label),
 });
-const UDropdownMenu = defineComponent({
+const DropdownMenuStub = defineComponent({
   props: { items: { required: true, type: Array as PropType<Item[][]> } },
   setup: (props, { slots }) => () => h("div", { class: "menu" }, [
     slots.default?.(),
@@ -19,8 +19,8 @@ const UDropdownMenu = defineComponent({
       : h("button", { "aria-checked": String(!!item.checked), "data-item": item.label, role: "menuitemcheckbox", onClick: item.onSelect }, [item.label, item.description ? h("small", item.description) : null])))),
   ]),
 });
-const UIcon = defineComponent(() => () => h("i"));
-const global = { components: { UButton, UDropdownMenu, UIcon } };
+const IconStub = defineComponent(() => () => h("i"));
+const global = { stubs: { ViteHubButton: ButtonStub, ViteHubDropdownMenu: DropdownMenuStub, ViteHubIcon: IconStub } };
 
 const examples: WorkspaceExample[] = [
   { description: "A greeting.", group: "Source language", id: "vue", label: "Vue", files: { "a.ts": "", "b.ts": "" } },

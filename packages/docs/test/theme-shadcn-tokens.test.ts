@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
-const theme = await readFile(new URL("../theme.css", import.meta.url), "utf8");
+const theme = await readFile(new URL("../runtime/theme/vitehub.css", import.meta.url), "utf8");
 
 function block(selector: string): Map<string, string> {
   const start = theme.indexOf(`${selector} {`);
@@ -15,9 +15,9 @@ const dark = block(":root.dark");
 const systemDark = block(":root:not(.light):not(.dark)");
 const shadcn = (tokens: Map<string, string>) => [...tokens.keys()].filter(name => !/^--(?:ui|vh)-/.test(name)).sort();
 
-// Apps set these names after theme.css to change the Nuxt UI and ViteHub tokens. The docs list them, and
-// @vite-hub/docs keeps an app's own values for them (packages/docs/src/theme-css.ts).
-describe("the shadcn/ui tokens of theme.css", () => {
+// Apps set these names after vitehub.css to change the Nuxt UI and ViteHub tokens. The docs list them, and
+// @vite-hub/docs keeps an app's own values for them (src/theme-css.ts).
+describe("the shadcn/ui tokens of vitehub.css", () => {
   it("sets the documented names, and the radius once", () => {
     expect(shadcn(light)).toEqual(["--background", "--border", "--destructive", "--foreground", "--input", "--muted", "--muted-foreground", "--overlay", "--popover", "--popover-foreground", "--primary", "--primary-foreground", "--radius", "--ring", "--shadow-dialog", "--shadow-popover"]);
     expect(shadcn(dark)).toEqual(shadcn(light).filter(name => name !== "--radius"));

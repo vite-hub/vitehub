@@ -8,12 +8,12 @@ import type { WorkspaceExample } from "../src/workspace/workspace-examples.ts";
 import { WorkspaceEditorHead } from "../src/workspace/workspace-editor-head.ts";
 import { Workspace, type WorkspaceSlotProps } from "../src/workspace/workspace.ts";
 
-const UButton = defineComponent({
+const ButtonStub = defineComponent({
   props: { label: { default: undefined, type: String } },
   setup: (props, { attrs, slots }) => () => h("button", { "aria-label": attrs["aria-label"], type: "button", onClick: attrs.onClick }, slots.default?.() ?? props.label),
 });
 type Item = { label: string, type?: string, onSelect?: () => void };
-const UDropdownMenu = defineComponent({
+const DropdownMenuStub = defineComponent({
   props: { items: { required: true, type: Array as PropType<Item[][]> } },
   setup: (props, { slots }) => () => h("div", { class: "menu" }, [
     slots.default?.(),
@@ -21,16 +21,16 @@ const UDropdownMenu = defineComponent({
   ]),
 });
 type Tab = { label: string, value: string, badge?: string | number };
-const UTabs = defineComponent({
+const TabsStub = defineComponent({
   props: { items: { required: true, type: Array as PropType<Tab[]> }, modelValue: { default: undefined, type: String } },
   setup: props => () => h("div", { role: "tablist" }, props.items.map(item => h("button", { role: "tab", type: "button" }, [item.label, item.badge === undefined ? null : ` ${item.badge}`]))),
 });
-const UModal = defineComponent({
+const ModalStub = defineComponent({
   props: { open: Boolean, title: { default: undefined, type: String } },
   setup: (props, { slots }) => () => props.open ? h("div", { role: "dialog" }, [h("h2", props.title), slots.footer?.()]) : null,
 });
-const UIcon = defineComponent(() => () => h("i"));
-const global = { components: { UButton, UDropdownMenu, UIcon, UModal, UTabs }, stubs: { WorkspaceEditor: true, WorkspaceFileTree: true } };
+const IconStub = defineComponent(() => () => h("i"));
+const global = { stubs: { ViteHubButton: ButtonStub, ViteHubDropdownMenu: DropdownMenuStub, ViteHubIcon: IconStub, ViteHubModal: ModalStub, ViteHubTabs: TabsStub, WorkspaceEditor: true, WorkspaceFileTree: true } };
 
 const plurals: WorkspaceExample = { id: "plurals", label: "Plurals", files: { "messages.json": "{\"one\":\"1 item\"}" } };
 const fallbacks: WorkspaceExample = { id: "fallbacks", label: "Fallbacks", files: { "messages.json": "{\"fallback\":\"en\"}" } };

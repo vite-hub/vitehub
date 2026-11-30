@@ -36,12 +36,12 @@ const ben: CommentUser = { id: "ben", name: "Ben Soto" };
 const pricing = { id: "/pricing", kind: "page" };
 const about = { id: "/about", kind: "page" };
 
-const UButton = defineComponent({
+const ButtonStub = defineComponent({
   setup(_props, { attrs, slots }) {
     return () => h("button", { ...attrs, type: "button" }, slots.default?.() ?? (typeof attrs.label === "string" ? attrs.label : undefined));
   },
 });
-const global = { components: { UButton, UIcon: defineComponent({ setup: () => () => h("span") }) } };
+const global = { stubs: { ViteHubButton: ButtonStub, ViteHubIcon: defineComponent({ setup: () => () => h("span") }) } };
 
 // happy-dom has no layout, so the page says where the button is.
 const rect = { height: 40, left: 100, top: 100, width: 200 };
@@ -1722,9 +1722,7 @@ describe("margin placement", () => {
   it("renders the server layout first, then moves into the margin on a wide screen", async () => {
     setWidth(1280);
     const { client } = setup();
-    const app = () => createSSRApp({ render: () => h(CommentLayer, { client, subject: pricing, placement: "margin" }) })
-      .component("UButton", global.components.UButton)
-      .component("UIcon", global.components.UIcon);
+    const app = () => createSSRApp({ render: () => h(CommentLayer, { client, subject: pricing, placement: "margin" }) });
     // A server has no window, so it cannot know the width of the screen.
     vi.stubGlobal("window", undefined);
     let html: string;

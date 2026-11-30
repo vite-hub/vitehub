@@ -151,7 +151,7 @@ The parts have no styles until you load a style family. A family is CSS that sty
 - **Focus** is a 2px ring in `--ring`, 2px outside the part. A text field turns its own frame blue instead.
 - Hide text but keep it for screen readers with `<span data-slot="visually-hidden">`.
 - **Variants** are attributes: `data-variant="solid"` for the main action and `data-variant="destructive"`. To change web.css itself, set its `--ui-*` variables, such as `--ui-font-size` (14px here), after the import.
-- **Buttons** also take `data-variant="soft"`, `"ghost"`, and `"link"`, and `data-size="xs"` (24px) and `"sm"` (28px). An icon with `data-slot="spinner"` turns. `data-slot="dialog-footer"` lines up a dialog's actions at the end, and `menu-item-description` and `tabs-tab-badge` are small muted text. `uiSdkComponents` of `@vite-hub/ui` uses them.
+- **Buttons** also take `data-variant="soft"`, `"ghost"`, and `"link"`, and `data-size="xs"` (24px) and `"sm"` (28px). An icon with `data-slot="spinner"` turns. `data-slot="dialog-footer"` lines up a dialog's actions at the end, and `menu-item-description` and `tabs-tab-badge` are small muted text. The parts of `@vite-hub/ui` use them.
 
 ## Tailwind
 
@@ -179,11 +179,11 @@ It is one `@theme inline` block that registers the names in the namespaces that 
 | `text-error`, `text-warning`, `text-success`, `text-info` | `--vh-text-error`, ... (the darker text shades) |
 | `rounded-xs` to `rounded-3xl` | multiples of `--radius`, as in Nuxt UI |
 
-- The steps that shadcn has no name for, and the status colors, keep their Nuxt UI (`--ui-*`) and `theme.css` (`--vh-*`) names in `tokens.css`. The docs theme of `@vite-hub/docs` sets the same variables with the same values for its Nuxt UI pages.
-- As in theme.css, only the plain `text-error` class takes the darker text shade. `text-error/80` and `hover:text-error` use the fill shade, as with Nuxt UI.
+- The steps that shadcn has no name for, and the status colors, keep their Nuxt UI (`--ui-*`) and ViteHub (`--vh-*`) names in `tokens.css`. The docs theme of `@vite-hub/docs` sets the same variables with the same values for its Nuxt UI pages.
+- As in the docs theme, only the plain `text-error` class takes the darker text shade. `text-error/80` and `hover:text-error` use the fill shade, as with Nuxt UI.
 - The bridge also sets the `dark` and `light` variants on `.dark`, `.light`, and `data-theme`, and the page text and background of Nuxt UI on `body`.
 - Nuxt UI 4.12 has no `decoration-default` or `border-highlighted`. Those classes draw nothing with Nuxt UI, and the bridge keeps it that way.
-- `pnpm --filter @vite-hub/ui test:bridge` renders every utility of Nuxt UI and every semantic utility in the repository on two Tailwind 4 pages, one with Nuxt UI and theme.css and one with the kit tokens and the bridge, and fails when a color, border, ring, or radius differs in light or dark.
+- `pnpm --filter @vite-hub/ui test:bridge` renders every utility of Nuxt UI and every semantic utility in the repository on two Tailwind 4 pages, one with Nuxt UI and the docs theme and one with the kit tokens and the bridge, and fails when a color, border, ring, or radius differs in light or dark.
 
 ## Next to Nuxt UI
 
@@ -306,7 +306,7 @@ The group takes ui-sdk `Avatar`s from `@ui-sdk/vue/avatar`, round and 24px (20px
 
 ### How we check them
 
-`pnpm --filter @vite-hub/ui test:kit-parts` renders every combination of USkeleton, UEmpty, UBadge, UChip, UAlert, UCard, and the presence avatar row that the Console uses, once with Nuxt UI and `@vite-hub/ui/theme.css` and once as the markup above on the kit family, in light and dark at 1280px and 390px. It compares each case pixel by pixel and fails on any difference. The one known difference is a 1px fringe next to badge text: UBadge clips the subpixel fringe of the first and last glyph, and the kit badge does not (at most 10 pixels in a badge).
+`pnpm --filter @vite-hub/ui test:kit-parts` renders every combination of the skeleton, empty state, badge, chip, alert, card, and presence avatar row that the Console uses, as the markup above on the kit family, in light and dark at 1280px and 390px. It fails when a case draws no box or the skeleton does not pulse.
 
 ## Registry
 

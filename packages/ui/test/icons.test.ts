@@ -14,7 +14,7 @@ async function sourceIcons(root: string): Promise<string[]> {
   const icons = new Set<string>();
   for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || !/\.(?:ts|vue)$/.test(entry.name)) continue;
-    // The drawn icons of the ui-sdk UIcon come from this list, so they must not keep an icon in it.
+    // The drawn icons of ViteHubIcon come from this list, so they must not keep an icon in it.
     if (join(entry.parentPath, entry.name) === generatedShapes) continue;
     const source = await readFile(join(entry.parentPath, entry.name), "utf8");
     for (const [, collection, name] of source.matchAll(iconPattern)) icons.add(`${collection}:${name}`);
@@ -35,7 +35,7 @@ it("lists every icon that the UI sources use", async () => {
   ].join("\n")).toMatchFileSnapshot("../src/icons.ts");
 });
 
-it("draws every Lucide icon of the UI sources for the ui-sdk UIcon", async () => {
+it("draws every Lucide icon of the UI sources for ViteHubIcon", async () => {
   const require = createRequire(import.meta.url);
   const set = JSON.parse(await readFile(require.resolve("@iconify-json/lucide/icons.json"), "utf8")) as { aliases?: Record<string, { parent: string }>, icons: Record<string, { body: string }> };
   const names = (await sourceIcons(sourceRoot)).filter(icon => icon.startsWith("lucide:")).map(icon => icon.slice("lucide:".length));
@@ -43,7 +43,7 @@ it("draws every Lucide icon of the UI sources for the ui-sdk UIcon", async () =>
     // Lucide keeps renamed icons, such as `trash-2`, as aliases of the current name.
     const icon = set.icons[name] ?? set.icons[set.aliases?.[name]?.parent ?? ""];
     if (!icon) throw new Error(`The Lucide icon "${name}" does not exist.`);
-    // The UIcon sets Lucide's stroke on the `<svg>`, and the shapes inherit it, so each shape keeps only what differs.
+    // ViteHubIcon sets Lucide's stroke on the `<svg>`, and the shapes inherit it, so each shape keeps only what differs.
     const shapes = iconShapes(name, icon.body).map(([tag, attributes]) => [tag, Object.fromEntries(Object.entries(attributes).filter(([key, value]) => lucideStroke[key] !== value))]);
     return `  "i-lucide-${name}": ${JSON.stringify(shapes)},`;
   });

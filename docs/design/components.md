@@ -1,6 +1,6 @@
 # Components
 
-Nuxt UI components, styled by `vitehubTheme`. The theme sets the defaults below, so most call sites pass no `variant`, `size`, or `color`. An unlisted variant is a bug, not an option.
+Nuxt UI components, styled by `vitehubTheme`, the Nuxt UI app config of the docs (`packages/docs/src/vitehub-theme.ts`). The theme sets the defaults below, so most call sites pass no `variant`, `size`, or `color`. An unlisted variant is a bug, not an option.
 
 ## Button
 

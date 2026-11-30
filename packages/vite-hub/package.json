@@ -1082,7 +1082,7 @@
     "@json-render/vue": "0.23.2",
     "@libsql/client": "catalog:database",
     "@modelcontextprotocol/sdk": "catalog:ai",
-    "@nuxt/ui": "catalog:nuxt",
+    "@tailwindcss/vite": "^4.3.5",
     "@tanstack/vue-table": "^8.21.3",
     "@tiptap/core": "catalog:realtime",
     "@tiptap/extension-collaboration": "catalog:realtime",

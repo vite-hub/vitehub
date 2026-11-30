@@ -12,7 +12,7 @@ afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); });
 
 function session(props: Partial<InstanceType<typeof AgentSession>["$props"]> = {}) {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  return mount(AgentSession, { props: { title: "Session", surfaces, ...props }, global: { stubs: { UIcon: true } } });
+  return mount(AgentSession, { props: { title: "Session", surfaces, ...props }, global: { stubs: { ViteHubIcon: true } } });
 }
 
 it("holds a controlled panel closed until the parent accepts the update", async () => {
@@ -120,7 +120,7 @@ it("renders an open work row through the detail slot and keeps the text when the
       "work-detail": ({ entry }: { entry: { id: string; detail?: string } }) =>
         empty[entry.id]?.() ?? [h("div", { class: "diff" }, entry.detail)],
     },
-    global: { stubs: { UIcon: true } },
+    global: { stubs: { ViteHubIcon: true } },
   });
   for (const line of wrapper.findAll("[data-slot='agent-session-work-row'] button")) await line.trigger("click");
   const [edit, ...rest] = wrapper.findAll("[data-slot='agent-session-work-detail']");

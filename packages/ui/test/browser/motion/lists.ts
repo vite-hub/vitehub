@@ -11,7 +11,6 @@ import { MotionList } from "../../../src/components/motion-list.ts";
 import type { MotionRenderProps } from "../../../src/components/motion.ts";
 import { Progress } from "../../../src/components/progress.ts";
 import { createViteHubUI } from "../../../src/config.ts";
-import { nuxtUIComponents } from "../nuxt-ui-components.ts";
 import { forceReducedMotion, getMotionSlowFactor, prefersReducedMotion, setMotionSlowFactor } from "../../../src/motion.ts";
 import "./lists.css";
 
@@ -178,7 +177,7 @@ async function start(): Promise<void> {
   });
   const { default: ui } = await import("@nuxt/ui/vue-plugin");
   app.component("UButton", UButton);
-  app.use(ui).use(createViteHubUI({ components: nuxtUIComponents })).mount("#app");
+  app.use(ui).use(createViteHubUI()).mount("#app");
   await document.fonts.ready;
   Object.assign(window, {
     ready: true,

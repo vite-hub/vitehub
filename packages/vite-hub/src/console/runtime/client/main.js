@@ -37,6 +37,8 @@ import { consoleAccountViewsKey } from "./account-views";
 import { browserConsoleChunkHost, consoleProjectChunkHref, installConsoleRouterChunkRecovery } from "./chunk-recovery";
 import { consoleAppearanceKey, consoleDarkSchemeQuery, startConsoleAppearance } from "./appearance";
 import { addViteHubIcons, deferLucideIcons } from "./icons";
+// The Lucide icons of the Console sources, bundled by `consoleIcons()` (src/console/icon-bundle.ts).
+import "virtual:vitehub-console-icons";
 import { loadConsolePageTools } from "./page-tools";
 import { consoleProjectReady, openConsoleProject, openConsoleSite, startConsoleAccount, startConsoleProjects, useConsoleProjects } from "./project-session";
 import { memoryProjectStorage } from "./projects";

@@ -75,7 +75,7 @@ export const WorkspaceSidebar = defineComponent({
     onBeforeUnmount(() => document.removeEventListener("pointerdown", outside, true));
 
     const button = (action: WorkspaceSidebarAction) => {
-      const shared = { class: "vh-ws-sidebar-action", color: "neutral", key: action, variant: "ghost" };
+      const shared = { class: "vh-ws-sidebar-action", color: "neutral", key: action, variant: "ghost" } as const;
       if (action === "reset") return h(ViteHubButton, { ...shared, icon: "i-lucide-rotate-ccw", label: "Reset", onClick: () => emit("reset") });
       if (action === "download") return h(ViteHubButton, { ...shared, icon: "i-lucide-download", label: "Download", onClick: () => emit("download") });
       return h(ViteHubButton, {

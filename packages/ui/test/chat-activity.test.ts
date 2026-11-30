@@ -22,8 +22,8 @@ const note = { state: "done", text: "I'll check the installation page.", type: "
 const running = { input: { command: "cat install.md" }, state: "input-available", title: "cat install.md", toolCallId: "t1", type: "tool-command_execution" } as const;
 const ran = { ...running, output: "# Install Lumen", state: "output-available" } as const;
 const global = {
-  components: {
-    UButton: defineComponent({ setup: (_, { attrs, slots }) => () => h("button", attrs, slots.default?.()) }),
+  stubs: {
+    ViteHubButton: defineComponent({ setup: (_, { attrs, slots }) => () => h("button", attrs, slots.default?.()) }),
   },
 };
 

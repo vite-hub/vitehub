@@ -1,8 +1,16 @@
 import { readFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { describe, expect, it } from "vitest"
 
-// The Console reads its tokens from the shared ViteHub theme.
-const styles = readFileSync(new URL("../../ui/theme.css", import.meta.url), "utf8")
+// The Console tokens. Status fills read the Tailwind palette, such as `var(--color-red-600)`.
+const styles = readFileSync(new URL("../src/console/runtime/client/theme.css", import.meta.url), "utf8")
+const tailwindCss = readFileSync(createRequire(import.meta.url).resolve("tailwindcss/theme.css"), "utf8")
+
+// Tailwind writes `oklch(57.7% 0.245 27.325)`; the contrast math reads `oklch(0.577 0.245 27.325)`.
+function palette(name: string): string | undefined {
+  const value = new RegExp(`--${name}:\\s*([^;]+);`).exec(tailwindCss)?.[1]?.trim()
+  return value?.replace(/oklch\(([\d.]+)%/, (_, lightness: string) => `oklch(${Number((Number(lightness) / 100).toFixed(5))}`)
+}
 
 function block(selector: string): string {
   const start = styles.indexOf(`${selector} {`)
@@ -12,7 +20,7 @@ function block(selector: string): string {
 
 // A token that reads a shadcn/ui name, such as `--ui-bg: var(--background)`, takes its value from the same block.
 function token(css: string, name: string): string {
-  const value = new RegExp(`--${name}:\\s*([^;]+);`).exec(css)?.[1]?.trim()
+  const value = new RegExp(`--${name}:\\s*([^;]+);`).exec(css)?.[1]?.trim() ?? (name.startsWith("color-") ? palette(name) : undefined)
   expect(value, name).toBeDefined()
   const read = /^var\(--([\w-]+)\)$/.exec(value!)?.[1]
     ?? /^var\(--[\w-]+, var\(--([\w-]+)\)\)$/.exec(value!)?.[1]

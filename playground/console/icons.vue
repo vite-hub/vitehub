@@ -15,8 +15,7 @@ const contexts = [
   <main :data-names="names.length">
     <template v-for="name in names" :key="name">
       <div v-for="(context, index) in contexts" :key="index" class="flex gap-6 text-sm" :data-name="name" :data-context="index">
-        <span data-side="nuxt-ui" :class="context.wrapper">a<UIcon :name="name" :class="context.classes" aria-hidden="true" />b</span>
-        <span data-side="console" :class="context.wrapper">a<ConsoleIcon :name="name" :class="context.classes" aria-hidden="true" />b</span>
+        <span data-icon :class="context.wrapper">a<ConsoleIcon :name="name" :class="context.classes" aria-hidden="true" />b</span>
       </div>
     </template>
   </main>

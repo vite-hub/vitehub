@@ -18,7 +18,6 @@ export const entrySources: Readonly<Record<string, string>> = {
   "./motion/core": "src/motion-core.ts",
   "./nuxt": "src/nuxt.ts",
   "./playground": "src/playground.ts",
-  "./theme": "src/theme.ts",
   "./vite": "src/vite.ts",
   "./workspace": "src/workspace.ts",
 }
@@ -396,12 +395,6 @@ function forwardedSlots(declaration: ts.VariableDeclaration, checker: ts.TypeChe
         for (const slot of collect(component, scanSource(component.getSourceFile(), component))) result.add(slot)
       } else {
         const keys = slotKeys(target)
-        if (component && ts.isVariableDeclaration(component) && isCall(component.initializer, "useUIComponent")) {
-          const name = component.initializer.arguments[0]
-          if (name && ts.isStringLiteral(name) && name.text === "UButton") {
-            for (const slot of ["default", "leading", "trailing", "*"]) keys.add(slot)
-          }
-        }
         if (!keys.size) keys.add("*")
         for (const slot of keys) result.add(slot)
       }

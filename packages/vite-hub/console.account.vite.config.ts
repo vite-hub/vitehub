@@ -1,4 +1,4 @@
-import nuxtUI from "@nuxt/ui/vite";
+import tailwindcss from "@tailwindcss/vite";
 import ui from "@vite-hub/ui/vite";
 import vue from "@vitejs/plugin-vue";
 import { renameSync, rmSync } from "node:fs";
@@ -8,9 +8,8 @@ import { defineConfig } from "vite";
 
 import type { Plugin } from "vite";
 
-import { consoleAppConfig } from "./src/console/app.config";
-import { consoleContributedSectionIcons } from "./src/console/contributions";
 import { consoleDocumentMetadata } from "./src/console/document-metadata";
+import { consoleIcons } from "./src/console/icon-bundle";
 
 // The page of the Console app (`@vite-hub/console`) in `account` mode. People sign in to the Console, and the Console
 // server signs and forwards the calls of their team's projects. The Console app serves this folder and answers Console
@@ -84,25 +83,8 @@ export default defineConfig({
     },
     consoleShiki(),
     vue(),
-    nuxtUI({
-      // runtime/client/appearance.ts owns the color scheme. Nuxt UI color mode would also write
-      // the root class and read the origin-wide `vueuse-color-scheme` key of the host app.
-      colorMode: false,
-      dts: false,
-      // Generate the theme classes of the Nuxt UI components that the Console and `@vite-hub/ui` use, not all 125.
-      experimental: { componentDetection: true },
-      scanPackages: ["@vite-hub/ui"],
-      icon: {
-        clientBundle: {
-          // Contributed sections declare their icons in owner packages, which the scan does not read.
-          icons: [...consoleContributedSectionIcons],
-          scan: {
-            globInclude: ["src/console/**/*.{js,ts,vue}"],
-          },
-        },
-      },
-      ui: consoleAppConfig,
-    }),
+    tailwindcss(),
+    consoleIcons(),
     ...ui({ comark: false }),
     {
       name: "vitehub-console-account",
@@ -124,8 +106,7 @@ export default defineConfig({
       output: {
         assetFileNames: "assets/[name]-[hash][extname]",
         chunkFileNames: "assets/chunks/[name]-[hash].js",
-        // VueUse holds the color mode writer that Nuxt UI's search keeps behind `colorMode: false`.
-        // A separate chunk keeps it out of the entry, so the entry only carries the Console appearance module.
+        // VueUse goes in its own chunk, so the entry only carries the Console appearance module.
         codeSplitting: { groups: [{ name: "vueuse", test: /[\\/]@vueuse[\\/]core[\\/]/ }] },
         entryFileNames: "assets/console-[hash].js",
       },

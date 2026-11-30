@@ -26,7 +26,7 @@ const updateTemplates = vi.hoisted(() => vi.fn<(options: { filter: (template: { 
 const logger = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }))
 vi.mock("@nuxt/kit", () => ({
   defineNuxtModule: (definition: { setup: object, moduleDependencies: unknown }) => Object.assign(definition.setup, { moduleDependencies: definition.moduleDependencies }),
-  createResolver: () => ({ resolve: (path: string) => resolve(import.meta.dirname, "../src", path) }),
+  createResolver: () => ({ resolve: (path: string) => resolve(import.meta.dirname, path === "./runtime" ? ".." : "../src", path) }),
   addTemplate: (template: { filename: string, getContents: () => string }) => {
     templates.set(template.filename, template.getContents)
     return { dst: join(templateDir, template.filename) }

@@ -1,4 +1,4 @@
-/* The fixture layout, the same on both pages: one box per case, with room for rings and shadows around the part. */
+/* The fixture layout: one box per case, with room for rings and shadows around the part. */
 body {
   margin: 0;
 }
@@ -25,8 +25,7 @@ body {
   width: 14rem;
 }
 
-/* The kit page's stand-in for the Console's UButton, of the same size: `xs` in alerts and small empty states, `sm`
-   elsewhere. The check masks every button. */
+/* The stand-in for the Console's button: `xs` in alerts and small empty states, `sm` elsewhere. */
 .fixture-button {
   display: inline-flex;
   align-items: center;

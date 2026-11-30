@@ -2,7 +2,7 @@
 // of a `side` shell, as in sections 1 and 4 of the prototype. `?sidebar=open` opens the sidebar.
 import { defineComponent, h, type PropType, ref } from "vue";
 
-import { useUIComponent } from "../../../../src/internal/nuxt-ui.ts";
+import { ViteHubButton } from "../../../../src/ui-sdk/components.ts";
 import { WorkspaceBar } from "../../../../src/workspace/workspace-bar.ts";
 import { WorkspaceExamples } from "../../../../src/workspace/workspace-examples.ts";
 import { WorkspaceShell } from "../../../../src/workspace/workspace-shell.ts";
@@ -17,7 +17,6 @@ const component = defineComponent({
   props: { params: { required: true, type: Object as PropType<URLSearchParams> } },
   setup(props) {
     theme(props.params);
-    const UButton = useUIComponent("UButton");
     const sidebar = ref(props.params.get("sidebar") === "open");
     const example = ref("vue");
     const start = ref(props.params.get("start") === "1");
@@ -29,10 +28,10 @@ const component = defineComponent({
           examples: () => h(WorkspaceExamples, { examples, modelValue: example.value, "onUpdate:modelValue": (id: string) => { example.value = id; } }),
           default: () => h("span", { class: "vh-workspace-run-state", "data-state": "" }, "Running"),
           actions: () => [
-            h(UButton, { color: "neutral", icon: "i-lucide-rotate-ccw", label: "Reset", variant: "ghost" }),
-            h(UButton, { color: "neutral", icon: "i-lucide-download", label: "Download", variant: "ghost" }),
-            h(UButton, { color: "neutral", icon: "i-lucide-link", label: "Copy link", variant: "outline" }),
-            h(UButton, { "aria-label": "More actions", color: "neutral", icon: "i-lucide-ellipsis", variant: "ghost" }),
+            h(ViteHubButton, { color: "neutral", icon: "i-lucide-rotate-ccw", label: "Reset", variant: "ghost" }),
+            h(ViteHubButton, { color: "neutral", icon: "i-lucide-download", label: "Download", variant: "ghost" }),
+            h(ViteHubButton, { color: "neutral", icon: "i-lucide-link", label: "Copy link", variant: "outline" }),
+            h(ViteHubButton, { "aria-label": "More actions", color: "neutral", icon: "i-lucide-ellipsis", variant: "ghost" }),
           ],
         }),
         h(WorkspaceSidebar, {

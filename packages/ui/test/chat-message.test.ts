@@ -7,8 +7,8 @@ import type { UIMessage } from "ai";
 import { Bubble, BubbleContent } from "../src/components/bubble.ts";
 import { ChatMessage } from "../src/components/chat-message.ts";
 
-const UIcon = defineComponent({ props: { name: String }, setup: (props) => () => h("span", { "data-icon": props.name }) });
-const global = { components: { UIcon } };
+const IconStub = defineComponent({ props: { name: String }, setup: (props) => () => h("span", { "data-icon": props.name }) });
+const global = { stubs: { ViteHubIcon: IconStub } };
 const user: UIMessage = { id: "u", parts: [{ text: "Hi", type: "text" }], role: "user" };
 const assistant: UIMessage = { id: "a", parts: [{ text: "Hello", type: "text" }], role: "assistant" };
 
@@ -25,7 +25,7 @@ describe("ChatMessage", () => {
       ],
     };
     const wrapper = mount(ChatMessage, {
-      global: { components: { UModal: defineComponent({ setup: (_, { slots }) => () => slots.default?.() }) } },
+      global: { stubs: { ViteHubModal: defineComponent({ setup: (_, { slots }) => () => slots.default?.() }) } },
       props: { message },
     });
 

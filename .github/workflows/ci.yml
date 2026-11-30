@@ -1091,7 +1091,7 @@ jobs:
           if-no-files-found: error
 
   # The Console pixel oracle on a pull request that can move Console pixels: the Console source and playground, the kit
-  # styles, or @vite-hub/ui/theme.css. It captures the base branch and the pull request in the same job, so both sides
+  # styles, or the oracle. It captures the base branch and the pull request in the same job, so both sides
   # have the same Chromium and fonts, and it fails when a shot changes. A pull request that changes pixels on purpose
   # gets the console-pixels:expected label: the job then passes and still uploads the shots and the diff images.
   console-pixels:
@@ -1119,7 +1119,7 @@ jobs:
           base_sha="$(git rev-parse HEAD^1)"
           echo "base-sha=$base_sha" >> "$GITHUB_OUTPUT"
           files="$(git diff --name-only "$base_sha" HEAD)"
-          if grep -qE '^(packages/vite-hub/src/console/|packages/kit/src/styles/|packages/ui/theme\.css$|packages/vite-hub/test/console-pixels\.browser\.mjs$|playground/console/)' <<<"$files"; then
+          if grep -qE '^(packages/vite-hub/src/console/|packages/kit/src/styles/|packages/vite-hub/test/console-pixels\.browser\.mjs$|playground/console/)' <<<"$files"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "This change does not touch the Console, its styles, or the oracle."
@@ -1139,8 +1139,8 @@ jobs:
       - name: Install Chromium
         if: ${{ steps.changed.outputs.run == 'true' }}
         run: ./packages/vite-hub/node_modules/.bin/playwright-core install --with-deps --only-shell chromium
-      # The playground loads the Console from source, and the packages it imports, such as Auth, the kit styles, and
-      # theme.css, from dist. One `vp run` takes one task.
+      # The playground loads the Console from source, and the packages it imports, such as Auth and the kit styles,
+      # from dist. One `vp run` takes one task.
       - name: Capture the pull request
         if: ${{ steps.changed.outputs.run == 'true' }}
         run: |

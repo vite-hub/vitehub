@@ -3,7 +3,6 @@
 import { Chat as AIChat } from "@ai-sdk/vue";
 import { convertToModelMessages, DefaultChatTransport, simulateReadableStream, streamText, type UIMessage } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
-import UButton from "@nuxt/ui/components/Button.vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, ref } from "vue";
@@ -84,7 +83,7 @@ describe("Chat with a plain AI SDK route", () => {
       },
     });
 
-    const wrapper = mount(Page, { global: { components: { UButton }, stubs: { UIcon: true } } });
+    const wrapper = mount(Page, { global: { stubs: { ViteHubIcon: true } } });
     await wrapper.get("textarea").setValue("What does vale mean?");
     await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
     await vi.waitFor(() => expect(chat.status).toBe("ready"));

@@ -4,20 +4,18 @@ ViteHub looks like the Vercel dashboard and shadcn/ui: Geist, black and white wi
 
 ## Where it lives
 
-- `packages/ui/theme.css` (`@vite-hub/ui/theme.css`): tokens, fonts, status text colors, and the one focus rule.
-- `packages/ui/theme-focus-ring.css`: wrapper focus frames, including the row comment field, shared by `theme.css` and `styles.css` so the documented package installation keeps them.
-- `packages/ui/src/theme.ts` (`@vite-hub/ui/theme`): `vitehubTheme`, the Nuxt UI app config. It sets the default variant, size, radius, and surface of each component.
-- A surface imports both and adds slots only for parts that no other surface has, such as the Console's `dashboardNavbar` or the docs shell. It never restyles a component that the theme already styles.
+- `packages/kit/src/styles/tokens.css` (`@vite-hub/kit/styles/tokens.css`): the tokens of every surface, under shadcn/ui names.
+- `packages/kit/src/styles/default.css` and its scoped copy `default.scoped.css`: the ui-sdk style family that the parts of `@vite-hub/ui` and the Console use.
+- `packages/ui/theme-focus-ring.css`: wrapper focus frames, including the row comment field. `@vite-hub/ui/styles.css` includes them.
+- `packages/docs/runtime/theme/vitehub.css` and `packages/docs/src/vitehub-theme.ts`: the theme of `@vite-hub/docs` sites, which still render Nuxt UI. The CSS has the same token values as `tokens.css`, and `vitehubTheme` is their Nuxt UI app config. It sets the default variant, size, radius, and surface of each Nuxt UI component. `packages/kit/test/tokens.test.ts` fails when the two token files disagree.
+- A surface adds styles only for parts that no other surface has, such as the docs shell. It never restyles a component that the theme already styles.
 
 ```css
+@layer theme, base, ui-sdk, components, utilities;
 @import "tailwindcss";
-@import "@nuxt/ui";
-@import "@vite-hub/ui/theme.css";
-```
-
-```ts
-import { vitehubTheme } from "@vite-hub/ui/theme"
-export default defineAppConfig({ ui: { ...vitehubTheme, dashboardNavbar: { /* Console only */ } } })
+@import "@vite-hub/kit/styles/tokens.css";
+@import "@vite-hub/kit/styles/tailwind.css";
+@import "@vite-hub/kit/styles/default.css";
 ```
 
 ## Rules that apply everywhere

@@ -4,8 +4,8 @@
  * same. `data-variant` (solid, outline, soft, ghost, link), `data-color` (neutral when absent, error, primary),
  * `data-size` (xs, sm), and `data-square` (an icon-only button) choose them. The rules sit in `components`, so classes
  * on the button still win. A ui-sdk `Button` sets `aria-disabled` while its async `onClick` runs (`data-pending`); it
- * keeps its look then, as `UButton` had no pending state. theme.css draws the focus ring. Error text uses
- * `--vh-text-error`, the darker shade that theme.css gives the `text-error` class.
+ * keeps its look then, as `UButton` had no pending state. The Console tokens (`theme.css` next to this file) draw the
+ * focus ring. Error text uses `--vh-text-error`, the darker shade that the kit Tailwind bridge gives the `text-error` class.
  */
 @custom-variant button-disabled (&:is(:disabled, [aria-disabled="true"]:not([data-pending])));
 

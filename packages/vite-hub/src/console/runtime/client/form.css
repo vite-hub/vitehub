@@ -4,8 +4,8 @@
  * calendar controls of the schema form. The classes are the ones that Nuxt UI drew with the `vitehubTheme` app config,
  * so the Console looks the same. The rules select `data-console`, not `data-slot`, which ui-sdk sets on its own parts.
  * They sit in `components`, so classes on an element still win, as the `class` and `ui` props of Nuxt UI did.
- * theme.css draws the focus ring and its error color. Error text uses `--vh-text-error`, the darker shade that
- * theme.css gives the `text-error` class.
+ * The Console tokens (`theme.css` next to this file) draw the focus ring and its error color. Error text uses
+ * `--vh-text-error`, the darker shade that the kit Tailwind bridge gives the `text-error` class.
  */
 @layer components {
   /* Field */
@@ -504,7 +504,7 @@
   }
 }
 
-/* theme.css turns the ring of a focused tag or date field blue by class name; these fields have no Nuxt UI classes. */
+/* A focused tag or date field turns its ring blue when any of its inputs has focus, as theme.css does for a single field. */
 :is([data-console="date-input"], [data-console="tags-input"]):has(input:focus-visible, [contenteditable]:focus-visible, [role="spinbutton"]:focus-visible) {
   --tw-ring-color: var(--vh-focus);
 }

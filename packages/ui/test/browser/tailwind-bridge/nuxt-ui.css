@@ -1,5 +1,5 @@
-/* The Console's stylesheet: Tailwind, Nuxt UI, and the ViteHub theme. */
+/* The docs stylesheet: Tailwind, Nuxt UI, and the ViteHub theme. */
 @import "tailwindcss";
 @import "@nuxt/ui";
-@import "../../../theme.css";
+@import "../../../../docs/runtime/theme/vitehub.css";
 @source inline("CLASSES");

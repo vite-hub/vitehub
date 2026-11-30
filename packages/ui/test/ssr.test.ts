@@ -127,8 +127,7 @@ describe("UI server rendering", () => {
     });
 
     app.use(createViteHubUI());
-    // The parts import Nuxt UI themselves, so the app's component namespace stays its own.
-    for (const name of ["UButton", "UIcon"]) expect(app.component(name), name).toBeUndefined();
+    for (const name of ["ViteHubButton", "ViteHubIcon"]) expect(app.component(name), name).toBeUndefined();
 
     const html = await renderToString(app);
     expect(html).toContain("Inspect the failing check");

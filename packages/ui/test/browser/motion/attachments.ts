@@ -11,7 +11,6 @@ import { createApp, h, ref } from "vue";
 import { CommentComposer } from "../../../src/components/comment-composer.ts";
 import { CommentReply, CommentThread } from "../../../src/components/comment-thread.ts";
 import { createViteHubUI } from "../../../src/config.ts";
-import { nuxtUIComponents } from "../nuxt-ui-components.ts";
 import { forceReducedMotion, getMotionSlowFactor, prefersReducedMotion, setMotionSlowFactor } from "../../../src/motion.ts";
 import "./attachments.css";
 
@@ -95,7 +94,7 @@ async function start(): Promise<void> {
   });
   const { default: ui } = await import("@nuxt/ui/vue-plugin");
   app.component("UButton", UButton);
-  app.use(ui).use(createViteHubUI({ components: nuxtUIComponents })).mount("#app");
+  app.use(ui).use(createViteHubUI()).mount("#app");
   await document.fonts.ready;
   Object.assign(window, {
     files: () => files.value.map((file) => file.name),

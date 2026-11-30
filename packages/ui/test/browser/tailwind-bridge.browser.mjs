@@ -1,6 +1,6 @@
 // The kit's Tailwind bridge (`@vite-hub/kit/styles/tailwind.css`) must draw every Nuxt UI semantic utility as Nuxt UI
-// and the ViteHub theme do. The check builds one Tailwind 4 page twice: with `@import "@nuxt/ui"`, theme.css, and Nuxt
-// UI's color plugin (as the Console loads them), and with only the kit tokens and the bridge. It renders one element for
+// and the ViteHub theme do. The check builds one Tailwind 4 page twice: with `@import "@nuxt/ui"`, the docs theme, and
+// Nuxt UI's color plugin (as the docs load them), and with only the kit tokens and the bridge. It renders one element for
 // each utility, in light and dark, and compares the computed colors, borders, rings, and radii.
 //
 // The utilities are every name Nuxt UI 4.12 registers, the status colors, and every semantic utility that the Console,
@@ -17,7 +17,7 @@ import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
 
-import { vitehubTheme } from "../../src/theme.ts"
+import { vitehubTheme } from "../../../docs/src/vitehub-theme.ts"
 import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const root = fileURLToPath(new URL("./tailwind-bridge/", import.meta.url))
@@ -141,7 +141,7 @@ for (const theme of ["light", "dark"]) {
     assert.deepEqual(nuxt.errors, [], "Nuxt UI page errors")
     assert.deepEqual(bridge.errors, [], "bridge page errors")
     const differences = Object.keys(nuxt.values).flatMap(name => properties.concat(["background"]).flatMap((property) => {
-      // theme.css gives every element the focus color as its outline color. That is a theme rule, not a utility.
+      // The docs theme gives every element the focus color as its outline color. That is a theme rule, not a utility.
       if (property === "outline-color" && !name.startsWith("outline-")) return []
       const a = nuxt.values[name][property]
       const b = bridge.values[name][property]

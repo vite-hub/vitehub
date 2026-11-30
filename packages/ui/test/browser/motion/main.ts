@@ -17,7 +17,6 @@ import { createApp, h, ref } from "vue";
 import type { VNode } from "vue";
 
 import { createViteHubUI } from "../../../src/config.ts";
-import { nuxtUIComponents } from "../nuxt-ui-components.ts";
 import { defineMotionEffect, forceReducedMotion, getMotionSlowFactor, prefersReducedMotion, setMotionSlowFactor } from "../../../src/motion.ts";
 import "./styles.css";
 import { textRows } from "./text.ts";
@@ -26,7 +25,7 @@ import { togetherRows } from "./together.ts";
 const today = new URLSearchParams(location.search).get("mode") === "today";
 const inverted = new URLSearchParams(location.search).has("inverted");
 const pressMode = new URLSearchParams(location.search).get("press");
-// The press of `vitehubTheme.button` before the motion layer.
+// The press of the docs theme button before the motion layer.
 const todayPress = "transition-[color,background-color,box-shadow,transform] duration-150 ease-out motion-safe:active:not-disabled:scale-[.97]";
 const buttonClass = today ? todayPress : undefined;
 // The thumb of USwitch before the motion layer: a CSS transition on its translate, and one size.
@@ -325,7 +324,7 @@ const app = createApp({
   ]),
 });
 const { default: ui } = await import("@nuxt/ui/vue-plugin");
-app.use(ui).use(createViteHubUI({ components: nuxtUIComponents, motion: today ? false : pressMode === "opt-in" || pressMode === "all" ? { press: pressMode } : true })).mount("#app");
+app.use(ui).use(createViteHubUI({ motion: today ? false : pressMode === "opt-in" || pressMode === "all" ? { press: pressMode } : true })).mount("#app");
 if (new URLSearchParams(location.search).has("secondApp")) {
   const secondApp = createApp({ render: () => null }).use(createViteHubUI());
   secondApp.mount(document.createElement("div"));

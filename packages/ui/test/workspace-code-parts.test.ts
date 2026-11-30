@@ -3,14 +3,13 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import { createViteHubUI } from "../src/config.ts";
-import { uiSdkComponents } from "../src/ui-sdk/components.ts";
 import { createCodeEditor } from "../src/workspace/codemirror.ts";
 import { WorkspaceEditor } from "../src/workspace/workspace-editor.ts";
 import { WorkspaceEditorHead } from "../src/workspace/workspace-editor-head.ts";
 import { WorkspaceFileTree } from "../src/workspace/workspace-file-tree.ts";
 import { WorkspaceStatus, workspaceLanguage } from "../src/workspace/workspace-status.ts";
 
-const global = { plugins: [createViteHubUI({ components: uiSdkComponents })] };
+const global = { plugins: [createViteHubUI()] };
 
 function pressAltZ(target: Element, key = "z", code = "KeyZ") {
   const event = new KeyboardEvent("keydown", { altKey: true, bubbles: true, cancelable: true, code, key, keyCode: 90 });

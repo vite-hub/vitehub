@@ -390,7 +390,7 @@
   }
 
   /*
-   * The Nuxt UI looks that the ui-sdk set of `@vite-hub/ui` (`uiSdkComponents`) asks for: `soft`, `ghost`, and `link`
+   * The Nuxt UI looks that the parts of `@vite-hub/ui` ask for: `soft`, `ghost`, and `link`
    * buttons, the `xs` and `sm` sizes, a spinner, a dialog footer, a menu item description, and a tab badge.
    */
   [data-slot="button"] {

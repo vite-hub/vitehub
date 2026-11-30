@@ -43,7 +43,7 @@ describe("the kit tokens", () => {
     }
   });
 
-  it.each(modes)("have the values of theme.css in $mode", ({ kit, theme }) => {
+  it.each(modes)("have the values of the docs theme in $mode", ({ kit, theme }) => {
     const expected = [...theme]
       .filter(([name]) => !/^--(?:ui|vh)-/.test(name) || name in renamed)
       .map(([name, value]) => [renamed[name] ?? name, value.replaceAll("var(--ui-border)", "var(--border)")]);
@@ -51,13 +51,13 @@ describe("the kit tokens", () => {
     expect(expected.map(([name]) => [name, kit.get(name!)])).toEqual(expected);
   });
 
-  it.each(modes)("have the Nuxt UI steps of theme.css in $mode", ({ kit, theme }) => {
+  it.each(modes)("have the Nuxt UI steps of the docs theme in $mode", ({ kit, theme }) => {
     const steps = [...kit.keys()].filter(name => /^--ui-(?:text|bg|border)/.test(name));
     expect(steps).toHaveLength(7);
     expect(steps.map(name => [name, kit.get(name)])).toEqual(steps.map(name => [name, theme.get(name)]));
   });
 
-  it.each(modes)("have the status colors of theme.css and Nuxt UI in $mode", ({ mode, kit, theme }) => {
+  it.each(modes)("have the status colors of the docs theme and Nuxt UI in $mode", ({ mode, kit, theme }) => {
     expect(Object.keys(themeColors).sort()).toEqual(["error", "info", "success", "warning"]);
     for (const [key, color] of Object.entries(themeColors)) {
       const text = /var\(--ui-color-\w+-(\d+)\)/.exec(theme.get(`--vh-text-${key}`)!)![1]!;
@@ -72,7 +72,7 @@ describe("the kit tokens", () => {
     expect(kit.get("--ui-error")).toBe(theme.get("--destructive"));
   });
 
-  it("have the fonts of theme.css", () => {
+  it("have the fonts of the docs theme", () => {
     const fonts = block(theme, "@theme");
     const light = block(kit, ":root");
     expect(light.get("--font-sans")).toBe(fonts.get("--font-sans"));
