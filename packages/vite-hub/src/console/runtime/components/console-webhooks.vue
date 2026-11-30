@@ -30,7 +30,7 @@ import {
   webhookStateStatus,
 } from "../client/webhooks";
 import type { ConsoleMemberEndpoint, ConsoleWebhook, ConsoleWebhookDelivery, ConsoleWebhookLogFilter } from "../client/webhooks";
-import { consoleDocsBase } from "../sections";
+import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import { invocationBrand, invocationBrandMark } from "./invocation/internal/invocation-brand";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleConfirm from "./console-confirm.vue";
@@ -294,8 +294,10 @@ onBeforeUnmount(() => {
           v-else-if="!webhooks.length && memberEndpoints === undefined && !memberEndpointsError"
           icon="i-vitehub-webhooks"
           title="No webhooks yet"
-          description="Add `server/webhooks/<name>.ts` that default-exports `defineWebhook({ url, secret })`."
-          :docs="`${consoleDocsBase}/webhooks/get-started`"
+          description="A webhook sends signed events from the app to a URL."
+          :prompt="consoleEmptyPrompt('webhooks')"
+          fix="Add `server/webhooks/<name>.ts` that default-exports `defineWebhook({ url, secret })`."
+          :docs="consoleEmptyDocs('webhooks')"
         />
         <div v-else class="mx-auto grid w-full max-w-5xl gap-8 p-6">
           <ConsoleSection

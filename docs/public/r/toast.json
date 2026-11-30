@@ -6,7 +6,7 @@
   "description": "Short notifications in a corner of the viewport. Call toast() from anywhere.",
   "dependencies": [
     "@lucide/vue",
-    "@ui-sdk/vue@0.1.0-beta.19"
+    "@ui-sdk/vue@0.1.0-beta.20"
   ],
   "registryDependencies": [
     "@vitehub/core"

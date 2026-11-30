@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { mount } from "@vue/test-utils";
 import { h, nextTick, ref } from "vue";
-import { MorphText, RollNumber } from "../src/components/motion.ts";
+import { MorphText, type MotionRenderProps, RollNumber } from "../src/components/motion.ts";
 import { morphText, rollNumber, ring } from "../src/motion.ts";
 import { diffDigits } from "../src/motion/helpers/number.ts";
 import { diffText } from "../src/motion/helpers/text.ts";
@@ -60,12 +60,13 @@ describe("cubicBezier", () => {
 });
 
 describe("the helpers with no motion", () => {
-  it("keeps the current text and count when Vue replaces the root tag", async () => {
+  it("keeps the current text and count when the #render slot replaces the root tag", async () => {
     const tag = ref("span");
     const value = ref(2);
+    const render = ({ props, children }: MotionRenderProps) => h(tag.value, props, [children]);
     const wrapper = mount(() => h("div", { "data-motion": "none" }, [
-      h(MorphText, { as: tag.value, text: value.value === 2 ? "Save" : "Saved" }),
-      h(RollNumber, { as: tag.value, value: value.value }),
+      h(MorphText, { text: value.value === 2 ? "Save" : "Saved" }, { render }),
+      h(RollNumber, { value: value.value }, { render }),
     ]), { attachTo: document.body });
     value.value = 3;
     await nextTick();

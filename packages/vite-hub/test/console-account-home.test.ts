@@ -6,7 +6,7 @@ import type { ConsoleAccount, ConsoleAccountProject } from "../src/console/runti
 import { consoleProjectHost } from "../src/console/runtime/client/projects"
 import ConsoleAccountHome from "../src/console/runtime/components/console-account-home.vue"
 
-vi.mock("@vite-hub/ui", () => ({ useCopy: () => ({ copy: vi.fn() }) }))
+vi.mock("@vite-hub/ui", () => ({ agentPrompt: () => "Add the Console to the app.", useCopy: () => ({ copy: vi.fn() }) }))
 vi.mock("../src/console/runtime/components/console-account-snippet.vue", () => ({ default: defineComponent({ render: () => null }) }))
 vi.mock("../src/console/runtime/client/account", async importOriginal => ({
   ...await importOriginal<typeof import("../src/console/runtime/client/account")>(),
