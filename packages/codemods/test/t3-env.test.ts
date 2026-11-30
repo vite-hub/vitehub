@@ -38,6 +38,15 @@ export const env = createEnv({
 
 afterAll(() => rm(scratch, { recursive: true, force: true }))
 
+it("stops before editing a Public Env migration pinned to vite-hub 0.6.1", async () => {
+  const manifest = JSON.stringify({ dependencies: { "@t3-oss/env-nuxt": "^0.13.0", "vite-hub": "0.6.1" } })
+  const cwd = await app({ "package.json": manifest })
+  const config = await readFile(join(cwd, "nuxt.config.ts"), "utf8")
+  await expect(runCodemod("t3-env", { cwd })).rejects.toThrow("Public Env without mode needs vite-hub >=0.6.2 <1")
+  expect(await readFile(join(cwd, "package.json"), "utf8")).toBe(manifest)
+  expect(await readFile(join(cwd, "nuxt.config.ts"), "utf8")).toBe(config)
+})
+
 describe("t3-env import safety", () => {
   it.each([
     ["modules/check-env.ts", "../env"],

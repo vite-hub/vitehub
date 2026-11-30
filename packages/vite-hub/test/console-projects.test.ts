@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { createSSRApp, defineComponent, h } from "vue"
+import { renderToString } from "vue/server-renderer"
 
 import { consoleProject, isRemoteProject, setConsoleProject } from "../src/console/runtime/client/project.ts"
 import { consoleAuthorAvatarUrl, consoleProjectBuildOf, consoleProjectProblem, probeConsoleProject } from "../src/console/runtime/client/project-link.ts"
@@ -232,10 +234,24 @@ describe("project.get probe", () => {
     // The fix stays its own field, so the Console shows it as its own paragraph.
     if (unset.kind !== "failed") throw new Error("expected a failed probe")
     expect(consoleProjectProblem(unset, { host: "app.example.com", url: "https://app.example.com" })).toEqual({
+      kind: "failed",
+      code: "CONSOLE_KEY_NOT_CONFIGURED",
       title: "app.example.com answered with an error",
       message: "The app needs a VITEHUB_CONSOLE_KEY_<NAME> variable in the server environment, and none is set.",
       fix: "Set VITEHUB_CONSOLE_KEY_<NAME>.",
+      docs: "https://vitehub.dev/docs/console/signed-requests",
     })
+  })
+
+  it("links the docs of every problem", () => {
+    const context = { host: "app.example.com", url: "https://app.example.com" }
+    const docs = (probe: Parameters<typeof consoleProjectProblem>[0]) => consoleProjectProblem(probe, context).docs
+    expect(docs({ kind: "signed", code: "CONSOLE_KEY_UNKNOWN" })).toBe("https://vitehub.dev/docs/console/get-started#link-a-deployed-app")
+    expect(docs({ kind: "missing" })).toBe("https://vitehub.dev/docs/console/get-started#link-a-deployed-app")
+    expect(docs({ kind: "protocol" })).toBe("https://vitehub.dev/docs/cli/project#update-vitehub-packages")
+    expect(docs({ kind: "unreachable" })).toBe("https://vitehub.dev/docs/console/limits-and-errors#fix-common-failures")
+    expect(docs({ kind: "failed", status: 403, code: "CONSOLE_ACCESS_DENIED" })).toBe("https://vitehub.dev/docs/console/access#who-can-call-the-endpoint")
+    expect(docs({ kind: "failed", status: 500, code: "OWNER_FAILED" })).toBe("https://vitehub.dev/docs/console/limits-and-errors#error-codes")
   })
 })
 
@@ -619,19 +635,32 @@ describe("account Console", () => {
     expect(transport.projectUrl("/_vitehub/rpc")).toBe("/p/p-1/_vitehub/rpc")
   })
 
-  it("shows the variable to set while the project has no public key for the link, or another one, or no Console yet", async () => {
-    for (const answer of [
-      json(500, { code: "CONSOLE_KEY_NOT_CONFIGURED", message: "not set", ok: false, status: 500 }),
-      // An app without `console: true` answers the Console route with its 404 page.
-      operationRpcFetch(async () => new Response("<!doctype html><title>404</title>", { headers: { "content-type": "text/html" }, status: 404 })),
-      json(401, { code: "CONSOLE_KEY_UNKNOWN", message: "unknown", ok: false, status: 401 }),
-      json(401, { code: "CONSOLE_SIGNATURE_INVALID", message: "refused", ok: false, status: 401 }),
-    ]) {
-      const { module, state } = await account(answer)
-      await module.openConsoleProject()
-      expect(state.gate.value).toEqual({ kind: "setup", project: linked })
-      vi.resetModules()
-    }
+  it.each([
+    ["CONSOLE_KEY_NOT_CONFIGURED", json(500, { code: "CONSOLE_KEY_NOT_CONFIGURED", message: "not set", ok: false, status: 500 }), "set the"],
+    ["CONSOLE_KEY_MALFORMED", json(500, { code: "CONSOLE_KEY_MALFORMED", message: "malformed", ok: false, status: 500 }), "replace the"],
+    ["console: true", operationRpcFetch(async () => new Response("<!doctype html><title>404</title>", { headers: { "content-type": "text/html" }, status: 404 })), "redeploy the app"],
+    ["CONSOLE_KEY_UNKNOWN", json(401, { code: "CONSOLE_KEY_UNKNOWN", message: "unknown", ok: false, status: 401 }), "set the"],
+    ["CONSOLE_SIGNATURE_INVALID", json(401, { code: "CONSOLE_SIGNATURE_INVALID", message: "refused", ok: false, status: 401 }), "replace the"],
+  ] as const)("renders linked app setup for %s", async (diagnostic, answer, instruction) => {
+    const { module, state } = await account(answer)
+    await module.openConsoleProject()
+    const gate = state.gate.value
+    expect(gate).toMatchObject({ kind: "setup", project: linked })
+    if (gate.kind !== "setup") throw new Error("Expected linked app setup")
+    const { default: ConsoleAccountSetup } = await import("../src/console/runtime/components/console-account-setup.vue")
+    const app = createSSRApp(ConsoleAccountSetup, { project: gate.project, problem: gate.problem })
+    app.component("UButton", defineComponent({ props: { label: String }, setup: props => () => h("button", props.label) }))
+    app.component("UModal", { render: () => null })
+    const html = await renderToString(app)
+    const prompt = /data-slot="copy-prompt-text">([^<]*)<\/p>/.exec(html)?.[1]
+    expect(prompt).toContain(diagnostic)
+    expect(prompt).toContain(instruction)
+    expect(prompt).toContain("VITEHUB_CONSOLE_KEY_&lt;NAME&gt;")
+    expect(prompt).not.toContain(linked.publicKey)
+    expect(html).toContain("Copy prompt")
+    expect(html).toContain('aria-label="Copy the variable"')
+    expect(html).toContain(`${linked.keyVariable}=${linked.publicKey}`)
+    expect(html).toContain("Check connection")
   })
 
   it("keeps the problem page when the app's server fails with a page that is not JSON", async () => {
@@ -676,7 +705,25 @@ describe("account Console", () => {
     expect(module.useConsoleProjects().gate.value).not.toEqual(expect.objectContaining({ kind: "home" }))
   })
 
-  describe.each(["home", "team", "team-settings", "env", "settings"] as const)("while %s is selected", (page) => {
+  it("opens the app's Env section at /env, and the team's Env values at /env-values", async () => {
+    const session = { user: { id: "u", name: "Ada", email: "ada@example.com" }, hasEmail: true, teams: [{ id: "t", name: "Personal", slug: "personal-u" }], teamId: "t", roles: ["owner"], projects: [linked] }
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(session)))
+    const module = await import("../src/console/runtime/client/project-session.ts")
+    const boot = { home: "/", navigate: vi.fn(), pageOrigin: "https://console.example.com", search: "", showPath: () => {} }
+    await module.startConsoleAccount({ ...boot, pathname: "/env" })
+    expect(module.useConsoleProjects().gate.value).not.toEqual(expect.objectContaining({ kind: "home" }))
+    await module.startConsoleAccount({ ...boot, pathname: "/env-values" })
+    expect(module.useConsoleProjects().gate.value).toEqual({ kind: "home", page: "env-values" })
+  })
+
+  it("names no account page like a section of an app, so a page load opens what a click opened", async () => {
+    const { consoleAccountPages } = await import("../src/console/runtime/client/project-session.ts")
+    const { consoleBuiltinSectionIds } = await import("../src/console/runtime/sections.ts")
+    const appPaths = [...consoleBuiltinSectionIds, "app-settings", "auth", "comments", "connections", "content", "email", "forms", "queues", "rate-limits", "schedules", "served-skills", "webhooks", "workflows", "workspaces"]
+    expect(consoleAccountPages.filter(page => appPaths.includes(page))).toEqual([])
+  })
+
+  describe.each(["home", "team", "team-settings", "env-values", "settings"] as const)("while %s is selected", (page) => {
     it.each([200, 401])("ignores a late %s app response", async (status) => {
       const pending = pendingResponse()
       const { module, state } = await account(() => pending.promise)
@@ -704,7 +751,9 @@ describe("account Console", () => {
     pending.resolve(Response.json(status === 200 ? projectGet : signatureRejection, { status }))
     await opening
 
-    expect(state.gate.value).toEqual(status === 200 ? { kind: "ready" } : { kind: "setup", project: linked })
+    expect(state.gate.value).toMatchObject(status === 200 ? { kind: "ready" } : {
+      kind: "setup", project: linked, problem: { kind: "signed", code: "CONSOLE_KEY_UNKNOWN" },
+    })
   })
 })
 

@@ -102,6 +102,11 @@
       "import": "./dist/task/runtime/providers/cloudflare.js",
       "default": "./dist/task/runtime/providers/cloudflare.js"
     },
+    "./internal/task/runtime/providers/container": {
+      "types": "./dist/task/runtime/providers/container.d.ts",
+      "import": "./dist/task/runtime/providers/container.js",
+      "default": "./dist/task/runtime/providers/container.js"
+    },
     "./internal/task/runtime/providers/local": {
       "types": "./dist/task/runtime/providers/local.d.ts",
       "import": "./dist/task/runtime/providers/local.js",
@@ -120,6 +125,7 @@
     "test": "vp run --cache -t @vite-hub/sandbox#build && vp test"
   },
   "dependencies": {
+    "@vercel/oidc": "4.0.9",
     "@vite-hub/runtime": "workspace:*",
     "local-pkg": "catalog:tooling",
     "mlly": "catalog:unjs",

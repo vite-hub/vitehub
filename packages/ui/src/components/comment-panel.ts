@@ -68,6 +68,8 @@ export const CommentPanel = defineComponent({
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     status: { type: String as PropType<CommentStatus> },
     title: { default: "Comments", type: String },
+    heading: { default: true, type: Boolean },
+    composer: { default: true, type: Boolean },
     readOnly: { default: false, type: Boolean },
     upload: { type: Function as PropType<CommentUpload> },
     queueFiles: { default: false, type: Boolean },
@@ -84,14 +86,14 @@ export const CommentPanel = defineComponent({
   setup(props, { emit, slots }) {
     const UButton = useUIComponent("UButton");
     const inherited = props.comments ?? injectComments();
-    if (!inherited && (!props.client || !props.subject)) {
+    if (!inherited && !props.subject) {
       throw uiErrorDiagnostics.UI_R0002({
-        message: "CommentPanel needs a comments state: put it inside CommentLayer, pass `comments`, or pass a `client` and a `subject`.",
+        message: "CommentPanel needs a comments state: put it inside CommentLayer, pass `comments`, or pass a `subject`.",
       });
     }
-    // SAFETY: the check above leaves `client` and `subject` defined whenever no state was found.
+    // SAFETY: the check above leaves `subject` defined whenever no state was found.
     // A panel of its own has no comment mode, so it takes no hotkey.
-    const state = useCommentsContext(inherited ?? useComments({ client: props.client!, hotkey: false, subject: () => props.subject!, user: () => props.user }));
+    const state = useCommentsContext(inherited ?? useComments({ client: props.client, hotkey: false, subject: () => props.subject!, user: () => props.user }));
     provideComments(state);
 
     const root = ref<HTMLElement | null>(null);
@@ -264,7 +266,7 @@ export const CommentPanel = defineComponent({
           : status.value === "open" ? "No open comments." : "No resolved comments.";
       return [
         h("header", { "data-slot": "comment-panel-header" }, [
-          h("h2", { "data-slot": "comment-panel-title" }, props.title),
+          props.heading ? h("h2", { "data-slot": "comment-panel-title" }, props.title) : null,
           h("div", { "aria-label": "Filter comments", "data-slot": "comment-panel-filters", role: "radiogroup" }, [
             filter("open", "Open", counts.open),
             filter("resolved", "Resolved", counts.resolved),
@@ -276,7 +278,7 @@ export const CommentPanel = defineComponent({
           : props.group || groups.value.some((group) => group.label !== undefined)
             ? h("div", { "data-slot": "comment-panel-groups" }, grouped())
             : items(rows.value, props.title),
-        props.readOnly
+        props.readOnly || !props.composer
           ? null
           : h("div", { "data-slot": "comment-panel-composer" }, [
               h(CommentComposer, {

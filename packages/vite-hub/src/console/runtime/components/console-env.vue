@@ -9,6 +9,7 @@ import { envStatusFix, indexEnvStatuses, parseEnvInspect } from "../client/env-s
 import type { ConsoleEnvInspect, ConsoleEnvStatus } from "../client/env-status";
 import { ConsoleRequestError, requestConsole, requestConsoleOperation } from "../client/request";
 import { querySelection, queryText, useConsoleQuery } from "../client/route-query";
+import { consoleEmptyDocs, consoleEmptyPrompt, consoleEnvPushPrompt } from "../client/prompts/empty";
 import { rememberConsoleSection } from "../sections";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
@@ -16,12 +17,14 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleEnvDetails from "./console-env-details.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleCodeText from "./console-code-text.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import Icon from "./console-icon.vue";
 
 const descriptionSchema = v.object({
   entries: v.array(
     v.object({
       path: v.optional(v.string()),
+      description: v.optional(v.string()),
       names: v.optional(v.array(v.string())),
       source: v.picklist(["env", "literal", "provider"]),
       provider: v.optional(v.string()),
@@ -41,15 +44,12 @@ const props = defineProps<{
   sectionsBase: string;
 }>();
 const entries = ref<readonly ServerEnvDescriptionEntry[]>([]);
-// The search, source, and open variable live in the URL, so a reload or a shared link opens the same view.
 const { q: search, source, variable } = useConsoleQuery({
   q: queryText(),
   source: queryText({ fallback: "all" }),
   variable: querySelection(),
 });
-/** After a status check, shows only the values that block the application. */
 const attentionOnly = ref(false);
-// A variable without a disclosed path has no name for the URL. It stays open until another selection.
 const undisclosed = shallowRef<ServerEnvDescriptionEntry>();
 const selected = computed({
   get: () => undisclosed.value ?? (variable.value ? entries.value.find((entry) => entry.path === variable.value) : undefined),
@@ -61,14 +61,13 @@ const selected = computed({
 });
 const loading = ref(true);
 const failed = ref<unknown>();
-// The `env.inspect` operation of Env. It can call providers, so it runs when the page opens and on "Check status".
 const inspection = shallowRef<ConsoleEnvInspect>();
 const statuses = computed<ReadonlyMap<ServerEnvDescriptionEntry, ConsoleEnvStatus> | undefined>(() =>
   inspection.value ? indexEnvStatuses(entries.value, inspection.value.entries) : undefined,
 );
 const fix = computed(() => (inspection.value ? envStatusFix(inspection.value) : undefined));
+const pushPrompt = computed(() => (fix.value?.pushCommand ? consoleEnvPushPrompt(fix.value.pushCommand) : undefined));
 const statusFailed = ref(false);
-// A status check can call providers, so the button shows progress and the toolbar shows when it finished.
 const checking = ref(false);
 const checkedAt = ref<Date>();
 const statusUnavailable = ref(false);
@@ -126,7 +125,6 @@ function status(entry: ServerEnvDescriptionEntry) {
     tone: value.blocking ? "error" : value.status === "available" ? "success" : "neutral",
   } as const;
 }
-/** Loads the declarations and, with `env.inspect`, the status of each value. */
 async function refresh() {
   request?.abort();
   const current = new AbortController();
@@ -149,7 +147,6 @@ async function refresh() {
     if ("value" in answer) inspection.value = answer.value;
     else {
       inspection.value = undefined;
-      // An app that runs an older vite-hub answers that the operation does not exist.
       if (answer.error instanceof ConsoleRequestError && answer.error.status === 404) statusUnavailable.value = true;
       else statusFailed.value = true;
     }
@@ -238,10 +235,12 @@ onBeforeUnmount(() => request?.abort());
         </div>
         <ConsoleState
           v-else-if="!entries.length"
-          section="env"
           icon="i-vitehub-env"
           title="No Server Env declared"
-          description="Declare a value under env.server in the Vite config to inspect it here."
+          description="Each value that the server reads shows here with its status."
+          :prompt="consoleEmptyPrompt('env')"
+          fix="Declare a value under `env.server` in the ViteHub config, such as `vite.config.ts` or `nuxt.config.ts`."
+          :docs="consoleEmptyDocs('env')"
         />
         <UEmpty
           v-else-if="!rows.length"
@@ -253,7 +252,12 @@ onBeforeUnmount(() => request?.abort());
         />
         <main v-else class="vitehub-console-page grid gap-6">
           <UAlert v-if="fix" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="fix.title">
-            <template #description><p class="text-pretty"><ConsoleCodeText :text="fix.description" /></p></template>
+            <template #description>
+              <ConsoleCopyPrompt v-if="pushPrompt" :prompt="pushPrompt" class="mt-1">
+                <p class="text-pretty"><ConsoleCodeText :text="fix.description" /></p>
+              </ConsoleCopyPrompt>
+              <p v-else class="text-pretty"><ConsoleCodeText :text="fix.description" /></p>
+            </template>
           </UAlert>
           <section
             v-for="group in groups"

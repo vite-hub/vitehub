@@ -27,6 +27,20 @@ function cloudflareEvent(name: string, binding: unknown, headers?: Headers | Rec
 }
 
 describe("managed Rate Limit guard", () => {
+  it("allows prerender requests without a key or a shared counter", async () => {
+    const event = requestEvent()
+    const options = { enforcement: "strict", limit: 1, window: "1m" } as const
+    setRateLimitRuntimeConfig({ driver: "memory" }, undefined, true)
+
+    await expect(requireRateLimit(event, "pages", options)).resolves.toBeUndefined()
+    await expect(checkRateLimit(event, "pages", options)).resolves.toEqual([undefined, { allowed: true, limit: 1, remaining: 1, windowMs: 60_000 }])
+    await expect(refundRateLimit(event, "pages", options)).resolves.toEqual([undefined, expect.objectContaining({ status: "unsupported" })])
+
+    setRateLimitRuntimeConfig({ driver: "memory" })
+    await expect(requireRateLimit(event, "pages", { ...options, key: "reader" })).resolves.toBeUndefined()
+    await expect(requireRateLimit(event, "pages", { ...options, key: "reader" })).rejects.toMatchObject({ status: 429 })
+  })
+
   it("validates the managed guard contract", async () => {
     const event = requestEvent("192.0.2.10")
 

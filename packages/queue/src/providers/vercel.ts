@@ -98,6 +98,24 @@ function parseVercelMessageId(value: unknown): Result<string | undefined, "QUEUE
   return [undefined, messageId]
 }
 
+const localVercelQueueRegion = "iad1"
+
+interface VercelQueueClientOptions {
+  deploymentId?: null
+  region: string
+  resolveBaseUrl?: () => URL
+  token?: string
+}
+
+function readLocalVercelQueueBroker(): Pick<VercelQueueClientOptions, "resolveBaseUrl" | "token"> | undefined {
+  const baseUrl = process.env.VERCEL_QUEUE_BASE_URL
+  if (!baseUrl || process.env.VERCEL_DEPLOYMENT_ID) return undefined
+  const token = process.env.VERCEL_QUEUE_TOKEN
+  const protocol = URL.parse(baseUrl)?.protocol
+  if ((protocol !== "http:" && protocol !== "https:") || !token) throw queueErrorDiagnostics.QUEUE_VERCEL_LOCAL_BROKER_INVALID()
+  return { resolveBaseUrl: () => new URL(baseUrl), token }
+}
+
 async function loadVercelQueueClient(region: string | undefined): Promise<VercelQueueSDK> {
   let module: Record<string, unknown>
   try {
@@ -123,12 +141,14 @@ async function loadVercelQueueClient(region: string | undefined): Promise<Vercel
 
   const { region: resolvedRegion } = resolveVercelQueueRegion(region)
   if (Object.hasOwn(module, "QueueClient") && typeof module.QueueClient === "function") {
+    // SAFETY: QueueClient is an own callable export; the Vercel SDK defines its constructor options.
+    const QueueClient = module.QueueClient as new (options: VercelQueueClientOptions) => VercelQueueSDK
+    const broker = readLocalVercelQueueBroker()
+    if (broker) return new QueueClient({ ...broker, deploymentId: null, region: resolvedRegion ?? localVercelQueueRegion })
     if (!resolvedRegion) {
       throw queueErrorDiagnostics.QUEUE_MISSING_REGION()
     }
-
-    // SAFETY: QueueClient is an own callable export; the Vercel SDK defines its region constructor contract.
-    return new (module.QueueClient as new (options: { region: string }) => VercelQueueSDK)({ region: resolvedRegion })
+    return new QueueClient({ region: resolvedRegion })
   }
 
   if (Object.hasOwn(module, "send") && Object.hasOwn(module, "handleCallback") && typeof module.send === "function" && typeof module.handleCallback === "function") {
