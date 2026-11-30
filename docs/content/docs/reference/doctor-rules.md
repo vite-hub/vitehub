@@ -542,7 +542,7 @@ export default defineConnection({
 
 ```ts [server/api/labels.get.ts]
 import { defineEventHandler } from 'h3'
-import { useConnection } from 'vite-hub/connections/server'
+import { useConnection } from 'vite-hub/connections'
 
 // Invalid
 export default defineEventHandler(() => useConnection('google', { actor: 'agent:labeller' }))
@@ -550,7 +550,7 @@ export default defineEventHandler(() => useConnection('google', { actor: 'agent:
 
 ```ts [server/api/labels.get.ts]
 import { defineEventHandler } from 'h3'
-import { useConnection } from 'vite-hub/connections/server'
+import { useConnection } from 'vite-hub/connections'
 
 // Valid
 export default defineEventHandler(() => useConnection('google', { actor: 'schedule:gmail' }))

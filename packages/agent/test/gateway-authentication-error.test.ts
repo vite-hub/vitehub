@@ -46,7 +46,7 @@ describe("AI Gateway authentication failures", () => {
       docs: "https://vitehub.dev/docs/agents/diagnostics/agent_model_gateway_unauthenticated",
       fix: expect.stringContaining("AI_GATEWAY_API_KEY"),
     })
-    expect(error?.fix).toContain("agent.models.emulate")
+    expect(error?.fix).toContain("@emulators/ai")
     expect(error?.cause).toBe(failure)
 
     const [streamError] = await streamAgent(agent, { prompt: "hello" })

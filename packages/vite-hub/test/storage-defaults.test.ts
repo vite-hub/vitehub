@@ -297,7 +297,7 @@ async function generatedStatePlugin(options: ViteHubOptions, command: "build" | 
       await mkdir(dirname(join(root, file)), { recursive: true })
       await writeFile(join(root, file), contents)
     }
-    const owners = vitehub(options).filter((plugin): plugin is Plugin => !!plugin && typeof plugin === "object" && "name" in plugin && (plugin.name === "@vite-hub/agent/vite" || plugin.name === "@vite-hub/database/vite"))
+    const owners = vitehub(options).filter((plugin): plugin is Plugin => !!plugin && typeof plugin === "object" && "name" in plugin && ["@vite-hub/agent/vite", "@vite-hub/database/vite", "vite-hub/deployment-host"].includes(plugin.name))
     const plugin = owners.find(plugin => plugin.name === "@vite-hub/agent/vite")
     const info: string[] = []
     await resolveConfig({ root, configFile: false, customLogger: { ...createLogger("silent"), info: message => { info.push(message) } }, plugins: owners }, command)
@@ -334,11 +334,22 @@ describe("Default Agent State on a Node Postgres Database", () => {
     ["an explicit libSQL driver without a URL", { ...node, agent: { providers: { state: { driver: "libsql" } } } }, "build", postgres],
     ["an explicit SQLite driver without a URL", { ...node, agent: { providers: { state: { driver: "sqlite" } } } }, "build", postgres],
     ["another host", { ...node, host: "vercel" }, "build", postgres],
+    ["the Deno host", { ...nodeAgent, host: "deno" }, "build", {}],
   ] satisfies Array<[string, ViteHubOptions, "build" | "serve", Record<string, string>]>)("keeps libSQL Agent State with %s", async (_, options, command, files) => {
     const { durability, info, route } = await generatedStatePlugin(options, command, files)
     expect(stateRow(durability)).toMatchObject({ input: { provider: "libsql" } })
     expect(route).not.toContain("createDatabaseAgentState")
+    if (options.host === "deno") expect(route).toContain("Agent state requires a durable VITEHUB_AGENT_STATE_URL")
     expect(info.join("\n")).not.toContain("Agent State: the Postgres")
+  })
+
+  it.each([
+    ["a SQLite default Database", node, sqlite],
+    ["no Database", { host: "node", agent: true }, {}],
+  ] satisfies Array<[string, ViteHubOptions, Record<string, string>]>)("keeps Agent State in the local SQLite file of a Node build with %s", async (_, options, files) => {
+    const { durability, route } = await generatedStatePlugin(options, "build", files)
+    expect(stateRow(durability)).toMatchObject({ input: { provider: "libsql", url: "file:.vitehub/data/agent-state.sqlite" } })
+    expect(route).not.toContain("Agent state requires a durable VITEHUB_AGENT_STATE_URL")
   })
 })
 

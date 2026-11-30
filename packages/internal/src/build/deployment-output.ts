@@ -159,7 +159,7 @@ export interface CloudflareProviderDeploymentOutputStateReader {
 }
 
 export interface ProviderDeploymentOutputContribution {
-  discard?: () => Promise<void>
+  discard?: (failure?: unknown) => Promise<void>
   owner: ProviderDeploymentOutputOwner
   ready?: () => boolean
   rootDir: string
@@ -1128,23 +1128,23 @@ export async function resetProviderDeploymentOutputs(
   if (!catalog) return
   const completedReset = providerDeploymentOutputCompletedResets.get(catalog)
   if (completedReset && failure !== undefined && completedReset.failures.has(failure)) {
-    if (generation) catalog.resetDeploymentContributions(generation)
+    if (generation) catalog.resetDeploymentContributions(generation, failure)
     await completedReset.promise
     return
   }
   if (completedReset) providerDeploymentOutputCompletedResets.delete(catalog)
-  if (generation) catalog.resetDeploymentContributions(generation)
+  if (generation) catalog.resetDeploymentContributions(generation, failure)
   const active = providerDeploymentOutputFinalizations.get(catalog)
   if (active?.reset) {
     if (failure !== undefined && !active.reset.failures.has(failure)) {
       active.reset.failures.add(failure)
-      if (!generation) catalog.resetDeploymentContributions()
+      if (!generation) catalog.resetDeploymentContributions(undefined, failure)
     }
     providerDeploymentOutputCompletedResets.set(catalog, active.reset)
     await active.reset.promise
     return
   }
-  if (!generation) catalog.resetDeploymentContributions()
+  if (!generation) catalog.resetDeploymentContributions(undefined, failure)
   const resetsActiveFinalization = active && (!generation || active.state.generations.has(generation))
   if (resetsActiveFinalization) {
     active.state.rollback = true
@@ -1303,7 +1303,7 @@ export async function finalizeProviderDeploymentOutputs(
         }
         catch (error) {
           if (state.rollback) catalog.rollbackDeploymentContributions(contributions)
-          else await catalog.completeDeploymentContributions(contributions)
+          else await catalog.completeDeploymentContributions(contributions, error)
           throw error
         }
         finally {
