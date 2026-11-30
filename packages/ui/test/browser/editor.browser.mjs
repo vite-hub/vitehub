@@ -152,10 +152,8 @@ for (const [set, config] of Object.entries(sets)) {
       assert.match(await output("markdown-editor"), /\n> Said\n$/)
     })
 
-    // How each set marks a pressed toolbar button: ui-sdk's toggle says it, Nuxt UI's button only looks it.
-    const isPressed = async (button) => set === "ui-sdk"
-      ? (await button.getAttribute("aria-pressed")) === "true"
-      : (await button.getAttribute("class")).split(" ").includes("bg-primary/10")
+    // MarkdownEditor's toolbar is ui-sdk's in both sets, and its toggle says when it is pressed.
+    const isPressed = async (button) => (await button.getAttribute("aria-pressed")) === "true"
     // The toolbar follows the editor's state a frame after it changes.
     async function pressed(button, expected) {
       for (let attempt = 0; attempt < 50 && await isPressed(button) !== expected; attempt++) await page.waitForTimeout(20)

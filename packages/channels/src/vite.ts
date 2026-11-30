@@ -49,24 +49,33 @@ export function inspectChannelDefinitions(options: ChannelInspectionOptions): Vi
   return summarizeDefinitions(options.projectRoot, discoverChannelDefinitions({ rootDir: options.projectRoot, serverDirs: options.serverDirs }), "channel")
 }
 
-function renderRegistry(definitions: DiscoveredChannelDefinition[]): string {
+function renderRegistry(definitions: DiscoveredChannelDefinition[], agentChannels: boolean): string {
   return [
     "const registry = Object.create(null)",
     ...definitions.map(definition => `registry[${JSON.stringify(definition.name)}] = () => import(${JSON.stringify(definition.handler)})`),
     "",
+    agentChannels
+      ? "export async function loadAgentChannel(name) { return await (await import(\"#vitehub/agent/registry\")).loadAgentChannel?.(name) }"
+      : "export const loadAgentChannel = undefined",
     "export default registry",
     "",
   ].join("\n")
+}
+
+function hasAgentPlugin(plugins: unknown): boolean {
+  if (Array.isArray(plugins)) return plugins.some(hasAgentPlugin)
+  return typeof plugins === "object" && plugins !== null && "name" in plugins && plugins.name === agentVitePluginName
 }
 
 async function configureNitroChannels(
   config: Record<string, unknown>,
   projectRoot: string,
   definitions: DiscoveredChannelDefinition[],
+  agentChannels: boolean,
 ): Promise<Record<string, unknown>> {
   const generatedDir = resolve(projectRoot, ".vitehub", "nitro", "channels")
   const registryFile = resolve(generatedDir, "registry.ts")
-  await writeFileIfChanged(registryFile, renderRegistry(definitions))
+  await writeFileIfChanged(registryFile, renderRegistry(definitions, agentChannels))
   const nitro = config.nitro && typeof config.nitro === "object" ? config.nitro as Record<string, unknown> : {}
   const alias = nitro.alias && typeof nitro.alias === "object" ? nitro.alias as Record<string, unknown> : {}
   return {
@@ -109,6 +118,7 @@ export function hubChannels(options: ChannelsOptions = {}): ChannelsVitePlugin {
   let serverDirs: string[] | undefined
   let projectRoot = process.cwd()
   let nitroRegistryFile: string | undefined
+  let agentChannels = false
 
   function refresh(): DiscoveredChannelDefinition[] {
     const viteRoot = resolve(resolved?.root ?? process.cwd())
@@ -123,7 +133,7 @@ export function hubChannels(options: ChannelsOptions = {}): ChannelsVitePlugin {
         resolve(projectRoot, ".vitehub", "types", "channels.d.ts"),
         renderRegistryTypes(definitions),
       ),
-      ...(nitroRegistryFile ? [writeFileIfChanged(nitroRegistryFile, renderRegistry(definitions))] : []),
+      ...(nitroRegistryFile ? [writeFileIfChanged(nitroRegistryFile, renderRegistry(definitions, agentChannels))] : []),
     ])
   }
 
@@ -149,21 +159,23 @@ export function hubChannels(options: ChannelsOptions = {}): ChannelsVitePlugin {
         ? (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
         : undefined
       serverDirs = options.projectRoot ? undefined : configuredServerDirs ?? serverDirs
+      agentChannels = hasAgentPlugin(config.plugins)
       if (hasNitroConfigContext(config)) {
         const root = resolveViteHubProjectRoot(resolve(config.root || process.cwd()), { projectRoot: options.projectRoot })
         const nitroDefinitions = discoverChannelDefinitions({ rootDir: root, serverDirs })
         // SAFETY: Nitro extends Vite's config with this optional record; configureNitroChannels produces the replacement.
-        ;(config as { nitro?: Record<string, unknown> }).nitro = await configureNitroChannels(config as Record<string, unknown>, root, nitroDefinitions)
+        ;(config as { nitro?: Record<string, unknown> }).nitro = await configureNitroChannels(config as Record<string, unknown>, root, nitroDefinitions, agentChannels)
         nitroRegistryFile = resolve(root, ".vitehub", "nitro", "channels", "registry.ts")
       }
       return { ssr: { noExternal: noExternalAddition(config.ssr?.noExternal) } }
     },
     async configResolved(config) {
       resolved = config
+      agentChannels = hasAgentPlugin(config.plugins)
       refresh()
       await refreshGeneratedFiles()
       const inbound = definitions.find(definition => receivesChannelWebhooks(definition.handler))
-      if (inbound && !config.plugins?.some(plugin => plugin.name === agentVitePluginName)) {
+      if (inbound && !agentChannels) {
         throw channelsErrorDiagnostics.CHANNELS_WEBHOOK_HOST_OFF({ channel: inbound.name })
       }
     },
@@ -192,7 +204,7 @@ export function hubChannels(options: ChannelsOptions = {}): ChannelsVitePlugin {
     load: {
       filter: { id: /^\0#vitehub\/channels\/registry$/ },
       handler(id) {
-        if (id === resolvedChannelsRegistryId) return renderRegistry(definitions)
+        if (id === resolvedChannelsRegistryId) return renderRegistry(definitions, agentChannels)
       },
     },
   }
