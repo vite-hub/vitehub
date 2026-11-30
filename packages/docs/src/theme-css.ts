@@ -48,6 +48,6 @@ export function docsThemeCss(file: string): string {
       : `:where(.vh-docs) ${selector}`)
   })
   // Unlike a docs-only site, an existing app keeps its Nuxt UI color aliases on docs pages too.
-  css.walkDecls("--ui-primary", (declaration) => { declaration.remove() })
+  css.walkDecls(/^--ui-(primary|error)$/, (declaration) => { declaration.remove() })
   return css.toString()
 }
