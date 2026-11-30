@@ -191,6 +191,8 @@ so its bindings and directives stay plain text. Generic
 `data.context.customInstructions` scalar and `:insert` bindings do not work.
 The written slot makes the trust boundary explicit.
 
+Use `::each{:items="data.context.files" as="file"}` to repeat instructions for an array. Inside the block, use scalar bindings such as `{{ file.name }}` or `{{ file }}` for a scalar item. The item name defaults to `item`. Conditions still read `data.context.*` paths or JSON literals, not item aliases.
+
 Use conditions for small policy branches:
 
 ```md [server/agents/support/instructions.md]

@@ -16,15 +16,15 @@ import {
 } from "../src/index.ts";
 
 describe("CodeBlock", () => {
-  it("renders the shadcn/ui slots, variant, and size", () => {
+  it("renders the shadcn/ui slots, tone, and size", () => {
     const wrapper = mount(() =>
-      h(CodeBlock, { size: "sm", variant: "destructive" }, () => [
+      h(CodeBlock, { size: "sm", tone: "error" }, () => [
         h(CodeBlockHeader, () => [h(CodeBlockTitle, () => "stderr"), h(CodeBlockActions)]),
         h(CodeBlockContent, { wrap: true }, () => "Error: missing lockfile"),
       ]),
     );
 
-    expect(wrapper.get("[data-slot=code-block]").attributes()).toMatchObject({ "data-size": "sm", "data-variant": "destructive" });
+    expect(wrapper.get("[data-slot=code-block]").attributes()).toMatchObject({ "data-size": "sm", "data-tone": "error" });
     const content = wrapper.get("[data-slot=code-block-content]");
     expect(content.element.tagName).toBe("PRE");
     expect(content.attributes()).toMatchObject({ "data-wrap": "", dir: "ltr", tabindex: "0" });
@@ -39,18 +39,23 @@ describe("CodeBlock", () => {
     expect(content.attributes("style")).toContain("counter-reset: line 40");
     const lines = wrapper.findAll("[data-slot=code-block-line]");
     expect(lines.map((line) => line.text())).toEqual(["one", "", "three"]);
-    // A blank line keeps a newline so that copying keeps it.
     expect(lines[1]!.get("[data-slot=code-block-line-content]").element.textContent).toBe("\n");
   });
 
   it("marks diff lines", () => {
     const wrapper = mount(() =>
       h(CodeBlockContent, () => [
-        h(CodeBlockLine, { variant: "removed" }, () => "- old"),
-        h(CodeBlockLine, { variant: "added" }, () => "+ new"),
+        h(CodeBlockLine, { kind: "removed" }, () => "- old"),
+        h(CodeBlockLine, { kind: "added" }, () => "+ new"),
+        h(CodeBlockLine, () => "same"),
       ]),
     );
-    expect(wrapper.findAll("[data-slot=code-block-line]").map((line) => line.attributes("data-variant"))).toEqual(["removed", "added"]);
+    expect(wrapper.findAll("[data-slot=code-block-line]").map((line) => line.attributes("data-kind"))).toEqual(["removed", "added", undefined]);
+  });
+
+  it("defaults to the md size and the neutral tone", () => {
+    const wrapper = mount(() => h(CodeBlock));
+    expect(wrapper.get("[data-slot=code-block]").attributes()).toMatchObject({ "data-size": "md", "data-tone": "neutral" });
   });
 
   it("copies the value through CopyButton and announces it", async () => {
