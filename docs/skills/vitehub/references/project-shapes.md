@@ -23,6 +23,7 @@ pnpm dlx vite-hub init <dir> --host <host> --features <id,id,...> [--option feat
 - Pass every input as a flag. Without a terminal, a missing flag exits with `2`, and the error names the flag and its choices. Add the flag and run the `rerun` command.
 - A feature that the host does not support exits with `3` before any file is written. Choose another host or another feature.
 - The current host, features, and options form a _stack_. Read `stack.command` from `vitehub status --json` to recreate it. Check `stack.omits` for settings to restore separately, including credentials and config expressions. If the command is `null`, the CLI could not plan a fresh setup; inspect the omissions before recreating it.
+- To start from a full Nuxt app, run `pnpm dlx vite-hub init <dir> --template dashboard|agent|jobs --yes --json` instead. A template sets its own host config and features, so it takes no `--host`, `--features`, or `--framework`. Read the template's `README.md` for the rest of its setup.
 - `pnpm create vitehub` runs the same command for a developer in a terminal and asks for each input. As an agent, use the command above with every flag, `--yes`, and `--json`, so nothing waits for an answer.
 
 See [Create a project](https://vitehub.dev/raw/docs/cli/project.md#create-a-project).

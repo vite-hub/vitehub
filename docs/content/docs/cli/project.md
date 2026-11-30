@@ -15,6 +15,7 @@ Project commands work on the files of your app. They read `vite.config.*` or `nu
 ```bash [Terminal]
 pnpm create vitehub@latest
 pnpm create vitehub@latest my-app --host cloudflare --features kv,queue --yes
+pnpm create vitehub@latest my-agent --template agent --yes
 npm create vitehub@latest -- my-app --host cloudflare --features kv,queue --yes
 pnpm dlx vite-hub init my-app --host vercel --features email --option email.driver=resend --yes --json
 ```
@@ -24,7 +25,7 @@ pnpm dlx vite-hub init my-app --host vercel --features email --option email.driv
 In a terminal, `init` asks for each input that the flags do not give, in this order:
 
 1. The folder. The default is `vitehub-app`. A folder that has files but no app shows the error and asks again.
-2. The framework, Vite or Nuxt. An existing app keeps its framework, so `init` does not ask.
+2. Start from: Vite or Nuxt for an empty app, or the Dashboard, Agent, or Jobs template. An existing app keeps its framework, so `init` does not ask. A template skips the next three questions.
 3. The host.
 4. The features. The list shows only the features that the host supports and that are not always on. Select none to start without features.
 5. An option that a feature needs and that has choices, such as `email.driver` on Vercel.
@@ -38,6 +39,7 @@ At the end, `init` prints the `Stack:` command, which creates the same app witho
 - `--option feature.key=value`: an option of a feature, such as `email.driver=resend`. Repeat it for more options.
 - `--framework vite|nuxt`: the default is `vite`. For `nuxt`, `init` runs the pinned `nuxi init` with a pinned starter, then adds the `vite-hub/nuxt` module. The new app gets Nuxt 4.7 (`nuxt@^4.7.0`) with `nitro@^3.0.261103-rc`. With pnpm, a standalone app also gets a `pnpm-workspace.yaml` with `allowBuilds: { esbuild: false }`: pnpm 11 and later stop the install while the esbuild build script waits for approval, and esbuild runs without it. A new or existing Nuxt app must declare a Nuxt range from 4.7 to 5, such as `^4.7.0`, `^5.0.0`, or a Nuxt 5 nightly, before any installation or config edit. When the range allows Nuxt 4.7, `init` adds `nitro@^3.0.261103-rc` if Nitro is missing from both `dependencies` and `devDependencies`. It keeps compatible declarations and stops before adoption if a declaration does not guarantee a compatible version. A Nuxt tag other than the `5x` tag of `nuxt-nightly`, or an unsupported Nuxt version, also stops adoption and leaves existing files for manual setup.
 - `--nuxt-nightly`: a new Nuxt app gets the latest Nuxt 5 nightly instead of Nuxt 4.7, and no `nitro` package. nuxi writes it as `npm:nuxt-nightly@<version>`. It implies `--framework nuxt`. An existing app keeps its Nuxt version. `stack.command` includes the flag when the app allows only Nuxt 5.
+- `--template dashboard|agent|jobs`: start a new app from a [template](https://github.com/vite-hub/vitehub/tree/main/templates) instead of an empty app. Each template is a full Nuxt app that sets its own config and features, so `--template` does not go with `--framework`, `--host`, `--features`, `--option`, or `--nuxt-nightly`. `init` downloads the template of its own release with the pinned `giget`, names the package after the folder, and installs. The folder must be new or empty. Then follow the template's `README.md` for its setup, such as database migrations and the owner claim.
 - `--pm pnpm|npm|yarn|bun`: the package manager. The default is the one that the folder uses, else the one that runs the command, else pnpm.
 - `--no-install` skips the install. `nextSteps` gives the install command. `--dry-run` prints the plan and writes nothing.
 - `--yes` applies the plan without the confirm question. Without a terminal, a missing input fails and names the flag, for example `Pass --host (cloudflare, vercel, netlify, deno, node) when running without an interactive terminal.` The command exits with `2` and gives `missing` and `rerun`.

@@ -8,6 +8,8 @@ Starter apps that developers copy. Each template is a full Nuxt app on ViteHub t
 | Agent | `templates/nuxt/agent` | A chat assistant with tools, memory, and channels. |
 | Jobs | `templates/nuxt/jobs` | A nightly repository reviewer that runs on a schedule. |
 
+Start an app from a template with `pnpm create vitehub@latest <dir> --template <name>`. The CLI downloads the template from the release tag of its own version and needs `README.md` and `package.json` in the folder. `packages/cli/test/setup-init-template.test.ts` keeps the CLI's list in sync with `template.json`.
+
 `template.json` in each template lists the primitives that it claims, with the package ids of this repository (`rate-limit`, `markdown-template`).
 
 ## Stack

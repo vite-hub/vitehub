@@ -127,6 +127,18 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Delete or move the files in `references`, then run the command again. Pass --force to turn the feature off and keep the files.",
       why: ({ features, references }: { features?: unknown, references?: unknown }) => `The app still uses ${String(features)}:\n${String(references)}`,
     },
+    SETUP_INIT_TEMPLATE_DIR: {
+      fix: "Choose a new or empty folder for the template. To add ViteHub to the app that is there, run `vitehub init` without --template.",
+      why: ({ dir }: { dir?: unknown }) => `${String(dir)} is not empty. A template starts a new app, and ViteHub never overwrites a file.`,
+    },
+    SETUP_INIT_TEMPLATE_DOWNLOAD_FAILED: {
+      fix: "Check the network connection, then run the command again. Nothing was written.",
+      why: ({ command, exitCode }: { command?: unknown, exitCode?: unknown }) => `The template download \`${String(command)}\` exited with code ${String(exitCode)}.`,
+    },
+    SETUP_INIT_TEMPLATE_MISSING: {
+      fix: ({ source }: { source?: unknown, template?: unknown, version?: unknown }) => `Update the CLI with \`pnpm create vitehub@latest\` and run the command again. To download the newest template without the CLI, run \`pnpm dlx giget@latest ${String(source).replace(/#.*$/u, "")}\`. Nothing was written.`,
+      why: ({ template, version }: { source?: unknown, template?: unknown, version?: unknown }) => `The ${String(template)} template is not in ViteHub v${String(version)}. Release v${String(version)} has no complete template with that name.`,
+    },
     SETUP_UNINSTALL_FAILED: {
       fix: ({ configWritten }: { configWritten?: unknown }) => `Run the uninstall command by hand to see the error. ${configWritten === false ? "ViteHub kept the config unchanged; starter files may already be deleted. Plan the removal again after fixing the uninstall." : "ViteHub already changed the config and deleted the starter files."}`,
       why: ({ command, exitCode }: { command?: unknown, exitCode?: unknown }) => `\`${String(command)}\` exited with code ${String(exitCode)}.`,
