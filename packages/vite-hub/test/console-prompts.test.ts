@@ -4,9 +4,17 @@ import { describe, expect, it, vi } from "vitest"
 
 import { agentPromptProblems } from "../../ui/src/agent-prompt.ts"
 import { consoleEnvPullCommand, consoleEnvPullPrompt, consoleEnvPushPrompt } from "../src/console/runtime/client/prompts/empty.ts"
+import { consoleLinkPrompt } from "../src/console/runtime/client/prompts/link.ts"
 import { consoleGuide, consolePrimitives } from "../src/console/runtime/sections.ts"
 
 vi.mock("@vite-hub/ui", () => import("../../ui/src/agent-prompt.ts"))
+
+it("leaves registration to the Console team that opened the prompt", () => {
+  const prompt = consoleLinkPrompt()
+  expect(prompt).toContain("do not deploy or link the app yourself")
+  expect(prompt).toContain("without `vitehub deploy`")
+  expect(prompt).toContain("ask me to enter the deployed URL in this Console team")
+})
 
 it("pins Env pull to the selected project, stage and Console", () => {
   expect(consoleEnvPullCommand("project-one", "production", "https://console.vitehub.dev")).toBe("vitehub env pull --from console --project=project-one --stage=production --console=https://console.vitehub.dev")

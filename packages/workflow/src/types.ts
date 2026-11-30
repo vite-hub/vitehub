@@ -280,7 +280,19 @@ export interface WorkflowProviderContext<TPayload = unknown> {
   name: string
   payload: TPayload
   provider: WorkflowDriver
+  /** @internal The shared store of a Workflow that sets `concurrency`. The Cloudflare and OpenWorkflow runners pass it. */
+  slots?: WorkflowConcurrencySlots
   step?: WorkflowProviderStep
+}
+
+/**
+ * @internal The place of one run in the count of its Workflow. Both calls are safe to repeat, because a provider can run
+ * a step again after a crash. The store frees the place of a run that ended without `release()`.
+ */
+export interface WorkflowConcurrencySlots {
+  /** Gives the run a place when fewer than `limit` runs hold one. Returns `true` when the run holds a place. */
+  acquire: (limit: number) => Promise<boolean>
+  release: () => Promise<void>
 }
 
 /** The one object that a Workflow handler receives: the `payload` of the run, the run data, `sleep`, and `steps`. */
@@ -329,6 +341,12 @@ export interface WorkflowCreateOptions<TPayload = unknown, TResult = unknown> {
 
 /** Options of `defineWorkflow()`, next to `handler`. */
 export interface WorkflowDefinitionOptions<TPayload = unknown, TResult = unknown> {
+  /**
+   * The most runs of this Workflow that run their handler at the same time, on all servers. A run that starts while the
+   * limit is full waits until a run ends. Cloudflare and OpenWorkflow keep the count in their store. Vercel cannot
+   * keep it, so a Vercel build fails with `WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED`.
+   */
+  concurrency?: number
   /** Vercel native entry. Vercel calls it with the provider context only, so it gets no step runner. */
   native?: (context: WorkflowProviderContext<TPayload>) => TResult | Promise<TResult>
   rootStep?: boolean
