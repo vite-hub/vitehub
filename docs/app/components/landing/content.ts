@@ -1,4 +1,3 @@
-// Every visible word of the home page. docs/content/index.md is its Markdown twin and uses the same words.
 export const homeHero = {
   title: "The server layer for Vite apps.",
   description:
@@ -14,7 +13,6 @@ export const homeSeo = {
     "Add databases, KV, uploads, queues, auth, and AI Agents to Vite or Nuxt. Deploy to Cloudflare, Vercel, or Node. Netlify and Deno are experimental.",
 } as const;
 
-// The Prompt tab comes first: most apps start in a coding agent. test/landing.test.ts checks the prompt rule.
 export const installOptions = {
   prompt: {
     label: "Prompt",
@@ -30,7 +28,6 @@ export const installOptions = {
   ],
 } as const;
 
-// Netlify and Deno are experimental hosts, so the hero pane tags them.
 export const heroHosts = [
   { name: "Cloudflare", experimental: false },
   { name: "Vercel", experimental: false },
@@ -41,14 +38,11 @@ export const heroHosts = [
 
 export type HeroHost = (typeof heroHosts)[number]["name"];
 
-// One route per job. The route stays the same on each host; only the provider changes.
-// Providers follow docs/content/docs/frameworks-hosts/support-matrix.md. A host without a provider is not supported.
 export const heroJobs: readonly {
   id: string;
   label: string;
   path: string;
   code: readonly string[];
-  /** The line that calls the primitive. */
   hot: number;
   providers: Partial<Record<HeroHost, string>>;
 }[] = [
@@ -176,7 +170,6 @@ export const agentStory = {
       ],
     },
     {
-      // The route reads the store the Agent writes through its kv Capability.
       path: "server/api/reviews.get.ts",
       label: "reviews.get.ts",
       code: [
@@ -191,7 +184,6 @@ export const agentStory = {
       ],
     },
   ],
-  // Each note shows its file, carries its number on `line`, and lights `lines`.
   notes: [
     {
       id: "channels",
@@ -247,8 +239,6 @@ export const closing = {
   matrix: { label: "Support matrix", to: "/docs/frameworks-hosts/support-matrix" },
 } as const;
 
-// `description` is the README table (docs/scripts/primitive-svgs.mjs), and `text` is the home tile.
-// Icons match the docs navigation, so a tile and its section look the same.
 export const landingPrimitives = [
   {
     id: "agent",
@@ -519,7 +509,6 @@ export const landingPrimitives = [
 
 type PrimitiveId = (typeof landingPrimitives)[number]["id"];
 
-// The home grid shows the primitives in bands. Each band names one kind of job.
 export const landingPrimitiveGroups: readonly { label: string; ids: readonly PrimitiveId[] }[] = [
   { label: "Data", ids: ["kv", "database", "blob", "sync", "device", "workspace"] },
   { label: "Background work", ids: ["queue", "workflow", "schedule", "webhooks", "email"] },

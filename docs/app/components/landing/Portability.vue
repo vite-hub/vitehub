@@ -6,7 +6,6 @@ const jobItems = heroJobs.map((job) => ({ label: job.label, value: job.id }));
 const hostItems = heroHosts.map((host) => ({ label: host.name, value: host.name }));
 const jobs = heroJobs.map((job) => ({ ...job, lines: job.code.map(tokenize) }));
 
-// UTabs emits plain strings, so the lookups fall back to the first job and host.
 const activeJob = ref<string>(heroJobs[0]!.id);
 const activeHost = ref<string>(heroHosts[0].name);
 const job = computed(() => jobs.find((item) => item.id === activeJob.value) ?? jobs[0]!);

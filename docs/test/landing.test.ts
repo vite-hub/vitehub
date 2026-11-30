@@ -27,7 +27,6 @@ describe("landing page", () => {
       expect(option.command).toContain("nitro");
       expect(option.command).not.toContain("@vite-hub/");
     }
-    // The landing has no skill command. The skill pages in the docs still have one.
     expect(JSON.stringify(installOptions)).not.toMatch(/skills? add/);
   });
 
@@ -42,7 +41,6 @@ describe("landing page", () => {
       expect(job.code[job.hot]).toBeDefined();
       for (const host of Object.keys(job.providers)) expect(heroHosts.some((item) => item.name === host)).toBe(true);
     }
-    // Queue has no provider on Netlify or Deno, so the pane says it is not supported.
     expect(heroJobs.find((job) => job.id === "queue")?.providers).not.toHaveProperty("Netlify");
     expect(heroJobs.find((job) => job.id === "queue")?.providers).not.toHaveProperty("Deno");
   });
@@ -55,7 +53,6 @@ describe("landing page", () => {
     for (const note of agentStory.notes) {
       const file = agentStory.files.find((item) => item.path === note.file);
       expect(file, note.id).toBeDefined();
-      // The note's number sits on the line that names its field, and that line is one of the lines it lights.
       expect(file!.code[note.line]).toContain(note.id);
       expect((note.lines as readonly number[]).includes(note.line)).toBe(true);
       expect(note.lines.every((line) => file!.code[line] !== undefined)).toBe(true);
@@ -111,7 +108,6 @@ describe("landing page", () => {
     ]);
     for (const primitive of landingPrimitives) {
       expect(primitive.to).toMatch(/^\/docs\//);
-      // The ViteHub set, as in the docs sidebar and the Console.
       expect(primitive.icon).toMatch(/^i-vitehub-/);
       expect(primitive.text.length).toBeGreaterThan(0);
     }

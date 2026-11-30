@@ -12,7 +12,6 @@ useSeoMeta({
   ogUrl: "https://vitehub.dev",
 });
 
-// The home page is a Vue page. `content/index.md` is its Markdown twin for agents.
 useHead({ link: [{ rel: "alternate", type: "text/markdown", href: "https://vitehub.dev/raw/index.md" }] });
 
 useSchemaOrg([

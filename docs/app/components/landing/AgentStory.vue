@@ -7,9 +7,7 @@ type Note = (typeof agentStory.notes)[number];
 const files = agentStory.files.map((file) => ({ ...file, lines: file.code.map(tokenize) }));
 const fileItems = agentStory.files.map((file) => ({ label: file.label, value: file.path }));
 
-// One note is always on, also in the server render. A note shows its file and lights its lines.
 const activeNote = shallowRef<Note>(agentStory.notes[0]);
-// A file tab shows the last note picked in that file.
 const lastNote = new Map<string, Note>();
 
 function show(note: Note) {
@@ -35,7 +33,6 @@ function isLit(path: string, line: number) {
   return activeNote.value.file === path && (activeNote.value.lines as readonly number[]).includes(line);
 }
 
-// The notes are one list: the arrow keys move between them, and Enter or Space picks one.
 const noteButtons = useTemplateRef<HTMLButtonElement[]>("noteButtons");
 
 function move(index: number, step: number) {

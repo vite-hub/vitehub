@@ -5,7 +5,6 @@ import { installOptions } from "./content";
 const { prompt, packages } = installOptions;
 const tabItems = [{ label: prompt.label, value: prompt.value }, ...packages.map(({ label, value }) => ({ label, value }))];
 
-// UTabs emits plain strings, so an unknown value falls back to the prompt.
 const active = ref<string>(prompt.value);
 const activePackage = computed(() => packages.find((option) => option.value === active.value));
 const copyValue = computed(() => activePackage.value?.command ?? prompt.text);

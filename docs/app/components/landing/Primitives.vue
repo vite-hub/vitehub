@@ -4,8 +4,6 @@ import { landingPrimitiveGroups, landingPrimitives } from "./content";
 
 type PrimitiveId = (typeof landingPrimitives)[number]["id"];
 
-// The grid has six tile columns on wide screens, three on tablets, and two on phones. Empty cells close each band's last
-// row, so every band ends on a full row of hairlines.
 const bands = landingPrimitiveGroups.map((group, bandIndex) => {
   const tiles = group.ids.map((id) => landingPrimitives.find((primitive) => primitive.id === id)!);
   const count = tiles.length;
