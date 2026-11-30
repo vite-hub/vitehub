@@ -232,9 +232,7 @@ export type RuntimePostgresDatabase<
 > = PgAsyncDatabase<PgQueryResultHKT, TRelations> & {
   /**
    * The client of the driver: the `sql` function of postgres.js, a `pg` Pool for `driver: "node-postgres"`, or a PGlite
-   * instance for `driver: "pglite"`. The generated `DatabaseRegistry` types it from `driver`. In development, a Database
-   * without `driver` that has no `connection.url` and no PG* variables runs on PGlite, so `$client` is then a PGlite
-   * instance while its type stays the client of postgres.js or `pg`.
+   * instance for `driver: "pglite"`. In development, the type also permits PGlite when the connection can be absent.
    */
   readonly $client: TClient
   /**

@@ -72,7 +72,7 @@ function deferred<T extends object>(resolve: () => T, bindMethods = false): T {
       const target = resolve()
       const value: unknown = Reflect.get(target, property, target)
       // A Drizzle method reads its own instance through `this`.
-      return bindMethods && typeof value === "function" ? value.bind(target) : value
+      return bindMethods && property !== "$client" && typeof value === "function" ? value.bind(target) : value
     },
     getOwnPropertyDescriptor: (_, property) => {
       const descriptor = Reflect.getOwnPropertyDescriptor(resolve(), property)
@@ -108,12 +108,17 @@ type DefaultDatabaseName = "default" extends keyof RuntimeDatabaseRegistry
   ? "default"
   : true extends IsUnion<keyof RuntimeDatabaseRegistry> ? never : keyof RuntimeDatabaseRegistry
 
+type SeedDatabase<TDatabase> = TDatabase extends { readonly $client: unknown }
+  ? Omit<TDatabase, "$client"> & { readonly $client: unknown }
+  : TDatabase
+
 /**
  * The default export of a seed file, which `vitehub seed` runs. Name the database for its tables:
  * `export default (async ({ db, schema }) => { ... }) satisfies DatabaseSeed<"analytics">`.
+ * A Postgres seed's raw client is `unknown` because the seed target, not the server driver, selects it.
  */
 export type DatabaseSeed<Name extends keyof RuntimeDatabaseLookup = "default"> = (
-  context: Pick<RuntimeDatabaseLookup[Name], "db" | "schema">,
+  context: { db: SeedDatabase<RuntimeDatabaseLookup[Name]["db"]>, schema: RuntimeDatabaseLookup[Name]["schema"] },
 ) => Promise<void> | void
 
 /** Returns the default or only Database without a name; unknown or ambiguous names throw with the available choices. */

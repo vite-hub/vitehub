@@ -180,7 +180,7 @@ it("shares the Databases with the Node-loaded registry at Nitro dev startup", as
   }
 })
 
-it("loads the Nitro dev registry of a Postgres Database from a Definition that imports it", async () => {
+it.each(["pglite", "postgres.js"])("loads the Nitro dev registry with %s and preserves its raw client", async (driver) => {
   const root = await mkdtemp(join(packageRoot, ".vitest-nuxt-dev-postgres-"))
   const definitionFile = join(root, "server/databases/default.ts")
   const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
@@ -210,16 +210,27 @@ it("loads the Nitro dev registry of a Postgres Database from a Definition that i
     ].join("\n"))
     const entry = join(root, "query.mjs")
     await writeFile(entry, [
+      "import assert from 'node:assert/strict'",
       `import { read } from ${JSON.stringify(pathToFileURL(definitionFile).href)}`,
+      `import share, { db as generatedDb } from ${JSON.stringify(pathToFileURL(registry).href)}`,
+      "import { db as packageDb } from '@vite-hub/database'",
+      "share()",
       "const { db } = read()",
-      "const { rows } = await db.execute('select 1 as one')",
-      "await db.$client.close()",
-      "console.log(JSON.stringify(rows))",
+      "assert.equal(generatedDb.$client, db.$client)",
+      "assert.equal(packageDb.$client, db.$client)",
+      ...(driver === "pglite" ? [
+        "const { rows } = await db.execute('select 1 as one')",
+        "assert.deepEqual(rows, [{ one: 1 }])",
+        "await generatedDb.$client.close()",
+      ] : [
+        "assert.equal(typeof generatedDb.$client.unsafe, 'function')",
+        "assert.equal(typeof packageDb.$client.unsafe, 'function')",
+        "await generatedDb.$client.end()",
+      ]),
     ].join("\n"))
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "DATABASE_URL" && !(postgresEnvNames as readonly string[]).includes(name)))
-    const { stdout } = await execFileAsync(process.execPath, [entry], { cwd: root, env })
-
-    expect(JSON.parse(stdout.trim().split("\n").at(-1)!)).toEqual([{ one: 1 }])
+    if (driver === "postgres.js") env.DATABASE_URL = "postgres://localhost/app"
+    await execFileAsync(process.execPath, [entry], { cwd: root, env })
   }
   finally {
     await rm(root, { recursive: true, force: true })

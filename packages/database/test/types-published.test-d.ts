@@ -8,7 +8,7 @@ import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { describe, expectTypeOf, it } from "vitest"
 
 import type { PGlite } from "@electric-sql/pglite"
-import type { DatabaseDefinition, DatabaseNuxtIntegrationOptions, PostgresDatabaseDefinition, RuntimePostgresDatabase, SchemaRelations, WithIdempotencyErrorCode } from "@vite-hub/database"
+import type { DatabaseDefinition, DatabaseNuxtIntegrationOptions, DatabaseSeed, PostgresDatabaseDefinition, RuntimePostgresDatabase, SchemaRelations, WithIdempotencyErrorCode } from "@vite-hub/database"
 import type { Result } from "@vite-hub/runtime"
 import type { Pool } from "pg"
 import type { Sql } from "postgres"
@@ -127,6 +127,11 @@ describe("published package types", () => {
     expectTypeOf(useDatabase("pgliteReports").db.$client.query).toBeFunction()
     // @ts-expect-error A postgres.js client is not a `pg` Pool.
     void useDatabase("postgresReports").db.$client.totalCount
+  })
+
+  it("keeps the seed client unknown regardless of the server driver", () => {
+    expectTypeOf<Parameters<DatabaseSeed<"postgresReports">>[0]["db"]["$client"]>().toEqualTypeOf<unknown>()
+    expectTypeOf<Parameters<DatabaseSeed<"nodePostgresReports">>[0]["db"]["$client"]>().toEqualTypeOf<unknown>()
   })
 
   it("keeps the relations of defineDatabase on the Definition", () => {
