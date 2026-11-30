@@ -77,6 +77,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "The default Agent Invocation journal has no D1 binding or libSQL URL. It keeps records in Worker memory and loses its records when the isolate stops.",
       fix: "Configure a D1 binding on the `default` or only Database Definition, or set `agent.invocations.databaseUrl` to a remote libSQL URL.",
     },
+    VITE_HUB_BROWSER_PROVIDER_FROM_ENV: {
+      why: ({ host }: { host: string }) => `The ${host} host has no built-in Browser provider, so Browser runs only where the server finds one at runtime. Until then, \`isBrowserAvailable()\` returns false and a Browser call throws BROWSER_UNAVAILABLE.`,
+      fix: "Set `BROWSER_CDP_URL` to the WebSocket URL of a remote Chromium, or `BROWSER_EXECUTABLE_PATH` to an installed Chromium, where the server runs. Or build with `host: \"cloudflare\"` to use Cloudflare Browser Run.",
+    },
     VITE_HUB_CACHE_STALE_IF_ERROR_INVALID: {
       why: ({ value }: { value: string }) => `\`staleIfError\` is the number of seconds after \`maxAge\` during which a failed call returns the stored value, but it is ${value}.`,
       fix: "Pass a number of seconds that is 0 or more, such as `staleIfError: 86400` for one day. Remove `staleIfError` to return the error at once.",
@@ -472,10 +476,6 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_R0087: {
       ...dynamicError,
       fix: "Remove `agent.runtime: \"deno\"` from `vitehub()` to run Agents in the Nitro server of the Deno host, or deploy the Deno Agent runtime to another host.",
-    },
-    VITE_HUB_R0088: {
-      ...dynamicError,
-      fix: "Set `host: \"cloudflare\"` in `vitehub()`, or remove `browser`.",
     },
     VITE_HUB_R0089: {
       ...dynamicError,
