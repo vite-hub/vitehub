@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-connection-status",
+  "type": "registry:block",
+  "title": "Connection status example",
+  "description": "Every connection state.",
+  "registryDependencies": [
+    "@vitehub/connection-status"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-connection-status/ConnectionStatusExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel } from \"../connection-status/index.ts\";\n</script>\n\n<template>\n  <div data-slot=\"example-connection-status\" style=\"display: flex; flex-direction: column; gap: 0.5rem\">\n    <ConnectionStatus status=\"connecting\" />\n    <ConnectionStatus status=\"connected\" />\n    <ConnectionStatus status=\"connected\">\n      <template #default=\"{ state }\">\n        <ConnectionStatusIndicator />\n        <ConnectionStatusLabel>{{ state === \"connected\" ? \"Live\" : state }}</ConnectionStatusLabel>\n      </template>\n    </ConnectionStatus>\n  </div>\n</template>\n"
+    }
+  ]
+}

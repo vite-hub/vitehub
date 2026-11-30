@@ -4,9 +4,9 @@ import { join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 
-import { VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite"
+import { VITEHUB_ENV_SERVER, VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite"
 
-import { hubWebhooks, webhooksDevelopmentKeyFile, webhooksGeneratedFiles } from "../src/vite.ts"
+import { hubWebhooks, readWebhookVariableNames, webhooksDevelopmentKeyFile, webhooksGeneratedFiles } from "../src/vite.ts"
 
 import type { HubWebhooksOptions } from "../src/vite.ts"
 
@@ -135,5 +135,65 @@ describe("member endpoints at build time", () => {
     await configure(root, { database: true }, [sendPlugin], "serve")
     await expect(readFile(webhooksDevelopmentKeyFile(root), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
     expect(await readFile(webhooksGeneratedFiles(root).registry, "utf8")).not.toContain("explicit-key")
+  })
+})
+
+describe("webhook Server Env", () => {
+  it("reads only effective literals from the default webhook definition", () => {
+    expect(readWebhookVariableNames(`
+      defineWebhook({ url: "OTHER_URL", secret: "OTHER_SECRET" })
+      export default defineWebhook({ /* url: "OLD_URL" */ "url": ("REAL_URL"), secret: "SECRET_" + suffix })
+    `)).toEqual({ url: "REAL_URL" })
+    expect(readWebhookVariableNames(`
+      export default defineWebhook({ url: "OLD_URL", ...overrides, secret: "SECRET", [key]: value, ["url"]: \`REAL_URL\` })
+    `)).toEqual({ url: "REAL_URL" })
+    expect(readWebhookVariableNames(`
+      export default defineWebhook({ url: "OLD_URL", url: otherUrl, secret: "SECRET", ...overrides })
+    `)).toEqual({})
+  })
+
+  it("declares the URL and secret variables of each webhook for Server Env", async () => {
+    const { describeServerEnv } = await import("@vite-hub/env/server")
+    const { createRuntimeEnvRegistry, hubEnv } = await import("@vite-hub/env/vite")
+    const root = await project({
+      "server/webhooks/feedback.ts": "import { defineWebhook } from \"vite-hub/webhooks\"\nexport default defineWebhook({ url: \"FEEDBACK_WEBHOOK_URL\", secret: 'FEEDBACK_WEBHOOK_SECRET', debounce: \"10s\" })\n",
+      "server/webhooks/slack-alerts.ts": "import { defineWebhook } from \"vite-hub/webhooks\"\nconst url = \"ALERTS_URL\"\nexport default defineWebhook({ url, secret: \"ALERTS_SECRET\" })\n",
+    })
+    const { config } = await configure(root, { database: true, queue: true }, [])
+    const declarations = hubEnv({ server: { appName: "Feedback" } }).api.resolveDeclarations(config)
+    const entries = describeServerEnv(createRuntimeEnvRegistry(declarations?.server)).entries
+    expect(entries.filter(entry => entry.path?.startsWith("env.server.webhooks."))).toEqual([
+      { path: "env.server.webhooks.feedback.url", description: "The receiver URL of the feedback webhook.", names: ["FEEDBACK_WEBHOOK_URL"], source: "env", secret: true, required: false, hasDefault: false, type: "string" },
+      { path: "env.server.webhooks.feedback.secret", description: "Signs the feedback webhook. The receiver checks the signature with it.", names: ["FEEDBACK_WEBHOOK_SECRET"], source: "env", secret: true, required: false, hasDefault: false, type: "string" },
+      { path: "env.server.webhooks.slack-alerts.secret", description: "Signs the slack-alerts webhook. The receiver checks the signature with it.", names: ["ALERTS_SECRET"], source: "env", secret: true, required: false, hasDefault: false, type: "string" },
+    ])
+    expect(entries.map(entry => entry.path)).toContain("env.server.appName")
+  })
+
+  it("preserves each webhook and its untouched fields when an app overrides one field", async () => {
+    const { describeServerEnv } = await import("@vite-hub/env/server")
+    const { createRuntimeEnvRegistry, env, hubEnv } = await import("@vite-hub/env/vite")
+    const root = await project({
+      "server/webhooks/stripe-v2.ts": "export default defineWebhook({ url: 'STRIPE_V2_URL', secret: 'STRIPE_V2_SECRET' })",
+      "server/webhooks/stripe-v-2.ts": "export default defineWebhook({ url: 'STRIPE_OTHER_URL', secret: 'STRIPE_OTHER_SECRET' })",
+    })
+    const { config } = await configure(root, { database: true, queue: true }, [])
+    const declarations = hubEnv({ server: { webhooks: { "stripe-v2": {
+      secret: env({ source: env.source("STRIPE_V2_SECRET", { canonical: false }), secret: true, description: "Required signing secret." }),
+    } } } }).api.resolveDeclarations(config)
+    const entries = describeServerEnv(createRuntimeEnvRegistry(declarations?.server)).entries
+    expect(entries).toHaveLength(4)
+    expect(entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "env.server.webhooks.stripe-v2.secret", names: ["STRIPE_V2_SECRET"], description: "Required signing secret.", required: true }),
+      expect.objectContaining({ path: "env.server.webhooks.stripe-v2.url", names: ["STRIPE_V2_URL"] }),
+      expect.objectContaining({ path: "env.server.webhooks.stripe-v-2.secret", names: ["STRIPE_OTHER_SECRET"] }),
+      expect.objectContaining({ path: "env.server.webhooks.stripe-v-2.url", names: ["STRIPE_OTHER_URL"] }),
+    ]))
+  })
+
+  it("declares nothing without webhook files", async () => {
+    const root = await project()
+    const { config } = await configure(root, { database: true, queue: true }, [sendPlugin])
+    expect(Reflect.get(config, VITEHUB_ENV_SERVER)).toBeUndefined()
   })
 })

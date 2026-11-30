@@ -12,6 +12,7 @@ import type { ServerEnvInspectionEntry, ServerEnvInspectionStatus } from "../typ
 export interface EnvInspectEntry {
   /** The declaration path, such as `env.server.stripe.key`. */
   path?: string
+  description?: string
   /** The host variable names that the declaration reads, in read order. */
   names?: readonly string[]
   /** The host variable name that supplied the value. */
@@ -40,12 +41,13 @@ export interface EnvInspectResult {
 function entryOf(entry: ServerEnvInspectionEntry): EnvInspectEntry {
   return {
     ...(entry.path === undefined ? {} : { path: entry.path }),
+    ...(entry.description === undefined ? {} : { description: entry.description }),
     ...(entry.names === undefined ? {} : { names: [...entry.names] }),
     ...(entry.name === undefined ? {} : { name: entry.name }),
     source: entry.source,
     ...(entry.provider === undefined ? {} : { provider: entry.provider }),
     required: entry.required,
-    secret: entry.masked,
+    secret: entry.secret,
     status: entry.status,
     blocking: isBlockingServerEnvEntry(entry),
     ...(entry.conflict ? { conflict: true as const } : {}),
