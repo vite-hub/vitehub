@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent } from "vue";
 
-import type { DropdownMenuItem } from "@nuxt/ui";
 import type { ConsoleAppIdentity } from "../client/app-identity";
 import type { ConsoleProjectStatus } from "../client/project-session";
 import type { ConsoleLinkedProject } from "../client/projects";
@@ -10,6 +9,9 @@ import { canManageConsoleProjects, checkConsoleProjects, showConsoleAccountPage,
 import { consoleSidebarOpen } from "../client/sidebar";
 import ConsoleAppLogo from "./console-app-logo.vue";
 import Icon from "./console-icon.vue";
+import ConsoleMenu from "./console-menu.vue";
+import type { ConsoleMenuItem } from "./console-overlay";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 // Only an `account` Console shows it, so it loads with the Better Auth client.
 const ConsoleAccountLink = defineAsyncComponent(() => import("./console-account-link.vue"));
@@ -36,8 +38,8 @@ function status(project: ConsoleLinkedProject): ConsoleProjectStatus {
   return projects.statuses.value[project.id] ?? "checking";
 }
 
-const items = computed<DropdownMenuItem[][]>(() => [
-  projects.projects.value.map((project): DropdownMenuItem => {
+const items = computed<ConsoleMenuItem[][]>(() => [
+  projects.projects.value.map((project): ConsoleMenuItem => {
     const identity = consoleAppIdentity(project);
     return {
       label: identity.name,
@@ -60,17 +62,17 @@ function onOpen(open: boolean): void {
   if (open) void checkConsoleProjects();
 }
 
-function projectOf(item: DropdownMenuItem): ConsoleLinkedProject | undefined {
+function projectOf(item: ConsoleMenuItem): ConsoleLinkedProject | undefined {
   const project: unknown = Reflect.get(item, "project");
   return projects.projects.value.find(entry => entry === project);
 }
 
-function identityOf(item: DropdownMenuItem): ConsoleAppIdentity {
+function identityOf(item: ConsoleMenuItem): ConsoleAppIdentity {
   const project = projectOf(item);
   return project ? consoleAppIdentity(project) : props.app;
 }
 
-function attention(item: DropdownMenuItem): string | undefined {
+function attention(item: ConsoleMenuItem): string | undefined {
   const project = projectOf(item);
   return project ? statusLabels[status(project)] : undefined;
 }
@@ -79,14 +81,14 @@ const label = computed(() => `Switch app. Current: ${props.app.name}${props.app.
 </script>
 
 <template>
-  <UDropdownMenu
+  <ConsoleMenu
     v-if="switcher"
     :items="items"
     :content="{ side: 'bottom', align: 'start', sideOffset: 4 }"
-    :ui="{ content: consoleSidebarOpen ? 'vitehub-app-menu w-(--reka-dropdown-menu-trigger-width)' : 'vitehub-app-menu w-62', itemDescription: 'truncate' }"
+    :ui="{ content: consoleSidebarOpen ? 'vitehub-app-menu w-(--anchor-width)' : 'vitehub-app-menu w-62', itemDescription: 'truncate' }"
     @update:open="onOpen"
   >
-    <UTooltip text="Switch app" :content="{ side: 'right', sideOffset: 10 }" :disabled="consoleSidebarOpen">
+    <ConsoleTooltip text="Switch app" side="right" :side-offset="10" :disabled="consoleSidebarOpen">
       <button type="button" class="vitehub-app-tile" :aria-label="label">
         <ConsoleAppLogo :app="app" class="vitehub-app-tile__logo" />
         <span class="vitehub-app-tile__text">
@@ -95,15 +97,15 @@ const label = computed(() => `Switch app. Current: ${props.app.name}${props.app.
         </span>
         <Icon name="i-lucide-chevrons-up-down" class="vitehub-app-tile__chevron" aria-hidden="true" />
       </button>
-    </UTooltip>
+    </ConsoleTooltip>
 
     <template #app-leading="{ item }">
       <ConsoleAppLogo :app="identityOf(item)" />
     </template>
     <template #app-trailing="{ item }">
-      <UTooltip v-if="attention(item)" :text="attention(item)">
+      <ConsoleTooltip v-if="attention(item)" :text="attention(item)">
         <span class="vitehub-app-menu__dot" aria-hidden="true" />
-      </UTooltip>
+      </ConsoleTooltip>
       <span v-if="attention(item)" class="sr-only">{{ attention(item) }}</span>
       <span class="vitehub-app-menu__check">
         <template v-if="projectOf(item)?.id === current?.id">
@@ -112,9 +114,9 @@ const label = computed(() => `Switch app. Current: ${props.app.name}${props.app.
         </template>
       </span>
     </template>
-  </UDropdownMenu>
+  </ConsoleMenu>
 
-  <UTooltip v-else :text="app.name" :content="{ side: 'right', sideOffset: 10 }" :disabled="consoleSidebarOpen">
+  <ConsoleTooltip v-else :text="app.name" side="right" :side-offset="10" :disabled="consoleSidebarOpen">
     <div class="vitehub-app-tile is-static">
       <ConsoleAppLogo :app="app" class="vitehub-app-tile__logo" />
       <span class="vitehub-app-tile__text">
@@ -122,7 +124,7 @@ const label = computed(() => `Switch app. Current: ${props.app.name}${props.app.
         <span v-if="app.host && app.host !== app.name" class="vitehub-app-tile__host">{{ app.host }}</span>
       </span>
     </div>
-  </UTooltip>
+  </ConsoleTooltip>
 
   <ConsoleAccountLink v-if="switcher" v-model:open="projects.linkOpen.value" />
 </template>

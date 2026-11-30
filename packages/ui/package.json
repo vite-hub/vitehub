@@ -43,6 +43,11 @@
       "import": "./dist/diffs.js",
       "default": "./dist/diffs.js"
     },
+    "./editor": {
+      "types": "./dist/editor.d.ts",
+      "import": "./dist/editor.js",
+      "default": "./dist/editor.js"
+    },
     "./file-tree": {
       "types": "./dist/file-tree.d.ts",
       "import": "./dist/file-tree.js",
@@ -57,6 +62,11 @@
       "types": "./dist/highlight.d.ts",
       "import": "./dist/highlight.js",
       "default": "./dist/highlight.js"
+    },
+    "./markdown": {
+      "types": "./dist/markdown.d.ts",
+      "import": "./dist/markdown.js",
+      "default": "./dist/markdown.js"
     },
     "./markdown-editor": {
       "types": "./dist/markdown-editor.d.ts",
@@ -114,6 +124,7 @@
     "test:browser": "vp run --cache -t @vite-hub/ui#build && node --test test/browser/workspace.browser.mjs",
     "test:bridge": "node --test test/browser/tailwind-bridge.browser.mjs",
     "test:kit-parts": "node --test test/browser/kit-parts.browser.mjs",
+    "test:form-parts": "node --test test/browser/form-parts.browser.mjs",
     "test:parity": "node --test test/browser/parity.browser.mjs",
     "test:anchored": "node --test test/browser/anchored.browser.mjs",
     "test:comment-send": "node --test test/browser/comment-send.browser.mjs",

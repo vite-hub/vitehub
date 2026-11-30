@@ -23,7 +23,6 @@ vi.mock("../src/console/runtime/components/console-state.vue", async () => {
 import ConsoleDefinitions from "../src/console/runtime/components/console-definitions.vue"
 
 const slot = { template: "<div><slot /></div>" }
-const UEmpty = defineComponent({ props: { title: String }, setup: props => () => h("section", { "data-empty": "" }, props.title) })
 const UDashboardSidebar = defineComponent({
   setup: (_props, { slots }) => () => h("aside", [slots.header?.({ collapsed: false }), slots.default?.({ collapsed: false })]),
 })
@@ -36,7 +35,7 @@ it("shows a Definition catalog load failure in the page", async () => {
       plugins: [router],
       stubs: {
         ConsolePageHeader: slot, UButton: true, UDashboardPanel: slot,
-        UDashboardSidebar, UEmpty, UIcon: true, USkeleton: true, USlideover: true, UTooltip: slot,
+        UDashboardSidebar, UIcon: true, ConsoleDialog: true, UTooltip: slot,
       },
     },
     props: {
@@ -50,6 +49,6 @@ it("shows a Definition catalog load failure in the page", async () => {
   })
   await flushPromises()
   expect(wrapper.findAll("[data-state]").map(state => [state.attributes("data-state"), state.text()])).toEqual([["page", "Couldn't load Workflows"]])
-  expect(wrapper.find("[data-empty]").exists()).toBe(false)
+  expect(wrapper.find("[data-slot=empty]").exists()).toBe(false)
   wrapper.unmount()
 })

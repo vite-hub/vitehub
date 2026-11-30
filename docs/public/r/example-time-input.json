@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-time-input",
+  "type": "registry:block",
+  "title": "Time input example",
+  "description": "Time inputs with v-model, a 24 hour cycle and seconds.",
+  "registryDependencies": [
+    "@vitehub/time-input"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-time-input/TimeInputExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { TimeInput } from \"../time-input/index.ts\";\nimport { ref } from \"vue\";\n\nconst at = ref<string | null>(\"09:30\");\n</script>\n\n<template>\n  <div data-slot=\"example-time-input\" style=\"display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem\">\n    <TimeInput v-model=\"at\" :hour-cycle=\"24\" aria-label=\"Run at\" />\n    <TimeInput granularity=\"second\" size=\"sm\" aria-label=\"Timeout\" />\n  </div>\n</template>\n"
+    }
+  ]
+}

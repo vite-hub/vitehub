@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "@vite-hub/ui";
 import { computed, ref, watch } from "vue";
 
@@ -9,7 +10,10 @@ import { consoleAddPrimitiveOpen } from "../client/sidebar";
 import { useConsoleToast } from "../client/toast";
 import { consolePrimitives } from "../sections";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
 
 /**
  * Lists the primitives that the app does not use yet. A chosen primitive shows a prompt for a coding agent first, and
@@ -49,7 +53,7 @@ function copyFailed(): void {
 </script>
 
 <template>
-  <UModal
+  <ConsoleDialog
     v-model:open="consoleAddPrimitiveOpen"
     :title="title"
     :description="chosen ? chosen.pitch : 'Pick one. The Console gives you a prompt for your coding agent.'"
@@ -92,7 +96,7 @@ function copyFailed(): void {
 
       <div v-else class="grid">
         <div class="px-4 pb-1 pt-4 sm:px-6">
-          <UInput
+          <ConsoleInput
             v-model="query"
             icon="i-lucide-search"
             placeholder="Filter"
@@ -134,11 +138,11 @@ function copyFailed(): void {
 
     <template v-if="chosen" #footer>
       <div class="flex w-full items-center justify-between gap-2">
-        <UButton color="neutral" variant="ghost" icon="i-lucide-arrow-left" label="Back" @click="choose(undefined)" />
-        <UButton color="neutral" variant="outline" trailing-icon="i-lucide-arrow-up-right" label="Docs" :to="chosen.docs" target="_blank" rel="noreferrer" />
+        <Button data-variant="ghost" data-size="sm" @click="choose(undefined)"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /><span data-slot="label">Back</span></Button>
+        <a data-slot="button" data-variant="outline" data-size="sm" :href="chosen.docs" target="_blank" rel="noreferrer"><span data-slot="label">Docs</span><Icon name="i-lucide-arrow-up-right" data-slot="trailingIcon" /></a>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>
 
 <style>

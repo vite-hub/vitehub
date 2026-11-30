@@ -1,0 +1,510 @@
+/*
+ * Console form controls on ui-sdk parts: `ConsoleField`, `ConsoleInput`, `ConsoleTextarea`, `ConsoleSelect`,
+ * `ConsoleSwitch`, `ConsoleCheckbox`, `ConsoleRadioGroup`, `ConsolePopover`, and the number, date, time, tags and
+ * calendar controls of the schema form. The classes are the ones that Nuxt UI drew with the `vitehubTheme` app config,
+ * so the Console looks the same. The rules select `data-console`, not `data-slot`, which ui-sdk sets on its own parts.
+ * They sit in `components`, so classes on an element still win, as the `class` and `ui` props of Nuxt UI did.
+ * theme.css draws the focus ring and its error color. Error text uses `--vh-text-error`, the darker shade that
+ * theme.css gives the `text-error` class.
+ */
+@layer components {
+  /* Field */
+  [data-console="field"] {
+    @apply text-sm;
+  }
+
+  [data-console="field-label-wrapper"] {
+    @apply flex content-center items-center justify-between gap-1;
+  }
+
+  [data-console="field-label"] {
+    @apply block font-medium text-default;
+  }
+
+  [data-console="field-label"][data-required] {
+    @apply after:ms-0.5 after:text-error after:content-['*'];
+  }
+
+  :is([data-console="field-description"], [data-console="field-hint"]) {
+    @apply text-muted;
+  }
+
+  [data-console="field-container"] {
+    @apply relative mt-1;
+  }
+
+  [data-console="field-error"] {
+    @apply mt-2;
+    color: var(--vh-text-error);
+  }
+
+  [data-console="field-error"][data-empty] {
+    @apply mt-0;
+  }
+
+  [data-console="field-help"] {
+    @apply mt-2 text-muted;
+  }
+
+  /* Input and textarea */
+  :is([data-console="input"], [data-console="textarea"], [data-console="number-input"]) {
+    @apply relative inline-flex items-center;
+  }
+
+  :is([data-console="input-control"], [data-console="textarea-control"], [data-console="number-control"]) {
+    @apply w-full appearance-none gap-1.5 rounded-md border-0 px-2.5 py-1.5 text-sm/4 text-highlighted transition-colors placeholder:text-dimmed disabled:cursor-not-allowed disabled:opacity-75 pointer-coarse:text-base md:text-sm/4;
+  }
+
+  [data-console="textarea-control"] {
+    @apply md:text-xs;
+  }
+
+  [data-console="input"][data-size="md"] > [data-console="input-control"] {
+    @apply text-base/5 md:text-sm;
+  }
+
+  [data-console="input"][data-size="lg"] > [data-console="input-control"] {
+    @apply gap-2 px-3 py-2 text-base/5 md:text-sm;
+  }
+
+  [data-console="input"][data-leading] > [data-console="input-control"] {
+    @apply ps-8;
+  }
+
+  [data-console="input"][data-trailing] > [data-console="input-control"] {
+    @apply pe-8;
+  }
+
+  :is([data-console="input"], [data-console="textarea"])[data-variant="outline"] > [data-console$="-control"] {
+    @apply bg-default ring ring-accented ring-inset;
+  }
+
+  :is([data-console="input"], [data-console="textarea"])[data-variant="ghost"] > [data-console$="-control"],
+  [data-console="number-control"] {
+    @apply bg-transparent hover:bg-elevated focus:bg-elevated disabled:bg-transparent dark:disabled:bg-transparent;
+  }
+
+  :is([data-console="input"], [data-console="textarea"])[data-variant="none"] > [data-console$="-control"] {
+    @apply bg-transparent;
+  }
+
+  :is([data-console="input"], [data-console="textarea"])[data-variant="outline"] > [data-console$="-control"][data-invalid],
+  :is([data-console="input"], [data-console="textarea"])[data-variant="outline"][data-invalid] > [data-console$="-control"] {
+    @apply ring-error;
+  }
+
+  :is([data-console="input"], [data-console="textarea"])[data-variant="ghost"] > [data-console$="-control"][data-invalid],
+  :is([data-console="input"], [data-console="textarea"])[data-variant="ghost"][data-invalid] > [data-console$="-control"],
+  [data-console="number-control"][data-invalid],
+  [data-console="number-input"][data-invalid] [data-console="number-control"] {
+    @apply ring ring-error ring-inset;
+  }
+
+  :is([data-console="input-leading"], [data-console="input-trailing"]) {
+    @apply absolute inset-y-0 flex items-center;
+  }
+
+  [data-console="input-leading"] {
+    @apply start-0 ps-2.5;
+  }
+
+  [data-console="input-trailing"] {
+    @apply end-0 pe-2.5;
+  }
+
+  [data-console="input"][data-size="lg"] > [data-console="input-leading"] {
+    @apply ps-3;
+  }
+
+  [data-console="input-icon"] {
+    @apply size-4 shrink-0 text-dimmed opacity-80;
+  }
+
+  [data-console="input"]:not([data-size="sm"]) [data-console="input-icon"] {
+    @apply size-5;
+  }
+
+  /* Number input of the schema form: chevrons at the end, stacked */
+  [data-console="number-control"] {
+    @apply pe-8;
+  }
+
+  :is([data-console="number-increment"], [data-console="number-decrement"]) {
+    @apply absolute end-0 flex scale-80 items-center pe-1;
+  }
+
+  [data-console="number-increment"] {
+    @apply top-0;
+  }
+
+  [data-console="number-decrement"] {
+    @apply bottom-0;
+  }
+
+  :is([data-console="number-increment"], [data-console="number-decrement"]) > button {
+    @apply inline-flex items-center gap-1 rounded-md px-1 py-0 text-xs font-medium text-muted transition-[color,background-color,box-shadow] duration-150 ease-out hover:text-default active:text-default disabled:cursor-not-allowed disabled:text-muted disabled:opacity-50 motion-reduce:transition-none;
+  }
+
+  :is([data-console="number-increment"], [data-console="number-decrement"]) [data-console="number-icon"] {
+    @apply size-4 shrink-0 opacity-80;
+  }
+
+  /* Select */
+  [data-console="select-trigger"] {
+    @apply relative inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 pe-8 text-sm/4 text-highlighted transition-colors disabled:cursor-not-allowed disabled:opacity-75 pointer-coarse:text-base md:text-sm/4;
+  }
+
+  [data-console="select-trigger"][data-size="md"] {
+    @apply pe-9 text-base/5 md:text-sm;
+  }
+
+  [data-console="select-trigger"][data-variant="outline"] {
+    @apply bg-default ring ring-accented ring-inset hover:bg-elevated disabled:bg-default;
+  }
+
+  [data-console="select-trigger"][data-variant="ghost"] {
+    @apply bg-transparent hover:bg-elevated focus:bg-elevated disabled:bg-transparent dark:disabled:bg-transparent;
+  }
+
+  [data-console="select-trigger"][data-variant="outline"][data-invalid] {
+    @apply ring-error;
+  }
+
+  [data-console="select-trigger"][data-variant="ghost"][data-invalid] {
+    @apply ring ring-error ring-inset;
+  }
+
+  [data-console="select-value"] {
+    @apply pointer-events-none truncate;
+  }
+
+  [data-console="select-value"][data-placeholder] {
+    @apply pointer-events-auto text-dimmed;
+  }
+
+  [data-console="select-trailing"] {
+    @apply absolute inset-y-0 end-0 flex items-center pe-2.5;
+  }
+
+  [data-console="select-trailing-icon"] {
+    @apply size-4 shrink-0 text-dimmed opacity-75;
+  }
+
+  [data-console="select-trigger"][data-size="md"] [data-console="select-trailing-icon"] {
+    @apply size-5;
+  }
+
+  [data-console="select-content"] {
+    @apply pointer-events-auto flex max-h-[min(15rem,var(--available-height,15rem))] w-(--anchor-width) origin-(--transform-origin) flex-col overflow-hidden rounded-xl bg-(--vh-floating) shadow-(--vh-shadow-floating) backdrop-blur-md;
+    z-index: 50;
+  }
+
+  [data-console="select-search"] {
+    @apply w-full border-0 border-b border-default bg-transparent px-2.5 py-1.5 text-sm/4 text-highlighted placeholder:text-dimmed pointer-coarse:text-base md:text-sm/4;
+  }
+
+  [data-console="select-viewport"] {
+    @apply relative flex-1 scroll-py-1 divide-y divide-default overflow-y-auto;
+  }
+
+  [data-console="select-group"] {
+    @apply isolate p-1;
+  }
+
+  [data-console="select-empty"] {
+    @apply p-2.5 text-center text-xs text-muted;
+  }
+
+  [data-console="select-item"] {
+    @apply relative flex w-full items-start gap-1.5 p-1.5 text-xs text-default outline-none transition-colors select-none before:absolute before:inset-px before:z-[-1] before:rounded-md before:transition-colors data-disabled:cursor-not-allowed data-disabled:opacity-75 data-highlighted:not-data-disabled:text-highlighted data-highlighted:not-data-disabled:before:bg-elevated/50;
+  }
+
+  [data-console="select-content"][data-size="md"] [data-console="select-item"] {
+    @apply text-sm;
+  }
+
+  [data-console="select-item-wrapper"] {
+    @apply flex min-w-0 flex-1 flex-col;
+  }
+
+  [data-console="select-item-label"] {
+    @apply truncate;
+  }
+
+  [data-console="select-item-description"] {
+    @apply truncate text-muted;
+  }
+
+  [data-console="select-item-trailing"] {
+    @apply ms-auto inline-flex items-center gap-1.5;
+  }
+
+  [data-console="select-item-icon"] {
+    @apply size-4 shrink-0 opacity-75;
+  }
+
+  [data-console="select-content"][data-search] [data-console="select-item-icon"] {
+    @apply opacity-100;
+  }
+
+  /* Switch */
+  [data-console="switch"] {
+    @apply relative flex items-start;
+  }
+
+  [data-console="switch"][data-disabled] {
+    @apply opacity-75;
+  }
+
+  [data-console="switch-container"] {
+    @apply flex h-5 items-center;
+  }
+
+  [data-console="switch"]:is([data-size="sm"], [data-size="xs"]) > [data-console="switch-container"] {
+    @apply h-4;
+  }
+
+  [data-console="switch-base"] {
+    @apply inline-flex w-9 shrink-0 items-center rounded-full border-2 border-transparent bg-accented transition-[background] duration-200 ease-out data-checked:bg-primary data-disabled:cursor-not-allowed;
+  }
+
+  [data-console="switch"][data-size="sm"] [data-console="switch-base"] {
+    @apply w-8;
+  }
+
+  [data-console="switch"][data-size="xs"] [data-console="switch-base"] {
+    @apply w-7;
+  }
+
+  [data-console="switch-thumb"] {
+    @apply pointer-events-none flex size-4 scale-75 translate-x-0 items-center justify-center rounded-full bg-default shadow-lg ring-0 transition-none duration-200 ease-out motion-reduce:transition-none rtl:-translate-x-0;
+  }
+
+  [data-console="switch-base"][data-checked] > [data-console="switch-thumb"] {
+    @apply scale-100 translate-x-4 rtl:-translate-x-4;
+  }
+
+  [data-console="switch"][data-size="sm"] [data-console="switch-thumb"] {
+    @apply size-3.5;
+  }
+
+  [data-console="switch"][data-size="sm"] [data-console="switch-base"][data-checked] > [data-console="switch-thumb"] {
+    @apply translate-x-3.5 rtl:-translate-x-3.5;
+  }
+
+  [data-console="switch"][data-size="xs"] [data-console="switch-thumb"] {
+    @apply size-3;
+  }
+
+  [data-console="switch"][data-size="xs"] [data-console="switch-base"][data-checked] > [data-console="switch-thumb"] {
+    @apply translate-x-3 rtl:-translate-x-3;
+  }
+
+  /* A pressed switch stretches its thumb, as Nuxt UI's `group-active` classes did. */
+  [data-console="switch-base"]:active > [data-console="switch-thumb"] {
+    @apply w-5;
+  }
+
+  [data-console="switch-base"][data-checked]:active > [data-console="switch-thumb"] {
+    @apply translate-x-3 rtl:-translate-x-3;
+  }
+
+  [data-console="switch"][data-size="sm"] [data-console="switch-base"]:active > [data-console="switch-thumb"] {
+    @apply w-4;
+  }
+
+  [data-console="switch"][data-size="sm"] [data-console="switch-base"][data-checked]:active > [data-console="switch-thumb"] {
+    @apply translate-x-3 rtl:-translate-x-3;
+  }
+
+  [data-console="switch"][data-size="xs"] [data-console="switch-base"]:active > [data-console="switch-thumb"] {
+    @apply w-3.5;
+  }
+
+  [data-console="switch"][data-size="xs"] [data-console="switch-base"][data-checked]:active > [data-console="switch-thumb"] {
+    @apply translate-x-2.5 rtl:-translate-x-2.5;
+  }
+
+  [data-console="switch-wrapper"] {
+    @apply ms-2 text-sm;
+  }
+
+  [data-console="switch"]:is([data-size="sm"], [data-size="xs"]) > [data-console="switch-wrapper"] {
+    @apply text-xs;
+  }
+
+  :is([data-console="switch-label"], [data-console="checkbox-label"], [data-console="radio-label"]) {
+    @apply block font-medium text-default;
+  }
+
+  [data-console="switch"][data-disabled] [data-console="switch-label"] {
+    @apply cursor-not-allowed;
+  }
+
+  /* Checkbox */
+  [data-console="checkbox"] {
+    @apply relative flex flex-row items-start;
+  }
+
+  [data-console="checkbox"][data-disabled] {
+    @apply opacity-75;
+  }
+
+  :is([data-console="checkbox-container"], [data-console="radio-container"]) {
+    @apply flex h-5 items-center;
+  }
+
+  [data-console="checkbox-base"] {
+    @apply size-4 overflow-hidden rounded-sm ring ring-accented ring-inset data-disabled:cursor-not-allowed;
+  }
+
+  [data-console="checkbox-indicator"] {
+    @apply flex size-full items-center justify-center bg-primary text-inverted;
+  }
+
+  [data-console="checkbox-icon"] {
+    @apply size-3.5 shrink-0;
+  }
+
+  [data-console="checkbox-wrapper"] {
+    @apply ms-2 w-full text-sm;
+  }
+
+  :is([data-console="checkbox-description"], [data-console="radio-description"]) {
+    @apply text-muted;
+  }
+
+  /* Radio group */
+  [data-console="radio-group"] {
+    @apply relative;
+  }
+
+  [data-console="radio-fieldset"] {
+    @apply flex flex-col gap-1;
+  }
+
+  [data-console="radio-group"][data-orientation="horizontal"] > [data-console="radio-fieldset"] {
+    @apply flex-row flex-wrap gap-x-2 gap-y-1;
+  }
+
+  [data-console="radio-item"] {
+    @apply flex flex-row items-start text-sm;
+  }
+
+  [data-console="radio-group"][data-variant="card"] [data-console="radio-item"] {
+    @apply rounded-lg border border-default p-3.5 transition-colors has-focus-visible:z-[1] has-data-checked:border-primary/50 has-data-checked:bg-primary/10 not-has-disabled:has-focus-visible:border-primary hover:not-has-disabled:not-has-aria-disabled:not-has-focus-visible:not-has-data-checked:z-[1] hover:not-has-disabled:not-has-aria-disabled:not-has-focus-visible:not-has-data-checked:border-accented hover:not-has-disabled:not-has-aria-disabled:not-has-focus-visible:not-has-data-checked:bg-elevated/50;
+  }
+
+  [data-console="radio-base"] {
+    @apply size-4 overflow-hidden rounded-full ring ring-accented ring-inset;
+  }
+
+  [data-console="radio-indicator"] {
+    @apply flex size-full items-center justify-center bg-primary after:size-1.5 after:rounded-full after:bg-default;
+  }
+
+  [data-console="radio-wrapper"] {
+    @apply ms-2 w-full;
+  }
+
+  /* Date and time inputs of the schema form */
+  [data-console="date-input"] {
+    @apply relative inline-flex items-center gap-0.5 rounded-md bg-transparent px-2.5 py-1.5 text-sm/4 text-highlighted transition-colors select-none hover:bg-elevated has-focus:bg-elevated disabled:bg-transparent md:text-xs dark:disabled:bg-transparent;
+  }
+
+  [data-console="date-input"][data-invalid] {
+    @apply ring ring-error ring-inset;
+  }
+
+  [data-console="date-input"][data-trailing] {
+    @apply pe-8;
+  }
+
+  [data-console="date-segment"] {
+    @apply rounded-sm border-0 bg-transparent px-0.5 text-center tabular-nums outline-hidden transition-colors placeholder:text-dimmed focus:bg-elevated aria-invalid:text-error data-disabled:cursor-not-allowed data-disabled:opacity-75;
+    field-sizing: content;
+  }
+
+  [data-console="date-input"]:hover [data-console="date-segment"]:focus {
+    @apply bg-accented;
+  }
+
+  [data-console="date-literal"] {
+    @apply text-muted;
+  }
+
+  [data-console="date-trailing"] {
+    @apply absolute inset-y-0 end-0 flex items-center pe-2.5;
+  }
+
+  /* Tags input of the schema form */
+  [data-console="tags-input"] {
+    @apply relative inline-flex flex-wrap items-center gap-1.5 rounded-md bg-transparent px-2.5 py-1.5 text-sm/4 text-highlighted transition-colors hover:bg-elevated has-focus:bg-elevated pointer-coarse:text-base md:text-sm/4 dark:disabled:bg-transparent;
+  }
+
+  [data-console="tags-input"][data-invalid] {
+    @apply ring ring-error ring-inset;
+  }
+
+  [data-console="tags-item"] {
+    @apply inline-flex items-center gap-0.5 rounded-sm bg-elevated px-1.5 py-0.5 text-[10px]/3 font-medium wrap-anywhere text-default ring ring-accented ring-inset data-disabled:cursor-not-allowed data-disabled:opacity-75 data-highlighted:bg-accented;
+  }
+
+  [data-console="tags-delete"] {
+    @apply inline-flex items-center rounded-xs text-dimmed transition-colors hover:bg-accented/75 hover:text-default disabled:pointer-events-none;
+  }
+
+  [data-console="tags-delete-icon"] {
+    @apply size-3 shrink-0;
+  }
+
+  [data-console="tags-control"] {
+    @apply flex-1 border-0 bg-transparent placeholder:text-dimmed disabled:cursor-not-allowed disabled:opacity-75;
+  }
+
+  /* Calendar of the schema form */
+  [data-console="calendar-header"] {
+    @apply flex items-center justify-between;
+  }
+
+  [data-console="calendar-heading"] {
+    @apply block min-w-0 flex-1 truncate p-1.5 text-center text-sm font-medium;
+  }
+
+  [data-console="calendar-nav"] {
+    @apply inline-flex items-center rounded-md p-1.5 text-xs font-medium text-default transition-[color,background-color,box-shadow] duration-150 ease-out hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none;
+  }
+
+  [data-console="calendar-nav"] > [data-console="calendar-nav-icon"] {
+    @apply size-4 shrink-0;
+  }
+
+  [data-console="calendar-grid"] {
+    @apply mt-4 w-full space-y-1 border-collapse select-none;
+  }
+
+  [data-console="calendar-weekdays"] {
+    @apply mb-1 grid w-full grid-cols-7;
+  }
+
+  [data-console="calendar-weekday"] {
+    @apply rounded-md text-center text-xs text-primary;
+  }
+
+  [data-console="calendar-weeks"] {
+    @apply grid;
+  }
+
+  [data-console="calendar-weeks"] > * {
+    @apply grid grid-cols-7 place-items-center;
+  }
+
+  [data-console="calendar-day"] {
+    @apply relative m-0.5 flex size-8 items-center justify-center rounded-full text-sm whitespace-nowrap transition hover:not-data-selected:bg-primary/20 data-disabled:text-muted data-highlighted:bg-primary/20 data-outside-view:text-muted data-selected:bg-primary data-selected:text-inverted data-today:font-semibold data-today:not-data-selected:text-primary data-unavailable:pointer-events-none data-unavailable:text-muted data-unavailable:line-through;
+  }
+}
+
+/* theme.css turns the ring of a focused tag or date field blue by class name; these fields have no Nuxt UI classes. */
+:is([data-console="date-input"], [data-console="tags-input"]):has(input:focus-visible, [contenteditable]:focus-visible, [role="spinbutton"]:focus-visible) {
+  --tw-ring-color: var(--vh-focus);
+}

@@ -1,8 +1,8 @@
-import { createRenderer, createSSRApp, defineComponent, h, nextTick, ref, ssrContextKey, type Component, type PropType } from "vue"
+import { createRenderer, createSSRApp, defineComponent, h, nextTick, ref, ssrContextKey, type Component } from "vue"
 import { renderToString } from "vue/server-renderer"
 import { describe, expect, it, vi } from "vitest"
 
-const mocks = vi.hoisted(() => ({ request: vi.fn() }))
+const mocks = vi.hoisted(() => ({ request: vi.fn(), menuItems: [] as Record<string, unknown>[] }))
 vi.mock("../src/console/runtime/client/request", () => ({ requestConsole: mocks.request }))
 vi.mock("@vite-hub/ui", () => ({
   FileTree: {},
@@ -18,6 +18,16 @@ vi.mock("../src/console/runtime/components/invocation", () => ({
 }))
 vi.mock("../src/console/runtime/components/console-session-code-preview.vue", () => ({ default: {} }))
 vi.mock("../src/console/runtime/components/console-session-trace.vue", () => ({ default: {} }))
+vi.mock("../src/console/runtime/components/console-menu.vue", async () => {
+  const { defineComponent } = await import("vue")
+  return { default: defineComponent({
+    props: { items: { type: Array, default: () => [] } },
+    setup(props, { slots }) {
+      mocks.menuItems.push(...(props.items as Record<string, unknown>[]))
+      return () => slots.default?.({ open: false })
+    },
+  }) }
+})
 
 import Inspector from "../src/console/runtime/components/console-session-inspector.vue"
 
@@ -44,38 +54,30 @@ describe("Console inspector initialization", () => {
       activeSurface: "view:details",
       openViews: ["details"],
     })
-    for (const name of ["UIcon", "UDropdownMenu", "UButton", "UTooltip", "UKbd", "UEmpty"]) {
+    for (const name of ["UButton", "UIcon", "UKbd", "UTooltip"]) {
       app.component(name, { render: () => null })
     }
     expect(await renderToString(app)).toContain("Recorded Sources")
   })
 
   it("shows no key hints on tab launchers, because no key opens a tab", async () => {
-    const menuItems: Record<string, unknown>[] = []
+    mocks.menuItems.length = 0
     const app = createSSRApp(Inspector, {
       invocation: { id: "run" },
       tab: "details",
       activeSurface: "",
       openViews: [],
     })
-    app.component("UDropdownMenu", defineComponent({
-      props: { items: { type: Array as PropType<Record<string, unknown>[]>, required: true } },
-      setup(props, { slots }) {
-        menuItems.push(...props.items)
-        return () => slots.default?.()
-      },
-    }))
     app.component("UTooltip", defineComponent({ setup: (_props, { slots }) => () => slots.default?.() }))
     app.component("UKbd", defineComponent({ setup: (_props, { slots }) => () => h("kbd", slots.default?.()) }))
-    app.component("UEmpty", defineComponent({ props: { title: String }, setup: (props, { slots }) => () => h("div", [props.title, slots.body?.()]) }))
     for (const name of ["UIcon", "UButton"]) {
       app.component(name, { render: () => null })
     }
     const html = await renderToString(app)
     expect(html).not.toContain("<kbd")
     // A session without recorded capabilities has no Capabilities tab to offer.
-    expect(menuItems.map(item => item.label)).toEqual(["Details", "Trace"])
-    expect(menuItems.filter(item => "kbds" in item)).toEqual([])
+    expect(mocks.menuItems.map(item => item.label)).toEqual(["Details", "Trace"])
+    expect(mocks.menuItems.filter(item => "kbds" in item)).toEqual([])
   })
 
   it("requests a preselected file without waiting for a Workspace scan", async () => {

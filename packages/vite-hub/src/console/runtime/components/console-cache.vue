@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { Status } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
@@ -9,11 +10,15 @@ import { isConsoleSectionReadOnly } from "../client/read-only";
 import { consoleBytes, consoleDuration } from "../client/format";
 import { rememberConsoleSection } from "../sections";
 import ConsoleConfirm from "./console-confirm.vue";
+import ConsoleEmpty from "./console-empty.vue";
+import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 interface CacheEntry {
   expired: boolean;
@@ -228,23 +233,25 @@ onBeforeUnmount(() => {
     <UDashboardPanel id="cache-entry">
       <ConsolePageHeader title="Cache" :toggle="false">
         <template #right>
-          <UTooltip text="Refresh entries">
-            <UButton aria-label="Refresh entries" icon="i-lucide-refresh-cw" variant="ghost" :loading="listLoading || valueLoading" @click="loadEntries()" />
-          </UTooltip>
+          <ConsoleTooltip text="Refresh entries">
+            <Button aria-label="Refresh entries" data-variant="ghost" data-size="sm" data-square :disabled="listLoading || valueLoading" :aria-busy="(listLoading || valueLoading) || undefined" @click="loadEntries()"><Icon v-if="listLoading || valueLoading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
+          </ConsoleTooltip>
         </template>
       </ConsolePageHeader>
       <ConsolePageToolbar>
         <form class="flex w-full items-center gap-2 sm:w-auto" @submit.prevent="applyPrefix">
-          <UInput v-model="prefixDraft" class="w-full font-mono sm:w-72" icon="i-lucide-search" placeholder="Key prefix, such as nitrofunctions" aria-label="Key prefix" />
+          <ConsoleInput v-model="prefixDraft" class="w-full font-mono sm:w-72" icon="i-lucide-search" placeholder="Key prefix, such as nitrofunctions" aria-label="Key prefix" />
         </form>
-        <UButton
+        <Button
           v-if="prefix && entries.length && !readOnly"
-          color="error"
-          icon="i-lucide-trash-2"
-          label="Invalidate prefix"
-          variant="ghost"
+          data-variant="ghost"
+          data-color="error"
+          data-size="sm"
           @click="removeTarget = { prefix }"
-        />
+        >
+          <Icon name="i-lucide-trash-2" data-slot="leadingIcon" />
+          <span data-slot="label">Invalidate prefix</span>
+        </Button>
         <span class="ms-auto text-xs text-muted tabular-nums" aria-live="polite">{{ entryCount }}</span>
       </ConsolePageToolbar>
 
@@ -252,7 +259,7 @@ onBeforeUnmount(() => {
       <div v-else class="flex min-h-0 flex-1 flex-col md:flex-row">
         <nav class="flex max-h-[40vh] min-h-0 shrink-0 flex-col overflow-y-auto border-b border-default p-2 md:max-h-none md:w-80 md:border-r md:border-b-0" aria-label="Entries">
           <template v-if="listLoading && !entries.length">
-            <USkeleton v-for="index in 8" :key="index" class="my-0.5 h-10 rounded-md" />
+            <div v-for="index in 8" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-10 rounded-md" />
           </template>
           <template v-else-if="entries.length">
             <button
@@ -274,25 +281,25 @@ onBeforeUnmount(() => {
               </span>
               <span class="shrink-0 self-start pt-px text-xs font-normal text-dimmed tabular-nums">{{ consoleBytes(entry.size) }}</span>
             </button>
-            <UButton v-if="nextCursor" class="mt-1 self-start" label="Load more" variant="ghost" :loading="listLoading" @click="loadEntries({ append: true })" />
+            <Button v-if="nextCursor" class="mt-1 self-start" data-variant="ghost" data-size="sm" :disabled="listLoading" :aria-busy="listLoading || undefined" @click="loadEntries({ append: true })"><Icon v-if="listLoading" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Load more</span></Button>
           </template>
-          <UEmpty
+          <ConsoleEmpty
             v-else
             variant="naked"
             size="xs"
             icon="i-vitehub-cache"
             :title="prefix ? `No entries start with “${prefix}”` : 'The cache is empty'"
             :description="prefix ? 'Clear the prefix to see every entry.' : 'Entries show here when a cached function or handler runs.'"
-          />
+           />
         </nav>
 
         <section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Entry">
           <div v-if="valueLoading && !selected" class="grid gap-2 p-4" aria-busy="true">
-            <USkeleton class="h-4 w-56" />
-            <USkeleton v-for="index in 6" :key="index" class="h-3.5" :class="index % 2 ? 'w-2/3' : 'w-1/2'" />
+            <div data-slot="skeleton" aria-hidden="true" class="h-4 w-56" />
+            <div v-for="index in 6" :key="index" data-slot="skeleton" aria-hidden="true" class="h-3.5" :class="index % 2 ? 'w-2/3' : 'w-1/2'" />
           </div>
           <ConsoleState v-else-if="valueError" :error="valueError" title="Could not load this entry" :retry="() => loadValue()" />
-          <UEmpty
+          <ConsoleEmpty
             v-else-if="selected && !selected.found"
             variant="naked"
             class="flex-1 py-16"
@@ -300,15 +307,15 @@ onBeforeUnmount(() => {
             title="This entry no longer exists"
             description="It expired or was invalidated after the list loaded."
             :actions="[{ label: 'Refresh', icon: 'i-lucide-refresh-cw', color: 'neutral', variant: 'outline', onClick: () => loadEntries() }]"
-          />
+           />
           <template v-else-if="selected?.entry">
             <header class="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-b border-default px-4 py-2">
               <h2 class="min-w-0 flex-1 truncate font-mono text-xs font-medium text-highlighted" :title="selected.key">{{ selected.key }}</h2>
               <Status v-if="selected.entry.expired" tone="warning" label="Expired" />
               <Status v-if="selected.truncated" tone="warning" label="Truncated at 256 KB" />
-              <UTooltip :text="readOnly ? 'This access can only read the cache' : 'Invalidate entry'">
-                <UButton aria-label="Invalidate entry" color="error" icon="i-lucide-trash-2" variant="ghost" :disabled="readOnly" @click="removeTarget = { key: selected.key }" />
-              </UTooltip>
+              <ConsoleTooltip :text="readOnly ? 'This access can only read the cache' : 'Invalidate entry'">
+                <Button aria-label="Invalidate entry" data-variant="ghost" data-color="error" data-size="sm" data-square :disabled="readOnly" @click="removeTarget = { key: selected.key }"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /></Button>
+              </ConsoleTooltip>
             </header>
             <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 px-4 py-3 text-xs">
               <dt class="text-muted">Group</dt>
@@ -328,14 +335,14 @@ onBeforeUnmount(() => {
             </dl>
             <pre class="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-5 text-toned"><code>{{ readableValue }}</code></pre>
           </template>
-          <UEmpty
+          <ConsoleEmpty
             v-else-if="!listLoading && entries.length"
             variant="naked"
             class="flex-1 py-16"
             icon="i-vitehub-cache"
             title="No entry selected"
             description="Choose an entry to see its value."
-          />
+           />
         </section>
       </div>
     </UDashboardPanel>

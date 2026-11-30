@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { CopyButton, Status } from "@vite-hub/ui";
 import type { ServerEnvDescriptionEntry } from "@vite-hub/env";
 import * as v from "valibot";
@@ -18,7 +19,11 @@ import ConsoleEnvDetails from "./console-env-details.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
 
 const descriptionSchema = v.object({
   entries: v.array(
@@ -181,25 +186,28 @@ onBeforeUnmount(() => request?.abort());
     <UDashboardPanel id="env">
       <ConsolePageHeader title="Env" :toggle="false">
         <template #right>
-          <UButton
-            icon="i-lucide-heart-pulse"
-            label="Check status"
-            variant="ghost"
-            :loading="checking"
-            :disabled="loading"
+          <Button
+            data-variant="ghost"
+            data-size="sm"
+            :disabled="loading || checking"
+            :aria-busy="checking || undefined"
             @click="refresh()"
-          />
+          >
+            <Icon v-if="checking" name="i-lucide-loader-circle" data-slot="spinner" />
+            <Icon v-else name="i-lucide-heart-pulse" data-slot="leadingIcon" />
+            <span data-slot="label">Check status</span>
+          </Button>
         </template>
       </ConsolePageHeader>
       <ConsolePageToolbar v-if="entries.length" width="page">
-        <UInput
+        <ConsoleInput
           v-model="search"
           class="w-full sm:w-64"
           icon="i-lucide-search"
           placeholder="Filter variables…"
           aria-label="Filter variables"
         />
-        <USelect
+        <ConsoleSelect
           v-if="sourceItems.length > 2"
           v-model="source"
           :items="sourceItems"
@@ -209,16 +217,16 @@ onBeforeUnmount(() => request?.abort());
         <div class="ms-auto flex items-center gap-3 text-xs text-muted tabular-nums" aria-live="polite">
           <span v-if="statusFailed" role="alert" class="text-error">Could not check status. Try again.</span>
           <span v-else-if="statusUnavailable">This app cannot check status. Update vite-hub.</span>
-          <UButton
+          <Button
             v-else-if="statuses && blockingCount"
-            color="neutral"
-            variant="outline"
             :class="attentionOnly ? 'bg-elevated' : undefined"
             :aria-pressed="attentionOnly"
+            data-variant="outline"
+            data-size="sm"
             @click="attentionOnly = !attentionOnly"
           >
             <Status :label="`${blockingCount} blocked`" tone="error" />
-          </UButton>
+          </Button>
           <Status v-else-if="statuses" label="All values resolve" tone="success" />
           <span v-if="checkedTime && !checking && !statusFailed" class="text-dimmed max-sm:hidden">Checked at {{ checkedTime }}</span>
           <span class="max-sm:hidden">{{ summary }}</span>
@@ -228,8 +236,8 @@ onBeforeUnmount(() => request?.abort());
       <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <ConsoleState v-if="failed" :error="failed" title="Could not load Env declarations" :retry="() => refresh()" />
         <div v-else-if="loading && !entries.length" class="vitehub-console-page grid gap-2" aria-busy="true">
-          <USkeleton class="mb-1 h-4 w-32" />
-          <USkeleton v-for="index in 8" :key="index" class="h-10 w-full" />
+          <div data-slot="skeleton" aria-hidden="true" class="mb-1 h-4 w-32" />
+          <div v-for="index in 8" :key="index" data-slot="skeleton" aria-hidden="true" class="h-10 w-full" />
         </div>
         <ConsoleState
           v-else-if="!entries.length"
@@ -240,14 +248,14 @@ onBeforeUnmount(() => request?.abort());
           fix="Declare a value under `env.server` in the ViteHub config, such as `vite.config.ts` or `nuxt.config.ts`."
           :docs="consoleEmptyDocs('env')"
         />
-        <UEmpty
+        <ConsoleEmpty
           v-else-if="!rows.length"
           variant="naked"
           class="my-auto"
           icon="i-lucide-search"
           title="No matching variables"
           :description="attentionOnly && !search.trim() ? 'No values match the filters.' : `No variables match “${search.trim() || source}”.`"
-        />
+         />
         <main v-else class="vitehub-console-page grid gap-6">
           <UAlert v-if="fix" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="fix.title" :ui="{ description: 'mt-2 grid gap-2 text-default' }">
             <template #description>
@@ -317,8 +325,9 @@ onBeforeUnmount(() => request?.abort());
         </main>
       </div>
     </UDashboardPanel>
-    <USlideover
+    <ConsoleDialog
       v-model:open="detailOpen"
+      sheet
       :title="(selected && consoleEnvName(selected)) || 'Undisclosed name'"
       description="Declaration details"
       :ui="{ title: 'font-mono text-sm', description: 'sr-only' }"
@@ -326,5 +335,5 @@ onBeforeUnmount(() => request?.abort());
       <template #body
         ><ConsoleEnvDetails v-if="selected" :entry="selected" :status="selected && status(selected)" :supplied-by="selected && statuses?.get(selected)?.name"
       /></template>
-    </USlideover>
+    </ConsoleDialog>
 </template>

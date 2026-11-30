@@ -11,6 +11,7 @@ import ConsoleDocumentEditor from "../src/console/runtime/components/console-doc
 import ConsoleDocumentDiff from "../src/console/runtime/components/console-document-diff.vue"
 
 import type { ConsoleDocument, ConsoleDocumentCollection } from "../src/console/runtime/client/documents"
+import { ButtonStub } from "./console-button"
 
 const claimLease = vi.hoisted(() => vi.fn(async () => true))
 const beforeRouteLeave = vi.hoisted(() => vi.fn<(guard: () => Promise<false | undefined>) => void>())
@@ -71,11 +72,7 @@ const draft: ConsoleDocument = {
 const site: ConsoleDocument = { ...draft, conflict: undefined, data: { title: "Site version" }, digest: "site-digest", state: "published" }
 const saved: ConsoleDocument = { ...draft, conflict: undefined, digest: "saved-digest" }
 
-const UButton = defineComponent({
-  props: { label: String, disabled: Boolean, loading: Boolean },
-  setup: props => () => h("button", { "data-label": props.label, disabled: props.disabled || props.loading }, props.label),
-})
-const UModal = defineComponent({
+const ConsoleDialog = defineComponent({
   props: { open: Boolean },
   setup: (props, { slots }) => () => props.open ? h("section", [slots.body?.(), slots.footer?.()]) : null,
 })
@@ -95,11 +92,11 @@ const stubs = {
   Status: { props: ["label"], template: "<span><slot>{{ label }}</slot></span>" },
   StatusIndicator: { template: "<span />" },
   StatusLabel: { template: "<span><slot /></span>" },
-  UButton,
-  UModal,
-  UTooltip: { template: "<slot />" },
+  Button: ButtonStub,
+  ConsoleDialog,
+  ConsoleTooltip: { template: "<slot />" },
   UFieldGroup: { template: "<slot />" },
-  UDropdownMenu: true, UEmpty: true, UFormField: true, UInputDate: true, UInputTime: true,
+  ConsoleMenu: true,
 }
 
 async function mountEditor(published: () => Promise<ConsoleDocument | null>, initial = draft) {
@@ -560,10 +557,10 @@ describe("Leaving Local only with pending body edits", () => {
       list: vi.fn(async () => ({ items: [], nextCursor: null, total: 0 })),
       save: vi.fn(),
     }
-    const menu = defineComponent({ name: "UDropdownMenu", props: ["items"], setup: () => () => null })
+    const menu = defineComponent({ name: "ConsoleMenu", props: ["items"], setup: () => () => null })
     const changes = ref(0)
     const Host = defineComponent(() => () => h(ConsoleDocumentEditor, { changes: changes.value, client, collection: { ...collection, format: "markdown", path: "posts/*.md" }, documentId: "hello" }))
-    const wrapper = shallowMount(Host, { global: { stubs: { ...stubs, ConsoleDocumentEditor: false, ConsoleMarkdownEditor: false, UDropdownMenu: menu } } })
+    const wrapper = shallowMount(Host, { global: { stubs: { ...stubs, ConsoleDocumentEditor: false, ConsoleMarkdownEditor: false, ConsoleMenu: menu } } })
     wrappers.push(wrapper)
     await flushPromises()
     client.get.mockResolvedValue(null)
@@ -605,10 +602,10 @@ describe("Leaving Local only with pending body edits", () => {
     const start = { body: shared.body!, data: shared.data }
     writeConsoleLocalDraft(sessionStorage, "posts", "hello", { base: shared.digest, start, version: start })
     const client = { ...createConsoleDocumentsClient("", "content"), get: vi.fn(async () => structuredClone(shared)), save: vi.fn() }
-    const menu = defineComponent({ name: "UDropdownMenu", props: ["items"], setup: () => () => null })
+    const menu = defineComponent({ name: "ConsoleMenu", props: ["items"], setup: () => () => null })
     const wrapper = shallowMount(ConsoleDocumentEditor, {
       props: { changes: 0, client, collection: { ...collection, format: "markdown", path: "posts/*.md" }, documentId: "hello" },
-      global: { stubs: { ...stubs, ConsoleMarkdownEditor: false, UDropdownMenu: menu } },
+      global: { stubs: { ...stubs, ConsoleMarkdownEditor: false, ConsoleMenu: menu } },
     })
     wrappers.push(wrapper)
     await flushPromises()
@@ -726,11 +723,11 @@ describe("Shared changes while Local only", () => {
     writeConsoleLocalDraft(sessionStorage, "posts", "hello", { base: shared.digest, start, version: start })
     const moved: ConsoleDocument = { ...shared, body: "Someone else's body", digest: "moved-digest" }
     const client = { ...createConsoleDocumentsClient("", "content"), get: vi.fn(async (): Promise<ConsoleDocument | null> => structuredClone(shared)), save: vi.fn() }
-    const menu = defineComponent({ name: "UDropdownMenu", props: ["items"], setup: () => () => null })
+    const menu = defineComponent({ name: "ConsoleMenu", props: ["items"], setup: () => () => null })
     // The list refresh counter that the Console bumps when someone else changes the collection.
     const changes = ref(0)
     const Host = defineComponent(() => () => h(ConsoleDocumentEditor, { changes: changes.value, client, collection: { ...collection, format: "markdown", path: "posts/*.md" }, documentId: "hello" }))
-    const wrapper = shallowMount(Host, { global: { stubs: { ...stubs, ConsoleDocumentEditor: false, ConsoleMarkdownEditor: false, UDropdownMenu: menu } } })
+    const wrapper = shallowMount(Host, { global: { stubs: { ...stubs, ConsoleDocumentEditor: false, ConsoleMarkdownEditor: false, ConsoleMenu: menu } } })
     wrappers.push(wrapper)
     await flushPromises()
     const body = wrapper.getComponent({ name: "ConsoleMarkdownEditor" })
@@ -798,14 +795,14 @@ describe("Local only edits on the third review", () => {
           return recreated
         }),
       }
-      const menu = defineComponent({ name: "UDropdownMenu", props: { items: { type: Array, default: () => [] } }, setup: (_props, { slots }) => () => h("div", slots.default?.()) })
+      const menu = defineComponent({ name: "ConsoleMenu", props: { items: { type: Array, default: () => [] } }, setup: (_props, { slots }) => () => h("div", slots.default?.()) })
       const posts: ConsoleDocumentCollection = { ...collection, format: "markdown", path: "posts/*.md" }
-      const wrapper = shallowMount(ConsoleDocumentEditor, { props: { changes: 0, client, collection: posts, documentId: "hello" }, global: { stubs: { ...stubs, ConsoleMarkdownEditor: false, UDropdownMenu: menu } } })
+      const wrapper = shallowMount(ConsoleDocumentEditor, { props: { changes: 0, client, collection: posts, documentId: "hello" }, global: { stubs: { ...stubs, ConsoleMarkdownEditor: false, ConsoleMenu: menu } } })
       wrappers.push(wrapper)
       await flushPromises()
 
       // The editor, its banner, and the editing menu stay, instead of the empty state that hid them.
-      expect(wrapper.findComponent({ name: "UEmpty" }).exists()).toBe(false)
+      expect(wrapper.find("[data-slot=empty]").exists()).toBe(false)
       expect(wrapper.getComponent({ name: "ConsoleSchemaForm" }).props("modelValue")).toEqual(privateEdit)
       expect(wrapper.getComponent({ name: "ConsoleMarkdownEditor" }).props("modelValue")).toBe("PRIVATE body")
       expect(wrapper.text()).toContain("The shared draft was deleted after your local edits started")

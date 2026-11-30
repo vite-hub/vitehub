@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed } from "vue";
 import ConsoleAppCrumb from "./console-app-crumb.vue";
+import Icon from "./console-icon.vue";
 import ConsoleSessionCopyLink from "./console-session-copy-link.vue";
 import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
   cost?: string;
@@ -57,54 +60,66 @@ defineEmits<{
     </template>
     <template #leading>
       <ConsoleSidebarTrigger />
-      <UTooltip text="Open sessions">
-        <UButton
-          data-slot="mobile-session-navigation"
+      <ConsoleTooltip text="Open sessions">
+        <Button
+          data-part="mobile-session-navigation"
           class="md:hidden"
-          icon="i-lucide-menu"
-          variant="ghost"
-          size="xs"
           aria-label="Open sessions"
+          data-variant="ghost"
+          data-size="xs"
+          data-square
           @click="$emit('openSessions')"
-        />
-      </UTooltip>
+        >
+          <Icon name="i-lucide-menu" data-slot="leadingIcon" />
+        </Button>
+      </ConsoleTooltip>
     </template>
     <template #right>
       <ConsoleSessionCopyLink v-if="hasSelection" />
-      <UTooltip v-if="externalUrl && externalTarget" :text="externalTarget.label">
-        <UButton
-          :to="externalUrl"
-          target="_blank"
-          :icon="externalTarget.icon"
-          variant="ghost"
-          size="xs"
+      <ConsoleTooltip v-if="externalUrl && externalTarget" :text="externalTarget.label">
+        <a
+          data-slot="button"
           :aria-label="externalTarget.label"
-        />
-      </UTooltip>
+          data-variant="ghost"
+          data-size="xs"
+          data-square
+          :href="externalUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <Icon v-if="externalTarget.icon" :name="externalTarget.icon" data-slot="leadingIcon" />
+        </a>
+      </ConsoleTooltip>
       <slot name="actions" />
-      <UTooltip v-if="refreshable" text="Refresh session">
-        <UButton
-          icon="i-lucide-refresh-cw"
-          variant="ghost"
-          size="xs"
-          :loading="loading"
+      <ConsoleTooltip v-if="refreshable" text="Refresh session">
+        <Button
           aria-label="Refresh session"
+          data-variant="ghost"
+          data-size="xs"
+          data-square
+          :disabled="loading"
+          :aria-busy="loading || undefined"
           @click="$emit('refresh')"
-        />
-      </UTooltip>
+        >
+          <Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" />
+          <Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" />
+        </Button>
+      </ConsoleTooltip>
       <!-- The last header button, as in an editor. The header spans the details panel, so the toggle keeps its place. -->
-      <UTooltip :text="hasSelection ? (detailsOpen ? 'Hide session details' : 'Show session details') : 'Select a session to inspect'">
-        <UButton
-          data-slot="session-details-toggle"
-          icon="i-lucide-panel-right"
-          :variant="detailsOpen ? 'soft' : 'ghost'"
-          size="xs"
-          :disabled="!hasSelection"
+      <ConsoleTooltip :text="hasSelection ? (detailsOpen ? 'Hide session details' : 'Show session details') : 'Select a session to inspect'">
+        <Button
+          data-part="session-details-toggle"
           aria-label="Session details"
           :aria-pressed="detailsOpen"
+          :data-variant="detailsOpen ? 'soft' : 'ghost'"
+          data-size="xs"
+          data-square
+          :disabled="!hasSelection"
           @click="$emit('toggleDetails')"
-        />
-      </UTooltip>
+        >
+          <Icon name="i-lucide-panel-right" data-slot="leadingIcon" />
+        </Button>
+      </ConsoleTooltip>
     </template>
   </UDashboardNavbar>
 </template>

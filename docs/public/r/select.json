@@ -1,0 +1,56 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "select",
+  "type": "registry:component",
+  "title": "Select",
+  "description": "A field that opens a list to pick one value, with descriptions, sizes, a ghost look and an invalid state.",
+  "dependencies": [
+    "@lucide/vue",
+    "@ui-sdk/vue@0.1.0-beta.20"
+  ],
+  "registryDependencies": [
+    "@vitehub/core"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/select/Select.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./select.css\";\nimport { Select as SelectPart } from \"@ui-sdk/vue/select\";\nimport { computed } from \"vue\";\nimport SelectContent from \"./SelectContent.vue\";\nimport SelectItem from \"./SelectItem.vue\";\nimport SelectTrigger from \"./SelectTrigger.vue\";\nimport SelectValue from \"./SelectValue.vue\";\nimport type { SelectEmits, SelectItemData, SelectItemValue, SelectProps, SelectSlots } from \"./types.ts\";\n\ndefineOptions({ inheritAttrs: false });\nconst model = defineModel<SelectItemValue | null | undefined>({ default: undefined });\nconst open = defineModel<boolean | undefined>(\"open\", { default: undefined });\nconst {\n  defaultValue,\n  defaultOpen = false,\n  items,\n  placeholder,\n  size = \"md\",\n  variant = \"outline\",\n  invalid = false,\n  disabled = false,\n  required = false,\n  name,\n} = defineProps<SelectProps>();\ndefineEmits<SelectEmits>();\ndefineSlots<SelectSlots>();\n\nconst options = computed<SelectItemData[]>(() => (items ?? []).map((item) => typeof item === \"string\" ? { label: item, value: item } : item));\nconst toValue = (value: unknown) => value === \"\" ? \"\" : `${typeof value}:${String(value)}`;\nconst submittedValue = computed(() => String((model.value === undefined ? defaultValue : model.value) ?? \"\"));\n</script>\n\n<template>\n  <SelectPart\n    v-model:value=\"model\"\n    v-model:open=\"open\"\n    :default-value=\"defaultValue\"\n    :default-open=\"defaultOpen || undefined\"\n    :items=\"items ? options : undefined\"\n    :item-to-value=\"toValue\"\n    :placeholder=\"placeholder\"\n    :disabled=\"disabled || undefined\"\n    :required=\"required || undefined\"\n    :name=\"name ? '' : undefined\"\n  >\n    <slot>\n      <SelectTrigger v-bind=\"$attrs\" :size=\"size\" :variant=\"variant\" :invalid=\"invalid\"><SelectValue /></SelectTrigger>\n      <SelectContent>\n        <SelectItem\n          v-for=\"item in options\"\n          :key=\"item.value\"\n          :value=\"item.value\"\n          :label=\"item.label\"\n          :description=\"item.description\"\n          :disabled=\"item.disabled\"\n        />\n      </SelectContent>\n    </slot>\n    <input v-if=\"name\" type=\"hidden\" :name=\"name\" :value=\"submittedValue\" :disabled=\"disabled\">\n  </SelectPart>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/select/SelectContent.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { SelectContent as SelectContentPart } from \"@ui-sdk/vue/select\";\nimport type { SelectContentProps, SelectContentSlots } from \"./types.ts\";\n\nconst { side = \"bottom\", align = \"start\", sideOffset = 4 } = defineProps<SelectContentProps>();\ndefineSlots<SelectContentSlots>();\n</script>\n\n<template>\n  <SelectContentPart :side=\"side\" :align=\"align\" :side-offset=\"sideOffset\"><slot /></SelectContentPart>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/select/SelectItem.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { Check } from \"@lucide/vue\";\nimport { SelectItem as SelectItemPart, SelectItemIndicator } from \"@ui-sdk/vue/select\";\nimport type { SelectItemProps, SelectItemSlots } from \"./types.ts\";\n\nconst { value, label, description, disabled = false } = defineProps<SelectItemProps>();\ndefineSlots<SelectItemSlots>();\n</script>\n\n<template>\n  <SelectItemPart :value=\"value\" :label=\"label\" :disabled=\"disabled || undefined\">\n    <span data-slot=\"select-item-label\">\n      <slot>{{ label ?? String(value) }}</slot>\n      <span v-if=\"description\" data-slot=\"select-item-description\">{{ description }}</span>\n    </span>\n    <SelectItemIndicator><Check aria-hidden=\"true\" /></SelectItemIndicator>\n  </SelectItemPart>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/select/SelectTrigger.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { ChevronDown } from \"@lucide/vue\";\nimport { SelectTrigger as SelectTriggerPart } from \"@ui-sdk/vue/select\";\nimport type { SelectTriggerProps, SelectTriggerSlots } from \"./types.ts\";\n\nconst { size = \"md\", variant = \"outline\", invalid = false } = defineProps<SelectTriggerProps>();\ndefineSlots<SelectTriggerSlots>();\n</script>\n\n<template>\n  <SelectTriggerPart :data-size=\"size\" :data-variant=\"variant\" v-bind=\"invalid ? { 'aria-invalid': 'true', 'data-invalid': '' } : {}\">\n    <slot />\n    <slot name=\"icon\"><ChevronDown aria-hidden=\"true\" data-slot=\"select-trigger-icon\" /></slot>\n  </SelectTriggerPart>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/select/SelectValue.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { SelectValue as SelectValuePart } from \"@ui-sdk/vue/select\";\nimport type { SelectValueProps } from \"./types.ts\";\n\nconst { placeholder } = defineProps<SelectValueProps>();\n</script>\n\n<template>\n  <SelectValuePart :placeholder=\"placeholder\" />\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/select/index.ts",
+      "type": "registry:component",
+      "content": "export { default as Select } from \"./Select.vue\";\nexport { default as SelectContent } from \"./SelectContent.vue\";\nexport { default as SelectItem } from \"./SelectItem.vue\";\nexport { default as SelectTrigger } from \"./SelectTrigger.vue\";\nexport { default as SelectValue } from \"./SelectValue.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/select/select.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  /* The trigger is a field: a 2rem box that turns its own frame blue on focus, with no ring outside. */\n  [data-slot=\"select-trigger\"] {\n    min-width: 8rem;\n  }\n\n  [data-slot=\"select-trigger\"]:is(:focus-visible, [data-open]) {\n    border-color: var(--vh-ring);\n    box-shadow: 0 0 0 1px var(--vh-ring);\n    outline: none;\n  }\n\n  [data-slot=\"select-trigger\"]:is([aria-invalid=\"true\"], [data-invalid]) {\n    border-color: var(--vh-error);\n  }\n\n  [data-slot=\"select-trigger\"]:is([aria-invalid=\"true\"], [data-invalid]):is(:focus-visible, [data-open]) {\n    box-shadow: 0 0 0 1px var(--vh-error);\n  }\n\n  [data-slot=\"select-trigger\"][data-variant=\"ghost\"] {\n    background: transparent;\n    border-color: transparent;\n  }\n\n  @media (hover: hover) {\n    [data-slot=\"select-trigger\"][data-variant=\"ghost\"]:hover:not([data-disabled]) {\n      background: var(--vh-bg-muted);\n    }\n  }\n\n  [data-slot=\"select-trigger\"][data-size=\"xs\"] {\n    font-size: 0.75rem;\n    height: 1.5rem;\n    padding-inline: 0.5rem;\n  }\n\n  [data-slot=\"select-trigger\"][data-size=\"sm\"] {\n    height: 1.75rem;\n  }\n\n  [data-slot=\"select-trigger\"][data-size=\"lg\"] {\n    height: 2.25rem;\n    padding-inline: 0.75rem;\n  }\n\n  [data-slot=\"select-trigger\"] [data-slot=\"select-value\"] {\n    overflow: hidden;\n    text-overflow: ellipsis;\n    white-space: nowrap;\n  }\n\n  [data-slot=\"select-trigger-icon\"] {\n    color: var(--vh-muted);\n    transition: rotate 150ms ease-out;\n  }\n\n  [data-slot=\"select-trigger\"][data-open] > [data-slot=\"select-trigger-icon\"] {\n    rotate: 180deg;\n  }\n\n  @media (prefers-reduced-motion: reduce) {\n    [data-slot=\"select-trigger-icon\"] {\n      transition: none;\n    }\n  }\n\n  /* The list floats on a 1px ring and a soft shadow, like the dropdown menu. */\n  [data-slot=\"select-content\"] {\n    backdrop-filter: blur(12px);\n    background: var(--vh-popover);\n    border: 0;\n    border-radius: calc(var(--vh-radius) * 1.125);\n    box-shadow: var(--vh-shadow-popover);\n    color: var(--vh-text);\n    padding: 0.25rem;\n  }\n\n  [data-slot=\"select-item\"] {\n    border-radius: calc(var(--vh-radius) * 0.75 - 0.125rem);\n    min-height: 1.875rem;\n    padding-block: 0.25rem;\n  }\n\n  [data-slot=\"select-item\"][data-highlighted] {\n    background: var(--vh-bg-muted);\n  }\n\n  [data-slot=\"select-item-label\"] {\n    display: flex;\n    flex: 1;\n    flex-direction: column;\n    min-width: 0;\n  }\n\n  [data-slot=\"select-item-description\"] {\n    color: var(--vh-muted);\n    font-size: 0.75rem;\n  }\n\n  [data-slot=\"select-item-indicator\"] {\n    margin-inline-start: auto;\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/select/types.ts",
+      "type": "registry:component",
+      "content": "export type SelectSize = \"xs\" | \"sm\" | \"md\" | \"lg\";\nexport type SelectVariant = \"outline\" | \"ghost\";\nexport type SelectSide = \"top\" | \"right\" | \"bottom\" | \"left\";\nexport type SelectAlign = \"start\" | \"center\" | \"end\";\nexport type SelectItemValue = string | number;\n\nexport interface SelectItemData {\n  label: string;\n  value: SelectItemValue;\n  description?: string;\n  disabled?: boolean;\n}\n\nexport type SelectItems = readonly (string | SelectItemData)[];\n\nexport interface SelectProps {\n  modelValue?: SelectItemValue | null;\n  defaultValue?: SelectItemValue | null;\n  items?: SelectItems;\n  placeholder?: string;\n  open?: boolean;\n  defaultOpen?: boolean;\n  size?: SelectSize;\n  variant?: SelectVariant;\n  invalid?: boolean;\n  disabled?: boolean;\n  required?: boolean;\n  name?: string;\n}\n\nexport interface SelectEmits {\n  \"update:modelValue\": [value: SelectItemValue | null];\n  \"update:open\": [open: boolean];\n}\n\nexport interface SelectTriggerProps {\n  size?: SelectSize;\n  variant?: SelectVariant;\n  invalid?: boolean;\n}\n\nexport interface SelectValueProps {\n  placeholder?: string;\n}\n\nexport interface SelectContentProps {\n  side?: SelectSide;\n  align?: SelectAlign;\n  sideOffset?: number;\n}\n\nexport interface SelectItemProps {\n  value: SelectItemValue;\n  label?: string;\n  description?: string;\n  disabled?: boolean;\n}\n\nexport interface SelectSlots {\n  default?: () => unknown;\n}\n\nexport interface SelectTriggerSlots {\n  default?: () => unknown;\n  icon?: () => unknown;\n}\n\nexport interface SelectContentSlots {\n  default?: () => unknown;\n}\n\nexport interface SelectItemSlots {\n  default?: () => unknown;\n}\n"
+    }
+  ]
+}

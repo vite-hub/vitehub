@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-radio-group",
+  "type": "registry:block",
+  "title": "Radio group example",
+  "description": "Radio groups as a list with descriptions, a horizontal row and outline cards.",
+  "registryDependencies": [
+    "@vitehub/radio-group"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-radio-group/RadioGroupExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { RadioGroup } from \"../radio-group/index.ts\";\nimport { ref } from \"vue\";\n\nconst plan = ref<string | null>(\"team\");\nconst plans = [\n  { label: \"Hobby\", value: \"hobby\", description: \"For side projects\" },\n  { label: \"Team\", value: \"team\", description: \"For a team that ships daily\" },\n  { label: \"Enterprise\", value: \"enterprise\", description: \"Talk to us\", disabled: true },\n];\n</script>\n\n<template>\n  <div data-slot=\"example-radio-group\" style=\"display: flex; flex-direction: column; gap: 1.25rem; max-width: 32rem\">\n    <RadioGroup v-model=\"plan\" :items=\"plans\" aria-label=\"Plan\" />\n    <RadioGroup :items=\"['Daily', 'Weekly', 'Monthly']\" default-value=\"Weekly\" orientation=\"horizontal\" aria-label=\"Frequency\" />\n    <RadioGroup :items=\"plans\" default-value=\"hobby\" variant=\"outline\" aria-label=\"Plan cards\" />\n  </div>\n</template>\n"
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { consoleTimeOfDay } from "../client/format";
+import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { peekConsoleRateLimit, resetConsoleRateLimit } from "../client/rate-limit";
@@ -7,6 +8,8 @@ import type { ConsoleRateLimitPeek } from "../client/rate-limit";
 import { querySelection, useConsoleQuery } from "../client/route-query";
 import { useConsoleToast } from "../client/toast";
 import ConsoleConfirm from "./console-confirm.vue";
+import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsoleSection from "./console-section.vue";
 
 /**
@@ -122,7 +125,7 @@ onBeforeUnmount(() => request?.abort());
 <template>
   <ConsoleSection :level="3" title="Live counter">
     <form class="flex flex-wrap items-center gap-2" @submit.prevent="peek">
-      <UInput
+      <ConsoleInput
         v-model="key"
         class="w-full sm:w-72"
         placeholder="Key, for example a client IP or user ID"
@@ -130,15 +133,17 @@ onBeforeUnmount(() => request?.abort());
         autocomplete="off"
         spellcheck="false"
       />
-      <UButton type="submit" icon="i-lucide-gauge" label="Peek" variant="outline" :disabled="key === ''" :loading="loading" />
-      <UButton
+      <Button data-variant="outline" data-size="sm" type="submit" :disabled="(key === '') || loading" :aria-busy="loading || undefined"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-gauge" data-slot="leadingIcon" /><span data-slot="label">Peek</span></Button>
+      <Button
         v-if="canReset"
-        icon="i-lucide-rotate-ccw"
-        label="Reset"
-        color="error"
-        variant="ghost"
+        data-variant="ghost"
+        data-color="error"
+        data-size="sm"
         @click="resetOpen = true"
-      />
+      >
+        <Icon name="i-lucide-rotate-ccw" data-slot="leadingIcon" />
+        <span data-slot="label">Reset</span>
+      </Button>
     </form>
     <p v-if="error" class="text-[13px] text-error" role="alert">{{ error }}</p>
     <div v-else-if="peeked" aria-live="polite" class="grid gap-2">

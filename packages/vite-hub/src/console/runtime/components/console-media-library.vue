@@ -4,9 +4,11 @@ import { computed, ref, shallowRef, watch } from "vue";
 import { consoleErrorMessage } from "../client/documents";
 import { consoleFolderName, consoleFolderTrail, consoleMediaTypes, rememberConsoleMediaFolder } from "../client/media-library";
 import { queryChoice, querySelection, queryText, useConsoleQuery } from "../client/route-query";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsoleMediaBrowser from "./console-media-browser.vue";
 import ConsoleMediaDetail from "./console-media-detail.vue";
 import ConsolePageHeader from "./console-page-header.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile } from "../client/media-library";
 
@@ -84,9 +86,9 @@ function updated(file: ConsoleMediaFile): void {
   <ConsolePageHeader :title="folder ? consoleFolderName(folder) : label" :trail="trail" :back="trail.at(-1)">
     <template #right>
       <span v-if="!access.write" class="text-xs text-dimmed">Read-only</span>
-      <UTooltip v-else-if="!access.manage" text="Moving and deleting files needs publish access">
+      <ConsoleTooltip v-else-if="!access.manage" text="Moving and deleting files needs publish access">
         <span class="hidden text-xs text-dimmed sm:inline">Can't move or delete</span>
-      </UTooltip>
+      </ConsoleTooltip>
       <div ref="actions" class="flex items-center gap-1.5" />
     </template>
   </ConsolePageHeader>
@@ -119,7 +121,7 @@ function updated(file: ConsoleMediaFile): void {
       @rename="(file) => browser?.askMove([file])"
       @remove="(file) => browser?.askRemove([file])"
     />
-    <UEmpty
+    <ConsoleEmpty
       v-else-if="activeError"
       variant="naked"
       class="vitehub-media-library__detail justify-center"
@@ -127,6 +129,6 @@ function updated(file: ConsoleMediaFile): void {
       :title="`Couldn't open ${file}`"
       :description="consoleErrorMessage(activeError)"
       :actions="[{ label: 'Close', variant: 'outline', onClick: () => open(undefined) }]"
-    />
+     />
   </div>
 </template>

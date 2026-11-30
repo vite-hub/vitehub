@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-combobox",
+  "type": "registry:block",
+  "title": "Combobox example",
+  "description": "A searchable person picker and a multiple label picker that creates new labels.",
+  "registryDependencies": [
+    "@vitehub/combobox"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-combobox/ComboboxExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { Combobox } from \"../combobox/index.ts\";\nimport type { ComboboxCreateEvent, ComboboxValue } from \"../combobox/index.ts\";\nimport { ref } from \"vue\";\n\nconst owner = ref<ComboboxValue>(\"maria\");\nconst labels = ref([\"bug\", \"docs\", \"feature\"]);\nconst selected = ref<ComboboxValue>([\"bug\"]);\nconst people = [\n  { label: \"Maria\", value: \"maria\", description: \"Owner\" },\n  { label: \"Kenji\", value: \"kenji\", description: \"Member\" },\n  { label: \"Ada\", value: \"ada\", description: \"Member\" },\n];\n\nfunction create({ query }: ComboboxCreateEvent) {\n  labels.value = [...labels.value, query];\n  selected.value = [...(Array.isArray(selected.value) ? selected.value : []), query];\n}\n</script>\n\n<template>\n  <div data-slot=\"example-combobox\" style=\"display: flex; flex-direction: column; gap: 0.75rem; max-width: 20rem\">\n    <Combobox v-model=\"owner\" :items=\"people\" placeholder=\"Search people\" aria-label=\"Owner\" />\n    <Combobox v-model=\"selected\" :items=\"labels\" multiple creatable placeholder=\"Add a label\" aria-label=\"Labels\" @create=\"create\" />\n  </div>\n</template>\n"
+    }
+  ]
+}

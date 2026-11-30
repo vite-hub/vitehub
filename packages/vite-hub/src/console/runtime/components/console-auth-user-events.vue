@@ -3,6 +3,8 @@ import { onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import type { AuthConsoleActivity } from "@vite-hub/auth/console";
 import { readAuthConsole } from "../client/auth-management";
 import ConsoleAuthEventList from "./console-auth-event-list.vue";
+import ConsoleEmpty from "./console-empty.vue";
+import Icon from "./console-icon.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleSection from "./console-section.vue";
 
@@ -44,19 +46,21 @@ onBeforeUnmount(() => controller?.abort());
 <template>
   <ConsoleSection :level="3" title="Recent activity" class="p-4">
     <template #actions>
-      <UButton
+      <RouterLink
+        data-slot="button"
+        data-variant="ghost"
+        data-size="xs"
         :to="{ name: 'vitehub-console-auth', params: { page: 'activity' }, query: { userId } }"
-        variant="ghost"
-        size="xs"
-        >View all</UButton
       >
+        View all
+      </RouterLink>
     </template>
     <ConsoleState v-if="error" :error="error" title="Could not load activity" :retry="refresh" />
     <p v-else-if="loading" role="status" class="text-muted">Loading activity…</p>
     <template v-else-if="data">
       <!-- The event rows have their own inline padding, so the list spans the section. -->
       <ConsoleAuthEventList :events="data.events" compact class="-mx-4" />
-      <UEmpty v-if="!data.events.length" variant="naked" size="sm" icon="i-lucide-history" title="No events for this user" description="Sign-ins and admin actions on this user show here." />
+      <ConsoleEmpty v-if="!data.events.length" variant="naked" size="sm" icon="i-lucide-history" title="No events for this user" description="Sign-ins and admin actions on this user show here." />
     </template>
   </ConsoleSection>
 </template>

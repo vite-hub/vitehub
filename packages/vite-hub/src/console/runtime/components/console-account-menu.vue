@@ -1,14 +1,19 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, inject, ref, watch } from "vue";
 
-import type { DropdownMenuItem } from "@nuxt/ui";
 import { consoleAppearanceKey, consoleAppearanceOptions, consoleAppearances } from "../client/appearance";
 import { createConsoleTeam, switchConsoleTeam } from "../client/account";
 import { reloadConsoleAccount, showConsoleAccountPage, signOutConsole, useConsoleProjects } from "../client/project-session";
 import { consoleDocsItem } from "../client/sidebar";
 import { useConsoleToast } from "../client/toast";
+import ConsoleField from "./console-field.vue";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleMenu from "./console-menu.vue";
+import type { ConsoleMenuItem } from "./console-overlay";
 
 defineProps<{ current?: boolean }>();
 
@@ -24,11 +29,11 @@ const label = computed(() => account.value?.user.name || "Account");
 const initials = computed(() => label.value.split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]).join("").toUpperCase());
 const email = computed(() => account.value?.hasEmail ? account.value.user.email : undefined);
 const appearance = inject(consoleAppearanceKey, undefined);
-const appearanceItems = computed<DropdownMenuItem[]>(() => appearance
+const appearanceItems = computed<ConsoleMenuItem[]>(() => appearance
   ? [{
       icon: consoleAppearanceOptions[appearance.preference.value].icon,
       label: "Theme",
-      children: consoleAppearances.map((option): DropdownMenuItem => ({
+      children: consoleAppearances.map((option): ConsoleMenuItem => ({
         type: "checkbox",
         icon: consoleAppearanceOptions[option].icon,
         label: consoleAppearanceOptions[option].label,
@@ -44,10 +49,10 @@ watch(creating, () => {
   busy.value = false;
 });
 
-const identityItems = computed<DropdownMenuItem[]>(() => [{ type: "label", label: label.value }, ...(email.value ? [{ type: "label" as const, label: email.value }] : [])]);
-const teamItems = computed<DropdownMenuItem[]>(() => [
+const identityItems = computed<ConsoleMenuItem[]>(() => [{ type: "label", label: label.value }, ...(email.value ? [{ type: "label" as const, label: email.value }] : [])]);
+const teamItems = computed<ConsoleMenuItem[]>(() => [
   { type: "label", label: "Teams" },
-  ...(account.value?.teams ?? []).map((item): DropdownMenuItem => ({
+  ...(account.value?.teams ?? []).map((item): ConsoleMenuItem => ({
     type: "checkbox",
     label: item.name,
     description: item.owner,
@@ -58,9 +63,9 @@ const teamItems = computed<DropdownMenuItem[]>(() => [
   })),
   { icon: "i-lucide-plus", label: "Create team", onSelect: () => { creating.value = true; } },
 ]);
-const signOutItems: DropdownMenuItem[] = [{ icon: "i-lucide-log-out", label: "Sign out", onSelect: () => void signOutConsole().catch(error => toast.show({ title: error instanceof Error ? error.message : "Try again." })) }];
+const signOutItems: ConsoleMenuItem[] = [{ icon: "i-lucide-log-out", label: "Sign out", onSelect: () => void signOutConsole().catch(error => toast.show({ title: error instanceof Error ? error.message : "Try again." })) }];
 
-const items = computed<DropdownMenuItem[][]>(() => {
+const items = computed<ConsoleMenuItem[][]>(() => {
   if (!account.value) return [[...appearanceItems.value, consoleDocsItem]];
   return [
     identityItems.value,
@@ -93,30 +98,30 @@ async function create(): Promise<void> {
 </script>
 
 <template>
-  <UDropdownMenu size="sm" :items="items" :content="{ side: 'top', align: 'start', sideOffset: 4 }" :ui="{ content: 'w-60' }">
+  <ConsoleMenu size="sm" :items="items" :content="{ side: 'top', align: 'start', sideOffset: 4 }" :ui="{ content: 'w-60' }">
     <ConsoleSidebarItem :label="label" :current="current">
       <template #icon><UAvatar :src="account?.user.image ?? undefined" :alt="label" :text="initials" size="2xs" /></template>
       <template #trailing>
         <Icon name="i-lucide-chevrons-up-down" class="vitehub-sidebar__fade size-3.5 shrink-0 text-dimmed" aria-hidden="true" />
       </template>
     </ConsoleSidebarItem>
-  </UDropdownMenu>
+  </ConsoleMenu>
 
-  <UModal v-model:open="creating" title="Create team" description="Teams share their linked apps. You will be the owner.">
+  <ConsoleDialog v-model:open="creating" title="Create team" description="Teams share their linked apps. You will be the owner.">
     <template #body>
       <form id="vitehub-account-team" class="grid gap-3" @submit.prevent="create">
-        <UFormField label="Team name" name="team" required>
-          <UInput v-model="teamName" required class="w-full" autofocus />
-        </UFormField>
+        <ConsoleField label="Team name" required>
+          <ConsoleInput v-model="teamName" required class="w-full" autofocus />
+        </ConsoleField>
         <p v-if="problem" role="alert" class="text-[13px] text-error">{{ problem }}</p>
       </form>
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton color="neutral" variant="outline" label="Cancel" @click="creating = false" />
-        <UButton type="submit" form="vitehub-account-team" label="Create team" :loading="busy" />
+        <Button data-variant="outline" data-size="sm" @click="creating = false"><span data-slot="label">Cancel</span></Button>
+        <Button form="vitehub-account-team" data-variant="solid" data-size="sm" type="submit" :disabled="busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create team</span></Button>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>
 

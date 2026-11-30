@@ -75,28 +75,11 @@ const stubs = {
   RouterLink: passthrough("a"),
   UAlert: passthrough("div"),
   UBadge: passthrough("span"),
-  UInput: defineComponent({ setup(_props, { attrs }) { return () => h("input", attrs) } }),
-  USelect: defineComponent({ setup(_props, { attrs }) { return () => h("div", attrs) } }),
-  USlideover: defineComponent({
-    props: { open: { default: false, type: Boolean }, title: { default: "", type: String } },
-    setup(props, { slots }) { return () => (props.open ? h("div", { "data-test": "slideover", "data-title": props.title }, slots.body?.()) : null) },
-  }),
   UTooltip: passthrough("div"),
   UButton: defineComponent({
     props: { label: { default: undefined, type: String } },
     emits: ["click"],
     setup(props, { attrs, emit, slots }) { return () => h("button", { ...attrs, type: "button", onClick: () => emit("click") }, slots.default?.() ?? props.label) },
-  }),
-  UEmpty: defineComponent({
-    props: { actions: { default: () => [], type: Array }, description: { default: "", type: String }, title: { default: "", type: String } },
-    setup(props, { attrs, slots }) {
-      return () => h("div", { ...attrs, "data-test": "empty" }, [
-        h("p", props.title),
-        h("p", props.description),
-        ...props.actions.map(action => h("button", { onClick: (action as { onClick: () => void }).onClick, type: "button" }, (action as { label: string }).label)),
-        slots.actions?.(),
-      ])
-    },
   }),
   UDashboardPanel: defineComponent({ setup(_props, { slots }) { return () => h("div", [slots.header?.(), slots.body?.()]) } }),
   UDashboardNavbar: defineComponent({ setup(_props, { slots }) { return () => h("header", slots.right?.()) } }),
@@ -246,8 +229,8 @@ describe("Console Usage model detail", () => {
     const { app, root } = await mount()
     try {
       root.querySelector<HTMLElement>("button[aria-label='sonnet usage details']")!.click()
-      await nextTick()
-      const detail = root.querySelector("[data-slot=usage-model-detail]")!
+      await vi.waitFor(() => expect(document.querySelector("[role=dialog] [data-slot=usage-model-detail]")).not.toBeNull())
+      const detail = document.querySelector("[role=dialog] [data-slot=usage-model-detail]")!
       const chart = detail.querySelector("svg[role=img]")!
       expect(document.getElementById(chart.getAttribute("aria-labelledby")!)?.textContent).toBe("sonnet daily tokens")
       expect(detail.textContent).toContain("UTC days")

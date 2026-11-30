@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { consoleDayTime } from "../client/format";
+import { Button } from "@ui-sdk/vue/button";
 import { Status } from "@vite-hub/ui";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -22,6 +23,8 @@ import { useConsoleToast } from "../client/toast";
 import { resolveConsoleRouteName } from "../console-route";
 import { consoleSectionPageRouteName, consoleSectionRouteName } from "../sections";
 import ConsoleContentHeads from "./console-content-heads.vue";
+import ConsoleEmpty from "./console-empty.vue";
+import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePresenceAvatars from "./console-presence-avatars.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
@@ -32,6 +35,8 @@ import type { ConsoleDocumentCollection, ConsoleDocumentSetup } from "../definit
 import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import ConsoleState from "./console-state.vue";
+import ConsolePopover from "./console-popover.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
  * The dashboard of a document editor section: counts by state, the changes that wait for a publish, the scheduled
@@ -209,12 +214,18 @@ async function publishAll(): Promise<void> {
 <template>
   <ConsolePageHeader :title="setup?.sourceHeadsOnly ? 'Content' : label">
     <template #right>
-      <UPopover v-if="canPublishAny && publishable.length" v-model:open="publishOpen">
-        <UButton label="Publish" :loading="publishing" :aria-label="`Publish ${publishable.length} ${publishable.length === 1 ? 'change' : 'changes'}`">
-          <template #trailing>
-            <span class="tabular-nums opacity-70">{{ publishable.length }}</span>
-          </template>
-        </UButton>
+      <ConsolePopover v-if="canPublishAny && publishable.length" v-model:open="publishOpen">
+        <Button
+          :aria-label="`Publish ${publishable.length} ${publishable.length === 1 ? 'change' : 'changes'}`"
+          data-variant="solid"
+          data-size="sm"
+          :disabled="publishing"
+          :aria-busy="publishing || undefined"
+        >
+          <Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" />
+          <span data-slot="label">Publish</span>
+          <span class="tabular-nums opacity-70">{{ publishable.length }}</span>
+        </Button>
         <template #content>
           <div class="grid max-w-72 gap-3 p-3">
             <p class="text-[13px] text-muted">
@@ -222,12 +233,12 @@ async function publishAll(): Promise<void> {
               <template v-if="blocked"> {{ blocked === 1 ? "1 draft with field issues stays" : `${blocked} drafts with field issues stay` }} unpublished.</template>
             </p>
             <div class="flex justify-end gap-2">
-              <UButton variant="ghost" label="Cancel" @click="publishOpen = false" />
-              <UButton label="Publish all" :loading="publishing" @click="publishAll" />
+              <Button data-variant="ghost" data-size="sm" @click="publishOpen = false"><span data-slot="label">Cancel</span></Button>
+              <Button data-variant="solid" data-size="sm" :disabled="publishing" :aria-busy="publishing || undefined" @click="publishAll"><Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Publish all</span></Button>
             </div>
           </div>
         </template>
-      </UPopover>
+      </ConsolePopover>
     </template>
   </ConsolePageHeader>
 
@@ -244,7 +255,7 @@ async function publishAll(): Promise<void> {
           <template #label="{ item }"><Status :tone="consoleDocumentStateColor(item.state)" :label="item.label" /></template>
           <template #value="{ item }">
             <!-- The height of the 24px count, so the card keeps its height when the counts arrive. -->
-            <USkeleton v-if="firstLoad" class="my-1 h-6 w-10" />
+            <div v-if="firstLoad" data-slot="skeleton" aria-hidden="true" class="my-1 h-6 w-10" />
             <span v-else :class="item.value ? '' : 'text-dimmed'">{{ item.value }}</span>
           </template>
         </ConsoleStatGrid>
@@ -267,16 +278,16 @@ async function publishAll(): Promise<void> {
 
           <ConsoleSection v-if="!failed" title="Needs publishing" :count="pending.length || undefined" :description="pending.length && !canPublishAny ? 'An editor publishes these.' : undefined">
             <!-- One line, the height of "Everything is published": most visits find nothing to publish. -->
-            <USkeleton v-if="firstLoad" class="h-24" />
-            <UEmpty v-else-if="!pending.length && noAccess" icon="i-lucide-lock" title="No one can read documents yet">
+            <div v-if="firstLoad" data-slot="skeleton" aria-hidden="true" class="h-24" />
+            <ConsoleEmpty v-else-if="!pending.length && noAccess" icon="i-lucide-lock" title="No one can read documents yet">
               <template #description><ConsoleSetupHint :hint="noAccess" /></template>
-            </UEmpty>
-            <UEmpty
+            </ConsoleEmpty>
+            <ConsoleEmpty
               v-else-if="!pending.length"
               icon="i-lucide-circle-check"
               title="Everything is published"
               description="Drafts and edits show here until someone publishes them."
-            />
+             />
             <ul v-else class="divide-y divide-default rounded-lg border border-default">
               <li v-for="entry in pending.slice(0, 12)" :key="`${entry.collection.name}/${entry.change.id}`" class="first:*:rounded-t-md last:*:rounded-b-md">
                 <RouterLink
@@ -290,9 +301,9 @@ async function publishAll(): Promise<void> {
                     <ConsolePresenceAvatars :sessions="sessionsOf(entry.collection.name, entry.change.id)" :user="sessionUser" variant="row" />
                   </span>
                   <span class="vitehub-dashboard-row__meta flex items-center gap-2">
-                    <UTooltip v-if="entry.change.issues" :text="consoleFixFieldsLabel(entry.change.issues)">
+                    <ConsoleTooltip v-if="entry.change.issues" :text="consoleFixFieldsLabel(entry.change.issues)">
                       <Status tone="error" :label="entry.change.issues === 1 ? '1 issue' : `${entry.change.issues} issues`" />
-                    </UTooltip>
+                    </ConsoleTooltip>
                     {{ entry.collection.label }}
                   </span>
                   <span class="vitehub-dashboard-row__time">
@@ -329,14 +340,14 @@ async function publishAll(): Promise<void> {
 
           <ConsoleSection title="Collections">
             <div v-if="firstLoad && !listed.length" class="grid gap-px">
-              <USkeleton v-for="index in 2" :key="index" class="h-11" />
+              <div v-for="index in 2" :key="index" data-slot="skeleton" aria-hidden="true" class="h-11" />
             </div>
-            <UEmpty
+            <ConsoleEmpty
               v-else-if="!listed.length && !singletons.length"
               icon="i-lucide-folder-lock"
               title="No collections you can read"
               description="Ask an admin for read access to a collection."
-            />
+             />
             <!-- min-w-0 lets the grid narrow the list, so long names truncate instead of pushing the counts past the column. -->
             <ul v-else class="min-w-0 divide-y divide-default rounded-lg border border-default">
               <li v-for="collection in listed" :key="collection.name" class="flex h-11 items-center gap-3 px-3">
@@ -345,27 +356,29 @@ async function publishAll(): Promise<void> {
                   <span class="hidden truncate font-mono text-xs text-dimmed sm:inline">{{ collection.path }}</span>
                 </RouterLink>
                 <!-- Counts show only when the overview is known. While it loads, a placeholder holds their place. -->
-                <USkeleton v-if="firstLoad" class="h-4 w-20" />
+                <div v-if="firstLoad" data-slot="skeleton" aria-hidden="true" class="h-4 w-20" />
                 <span v-else-if="overview" class="flex shrink-0 items-center gap-3 text-xs text-muted tabular-nums">
                   <Status v-for="count in collectionCounts([collection.name])" :key="count.state" class="hidden sm:inline-flex" :tone="consoleDocumentStateColor(count.state)" :label="count.label" />
                   <span>{{ statesOf([collection.name]).published }} published</span>
                 </span>
-                <UButton
+                <RouterLink
                   v-if="collection.access.write"
-                  :to="newRoute(collection.name)"
-                  size="xs"
-                  variant="outline"
-                  icon="i-lucide-plus"
-                  :label="consoleSingularLabel(collection)"
+                  data-slot="button"
                   :aria-label="`New ${consoleSingularLabel(collection).toLowerCase()}`"
-                />
+                  data-variant="outline"
+                  data-size="xs"
+                  :to="newRoute(collection.name)"
+                >
+                  <Icon name="i-lucide-plus" data-slot="leadingIcon" />
+                  <span data-slot="label">{{ consoleSingularLabel(collection) }}</span>
+                </RouterLink>
               </li>
               <li v-if="singletons.length && settingsRoute" class="flex h-11 items-center gap-3 px-3">
                 <RouterLink :to="settingsRoute" class="flex min-w-0 flex-1 items-baseline gap-2">
                   <span class="truncate text-sm font-medium text-highlighted">Settings</span>
                   <span class="hidden truncate text-xs text-dimmed sm:inline">{{ singletons.length === 1 ? "1 singleton" : `${singletons.length} singletons` }}</span>
                 </RouterLink>
-                <USkeleton v-if="firstLoad" class="h-4 w-20" />
+                <div v-if="firstLoad" data-slot="skeleton" aria-hidden="true" class="h-4 w-20" />
                 <span v-else-if="overview" class="flex shrink-0 items-center gap-3 text-xs text-muted tabular-nums">
                   <Status v-for="count in collectionCounts(singletons.map(entry => entry.name))" :key="count.state" class="hidden sm:inline-flex" :tone="consoleDocumentStateColor(count.state)" :label="count.label" />
                   <span>{{ statesOf(singletons.map(entry => entry.name)).published }} published</span>
@@ -379,9 +392,9 @@ async function publishAll(): Promise<void> {
         <div class="grid grid-cols-1 gap-8">
           <ConsoleSection v-if="!failed" title="Recent activity">
             <div v-if="firstLoad" class="grid gap-3">
-              <USkeleton v-for="index in 5" :key="index" class="h-9" />
+              <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="h-9" />
             </div>
-            <UEmpty v-else-if="!overview?.activity.length" icon="i-lucide-history" title="No activity yet" description="Saves and publishes show here." />
+            <ConsoleEmpty v-else-if="!overview?.activity.length" icon="i-lucide-history" title="No activity yet" description="Saves and publishes show here." />
             <ol v-else class="grid">
               <li v-for="entry in activity" :key="entry.id" class="grid min-h-9 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 py-1">
                 <p class="min-w-0 truncate text-[13px] text-muted" :title="entry.documents.length === 1 ? collectionLabel(entry.documents[0]!.collection) : entry.documents.map(document => document.title).join(', ')">
@@ -400,15 +413,16 @@ async function publishAll(): Promise<void> {
                 <span class="text-xs whitespace-nowrap text-dimmed tabular-nums"><ConsoleRelativeTime :value="entry.createdAt" /></span>
               </li>
             </ol>
-            <UButton
+            <Button
               v-if="(overview?.activity.length ?? 0) > activityLimit"
-              variant="ghost"
-              size="xs"
               class="w-fit"
-              :label="showAllActivity ? 'Show less' : `Show all ${overview?.activity.length}`"
               :aria-expanded="showAllActivity"
+              data-variant="ghost"
+              data-size="xs"
               @click="showAllActivity = !showAllActivity"
-            />
+            >
+              <span data-slot="label">{{ showAllActivity ? 'Show less' : `Show all ${overview?.activity.length}` }}</span>
+            </Button>
           </ConsoleSection>
           <!-- Below the activity, so the list does not move when the Sources arrive: most apps have none. -->
           <ConsoleContentHeads v-if="section === 'content'" />

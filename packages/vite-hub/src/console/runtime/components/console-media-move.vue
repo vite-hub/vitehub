@@ -1,11 +1,15 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref, watch } from "vue";
 
 import { consoleErrorMessage } from "../client/documents";
 import { consoleFolderName } from "../client/media-library";
+import ConsoleField from "./console-field.vue";
 
 import type { ConsoleMediaClient } from "../client/media-library";
 import Icon from "./console-icon.vue";
+import ConsoleDialog from "./console-dialog.vue";
+import ConsoleInput from "./console-input.vue";
 
 /**
  * Chooses a destination folder, and a new name when one file or folder moves. The tree loads each level when it opens.
@@ -108,12 +112,12 @@ defineExpose({
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="title">
+  <ConsoleDialog v-model:open="open" :title="title">
     <template #body>
       <form id="vitehub-media-move" class="grid gap-3" @submit.prevent="confirm">
-        <UFormField v-if="props.name !== undefined" label="Name">
-          <UInput v-model="name" class="w-full font-mono" autocomplete="off" autofocus />
-        </UFormField>
+        <ConsoleField v-if="props.name !== undefined" label="Name">
+          <ConsoleInput v-model="name" class="w-full font-mono" autocomplete="off" autofocus />
+        </ConsoleField>
         <div class="grid gap-1">
           <span class="text-xs text-muted">Folder</span>
           <div class="max-h-72 overflow-y-auto rounded-lg border border-default p-1" role="tree" aria-label="Destination folder">
@@ -128,15 +132,17 @@ defineExpose({
               :style="{ paddingInlineStart: `${node.depth * 1}rem` }"
               @click="selected = node.path"
             >
-              <UButton
+              <Button
                 v-if="node.path"
-                variant="ghost"
-                size="xs"
                 class="text-dimmed"
-                :icon="loading.has(node.path) ? 'i-lucide-loader-circle' : expanded.has(node.path) ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
                 :aria-label="expanded.has(node.path) ? `Collapse ${consoleFolderName(node.path)}` : `Expand ${consoleFolderName(node.path)}`"
+                data-variant="ghost"
+                data-size="xs"
+                data-square
                 @click.stop="toggle(node.path)"
-              />
+              >
+                <Icon :name="loading.has(node.path) ? 'i-lucide-loader-circle' : expanded.has(node.path) ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" data-slot="leadingIcon" />
+              </Button>
               <span v-else class="w-1" />
               <Icon :name="node.path ? 'i-lucide-folder' : 'i-lucide-images'" class="size-4 shrink-0 opacity-70" aria-hidden="true" />
               <span class="truncate">{{ consoleFolderName(node.path) }}</span>
@@ -153,9 +159,9 @@ defineExpose({
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton variant="ghost" label="Cancel" @click="open = false" />
-        <UButton type="submit" form="vitehub-media-move" :label="props.name !== undefined && selected === folder ? 'Rename' : 'Move'" :disabled="unchanged" :loading="busy" />
+        <Button data-variant="ghost" data-size="sm" @click="open = false"><span data-slot="label">Cancel</span></Button>
+        <Button form="vitehub-media-move" data-variant="solid" data-size="sm" type="submit" :disabled="unchanged || busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ props.name !== undefined && selected === folder ? 'Rename' : 'Move' }}</span></Button>
       </div>
     </template>
-  </UModal>
+  </ConsoleDialog>
 </template>

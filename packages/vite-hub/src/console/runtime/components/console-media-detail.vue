@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { CopyButton, useCopy } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute } from "vue-router";
@@ -9,6 +10,8 @@ import { consoleBytes } from "../client/format";
 import { useConsoleToast } from "../client/toast";
 import { resolveConsoleRouteName } from "../console-route";
 import { consoleSectionRouteName } from "../sections";
+import ConsoleEmpty from "./console-empty.vue";
+import ConsoleField from "./console-field.vue";
 import ConsoleMediaCrops from "./console-media-crops.vue";
 import ConsoleMediaFocal from "./console-media-focal.vue";
 
@@ -16,6 +19,8 @@ import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile, ConsoleM
 import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import Icon from "./console-icon.vue";
+import ConsoleMenu from "./console-menu.vue";
+import ConsoleTextarea from "./console-textarea.vue";
 
 /**
  * The details of one file: a preview, alt text and caption that save as you type, size and format, the served URL,
@@ -152,7 +157,7 @@ const facts = computed(() => [
   <aside class="vitehub-media-detail flex min-h-0 flex-col border-default bg-default" :aria-label="`Details of ${file.name}`">
     <header class="flex h-(--ui-header-height) shrink-0 items-center gap-2 border-b border-default px-4">
       <h2 class="min-w-0 flex-1 truncate text-sm font-semibold text-highlighted" :title="file.pathname">{{ file.name }}</h2>
-      <UDropdownMenu
+      <ConsoleMenu
         :content="{ align: 'end' }"
         :items="[
           [
@@ -166,9 +171,9 @@ const facts = computed(() => [
           ]] : []),
         ]"
       >
-        <UButton variant="ghost" icon="i-lucide-ellipsis" aria-label="File actions" />
-      </UDropdownMenu>
-      <UButton variant="ghost" icon="i-lucide-x" aria-label="Close details" @click="emit('close')" />
+        <Button aria-label="File actions" data-variant="ghost" data-size="sm" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
+      </ConsoleMenu>
+      <Button aria-label="Close details" data-variant="ghost" data-size="sm" data-square @click="emit('close')"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
     </header>
 
     <div class="min-h-0 flex-1 overflow-y-auto">
@@ -197,8 +202,8 @@ const facts = computed(() => [
         <template #actions>
           <span class="text-xs text-dimmed" aria-live="polite">{{ saving ? "Saving…" : saved ? "Saved" : "" }}</span>
         </template>
-        <UFormField label="Alt text" :description="isImage ? 'What the image shows, for people who cannot see it.' : undefined">
-          <UTextarea
+        <ConsoleField label="Alt text" :description="isImage ? 'What the image shows, for people who cannot see it.' : undefined">
+          <ConsoleTextarea
             v-model="alt"
             class="w-full"
             autoresize
@@ -209,9 +214,9 @@ const facts = computed(() => [
             @update:model-value="schedule"
             @blur="flush"
           />
-        </UFormField>
-        <UFormField label="Caption">
-          <UTextarea
+        </ConsoleField>
+        <ConsoleField label="Caption">
+          <ConsoleTextarea
             v-model="caption"
             class="w-full"
             autoresize
@@ -222,7 +227,7 @@ const facts = computed(() => [
             @update:model-value="schedule"
             @blur="flush"
           />
-        </UFormField>
+        </ConsoleField>
       </ConsoleSection>
 
       <section class="grid gap-3 p-4" aria-label="File information">
@@ -254,12 +259,13 @@ const facts = computed(() => [
       </ConsoleSection>
 
       <ConsoleSection :level="3" title="Used in" class="p-4">
+        <p class="sr-only" role="status">{{ !usageError && !usage ? 'Checking which documents use this file…' : '' }}</p>
         <div v-if="usageError" class="flex items-center gap-2 text-xs text-muted">
           <span class="min-w-0 flex-1">Couldn't find the documents that use this file.</span>
-          <UButton variant="ghost" size="xs" label="Try again" @click="loadUsage" />
+          <Button data-variant="ghost" data-size="xs" @click="loadUsage"><span data-slot="label">Try again</span></Button>
         </div>
-        <USkeleton v-else-if="!usage" class="h-7 w-2/3" />
-        <UEmpty v-else-if="!usage.length" variant="naked" size="xs" icon="i-lucide-file-text" title="Not used yet" description="A document that links or embeds this file shows here." />
+        <div v-else-if="!usage" data-slot="skeleton" aria-hidden="true" class="h-7 w-2/3" />
+        <ConsoleEmpty v-else-if="!usage.length" variant="naked" size="xs" icon="i-lucide-file-text" title="Not used yet" description="A document that links or embeds this file shows here." />
         <ul v-else class="grid gap-px">
           <li v-for="reference in usage" :key="`${reference.collection}/${reference.id}`">
             <RouterLink
