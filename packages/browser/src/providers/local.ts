@@ -253,6 +253,10 @@ async function stopProcess(child: ChildProcess): Promise<void> {
   }
 }
 
+function removeProfile(profile: string): Promise<void> {
+  return rm(profile, { force: true, recursive: true, maxRetries: 3 })
+}
+
 export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<CDPBrowserConnection> {
   if (options?.executablePath !== undefined && (!options.executablePath || !isString(options.executablePath))) {
     throw browserErrorDiagnostics.BROWSER_R0007({ message: "[vitehub:browser] localBrowser() executablePath must be a non-empty string." })
@@ -303,7 +307,7 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
               await stopProcess(child!)
             }
             finally {
-              await rm(profile!, { force: true, recursive: true })
+              await removeProfile(profile!)
             }
           },
           connection: { endpoint, kind: "cdp" },
@@ -312,7 +316,7 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
       }
       catch (error) {
         if (child) await stopProcess(child).catch(() => {})
-        if (profile) await rm(profile, { force: true, recursive: true }).catch(() => {})
+        if (profile) await removeProfile(profile).catch(() => {})
         if (getViteHubErrorShape(error)?.code === "BROWSER_PROVIDER_ERROR") throw error
         throw browserProviderError("local", "start Chromium", { cause: error })
       }
