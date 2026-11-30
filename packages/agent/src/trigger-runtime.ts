@@ -5,7 +5,7 @@ import {
   channelDeliveryFinishEffectsContextKey,
   normalizeCapabilities,
 } from "./capability-runtime.ts"
-import { agentHttpError, type AgentHttpError } from "./http-error.ts"
+import { agentHttpError, type AgentHttpError, withHttpStatus } from "./http-error.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { runInvocationReference } from "./invocations.ts"
 import { agentInvocationName } from "./internal/agent-invocation-name.ts"
@@ -45,7 +45,6 @@ import { serverVariable } from "./internal/server-variable.ts"
 import { githubHmacSignatureFormat, stripeSignatureToleranceSeconds, verifyViteHubHmacSignature, verifyViteHubStripeSignature } from "@vite-hub/internal/secret"
 import { agentChannelTriggerQueue, channelMessageContextKey } from "./internal/channel-delivery-handlers.ts"
 import { agentCapabilityOptions, agentChannelOptions, hasAgentDefinition } from "./internal/agent-definition-options.ts"
-import type { StreamEvent } from "./messages.ts"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { WorkspaceName } from "@vite-hub/workspace"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
@@ -451,11 +450,11 @@ function stripeSignatureTolerance(signature: AgentWebhookRegistrationDefinition[
   return undefined
 }
 
-function webhookVerificationError(message: string): AgentHttpError {
-  return agentHttpError(401, message)
+function webhookVerificationError(message: string) {
+  return withHttpStatus(agentDiagnostics.AGENT_WEBHOOK_UNVERIFIED({ message }), 401)
 }
 
-function unresolvedSecretError(registration: AgentWebhookRegistrationDefinition): AgentHttpError {
+function unresolvedSecretError(registration: AgentWebhookRegistrationDefinition) {
   return webhookVerificationError(`[vitehub] Webhook registration "${registration.id || registration.provider}" declares secret but it resolved to no secret. Set the server variable that secret names; secret: false explicitly disables verification.`)
 }
 
@@ -643,12 +642,13 @@ export type RunAgentTriggerExecutor<
 export type StreamAgentTriggerExecutor<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
+  TOutput = unknown,
 > = (
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
   context: AgentRuntimeContext<TRuntimeConfig>,
   input: AgentRunInput<CALL_OPTIONS>,
   options?: { output?: "events" | "ui-message-stream" },
-) => Promise<Response | AsyncIterable<StreamEvent> | unknown>
+) => Promise<TOutput>
 
 export async function resolveAgentTriggerInvocation<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
@@ -897,8 +897,9 @@ export async function streamAgentTriggerWith<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   TInput = unknown,
   CALL_OPTIONS = unknown,
+  TOutput = unknown,
 >(
-  executor: StreamAgentTriggerExecutor<TRuntimeConfig, CALL_OPTIONS>,
+  executor: StreamAgentTriggerExecutor<TRuntimeConfig, CALL_OPTIONS, TOutput>,
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
   context: ResolvedAgentRuntimeContext<TRuntimeConfig>,
   triggerId: string,
@@ -907,7 +908,7 @@ export async function streamAgentTriggerWith<
     onInvocation?: (invocation: ResolvedAgentTriggerInvocation<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void>
     output?: "events" | "ui-message-stream"
   } = {},
-): Promise<Response | AsyncIterable<StreamEvent> | unknown> {
+): Promise<Response | TOutput> {
   const invocation = await prepareAgentTriggerInvocation(await resolveAgentTriggerInvocation<TRuntimeConfig, TInput, CALL_OPTIONS>(agent, context, triggerId, input), agentInvocationName(agent, context))
   if (isResolvedAgentTriggerHandledInvocation(invocation)) return invocation.response
   await options.onInvocation?.(invocation)

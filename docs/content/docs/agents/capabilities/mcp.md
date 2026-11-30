@@ -150,6 +150,39 @@ export default defineAgent({
 })
 ```
 
+## Call the app MCP server
+
+`appMcp()` from `vite-hub/mcp/agent` gives the Agent the tools of your own [MCP server](/docs/mcp), the files in `server/mcp/tools/`. The Agent calls them in the same process. There is no HTTP request and no access token.
+
+```ts [server/agents/support.ts]
+import { defineAgent } from 'vite-hub/agent'
+import { mcp } from 'vite-hub/agent/capabilities'
+import { authenticated } from 'vite-hub/auth/agent'
+import { webChat } from 'vite-hub/channels/adapters'
+import { appMcp } from 'vite-hub/mcp/agent'
+
+export default defineAgent({
+  invoker: authenticated(),
+  capabilities: [mcp({ servers: { app: appMcp() } })],
+  channels: { web: webChat() },
+  driver: { model: 'openai/gpt-5' },
+})
+```
+
+The tools get names such as `mcp_app_add_lesson`. Pass `appMcp({ tools: ['add_lesson'] })` to expose only some of them.
+
+The caller of the tools is the Agent's Invoker:
+
+- With an Auth user on the Invoker, the `meta.authUserId` that `authenticated()` records, `caller.user` is that user, with `email` and `name` from the Invoker. `caller.clientName` is the Agent name, and `caller.agent` has the Agent name and the whole Invoker. The caller gets every scope that a tool declares, as a signed-in session does.
+- An Invoker without an Auth user, such as an anonymous visitor or a chat user with no linked account, calls as anonymous. When `mcp.auth` is `true` or `'optional'`, the Agent gets only the tools, prompts, and resources with `access: 'public'`, as an MCP client without a token does. With `mcp.auth: false`, it gets every tool.
+- `resolveCaller` and `onToolCall` of [`server/mcp.ts`](/docs/mcp/server-api#resolve-the-caller-and-log-tool-calls) run for these calls, as for a network request. `verifyToken` does not run, because there is no token.
+
+A run from the chat route or your own route has the user session of the request, so its tools get that user. A Schedule or Queue run has no session. Name the user in the input: `runAgent(agent, { prompt, context: { invoker: { id: user.id, kind: 'authUser' } } }, { schedule })`. `authenticated()` accepts that Invoker only for a run without a request, and the tools get that user as the caller. A run that names no user fails with `AUTHENTICATION_REQUIRED` before a tool runs. See [Run as a user without a request](/docs/agents/invokers#auth-can-provide-the-invoker).
+
+The route rules of the MCP route do not apply in process. The guard of the Agent route, its `invoker`, decides who reaches the tools. A network request to `/mcp` still needs a token, because only a direct call from `appMcp()` skips the token check, and no header can mark a request as in process.
+
+`appMcp()` needs `mcp` in `vitehub()`. Without it, the run fails with [`MCP_APP_SERVER_MISSING`](/docs/mcp/diagnostics/mcp_app_server_missing). It works on every host, Node, Cloudflare, and Vercel, because the build links the generated MCP handler into the server bundle.
+
 ## Limit a server to some Channels
 
 Each MCP server adds its tools, with their full input schemas, to every model request of the Invocation. Set `channels` on a server entry to connect it only for Invocations that those Channels start. Use the Channel keys of the Agent's `channels`.

@@ -17,6 +17,8 @@ import {
   setBlobRuntimeConfig,
   setBlobRuntimeStorage,
 } from "../src/runtime/state.ts"
+import { blobResult } from "../src/errors.ts"
+import { blobErrorDiagnostics } from "../src/error-diagnostics.ts"
 import type { Result } from "@vite-hub/runtime"
 
 import type { BlobEnsureOptions, BlobErrorCode, ResolvedBlobModuleOptions } from "../src/types.ts"
@@ -719,6 +721,40 @@ describe("blob runtime", () => {
       code: "BLOB_R0027",
       message: "Unknown Blob store \"missing\". Configured stores: \"default\".",
     })
+  })
+
+  it("throws the missing Vercel credentials error instead of a provider failure", async () => {
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", undefined)
+    vi.stubEnv("BLOB_STORE_ID", undefined)
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    setBlobRuntimeConfig({ store: { access: "private", driver: "vercel", token: "********" } })
+
+    await expect(blob.put("notes/hello.txt", "hello")).rejects.toMatchObject({
+      code: "BLOB_C0009",
+      fix: expect.stringContaining("BLOB_READ_WRITE_TOKEN"),
+    })
+    expect(vercelBlobMock.put).not.toHaveBeenCalled()
+  })
+
+  it("keeps a configuration error from inside an operation in the Result", async () => {
+    const cause = blobErrorDiagnostics.BLOB_C0009({ message: "Missing Vercel Blob credentials." })
+
+    await expect(blobResult("serve", "default", async () => { throw cause })).resolves.toEqual([
+      expect.objectContaining({ code: "BLOB_OPERATION_FAILED", cause }),
+      undefined,
+    ])
+  })
+
+  it("keeps a missing custom Vercel token env as the cause of the Result error", async () => {
+    vi.stubEnv("MEDIA_BLOB_TOKEN", undefined)
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    setBlobRuntimeConfig({ store: { access: "private", driver: "vercel", secretEnv: { token: "MEDIA_BLOB_TOKEN" }, token: "********" } })
+
+    await expect(blob.put("notes/hello.txt", "hello")).resolves.toMatchObject([
+      expect.objectContaining({ cause: expect.objectContaining({ code: "BLOB_R0044", message: expect.stringContaining("`MEDIA_BLOB_TOKEN`") }) }),
+      undefined,
+    ])
+    expect(vercelBlobMock.put).not.toHaveBeenCalled()
   })
 
   it("shares store initialization across concurrent runtime operations", async () => {

@@ -84,7 +84,7 @@ import type {
 } from "./types.ts"
 import { defineMessageChannelInstructions } from "./internal/channels.ts"
 import { withChannelWebhookEvent } from "./internal/channel-webhook-events.ts"
-import { forgeAccessKey, type ForgeAccess } from "./internal/forge-access.ts"
+import { forgeAccessKey, sameGitHubHost, type ForgeAccess } from "./internal/forge-access.ts"
 import { chatFinalReplyIntent, chatFinalReplyText, chatFinishDeliveryRegistrarKey, clearChatFinalReplyText, setChatFinalReplyText, setMessageChannelDeferredReplyTrace } from "./internal/chat-finish-delivery.ts"
 import type { ChatFinishDeliveryRegistrar } from "./internal/chat-finish-delivery.ts"
 import { withAgentChannelStatusDefinition } from "./internal/channel-status.ts"
@@ -1967,7 +1967,8 @@ async function githubPullRequestAccess<TRuntimeConfig extends AgentRuntimeConfig
 ): Promise<GitHubAppAccess | undefined> {
   const env = await githubEnv(context)
   const token = cleanSecret(env.token)
-  const fallback = token ? { token } : undefined
+  const envBaseUrl = cleanSecret(env.baseUrl)
+  const fallback = token && (!envBaseUrl || sameGitHubHost(envBaseUrl, githubAppOptions(app)?.apiBaseUrl)) ? { token } : undefined
   if (!app) return fallback
   try {
     return await githubAppInstallationAccess(app, context, installation, repository, signal, minLifetime)
@@ -4682,6 +4683,7 @@ export function github<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeC
   if (appOptions) {
     // The Agent's git transport, pull request checkout, Driver, and forge() Capability use the App token.
     const access: ForgeAccess = async (context, scope) => {
+      if (Object.hasOwn(scope, "baseUrl") && !sameGitHubHost(scope.baseUrl, app?.apiBaseUrl)) return undefined
       // SAFETY: the Agent passes the callback context of its own runtime configuration.
       const access = await githubPullRequestAccess(appOptions, context as AgentCallbackContext<TRuntimeConfig>, undefined, scope.repository, scope.signal, scope.minLifetime)
       if (!access) return undefined

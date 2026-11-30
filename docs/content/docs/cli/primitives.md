@@ -90,6 +90,10 @@ Both load the Vite config in the stage mode, with `.env.<stage>` files, and proc
 
 ## Check and push host env
 
+::copy-prompt
+Run `vitehub env diff` and have me set missing values via the documented env inputs, never in chat or logs; use `vitehub env push --only <NAME>` on the same target, repeating `--only` for each missing name, and skip the push if none are missing. Follow https://vitehub.dev/docs/cli/primitives#check-and-push-host-env
+::
+
 `vitehub env diff` and `vitehub env push` compare and set the variables that the deployed app reads. They read the names of the last build in `deployment.json` and the target of the host in `.vitehub/link.json`, and they run the host CLI with your login. Neither loads the project config.
 
 ```bash [Terminal]
@@ -514,7 +518,7 @@ Every command takes `--json`, `--url <origin>`, and `--timeout <ms>`. Without `-
 
 ## Run a Schedule on demand
 
-`schedule run` starts a Static Schedule Definition that sets `manual: true`, and prints the run status, duration, run id, and scheduled time. `--json` prints the run record. A failed run still exits with `0`, so read `status` or `error`. An unknown name fails with `SCHEDULE_DEFINITION_NOT_FOUND` (`404`). A definition without `manual: true` fails with `SCHEDULE_MANUAL_RUN_DISABLED` (`403`).
+`schedule run` starts a Static Schedule Definition, and prints the run status, duration, run id, and scheduled time. `--json` prints the run record. A failed run still exits with `0`, so read `status` or `error`. An unknown name fails with `SCHEDULE_DEFINITION_NOT_FOUND` (`404`). A definition with `manual: false` fails with `SCHEDULE_MANUAL_RUN_DISABLED` (`403`).
 
 ```bash [Terminal]
 pnpm vitehub schedule run sync

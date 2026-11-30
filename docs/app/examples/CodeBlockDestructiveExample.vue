@@ -5,7 +5,7 @@ ERR_PNPM_OUTDATED_LOCKFILE  Cannot install with "frozen-lockfile" because pnpm-l
 
 <template>
   <div class="flex w-full max-w-md flex-col gap-4">
-    <CodeBlock variant="destructive">
+    <CodeBlock tone="error">
       <CodeBlockHeader>
         <CodeBlockTitle>Error</CodeBlockTitle>
         <CodeBlockActions>

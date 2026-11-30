@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 import { github } from "../src/channels.ts"
-import { forgeGitEnvironment, readForgeAccess } from "../src/internal/forge-access.ts"
+import { forgeConnection, forgeGitEnvironment, readForgeAccess } from "../src/internal/forge-access.ts"
 
 import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
 import type { AgentCallbackContext } from "../src/types.ts"
@@ -47,6 +47,27 @@ function context(): AgentCallbackContext {
   // SAFETY: forge access reads Server Env and the abort signal only.
   return { memo: (_key: string, create: () => unknown) => create(), runtime: "unknown", waitUntil: () => {} } as unknown as AgentCallbackContext
 }
+
+it.each(["https://github.example.test/api/v3", "https://api.github.com:8443/api/v3"])("does not request a Channel token for %s", async (baseUrl) => {
+  vi.stubEnv("VITEHUB_GITHUB_BASE_URL", baseUrl)
+  vi.stubEnv("VITEHUB_GITHUB_TOKEN", "enterprise-token")
+  tokenStatus = 401
+  const channel = github({ app: { appId: "4242", privateKey, fetch: fake.fetch, installationId: 9 } })
+
+  await expect(forgeConnection({ ...context(), runtimeContext: channel }, { forge: "github", repository: "acme/web" }))
+    .resolves.toEqual({ forge: "github", baseUrl, token: "enterprise-token" })
+  expect(fake.requests).toEqual([])
+})
+
+it("does not fall back to an Enterprise Server token at GitHub.com", async () => {
+  vi.stubEnv("VITEHUB_GITHUB_BASE_URL", "https://github.example.test/api/v3")
+  vi.stubEnv("VITEHUB_GITHUB_TOKEN", "enterprise-token")
+  tokenStatus = 401
+  const channel = github({ app: { appId: "4242", privateKey, fetch: fake.fetch, installationId: 9 } })
+
+  await expect(forgeConnection({ ...context(), runtimeContext: channel }, { forge: "github", repository: "acme/web", baseUrl: "https://api.github.com" }))
+    .rejects.toMatchObject({ code: "AGENT_R0350" })
+})
 
 it("mints the github() Channel App tokens through useForge() and the fake GitHub API", async () => {
   const channel = github({ app: { appId: "4242", privateKey, fetch: fake.fetch } })
