@@ -5881,6 +5881,7 @@ async function isChatMessageAuthorized(
   message: ChatSdkMessage,
   input: AgentRunInput,
   run: AgentRunMetadata | undefined,
+  simulated: boolean,
   messageContext?: MessageContext,
 ): Promise<AgentInvoker | undefined> {
   const invocationContext = createAgentInvocationContextStore(input.context)
@@ -5905,6 +5906,7 @@ async function isChatMessageAuthorized(
       input: accessChatInput(thread, message, messageContext),
       provider: chatRegistrationOrigin(registration),
       request: context.request,
+      simulated,
       webhook: registration,
     })
     if (result === false) return
@@ -6042,6 +6044,7 @@ async function admitChatSdkMessage(
   options: AgentChatOptions | undefined,
   delivery: AgentChannelDeliveryTracker,
   state: { keyPrefix: string; state: StateAdapter },
+  simulated: boolean,
   messageContext?: MessageContext,
   historyThroughCurrent = false,
   inlineKey?: string,
@@ -6074,7 +6077,7 @@ async function admitChatSdkMessage(
     createChatMessageTriggerInput(options || {}, input).input,
     input.run,
   )
-  const invoker = await isChatMessageAuthorized(agent, context, registration, thread, message, authorizationInput, input.run, messageContext)
+  const invoker = await isChatMessageAuthorized(agent, context, registration, thread, message, authorizationInput, input.run, simulated, messageContext)
   if (!invoker) {
     await recordChannelDeliveryEvidence(delivery, { reason: "unauthorized", type: "rejected" })
     return
@@ -6481,6 +6484,7 @@ async function handleChatSdkMessage(
   deliveryKind: AgentMessageDeliveryKind,
   options: AgentChatOptions | undefined,
   state: { keyPrefix: string; state: StateAdapter; workflowCustodySupported?: boolean; reconciliationWaitUntil?: AgentWaitUntil },
+  simulated: boolean,
     messageContext?: MessageContext,
     maximumInvocationDeadline?: number,
     historyThroughCurrent = false,
@@ -6523,7 +6527,7 @@ async function handleChatSdkMessage(
   try {
     if (inlineScope) inlineKey = `${await resolveWebhookStateBackendId(state.state)}:${inlineScope}`
     const admission = admitted || await admitChatSdkMessage(
-      agent, context, registration, thread, message, deliveryKind, options, delivery, state,
+      agent, context, registration, thread, message, deliveryKind, options, delivery, state, simulated,
       messageContext, historyThroughCurrent, inlineKey,
     )
     if (!admission) return
@@ -6663,7 +6667,7 @@ async function handleChatSdkMessage(
                     await recordChannelDeliveryEvidence(delivery, { error: channelDeliveryError(error), type: "failed" })
                     return
                   }
-                  await handleChatSdkMessage(agent, context, registration, sourceThread, message, deliveryKind, options, state, messageContext, maximumInvocationDeadline, true, durableSteerScope)
+                  await handleChatSdkMessage(agent, context, registration, sourceThread, message, deliveryKind, options, state, simulated, messageContext, maximumInvocationDeadline, true, durableSteerScope)
                 })()
                 fallbacks.set(deliveryId, fallback)
               }
@@ -7640,6 +7644,7 @@ async function handleChatSdkMessages(
   messageContext?: MessageContext,
   maximumInvocationDeadline?: number,
 ): Promise<void> {
+  const simulated = isSimulatedChatAdapter(adapter)
   const serial = chatSdkOption<string>(options, "concurrency") === "serial"
   const durableSteerScope = chatSdkOption<string>(options, "concurrency") === "steer" ? await chatSdkLockKey(adapter, thread.id, options) : undefined
   const burst = chatSteerBurst(options) !== undefined
@@ -7705,7 +7710,7 @@ async function handleChatSdkMessages(
           const admission = await admitChatSdkMessage(
             agent, withAgentChannelDelivery(context, admittedDelivery), registration,
             observeChatThread(queuedThread, admittedDelivery), queuedMessage, deliveryKind,
-            options, admittedDelivery, state, undefined, true,
+            options, admittedDelivery, state, simulated, undefined, true,
           )
           if (!admission) continue
           accepted.push({ message: queuedMessage, thread: queuedThread, delivery: admittedDelivery, kind: deliveryKind, admission })
@@ -7722,6 +7727,7 @@ async function handleChatSdkMessages(
           deliveryKind,
           options,
           state,
+          simulated,
           individualMessages ? undefined : messageContext,
           maximumInvocationDeadline,
           individualMessages,
@@ -7754,6 +7760,7 @@ async function handleChatSdkMessages(
         latest.kind,
         options,
         state,
+        simulated,
         { skipped: accepted.slice(0, -1).map(item => item.message), totalSinceLastHandler: accepted.length },
         maximumInvocationDeadline,
         !burst,

@@ -84,7 +84,29 @@ For Provider Drivers, paths that other Capabilities add, such as Skill directori
 
 ### Chat admission
 
-For each message that an adapter-backed Channel receives, ViteHub calls `chat.resolve` before the Invocation starts. The context has `invoker`, the message `input`, the Channel `provider`, the `request`, and the `webhook` registration. If `resolve` returns `false`, ViteHub records the delivery as rejected and starts no Invocation. Any other value accepts the message.
+For each message that an adapter-backed Channel receives, ViteHub calls `chat.resolve` before the Invocation starts. The context has `invoker`, the message `input`, the Channel `provider`, the `request`, `simulated`, and the `webhook` registration. If `resolve` returns `false`, ViteHub records the delivery as rejected and starts no Invocation. Any other value accepts the message.
+
+`simulated` is `true` when the message comes from the [dev Channel simulator](/docs/agents/channels#try-channels-without-credentials). The simulator user, `learner`, is not a real platform user, so an owner rule refuses it. Admit it with `simulated`:
+
+```ts [server/agents/assistant.ts]
+import { defineAgent } from 'vite-hub/agent'
+import { access } from 'vite-hub/agent/capabilities'
+import { slack } from 'vite-hub/channels/adapters'
+
+export default defineAgent({
+  driver: { model: 'openai/gpt-5.1-mini' },
+  channels: { slack: slack() },
+  capabilities: [
+    access({
+      chat: {
+        resolve: ({ invoker, simulated }) => simulated || invoker?.id === `slack:${process.env.SLACK_OWNER_ID}`,
+      },
+    }),
+  ],
+})
+```
+
+ViteHub sets `simulated` from the adapter that delivered the message, not from the request. The simulator runs only in `vite dev`, so `simulated` is always `false` in a production build, and no request can set it.
 
 Chat Channels refuse authors until `access({ chat })` admits them if the Agent or the active Channel has a Capability that writes (`mode: "write"`, such as `email()`, `operations()`, or `forge({ mode: "write" })`), uses Connections (such as `gmail()`, or `mcp()` and `openapi()` with a `connection`), or writes to the Workspace (such as `browser()`, `git()`, or `workspaceShell({ commands })`). A per-Invocation Capability resolver, an MCP server resolver, or a transcription options resolver also requires explicit chat admission: any of those resolvers could select owner authority after admission. ViteHub records refused messages as rejected deliveries with the reason `unauthorized`. The build warns with `AGENT_CHANNELS_REFUSE_ALL_AUTHORS` for statically recognized configurations. Web chat routes use their own admission, and trigger Channels such as `gmail()` and `github()` have no chat authors, so the rule does not apply to them.
 
@@ -145,6 +167,7 @@ Write guidance for each scope in the Agent Driver Instructions or an imported in
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `chat.resolve` | `(context) => boolean \| void` | none | Accept or reject a Channel message before the Invocation starts. Return `false` to reject. |
+| `simulated` (in the `chat.resolve` context) | `boolean` | `false` | `true` only for a message from the dev Channel simulator. |
 | `workspace.defaultScope` | `string` | none | Scope name used when `resolve` selects none. |
 | `workspace.resolve` | `string \| selection \| (context) => selection \| undefined` | none | Select a scope from trusted Invocation context. |
 | `workspace.scopes` | `Record<string, scope>` | none | Named scope definitions. |

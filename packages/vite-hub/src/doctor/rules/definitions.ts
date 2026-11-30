@@ -390,7 +390,6 @@ const cronFields = [
   { label: "day of week", min: 0, max: 7 },
 ] as const
 
-/** Problems in a five-field cron expression that the Schedule build does not report. */
 function cronProblems(cron: string): string[] {
   const fields = cron.trim().split(/\s+/)
   if (fields.length !== 5) return []
@@ -439,7 +438,7 @@ export const validScheduleCron: DoctorRule = createRule({
         const problems = cronProblems(cron)
         if (!problems.length) return
         ctx.report(diagnostics.VHUB0021({
-          why: `The cron \`${cron}\` is not valid: ${problems.join("; ")}. The Schedule fails at deploy or when it first runs.`,
+          why: `The cron \`${cron}\` is not portable: ${problems.join("; ")}.`,
           fix: "Use five numeric fields in UTC, such as `0 8 * * 1` for 08:00 every Monday. Set only one of the day of month and the day of week.",
         }), { range: ctx.range(cronNode) })
       },

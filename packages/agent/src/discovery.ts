@@ -86,7 +86,7 @@ export function tokenizeAgentSource(source: string, file?: string): { tokens: st
 }
 
 /** The specifiers of the static imports and re-exports that load a value. Type-only ones are left out. */
-function valueModuleSpecifiers(source: string, file: string): string[] {
+export function valueModuleSpecifiers(source: string, file: string): string[] {
   const specifiers: string[] = []
   for (const statement of scanModule(source, file).program.body) {
     if (statement.type === "ImportDeclaration") {
