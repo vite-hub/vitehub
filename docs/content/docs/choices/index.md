@@ -80,11 +80,11 @@ Pick Choices for fixed filters or commands. Pick Agents for tools or free text.
   :::
 
   :::product-feature-item{title="Develop without an API key" icon="i-lucide-flask-conical" to="/docs/choices/limits-and-errors#decisions_r0005"}
-  Without a key, presets word-match in dev and tests.
+  Without a key, presets word-match in dev and tests only.
   :::
 
   :::product-feature-item{title="Built-in limits and errors" icon="i-lucide-scale" to="/docs/choices/limits-and-errors#limits"}
-  Limits: 100 options, 300 characters.
+  Defaults cap 100 options, 300 characters. Cannot compare numbers.
   :::
 ::
 

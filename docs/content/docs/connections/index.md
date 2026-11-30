@@ -17,7 +17,7 @@ Pick Connections for OAuth grants or runtime API keys. Pick Auth for sign-in, or
 
 ::product-features
   :::product-feature-item{title="Encrypt and refresh tokens" icon="i-lucide-key-round" to="/docs/connections/limits-and-errors#storage-and-security"}
-  Needs `VITEHUB_CONNECTIONS_KEY` and a database. OAuth tokens refresh.
+  Needs `VITEHUB_CONNECTIONS_KEY` and a database, hosted on Vercel, Netlify, and Deno. OAuth tokens refresh; `apiKey()` keys do not.
   :::
 
   :::product-feature-item{title="Lock tokens to origins" icon="i-lucide-shield-check" to="/docs/connections/configure#provider-origins"}
@@ -25,11 +25,11 @@ Pick Connections for OAuth grants or runtime API keys. Pick Auth for sign-in, or
   :::
 
   :::product-feature-item{title="Enforce access per caller" icon="i-lucide-lock" to="/docs/connections/configure#access-rules"}
-  Allow, deny, or require approval per caller. Unlisted callers are denied.
+  Allow, deny, or require approval per caller; only Agents ask a person. An `access` map denies unlisted callers.
   :::
 
   :::product-feature-item{title="Audit activity without tokens" icon="i-lucide-history" to="/docs/connections/server-api#activity"}
-  Logs 14 days or 10,000 events, never tokens or bodies.
+  Logs 14 days or 10,000 events, never tokens, headers, or bodies.
   :::
 ::
 

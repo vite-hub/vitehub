@@ -123,11 +123,11 @@ Pick Browser to render JavaScript pages or take screenshots. Pick Sandbox to run
   :::
 
   :::product-feature-item{title="Cloudflare host or local Chromium" icon="i-lucide-cloud-cog" to="/docs/browser/hosts#providers"}
-  `browser: true` builds only on Cloudflare. Trusted Node hosts can use `localBrowser()`.
+  `browser: true` builds only on Cloudflare, experimental in CI. Trusted Node hosts can use `localBrowser()` with `createBrowser()`, not `server/browsers`.
   :::
 
   :::product-feature-item{title="Check URLs and availability" icon="i-lucide-shield-alert" to="/docs/browser/limits-and-errors#production-checks"}
-  Treat pages as untrusted. Check URLs and redirects.
+  Treat pages as untrusted. Check URLs, redirects, and subresources. Guard builds with `isBrowserAvailable()`.
   :::
 ::
 

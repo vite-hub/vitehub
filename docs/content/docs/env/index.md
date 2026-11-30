@@ -142,11 +142,11 @@ Pick Env for deploy settings and secrets. Pick Connections for user OAuth tokens
 
 ::product-features
   :::product-feature-item{title="Split browser and server values" icon="i-lucide-split" to="/docs/env/configure#env-config-sections"}
-  Public values go into client bundles. Server values stay on the server.
+  Public values go into client bundles. Server values stay on the server. Needs the Vite plugin.
   :::
 
   :::product-feature-item{title="Parse strings into typed values" icon="i-lucide-code-2" to="/docs/env/configure#typed-values"}
-  Declare booleans, numbers, enums, or schemas. A missing server value fails `useServerEnv()` unless `optional: true`.
+  Declare booleans, numbers, enums, or schemas. One missing server value fails every `useServerEnv()` call unless `optional: true`.
   :::
 
   :::product-feature-item{title="Hide secrets until you unseal" icon="i-lucide-lock" to="/docs/env/server-api#use-it-at-runtime"}
@@ -154,7 +154,7 @@ Pick Env for deploy settings and secrets. Pick Connections for user OAuth tokens
   :::
 
   :::product-feature-item{title="Load external stores and rotate" icon="i-lucide-refresh-cw" to="/docs/env/bridge#replace-a-credential"}
-  Read outside stores with `loadServerEnv()`.
+  Read outside stores with `loadServerEnv()`. Env Bridge with a database store replaces keys at runtime.
   :::
 ::
 

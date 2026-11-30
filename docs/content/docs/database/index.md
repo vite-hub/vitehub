@@ -132,7 +132,7 @@ Pick Database for SQL tables. Pick KV for keyed values, Sync for offline browser
 
 ::product-features
   :::product-feature-item{title="Migrations, named databases" icon="i-lucide-arrow-right-left" to="/docs/database/configure#apply-migrations"}
-  One dialect per `server/databases` file. `vitehub database migrate` blocks data-loss SQL without `--allow-data-loss`.
+  One dialect per `server/databases` file. `vitehub database migrate` blocks data-loss SQL without `--allow-data-loss`, except D1 bindings.
   :::
 
   :::product-feature-item{title="Typed Drizzle queries in routes" icon="i-lucide-code-2" to="/docs/database/server-api#use-it-at-runtime"}
@@ -140,7 +140,7 @@ Pick Database for SQL tables. Pick KV for keyed values, Sync for offline browser
   :::
 
   :::product-feature-item{title="Local SQLite, D1, or Postgres" icon="i-lucide-database" to="/docs/database/hosts#providers"}
-  Use SQLite or PGlite locally. Read replicas use `db.$replica` on Postgres.
+  Use SQLite or dev-only PGlite locally. Replicas use `db.$replica` on Postgres (not Hyperdrive).
   :::
 
   :::product-feature-item{title="CLI tools and host limits" icon="i-lucide-terminal-square" to="/docs/database/limits-and-errors#d1-limits"}
