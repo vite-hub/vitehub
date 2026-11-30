@@ -16,13 +16,13 @@ vi.mock("../src/console/runtime/client/request", async importOriginal => ({
   ...await importOriginal<typeof import("../src/console/runtime/client/request")>(),
   requestConsole: mocks.requestConsole,
 }))
-// The Overview test renders the page without its rail and search. The rail has a test of its own below.
 vi.mock("../src/console/runtime/components/console-frame.vue", () => ({
   default: defineComponent({ setup: (_props, { slots }) => () => h("div", slots.default?.()) }),
 }))
 vi.mock("../src/console/runtime/components/console-search.vue", () => ({ default: defineComponent({ render: () => null }) }))
 
 import { consoleProject, setConsoleProject } from "../src/console/runtime/client/project"
+import { useConsoleProjects } from "../src/console/runtime/client/project-session"
 import { ConsoleRequestError } from "../src/console/runtime/client/request"
 import { loadConsoleNavigation } from "../src/console/runtime/client/sections"
 import ConsoleHome from "../src/console/runtime/components/console-home.vue"
@@ -63,10 +63,8 @@ function mount(component: Component, props: Record<string, unknown>) {
   const root = view.document.createElement("div")
   const app = createApp(component, props)
   for (const [name, stub] of Object.entries(stubs)) app.component(name, stub)
-  // The tests supply only the Nuxt UI components that the signed-out pages render.
   app.config.warnHandler = () => {}
   app.mount(root)
-  // A sidebar row is named by its label text, which stays in the row while the sidebar is collapsed.
   const buttons = () => [...root.querySelectorAll("button")].map(button => button.getAttribute("data-button") ?? button.getAttribute("aria-label") ?? button.querySelector(".vitehub-sidebar__label")?.textContent ?? null)
   const click = (label: string) => root.querySelector(`[data-button="${label}"]`)?.dispatchEvent(new view.MouseEvent("click"))
   return { app, buttons, click, root }
@@ -74,7 +72,6 @@ function mount(component: Component, props: Record<string, unknown>) {
 
 const signedOut = () => Promise.reject(new ConsoleRequestError(401))
 
-/** A document whose visibility the test sets. The Overview reads only these members. */
 function stubDocument() {
   const target = new EventTarget()
   const document = Object.assign(target, { querySelector: () => null, visibilityState: "hidden" })
@@ -96,6 +93,35 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it("shows the deployed commit subject as text inside Build details", async () => {
+  const { info } = useConsoleProjects()
+  const previous = info.value
+  const subject = "Fix the app greeting"
+  info.value = {
+    protocol: 1,
+    sections: ["kv"],
+    operations: [],
+    build: {
+      time: "2026-11-28T10:00:00Z",
+      commit: { branch: "main", sha: "1234567890abcdef", message: subject },
+    },
+  }
+  mocks.requestConsole.mockResolvedValue({ sections: ["kv"] })
+  const { app, root } = mount(ConsoleHome, {
+    agentsBase: "/agents", definitionsBase: "/definitions", kvBase: "/kv", searchBase: "/search", sectionsBase: "/build/sections",
+  })
+  try {
+    await vi.waitFor(() => expect(root.querySelector("[aria-label=Primitives]")).not.toBeNull())
+    const build = root.querySelector("aside details")
+    expect(build?.querySelector("summary")?.textContent).not.toContain(subject)
+    expect(build?.querySelector("dl")?.textContent).toContain(subject)
+  }
+  finally {
+    app.unmount()
+    info.value = previous
+  }
+})
+
 describe("Console that the app refuses", () => {
   it("gives the Overview one state with one action, and opens the Console when the person returns after a fix", async () => {
     mocks.requestConsole.mockImplementation(signedOut)
@@ -106,7 +132,6 @@ describe("Console that the app refuses", () => {
     try {
       await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("The app refused this Console"))
       expect(root.textContent).toContain("The app does not accept the signature of this Console. Set the key of the link on the app, then check again.")
-      // No project header and no Reload: they repeated the title and could not fix access.
       expect(root.textContent).not.toContain("ViteHub Console")
       expect(buttons()).toEqual(["Check again"])
       expect(root.querySelector("[role=status]")?.textContent).toBe("")
@@ -115,7 +140,6 @@ describe("Console that the app refuses", () => {
       await vi.waitFor(() => expect(root.querySelector("[role=status]")?.textContent).toBe("The app still refuses this Console."))
       expect(mocks.requestConsole).toHaveBeenCalledTimes(2)
 
-      // The person sets the key in another tab. Coming back to this one is enough.
       mocks.requestConsole.mockResolvedValue({ projectName: "demo", sections: ["kv"] })
       tab.show()
       await vi.waitFor(() => expect(root.querySelector("[aria-label=Primitives]")?.textContent).toContain("KV"))
@@ -136,7 +160,6 @@ describe("Console that the app refuses", () => {
     })
     try {
       await vi.waitFor(() => expect(mocks.requestConsole).toHaveBeenCalledTimes(1))
-      // The person fixed access elsewhere and comes back before the request that left earlier answers 401.
       tab.show()
       answerFirst(new ConsoleRequestError(401))
       await vi.waitFor(() => expect(root.querySelector("[aria-label=Primitives]")?.textContent).toContain("KV"))
@@ -166,7 +189,6 @@ describe("Console that the app refuses", () => {
       await vi.waitFor(() => expect(root.querySelector("[data-skeleton]")).toBeNull())
       expect(buttons()).not.toContain("Retry loading primitives")
 
-      // The Overview loads the sections again. The rail shows what that request returned.
       mocks.requestConsole.mockResolvedValue({ sections: ["kv"] })
       await loadConsoleNavigation(base)
       await vi.waitFor(() => expect(buttons()).toContain("KV"))

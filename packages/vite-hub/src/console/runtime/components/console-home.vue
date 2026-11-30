@@ -43,7 +43,6 @@ const error = ref<unknown>();
 const sessionsLoadedAt = ref(Date.now());
 let request = 0;
 
-/** Labels match the Agent session list in `./invocation`. */
 const sessionStatusLabels: Readonly<Record<AgentInvocationStatus, string>> = {
   cancelled: "Cancelled",
   completed: "Done",
@@ -59,7 +58,6 @@ const sessionStatusTones: Readonly<Record<AgentInvocationStatus, StatusTone>> = 
   running: "info",
 };
 
-// The search endpoint lists the newest sessions when the request has no search term, like the palette.
 const recentSessions = useCollection("vitehub-console-search", {
   immediate: false,
   limit: 5,
@@ -87,7 +85,6 @@ const agentsEnabled = computed(() => loading.value ? Boolean(projects.info.value
 const activityLoading = computed(() => loading.value || (recentSessions.pending.value && !sessionItems.value.length));
 const activityShown = computed(() => agentsEnabled.value && (activityLoading.value || sessionItems.value.length > 0 || Boolean(recentSessions.error.value)));
 const commentsEnabled = computed(() => sections.value.includes("comments"));
-// The build that serves the app, from `project.get`. A development server has none.
 const build = computed(() => projects.info.value?.build);
 const compareUrl = computed(() => consoleCompareUrl(build.value));
 const authorAvatar = computed(() => build.value?.commit?.login && consoleAuthorAvatarUrl(build.value.commit.login));
@@ -120,12 +117,10 @@ async function loadRecentSessions(): Promise<void> {
   await recentSessions.refresh();
 }
 
-// When the project refuses the call, the Console has nothing to show, so the Overview is one centered state.
 const signedOut = computed(() => !loading.value && !availableSections.value.length && isConsoleSignInRequired(error.value));
 const checking = ref(false);
 const stillSignedOut = ref(false);
 
-/** A quiet load keeps the current page on screen while it runs, so the signed-out state does not flash a skeleton. */
 async function loadSections(quiet = false): Promise<void> {
   const currentRequest = ++request;
   if (!quiet) loading.value = true;
@@ -144,7 +139,6 @@ async function loadSections(quiet = false): Promise<void> {
   }
 }
 
-/** Asks the project again. Only a check that someone asked for reports "still refused". */
 async function checkSession(asked: boolean): Promise<void> {
   if (checking.value) return;
   checking.value = true;
@@ -158,8 +152,6 @@ async function checkSession(asked: boolean): Promise<void> {
   checkIfReturned();
 }
 
-// People fix access in another tab, such as the key of the app, so the Console checks again when this tab is shown or
-// focused again. A return while a request is in flight waits for its answer, because that request may have left first.
 let returnedDuringRequest = false;
 function checkOnReturn(): void {
   if (document.visibilityState !== "visible") return;
@@ -298,7 +290,7 @@ onBeforeUnmount(() => {
                   </div>
                   <div v-if="build.commit" class="vitehub-overview__detail">
                     <dt class="vitehub-overview__detail-key">Source</dt>
-                    <dd class="vitehub-overview__detail-value font-mono text-xs" :title="build.commit.message">
+                    <dd class="vitehub-overview__detail-value font-mono text-xs">
                       <span v-if="build.commit.branch" class="truncate">{{ build.commit.branch }}</span>
                       <span class="shrink-0 text-muted">{{ build.commit.sha.slice(0, 7) }}</span>
                       <UButton
@@ -313,6 +305,10 @@ onBeforeUnmount(() => {
                         title="Compare the live commit with the default branch on GitHub"
                       />
                     </dd>
+                  </div>
+                  <div v-if="build.commit?.message" class="vitehub-overview__detail">
+                    <dt class="vitehub-overview__detail-key">Commit</dt>
+                    <dd class="min-w-0 flex-1 py-2 [overflow-wrap:anywhere]">{{ build.commit.message }}</dd>
                   </div>
                 </dl>
               </details>
@@ -502,7 +498,7 @@ onBeforeUnmount(() => {
 @media (pointer: coarse) {
   .vitehub-overview__add {
     height: 2.75rem;
-    margin-block: -0.75rem;
+    margin-block: 0;
   }
 }
 
