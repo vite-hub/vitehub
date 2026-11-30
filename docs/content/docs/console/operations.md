@@ -184,7 +184,7 @@ The Agent acts for its Invoker's Auth user (`auth.user(invoker)`, or the `user` 
 Without `console.authorize`, nothing filters by section, and `include` is the only gate. List only what the Agent may do.
 ::
 
-An Agent reads private Channel conversations only with `operations({ conversations: 'participant' | 'all' })`, as [Who can read a conversation](/docs/agents/channels#who-can-read-a-conversation) describes. `content.save`, `content.remove` and `content.restore` refuse `lease: 'override'` from an Agent or MCP client unless the capability sets `overrideLeases: true`, and when a person holds the lease, the error tells the model to wait.
+An Agent reads private Channel conversations only with `operations({ conversations: 'participant' | 'all' })`, as [Who can read a conversation](/docs/agents/channel-conversations#who-can-read-a-conversation) describes. `content.save`, `content.remove` and `content.restore` refuse `lease: 'override'` from an Agent or MCP client unless the capability sets `overrideLeases: true`, and when a person holds the lease, the error tells the model to wait.
 
 ## Errors
 

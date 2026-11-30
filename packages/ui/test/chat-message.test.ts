@@ -4,6 +4,7 @@ import { defineComponent, h } from "vue";
 import { describe, expect, it } from "vitest";
 import type { UIMessage } from "ai";
 
+import { Bubble, BubbleContent } from "../src/components/bubble.ts";
 import { ChatMessage } from "../src/components/chat-message.ts";
 
 const UIcon = defineComponent({ props: { name: String }, setup: (props) => () => h("span", { "data-icon": props.name }) });
@@ -43,12 +44,24 @@ describe("ChatMessage", () => {
       "data-role": "user",
       id: "u",
     });
-    expect(userMessage.get("[data-slot=bubble]").attributes()).toMatchObject({ "data-align": "end", "data-variant": "secondary" });
+    expect(userMessage.get("[data-slot=bubble]").attributes()).toMatchObject({ "data-align": "end", "data-variant": "soft" });
+    expect(userMessage.get("[data-slot=bubble]").classes()).toContain("vh-chat-message-bubble");
     expect(userMessage.get("[data-slot=bubble-content] [data-slot=message-parts]").text()).toBe("Hi");
 
     expect(assistantMessage.get("[data-slot=message]").attributes()).toMatchObject({ "aria-label": "Assistant message", "data-align": "start" });
     expect(assistantMessage.find("[data-slot=bubble]").exists()).toBe(false);
     expect(assistantMessage.get("[data-slot=message-content] > [data-slot=message-parts]").text()).toBe("Hello");
+  });
+
+  it("leaves the tone of a custom user bubble to the slot", () => {
+    const wrapper = mount(ChatMessage, {
+      props: { message: user },
+      slots: { default: () => h(Bubble, { tone: "info", variant: "soft" }, () => h(BubbleContent, () => "Custom")) },
+    });
+
+    const bubble = wrapper.get("[data-slot=bubble]");
+    expect(bubble.attributes("data-tone")).toBe("info");
+    expect(bubble.classes()).not.toContain("vh-chat-message-bubble");
   });
 
   it("replaces the body with the default slot and places the header, avatar, and actions", () => {

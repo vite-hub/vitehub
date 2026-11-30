@@ -87,7 +87,6 @@
   "packages/database/test/migrate-on-start.test.ts": 49,
   "packages/database/test/migration-sql.test.ts": 4,
   "packages/database/test/migration-upgrade.test.ts": 4,
-  "packages/database/test/node-postgres.test.ts": 5,
   "packages/database/test/nuxt-content.test.ts": 1,
   "packages/database/test/nuxt-contributed-migrations.test.ts": 4,
   "packages/database/test/nuxt-hosted-runtime.test.ts": 3,

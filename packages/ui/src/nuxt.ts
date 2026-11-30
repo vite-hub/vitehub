@@ -34,19 +34,25 @@ type ViteAliasOptions = readonly { find: string | RegExp; replacement: string }[
 
 /** The parts of a Nuxt instance that `addViteHubUIRuntime()` uses. */
 export interface ViteHubUIRuntimeNuxt {
-  options: { plugins: Array<string | { src: string }>; vite: { resolve?: { alias?: ViteAliasOptions } } };
+  options: {
+    build: { transpile: Array<string | RegExp | ((context: never) => unknown)> };
+    plugins: Array<string | { src: string }>;
+    vite: { resolve?: { alias?: ViteAliasOptions } };
+  };
   hook: (name: "icon:clientBundleIcons", callback: (icons: Set<string>) => void) => unknown;
 }
 
 /**
  * Adds what the styled parts need at runtime in a Nuxt app: the plugin that gives them Nuxt UI's Nuxt icon, their
  * icons in the `@nuxt/icon` client bundle, because `@nuxt/icon` does not scan dependencies, and Shiki's WebAssembly as a
- * module the server build can bundle. The module calls it, and so does `vite-hub/nuxt` when the app installed this
- * package. It is safe to call twice.
+ * module the server build can bundle. The plugin imports `#app`, which only Nuxt's bundler resolves, so the package is
+ * transpiled: Node cannot load the plugin from `node_modules` during server rendering. The module calls it, and so does
+ * `vite-hub/nuxt` when the app installed this package. It is safe to call twice.
  */
 export function addViteHubUIRuntime(nuxt: ViteHubUIRuntimeNuxt): void {
   const plugin = createResolver(import.meta.url).resolve("./runtime/nuxt-plugin.js");
   if (!nuxt.options.plugins.some((entry) => (typeof entry === "string" ? entry : entry.src) === plugin)) nuxt.options.plugins.push(plugin);
+  if (!nuxt.options.build.transpile.includes("@vite-hub/ui")) nuxt.options.build.transpile.push("@vite-hub/ui");
   nuxt.hook("icon:clientBundleIcons", (icons) => {
     for (const icon of viteHubUIIcons) icons.add(icon);
   });
