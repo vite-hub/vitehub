@@ -11,7 +11,7 @@ import { normalizeQueueOptions } from "./config.ts"
 import { collectQueueContributions } from "./contributions.ts"
 import { queueDeploymentEnv } from "./deployment-env.ts"
 import { discoverQueueDefinitions } from "./discovery.ts"
-import { createCloudflareQueueBindings, createVercelQueueConsumerRoutes, generatedQueueNitroMiddleware, generatedQueueNitroPlugin, generatedQueueNitroVercelConsumerDir, generatedQueueTestSetup, queuePackageName, writeQueueNitroIntegration } from "./internal/vite-build.ts"
+import { createCloudflareQueueBindings, createVercelQueueConsumerRoutes, generatedQueueNitroMiddleware, generatedQueueNitroPlugin, generatedQueueNitroVercelConsumerDir, generatedQueueTestSetup, queuePackageName, vercelQueueFunctionEnv, writeQueueNitroIntegration } from "./internal/vite-build.ts"
 import type { NormalizedQueueOptions } from "./internal/vite-build.ts"
 import { inspectQueueDefinitions, inspectQueueResources } from "./inspect.ts"
 import { createQueueProvisionStep } from "./provision.ts"
@@ -163,9 +163,11 @@ function addVercelQueueConsumers(kit: ReturnType<typeof createNitroServerKit>, d
   const vercel = cloneNitroConfig(kit.config.vercel)
   const functionRules = cloneNitroConfig(vercel.functionRules)
   for (const consumer of createVercelQueueConsumerRoutes(definitions)) {
-    kit.addHandler({ handler: root ? resolve(root, consumer.handler) : consumer.handler, meta: { ...ownAccessHandlerMeta }, route: consumer.route })
+    const rule = cloneNitroConfig(functionRules[consumer.route])
+    kit.addHandler({ handler: root ? resolve(root, consumer.handler) : consumer.handler, lazy: false, meta: { ...ownAccessHandlerMeta }, route: consumer.route })
     functionRules[consumer.route] = {
-      ...cloneNitroConfig(functionRules[consumer.route]),
+      ...rule,
+      environment: { ...cloneNitroConfig(rule.environment), [vercelQueueFunctionEnv]: consumer.consumer },
       experimentalTriggers: [{ consumer: consumer.consumer, topic: consumer.topic, type: "queue/v2beta" }],
     }
   }
