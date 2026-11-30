@@ -25,9 +25,9 @@ In a terminal, `init` asks for each input that the flags do not give, in this or
 
 1. The folder. The default is `vitehub-app`. A folder that has files but no app shows the error and asks again.
 2. The framework, Vite or Nuxt. An existing app keeps its framework, so `init` does not ask.
-3. The host.
+3. The host. An existing app with features already set up keeps its host.
 4. The features. The list shows only the features that the host supports and that are not always on. Select none to start without features.
-5. An option that a feature needs and that has choices, such as `email.driver` on Vercel.
+5. Required options, such as `email.driver` on Vercel or `i18n.locales`. For signed MCP access, `init` offers to enable Auth if it is off. If a feature needs an option that the wizard cannot collect, change your selection or pass that option with `--option`.
 6. The plan. `init` shows the files and asks to confirm. The default answer is yes for a new app and no for changes to an existing app.
 
 At the end, `init` prints the `Stack:` command, which creates the same app without questions. `--json` never asks.

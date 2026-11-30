@@ -10,7 +10,7 @@ import { minVersion, satisfies, subset, validRange } from "semver"
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { flattenOptions, mergeValue, planSetupAdd, readAddArgs, setupDiff, shellQuote } from "./add.ts"
 import { isSetupFailure, setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
-import { askMissingOptions, pickableFeatures, terminalPrompts } from "./init-wizard.ts"
+import { askOption, pickableFeatures, terminalPrompts } from "./init-wizard.ts"
 import { gitignoreWithViteHub } from "./link.ts"
 import { declaresNuxt5, detectPackageManager, nuxtReleases, pnpmWorkspaceFile, readSetupProject } from "./project.ts"
 import { deriveSetupStack, setupStackLabels } from "./stack.ts"
@@ -241,13 +241,25 @@ function runScript(packageManager: SetupPackageManager, script: string): string 
 
 type DirState = { kind: "create", exists: boolean } | { kind: "adopt", project: SetupProject }
 
+function hasErrorCode(error: unknown, code: string): boolean {
+  return error instanceof Error && "code" in error && error.code === code
+}
+
 async function readDir(root: string, env: NodeJS.ProcessEnv): Promise<DirState> {
-  if (!existsSync(root)) return { exists: false, kind: "create" }
-  const entries = (await readdir(root)).filter(entry => entry !== ".git")
-  if (!entries.length) return { exists: true, kind: "create" }
+  const entries = await readdir(root).catch((error: unknown) => {
+    if (!hasErrorCode(error, "ENOENT")) throw error
+  })
+  if (!entries) return { exists: false, kind: "create" }
+  if (entries.every(entry => entry === ".git")) return { exists: true, kind: "create" }
   const project = await readSetupProject(root, env).catch(() => undefined)
   if (!project || project.framework === "none") throw setupFailure(cliErrorDiagnostics.SETUP_INIT_DIR_NOT_EMPTY({ dir: root }), setupExitCodes.conflict)
   return { kind: "adopt", project }
+}
+
+function lockedHost(project: SetupProject, env: NodeJS.ProcessEnv): ViteHubHost | "unknown" | undefined {
+  if (!project.config?.ok) return
+  const status = setupStatus(project, env)
+  if (status.features.some(feature => feature.id !== "env" && feature.enabled !== "off")) return status.host.name
 }
 
 interface InitInputs extends SetupInitArgs {
@@ -324,8 +336,8 @@ async function planInit(args: InitInputs, root: string, state: DirState, context
     configFile = framework === "vite" ? "vite.config.ts" : "nuxt.config.ts"
   }
   else {
-    const status = setupStatus(state.project, context.env)
-    if (state.project.config?.ok && status.host.name !== args.host && status.features.some(feature => feature.id !== "env" && feature.enabled !== "off")) {
+    const currentHost = lockedHost(state.project, context.env)
+    if (currentHost && currentHost !== args.host) {
       throw setupFailure(cliErrorDiagnostics.SETUP_INIT_HOST_MIGRATION({ host: args.host }), setupExitCodes.conflict)
     }
     const config = adoptConfig(state.project, args.host, framework)
@@ -505,18 +517,39 @@ async function checkNuxtVersion(root: string, scaffolded = false): Promise<{ nee
   return { needsNitro: nitroDeclarations.length === 0 }
 }
 
-async function planWithAnswers(args: InitInputs, root: string, state: DirState, context: Pick<ViteHubCliContext, "env" | "rootDir">, prompts?: InitPrompts): Promise<InitPlanned> {
+async function planWithAnswers(args: InitInputs, root: string, state: DirState, context: Pick<ViteHubCliContext, "env" | "rootDir">, prompts: InitPrompts | undefined, canReviseFeatures: boolean): Promise<InitPlanned> {
+  const initialOptions = [...args.options]
   const asked = new Set<string>()
   for (;;) {
     try {
       return await planInit(args, root, state, context)
     }
     catch (error: unknown) {
-      const missing = prompts && isSetupFailure(error) && error.exitCode === setupExitCodes.inputNeeded ? error.details.missing ?? [] : []
-      const options = prompts && !missing.some(item => asked.has(item.field)) ? await askMissingOptions(prompts, missing) : undefined
-      if (!options) throw error
-      for (const item of missing) asked.add(item.field)
-      args.options.push(...options)
+      if (!prompts || !isSetupFailure(error) || error.exitCode !== setupExitCodes.inputNeeded) throw error
+      const missing = error.details.missing ?? []
+      let answered = false
+      for (const item of missing) {
+        if (asked.has(item.field)) continue
+        asked.add(item.field)
+        if (item.field === "auth") {
+          if (await prompts.confirm({ initialValue: true, message: "Enable Auth for signed MCP requests?" })) {
+            args.features = [...args.features, "auth"]
+            answered = true
+          }
+          continue
+        }
+        const value = await askOption(prompts, item)
+        if (value === undefined) continue
+        args.options.push(`${item.field}=${value}`)
+        answered = true
+      }
+      if (answered) continue
+      if (!canReviseFeatures || !missing.length) throw error
+      prompts.error(error.message.replace(/^\[vitehub\] /u, ""))
+      args.features = await askFeatures(prompts, args.host)
+      const selected = new Set([...args.features, ...initialOptions.map(option => option.split(".", 1)[0])])
+      args.options = args.options.filter(option => selected.has(option.split(".", 1)[0]))
+      asked.clear()
     }
   }
 }
@@ -532,10 +565,16 @@ async function askDir(args: SetupInitArgs, prompts: InitPrompts, context: Pick<V
       return { dir, state: await readDir(resolve(context.rootDir, dir), context.env) }
     }
     catch (error: unknown) {
-      if (args.dir !== undefined || !isSetupFailure(error)) throw error
-      prompts.error(error.message.replace(/^\[vitehub\] /u, ""))
+      if (args.dir !== undefined) throw error
+      if (hasErrorCode(error, "ENOTDIR")) prompts.error(`${dir} is not a folder. Choose a folder.`)
+      else if (isSetupFailure(error)) prompts.error(error.message.replace(/^\[vitehub\] /u, ""))
+      else throw error
     }
   }
+}
+
+function askFeatures(prompts: InitPrompts, host: InitHost): Promise<FeatureId[]> {
+  return prompts.multiselect({ message: "Features (space to select, enter for none)", options: pickableFeatures(host) })
 }
 
 async function askInputs(args: SetupInitArgs, prompts: InitPrompts, context: Pick<ViteHubCliContext, "env" | "rootDir">): Promise<InitInputs> {
@@ -546,8 +585,10 @@ async function askInputs(args: SetupInitArgs, prompts: InitPrompts, context: Pic
     message: "Framework",
     options: [{ label: "Vite", value: "vite" }, { label: "Nuxt", value: "nuxt" }],
   }))
-  const host = args.host ?? await prompts.select<InitHost>({ message: "Host", options: initHosts.map(value => ({ label: value, value })) })
-  const features = args.features ?? await prompts.multiselect<FeatureId>({ message: "Features (space to select, enter for none)", options: pickableFeatures(host) })
+  const currentHost = state.kind === "adopt" ? lockedHost(state.project, context.env) : undefined
+  const host = args.host ?? currentHost ?? await prompts.select<InitHost>({ message: "Host", options: initHosts.map(value => ({ label: value, value })) })
+  if (host === "unknown") throw setupFailure(cliErrorDiagnostics.SETUP_INIT_HOST_MIGRATION({ host }), setupExitCodes.conflict)
+  const features = args.features ?? await askFeatures(prompts, host)
   return { ...args, dir, features, framework, host }
 }
 
@@ -618,7 +659,7 @@ export async function runInit(rawArgs: string[], context: ViteHubCliContext, wiz
     const args = await readInputs(parsed, prompts, context)
     const root = resolve(context.rootDir, args.dir)
     const state = await readDir(root, context.env)
-    let planned = await planWithAnswers(args, root, state, context, prompts)
+    let planned = await planWithAnswers(args, root, state, context, prompts, parsed.features === undefined)
     const plan: SetupInitPlan = {
       ...planned.plan,
       stack: await setupStack(planned.stackProject, setupStatus(planned.stackProject, context.env)),
@@ -637,8 +678,8 @@ export async function runInit(rawArgs: string[], context: ViteHubCliContext, wiz
           rerun: planned.rerun,
         })
       }
-      writePlan(plan, context)
-      if (!await prompts!.confirm({ initialValue: plan.mode === "create", message: plan.mode === "create" ? "Create the app?" : "Apply these changes?" })) throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The change was not confirmed. Nothing was written." }), setupExitCodes.error)
+      writePlan(plan, { ...context, stdout: context.stderr })
+      if (!await prompts.confirm({ initialValue: plan.mode === "create", message: plan.mode === "create" ? "Create the app?" : "Apply these changes?" })) throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The change was not confirmed. Nothing was written." }), setupExitCodes.error)
     }
     if (planned.scaffold) {
       await scaffoldNuxt(planned, context)
