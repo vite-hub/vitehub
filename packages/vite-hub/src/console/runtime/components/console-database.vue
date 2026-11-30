@@ -32,7 +32,6 @@ const router = useRouter();
 const dataRouteName = "vitehub-console-databases";
 const schemaRouteName = "vitehub-console-databases-schema";
 const sidebarOpen = ref(false);
-// The filter, sort, and page live in the URL, so a reload or a shared link opens the same rows.
 const { dir: direction, offset, q: filter, sort } = useConsoleQuery({
   dir: queryChoice(["asc", "desc"], "asc"),
   offset: queryInteger(0, { history: "push" }),
@@ -46,7 +45,6 @@ const appliedSearch = ref(filter.value.trim());
 const database = ref<ReturnType<typeof parseConsoleDatabase>>();
 const loading = ref(true);
 const error = ref<unknown>();
-/** The row open in the drawer. Grid cells cut long values, so the drawer shows each value in full. */
 const openRow = ref<Record<string, ConsoleDatabaseCell>>();
 let request: AbortController | undefined;
 let filterTimer: ReturnType<typeof setTimeout> | undefined;
@@ -65,9 +63,7 @@ const selectedTable = computed(
     database.value?.tables.find((table) => table.name === routeTable.value) ??
     database.value?.tables[0],
 );
-// Numbers align right, so digits of the same place line up down the column.
 const numericColumns = computed(() => consoleDatabaseNumericColumns(database.value?.rows ?? []));
-// SQL NULL renders as a dimmed italic marker, so it does not look like the text "NULL".
 const columns = computed<TableColumn<Record<string, string | null>>[]>(() =>
   (selectedTable.value?.columns ?? []).map((column, index) => ({
     accessorKey: column.key,
@@ -119,7 +115,6 @@ const tableRows = computed(() =>
 const rowFields = computed(() =>
   openRow.value && selectedTable.value ? consoleDatabaseRowFields(selectedTable.value, openRow.value) : [],
 );
-// The primary key names the row. A row without one reads "Row".
 const rowTitle = computed(() => {
   const key = rowFields.value.find((field) => field.column.primary && !field.null);
   return key?.text ?? "Row";
@@ -188,7 +183,6 @@ function routeParams(databaseName: string, table?: string): Record<string, strin
   return { database: databaseName, table };
 }
 
-/** Another table or database opens with the filter, sort, and page of its URL. */
 function resetTableState(): void {
   if (filterTimer) {
     clearTimeout(filterTimer);
@@ -227,8 +221,6 @@ async function loadDatabase(): Promise<void> {
     error.value = undefined;
     if (props.view === "data") {
       const table = value.table ?? value.tables[0]?.name;
-      // An answer without a table has no rows. The skeleton stays until the first table's rows arrive, instead of an
-      // empty table that fills a moment later.
       if (value.table || !table) database.value = value;
       if (table && (routeDatabase.value !== value.database || routeTable.value !== table)) {
         await router.replace({
@@ -254,7 +246,6 @@ async function loadDatabase(): Promise<void> {
     )
       return;
     if (request !== controller) return;
-    // A link can name a column that the table no longer has. The rows then load in the default order.
     if (requestError instanceof ConsoleRequestError && requestError.status === 400 && sort.value && !database.value) {
       sort.value = "";
       return;
@@ -289,7 +280,6 @@ async function openDatabase(value: unknown): Promise<void> {
   });
 }
 
-// The view tabs follow the route: choosing one navigates, and the route sets the selected tab.
 const viewItems = computed(() => [
   { label: "Data", value: "data", icon: "i-lucide-table", disabled: !selectedTable.value },
   { label: "Schema", value: "schema", icon: "i-lucide-share-2" },
@@ -351,7 +341,6 @@ onMounted(() => {
 watch(filter, applyFilter);
 watch([tableRows, columns], () => void nextTick(measureColumns));
 watch([routeDatabase, routeTable, () => props.view], resetTableState);
-// Back and Forward change the URL state without the controls, so the rows load again for any change.
 watch([routeDatabase, routeTable, () => props.view, appliedSearch, sort, direction, offset], () => void loadDatabase());
 onBeforeUnmount(() => {
   request?.abort();
@@ -428,9 +417,6 @@ onBeforeUnmount(() => {
         :title="view === 'schema' ? 'Schema' : selectedTable?.name || 'Database'"
         :description="database?.database"
       >
-        <template #right>
-          <span class="hidden text-xs text-dimmed sm:inline">Read-only</span>
-        </template>
         <template #tabs>
           <UTabs :model-value="view" :items="viewItems" :content="false" aria-label="View" @update:model-value="selectView" />
         </template>
@@ -475,7 +461,6 @@ onBeforeUnmount(() => {
           </div>
         </ConsolePageToolbar>
 
-        <!-- UTable's root scrolls, so its sticky header stays in view. A scrolling wrapper would scroll the header away. -->
         <div class="flex min-h-0 flex-1 flex-col">
           <UTable
             ref="table"
@@ -658,7 +643,7 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 639px) {
+@media (width < 640px) {
   .schema-canvas {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
