@@ -31,6 +31,7 @@ const teamName = computed(() => team.value?.name ?? "This team");
 const apps = computed(() => account.value?.projects ?? []);
 const manage = computed(() => account.value ? canManageConsoleProjects(account.value) : false);
 const filter = ref("");
+const query = computed(() => filter.value.trim().toLowerCase());
 const failedAvatars = ref(new Set<string>());
 function markAvatarFailed(url: string | undefined) {
   if (url) failedAvatars.value.add(url);
@@ -50,8 +51,8 @@ const rows = computed(() => apps.value.map((app) => {
   };
 }));
 const shownRows = computed(() => {
-  const query = filter.value.trim().toLowerCase();
-  return query ? rows.value.filter(row => `${row.identity.name} ${row.identity.host}`.toLowerCase().includes(query)) : rows.value;
+  const match = query.value;
+  return match ? rows.value.filter(row => `${row.identity.name} ${row.identity.host}`.toLowerCase().includes(match)) : rows.value;
 });
 const phone = useMediaQuery("(max-width: 639px)");
 const shared = ref(false);
@@ -193,7 +194,7 @@ async function link(): Promise<void> {
       <Teleport v-if="manage" defer to="#vitehub-account-actions">
         <UButton icon="i-lucide-plus" label="Link app" @click="projects.linkOpen.value = true" />
       </Teleport>
-      <UInput v-if="apps.length >= 8" v-model="filter" type="search" icon="i-lucide-search" placeholder="Filter apps" aria-label="Filter apps" class="w-full sm:w-64" />
+      <UInput v-if="apps.length >= 8 || query" v-model="filter" type="search" icon="i-lucide-search" placeholder="Filter apps" aria-label="Filter apps" class="w-full sm:w-64" />
       <div v-if="shownRows.length" class="overflow-x-auto rounded-lg border border-default">
         <table class="vitehub-apps">
           <thead>
@@ -211,7 +212,7 @@ async function link(): Promise<void> {
                 <a :href="accountProjectPath(row.app.id)" class="vitehub-apps__open" data-focus-inset @click="openApp($event, row.app.id)">
                   <ConsoleAppLogo :app="row.identity" class="vitehub-apps__logo" />
                   <span class="grid min-w-0">
-                    <span class="truncate font-medium text-highlighted">{{ row.identity.name }}</span>
+                    <span class="font-medium text-highlighted" :class="row.identity.name === row.identity.host ? 'max-sm:wrap-anywhere sm:truncate' : 'truncate'">{{ row.identity.name }}</span>
                     <span v-if="row.identity.host !== row.identity.name" class="font-mono text-xs text-muted max-sm:wrap-anywhere sm:truncate">{{ row.identity.host }}</span>
                     <span class="inline-flex items-center gap-1.5 text-xs text-muted sm:hidden">
                       <span class="vitehub-account-shell__dot" :data-status="status[row.app.id] ?? 'checking'" aria-hidden="true" />
