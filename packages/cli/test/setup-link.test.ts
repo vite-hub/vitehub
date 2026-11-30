@@ -322,6 +322,54 @@ describe("vitehub link", () => {
     expect(existsSync(join(root, ".vitehub/link.json"))).toBe(false)
   })
 
+  it("links a Vercel project by name with a saved vercel login and no VERCEL_TOKEN", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "vercel", name: "my-app" }`) })
+    const probes: string[][] = []
+    const runHostCli: HostCliRun = async (command, args) => {
+      probes.push([command, ...args])
+      return { exitCode: 0, stdout: "saved-user\n" }
+    }
+
+    const linked = await runSetup<SetupLinkResult>(["link", "--json"], root, { VERCEL_TEAM_ID: "team_1" }, { runHostCli })
+
+    expect(linked.exitCode, linked.stdout + linked.stderr).toBe(0)
+    expect(probes.map(probe => probe.at(-1))).toEqual(["whoami"])
+    expect(linked.json).toMatchObject({ created: false, credentials: { source: "host-cli" }, link: { account: { id: "team_1" }, host: "vercel", project: { name: "my-app" }, verified: false } })
+    expect(linked.json.link.project).not.toHaveProperty("id")
+    expect(linked.stderr).toContain("Set VERCEL_TOKEN to check the link.")
+    expect((await readLink(root)).targets.vercel).toMatchObject({ project: { name: "my-app" }, verified: false })
+
+    const loggedOut = await runSetup<{ error: SetupError }>(["link", "--json"], root, {})
+    expect(loggedOut.exitCode).toBe(2)
+    expect(loggedOut.json.error).toMatchObject({ code: "SETUP_LINK_CREDENTIALS_MISSING", fix: expect.stringContaining("VERCEL_TOKEN") })
+  })
+
+  it("requires VERCEL_TOKEN for --create even with a saved Vercel login", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "vercel", name: "my-app" }`) })
+    const runHostCli: HostCliRun = async () => ({ exitCode: 0, stdout: "saved-user\n" })
+
+    const { exitCode, json } = await runSetup<{ error: SetupError }>(["link", "--create", "--json"], root, {}, { runHostCli })
+
+    expect(exitCode).toBe(2)
+    expect(json.error).toMatchObject({ code: "SETUP_LINK_CREDENTIALS_MISSING", fix: expect.stringContaining("VERCEL_TOKEN") })
+    expect(existsSync(join(root, ".vitehub/link.json"))).toBe(false)
+  })
+
+  it("preserves a verified Vercel target when relinking with only a saved login", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "vercel", name: "my-app" }`) })
+    const api = hostApi({ "GET https://api.vercel.com/v9/projects/my-app": { fixture: "vercel-project.json" } })
+    const linked = await runSetup<SetupLinkResult>(["link", "--json"], root, { VERCEL_TOKEN: TOKEN }, { fetch: api.fetch })
+    expect(linked.exitCode).toBe(0)
+    expect(linked.json.link.verified).toBe(true)
+    const runHostCli: HostCliRun = async () => ({ exitCode: 0, stdout: "saved-user\n" })
+
+    const relinked = await runSetup<SetupLinkResult>(["link", "--json"], root, {}, { runHostCli })
+
+    expect(relinked.exitCode).toBe(0)
+    expect(relinked.json).toMatchObject({ created: false, credentials: { source: "host-cli" }, link: linked.json.link })
+    expect((await readSetupLinks(root)).targets).toEqual([linked.json.link])
+  })
+
   it("exits 2 with the login fix when credentials are missing", async () => {
     const root = await cloudflareProject()
 
@@ -473,6 +521,38 @@ describe("vitehub status with a link", () => {
     expect(fromCli.json.credentials).toEqual({ accountId: cloudflareAccount, host: "cloudflare", ok: true, source: "host-cli" })
     expect(fromCli.stdout).not.toContain(TOKEN)
   })
+
+  it("reports a saved vercel login as host-cli credentials", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "vercel", name: "my-app" }`) })
+    const runHostCli: HostCliRun = async (_command, args) => ({ exitCode: args.at(-1) === "whoami" ? 0 : 1, stdout: "saved-user\n" })
+
+    const json = await runSetup<SetupStatus & SetupLinkStatus>(["status", "--json"], root, {}, { runHostCli })
+    expect(json.json.credentials).toEqual({ host: "vercel", ok: true, source: "host-cli" })
+
+    const human = await runSetup(["status"], root, {}, { runHostCli })
+    expect(human.stdout).toContain("vercel (vercel login; deploy uses it. Set VERCEL_TOKEN for link checks, provision, and live status)")
+    expect(human.stdout).not.toContain("missing: Set VERCEL_TOKEN")
+
+    const offline = await runSetup<SetupLinkStatus>(["status", "--offline", "--json"], root, {}, { runHostCli })
+    expect(offline.json.credentials).toMatchObject({ host: "vercel", missing: ["VERCEL_TOKEN"], ok: false })
+  })
+
+  it("reports the login as unknown, not missing, when the vercel login check times out", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "vercel", name: "my-app" }`) })
+    const signals: (AbortSignal | undefined)[] = []
+    const runHostCli: HostCliRun = async (_command, _args, options) => {
+      signals.push(options.signal)
+      return await new Promise(() => {})
+    }
+
+    const json = await runSetup<SetupLinkStatus>(["status", "--json"], root, {}, { runHostCli })
+    expect(json.json.credentials).toMatchObject({ fix: expect.stringContaining("timed out"), host: "vercel", ok: false, unknown: "timeout" })
+
+    const human = await runSetup(["status"], root, {}, { runHostCli })
+    expect(human.stdout).toMatch(/^credentials +unknown: The vercel login check timed out/mu)
+    expect(human.stdout).not.toContain("missing: Set VERCEL_TOKEN")
+    expect(signals.map(signal => signal?.aborted)).toEqual([true, true])
+  }, 20_000)
 
   it("reports null credentials on the Node host and the fix when they are missing", async () => {
     const node = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig("{ kv: true }") })
