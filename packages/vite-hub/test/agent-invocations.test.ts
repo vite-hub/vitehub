@@ -301,7 +301,7 @@ describe("vitehub({ agent: { invocations } })", () => {
       const plugin = agentInvocationsPlugin({ agent: source === "config" ? { invocations: { databaseUrl } } : true, host: "node" })
       if (!plugin) throw new Error("Missing Agent Invocations plugin.")
       // SAFETY: The plugin reads only the root and the Nitro config, which this fixture supplies.
-      const hook = plugin.config as (config: object, environment: object) => Promise<void>
+      const hook = (typeof plugin.config === "function" ? plugin.config : plugin.config?.handler) as (config: object, environment: object) => Promise<void>
       const generated = join(root, ".vitehub/nitro/agent/invocations.mjs")
       await hook({ root }, { command: "serve", mode: "development" })
       await expect(readFile(generated, "utf8")).resolves.toContain(`projectRoot: ${JSON.stringify(root)}`)

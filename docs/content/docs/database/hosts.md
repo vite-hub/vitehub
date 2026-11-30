@@ -83,7 +83,7 @@ export default defineDatabase({
 
 Production Nuxt builds with only D1 HTTP do not bundle libSQL or native SQLite. A Cloudflare build bundles libSQL only when a Database has a remote libSQL connection URL, a URL from the environment, or a Definition that the build cannot read. Local SQLite development keeps its local driver.
 
-D1 HTTP also writes Drizzle Kit `d1-http` credentials. `vitehub database migrate` applies D1 HTTP migrations without Drizzle Kit and records them in Wrangler's `d1_migrations` table, so `wrangler d1 migrations apply` sees them too. With `http: true`, migrations call Cloudflare's API with `CLOUDFLARE_ACCOUNT_ID`, the database id, and `CLOUDFLARE_API_TOKEN`. An object `http` uses its proxy `url` and `authToken`. A Node server, such as a Docker image without the ViteHub CLI, applies the same migrations when it starts with `migrateOnStart: true`. For both the CLI and startup, a proxy must run each migration request as one transaction. If it cannot, [run migrations directly before deployment](/docs/database/configure#several-instances-on-d1-over-http). Drizzle Kit inspection commands use the Cloudflare API credentials. ViteHub never puts these credentials in generated output.
+D1 HTTP also writes Drizzle Kit `d1-http` credentials. `vitehub database migrate` applies D1 HTTP migrations without Drizzle Kit and records them in Wrangler's `d1_migrations` table, so `wrangler d1 migrations apply` sees them too. With `http: true`, migrations call Cloudflare's API with `CLOUDFLARE_ACCOUNT_ID`, the database id, and `CLOUDFLARE_API_TOKEN`. An object `http` uses its proxy `url` and `authToken`. A Node server, such as a Docker image without the ViteHub CLI, applies the same migrations when it starts with `migrateOnStart: true`. For both the CLI and startup, a proxy must run each migration request as one transaction. If it cannot, [run migrations directly before deployment](/docs/database/migrations#several-instances-on-d1-over-http). Drizzle Kit inspection commands use the Cloudflare API credentials. ViteHub never puts these credentials in generated output.
 
 ::warning
 Cloudflare says its D1 REST API is best for admin use, because the global Cloudflare API rate limit applies. For steady app traffic, use a proxy Worker with narrow auth that checks which queries or tables it allows. See Cloudflare's [D1 proxy Worker guide](https://developers.cloudflare.com/d1/tutorials/build-an-api-to-access-d1/).
@@ -130,7 +130,7 @@ A Postgres Definition uses [postgres.js](https://github.com/porsager/postgres) t
 1. With a Cloudflare Hyperdrive binding, `env.<binding>.connectionString`.
 2. Else `connection.url`.
 3. Outside a Cloudflare request with an empty URL, postgres.js reads `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` (or `PGUSERNAME`), and `PGPASSWORD`.
-4. In development and app tests, with none of these, [PGlite](/docs/database/configure#run-postgres-locally-with-pglite). Production output has no PGlite.
+4. In development and app tests, with none of these, [PGlite](/docs/database/postgres#run-postgres-locally-with-pglite). Production output has no PGlite.
 
 Use the PG* variables on Node, Vercel, and container hosts that give separate credentials, not a URL. Workers ignore them.
 
