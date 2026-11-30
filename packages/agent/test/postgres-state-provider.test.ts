@@ -7,7 +7,7 @@ import postgres from "postgres"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { defineDatabase } from "../../database/src/definition.ts"
-import { createDevPostgresDatabase } from "../../database/src/runtime/pglite.ts"
+import { loadDevPostgresDatabase } from "../../database/src/runtime/pglite.ts"
 import { POSTGRES_STATE_DATABASE_NOW } from "../src/internal/state-database-clock.ts"
 import { createPostgresAgentState } from "../src/state/postgres.ts"
 import { describeAgentStateBehavior, webhookDelivery } from "./support/agent-state-suite.ts"
@@ -69,7 +69,7 @@ describe("Postgres Agent State on PGlite", () => {
   beforeAll(async () => {
     dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-state-pglite-"))
     const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
-    const db = await createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+    const db = (await loadDevPostgresDatabase("postgres"))(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
     pglite = Reflect.get(db, "$client")
   })
 
@@ -315,7 +315,7 @@ describe("Agent State in a ViteHub Database", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-state-database-"))
     try {
       const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
-      const db = await createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+      const db = (await loadDevPostgresDatabase("postgres"))(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
       useDatabase.mockReturnValue({ db })
       const { createDatabaseAgentState } = await import("../src/state/postgres.ts")
       const state = createDatabaseAgentState()

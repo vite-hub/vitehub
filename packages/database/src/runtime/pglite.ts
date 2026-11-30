@@ -31,24 +31,31 @@ const folderClientsKey = Symbol.for("vitehub.database.pglite")
 const runtimeGlobal = globalThis as typeof globalThis & Record<symbol, unknown>
 const folderClients = (runtimeGlobal[folderClientsKey] ||= new Map<string, PgliteClient>()) as Map<string, PgliteClient>
 
-/**
- * Loads PGlite for a Postgres Database in development, when it sets `driver: "pglite"` or has no `connection.url` and
- * no PG* variables. Returns `undefined` when it connects to a server, so an app with a server never loads PGlite. The
- * generated development module awaits it, because Drizzle needs the database before the first query.
- */
-export async function loadPglite<TSchema extends Record<string, unknown>, TRelations extends AnyRelations>(
+type PgliteModules =
+  | { drizzle: typeof import("drizzle-orm/pglite").drizzle, PGlite: typeof PgliteClient }
+  | { error: unknown }
+
+async function loadPgliteModules(): Promise<PgliteModules> {
+  try {
+    const [{ PGlite }, { drizzle }] = await Promise.all([import("@electric-sql/pglite"), import("drizzle-orm/pglite")])
+    return { drizzle, PGlite }
+  }
+  catch (error) {
+    return { error }
+  }
+}
+
+function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelations extends AnyRelations>(
+  modules: PgliteModules,
   definition: PostgresDatabaseDefinition<TSchema, TRelations>,
   url: DatabaseConfigValue | undefined,
   options: PgliteOptions,
-): Promise<LocalPostgresDatabase<TRelations> | undefined> {
+): LocalPostgresDatabase<TRelations> | undefined {
   if (!runsOnPglite(definition.driver, resolveConfigValue(definition.connection?.url ?? url))) return
   const always = definition.driver === "pglite"
 
-  let modules: [typeof import("@electric-sql/pglite"), typeof import("drizzle-orm/pglite")]
-  try {
-    modules = await Promise.all([import("@electric-sql/pglite"), import("drizzle-orm/pglite")])
-  }
-  catch (error) {
+  if ("error" in modules) {
+    const { error } = modules
     return {
       always,
       get() {
@@ -56,7 +63,7 @@ export async function loadPglite<TSchema extends Record<string, unknown>, TRelat
       },
     }
   }
-  const [{ PGlite }, { drizzle }] = modules
+  const { drizzle, PGlite } = modules
   // The same relations as the postgres.js client, so `db.query.<table>` works.
   const { relations } = definition
 
@@ -113,17 +120,28 @@ export async function loadPglite<TSchema extends Record<string, unknown>, TRelat
   }
 }
 
-/**
- * Creates the Drizzle client of a Postgres Database in development, with PGlite when it has no server. It loads only
- * the driver of the Definition, so an app with `driver: "node-postgres"` needs no postgres.js, and the reverse.
- */
-export async function createDevPostgresDatabase<TSchema extends Record<string, unknown>, TRelations extends AnyRelations>(
+export type DevPostgresDriver = "node-postgres" | "postgres"
+
+export type CreateDevPostgresDatabase = <TSchema extends Record<string, unknown>, TRelations extends AnyRelations>(
   definition: PostgresDatabaseDefinition<TSchema, TRelations>,
   defaults: PostgresDatabaseDefaults,
   options: PgliteOptions,
-): Promise<RuntimePostgresDatabase<TSchema, TRelations>> {
-  const create = definition.driver === "node-postgres"
-    ? (await import("./node-postgres.ts")).createNodePostgresDatabase
-    : (await import("./postgres.ts")).createPostgresDatabase
-  return create(definition, defaults, await loadPglite(definition, defaults.url, options))
+) => RuntimePostgresDatabase<TSchema, TRelations>
+
+/**
+ * Loads one Postgres driver and PGlite for development, and returns the function that creates each Database of that
+ * driver, with PGlite when the Database has no server. The generated development module awaits this at the top level
+ * and reads no Definition there: the Definitions import the module, so they can still be unevaluated. The module then
+ * creates each Database synchronously on the first access. It loads only the driver that it gets, so an app with
+ * `driver: "node-postgres"` needs no postgres.js, and the reverse. PGlite is optional: a Database that needs it and
+ * cannot load it throws on its first query.
+ */
+export async function loadDevPostgresDatabase(driver: DevPostgresDriver): Promise<CreateDevPostgresDatabase> {
+  const [create, pglite] = await Promise.all([
+    driver === "node-postgres"
+      ? import("./node-postgres.ts").then(module => module.createNodePostgresDatabase)
+      : import("./postgres.ts").then(module => module.createPostgresDatabase),
+    loadPgliteModules(),
+  ])
+  return (definition, defaults, options) => create(definition, defaults, createPgliteDatabase(pglite, definition, defaults.url, options))
 }

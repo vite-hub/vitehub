@@ -10,7 +10,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { defineDatabase } from "../../database/src/definition.ts"
 import { createNodePostgresDatabase } from "../../database/src/runtime/node-postgres.ts"
-import { createDevPostgresDatabase } from "../../database/src/runtime/pglite.ts"
+import { loadDevPostgresDatabase } from "../../database/src/runtime/pglite.ts"
 import { postgresAgentInvocationTables } from "../src/invocations/postgres.ts"
 
 import type { AgentInvocationStoreCreateInput } from "../src/invocations.ts"
@@ -64,7 +64,7 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-pglite-"))
     try {
       const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
-      const db = await createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+      const db = (await loadDevPostgresDatabase("postgres"))(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
       const client: { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> } = Reflect.get(db, "$client")
       for (const statement of await journalMigration(prefix)) await client.exec(statement)
       try {

@@ -8,6 +8,7 @@ import { build } from "esbuild"
 import { describe, expect, it, vi } from "vitest"
 
 import { hubDatabase } from "../src/nuxt.ts"
+import { postgresEnvNames } from "../src/runtime/postgres-env.ts"
 import { sharedRuntimeKey } from "../src/runtime/shared-runtime.ts"
 
 const execFileAsync = promisify(execFile)
@@ -178,3 +179,49 @@ it("shares the Databases with the Node-loaded registry at Nitro dev startup", as
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it("loads the Nitro dev registry of a Postgres Database from a Definition that imports it", async () => {
+  const root = await mkdtemp(join(packageRoot, ".vitest-nuxt-dev-postgres-"))
+  const definitionFile = join(root, "server/databases/default.ts")
+  const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
+  try {
+    await writeFile(join(root, "package.json"), '{"private":true,"type":"module"}')
+    await mkdir(dirname(definitionFile), { recursive: true })
+    await writeFile(definitionFile, "export default defineDatabase({ dialect: 'postgresql', connection: { url: process.env.DATABASE_URL }, schema: {} })\n")
+    await hubDatabase()(undefined, {
+      hook: (event: string, callback: (config: Record<string, unknown>) => Promise<void> | void) => {
+        if (event === "nitro:config") hooks.push(callback)
+      },
+      options: { buildDir: join(root, ".nuxt"), dev: true, nitro: { preset: "node-server" }, rootDir: root, vite: {} },
+    })
+    const config = { alias: {} as Record<string, string>, plugins: [] as string[] }
+    for (const hook of hooks) await hook(config)
+    const registry = config.alias["@vite-hub/database/runtime/registry"]!
+
+    const runtimeSource = `${pathToFileURL(join(packageRoot, "src/runtime")).href}/`
+    await writeFile(registry, (await readFile(registry, "utf8")).replaceAll(/(file:\/\/[^"]+\/src\/runtime\/[\w-]+)\.js"/g, (_, file: string) => `${file}.ts"`))
+    expect(await readFile(registry, "utf8")).toContain(`import { loadDevPostgresDatabase } from "${runtimeSource}pglite.ts"`)
+
+    await writeFile(definitionFile, [
+      `import { defineDatabase } from ${JSON.stringify(pathToFileURL(join(packageRoot, "src/definition.ts")).href)}`,
+      `import { useDatabase } from ${JSON.stringify(pathToFileURL(registry).href)}`,
+      "export const read = () => useDatabase()",
+      "export default defineDatabase({ dialect: 'postgresql', connection: { url: process.env.DATABASE_URL }, schema: {} })",
+    ].join("\n"))
+    const entry = join(root, "query.mjs")
+    await writeFile(entry, [
+      `import { read } from ${JSON.stringify(pathToFileURL(definitionFile).href)}`,
+      "const { db } = read()",
+      "const { rows } = await db.execute('select 1 as one')",
+      "await db.$client.close()",
+      "console.log(JSON.stringify(rows))",
+    ].join("\n"))
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "DATABASE_URL" && !(postgresEnvNames as readonly string[]).includes(name)))
+    const { stdout } = await execFileAsync(process.execPath, [entry], { cwd: root, env })
+
+    expect(JSON.parse(stdout.trim().split("\n").at(-1)!)).toEqual([{ one: 1 }])
+  }
+  finally {
+    await rm(root, { recursive: true, force: true })
+  }
+}, 60_000)

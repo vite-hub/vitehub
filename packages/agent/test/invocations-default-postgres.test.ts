@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { defineDatabase } from "../../database/src/definition.ts"
 import { createNodePostgresDatabase } from "../../database/src/runtime/node-postgres.ts"
-import { createDevPostgresDatabase } from "../../database/src/runtime/pglite.ts"
+import { loadDevPostgresDatabase } from "../../database/src/runtime/pglite.ts"
 import { agentInvocationsDurability } from "../src/durability.ts"
 import { agentDefaultJournalPostgresSchema, agentInvocationsPostgresSchema } from "../src/invocations/postgres.ts"
 
@@ -110,7 +110,7 @@ describe("default Agent journal on a Postgres default Database", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-default-pglite-"))
     try {
       const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
-      const db = await createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+      const db = (await loadDevPostgresDatabase("postgres"))(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
       const client: { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> } = Reflect.get(db, "$client")
       for (const statement of await journalMigration()) await client.exec(statement)
       try {
@@ -143,7 +143,7 @@ describe("default Agent journal on a Postgres default Database", () => {
     const ids = (result: { invocations: ReadonlyArray<{ id: string }> }) => result.invocations.map(invocation => invocation.id)
     try {
       const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
-      const db = await createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+      const db = (await loadDevPostgresDatabase("postgres"))(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
       const client: { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> } = Reflect.get(db, "$client")
       for (const statement of await journalMigration()) await client.exec(statement)
       try {
