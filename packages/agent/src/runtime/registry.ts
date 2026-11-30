@@ -1,3 +1,4 @@
+import { loadInlineAgentChannel } from "../internal/named-channels.ts"
 import type { AgentRegistry } from "../types.ts"
 
 /** The generated `metadata` export: the identity of each discovered Agent. */
@@ -17,6 +18,11 @@ export { metadata, registry as default }
  */
 export async function loadAgentHost(): Promise<void> {
   await hostLoader?.()
+}
+
+/** The Channel that a registered Agent defines inline under `name`. `useChannel(name)` falls back to it. */
+export async function loadAgentChannel(name: string): Promise<unknown> {
+  return await loadInlineAgentChannel(registry, name)
 }
 
 /** Hands the generated registry to the Agent package. The `vite dev` Nitro plugin calls this at startup and after each reload. */
