@@ -234,7 +234,7 @@ async function googleServerEnv(definitions: readonly DiscoveredConnectionDefinit
       continue;
     }
     if (!source.includes("/connections/google")) continue;
-    const { argumentExpression, findProperty, scanModule, staticValue, walk } = await import("@vite-hub/internal/build/scan-module");
+    const { argumentExpression, objectProperties, scanModule, staticValue, walk } = await import("@vite-hub/internal/build/scan-module");
     const { program } = scanModule(source, definition.handler);
     const factories = new Set<string>();
     const namespaces = new Set<string>();
@@ -256,8 +256,10 @@ async function googleServerEnv(definitions: readonly DiscoveredConnectionDefinit
             : callee.property.type === "Identifier" && callee.property.name === "google");
       if (!isGoogle) return;
       const options = argumentExpression(node.arguments[0]);
+      const properties = options?.type === "ObjectExpression" ? objectProperties(options) : [];
       const hasOwnValue = (name: string) => {
-        const value = options?.type === "ObjectExpression" ? findProperty(options, name)?.value : undefined;
+        const property = properties.findLast(property => property.key === name || property.key === undefined);
+        const value = property?.key === name ? property.value : undefined;
         return value !== undefined && staticValue(value) != null;
       };
       usesDefaultClientId ||= !hasOwnValue("clientId");

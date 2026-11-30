@@ -87,6 +87,11 @@ export default { provider: googleProvider({ clientId: () => clientSecret }), acc
 import * as providers from "vite-hub/connections/google";
 export default { provider: providers.google({ clientId: "own-id", clientSecret: undefined }), access: {} };
 `],
+    ["a spread that can overwrite a credential", `
+import { google } from "vite-hub/connections/google";
+const credentials = { clientSecret: undefined };
+export default { provider: google({ clientSecret: "own-secret", ...credentials, clientId: "own-id" }), access: {} };
+`],
   ])("declares only the missing Google key with %s", async (_label, source) => {
     const root = await createTempProject();
     await mkdir(join(root, "server/connections"), { recursive: true });

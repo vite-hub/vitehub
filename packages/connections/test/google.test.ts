@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest"
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { describe, expect, it, vi } from "vitest"
 
 import { providerAccount } from "../src/account.ts"
 import { google } from "../src/google.ts"
@@ -23,6 +24,25 @@ describe("Google account claims", () => {
 })
 
 describe("google() credentials", () => {
+  it("reads active Worker bindings before process env and keeps explicit options", async () => {
+    vi.stubEnv("GOOGLE_CLIENT_ID", "process-id")
+    vi.stubEnv("GOOGLE_CLIENT_SECRET", undefined)
+    try {
+      const fromEnv = google()
+      const explicit = google({ clientSecret: "own-secret" })
+      const read = (value: typeof fromEnv.clientId | undefined) => typeof value === "function" ? value() : value
+      await runWithActiveCloudflareEnv({ GOOGLE_CLIENT_ID: "worker-id", GOOGLE_CLIENT_SECRET: "worker-secret" }, async () => {
+        expect(await read(fromEnv.clientId)).toBe("worker-id")
+        expect(await read(fromEnv.clientSecret)).toBe("worker-secret")
+        expect(await read(explicit.clientSecret)).toBe("own-secret")
+      })
+      expect(await read(fromEnv.clientId)).toBe("process-id")
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it("reads GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET when the options omit them, and reports the one that has no value", async () => {
     const previous = { id: process.env.GOOGLE_CLIENT_ID, secret: process.env.GOOGLE_CLIENT_SECRET }
     try {

@@ -1,3 +1,6 @@
+import { getActiveCloudflareEnv, ownValue } from "@vite-hub/internal/runtime/cloudflare-env-lookup"
+import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
+
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { gmailMethods, gmailRootUrl } from "./google/gmail.ts"
 
@@ -19,8 +22,8 @@ export interface GoogleProviderOptions {
 
 function hostEnv(variable: string): () => string {
   return () => {
-    const value = globalThis.process?.env?.[variable]
-    if (!value) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_DEFINITION({ problem: "not-configured", provider: "google", variable })
+    const value = getViteHubTestMode()?.env[variable] ?? ownValue(getActiveCloudflareEnv(), variable) ?? globalThis.process?.env?.[variable]
+    if (typeof value !== "string" || !value) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_DEFINITION({ problem: "not-configured", provider: "google", variable })
     return value
   }
 }
