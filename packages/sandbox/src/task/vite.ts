@@ -1,7 +1,9 @@
 import { ensureGeneratedDir } from '@vite-hub/internal/build/paths'
 import { createNoExternalAddition, getResolvedFeatureOptions, hasNitroConfigContext, isServerEnvironment, resolveViteHubProjectRoot } from '@vite-hub/internal/build/vite'
+import { reportViteHubHint, startViteHubHints } from '@vite-hub/internal/hints'
 import { getHostingProvider } from '@vite-hub/internal/hosting'
 import { isPlainObject, isPlainRecord } from '@vite-hub/internal/object'
+import { loadAllEnv } from '@vite-hub/internal/vite-stage'
 import { realpath } from 'node:fs/promises'
 import { basename, normalize, relative, resolve } from 'pathe'
 
@@ -20,6 +22,7 @@ import { prepareSandboxTaskRuntime } from './internal/runtime-preparation'
 import { readSandboxTaskRuntimeGeneration } from './internal/runtime-generation'
 import { inspectSandboxTaskDefinitions, inspectSandboxTaskResources, type SandboxTaskResourceInspectionOptions } from './inspect'
 import { sandboxDeploymentEnv } from './deployment-env'
+import { lacksVercelCredentialsAtBuild } from './vercel-credentials'
 import type { DeploymentEnvContribution } from '@vite-hub/internal/build/deployment-plan-output'
 import type { ViteHubInspectionPluginMetadata } from '@vite-hub/internal/inspect'
 import type { Alias, ConfigEnv, DevEnvironment, Plugin, ResolvedConfig } from 'vite'
@@ -31,14 +34,9 @@ export type { DiscoveredSandboxTaskDefinition } from './discovery'
 export { inspectSandboxTaskDefinitions, type SandboxTaskInspectionOptions, sandboxTaskConsoleSection } from './inspect'
 
 export type SandboxTaskOptions = AgentSandboxTaskConfig | false
-type SandboxTaskNitroBuildConfig = {
-  builder: string
-  rolldown?: { resolve?: { alias?: Record<string, string | string[] | false> } }
-}
 type SandboxTaskNitroHost = {
   hooks: {
     hook(name: 'build:before', callback: () => void): void
-    hook(name: 'build:config', callback: (nitro: unknown, config: SandboxTaskNitroBuildConfig) => void): void
   }
   options: { alias?: unknown, dev?: boolean, devServer?: unknown, noExternals?: unknown }
 }
@@ -65,11 +63,12 @@ interface SandboxTaskViteInternalOptions {
   providerImportSpecifier?: string
 }
 type SandboxTaskAlias = Alias & { replacement: string }
-type SandboxTaskHostingProvider = keyof typeof sandboxTaskRuntimeDependencyByProvider
+type SandboxTaskHostingProvider = keyof typeof sandboxTaskRuntimeProviderSpecifiers
 
 function mergeSandboxTaskNitroProviderAliases(
   nitro: SandboxTaskNitroHost['options'],
   aliases: AliasMap,
+  entryFile: string | undefined,
   frameworkSpecifier: string | undefined,
 ) {
   const providerAliases = Object.fromEntries(
@@ -78,9 +77,8 @@ function mergeSandboxTaskNitroProviderAliases(
       return replacement ? [[specifier, replacement]] : []
     }),
   )
-  const facade = aliases[SANDBOX_PACKAGE_ID]
-  if (frameworkSpecifier && facade)
-    providerAliases[frameworkSpecifier] = facade
+  if (frameworkSpecifier && entryFile)
+    providerAliases[frameworkSpecifier] = entryFile
   if (!Object.keys(providerAliases).length)
     return
 
@@ -92,7 +90,7 @@ function mergeSandboxTaskNitroNoExternals(
   nitro: SandboxTaskNitroHost['options'],
   provider: string | undefined,
 ) {
-  if (provider !== 'cloudflare' && provider !== 'vercel')
+  if (provider !== 'cloudflare' && provider !== 'container' && provider !== 'vercel')
     return
 
   const existing = nitro.noExternals
@@ -100,10 +98,9 @@ function mergeSandboxTaskNitroNoExternals(
     return
 
   const existingEntries = Array.isArray(existing) ? existing : []
-  const additions = [
-    SANDBOX_PACKAGE_NAME,
-    sandboxTaskRuntimeDependencyByProvider[provider],
-  ]
+  const additions = provider === 'container'
+    ? [SANDBOX_PACKAGE_NAME]
+    : [SANDBOX_PACKAGE_NAME, sandboxTaskRuntimeDependencyByProvider[provider]]
   nitro.noExternals = [
     ...existingEntries,
     ...additions.filter(addition => !existingEntries.includes(addition)),
@@ -119,6 +116,7 @@ export const sandboxTaskRuntimeStateModule: string = resolveFeatureRuntimePath(i
 
 const sandboxTaskRuntimePackageAliases: AliasMap = {
   [sandboxTaskRuntimeProviderSpecifiers.cloudflare]: resolveFeatureRuntimePath(import.meta.url, SANDBOX_PACKAGE_ID, './runtime/providers/cloudflare', 'runtime/providers/cloudflare.js'),
+  [sandboxTaskRuntimeProviderSpecifiers.container]: resolveFeatureRuntimePath(import.meta.url, SANDBOX_PACKAGE_ID, './runtime/providers/container', 'runtime/providers/container.js'),
   [sandboxTaskRuntimeProviderSpecifiers.vercel]: resolveFeatureRuntimePath(import.meta.url, SANDBOX_PACKAGE_ID, './runtime/providers/vercel', 'runtime/providers/vercel.js'),
   [sandboxTaskRuntimeLocalProviderSpecifier]: resolveFeatureRuntimePath(import.meta.url, SANDBOX_PACKAGE_ID, './runtime/providers/local', 'runtime/providers/local.js'),
   [sandboxTaskRuntimeSpecifier]: resolveFeatureRuntimePath(import.meta.url, SANDBOX_PACKAGE_ID, './index', 'index.js'),
@@ -254,6 +252,7 @@ export function hubSandboxTask(options?: SandboxTaskOptions): SandboxTaskVitePlu
     : internalOptions
   const mergeSandboxTaskNoExternal = createNoExternalAddition(SANDBOX_PACKAGE_NAME)
   let generatedAliases: AliasMap = {}
+  let generatedEntryFile: string | undefined
   let generatedFiles: string[] = []
   let watchFiles: string[] = []
   let definitions: DiscoveredSandboxTaskDefinition[] = []
@@ -285,21 +284,12 @@ export function hubSandboxTask(options?: SandboxTaskOptions): SandboxTaskVitePlu
     assertLocalDevRunner()
     mergeSandboxTaskNitroNoExternals(options, selectedProvider)
     if (selectedProvider)
-      mergeSandboxTaskNitroProviderAliases(options, generatedAliases, internalOptions?.providerImportSpecifier)
+      mergeSandboxTaskNitroProviderAliases(options, generatedAliases, generatedEntryFile, internalOptions?.providerImportSpecifier)
     nitro.hooks.hook('build:before', () => {
       mergeSandboxTaskNitroNoExternals(options, selectedProvider)
       if (selectedProvider)
-        mergeSandboxTaskNitroProviderAliases(options, generatedAliases, internalOptions?.providerImportSpecifier)
+        mergeSandboxTaskNitroProviderAliases(options, generatedAliases, generatedEntryFile, internalOptions?.providerImportSpecifier)
     })
-    if (options.dev) {
-      nitro.hooks.hook('build:config', (_nitro, config) => {
-        const resolver = config.builder === 'rolldown' ? config.rolldown?.resolve : undefined
-        const specifier = internalOptions?.providerImportSpecifier
-        const facade = generatedAliases[SANDBOX_PACKAGE_ID]
-        if (resolver && selectedProvider && specifier && facade)
-          resolver.alias = { ...resolver.alias, [specifier]: facade }
-      })
-    }
   }
 
   function cloneConfigValue<T>(value: T): T {
@@ -333,6 +323,7 @@ export function hubSandboxTask(options?: SandboxTaskOptions): SandboxTaskVitePlu
   async function activateCurrentSandboxTaskRuntime() {
     const prepared = await prepareCurrentSandboxTaskRuntime()
     generatedAliases = prepared.aliases
+    generatedEntryFile = prepared.entryFile
     generatedFiles = prepared.files
     watchFiles = prepared.watchFiles
     definitions = prepared.definitions
@@ -391,6 +382,18 @@ export function hubSandboxTask(options?: SandboxTaskOptions): SandboxTaskVitePlu
     return true
   }
 
+  async function reportVercelCredentialsHint(config: ResolvedConfig, prepared: Awaited<ReturnType<typeof prepareCurrentSandboxTaskRuntime>>) {
+    const command = config.command ?? rawEnv.command
+    const driver = prepared.driverOptions
+    if (command !== 'build' || !sandboxTaskEnabled || !prepared.definitions.length || driver?.driver !== 'vercel')
+      return
+    const env = config.envDir === false
+      ? process.env
+      : loadAllEnv((await import('vite')).loadEnv, config.mode ?? rawEnv.mode, resolve(config.root, config.envDir ?? '.'))
+    if (lacksVercelCredentialsAtBuild(driver, env))
+      reportViteHubHint({ ...config, command }, sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD())
+  }
+
   return {
     name: '@vite-hub/sandbox/task/vite',
     enforce: 'pre',
@@ -420,6 +423,7 @@ export function hubSandboxTask(options?: SandboxTaskOptions): SandboxTaskVitePlu
       const prepared = await prepareCurrentSandboxTaskRuntime(false)
       sandboxTaskEnabled = getResolvedFeatureOptions<SandboxTaskOptions>(rawConfig, 'sandboxTask') !== false && integrationOptions !== false
       generatedAliases = prepared.aliases
+      generatedEntryFile = prepared.entryFile
       generatedFiles = prepared.files
       watchFiles = prepared.watchFiles
       definitions = prepared.definitions
@@ -461,9 +465,11 @@ export function hubSandboxTask(options?: SandboxTaskOptions): SandboxTaskVitePlu
     },
     async configResolved(config) {
       resolvedConfig = config
+      startViteHubHints(config)
       const prepared = await refreshSandboxTaskRuntime()
       sandboxTaskEnabled = getResolvedFeatureOptions<SandboxTaskOptions>(rawConfig, 'sandboxTask') !== false && integrationOptions !== false
       selectedProvider = prepared.provider
+      await reportVercelCredentialsHint(config, prepared)
       const composed = await composeCloudflareSandbox(config, prepared, true)
       if (!composed && composedCloudflareEarly && earlyNitroTarget && earlyNitroSnapshot) {
         for (const key of ['cloudflare', 'rollupConfig']) {

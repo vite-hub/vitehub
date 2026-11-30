@@ -195,6 +195,10 @@ The package manager exited with an error after ViteHub deleted the starter files
 
 ## Update ViteHub packages
 
+::copy-prompt
+Update every ViteHub package in this workspace with `vitehub update`, then run the build and tests. Follow https://vitehub.dev/docs/cli/project#update-vitehub-packages
+::
+
 ```bash [Terminal]
 pnpm vitehub update
 pnpm vitehub update --preview <commit> --dry-run
@@ -341,7 +345,7 @@ Provisioned 1 resource on cloudflare. Ids are in .vitehub/provision.json.
 ```
 
 - Provision uses the credentials of the deploy: environment variables first, then a `wrangler login`. A Cloudflare login with several accounts needs `CLOUDFLARE_ACCOUNT_ID`, or the account of the link.
-- Vercel deploy uses the same project for provisioning, Env checks, and upload. It uses the `vitehub link` for Vercel, then `VERCEL_PROJECT_ID`, then the `.vercel/project.json` of `vercel link`. Vercel Blob needs a project id and `VERCEL_TOKEN`. If your ViteHub link has only a name, run `vitehub link --host vercel` with the token to store the id. A saved `vercel login` can deploy but cannot create resources.
+- Vercel deploy uses the same project for provisioning, Env checks, and upload. It uses the `vitehub link` for Vercel, then `VERCEL_PROJECT_ID`, then the `.vercel/project.json` of `vercel link`. If the ViteHub link has only a name and the folder link matches the name and any specified team, ViteHub uses the folder link's project id. Vercel Blob needs a project id and `VERCEL_TOKEN`. If the id is still missing, run `vitehub link --host vercel` with the token to store it. A saved `vercel login` can deploy but cannot create resources.
 - When a step cannot check its resources, the deploy stops before it builds or deploys, with `SETUP_DEPLOY_PROVISION_UNCHECKED`.
 - The deploy asks before it creates or changes a resource. `--yes` skips the question. A preview deploy also provisions, because it binds the same resources. A temporary deploy does not.
 - `--json` returns the result in `provision`: `changed` lists what the deploy created or changed, and `ids` the ids of the host resources. It is missing when the app declares no host resource, or with `--no-provision`.
@@ -360,6 +364,10 @@ Provisioned 1 resource on cloudflare. Ids are in .vitehub/provision.json.
 
 ### Check Env before a deploy
 
+::copy-prompt
+Identify the deploy host and stage, build the app, and list local values the deploy rules require, including existing Cloudflare Worker secrets; use `vitehub env diff` only for linked targets and ask me to enter secrets locally, not in chat. Follow https://vitehub.dev/docs/cli/project#check-env-before-a-deploy
+::
+
 After provisioning and the build, before migrations, env writes, or publishing code, deploy checks the env names that the build wrote to `deployment.json`. The stage picks the local values and the host environment:
 
 | Command | Stage | Local values | Host environment |
@@ -376,7 +384,7 @@ Cloudflare always uploads this stage's local values, including names already on 
 
 On Cloudflare, deploy writes the stage values to a temporary JSON file with mode 600 and passes it to `wrangler deploy --secrets-file`, or to `wrangler versions upload` for `--preview`, so the values arrive with the new version. It does not use `wrangler secret put` for these values because that would roll the old code out with the new values. The file is deleted when the deploy ends. It is JSON because Wrangler's dotenv mode expands `$VAR` and lets the shell override file values. On Vercel, Netlify, and Deno, deploy sets the values with the host env CLI just before the deploy.
 
-A first deploy has no link target for the host, so the host has no names yet and every required name needs a local value. If the project already exists on the host, run `vitehub link --host <host>` first. Cloudflare creates the Worker with the uploaded secrets. On Vercel and Netlify, use `vitehub link --host <host> --create` for a new project. On Deno, create the app in Deno Deploy and run `vitehub link --host deno`. Without the required link, deploy exits with `SETUP_DEPLOY_ENV_NOT_LINKED`.
+A new project has no variables on the host, so every required name needs a local value. Cloudflare creates the Worker with the uploaded secrets. On Vercel, deploy uses a matching Vercel folder link or looks for the project by name when it has no project id. If the project is missing, a production deploy creates it, checks its variables, and sets the missing values before uploading code. Deploy to production once before you use `--preview` on Vercel. On Netlify, use `vitehub link --host netlify --create` for a new site. On Deno, create the app in Deno Deploy and run `vitehub link --host deno`. Without the required link, deploy exits with `SETUP_DEPLOY_ENV_NOT_LINKED`.
 
 When the build lists `VITEHUB_SECRET` as required and neither the host nor a local value has it, deploy asks to generate one. `--yes` generates it without the question. Deploy sets it on the host and prints only that it did.
 
@@ -646,7 +654,7 @@ A required env name is on neither the host nor a local value for the stage. Noth
 
 ### `SETUP_DEPLOY_ENV_NOT_LINKED`
 
-Deploy has values to set, but the Vercel, Netlify, or Deno project is not linked, so it cannot set them before the first deploy. Nothing was deployed. On Vercel and Netlify, run `vitehub link --host <host> --create`. On Deno, create the app in Deno Deploy if needed, then run `vitehub link --host deno`. Deploy again after linking. The command exits with `2`.
+Deploy has values to set, but the Netlify or Deno project is not linked, so it cannot set them before the first deploy. Nothing was deployed. On Netlify, run `vitehub link --host netlify --create`. On Deno, create the app in Deno Deploy if needed, then run `vitehub link --host deno`. Deploy again after linking. The command exits with `2`.
 
 ### `SETUP_DEPLOY_PUSH_FAILED`
 

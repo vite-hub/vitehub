@@ -97,7 +97,10 @@ async function remove(name: string): Promise<void> {
     <UEmpty v-if="!crops.length && !adding" variant="naked" size="xs" icon="i-lucide-crop" title="No crops yet">
       <template #description><ConsoleCodeText text="Add one for each layout that needs its own framing, such as `mobile` at 4:5." /></template>
     </UEmpty>
-    <MotionList v-if="crops.length" tag="ul" class="divide-y divide-default rounded-lg border border-default">
+    <MotionList v-if="crops.length" class="divide-y divide-default rounded-lg border border-default">
+      <template #render="{ props, children }">
+        <ul v-bind="props"><component :is="children" /></ul>
+      </template>
       <li v-for="crop in crops" :key="crop.name" class="flex items-center gap-3 p-2">
         <div class="h-14 shrink-0 overflow-hidden rounded-md bg-elevated" :style="{ aspectRatio: String(crop.ratio), background: file.color }">
           <img

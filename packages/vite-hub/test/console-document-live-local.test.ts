@@ -92,7 +92,9 @@ const UDropdownMenu = defineComponent({
 const stubs = {
   ConsolePageHeader: { template: "<header><slot name='right' /></header>" },
   UAlert: { props: ["title", "description"], template: "<div>{{ title }}<slot name='description'>{{ description }}</slot><slot name='actions' /></div>" },
-  Status: { props: ["label"], template: "<span>{{ label }}</span>" },
+  Status: { props: ["label"], template: "<span><slot>{{ label }}</slot></span>" },
+  StatusIndicator: { template: "<span />" },
+  StatusLabel: { template: "<span><slot /></span>" },
   UButton,
   UDropdownMenu,
   UModal: true,

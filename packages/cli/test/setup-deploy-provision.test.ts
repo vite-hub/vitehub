@@ -208,12 +208,18 @@ describe("vitehub deploy provisions the host", () => {
     expect(await hosts.calls()).toEqual([])
   })
 
-  it.each(["folder", "env", "link"])("uses the %s Vercel target for Blob, Env, and upload", async (source) => {
+  it.each([
+    ["folder link", "folder"],
+    ["environment", "env"],
+    ["ViteHub link", "link"],
+    ["name-only ViteHub link matching the folder", "folder"],
+  ])("uses the %s Vercel target for Blob, Env, and upload", async (target, source) => {
     const root = await builtProject("vercel", {
       ".vercel/project.json": JSON.stringify({ orgId: "team_folder", projectId: "prj_folder", projectName: "storefront" }),
       ".vercel/output/deployment.json": JSON.stringify({ host: "vercel", identity: { name: "my-app", source: "package" }, env: [{ names: ["API_KEY"], required: true, secret: true }] }),
       "client/index.html": "<h1>app</h1>",
       ...(source === "link" ? { ".vitehub/link.json": JSON.stringify({ schemaVersion: 1, host: "vercel", account: { id: "team_link" }, project: { id: "prj_link", name: "shop" }, verified: true, linkedAt: "" }) } : {}),
+      ...(target.startsWith("name-only") ? { ".vitehub/link.json": JSON.stringify({ schemaVersion: 1, host: "vercel", project: { name: "storefront" }, verified: false, linkedAt: "" }) } : {}),
     })
     const hosts = await fakeHosts({ VERCEL_TOKEN: "vercel-token-1", API_KEY: "test-key", ...(source === "folder" ? {} : { VERCEL_PROJECT_ID: "prj_env", VERCEL_TEAM_ID: "team_env" }) })
     const fetch: typeof globalThis.fetch = async (input, init) => {

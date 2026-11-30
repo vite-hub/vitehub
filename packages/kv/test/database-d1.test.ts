@@ -1,0 +1,66 @@
+import { randomUUID } from "node:crypto"
+
+import { Miniflare } from "miniflare"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { kv } from "../src/runtime/storage.ts"
+
+import type { KVDatabasesLoader } from "../src/runtime/driver.ts"
+import type { ResolvedKVModuleOptions } from "../src/types.ts"
+
+vi.setConfig({ testTimeout: 30_000 })
+
+const fixture: { kv: false | ResolvedKVModuleOptions, loadDatabases?: KVDatabasesLoader } = { kv: false }
+vi.mock("#vitehub/kv/config", () => ({
+  get kv() { return fixture.kv },
+  get loadDatabases() { return fixture.loadDatabases },
+}))
+
+let worker: Miniflare
+
+beforeAll(async () => {
+  worker = new Miniflare({
+    compatibilityDate: "2026-07-30",
+    d1Databases: ["DB"],
+    modules: true,
+    script: "export default { fetch: () => new Response('') }",
+  })
+  const binding = await worker.getD1Database("DB")
+  fixture.loadDatabases = async () => ({ default: { db: { $client: binding } } })
+})
+
+beforeEach(() => {
+  fixture.kv = { store: { driver: "database", database: "default", namespace: `test-${randomUUID()}` } }
+})
+
+afterAll(async () => {
+  await worker.dispose()
+})
+
+describe("database driver on a D1 binding", () => {
+  it("gives setIfAbsent() to one of many concurrent calls", async () => {
+    const results = await Promise.all(Array.from({ length: 20 }, (_, index) => kv.setIfAbsent("digest:batch-1", `run-${index}`)))
+    expect(results.map(([error]) => error)).toEqual(Array.from({ length: 20 }, () => undefined))
+    expect(results.filter(([, claimed]) => claimed)).toHaveLength(1)
+    expect(await kv.get("digest:batch-1")).toEqual([undefined, `run-${results.findIndex(([, claimed]) => claimed)}`])
+  })
+
+  it("runs increment, getAndDelete, deleteIfEquals, and lock", async () => {
+    const counts = await Promise.all([kv.increment("hits", 60), kv.increment("hits", 60)])
+    expect(counts.map(([, count]) => count).sort()).toEqual([1, 2])
+    await kv.set("ticket", "t-1")
+    expect(await kv.getAndDelete("ticket")).toEqual([undefined, "t-1"])
+    expect((await kv.getAndDelete("ticket"))[1]).toBeNull()
+    await kv.set("owner", "a")
+    expect(await kv.deleteIfEquals("owner", "b")).toEqual([undefined, false])
+    expect(await kv.deleteIfEquals("owner", "a")).toEqual([undefined, true])
+    expect(await kv.lock("jobs:report", { ttl: 60 }).run(() => "done")).toEqual([undefined, { acquired: true, value: "done" }])
+  })
+
+  it("reads and writes more keys than D1 binds in one statement", async () => {
+    const entries = Array.from({ length: 250 }, (_, index) => ({ key: `k${index}`, value: index }))
+    expect((await kv.setMany(entries.slice(0, 120), { ttl: 60 }))[0]).toBeUndefined()
+    expect((await kv.setMany(entries.slice(120)))[0]).toBeUndefined()
+    expect(await kv.getMany(entries.map(entry => entry.key))).toEqual([undefined, entries.map(entry => entry.value)])
+  })
+})
