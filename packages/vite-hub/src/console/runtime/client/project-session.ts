@@ -39,7 +39,7 @@ export type ConsoleProjectGate =
    */
   | { kind: "account", invitation?: string, returnTo?: string }
   /** An `account` Console linked the project, but the project does not have the public key of the link yet. */
-  | { kind: "setup", project: ConsoleAccountProject }
+  | { kind: "setup", project: ConsoleAccountProject, problem?: ConsoleProjectProblem }
   /** A page of an `account` Console that belongs to no project: the onboarding, the team, or the account settings. */
   | { kind: "home", page: ConsoleAccountPage }
   /**
@@ -223,14 +223,12 @@ function gateOf(probe: ConsoleProjectProbe, target: ConsoleProjectTarget): Conso
   if (probe.kind === "ready") return undefined
   const projects = useState()
   if (projects.mode === "embedded") return undefined
-  // The project has no public key for this link yet, or another one: the person sets the variable of this link. An app
-  // without `console: true` yet has no Console route at all. The setup page asks for both, so the person gets the
-  // variable and the next step in one place instead of a retry.
-  if (probe.kind === "signed" || probe.kind === "missing" || (probe.kind === "failed" && probe.code === "CONSOLE_KEY_NOT_CONFIGURED")) {
+  const problem = consoleProjectProblem(probe, { host: consoleProjectHost(target), url: target.url })
+  if (probe.kind === "signed" || probe.kind === "missing" || (probe.kind === "failed" && (probe.code === "CONSOLE_KEY_NOT_CONFIGURED" || probe.code === "CONSOLE_KEY_MALFORMED"))) {
     const linked = projects.account.value?.projects.find(project => project.url === target.url)
-    if (linked) return { kind: "setup", project: linked }
+    if (linked) return { kind: "setup", project: linked, problem }
   }
-  return { kind: "problem", problem: consoleProjectProblem(probe, { host: consoleProjectHost(target), url: target.url }) }
+  return { kind: "problem", problem }
 }
 
 /**

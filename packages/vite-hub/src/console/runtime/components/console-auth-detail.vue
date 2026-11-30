@@ -160,7 +160,7 @@ async function stopImpersonating() {
       <p v-else-if="loading && !detail" role="status" class="p-4 text-sm text-muted">
         Loading user…
       </p>
-      <div v-else-if="detail" class="divide-y divide-default text-sm">
+      <div v-else-if="detail" class="text-sm">
         <ConsoleSection v-if="impersonation" :level="3" title="Open the app as this user" class="p-4">
           <template #actions>
             <UButton

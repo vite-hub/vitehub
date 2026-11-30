@@ -11,6 +11,7 @@ export type ConsoleDiagnosticCode =
   | "CONSOLE_ACCESS_NOT_CONFIGURED"
   | "CONSOLE_CONFLICT"
   | "CONSOLE_DEVELOPMENT_ONLY"
+  | "CONSOLE_FEATURE_DISABLED"
   | "CONSOLE_KEY_MALFORMED"
   | "CONSOLE_KEY_NOT_CONFIGURED"
   | "CONSOLE_KEY_UNKNOWN"
@@ -112,7 +113,7 @@ const consoleDiagnostics = /*#__PURE__*/ defineDiagnostics({
     ),
     CONSOLE_SIGNATURE_ORIGIN: code(
       "The request was signed for another origin, or the app has no trusted origin.",
-      "Link the app with the URL that serves it. A Node.js server must set `vitehub({ publicUrl })` to its public URL for signed requests.",
+      "Link the app with the URL that serves it. A Node.js server needs its public URL for signed requests: set `VITEHUB_PUBLIC_URL` on the server and restart it, or set `vitehub({ publicUrl })` and build again.",
       `${consoleGuide}/signed-requests`,
       "docs",
     ),
@@ -182,6 +183,12 @@ const consoleDiagnostics = /*#__PURE__*/ defineDiagnostics({
       `${consoleGuide}/limits-and-errors#fix-common-failures`,
       "reload",
     ),
+    CONSOLE_FEATURE_DISABLED: code(
+      "The app does not have the feature that owns this operation, so it does not serve it.",
+      "Turn the feature on in the ViteHub configuration of the app, then restart the dev server, or build and deploy the app again.",
+      `${consoleGuide}/limits-and-errors#error-codes`,
+      "docs",
+    ),
     CONSOLE_SITE_ACCOUNT_MISMATCH: code(
       "Impersonation uses the app session of this browser, and it belongs to another person than your Console account, or it has no session.",
       "Sign in to the app in this browser with the email of your ViteHub Console account, then start the impersonation again from the Console. Stop an impersonation in the browser that started it.",
@@ -190,7 +197,7 @@ const consoleDiagnostics = /*#__PURE__*/ defineDiagnostics({
     ),
     CONSOLE_SITE_TOKEN_REFUSED: code(
       "The app refused the Site access token that the ViteHub Console sent.",
-      "Open the site again from the ViteHub Console, in the same browser. Check that the app has the `VITEHUB_CONSOLE_KEY_<NAME>` of its link and that `vitehub({ publicUrl })` is the URL that you open.",
+      "Open the site again from the ViteHub Console, in the same browser. Check that the app has the `VITEHUB_CONSOLE_KEY_<NAME>` of its link and that `vitehub({ publicUrl })` or `VITEHUB_PUBLIC_URL` is the URL that you open.",
       `${consoleGuide}/site-access#how-the-app-checks-a-visit`,
       "docs",
     ),
