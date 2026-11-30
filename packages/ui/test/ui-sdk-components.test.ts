@@ -11,10 +11,12 @@ const CustomIcon = defineComponent({
 });
 
 describe("ui-sdk adapter icons", () => {
-  it("uses the configured icon inside CopyButton", async () => {
-    const app = createSSRApp({ render: () => h(CopyButton, { value: "Copy this" }) });
-    app.use(createViteHubUI({ components: { ...uiSdkComponents, UIcon: CustomIcon }, icons: { copy: "custom:copy" } }));
-    expect(await renderToString(app)).toContain('data-custom-icon="custom:copy"');
+  it("uses the icon slot inside CopyButton", async () => {
+    const app = createSSRApp({ render: () => h(CopyButton, { value: "Copy this" }, { icon: () => h(CustomIcon, { name: "custom:copy" }) }) });
+    app.use(createViteHubUI({ components: uiSdkComponents }));
+    const html = await renderToString(app);
+    expect(html).toContain('data-custom-icon="custom:copy"');
+    expect(html).not.toContain("lucide-copy");
   });
 
   it("uses the configured icon for leading, trailing, loading and tab icons", async () => {

@@ -1,6 +1,3 @@
-// The real cases run only with a Postgres server, for example:
-// docker run -d --rm -e POSTGRES_PASSWORD=test -p 54329:5432 postgres:17-alpine
-// VITEHUB_TEST_POSTGRES_URL=postgres://postgres:test@127.0.0.1:54329/postgres vitest run test/node-postgres.test.ts
 import { randomUUID } from "node:crypto"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -16,7 +13,6 @@ import type { ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 const fake = vi.hoisted(() => ({ enabled: true, pools: [] as Array<{ end: ReturnType<typeof vi.fn>, listeners: Record<string, (...args: unknown[]) => void>, options: Record<string, unknown> }> }))
 const postgresJs = vi.hoisted(() => ({ loaded: false }))
 
-// The fake Pool records its options. The real tests below use the real `pg`.
 vi.mock("pg", async (importOriginal) => {
   const real = await importOriginal<typeof import("pg")>()
   class Pool extends real.default.Pool {
@@ -171,8 +167,12 @@ describe.skipIf(!adminUrl)("driver: \"node-postgres\" on Postgres", () => {
     const name = `vitehub_pg_${randomUUID().replaceAll("-", "").slice(0, 12)}`
     await admin.query(`create database ${name}`)
     cleanups.push(async () => {
-      await admin.query(`drop database if exists ${name} with (force)`)
-      await admin.end()
+      try {
+        await admin.query(`drop database if exists ${name}`)
+      }
+      finally {
+        await admin.end()
+      }
     })
     const url = new URL(adminUrl!)
     url.pathname = `/${name}`
@@ -244,7 +244,6 @@ describe.skipIf(!adminUrl)("driver: \"node-postgres\" on Postgres", () => {
     const url = await createDatabase()
     const root = await mkdtemp(join(import.meta.dirname, ".node-postgres-migrate-"))
     cleanups.push(() => rm(root, { force: true, recursive: true }))
-    // The project resolves `pg` from this package, and a `postgres` package that throws, so postgres.js cannot load.
     await mkdir(join(root, "node_modules/postgres"), { recursive: true })
     await writeFile(join(root, "node_modules/postgres/package.json"), JSON.stringify({ main: "index.js", name: "postgres" }))
     await writeFile(join(root, "node_modules/postgres/index.js"), "throw new Error('postgres.js must not load')\n")
