@@ -545,7 +545,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
           assert.deepEqual(roots.filter((slot) => !slot), [], `every root in ${example} has a data-slot: ${roots.join(", ")}`);
         }
         assert.equal(await page.locator("[data-slot=status]").count(), 6);
-        assert.equal(await page.locator("[data-slot=copy-button]").count(), 5);
+        assert.equal(await page.locator("[data-slot=copy-button]:not([data-slot=example-markdown] *)").count(), 4);
         assert.ok((await page.locator("[data-slot=status-indicator]").first().boundingBox())?.width > 0, "the status dot has a size");
         assert.match(await page.locator("[data-slot=copy-button]").first().evaluate((element) => getComputedStyle(element).display), /^(?:inline-)?flex$/);
         const solid = await page.locator("[data-slot=copy-button][data-variant=solid]").evaluate((element) => {

@@ -31,8 +31,8 @@ The registry ships the base items (button, icon, input, field, tooltip, skeleton
 | `FileTree` | `paths`, `model`, `options`, `searchLabel`, `selectedPath` with `update:selectedPath`; no `data-slot` | `v-model:selected-path` with `defaultSelectedPath`; root `data-slot="file-tree"` | none, adds `defaultSelectedPath` | U5 |
 | `PierreCodeView`, `PierreDiff`, `PierreFile`, `PierreUnresolvedFile` | Diff engine adapters for the registry parts | Exported `<Name>Props` and root `data-slot` defaults | none | U5 |
 | `PierreFileTree` | Tree engine adapter for the registry part | Exported props and emits types, root `data-slot="pierre-file-tree"`, and `defaultSelectedPath` for a tree that owns its model | none | U5 |
-| `Markdown` | `value`, `components`, `plugins`, `options`, `streaming`; `components` is `Record<string, Component>`; root `data-slot="markdown"` | Same props | none | U5 |
-| `MarkdownEditor` | `v-model` with `defaultValue`, `editor`, `extensions`, `plugins`, `upload`, `accept`; emits `error: [{ error, file }]` | Same props and events | event `uploadError` to `error` | U5 |
+| `Markdown` | `value`, `components`, `plugins`, `options`, `streaming`; `components` is `Record<string, any>` | Same props with `Record<string, Component>`; root `data-slot="markdown"` | none | U5 |
+| `MarkdownEditor` | `v-model`, `editor`, `extensions`, `plugins`, `upload`, `accept`; emits `uploadError` with two arguments | Same props with `v-model` and `defaultValue`; emits `error: [{ error, file }]` | event `uploadError` to `error` | U5 |
 | `MarkdownRenderer` | Comark renderer on `./markdown`, without the Markdown item's wrapper | Engine for the `markdown` item | none | U5 |
 | `EditorDragHandle`, `EditorSuggestionMenu`, `EditorToolbar` | Nuxt UI-compatible adapters on `./editor` | Engines for the `markdown-editor` item | none | U5 |
 
