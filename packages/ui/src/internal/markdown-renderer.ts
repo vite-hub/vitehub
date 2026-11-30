@@ -9,12 +9,16 @@ import frontmatter from "@comark/vue/plugins/frontmatter";
 import linkify from "@comark/vue/plugins/linkify";
 import taskList from "@comark/vue/plugins/task-list";
 import { defineComponent, h, shallowRef, type PropType } from "vue";
-import { markdownMath } from "../internal/markdown-math.ts";
-import { ImagePreview } from "../internal/image-preview.ts";
+import { markdownMath } from "./markdown-math.ts";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { useViteHubUIMotionEnabled } from "../config.ts";
 
 type Katex = typeof import("katex").default;
+
+export type MarkdownValue = string | NonNullable<MarkdownDocumentProps["value"]>;
+export type MarkdownComponents = NonNullable<MarkdownProps["components"]>;
+export type MarkdownPlugins = NonNullable<MarkdownProps["plugins"]>;
+export type MarkdownOptions = NonNullable<MarkdownProps["options"]>;
 
 const preset = comarkUi({ chips: { download: false }, badge: { download: false }, icon: { fetch: false }, diagrams: { draw: false }, github: { html: false } });
 const DocumentStyles = defineComponent({
@@ -32,7 +36,6 @@ function loadKatexStyles(): Promise<void> {
   return katexStyles;
 }
 
-// KaTeX is large, so load it with the first formula instead of with every page that renders Markdown.
 function loadKatex(): Promise<Katex> {
   katexModule ??= Promise.all([import("katex"), loadKatexStyles()]).then(([module]) => module.default, (error: unknown) => {
     katexModule = undefined;
@@ -79,7 +82,7 @@ export const MarkdownRenderer = defineComponent({
     options: { type: Object as PropType<MarkdownProps["options"]> },
     plugins: { type: Array as PropType<MarkdownProps["plugins"]> },
     streaming: { default: false, type: Boolean },
-    value: { default: "", type: [String, Object] as PropType<string | NonNullable<MarkdownDocumentProps["value"]>> },
+    value: { default: "", type: [String, Object] as PropType<MarkdownValue> },
   },
   setup(props, { attrs }) {
     const motionEnabled = useViteHubUIMotionEnabled();
@@ -105,7 +108,7 @@ export const MarkdownRenderer = defineComponent({
         else plugins.push(plugin);
       }
       const safePlugins = plugins.filter(plugin => plugin.name !== "html");
-      const resolvedComponents: NonNullable<MarkdownProps["components"]> = { ...preset.components, "typeset-styles": DocumentStyles, img: ImagePreview, ...(typeof props.value === "string" ? { math: AgentMath } : {}), ...props.components };
+      const resolvedComponents: NonNullable<MarkdownProps["components"]> = { ...preset.components, "typeset-styles": DocumentStyles, ...(typeof props.value === "string" ? { math: AgentMath } : {}), ...props.components };
       for (const [name, component] of Object.entries(props.components ?? {})) {
         const tag = pascalCase(name);
         delete resolvedComponents[`Prose${tag}`];
