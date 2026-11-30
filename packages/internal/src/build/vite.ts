@@ -7,7 +7,7 @@ import { readViteHubDevServerFile, removeViteHubDevServerFile, writeViteHubDevSe
 import { isRecord } from "../object.ts"
 
 import type { NuxtServerDirOptions } from "./paths.ts"
-import type { ConfigEnv, EnvironmentOptions, ViteDevServer } from "vite"
+import type { ConfigEnv, EnvironmentOptions, UserConfig, ViteDevServer } from "vite"
 
 export type { NuxtServerDirOptions } from "./paths.ts"
 export { addNuxtVueImports, type NuxtVueImportContext } from "./nuxt-vue-imports.ts"
@@ -262,6 +262,7 @@ export interface PackageServerEnvField {
   /** One sentence that says what the value unlocks. `inspectServerEnv()` and Setup pages show it. */
   description: string
   secret: boolean
+  sourcePatterns?: Record<string, string>
 }
 
 /** Server Env fields by key. A nested object groups the fields of one store or Definition. */
@@ -279,7 +280,7 @@ function packageServerEnvDeclarations(fields: PackageServerEnvFields): Record<st
       const group = packageServerEnvDeclarations(field)
       return Object.keys(group).length ? [[key, group]] : []
     }
-    return [[key, { kind: PACKAGE_SERVER_ENV_FIELD, names: [...field.names], description: field.description, secret: field.secret }]]
+    return [[key, { kind: PACKAGE_SERVER_ENV_FIELD, names: [...field.names], description: field.description, secret: field.secret, sourcePatterns: field.sourcePatterns }]]
   }))
 }
 function isServerEnvGroup(value: unknown): value is Record<string, unknown> {
@@ -308,6 +309,27 @@ export function contributeServerEnv(config: object, group: string, fields: Packa
   const contributed: unknown = Reflect.get(config, VITEHUB_ENV_SERVER)
   const server = isRecord(contributed) ? contributed : {}
   Reflect.set(config, VITEHUB_ENV_SERVER, mergeServerEnvGroups(server, { [group]: declarations }))
+}
+
+const deferredServerEnv = "__vitehubDeferredServerEnv"
+
+type ServerEnvContributor = (config: UserConfig) => void
+
+function serverEnvContributors(config: object): ServerEnvContributor[] {
+  const contributors: unknown = Reflect.get(config, deferredServerEnv)
+  return Array.isArray(contributors) ? contributors : []
+}
+
+/** Register a contribution that needs the root returned by application config hooks. */
+export function deferServerEnv(config: object, contribute: ServerEnvContributor): void {
+  Reflect.set(config, deferredServerEnv, [...serverEnvContributors(config), contribute])
+}
+
+/** Collect static and deferred Server Env declarations without changing the config. */
+export function collectServerEnv(config: object): unknown {
+  const collected = { ...config }
+  for (const contribute of serverEnvContributors(config)) contribute(collected)
+  return Reflect.get(collected, VITEHUB_ENV_SERVER)
 }
 /** The deployment host that `vitehub()` selected, such as `"cloudflare"`. */
 export const VITEHUB_DEPLOYMENT_HOST = "__vitehubDeploymentHost" as const

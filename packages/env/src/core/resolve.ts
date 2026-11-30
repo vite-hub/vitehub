@@ -5,6 +5,7 @@ import { promisify } from "node:util"
 
 import { parseSchema } from "../schema.ts"
 import { runtimeValueSchema, schemaModuleReference } from "./declarations.ts"
+import { isRuntimeEnvEntry, isRuntimeLiteralEntry, isRuntimeProviderEntry } from "./registry.ts"
 import { envValueTypeName, parseEnvValue, schemaContainsEnum } from "./values.ts"
 import { isViteHubError } from "@vite-hub/runtime"
 import { Diagnostic } from "nostics"
@@ -189,6 +190,20 @@ const canonicalKey = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 
 const builtInDeclarations = new WeakSet<object>()
 const builtInRegistryEntries = new WeakSet<object>()
+const packageDeclarations = new WeakMap<EnvVariableDeclaration, Record<string, string> | undefined>()
+const packageRegistryEntries = new WeakSet<object>()
+
+export function markPackageServerEnv(declaration: EnvVariableDeclaration, sourcePatterns?: Record<string, string>): EnvVariableDeclaration {
+  packageDeclarations.set(declaration, sourcePatterns)
+  return declaration
+}
+
+export function deploymentServerEnvRegistry(registry: EnvRuntimeRegistry): EnvRuntimeRegistry {
+  return Object.fromEntries(Object.entries(registry).filter(([, value]) => !packageRegistryEntries.has(value)).map(([key, value]) => [
+    key,
+    isRuntimeEnvEntry(value) || isRuntimeLiteralEntry(value) || isRuntimeProviderEntry(value) ? value : deploymentServerEnvRegistry(value),
+  ]))
+}
 
 /**
  * Mark the Server Env declarations that ViteHub features add, such as gateway preset values. A clash between an app
@@ -210,7 +225,11 @@ function declarationDescription(declaration: EnvVariableDeclaration): { descript
 
 function registryEntry<TEntry extends object>(declaration: EnvVariableDeclaration, entry: TEntry): TEntry {
   if (builtInDeclarations.has(declaration)) builtInRegistryEntries.add(entry)
-  return entry
+  if (!packageDeclarations.has(declaration)) return entry
+  const sourcePatterns = packageDeclarations.get(declaration)
+  const configured = sourcePatterns ? { ...entry, sourcePatterns } : entry
+  packageRegistryEntries.add(configured)
+  return configured
 }
 
 function claimCanonicalName(owners: Map<string, EnvVariableClaim>, root: string, canonical: string | undefined, claim: EnvVariableClaim): void {

@@ -492,7 +492,10 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
         projectRoot = resolveViteHubProjectRoot(config.root || process.cwd())
         viteEnv = loadAllEnv((await import("vite")).loadEnv, mode, config.envDir === false ? false : resolve(config.root || process.cwd(), config.envDir ?? "."))
         nitroOwned = configureNitroCloudflareKV(config, options, resolutionInput(), ownedNitroNamespaces, readProvisionStateSync(projectRoot))
-        contributeServerEnv(config, "kv", kvServerEnv(getConfig().kv))
+        const inspectedKV = Reflect.get(config, "vitehubCliDiscovery") === true && mode !== "development"
+          ? resolveKVViteConfig(options, { hosting: hosting(), postgresDatabase: postgresDatabase() }).kv
+          : getConfig().kv
+        contributeServerEnv(config, "kv", kvServerEnv(inspectedKV))
         return installStandaloneOperationRpc(config, env?.command ?? "build", operationsModule)
       },
     },

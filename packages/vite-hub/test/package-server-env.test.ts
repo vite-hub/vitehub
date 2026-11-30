@@ -1,24 +1,27 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { resolveConfig } from "vite"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { hubBlob } from "@vite-hub/blob/vite"
 import { hubDatabase } from "@vite-hub/database/vite"
 import { hubEmail } from "@vite-hub/email/vite"
-import { describeServerEnv } from "@vite-hub/env/server"
-import { createRuntimeEnvRegistry, env, hubEnv } from "@vite-hub/env/vite"
+import { describeServerEnv, inspectServerEnv } from "@vite-hub/env/server"
+import { deploymentServerEnvRegistry, env, hubEnv } from "@vite-hub/env/vite"
 import { forgeEnv } from "@vite-hub/internal/forge"
 import { hubKV } from "@vite-hub/kv/vite"
 import { hubRealtime } from "@vite-hub/realtime/vite"
 import { hubSandboxTask } from "@vite-hub/sandbox/task/vite"
 import { hubWorkflow } from "@vite-hub/workflow/vite"
+import { vitehub } from "../src/index.ts"
+import viteHubNuxt from "../src/nuxt.ts"
 import { forgeServerEnvPlugin } from "../src/internal/forge-server-env.ts"
+import { createNuxt, nuxtFixture } from "./support/nuxt-nitro-build.ts"
 
 import type { DeploymentEnvContext, DeploymentEnvEntry } from "@vite-hub/internal/build/deployment-plan-output"
-import type { Plugin } from "vite"
+import type { InlineConfig, Plugin } from "vite"
 
 type Host = Extract<DeploymentEnvContext["host"], "cloudflare" | "node" | "vercel">
 interface OwnerPlugin { api: { deploymentEnv: (context: DeploymentEnvContext) => readonly DeploymentEnvEntry[] } }
@@ -49,10 +52,11 @@ function isOneSentence(description: string | undefined) {
 
 const roots: string[] = []
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
-async function serverEnvEntries(host: Host, plugins: Plugin[], files: Record<string, string> = {}) {
+async function createApp(files: Record<string, string> = {}) {
   const root = await mkdtemp(join(tmpdir(), "vitehub-package-server-env-"))
   roots.push(root)
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "package-server-env-fixture", private: true, type: "module" }))
@@ -60,13 +64,21 @@ async function serverEnvEntries(host: Host, plugins: Plugin[], files: Record<str
     await mkdir(join(root, file, ".."), { recursive: true })
     await writeFile(join(root, file), contents)
   }
-  const envPlugin = hubEnv()
-  // SAFETY: Vite does not type framework fields such as `nitro`, which ViteHub packages read to find the host.
-  const inline = { root, configFile: false, logLevel: "silent", nitro: { preset: presets[host] }, plugins: [...plugins, envPlugin as Plugin] } as Parameters<typeof resolveConfig>[0]
-  const resolved = await resolveConfig(inline, "build")
-  const declarations = envPlugin.api.resolveDeclarations(resolved)
-  return { root, entries: describeServerEnv(createRuntimeEnvRegistry(declarations?.server)).entries }
+  return root
 }
+
+async function serverEnvEntries(host: Host, plugins: Plugin[], files: Record<string, string> = {}) {
+  const root = await createApp(files)
+  const envPlugin = hubEnv()
+  const inline: InlineConfig & { nitro: { preset: string } } = { root, configFile: false, logLevel: "silent", nitro: { preset: presets[host] }, plugins: [...plugins, envPlugin] }
+  await resolveConfig(inline, "build")
+  const registry = envPlugin.api.getServerEnvRegistry()
+  return { registry, entries: describeServerEnv(registry).entries }
+}
+
+const sandboxTask = "export default { handler: () => ({}) }\n"
+const postgresDefinition = (name: string, cloudflare: string, url: string) =>
+  `export default defineDatabase({ name: "${name}", dialect: "postgresql", cloudflare: ${cloudflare}, connection: { url: process.env.${url} }, schema: {} })`
 
 describe("Server Env of the provider keys that ViteHub packages read", () => {
   it.each(cases)("$name", async ({ host, plugin, files }) => {
@@ -109,11 +121,79 @@ describe("Server Env of the provider keys that ViteHub packages read", () => {
     roots.push(root)
     // SAFETY: Vite does not type framework fields such as `nitro`, which ViteHub packages read to find the host.
     const inline = { root, configFile: false, logLevel: "silent", nitro: { preset: "node-server" }, plugins: [hubEmail({ driver: "resend", options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) } }), envPlugin as Plugin] } as Parameters<typeof resolveConfig>[0]
-    const resolved = await resolveConfig(inline, "build")
-    const entries = describeServerEnv(createRuntimeEnvRegistry(envPlugin.api.resolveDeclarations(resolved)?.server)).entries
+    await resolveConfig(inline, "build")
+    const registry = envPlugin.api.getServerEnvRegistry()
+    const entries = describeServerEnv(registry).entries
     const apiKey = entries.filter(entry => entry.path === "env.server.email.apiKey")
     expect(apiKey).toMatchObject([{ description: "The key of the app." }])
     expect(apiKey[0]?.names).toContain("APP_RESEND_KEY")
     expect(entries.flatMap(entry => entry.names ?? [])).not.toContain("RESEND_API_KEY")
+    expect(describeServerEnv(deploymentServerEnvRegistry(registry)).entries).toEqual(apiKey)
+  })
+
+  it.each([false, true])("captures late providers through vitehub() with Agents enabled: %s", async agent => {
+    const root = await createApp({ "src/build.sandbox-task.ts": sandboxTask })
+    await resolveConfig({ root, configFile: false, logLevel: "silent", plugins: [vitehub({ agent, host: "node", blob: { driver: "vercel" }, sandboxTask: { driver: "vercel" } })] }, "build")
+    const generated = await readFile(join(root, ".vitehub/env/server.mjs"), "utf8")
+    expect(generated).toContain("BLOB_READ_WRITE_TOKEN")
+    expect(generated).toContain("VITE_SANDBOX_TOKEN")
+  })
+
+  it("captures Blob and Sandbox fields in the separate Nitro replay", async () => {
+    const { app, root } = await nuxtFixture()
+    roots.push(root)
+    await writeFile(join(app, "build.sandbox-task.ts"), sandboxTask)
+    const { nitroConfig, nuxt } = createNuxt(app, false)
+    await viteHubNuxt({ host: "node", blob: { driver: "vercel" }, sandboxTask: { driver: "vercel" } }, nuxt)
+    await nitroConfig()
+    const generated = await readFile(join(app, ".vitehub/env/server.mjs"), "utf8")
+    expect(generated).toContain("BLOB_READ_WRITE_TOKEN")
+    expect(generated).toContain("VITE_SANDBOX_TOKEN")
+  })
+
+  it("discovers Database and Forge from the root returned by an app hook", async () => {
+    const app = await createApp({
+      "server/databases/default.ts": postgresDefinition("default", '{ binding: "POSTGRES" }', "APP_DB_URL"),
+      "node_modules/@vite-hub/forge/package.json": JSON.stringify({ name: "@vite-hub/forge" }),
+    })
+    const { entries } = await serverEnvEntries("node", [hubDatabase(), forgeServerEnvPlugin(), { name: "app-root", config: () => ({ root: app }) }])
+    expect(entries.flatMap(entry => entry.names ?? [])).toEqual(expect.arrayContaining(["APP_DB_URL", forgeEnv.github.token.names[0]]))
+  })
+
+  it("shows D1 HTTP credentials and unbound Postgres URLs on Cloudflare", async () => {
+    const { entries } = await serverEnvEntries("cloudflare", [hubDatabase()], {
+      "server/databases/direct.ts": `export default defineDatabase({ name: "direct", cloudflare: { http: true, databaseId: process.env.D1_DATABASE_ID }, schema: {} })`,
+      "server/databases/proxy.ts": `export default defineDatabase({ name: "proxy", cloudflare: { http: { url: process.env.D1_PROXY_URL, authToken: process.env.D1_PROXY_TOKEN } }, schema: {} })`,
+      "server/databases/unbound.ts": postgresDefinition("unbound", '{ binding: "POSTGRES" }', "APP_DB_URL"),
+      "server/databases/bound.ts": postgresDefinition("bound", '{ binding: "BOUND", hyperdriveId: "bound-id" }', "BOUND_DB_URL"),
+    })
+    expect(entries.flatMap(entry => entry.names ?? []).sort()).toEqual(["APP_DB_URL", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "D1_DATABASE_ID", "D1_PROXY_TOKEN", "D1_PROXY_URL"])
+  })
+
+  it("describes deployed KV during production stage discovery without opening Upstash in dev", async () => {
+    const root = await createApp()
+    const resolveStage = (discovery: boolean) => {
+      const config: InlineConfig & { vitehubCliDiscovery: boolean } = { root, configFile: false, logLevel: "silent", mode: "production", plugins: [vitehub({ host: "vercel", kv: true })], vitehubCliDiscovery: discovery }
+      return resolveConfig(config, "serve")
+    }
+    const generated = () => readFile(join(root, ".vitehub/env/server.mjs"), "utf8")
+    await resolveStage(true)
+    expect(await generated()).toMatch(/UPSTASH_REDIS_REST_URL/)
+    expect(await generated()).toMatch(/UPSTASH_REDIS_REST_TOKEN/)
+    await resolveStage(false)
+    expect(await generated()).not.toMatch(/UPSTASH_REDIS_REST_URL/)
+  })
+
+  it("does not treat diagnostic-only or incompatible fallbacks as supplied", async () => {
+    vi.stubEnv("DATABASE_URL", "postgres://localhost/app")
+    vi.stubEnv("OPENWORKFLOW_POSTGRES_URL", undefined)
+    vi.stubEnv("REDIS_URL", "   ")
+    vi.stubEnv("KV_URL", "https://example.invalid")
+    const { registry } = await serverEnvEntries("node", [hubWorkflow({ driver: "openworkflow" }), hubRealtime({ driver: "redis" })], { "server/realtime/board.ts": "export default {}\n" })
+    const inspect = async (path: string) => (await inspectServerEnv(registry)).entries.find(entry => entry.path === path)
+    expect(await inspect("env.server.workflow.postgresUrl")).toMatchObject({ status: "missing" })
+    expect(await inspect("env.server.realtime.redisUrl")).toMatchObject({ status: "missing" })
+    vi.stubEnv("KV_URL", "rediss://localhost")
+    expect(await inspect("env.server.realtime.redisUrl")).toMatchObject({ status: "available", name: "KV_URL" })
   })
 })

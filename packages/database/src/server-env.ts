@@ -1,5 +1,7 @@
 import type { PackageServerEnvField, PackageServerEnvFields } from "@vite-hub/internal/build/vite"
+import { isRecord } from "@vite-hub/internal/object"
 
+import { resolveCloudflareHyperdriveBindings } from "./internal/cloudflare.ts"
 import type { DatabaseConfigValue, ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "./types.ts"
 
 function databaseLabel(name: string): string {
@@ -12,8 +14,8 @@ function valueField(value: DatabaseConfigValue | undefined, description: string)
   return names.length ? { names, secret: true, description } : undefined
 }
 
-function databaseFields(name: string, database: ResolvedDrizzleDatabaseConfig, host: string | undefined): PackageServerEnvFields {
-  if (host === "cloudflare" && (database.cloudflare || database.hyperdrive)) return {}
+function databaseFields(name: string, database: ResolvedDrizzleDatabaseConfig, cloudflare: boolean, hyperdrive: Set<string>): PackageServerEnvFields {
+  if (cloudflare && ((database.cloudflare && !database.cloudflare.http) || (database.hyperdrive && hyperdrive.has(database.hyperdrive.binding)))) return {}
   const label = databaseLabel(name)
   const fields: Record<string, PackageServerEnvField | undefined> = {}
   const http = database.cloudflare?.http
@@ -35,13 +37,20 @@ function databaseFields(name: string, database: ResolvedDrizzleDatabaseConfig, h
 
 /**
  * The Server Env fields of the connection values that the Database Definitions read from env, such as
- * `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`, by Database name, so Setup pages show them. The same variables as
- * `databaseDeploymentEnv()`.
+ * `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`, by Database name, so Setup pages show them.
  */
-export function databaseServerEnv(config: ResolvedDBViteConfig | undefined, host: string | undefined): PackageServerEnvFields {
+export function databaseServerEnv(config: ResolvedDBViteConfig | undefined, host: string | undefined, configuredHyperdrive: unknown): PackageServerEnvFields {
   const fields: PackageServerEnvFields = {}
-  for (const [name, database] of Object.entries(config?.databases ?? {})) {
-    const group = databaseFields(name, database, host)
+  if (!config) return fields
+  const cloudflare = host === "cloudflare"
+  const hyperdrive = new Set(cloudflare ? resolveCloudflareHyperdriveBindings(config).map(binding => binding.binding) : [])
+  if (cloudflare && Array.isArray(configuredHyperdrive)) {
+    for (const binding of configuredHyperdrive) {
+      if (isRecord(binding) && typeof binding.binding === "string" && typeof binding.id === "string" && binding.id.trim()) hyperdrive.add(binding.binding)
+    }
+  }
+  for (const [name, database] of Object.entries(config.databases)) {
+    const group = databaseFields(name, database, cloudflare, hyperdrive)
     if (Object.keys(group).length) fields[name] = group
   }
   return fields

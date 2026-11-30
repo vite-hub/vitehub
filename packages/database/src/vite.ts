@@ -8,7 +8,7 @@ import { databaseDurabilityUrl } from "./durability.ts"
 import { writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { getHostingProvider, resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
 import { contributeProviderRuntime, createProviderDeploymentOutputGenerationState, resetProviderOutputRuntime, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
-import { contributeServerEnv, createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, markViteConfigPlugin, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { contributeServerEnv, createNoExternalAddition, deferServerEnv, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, markViteConfigPlugin, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { normalize } from "pathe"
 import { computePackageDir, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 import { wasmSqliteTraceDeps } from "@vite-hub/internal/runtime/sqlite-wasm"
@@ -641,9 +641,10 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       handler(config, env) {
         markViteConfigPlugin(env, DB_VITE_PLUGIN_NAME)
         serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
-        const database = getResolvedFeatureOptions<DatabaseOptions>(config, "database") ?? options
-        if (database !== false) {
-          const root = databaseRoot(database, config.root ?? process.cwd())
+        deferServerEnv(config, application => {
+          const database = getResolvedFeatureOptions<DatabaseOptions>(application, "database") ?? options
+          if (database === false) return
+          const root = databaseRoot(database, application.root ?? process.cwd())
           const implicitDefault = !(database && "nuxtHostResource" in database)
           let definitions: ResolvedDBViteConfig | undefined
           try {
@@ -651,8 +652,9 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
           }
           catch {
           }
-          contributeServerEnv(config, "database", databaseServerEnv(definitions, resolveHost({ nitro: Reflect.get(config, "nitro") })))
-        }
+          const nitro = (application as { nitro?: DatabaseNitroHost["options"] }).nitro
+          contributeServerEnv(application, "database", databaseServerEnv(definitions, getDeploymentHost(application) ?? resolveHost({ nitro }), nitro?.cloudflare?.wrangler?.hyperdrive))
+        })
       },
     },
     configResolved(config) {

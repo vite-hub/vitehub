@@ -16,8 +16,7 @@ function valueField(value: WorkflowRuntimeConfigValue | undefined, secret: boole
 }
 
 /**
- * The Server Env fields that OpenWorkflow reads, so Setup pages show them. The same variables as
- * `workflowDeploymentEnv()`. Cloudflare Workflows and Vercel Workflow read none.
+ * The Server Env fields that configure OpenWorkflow storage, so Setup pages show them.
  */
 export function workflowServerEnv(workflow: ResolvedWorkflowOptions | false | undefined): PackageServerEnvFields {
   if (!workflow || workflow.driver !== "openworkflow") return {}
@@ -30,7 +29,7 @@ export function workflowServerEnv(workflow: ResolvedWorkflowOptions | false | un
       ? { sqlitePath: valueField(sqlite.path, false, descriptions.sqlitePath), namespaceId: sqlite.namespaceId ? undefined : namespaceId }
       : {
           sqlitePath: { names: ["OPENWORKFLOW_SQLITE_PATH"], secret: false, description: descriptions.sqlitePath },
-          postgresUrl: { names: ["OPENWORKFLOW_POSTGRES_URL", "DATABASE_URL"], secret: true, description: descriptions.postgresUrl },
+          postgresUrl: { names: ["OPENWORKFLOW_POSTGRES_URL"], secret: true, description: descriptions.postgresUrl },
           namespaceId: postgres?.namespaceId && sqlite?.namespaceId ? undefined : namespaceId,
           schema,
         }
