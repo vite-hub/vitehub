@@ -12,7 +12,7 @@ icon: i-lucide-database
 ::
 
 ::code-tree{feature="database"}
-```ts [src/database.ts]
+```ts [server/databases/default.ts]
 import { defineDatabase } from 'vite-hub/database'
 import {
   integer,
@@ -128,14 +128,14 @@ export default defineEventHandler(async (event) => {
 
 ::product-features
   :::product-feature-item{title="Tables in one file" icon="i-lucide-file-code-2" to="/docs/database/configure#define-a-database"}
-  Write your tables with Drizzle in `src/database.ts`. ViteHub finds the file and makes migrations.
+  Write your tables with Drizzle in `server/databases/default.ts`, and ViteHub makes the migrations.
   :::
 
   :::product-feature-item{title="Query from any route" icon="i-lucide-code-2" to="/docs/database/server-api#use-it-at-runtime"}
   `useDatabase()` gives you a Drizzle client and your tables, with typed results.
   :::
 
-  :::product-feature-item{title="More than one database" icon="i-lucide-layers" to="/docs/database/server-api#use-named-databases"}
+  :::product-feature-item{title="More than one database" icon="i-lucide-layers" to="/docs/database/configure#named-databases"}
   Name a database to keep its data apart, with its own client and connection.
   :::
 
@@ -143,11 +143,11 @@ export default defineEventHandler(async (event) => {
   Use a local SQLite file while you develop. Move to Turso or Cloudflare D1 with the same routes.
   :::
 
-  :::product-feature-item{title="SQLite or Postgres" icon="i-lucide-table-2" to="/docs/database/configure#define-a-postgres-database"}
+  :::product-feature-item{title="SQLite or Postgres" icon="i-lucide-table-2" to="/docs/database/postgres#define-a-postgres-database"}
   Use Postgres with postgres.js or node-postgres. `db.$replica` reads from read replicas.
   :::
 
-  :::product-feature-item{title="Seed, query, and reset" icon="i-lucide-terminal" to="/docs/database/configure#seed-data"}
+  :::product-feature-item{title="Seed, query, and reset" icon="i-lucide-terminal" to="/docs/database/manage-data#seed-data"}
   `vitehub seed` adds starting rows, `vitehub database sql` runs a query, and `drop` or `reset` empties the database.
   :::
 ::
