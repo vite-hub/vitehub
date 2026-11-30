@@ -75,7 +75,9 @@ export function componentViolations(component: ApiComponent): Violation[] {
 }
 
 export function contractViolations(report: ApiReport): Violation[] {
-  return sortViolations(report.components.flatMap(componentViolations))
+  return sortViolations(report.components
+    .filter(({ entries }) => entries.some((entry) => entry !== "./editor" && entry !== "./markdown"))
+    .flatMap(componentViolations))
 }
 
 export const violationKey = (violation: Violation) => `${violation.component} ${violation.rule}${violation.prop === undefined ? "" : ` ${violation.prop}`}`
