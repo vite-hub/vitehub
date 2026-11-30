@@ -407,12 +407,12 @@ onBeforeUnmount(() => request?.abort());
     >
       <ConsolePageHeader :title="(catalogView && selectedEntry?.id) || sectionDetails.label" :toggle="catalogView">
         <template #right>
-          <span v-if="!rateLimitBase && !workflowBase" class="hidden text-xs text-dimmed sm:inline">Read-only</span>
           <UButton
             v-if="canRunSelected && catalogView"
             icon="i-lucide-play"
             label="Run now"
             variant="outline"
+            data-compact
             :disabled="Boolean(runningSchedule)"
             :loading="runningSchedule === selectedName"
             @click="runSelectedSchedule"
