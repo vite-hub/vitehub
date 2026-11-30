@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { H3 } from 'h3'
-import { createServer, mergeConfig } from 'vite'
+import { createServer, mergeConfig, normalizePath } from 'vite'
 import { afterEach, expect, it, vi } from 'vitest'
 import { VITEHUB_NITRO_CONFIG_CONTEXT } from '@vite-hub/internal/build/vite'
 import { hubAgent } from '../src/vite.ts'
@@ -548,28 +548,42 @@ it('refreshes discovered agents and their first instructions when files are adde
   await mkdir(join(root, 'node_modules/@vite-hub'), { recursive: true })
   await symlink(packageRoot, join(root, 'node_modules/@vite-hub/agent'), 'dir')
   await symlink(join(packageRoot, '../workspace'), join(root, 'node_modules/@vite-hub/workspace'), 'dir')
-  const server = await createServer({ root, configFile: false, appType: 'custom', logLevel: 'silent', plugins: [hubAgent()], server: { middlewareMode: true, watch: null } })
+  const server = await createServer({ root, configFile: false, appType: 'custom', logLevel: 'silent', plugins: [hubAgent({ models: { emulate: false } })], server: { middlewareMode: true, watch: null, hmr: false } })
   const registryPath = join(root, '.vitehub/agent/registry.mjs')
   const catalogPath = join(root, '.vitehub/agent/registry-agents.mjs')
+  const registryId = normalizePath(registryPath)
+  const graph = server.environments.ssr.moduleGraph
+  const invalidateModule = graph.invalidateModule.bind(graph)
+  async function refresh(event: 'add' | 'unlink', path: string) {
+    const refreshed = Promise.withResolvers<void>()
+    const spy = vi.spyOn(graph, 'invalidateModule').mockImplementation((module, ...args) => {
+      invalidateModule(module, ...args)
+      if (module.id === registryId) refreshed.resolve()
+    })
+    try {
+      server.watcher.emit(event, path)
+      await refreshed.promise
+    } finally { spy.mockRestore() }
+  }
   try {
     expect((await server.ssrLoadModule(registryPath)).default).toEqual({})
     const folder = join(root, 'server/agents/new-agent')
     await mkdir(folder, { recursive: true })
     const definition = join(folder, 'agent.ts')
     await writeFile(definition, "import { codexDriver, defineAgent } from '@vite-hub/agent'; export default defineAgent({ driver: codexDriver(), runtime: false })")
-    server.watcher.emit('add', definition)
-    await expect.poll(async () => Object.keys((await server.ssrLoadModule(registryPath)).default)).toEqual(['new-agent'])
+    await refresh('add', definition)
+    expect(Object.keys((await server.ssrLoadModule(registryPath)).default)).toEqual(['new-agent'])
     const instructions = join(folder, 'instructions.md')
     await writeFile(instructions, 'Added after server startup.')
-    server.watcher.emit('add', instructions)
-    await expect.poll(async () => (await readFile(catalogPath, 'utf8')).includes('Added after server startup.')).toBe(true)
-    await expect.poll(async () => (await (await server.ssrLoadModule(registryPath)).default['new-agent']()).__vitehubAgentSettings.driver.instructions).toBe('Added after server startup.')
+    await refresh('add', instructions)
+    expect(await readFile(catalogPath, 'utf8')).toContain('Added after server startup.')
+    expect((await (await server.ssrLoadModule(registryPath)).default['new-agent']()).__vitehubAgentSettings.driver.instructions).toBe('Added after server startup.')
     await rm(instructions)
-    server.watcher.emit('unlink', instructions)
-    await expect.poll(async () => (await readFile(catalogPath, 'utf8')).includes('Added after server startup.')).toBe(false)
+    await refresh('unlink', instructions)
+    expect(await readFile(catalogPath, 'utf8')).not.toContain('Added after server startup.')
     await rm(definition)
-    server.watcher.emit('unlink', definition)
-    await expect.poll(async () => Object.keys((await server.ssrLoadModule(registryPath)).default)).toEqual([])
+    await refresh('unlink', definition)
+    expect((await server.ssrLoadModule(registryPath)).default).toEqual({})
   } finally { await server.close() }
 }, 30_000)
 
