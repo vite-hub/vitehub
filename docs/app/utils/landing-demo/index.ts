@@ -1,4 +1,18 @@
 import type { DemoConfig, DemoSpec, DemoStep, ResultRow, RowPatch, StepSpec } from "./types";
+import blob from "./specs/blob";
+import browser from "./specs/browser";
+import channels from "./specs/channels";
+import choices from "./specs/choices";
+import cms from "./specs/cms";
+import comments from "./specs/comments";
+import connections from "./specs/connections";
+import content from "./specs/content";
+import database from "./specs/database";
+import device from "./specs/device";
+import docsSite from "./specs/docs-site";
+import email from "./specs/email";
+import env from "./specs/env";
+import forge from "./specs/forge";
 import agents from "./specs/agents";
 import auth from "./specs/auth";
 import kv from "./specs/kv";
@@ -10,7 +24,27 @@ export type * from "./types";
 export const MAX_DEMO_TABS = 3;
 export const MAX_DEMO_MS = 6000;
 
-export const landingDemos = { agents, auth, kv, queue, sync } satisfies Record<string, DemoSpec>;
+export const landingDemos = {
+  agents,
+  auth,
+  kv,
+  queue,
+  sync,
+  blob,
+  browser,
+  channels,
+  choices,
+  cms,
+  comments,
+  connections,
+  content,
+  database,
+  device,
+  "docs-site": docsSite,
+  email,
+  env,
+  forge,
+} satisfies Record<string, DemoSpec>;
 
 export type LandingDemoName = keyof typeof landingDemos;
 

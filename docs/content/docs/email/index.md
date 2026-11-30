@@ -7,8 +7,8 @@ navigation.order: 1
 icon: i-lucide-mail
 ---
 
-::product-hero{tagline="Send email from your server through Resend or Cloudflare, and write messages as Markdown or Vue templates." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
-  :hero-figure{name="email"}
+::product-hero{headline="Send transactional email from routes with templates." tagline="Call `email.send()` with Markdown or Vue templates. Set Resend, SMTP, or Cloudflare Email in config." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
+  :landing-demo{name="email"}
 ::
 
 ::code-tree{feature="email"}
@@ -130,31 +130,33 @@ it('sends the welcome email', async () => {
 ```
 ::
 
+## Pick it when
+
+Pick Email for outbound messages. Use Queue to retry or delay sends, or Channels for two-way chat.
+
 ::product-features
-  :::product-feature-item{title="Pick a provider in one place" icon="i-lucide-sliders-horizontal" to="/docs/email/configure#configure-vite"}
-  Choose Resend or Cloudflare Email in your Vite config. Your routes stay the same.
+  :::product-feature-item{title="Write typed email templates" icon="i-lucide-file-code-2" to="/docs/email/server-api#send-a-template"}
+  Files in `server/emails` render HTML and text. TypeScript checks `data` in `email.send({ template, data })`.
   :::
 
-  :::product-feature-item{title="Keys stay out of your code" icon="i-lucide-shield-check" to="/docs/email/get-started#provide-the-resend-secret"}
-  The server reads your API key from an environment variable when it sends.
+  :::product-feature-item{title="Set a provider per host" icon="i-lucide-server" to="/docs/email/configure#start-with-email-true"}
+  Cloudflare defaults to Cloudflare Email with a Worker binding. Other builds require `email.driver`, such as Resend or Node-only SMTP.
   :::
 
-  :::product-feature-item{title="Write emails in Markdown or Vue" icon="i-lucide-files" to="/docs/email/server-api#send-a-template"}
-  Files in `server/emails` become typed templates. `email.send({ template, data })` renders HTML and text.
+  :::product-feature-item{title="Capture dev sends and test" icon="i-lucide-inbox" to="/docs/email/hosts#development-outbox"}
+  Dev sends stay in an in-memory outbox unless `remote: true`. Install `@vite-hub/email` to use `createTestEmail()` in tests.
   :::
 
-  :::product-feature-item{title="See each email while you develop" icon="i-lucide-inbox" to="/docs/email/hosts#development-outbox"}
-  In `vite dev`, each email stays in an outbox. `remote: true` also sends it through the provider.
-  :::
-
-  :::product-feature-item{title="Test without sending" icon="i-lucide-flask-conical" to="/docs/email/server-api#test-without-delivery"}
-  `createTestEmail()` keeps messages in memory for your tests to check.
-  :::
-
-  :::product-feature-item{title="Clear errors, no double sends" icon="i-lucide-circle-alert" to="/docs/email/limits-and-errors#handle-delivery-errors"}
-  Each failure has an `EMAIL_*` code. Email does not retry, so nothing sends twice by mistake.
+  :::product-feature-item{title="Handle errors without retries" icon="i-lucide-circle-alert" to="/docs/email/limits-and-errors#handle-delivery-errors"}
+  Delivery failures return `[error, sent]` with `EMAIL_*` codes. Config errors throw. Email never retries.
   :::
 ::
+
+## Next
+
+- [Send your first email](/docs/email/get-started)
+- [Read the Email server API](/docs/email/server-api)
+- [Check Email hosts](/docs/email/hosts)
 
 ::agent-only{skill="email"}
 Use Email for outbound transactional messages. Email keeps delivery behind a provider-neutral driver and supports Markdown and Vue templates with a text fallback.

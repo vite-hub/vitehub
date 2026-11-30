@@ -7,77 +7,69 @@ navigation.order: 1
 icon: i-lucide-library
 ---
 
-::product-hero{tagline="Write Markdown files. Get a documentation site that people and coding agents can read." hosts="Node, Cloudflare"}
-  :::code-tree
-  ```ts [nuxt.config.ts]
-  export default defineNuxtConfig({
-    modules: ['vite-hub/docs/nuxt'],
-    docs: {
-      // Name in titles, the rail, and llms.txt
-      site: { name: 'Lumen', url: 'https://lumen.example.com' },
-    },
-  })
-  ```
+::product-hero{headline="Turn Markdown folders into a Nuxt docs site." tagline="Add `vite-hub/docs/nuxt` for navigation, browser search, `/raw` copies, `llms.txt`, and `/mcp`." hosts="Node, Cloudflare"}
+  :landing-demo{name="docs-site"}
+::
 
-  ````md [content/docs/guide/install.md]
-  ---
-  title: Install Lumen
-  description: Install the lumen binary with pnpm.
-  ---
+::code-tree
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/docs/nuxt'],
+  docs: {
+    // Name in titles, the rail, and llms.txt
+    site: { name: 'Lumen', url: 'https://lumen.example.com' },
+  },
+})
+```
 
-  Install the binary globally:
+````md [content/docs/guide/install.md]
+---
+title: Install Lumen
+description: Install the lumen binary with pnpm.
+---
 
-  ```sh
-  pnpm add -g lumen-cli
-  ```
-  ````
+Install the binary globally:
 
-  ```yaml [content/docs/guide/.navigation.yml]
-  title: Guide
-  icon: i-lucide-book-open
-  ```
-  :::
+```sh
+pnpm add -g lumen-cli
+```
+````
+
+```yaml [content/docs/guide/.navigation.yml]
+title: Guide
+icon: i-lucide-book-open
+```
 ::
 
 `@vite-hub/docs` is a Nuxt module. Each folder in `content/docs/` is a section, and each Markdown file in it is a page. The module adds a shell, search, and a Markdown copy of each page for coding agents. [vitehub.dev](https://vitehub.dev) uses it.
 
+## Pick it when
+
+Pick Docs site for a Nuxt docs shell. Pick Content for custom pages or non-Nuxt Vite apps.
+
 ::product-features
-  :::product-feature-item{title="Markdown in, site out" icon="i-lucide-file-text" to="/docs/docs-site/get-started"}
-  Folders are sections and files are pages. Frontmatter sets the title, the layout, and the order.
+  :::product-feature-item{title="Run inside a Nuxt app" icon="i-lucide-square-plus" to="/docs/docs-site/nuxt-app"}
+  Serve `content/docs/` at `/docs` and keep your pages. Needs Nuxt UI. Pages are read at build time.
   :::
 
-  :::product-feature-item{title="Inside your Nuxt app" icon="i-lucide-square-plus" to="/docs/docs-site/nuxt-app"}
-  Pages in `content/docs/` are at `/docs`. The app keeps its own pages, its `app.vue`, and its theme.
+  :::product-feature-item{title="Serve Markdown to coding agents" icon="i-lucide-bot" to="/docs/docs-site/configure#agent-resources"}
+  Get `/raw` Markdown copies, `llms.txt`, `sitemap.xml`, and `/mcp` with no setup.
   :::
 
-  :::product-feature-item{title="Three layouts" icon="i-lucide-layout-template" to="/docs/docs-site/configure#layouts"}
-  `article` for guides, `tutorial` for numbered steps with a code panel, and `landing` for Overviews.
+  :::product-feature-item{title="Pick layouts and shell parts" icon="i-lucide-layout-template" to="/docs/docs-site/configure#layouts"}
+  Use layouts such as `article`, `tutorial`, or `landing`, or add a same-named component to replace shell parts.
   :::
 
-  :::product-feature-item{title="Navigation and outline per page" icon="i-lucide-sliders-horizontal" to="/docs/docs-site/configure#navigation-and-outline"}
-  Left navigation and right outline show by default. One frontmatter field hides each.
-  :::
-
-  :::product-feature-item{title="Replace any part" icon="i-lucide-code-2" to="/docs/docs-site/configure#replace-a-component"}
-  Add a component with the same name, such as `DocsPageHeaderLinks`, and the shell uses yours.
-  :::
-
-  :::product-feature-item{title="Pages for coding agents" icon="i-lucide-bot" to="/docs/docs-site/configure#agent-resources"}
-  Each page has a Markdown copy at `/raw`. `llms.txt`, a sitemap, and an MCP server need no setup.
-  :::
-
-  :::product-feature-item{title="Edit pages in the Console" icon="i-lucide-pencil" to="/docs/docs-site/configure#edit-in-the-console"}
-  The CMS edits, previews, and publishes pages. Each publish opens a pull request.
-  :::
-
-  :::product-feature-item{title="Comments on every page" icon="i-lucide-message-circle" to="/docs/docs-site/configure#comments"}
-  With `vite-hub/nuxt`, your team pins comments on a page and replies. `comments: false` turns them off.
-  :::
-
-  :::product-feature-item{title="A docs assistant on your ChatGPT plan" icon="i-lucide-message-square-text" to="/docs/docs-site/assistant"}
-  A ViteHub Agent answers questions from your pages and links them. No API key.
+  :::product-feature-item{title="Add comments, CMS, or assistant" icon="i-lucide-message-square" to="/docs/docs-site/assistant"}
+  With `vite-hub/nuxt`, add Comments, CMS edits through a pull request, or an assistant on your ChatGPT plan.
   :::
 ::
+
+## Next
+
+- [Start a docs site](/docs/docs-site/get-started)
+- [Configure the docs site](/docs/docs-site/configure)
+- [Read docs site limits](/docs/docs-site/limits-and-errors)
 
 ## Defaults first
 

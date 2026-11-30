@@ -7,8 +7,8 @@ navigation.order: 1
 icon: i-lucide-message-square-text
 ---
 
-::product-hero{tagline="Pin comments on any page of your site, sign in with GitHub, and post threads to the preview's pull request." hosts="Node, Docker, Cloudflare, Vercel, Netlify"}
-  :hero-figure{name="comments"}
+::product-hero{headline="Pin review comments directly on live web pages." tagline="Place pins on live pages, sign in with GitHub, and post preview threads to pull requests." hosts="Node, Docker, Cloudflare, Vercel, Netlify"}
+  :landing-demo{name="comments"}
 ::
 
 ::code-tree
@@ -44,6 +44,10 @@ export default defineEventHandler(async () => {
 ```
 ::
 
+## Pick it when
+
+Pick Comments for page reviews. Pick Forms for visitor messages, or Realtime for custom live rooms.
+
 ## Pick a setup
 
 Start with one plugin and add more later.
@@ -56,42 +60,28 @@ Start with one plugin and add more later.
 | [On a docs site](/docs/docs-site/configure#comments) | `vite-hub/nuxt` beside `vite-hub/docs/nuxt` | On by default on every docs page, with threads in the Console. Set `docs: { comments: false }` to turn it off. |
 
 ::product-features
-  :::product-feature-item{title="One plugin turns it on" icon="i-lucide-file-code-2" to="/docs/comments/get-started#turn-on-comments"}
-  Add `comments()` to `vite.config.ts` to get the API, the page overlay, and a SQLite file for threads.
+  :::product-feature-item{title="Standalone or in ViteHub" icon="i-lucide-package" to="/docs/comments/get-started#turn-on-comments"}
+  Use `comments()` in `vite.config.ts` with SQLite, Turso, or D1, or `server/comments.ts` in ViteHub. Never both.
   :::
 
-  :::product-feature-item{title="Sign in with GitHub" icon="i-lucide-github" to="/docs/comments/configure#sign-in-with-github"}
-  People who can push to the repository can comment. The session is a cookie, and the server stores no users.
+  :::product-feature-item{title="Hidden from public visitors" icon="i-lucide-lock" to="/docs/comments/configure#turn-comment-mode-on-and-off"}
+  GitHub sign-in uses cookies. Visitors see nothing unless they open `?vitehub` and may read or sign in.
   :::
 
-  :::product-feature-item{title="Public visitors get nothing extra" icon="i-lucide-eye-off" to="/docs/comments/configure#turn-comment-mode-on-and-off"}
-  The overlay loads only for readers that `authorize` allows, on a request with `?vitehub` or the `vitehub-tools` cookie.
+  :::product-feature-item{title="Anchor pins and edit text" icon="i-lucide-map-pin" to="/docs/comments/with-vite-hub#edit-content-text-in-place"}
+  Pins track moved elements. In ViteHub apps, `contentField()` saves Content drafts when document collections exist.
   :::
 
-  :::product-feature-item{title="Pins follow the text" icon="i-lucide-map-pin" to="/docs/comments/server-api#anchors"}
-  A pin finds its element after a resize or layout change. A pin on a Content field survives a redesign.
-  :::
-
-  :::product-feature-item{title="See who is on the page" icon="i-lucide-users" to="/docs/comments/with-vite-hub#see-who-else-is-on-the-page"}
-  With Realtime, people on a page see each other's avatars and cursors, and new comments appear at once.
-  :::
-
-  :::product-feature-item{title="Edit Content text in place" icon="i-lucide-pencil-line" to="/docs/comments/with-vite-hub#edit-content-text-in-place"}
-  Mark an element with `contentField()`. Edits save a Content draft that you publish in the Console.
-  :::
-
-  :::product-feature-item{title="Decide who can comment" icon="i-lucide-lock" to="/docs/comments/configure#decide-who-can-comment"}
-  `authorize()` allows or denies `read`, `write`, `resolve`, and `delete` per user, and can let guests comment.
-  :::
-
-  :::product-feature-item{title="Notify the people you mention" icon="i-lucide-at-sign" to="/docs/comments/configure#notify-mentioned-people"}
-  `people` fills the `@` list. `onComment` runs after each comment, for example to send an Email.
-  :::
-
-  :::product-feature-item{title="Triage in the Console" icon="i-lucide-list-checks" to="/docs/comments/configure#triage-in-the-console"}
-  The Comments section lists each thread with its page and status, and links to the pin.
+  :::product-feature-item{title="Host storage and live cursors" icon="i-lucide-server" to="/docs/comments/hosts#host-support"}
+  Vercel and Netlify need hosted Databases. Vercel cursors need Redis or Postgres; Netlify has none.
   :::
 ::
+
+## Next
+
+- [Pin your first comment](/docs/comments/get-started)
+- [Read the configuration](/docs/comments/configure)
+- [Compare hosts](/docs/comments/hosts)
 
 ## Comments through Operations
 

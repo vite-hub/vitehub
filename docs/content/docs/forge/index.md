@@ -7,70 +7,74 @@ navigation.order: 1
 icon: i-lucide-git-pull-request
 ---
 
-::product-hero{tagline="Call GitHub as your GitHub App, or GitLab, Forgejo, and Gitea with a token. You write no JWT or token code."}
-  :::code-tree
-  ```sh [.env]
-  # Local development: the private PEM file must exist at runtime
-  VITEHUB_GITHUB_APP_ID=123456
-  VITEHUB_GITHUB_PRIVATE_KEY_PATH=./github-app.pem
-  ```
+::product-hero{headline="Call GitHub, GitLab, Forgejo, or Gitea as your app." tagline="Mint GitHub App tokens or use GitLab, Forgejo, and Gitea tokens with typed `forges` clients."}
+  :landing-demo{name="forge"}
+::
 
-  ```ts [server/api/issues.post.ts]
-  import { defineEventHandler, HTTPError } from 'h3'
-  import { useForge } from 'vite-hub/forge'
+::code-tree
+```sh [.env]
+# Local development: the private PEM file must exist at runtime
+VITEHUB_GITHUB_APP_ID=123456
+VITEHUB_GITHUB_PRIVATE_KEY_PATH=./github-app.pem
+```
 
-  // Sends the installation token of acme/web
-  export default defineEventHandler(async () => {
-    const [error, github] = await useForge().provider({ repository: 'acme/web' })
-    if (error) throw new HTTPError({ status: 502, message: error.why })
+```ts [server/api/issues.post.ts]
+import { defineEventHandler, HTTPError } from 'h3'
+import { useForge } from 'vite-hub/forge'
 
-    const { data } = await github.request<{ html_url: string }>('POST', '/repos/acme/web/issues', {
-      body: { title: 'Nightly build failed' },
-    })
-    return { url: data.html_url }
+// Sends the installation token of acme/web
+export default defineEventHandler(async () => {
+  const [error, github] = await useForge().provider({ repository: 'acme/web' })
+  if (error) throw new HTTPError({ status: 502, message: error.why })
+
+  const { data } = await github.request<{ html_url: string }>('POST', '/repos/acme/web/issues', {
+    body: { title: 'Nightly build failed' },
   })
-  ```
+  return { url: data.html_url }
+})
+```
 
-  ```ts [server/utils/github-env.ts]
-  import { useForge } from 'vite-hub/forge'
+```ts [server/utils/github-env.ts]
+import { useForge } from 'vite-hub/forge'
 
-  // Give the token to git or gh
-  export async function githubEnv(repository: string) {
-    const [error, token] = await useForge().token({ repository })
-    if (error) return error
-    return { GH_TOKEN: token.token }
-  }
-  ```
-  :::
+// Give the token to git or gh
+export async function githubEnv(repository: string) {
+  const [error, token] = await useForge().token({ repository })
+  if (error) return error
+  return { GH_TOKEN: token.token }
+}
+```
 ::
 
 For production, [provide credentials for your host](/docs/forge/get-started#in-production).
 
+## Pick it when
+
+Pick Forge to call code hosts as your app. Pick Connections for user OAuth accounts, or Channels for webhooks.
+
 ::product-features
-  :::product-feature-item{title="Act as your GitHub App" icon="i-lucide-badge-check" to="/docs/forge/get-started"}
-  `useForge()` signs the App JWT, finds the installation, and mints installation tokens.
+  :::product-feature-item{title="Mint GitHub App tokens" icon="i-lucide-badge-check" to="/docs/forge/get-started"}
+  Signs JWTs, finds installations, and caches 1-hour tokens. Cloudflare requires `VITEHUB_GITHUB_PRIVATE_KEY`, not a key path.
   :::
 
-  :::product-feature-item{title="A typed Forge client" icon="i-lucide-code-2" to="/docs/forge/server-api#call-the-api-as-the-app"}
-  `provider()` returns a `forges` client, including `graphql()` on GitHub.
+  :::product-feature-item{title="Call four code hosts" icon="i-lucide-git-branch" to="/docs/forge/server-api#use-gitlab-forgejo-or-gitea"}
+  Pass `forge` to `useForge()` for typed GitHub, GitLab, Forgejo, or Gitea clients. GitHub includes `graphql()`.
   :::
 
-  :::product-feature-item{title="GitHub, GitLab, Forgejo, and Gitea" icon="i-lucide-git-branch" to="/docs/forge/server-api#use-gitlab-forgejo-or-gitea"}
-  Pass `forge` and the client type follows it.
+  :::product-feature-item{title="Share one env setup" icon="i-lucide-key-round" to="/docs/forge/configure#who-reads-the-same-names"}
+  Routes, Channels, and Agent tools share `VITEHUB_*` vars. Gitea works in server code for now.
   :::
 
-  :::product-feature-item{title="One set of env names" icon="i-lucide-key-round" to="/docs/forge/configure"}
-  Routes, the GitHub Channel, and Agents share the same `VITEHUB_GITHUB_*` variables.
-  :::
-
-  :::product-feature-item{title="Repository tools for Agents" icon="i-lucide-bot" to="/docs/agents/capabilities/forge"}
-  The `forge()` Capability and the GitLab and Forgejo Channels use the same Forge.
-  :::
-
-  :::product-feature-item{title="Errors without try/catch" icon="i-lucide-circle-alert" to="/docs/forge/limits-and-errors"}
-  Each call returns `[error, data]`. Configuration that cannot work throws at the first call.
+  :::product-feature-item{title="Split runtime and config errors" icon="i-lucide-circle-alert" to="/docs/forge/limits-and-errors"}
+  `token()`, `provider()`, and `app()` return `[error, data]`. Missing or invalid credentials throw at first call.
   :::
 ::
+
+## Next
+
+- [Get started with Forge](/docs/forge/get-started)
+- [Configure Forge env](/docs/forge/configure)
+- [Read the Forge server API](/docs/forge/server-api)
 
 ::agent-only
 Use Forge when server code calls GitHub, GitLab, Forgejo, or Gitea as the app. Install `@vite-hub/forge` and import `useForge()` from `vite-hub/forge`. Do not write JWT or installation token code, and do not read `GH_TOKEN` or `GITHUB_TOKEN`.

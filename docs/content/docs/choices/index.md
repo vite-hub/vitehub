@@ -8,8 +8,8 @@ navigation.order: 1
 icon: i-lucide-list-checks
 ---
 
-::product-hero{tagline="Turn what people type into choices from your options, for filters, search, and command palettes."}
-  :hero-figure{name="choices"}
+::product-hero{headline="Turn user text into selections from your options." tagline="Declare options in `defineChoices()`, resolve text on your server, and connect Vue inputs with `useChoices()`."}
+  :landing-demo{name="choices"}
 ::
 
 ::code-tree
@@ -66,31 +66,33 @@ const ai = useChoices<typeof forecast>({
 ```
 ::
 
+## Pick it when
+
+Pick Choices for fixed filters or commands. Pick Agents for tools or free text, or AI Gateways for custom questions.
+
 ::product-features
-  :::product-feature-item{title="Declare options, get typed choices" icon="i-lucide-list-checks" to="/docs/choices/server-api#define-choices"}
-  `defineChoices()` types the selection from your options.
+  :::product-feature-item{title="Never invent an option" icon="i-lucide-list-checks" to="/docs/choices/concepts#the-model-never-invents-a-value"}
+  Returns `include` and `exclude`, or ranked choices. Every value comes from your declared options.
   :::
 
-  :::product-feature-item{title="Include and exclude" icon="i-lucide-search" to="/docs/choices/concepts#selection"}
-  "nord parts except vak supply" includes one supplier and excludes one.
+  :::product-feature-item{title="Own the route and state" icon="i-lucide-route" to="/docs/choices/client"}
+  Call `resolve()` in your server route with your auth. `useChoices()` wires Vue inputs via `import type`.
   :::
 
-  :::product-feature-item{title="The model cannot invent a value" icon="i-lucide-shield-check" to="/docs/choices/concepts#the-model-never-invents-a-value"}
-  Each selected value is one of your options.
+  :::product-feature-item{title="Develop without an API key" icon="i-lucide-flask-conical" to="/docs/choices/limits-and-errors#decisions_r0005"}
+  Without a key, gateway presets word-match in dev and tests only.
   :::
 
-  :::product-feature-item{title="You own the route and the state" icon="i-lucide-code-2" to="/docs/choices/client"}
-  Auth, limits, and filters stay in your code. `useChoices()` connects them.
-  :::
-
-  :::product-feature-item{title="Try it with no API key" icon="i-lucide-rocket" to="/docs/choices/get-started"}
-  The tutorial runs offline. The last step adds a real model.
-  :::
-
-  :::product-feature-item{title="Know the limits" icon="i-lucide-info" to="/docs/choices/limits-and-errors#limits"}
-  100 options, 300 characters of text, and one error code per failure.
+  :::product-feature-item{title="Built-in limits and errors" icon="i-lucide-scale" to="/docs/choices/limits-and-errors#limits"}
+  Defaults cap 100 options, 40 groups, 300 characters. Cannot compare numbers; unsupported text returns `DECISIONS_R0004` outside `infer` groups.
   :::
 ::
+
+## Next
+
+- [Build a filter box](/docs/choices/get-started)
+- [Read the concepts](/docs/choices/concepts)
+- [Read the server API](/docs/choices/server-api)
 
 ::agent-only
 Use Choices to turn free text into a typed selection over options that the app declares. Choices has no routes, no UI, and no store. Write the two bridges: data to options, and selection to state.

@@ -7,8 +7,8 @@ navigation.order: 1
 icon: i-lucide-files
 ---
 
-::product-hero{tagline="Save uploads and other files from your server, then read or serve them on any host." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
-  :hero-figure{name="blob"}
+::product-hero{headline="Store and serve user uploads from your server." tagline="Save files with `blob.put()` and `blob.handleUpload()` across local disk, R2, Vercel Blob, Netlify, or S3." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
+  :landing-demo{name="blob"}
 ::
 
 ::code-tree{feature="blob"}
@@ -120,43 +120,33 @@ export default defineEventHandler(async () => {
 ```
 ::
 
+## Pick it when
+
+Pick Blob for uploads and binary files. Pick KV for keyed settings, or Database for SQL tables.
+
 ::product-features
-  :::product-feature-item{title="Save any file" icon="i-lucide-file-up" to="/docs/blob/server-api#use-it-at-runtime"}
-  Pass text, bytes, or a stream to `blob.put()` with a content type and your own metadata.
+  :::product-feature-item{title="Check uploads first" icon="i-lucide-shield-check" to="/docs/blob/server-api#upload-files"}
+  Authorize, then check sizes and types with `blob.handleUpload()`. Set `maxFiles` to refuse big bodies.
   :::
 
-  :::product-feature-item{title="Uploads in one call" icon="i-lucide-shield-check" to="/docs/blob/server-api#upload-files"}
-  `blob.handleUpload()` checks file sizes and types before saving anything.
+  :::product-feature-item{title="Upload big files directly" icon="i-lucide-cloud-upload" to="/docs/blob/server-api#direct-uploads"}
+  `direct: true` skips host body caps. Needs `VITEHUB_SECRET`, CORS, R2 S3 keys, a Vercel token. Netlify posts through your app.
   :::
 
-  :::product-feature-item{title="Upload from a Vue page" icon="i-lucide-upload" to="/docs/blob/server-api#upload-files"}
-  `useUpload()` sends the files from an input to your upload route.
+  :::product-feature-item{title="Serve private files safely" icon="i-lucide-lock" to="/docs/blob/server-api#signed-requests"}
+  Sign expiring links with `blob.sign()` on `fs`, R2, S3-style stores. Vercel signs uploads only. `serve` needs `access: "public"` or `authorize: true`.
   :::
 
-  :::product-feature-item{title="Uploads straight to storage" icon="i-lucide-cloud-upload" to="/docs/blob/server-api#direct-uploads"}
-  Set `direct: true` so the browser sends the file to R2, S3, or Vercel Blob, past the host's request size limit.
-  :::
-
-  :::product-feature-item{title="Large files in parts" icon="i-lucide-layers" to="/docs/blob/server-api#multipart-uploads"}
-  Upload a large file in parts. The server joins them at the end.
-  :::
-
-  :::product-feature-item{title="Copy a file" icon="i-lucide-copy" to="/docs/blob/server-api#copy-a-file"}
-  `blob.copy()` copies a file with its content type and metadata on the server where the provider supports it.
-  :::
-
-  :::product-feature-item{title="Links that expire" icon="i-lucide-link" to="/docs/blob/server-api#signed-requests"}
-  `blob.sign()` creates a short-lived URL to read or upload a private file.
-  :::
-
-  :::product-feature-item{title="Images with alt text, crops, and variants" icon="i-lucide-image" to="/docs/blob/media"}
-  Media records, folders, `?w=640` variants, and `<picture>` art direction on every driver.
-  :::
-
-  :::product-feature-item{title="Many storage services" icon="i-lucide-server" to="/docs/blob/configure#provider-options"}
-  Use local disk, Cloudflare R2, Vercel Blob, Netlify Blobs, S3, and more, with the same routes.
+  :::product-feature-item{title="Know each host's limits" icon="i-lucide-gauge" to="/docs/blob/limits-and-errors#limits"}
+  R2 caps keys at 1,024 UTF-8 bytes. Local `fs` is single-host.
   :::
 ::
+
+## Next
+
+- [Upload your first file](/docs/blob/get-started)
+- [Read the server API](/docs/blob/server-api)
+- [Compare hosts](/docs/blob/hosts)
 
 ::agent-only{skill="blob"}
 Use Blob for binary objects such as uploads, generated files, images, and exports. Turn Blob on with `vitehub add blob`, and pass `--option blob.driver=<driver>` where the host needs an explicit driver. Use the same Blob handle in application code when moving between local and hosted storage.

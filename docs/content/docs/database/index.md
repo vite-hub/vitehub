@@ -7,8 +7,8 @@ navigation.order: 1
 icon: i-lucide-database
 ---
 
-::product-hero{tagline="Define SQL tables in TypeScript and query them from your routes, with typed rows." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
-  :hero-figure{name="database"}
+::product-hero{headline="Define SQL tables in TypeScript and query rows." tagline="Declare Drizzle tables in `defineDatabase()` and query via `useDatabase()` on SQLite, libSQL, D1, or Postgres." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
+  :landing-demo{name="database"}
 ::
 
 ::code-tree{feature="database"}
@@ -126,31 +126,33 @@ export default defineEventHandler(async (event) => {
 ```
 ::
 
+## Pick it when
+
+Pick Database for SQL tables. Pick KV for keyed values, Sync for offline browser rows, or Blob for files.
+
 ::product-features
-  :::product-feature-item{title="Tables in one file" icon="i-lucide-file-code-2" to="/docs/database/configure#define-a-database"}
-  Write your tables with Drizzle in `src/database.ts`. ViteHub finds the file and makes migrations.
+  :::product-feature-item{title="Migrations, named databases" icon="i-lucide-arrow-right-left" to="/docs/database/configure#apply-migrations"}
+  Keep one dialect per `server/databases` file. `vitehub database migrate` blocks data-loss SQL without `--allow-data-loss`, except D1 bindings.
   :::
 
-  :::product-feature-item{title="Query from any route" icon="i-lucide-code-2" to="/docs/database/server-api#use-it-at-runtime"}
-  `useDatabase()` gives you a Drizzle client and your tables, with typed results.
+  :::product-feature-item{title="Typed Drizzle queries in routes" icon="i-lucide-code-2" to="/docs/database/server-api#use-it-at-runtime"}
+  `useDatabase(name)` returns typed `{ db, schema }`. Queries reject on failure as in Drizzle, never `[error, data]`.
   :::
 
-  :::product-feature-item{title="More than one database" icon="i-lucide-layers" to="/docs/database/server-api#use-named-databases"}
-  Name a database to keep its data apart, with its own client and connection.
+  :::product-feature-item{title="Local SQLite, D1, or Postgres" icon="i-lucide-database" to="/docs/database/hosts#providers"}
+  Use SQLite or dev-only PGlite locally. Replicas use `db.$replica` on Postgres (not Hyperdrive), `readReplication: true` on D1 bindings.
   :::
 
-  :::product-feature-item{title="Local first, hosted later" icon="i-lucide-cloud-cog" to="/docs/database/hosts#providers"}
-  Use a local SQLite file while you develop. Move to Turso or Cloudflare D1 with the same routes.
-  :::
-
-  :::product-feature-item{title="SQLite or Postgres" icon="i-lucide-table-2" to="/docs/database/configure#define-a-postgres-database"}
-  Use Postgres with postgres.js or node-postgres. `db.$replica` reads from read replicas.
-  :::
-
-  :::product-feature-item{title="Seed, query, and reset" icon="i-lucide-terminal" to="/docs/database/configure#seed-data"}
-  `vitehub seed` adds starting rows, `vitehub database sql` runs a query, and `drop` or `reset` empties the database.
+  :::product-feature-item{title="CLI tools and host limits" icon="i-lucide-terminal-square" to="/docs/database/limits-and-errors#d1-limits"}
+  CLI commands touch local databases without `--remote`. D1 caps 100 parameters. Netlify and Deno are experimental.
   :::
 ::
+
+## Next
+
+- [Save a row](/docs/database/get-started)
+- [Read the server API](/docs/database/server-api)
+- [Compare hosts](/docs/database/hosts)
 
 ::agent-only{skill="database"}
 Use Database for relational data with Drizzle. Define tables in a Database Definition and query through the generated `useDatabase()` handle.
