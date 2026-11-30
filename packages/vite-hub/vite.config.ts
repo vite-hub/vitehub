@@ -100,6 +100,7 @@ const runtimeEntries = [
   "src/console/runtime/client/account.ts",
   "src/console/runtime/client/account-views.ts",
   "src/console/runtime/client/appearance.ts",
+  "src/console/runtime/client/chunk-recovery.ts",
   "src/console/runtime/client/comment-thread.ts",
   "src/console/runtime/client/comment-on-site.ts",
   "src/console/runtime/client/invocation.ts",
@@ -659,6 +660,7 @@ export default defineConfig({
           delete exports["./console/runtime/client/account"];
           delete exports["./console/runtime/client/account-views"];
           delete exports["./console/runtime/client/appearance"];
+          delete exports["./console/runtime/client/chunk-recovery"];
           delete exports["./console/runtime/client/comment-thread"];
           delete exports["./console/runtime/client/comment-on-site"];
           delete exports["./console/runtime/client/invocation"];

@@ -413,11 +413,11 @@ onBeforeUnmount(() => request?.abort());
     >
       <ConsolePageHeader :title="(catalogView && selectedEntry?.id) || sectionDetails.label" :toggle="catalogView">
         <template #right>
-          <span v-if="!rateLimitBase && !workflowBase" class="hidden text-xs text-dimmed sm:inline">Read-only</span>
           <Button
             v-if="canRunSelected && catalogView"
             data-variant="outline"
             data-size="sm"
+            data-compact
             :disabled="(Boolean(runningSchedule)) || (runningSchedule === selectedName)"
             :aria-busy="(runningSchedule === selectedName) || undefined"
             @click="runSelectedSchedule"
