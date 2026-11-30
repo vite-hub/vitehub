@@ -25,7 +25,13 @@ export const consoleChunkReloadKey = "vitehub-console:chunk-reload"
 export const consoleChunkOfflineTitle = "This browser is offline, so the page did not open. It opens when the network is back."
 export const consoleChunkFailedTitle = "The page did not load. Reload the Console."
 
-export function createConsoleChunkRecovery(host: ConsoleChunkRecoveryHost) {
+interface ConsoleChunkRecovery {
+  recover: (path: string, retry?: () => void, fail?: () => void) => void
+  cancel: () => void
+  loaded: (path: string) => void
+}
+
+export function createConsoleChunkRecovery(host: ConsoleChunkRecoveryHost): ConsoleChunkRecovery {
   let waiting: { retry: () => void, fail?: () => void } | undefined
   let listening = false
   function cancel() {
