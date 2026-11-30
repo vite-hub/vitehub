@@ -11,6 +11,7 @@ export function createEntrySource(
   execution: 'definition' | 'module' = 'definition',
   env?: Record<string, string>,
   transferLimits: SandboxTaskTransferLimits & { maxOutputBytes: number } = { ...DEFAULT_SANDBOX_TASK_TRANSFER_LIMITS, maxOutputBytes: DEFAULT_SANDBOX_TASK_TRANSFER_BYTES },
+  writeResultToStdio = true,
 ) {
   const invocation = execution === 'module'
     ? [
@@ -382,12 +383,12 @@ export function createEntrySource(
     ...invocation,
     `    const output = await serializeSuccess(result, outputPath + '.files')`,
     `    await writeFile(outputPath, output)`,
-    `    console.log('${EXEC_STDIO_OUTPUT_MARKER}' + output)`,
+    ...(writeResultToStdio ? [`    console.log('${EXEC_STDIO_OUTPUT_MARKER}' + output)`] : []),
     `  }`,
     `  catch (error) {`,
     `    const output = serializeFailure(error)`,
     `    await writeFile(outputPath, output)`,
-    `    console.error('${EXEC_STDIO_OUTPUT_MARKER}' + output)`,
+    ...(writeResultToStdio ? [`    console.error('${EXEC_STDIO_OUTPUT_MARKER}' + output)`] : []),
     `    process.exitCode = 1`,
     `  }`,
     `}`,
