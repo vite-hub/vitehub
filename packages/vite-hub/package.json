@@ -267,6 +267,11 @@
       "import": "./dist/channels/server.js",
       "default": "./dist/channels/server.js"
     },
+    "./channels/simulator": {
+      "types": "./dist/channels/simulator.d.ts",
+      "import": "./dist/channels/simulator.js",
+      "default": "./dist/channels/simulator.js"
+    },
     "./choices": {
       "types": "./dist/choices.d.ts",
       "import": "./dist/choices.js",

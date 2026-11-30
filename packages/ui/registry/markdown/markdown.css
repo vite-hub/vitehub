@@ -1,0 +1,247 @@
+/*
+ * The Markdown elements stay outside a layer. comark-ui adds its typeset in a style element, and these rules restyle it,
+ * so a utility class on Markdown still has to win through its own layer.
+ */
+.vh-typeset > * {
+  margin-block: 0;
+}
+
+.vh-typeset > * + * {
+  margin-block-start: var(--vh-typeset-flow);
+}
+
+.vh-typeset :where(h1, h2, h3, h4) {
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+  margin-block-start: 1.35em;
+}
+
+.vh-typeset :where(h1) {
+  font-size: 1.35em;
+}
+.vh-typeset :where(h2) {
+  font-size: 1.2em;
+}
+.vh-typeset :where(h3, h4) {
+  font-size: 1.05em;
+}
+
+.vh-typeset :where(ul, ol) {
+  padding-inline-start: 1.25rem;
+}
+
+.vh-typeset ul {
+  list-style-type: disc;
+}
+
+.vh-typeset ol {
+  list-style-type: decimal;
+}
+
+.vh-typeset li + li {
+  margin-block-start: 0.25em;
+}
+
+.vh-typeset :where(code):not(pre code) {
+  background: color-mix(in oklab, currentColor 8%, transparent);
+  border: 1px solid color-mix(in oklab, currentColor 10%, transparent);
+  border-radius: calc(var(--vh-radius) * 0.65);
+  font-size: 0.875em;
+  padding: 0.1em 0.35em;
+}
+
+/* A code fence is a CodeBlock. Only a `pre` that a component of the app draws takes the typeset frame. */
+.vh-typeset :where(pre):not([data-slot]) {
+  border: 1px solid var(--vh-border);
+  border-radius: var(--vh-radius);
+  max-width: 100%;
+  overflow: auto;
+  padding: 0.875rem 1rem;
+}
+
+.vh-typeset :where(blockquote) {
+  border-inline-start: 2px solid var(--vh-border);
+  color: var(--vh-muted);
+  padding-inline-start: 1rem;
+}
+
+.vh-typeset :where(a) {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, currentColor 35%, transparent);
+  text-underline-offset: 0.2em;
+}
+
+.vh-typeset-chat > :first-child {
+  margin-block-start: 0;
+}
+.vh-typeset-chat[data-streaming] {
+  contain: layout style;
+}
+
+.vh-typeset p:has(> [data-slot="dialog-trigger"][data-markdown-image]:only-child) {
+  display: inline-block;
+  margin: 0.5rem 0.5rem 0 0;
+  max-width: calc(50% - 0.5rem);
+  vertical-align: top;
+}
+
+[data-markdown-image] [data-slot="dialog-title"] {
+  color: inherit;
+  flex: 1;
+  font-size: 0.75rem;
+  font-weight: 400;
+  letter-spacing: normal;
+  line-height: 1.5;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-markdown-image] [data-markdown-image-action] {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: calc(var(--vh-radius) / 2);
+  color: var(--vh-on-media, var(--vh-highlighted));
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  font: inherit;
+  height: 2rem;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  text-decoration: none;
+  width: 2rem;
+}
+
+[data-markdown-image] [data-markdown-image-action] svg {
+  height: 1rem;
+  width: 1rem;
+}
+
+@media (hover: hover) {
+  [data-markdown-image] [data-markdown-image-action]:hover {
+    background: color-mix(in oklab, var(--vh-on-media, var(--vh-highlighted)) 10%, transparent);
+  }
+}
+
+@layer components {
+  .vh-typeset {
+    --vh-typeset-flow: 0.85em;
+    --vh-typeset-leading: 1.65;
+    font-size: 0.9375rem;
+    line-height: var(--vh-typeset-leading);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  /* The typeset styles every `pre`. The CodeBlock of a fence keeps its own size, surface, and corners. */
+  .vh-typeset [data-slot="code-block-content"] {
+    background: none;
+    border-radius: 0;
+    font-size: inherit;
+  }
+
+  [data-numbered] [data-slot="code-block-line"][data-line]::before {
+    content: attr(data-line);
+    content: attr(data-line) / "";
+  }
+
+  [data-slot="dialog-trigger"][data-markdown-image] {
+    align-items: center;
+    appearance: none;
+    aspect-ratio: 4 / 3;
+    background: var(--vh-bg-elevated);
+    border: 1px solid var(--vh-border);
+    border-radius: var(--vh-radius);
+    color: var(--vh-muted);
+    cursor: zoom-in;
+    display: inline-flex;
+    font: inherit;
+    gap: 0;
+    height: auto;
+    justify-content: center;
+    max-width: 100%;
+    overflow: hidden;
+    padding: 0;
+    user-select: auto;
+    vertical-align: top;
+    white-space: normal;
+    width: 13rem;
+  }
+
+  [data-slot="dialog-trigger"][data-markdown-image] img {
+    display: block;
+    height: 100%;
+    object-fit: cover;
+    width: 100%;
+  }
+
+  [data-slot="markdown-image-unavailable"] {
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+    padding: 0.5rem;
+  }
+
+  /* The dialog darkens the page with the media scrim of the theme, at 80% so the toolbar text stays readable. */
+  [data-slot="dialog-backdrop"][data-markdown-image] {
+    background: rgb(from var(--vh-media-scrim, var(--vh-bg-elevated)) r g b / 80%);
+    border: 0;
+    inset: 0;
+    position: fixed;
+    z-index: 59;
+  }
+
+  [data-slot="dialog-content"][data-markdown-image] {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    color: inherit;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    height: max-content;
+    inset: 0;
+    margin: auto;
+    max-height: 92dvh;
+    max-width: 92vw;
+    outline: none;
+    overflow: visible;
+    padding: 1.5rem;
+    position: fixed;
+    width: max-content;
+    z-index: 60;
+  }
+
+  [data-slot="markdown-image-toolbar"] {
+    align-items: center;
+    color: var(--vh-on-media, var(--vh-highlighted));
+    display: flex;
+    flex: none;
+    gap: 0.25rem;
+    padding-bottom: 0.5rem;
+  }
+
+  [data-slot="markdown-image-full"] {
+    border-radius: var(--vh-radius);
+    display: block;
+    max-height: calc(92dvh - 3rem);
+    max-width: 92vw;
+    object-fit: contain;
+  }
+
+  [data-slot="markdown-image-error"] {
+    background: var(--vh-media-scrim, var(--vh-bg-elevated));
+    border-radius: var(--vh-radius);
+    color: var(--vh-on-media, var(--vh-highlighted));
+    font-size: 0.875rem;
+    margin: 0;
+    max-width: 24rem;
+    padding: 2rem;
+  }
+}
