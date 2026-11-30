@@ -1176,6 +1176,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     hadExisting: boolean
     file: Pick<WorkspaceFile, "mediaType" | "metadata">
   }): Promise<void> {
+    if (hadExisting && process.platform !== "win32") await chmod(temp, (await stat(absolute)).mode & 0o777)
     const foreignUid = hadExisting ? await backupFile(absolute, backup) : undefined
     await rename(temp, absolute).catch(async (error) => {
       await rm(backup, { force: true })
