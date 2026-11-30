@@ -31,7 +31,7 @@ export function consoleDiagnosticProblem(status: number, diagnostic: Diagnostic<
   return Response.json({ code, docs, fix, message: why, ok: false, status }, { headers: { "cache-control": "no-store", ...headers }, status })
 }
 
-export async function spendForwardBudget(caller: ConsoleTeamCaller, id: string): Promise<{ diagnostic: Diagnostic<unknown>, retryAfter: number } | undefined> {
+export async function spendForwardBudget(caller: Pick<ConsoleTeamCaller, "user">, id: string): Promise<{ diagnostic: Diagnostic<unknown>, retryAfter: number } | undefined> {
   const retryAfter = await consumeForwardBudget(useDatabase("default").db, caller.user.id, id)
   if (retryAfter === undefined) return undefined
   return { diagnostic: consoleErrorDiagnostics.CONSOLE_FORWARD_RATE_LIMITED({ limit: forwardBudget.limit, retryAfter }), retryAfter }
@@ -119,10 +119,14 @@ export async function createApiKeyFor(userId: string, sessionTeam: unknown, body
   return consoleJson({ apiKey: created.apiKey, key: created.key }, 201)
 }
 
+export function consoleActiveTeamOf(session: object): string {
+  const active: unknown = Reflect.get(session, "activeOrganizationId")
+  return typeof active === "string" ? active : ""
+}
+
 export function consoleTeamRoute(handler: (request: Request, caller: ConsoleTeamCaller) => Promise<Response>): { fetch(request: Request): Promise<Response> } {
   const withSession = withAuthorization(true, async (request: Request, authorization) => {
-    const active: unknown = Reflect.get(authorization.session, "activeOrganizationId")
-    const caller = await consoleTeamCaller(consoleCallerUser(authorization.user), typeof active === "string" ? active : "")
+    const caller = await consoleTeamCaller(consoleCallerUser(authorization.user), consoleActiveTeamOf(authorization.session))
     return caller instanceof Response ? caller : handler(request, caller)
   })
   return {

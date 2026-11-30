@@ -301,6 +301,28 @@ describe("Console MCP client", () => {
       expect((await complete("project-1", state)).status).toBe(200)
     })
 
+    it("finishes a sign-in after the person left the team that is still active in the session", async () => {
+      const { client, state } = await signInStartedInTeamOne()
+      await client.execute("DELETE FROM member WHERE id = 'm-2'")
+      session.team = "team-2"
+      const response = await complete("project-3", state)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ r: { connection: { status: "connected" }, teamId: "team-1" } })
+    })
+
+    it("still needs a member of the active team for calls that are not a sign-in", async () => {
+      const { client } = await signInStartedInTeamOne()
+      await client.execute("DELETE FROM member WHERE id = 'm-2'")
+      session.team = "team-2"
+      const refused = await mcpRoute.fetch(new Request("https://console.example.com/p/project-3/mcp-client", {
+        body: JSON.stringify({ a: [{}], i: "list", m: "mcp-client.list", t: "q" }),
+        headers: { "content-type": "application/json", "x-vitehub-console": "1" },
+        method: "POST",
+      }))
+      expect(refused.status).toBe(403)
+      expect(await refused.json()).toMatchObject({ code: "CONSOLE_TEAM_REQUIRED" })
+    })
+
     it("refuses the state after the person left the team of its project", async () => {
       const { client, state } = await signInStartedInTeamOne()
       await client.execute("DELETE FROM member WHERE id = 'm-1'")

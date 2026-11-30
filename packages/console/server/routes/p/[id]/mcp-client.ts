@@ -1,20 +1,23 @@
 import { consoleOutboundFetch } from "#console-outbound-fetch"
 import { resolvePublicUrl } from "@vite-hub/runtime"
+import { withAuthorization } from "vite-hub/auth/server"
 import { useDatabase } from "vite-hub/database"
 
+import { consoleApiKeyOf } from "../../../../src/api-keys.ts"
 import { databaseConsoleMcpRecords } from "../../../../src/mcp-client-records.ts"
 import { answerConsoleMcpCall, consoleMcpCompletionProject, consoleMcpReplyStatus, readConsoleMcpRequest } from "../../../../src/mcp-client-rpc.ts"
 import { consoleMcpCallbackPath } from "../../../../src/mcp-client-types.ts"
 import { memberConsoleProject } from "../../../../src/projects.ts"
 import { consoleSecretProblem, consoleSecretVariable } from "../../../../src/token-box.ts"
-import { allowPrivateProjects, consoleDiagnosticProblem, consoleProblem, consoleTeamRoute, projectIdOf, projectNotFound, spendForwardBudget } from "../../../utils/console.ts"
+import { allowPrivateProjects, consoleActiveTeamOf, consoleCallerUser, consoleDiagnosticProblem, consoleProblem, consoleTeamCaller, projectIdOf, projectNotFound, spendForwardBudget } from "../../../utils/console.ts"
 
-export default consoleTeamRoute(async (request, caller) => {
+import type { ConsoleProject } from "../../../../src/projects.ts"
+
+const withSession = withAuthorization(true, async (request: Request, authorization) => {
   if (request.method !== "POST") return new Response(null, { headers: { allow: "POST" }, status: 405 })
   if (request.headers.get("x-vitehub-console") !== "1" || !request.headers.get("content-type")?.startsWith("application/json")) {
     return consoleProblem(403, "CONSOLE_ACCESS_DENIED", "Send MCP client calls from the Console page, as JSON with the x-vitehub-console header.")
   }
-  if ("key" in caller) return consoleProblem(403, "CONSOLE_ACCESS_DENIED", "MCP connections of the Console belong to the person who signed in to the Console page. API keys cannot use them.")
   const secret = process.env[consoleSecretVariable]
   const problem = consoleSecretProblem(secret)
   if (problem || !secret) return consoleProblem(500, "CONSOLE_SECRET_NOT_CONFIGURED", problem ?? "")
@@ -28,10 +31,17 @@ export default consoleTeamRoute(async (request, caller) => {
     return consoleProblem(400, "CONSOLE_REQUEST_INVALID", "The request body is not JSON.")
   }
   const { db } = useDatabase("default")
+  const user = consoleCallerUser(authorization.user)
   const stateProject = consoleMcpCompletionProject(body)
-  const project = stateProject !== undefined ? await memberConsoleProject(db, caller.user.id, stateProject) : await caller.projects.get(projectIdOf(request, "/p/"))
+  let project: ConsoleProject | undefined
+  if (stateProject !== undefined) project = await memberConsoleProject(db, user.id, stateProject)
+  else {
+    const caller = await consoleTeamCaller(user, consoleActiveTeamOf(authorization.session))
+    if (caller instanceof Response) return caller
+    project = await caller.projects.get(projectIdOf(request, "/p/"))
+  }
   if (!project) return projectNotFound()
-  const spent = await spendForwardBudget(caller, project.id)
+  const spent = await spendForwardBudget({ user }, project.id)
   if (spent) return consoleDiagnosticProblem(429, spent.diagnostic, { "retry-after": String(spent.retryAfter) })
   const allowPrivate = allowPrivateProjects()
   const reply = await answerConsoleMcpCall(body, {
@@ -42,7 +52,14 @@ export default consoleTeamRoute(async (request, caller) => {
     records: databaseConsoleMcpRecords(db, secret),
     redirectUrl: `${resolvePublicUrl({ request }) ?? new URL(request.url).origin}${consoleMcpCallbackPath}`,
     teamId: project.teamId,
-    userId: caller.user.id,
+    userId: user.id,
   })
   return Response.json(reply, { headers: { "cache-control": "no-store" }, status: consoleMcpReplyStatus(reply) })
 })
+
+export default {
+  fetch(request: Request): Promise<Response> {
+    if (consoleApiKeyOf(request)) return Promise.resolve(consoleProblem(403, "CONSOLE_ACCESS_DENIED", "MCP connections of the Console belong to the person who signed in to the Console page. API keys cannot use them."))
+    return withSession(request)
+  },
+}

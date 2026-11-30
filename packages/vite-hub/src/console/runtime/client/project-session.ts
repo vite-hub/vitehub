@@ -642,7 +642,8 @@ function startAccountState(account: ConsoleAccount | undefined, options: Console
   const search = openPath ? withSiteHash(options.search ?? "", options.hash ?? "") : options.search ?? ""
   const site = openPath ? consoleSiteLink(search) : undefined
   let siteGate: ConsoleProjectGate | undefined
-  if (account) {
+  const mcpCallback = options.pathname.replace(/\/+$/, "") === `${options.home.replace(/\/+$/, "")}${consoleMcpCallbackPath}`
+  if (account && !mcpCallback) {
     const home = options.home.replace(/\/+$/, "")
     const openLink = options.pathname.replace(/\/+$/, "") === `${home}/open`
     const opened = openLink ? consoleOpenLink(search, account.projects) : undefined
@@ -663,7 +664,6 @@ function startAccountState(account: ConsoleAccount | undefined, options: Console
   const invitation = consoleInvitationOf(options.pathname)
   const page = accountPageOf(options.pathname)
   consoleInviteRequested.value = Boolean(account && page === "team" && new URLSearchParams(search).get("invite") === "1")
-  const mcpCallback = options.pathname.replace(/\/+$/, "") === `${options.home.replace(/\/+$/, "")}${consoleMcpCallbackPath}`
   // Signed out, an `/open` link waits for the sign-in. Each sign-in method comes back to it.
   const returnTo = !account && !invitation && options.pathname.replace(/\/+$/, "") === `${options.home.replace(/\/+$/, "")}/open`
     ? consoleOpenReturnPath(options.home, search)
@@ -701,7 +701,9 @@ async function refreshConsoleAccount(fresh: ConsoleAccount | undefined, options:
   const store = fresh && createConsoleProjectStore(accountProjectStorage(fresh, current?.id))
   // The open app must still be an app of the team, at the same URL. A team that had no app opens one now.
   const sameApp = current ? store?.get(current.id)?.url === current.url : projects.gate.value.kind !== "empty" || !store?.list().length
-  if (!fresh || !store || fresh.user.id !== shown.user.id || fresh.teamId !== shown.teamId || !sameApp) {
+  // The MCP callback finishes on the project of its state in any team, so only another person loads it again.
+  const callback = projects.gate.value.kind === "mcp-callback"
+  if (!fresh || !store || fresh.user.id !== shown.user.id || (!callback && (fresh.teamId !== shown.teamId || !sameApp))) {
     // A newer attempt must not open the stale app while the page loads again.
     ++probeVersion
     reloadConsolePage(`${options.pathname}${options.search ?? ""}`)
@@ -728,6 +730,8 @@ function accountProjectStorage(account: ConsoleAccount, active: string | undefin
  */
 function opensFromStored(account: ConsoleAccount, options: ConsoleAccountBoot): boolean {
   const home = options.home.replace(/\/+$/, "")
+  // The MCP callback sends its code once, so it waits for the account of this visit instead of a reload.
+  if (options.pathname.replace(/\/+$/, "") === `${home}${consoleMcpCallbackPath}`) return false
   if (options.pathname.replace(/\/+$/, "") === `${home}/open`) return consoleOpenLink(options.search ?? "", account.projects) !== undefined
   const linked = new URLSearchParams(options.search ?? "").get("app")
   return !linked || account.projects.some(project => project.id === linked)

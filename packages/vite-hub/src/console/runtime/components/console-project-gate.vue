@@ -144,7 +144,12 @@ onMounted(() => {
           <p class="vitehub-project-gate__text"><ConsoleCodeText :text="gate.problem.message" /></p>
           <p v-if="gate.problem.fix" class="vitehub-project-gate__fix"><ConsoleCodeText :text="gate.problem.fix" /></p>
         </div>
-        <UButton icon="i-lucide-arrow-left" label="Back to the Console" class="justify-self-start" @click="projects.navigate(projects.home)" />
+        <span class="ui-sdk inline-flex justify-self-start">
+          <button type="button" data-slot="button" data-size="sm" @click="projects.navigate(projects.home)">
+            <Icon name="i-lucide-arrow-left" class="size-4 shrink-0" aria-hidden="true" />
+            Back to the Console
+          </button>
+        </span>
       </template>
 
       <div v-if="projects.mode !== 'embedded' && current && gate.kind !== 'empty' && gate.kind !== 'account' && gate.kind !== 'site-refused' && gate.kind !== 'mcp-callback'" class="vitehub-project-gate__host">
