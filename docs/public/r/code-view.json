@@ -5,7 +5,7 @@
   "title": "Code view",
   "description": "Diffs and files with syntax highlighting: a patch, two files, a parsed diff, one file, a file with conflicts, and a list of files. The Pierre engine loads from @vite-hub/ui/diffs only when one renders.",
   "dependencies": [
-    "@vite-hub/ui@^0.6.2"
+    "@vite-hub/ui@>=0.6.2 <1.0.0"
   ],
   "registryDependencies": [
     "@vitehub/core"

@@ -576,6 +576,16 @@ describe("posted messages", () => {
     expect(wrapper.get("i").text()).toBe("a.png");
     expect(wrapper.find("[data-slot=comment-reply-body]").exists()).toBe(false);
   });
+
+  it("renders the footer below the message, but not in a preview", () => {
+    const footer = ({ message: item }: { message: CommentMessage }) => h("button", { class: "fix" }, item.id);
+    const wrapper = keep(mount(CommentReply, { global, props: { message: message("m1") }, slots: { footer } }));
+    const content = wrapper.get("[data-slot=comment-reply-content]").element;
+    expect(content.lastElementChild?.getAttribute("data-slot")).toBe("comment-reply-footer");
+    expect(wrapper.get("[data-slot=comment-reply-footer] .fix").text()).toBe("m1");
+    const preview = keep(mount(CommentReply, { global, props: { compact: true, message: message("m1") }, slots: { footer } }));
+    expect(preview.find("[data-slot=comment-reply-footer]").exists()).toBe(false);
+  });
 });
 
 describe("thread slots", () => {
@@ -591,9 +601,11 @@ describe("thread slots", () => {
         anchor: scope("anchor"),
         body: ({ message: item }: { message: CommentMessage }) => h("p", { class: "body" }, item.body),
         extra: () => h("span", { class: "extra" }),
+        footer: ({ message: item }: { message: CommentMessage }) => h("span", { class: "footer" }, item.id),
       },
     }));
     expect(wrapper.get("[data-slot=comment-thread-actions] .action").text()).toBe("4");
+    expect(wrapper.findAll("[data-slot=comment-reply-footer] .footer").length).toBe(quoted.messages.length);
     expect(wrapper.get(".anchor").text()).toBe("4");
     expect(wrapper.find("[data-slot=comment-thread-quote]").exists()).toBe(false);
     expect(wrapper.get("[data-slot=comment-thread-after] .after").text()).toBe("4");

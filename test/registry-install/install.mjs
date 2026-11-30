@@ -236,7 +236,15 @@ function serveRegistry(tarball) {
       }
       response.writeHead(200, { "content-type": "application/json" });
       const manifest = readFileSync(file, "utf8").replaceAll("https://vitehub.dev/r/", `http://127.0.0.1:${port}/r/`);
-      response.end(tarball ? manifest.replace(/"@vite-hub\/ui@\^[\w.-]+"/g, `"@vite-hub/ui@http://127.0.0.1:${port}/ui.tgz"`) : manifest);
+      if (!tarball) {
+        response.end(manifest);
+        return;
+      }
+      const item = JSON.parse(manifest);
+      if (item.dependencies) {
+        item.dependencies = item.dependencies.map((dependency) => dependency.startsWith("@vite-hub/ui@") ? `@vite-hub/ui@http://127.0.0.1:${port}/ui.tgz` : dependency);
+      }
+      response.end(JSON.stringify(item));
     });
     server.listen(0, "127.0.0.1", () => done(server));
   });
