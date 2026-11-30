@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { readFile, rm, stat, writeFile } from "node:fs/promises"
+import { chmod, link, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { constants } from "node:os"
 import { dirname, join } from "node:path"
 import process from "node:process"
@@ -313,16 +313,60 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
     expectNoLeak(await hosts.calls(), second.stdout + second.stderr, [value])
   })
 
-  it("does not generate VITEHUB_SECRET into a local env file that git does not ignore", async () => {
-    const root = await project("cloudflare", [appSecret], { files: { ".gitignore": ".output\n.vitehub\n" } })
+  it.skipIf(process.platform === "win32").each([
+    ["symlink", symlink],
+    ["hard link", link],
+  ] as const)("does not save a generated secret through a %s to a tracked file", async (_kind, createLink) => {
+    const contents = "OTHER=value\n"
+    const root = await project("cloudflare", [appSecret], { files: { "shared.env": contents } })
     execFileSync("git", ["init", "-q"], { cwd: root })
+    execFileSync("git", ["add", "shared.env"], { cwd: root })
+    const target = join(root, "shared.env")
+    await createLink(target, join(root, ".env.production.local"))
     const hosts = await fakeHosts(hostEnv.cloudflare)
     const result = await deploy([], root, hosts.env)
 
     expect(result.exitCode).toBe(3)
-    expect(result.json.error).toMatchObject({ code: "SETUP_ENV_FILE_NOT_IGNORED", fix: expect.stringContaining(".env.production.local") })
+    expect(result.json.error).toMatchObject({ code: "SETUP_ENV_FILE_UNSAFE" })
+    expect(await readFile(target, "utf8")).toBe(contents)
     expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["secret", "list"]])
-    expect(existsSync(join(root, ".env.production.local"))).toBe(false)
+  })
+
+  it.skipIf(process.platform === "win32")("makes an existing local env file private without losing other values", async () => {
+    const root = await project("cloudflare", [appSecret], { files: { ".env.production.local": "OTHER=value" } })
+    execFileSync("git", ["init", "-q"], { cwd: root })
+    const kept = join(root, ".env.production.local")
+    await chmod(kept, 0o644)
+    const hosts = await fakeHosts(hostEnv.cloudflare)
+    const result = await deploy([], root, hosts.env)
+
+    expect(result.exitCode, result.stderr).toBe(0)
+    expect((await stat(kept)).mode & 0o777).toBe(0o600)
+    expect(parseEnv(await readFile(kept, "utf8"))).toEqual({ OTHER: "value", VITEHUB_SECRET: (await hosts.state()).secrets.VITEHUB_SECRET })
+  })
+
+  it.each([true, false])("verifies Git ignores the file in an initially missing envDir (ignored: %s)", async (ignored) => {
+    const root = await project("cloudflare", [appSecret], {
+      files: {
+        ".gitignore": `.output\n.vitehub\n${ignored ? "/config/nested/.env.production.local\n" : ""}`,
+        ".output/deployment.json": JSON.stringify({ env: [appSecret], envDir: "../config/nested", host: "cloudflare", identity: { name: "my-app", source: "package" } }),
+      },
+    })
+    execFileSync("git", ["init", "-q"], { cwd: root })
+    const hosts = await fakeHosts(hostEnv.cloudflare)
+    const result = await deploy([], root, hosts.env)
+    const kept = join(root, "config/nested/.env.production.local")
+
+    if (ignored) {
+      expect(result.exitCode, result.stderr).toBe(0)
+      expect(parseEnv(await readFile(kept, "utf8"))).toEqual({ VITEHUB_SECRET: (await hosts.state()).secrets.VITEHUB_SECRET })
+      return
+    }
+
+    expect(result.exitCode).toBe(3)
+    expect(result.json.error).toMatchObject({ code: "SETUP_ENV_FILE_NOT_IGNORED", fix: expect.stringContaining("config/nested/.env.production.local") })
+    expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["secret", "list"]])
+    expect(existsSync(kept)).toBe(false)
   })
 
   it("sets each missing prefix member that the host lacks, even when the host has another member", async () => {

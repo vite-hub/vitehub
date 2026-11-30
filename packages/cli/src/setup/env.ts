@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto"
-import { existsSync, statSync } from "node:fs"
-import { appendFile, readFile, realpath, stat } from "node:fs/promises"
+import { constants, existsSync, lstatSync, statSync } from "node:fs"
+import { mkdir, open, readFile, realpath, stat } from "node:fs/promises"
 import process from "node:process"
 import { createInterface } from "node:readline/promises"
 import { parseArgs, parseEnv } from "node:util"
@@ -627,13 +627,27 @@ function entryNames(entries: readonly DeploymentEnvEntry[]): string[] {
 
 async function keepGenerated(item: PlannedValue, file: string, options: Pick<DeployEnvOptions, "context" | "root" | "run">): Promise<string> {
   const label = fileSource(options.root, file)
-  if (inGitRepository(dirname(file), options.context.env)) {
-    const state = await gitFileState(file, label, options.run, options.context.env)
+  await mkdir(dirname(file), { recursive: true })
+  const directory = await realpath(dirname(file))
+  const destination = join(directory, basename(file))
+  if (inGitRepository(directory, options.context.env)) {
+    const state = await gitFileState(destination, label, options.run, options.context.env)
     if (state === "tracked") throw setupFailure(cliErrorDiagnostics.SETUP_ENV_FILE_TRACKED({ file: label, names: item.name }), setupExitCodes.conflict)
     if (state === "unignored") throw setupFailure(cliErrorDiagnostics.SETUP_ENV_FILE_NOT_IGNORED({ file: label, names: item.name }), setupExitCodes.conflict)
   }
-  const current = existsSync(file) ? await readFile(file, "utf8") : ""
-  await appendFile(file, `${current && !current.endsWith("\n") ? "\n" : ""}${dotenvLine(item.name, item.value)}\n`, { mode: 0o600 })
+  const unsafe = () => setupFailure(cliErrorDiagnostics.SETUP_ENV_FILE_UNSAFE({ file: label, names: item.name }), setupExitCodes.conflict)
+  const existing = lstatSync(destination, { throwIfNoEntry: false })
+  if (existing && (!existing.isFile() || existing.nlink !== 1)) throw unsafe()
+
+  const flags = constants.O_RDWR | constants.O_APPEND | constants.O_CREAT
+  const noFollow = process.platform === "win32" ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK
+  await using handle = await open(destination, flags | noFollow, 0o600)
+  const opened = await handle.stat()
+  const named = lstatSync(destination, { throwIfNoEntry: false })
+  if (!opened.isFile() || opened.nlink !== 1 || !named?.isFile() || opened.dev !== named.dev || opened.ino !== named.ino) throw unsafe()
+  await handle.chmod(0o600)
+  const current = await handle.readFile("utf8")
+  await handle.appendFile(`${current && !current.endsWith("\n") ? "\n" : ""}${dotenvLine(item.name, item.value)}\n`)
   return label
 }
 
@@ -693,9 +707,9 @@ export async function checkDeployEnv(options: DeployEnvOptions): Promise<DeployE
     throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_ENV_NOT_LINKED({ host, names: stored.map(item => item.name).join(", ") }), setupExitCodes.inputNeeded, { rerun: host === "deno" ? "vitehub link --host deno" : `vitehub link --host ${host} --create` })
   }
   const generated = stored.find(item => item.source === "generated")
-  const kept = generated && options.envDir !== false ? await keepGenerated(generated, join(options.envDir, `.env.${stage}.local`), options) : undefined
   await assertUntracked(stored, options.root, options.run, context.env, context.stderr)
   const planned = await decryptPlanned(stored, options.root, context.env, options.secrets)
+  const kept = generated && options.envDir !== false ? await keepGenerated(generated, join(options.envDir, `.env.${stage}.local`), options) : undefined
 
   output.missing = missing.map(diffEntry)
   output.pushed = planned.map(item => item.name)
