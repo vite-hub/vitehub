@@ -25,6 +25,17 @@ describe("UI server rendering", () => {
     expect(await renderToString(custom)).toContain("Custom image");
   });
 
+  it("renders a code fence with the code-block parts", async () => {
+    const value = "```ts [server/app.ts] {2}\nconst a = 1;\nconst b = 2;\n```";
+    const html = await renderToString(createSSRApp({ render: () => h(Markdown, { value }) }));
+    expect(html).toContain('data-slot="markdown"');
+    expect(html).toContain('data-slot="code-block"');
+    expect(html).toContain("server/app.ts");
+    expect(html.match(/data-slot="code-block-line"/g)).toHaveLength(2);
+    expect(html).toContain('data-kind="highlighted"');
+    expect(html).not.toContain("ck-bar");
+  });
+
   it("composes custom Markdown plugins with built-in math support", async () => {
     let customPluginRuns = 0;
     const app = createSSRApp({
