@@ -357,7 +357,7 @@ function renderConfiguredEmailDefinitionModule(
       : renderResolvedOptions(definition.options, "options")})`,
     "}",
     ...remoteDriver,
-    `globalThis[Symbol.for(${JSON.stringify(emailCaptureKey)})] = ${outbox !== undefined}`,
+    `globalThis[Symbol.for(${JSON.stringify(emailCaptureKey)})] = ${dev ? outbox !== undefined : JSON.stringify("build")}`,
     `export const outboxRuntimeId = ${JSON.stringify(outbox?.runtimeId ?? "disabled")}`,
     "export const definition = {",
     outbox

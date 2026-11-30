@@ -15,6 +15,7 @@ import { describeServerEnv } from "@vite-hub/env/server"
 import { hubEnv } from "@vite-hub/env/vite"
 import { hubBundle } from "@vite-hub/bundle/vite"
 import { hubSource } from "@vite-hub/source/vite"
+import { parsePublicOrigin } from "@vite-hub/runtime/internal/public-url"
 import { viteHubHintsPlugin } from "@vite-hub/internal/hints"
 import { composeNitroCloudflareProviderOutput, contributeCloudflareProviderOutput, createProviderDeploymentOutputGenerationState, finalizeProviderDeploymentOutputs, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { collapseWranglerConfigFile, defaultCloudflareCompatibilityDate } from "@vite-hub/internal/build/cloudflare"
@@ -32,12 +33,13 @@ import { assertEmailBuildDriver, assertFeatureSupported, assertHostService, defa
 import type { HostSelectedService } from "./internal/feature-support.ts"
 import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, isPackageInstalled, isPackageInstalledInApp, optionalFeaturePackages, requireOptionalOwner } from "./internal/optional-owners.ts"
 import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
-import { featureOptionsResolved, withCmsPresetPlugins } from "./internal/cms-preset-features.ts"
+import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsPresetPlugins } from "./internal/cms-preset-features.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
 import { assertViteHubOptionKeys } from "./removed-options.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { disabledRedisDriver, disabledUpstashDriver, hasRedisStore, hasUpstashStore, redisDriverSpecifier, upstashDriverSpecifier } from "./internal/kv-runtime.ts"
 import { generatedModules } from "./internal/generated-modules.ts"
+import { readLinkedProject } from "./internal/linked-project.ts"
 import { agentChannelEnvPlugin } from "./agent-channel-env.ts"
 import { agentInvocationsVitePlugin } from "./agent-invocations-vite.ts"
 import { devDefinesVitePlugin } from "./dev-defines-vite.ts"
@@ -540,8 +542,10 @@ export interface ViteHubOptions {
   /**
    * Public origin of the deployed application, such as `https://agents.example.com`.
    * Console links, GitHub activity links, telemetry session links, the Auth base URL, and Connections OAuth callbacks use it.
-   * A function receives each discovered Agent name. Builds only; `vite dev` uses the request origin.
-   * Server code reads it with `resolvePublicUrl()` from `vite-hub/runtime`. A string is also the default `--url` of
+   * A function receives each discovered Agent name. Builds only; `vite dev` uses the request origin. When the build
+   * sets none, the server reads `VITEHUB_PUBLIC_URL` when it runs, so one build, such as a Docker image, serves any URL.
+   * Server code reads it with `resolvePublicUrl()` from `vite-hub/runtime`. Outside a request, it can fall back to
+   * `VERCEL_URL` in production and preview deployments. A string is also the default `--url` of
    * `vitehub channels sync` and `channels history`, and on the `cloudflare` host it adds the custom-domain route
    * unless the app configures Worker routing.
    */
@@ -819,6 +823,15 @@ export function resolveDeploymentIdentity(
   }
 }
 
+export function resolveCloudflareNames(identity: DeploymentIdentity, projectRoot: string, workersBuildsName: string | undefined): { worker: string | undefined, resourceScope: string } {
+  const worker = workersBuildsName?.trim()
+  if (worker) return { worker, resourceScope: identity.name }
+  const linked = readLinkedProject(projectRoot, "cloudflare")
+  if (!linked) return { worker: undefined, resourceScope: identity.name }
+  const linkedScope = linked.name === cloudflareResourceScope(identity.name) ? identity.name : linked.name
+  return { worker: linked.name, resourceScope: normalizeDeploymentName(linked.resourceScope ?? linkedScope) ?? identity.name }
+}
+
 function requiredCloudflareSecretNames(registry: EnvRuntimeRegistry): string[] {
   const names = new Set<string>()
   const visit = (value: unknown): void => {
@@ -1083,9 +1096,9 @@ function assertNoProviderKey(options: ViteHubOptions): void {
  */
 function buildRateLimitDriver(plan: DeploymentPlan, options: ViteHubOptions): { driver: "cloudflare" | "kv" | "memory", memoryFallback?: true } {
   const configured = options.rateLimit && options.rateLimit !== true ? options.rateLimit.driver : undefined
-  // Only Node has a KV store with a shared atomic increment that ViteHub selects. Cloudflare KV has none.
-  if (configured === "kv" && plan.host !== "node") {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: `[vitehub] rateLimit.driver "kv" works with the "node" host only. The "${plan.host}" host uses its own Rate Limit. Remove rateLimit.driver, or use the "node" host.` })
+  // Node and Vercel have a KV store with a shared atomic increment (Redis, Postgres, or Upstash). Cloudflare KV has none.
+  if (configured === "kv" && plan.host !== "node" && plan.host !== "vercel") {
+    throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: `[vitehub] rateLimit.driver "kv" works with the "node" and "vercel" hosts only. The "${plan.host}" host uses its own Rate Limit. Remove rateLimit.driver, or use the "node" or "vercel" host.` })
   }
   // An app that sets the driver chooses it itself, also when the host has another one.
   const explicit = explicitRateLimitDriver(options.rateLimit)
@@ -1200,12 +1213,18 @@ function deploymentPlugins(
           for (const service of requestedServices) assertHostService(plan, service)
           // The dev server keeps manual runs working without a wake owner.
           if (building && plan.host === "node") assertNodeScheduleWake(options.schedule)
+          const workersBuildsName = plan.host === "cloudflare" ? process.env.WRANGLER_CI_OVERRIDE_NAME : undefined
           const identity = resolveDeploymentIdentity(
             typeof config.root === "string" ? config.root : undefined,
             options.name,
-            plan.host === "cloudflare" ? process.env.WRANGLER_CI_OVERRIDE_NAME : undefined,
+            workersBuildsName,
           )
-          const name = identity.name
+          // SAFETY: ViteHub hosts add this private project-root key before plugins read the config.
+          const projectRoot = (config as typeof config & { [VITEHUB_PROJECT_ROOT]?: string })[VITEHUB_PROJECT_ROOT]
+          const cloudflareNames = plan.host === "cloudflare"
+            ? resolveCloudflareNames(identity, projectRoot ? resolve(projectRoot) : resolveViteHubProjectRoot(config.root ?? process.cwd()), workersBuildsName)
+            : undefined
+          const name = cloudflareNames?.resourceScope ?? identity.name
           const configuredQueue = queueConfigObject(options.queue)
           if (requestedServices.includes("queue") && plan.services.queue.supported && (options.queue === true || configuredQueue)) {
             const driver = configuredQueue?.driver ?? (plan.host === "node" ? undefined : plan.services.queue.driver)
@@ -1256,7 +1275,8 @@ function deploymentPlugins(
             if (building) nitro.modules = [...(Array.isArray(nitro.modules) ? nitro.modules : []), cloudflareEntryExportsModule]
             const cloudflare = cloneRecord(nitro.cloudflare)
             const wrangler = cloneRecord(cloudflare.wrangler)
-            if (typeof wrangler.name !== "string") wrangler.name = cloudflareResourceScope(name)
+            if (cloudflareNames?.worker) wrangler.name = cloudflareNames.worker
+            else if (typeof wrangler.name !== "string") wrangler.name = cloudflareResourceScope(name)
             // Nitro reads the project wrangler file from its root, which is the Vite root. Its keys lose to this config.
             const project = readProjectWranglerConfig(resolve(config.root ?? process.cwd()))
             // Workers keep no logs without `observability`. An explicit value in either config wins, also `enabled: false`.
@@ -1517,14 +1537,9 @@ function hostBlobOptions(
 }
 
 function normalizePublicUrl(value: string): string {
-  const url = URL.canParse(value) ? new URL(value) : undefined
-  // WHATWG URL parsing drops empty userinfo, so inspect the original authority
-  // to reject credential syntax such as `https://@host` as well.
-  const authority = value.trim().match(/^[a-z][a-z\d+.-]*:\/\/([^/?#]*)/i)?.[1]
-  if (!url || !["http:", "https:"].includes(url.protocol) || url.pathname !== "/" || url.search || url.hash || url.username || url.password || authority?.includes("@")) {
-    throw viteHubErrorDiagnostics.VITE_HUB_PUBLIC_URL_INVALID({ value: JSON.stringify(value) })
-  }
-  return url.origin
+  const origin = parsePublicOrigin(value)
+  if (!origin) throw viteHubErrorDiagnostics.VITE_HUB_PUBLIC_URL_INVALID({ value: JSON.stringify(value) })
+  return origin
 }
 
 const addRuntimeNoExternal = createNoExternalAddition("@vite-hub/runtime")
@@ -1537,10 +1552,12 @@ function publicUrlPlugin(publicUrl: ViteHubOptions["publicUrl"], signedConsole: 
     // `channels sync` and `channels history` use one public origin as their default `--url`.
     ...(typeof publicUrl === "string" ? { vitehub: { cli: () => ({ namespaces: [], publicUrl: normalizePublicUrl(publicUrl) }) } } : {}),
     config(config, { command }) {
-      // Signed Node requests need a configured deployment origin in development too.
-      if (publicUrl === undefined || (command !== "build" && !signedConsole)) return
+      // A development server uses the request origin, never `VITEHUB_PUBLIC_URL`, unless a signed Console needs the configured one.
+      const development = command !== "build"
+      if (publicUrl === undefined && !development) return
       let resolved: PublicUrlConfig
-      if (typeof publicUrl === "function") {
+      if (publicUrl === undefined || (development && !signedConsole)) resolved = {}
+      else if (typeof publicUrl === "function") {
         const root = resolveViteHubProjectRoot(config.root ?? process.cwd())
         // SAFETY: ViteHub hosts add this private server-directory symbol before plugins read the config.
         const serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
@@ -1600,6 +1617,12 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   // the one enabled by Connections) are provisioned and bound like explicit
   // D1 configurations.
   if (plan.host === "cloudflare" && options.database === true) options = { ...options, database: { driver: "cloudflare" } }
+  if (plan.host === "vercel" && options.rateLimit && !explicitRateLimitDriver(options.rateLimit)) {
+    if (options.kv === false) {
+      throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: "[vitehub] Rate Limit on the \"vercel\" host counts in KV, but kv is false. Remove kv: false, or set rateLimit.driver to \"memory\" for counts in one function instance only." })
+    }
+    if (!options.kv) options = { ...options, kv: true }
+  }
   if (options.agent && options.agent !== true && options.agent.runtime === "deno" && plan.host === "deno") {
     throw viteHubErrorDiagnostics.VITE_HUB_R0087({ message: "[vitehub] The \"deno\" host cannot deploy the Agent Deno runtime because its generated server is outside the deployed Nitro entrypoint. Use the host's Nitro runtime or compose an explicit Deno Agent deployment." })
   }
@@ -1844,6 +1867,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       // `true` comes from `server/auth.ts`. `hubAuth()` fails for the removed object form with its move fix.
       options.auth === true ? undefined : options.auth,
       {
+        databaseDisabled: options.database === false,
         importBase: "vite-hub/auth",
       },
     ))
@@ -2004,8 +2028,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   }
   if (options.schedule) {
     plugins.push(requireOptionalOwner(ownerModules.scheduleVite, "schedule").hubSchedule({
-      // Vercel cron jobs and Deno.cron call entries outside the Nitro server.
-      ...(plan.host === "vercel" || plan.host === "deno" ? { providerOutput: "standalone" as const } : {}),
+      ...(plan.host === "deno" ? { providerOutput: "standalone" as const } : {}),
       ...scheduleOptionsForHost(plan.host, options.schedule),
       databaseImport: "vite-hub/database",
       importBase: "vite-hub/schedule",
@@ -2161,13 +2184,16 @@ export function viteHubPlugins(options: ViteHubOptions, reportVersionError = tru
   if (featureOptionsResolved(options)) return create(options)
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }
   const earlyOptions = { ...options, database: false as const }
-  const rootPlugin = (validate?: () => void) => withPrintedDiagnostics(definitionFeaturesRootPlugin(earlyOptions, project, validate))
+  const rootPlugin = (rootOptions = earlyOptions, validate?: () => void) => withPrintedDiagnostics(definitionFeaturesRootPlugin(rootOptions, project, validate))
+  const build = (configured: ViteHubOptions) => configured.auth === undefined
+    ? [...withAuthDefinitionPlugins(configured, create), rootPlugin({ ...earlyOptions, auth: false })]
+    : [...create(configured), rootPlugin()]
   try {
     const resolved = resolveDefinitionFeatures(earlyOptions, project)
-    if (resolved !== earlyOptions) return [...create({ ...resolved, database: options.database }), rootPlugin()]
+    if (resolved !== earlyOptions) return build({ ...resolved, database: options.database })
   }
   catch (error) {
-    return [rootPlugin(() => { throw error })]
+    return [rootPlugin(earlyOptions, () => { throw error })]
   }
-  return [...create(options), rootPlugin()]
+  return build(options)
 }

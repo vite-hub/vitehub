@@ -152,7 +152,7 @@ Check what ViteHub found:
 pnpm vitehub agent get assistant --dev --url http://localhost:3000
 ```
 
-If the bot does not answer, look for `[vitehub:agent] Discord Gateway listener failed and will retry.` in the server log. ViteHub retries 5 seconds after a failure. Listener start, stop, and failure events also show in the JSON logs under the `vitehub.channel.listener` scope. See [Inspect delivery custody](/docs/agents/channels#inspect-delivery-custody).
+If the bot does not answer, look for `[vitehub:agent] Discord Gateway listener failed and will retry.` in the server log. ViteHub retries 5 seconds after a failure. Listener start, stop, and failure events also show in the JSON logs under the `vitehub.channel.listener` scope. See [Inspect delivery custody](/docs/agents/channel-messages#inspect-delivery-custody).
 
 ## Deploy the bot
 
@@ -230,7 +230,7 @@ ViteHub does not call this route. Call it on a timer that overlaps the listener 
 
 ## Limits
 
-- **Mentions.** In a direct message, the bot answers every message. In a server channel, it answers only messages that mention it, and it answers in a new thread. To also answer replies in that thread without a mention, set `messages: { replyToSubscribedThreads: true }`. Read [Answer replies in subscribed threads](/docs/agents/channels#answer-replies-in-subscribed-threads).
+- **Mentions.** In a direct message, the bot answers every message. In a server channel, it answers only messages that mention it, and it answers in a new thread. To also answer replies in that thread without a mention, set `messages: { replyToSubscribedThreads: true }`. Read [Answer replies in subscribed threads](/docs/agents/channel-messages#answer-replies-in-subscribed-threads).
 - **Other bots.** ViteHub ignores messages from other bots. Set `messages: { allowBots: true }` to change this.
 - **Allowed users.** The `access()` allow-list checks provider-derived invoker IDs. It does not authenticate a user with your app. A Discord user ID alone is not a trusted application identity. Before the Agent reads private data, authenticate the user with your app and resolve a trusted [Invoker](/docs/agents/trusted-invokers).
 - **Slash commands.** The Agent answers chat messages. ViteHub does not register slash commands for you.

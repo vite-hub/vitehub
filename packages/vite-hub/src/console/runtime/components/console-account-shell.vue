@@ -8,6 +8,7 @@ import { consoleAccountViewsKey } from "../client/account-views";
 import { checkConsoleAccountProject, earlyConsoleSignInState, earlyConsoleTeam } from "../client/account";
 import { useConsoleApp } from "../client/app-identity";
 import { canManageConsoleProjects, consoleProjectDisplayName, openConsoleProject, rememberConsoleProjectName, showConsoleAccountPage, useConsoleProjects } from "../client/project-session";
+import { consoleProjectProblemPrompt } from "../client/prompts/problem";
 import { closeConsoleSidebarDrawer, consoleSidebarDrawer } from "../client/sidebar";
 import { useStoredData } from "@vite-hub/device/vue";
 import { consoleAppCheckKey } from "../client/stored";
@@ -18,6 +19,8 @@ import ConsoleAppLogo from "./console-app-logo.vue";
 import ConsoleAccountSetup from "./console-account-setup.vue";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleCodeText from "./console-code-text.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleDocsButton from "./console-docs-button.vue";
 import ConsoleProjectSwitcher from "./console-project-switcher.vue";
 import ConsoleSidebar from "./console-sidebar.vue";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
@@ -25,32 +28,25 @@ import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleToaster from "./console-toaster.vue";
 import Icon from "./console-icon.vue";
 
-// A page whose code has loaded renders at once. The page of the first paint loads before the app mounts, and the other
-// pages load when the browser is idle. Until then, a page loads on demand.
 const views = inject(consoleAccountViewsKey, {});
 const pageCode = {
   "team": () => import("./console-account-team.vue"),
   "team-settings": () => import("./console-account-team-settings.vue"),
-  "env": () => import("./console-account-env.vue"),
+  "env-values": () => import("./console-account-env.vue"),
   "settings": () => import("./console-account-settings.vue"),
 };
 type LazyPage = keyof typeof pageCode;
-const loadedPages = shallowReactive<Partial<Record<LazyPage, Component>>>({ "team": views.team, "team-settings": views.teamSettings, "env": views.env, "settings": views.settings });
+const loadedPages = shallowReactive<Partial<Record<LazyPage, Component>>>({ "team": views.team, "team-settings": views.teamSettings, "env-values": views.envValues, "settings": views.settings });
 const ConsoleAccountTeam = computed(() => loadedPages.team ?? defineAsyncComponent(pageCode.team));
 const ConsoleAccountTeamSettings = computed(() => loadedPages["team-settings"] ?? defineAsyncComponent(pageCode["team-settings"]));
-const ConsoleAccountEnv = computed(() => loadedPages.env ?? defineAsyncComponent(pageCode.env));
+const ConsoleAccountEnv = computed(() => loadedPages["env-values"] ?? defineAsyncComponent(pageCode["env-values"]));
 const ConsoleAccountSettings = computed(() => loadedPages.settings ?? defineAsyncComponent(pageCode.settings));
 
-/**
- * The frame of an `account` Console before a project opens: the Console sidebar with the pages of the team, and a panel
- * with the apps, a page, or the step that an app still needs. An open app shows the same sidebar with its own pages.
- */
 const projects = useConsoleProjects();
 const gate = projects.gate;
 const account = computed(() => projects.account.value);
 const team = computed(() => account.value?.teams.find(item => item.id === account.value?.teamId));
 const apps = computed<ConsoleAccountProject[]>(() => account.value?.projects ?? []);
-// Only owners and admins link apps, so only they see the controls for it.
 const manage = computed(() => account.value ? canManageConsoleProjects(account.value) : false);
 const status = reactive<Record<string, ConsoleAccountAppStatus>>({});
 const checks = reactive<Record<string, ConsoleAccountCheck>>({});
@@ -63,11 +59,12 @@ const page = computed(() => {
   if (gate.value.kind === "setup" || gate.value.kind === "problem" || gate.value.kind === "opening") return "app";
   return "home";
 });
+const problemPrompt = computed(() => gate.value.kind === "problem" ? consoleProjectProblemPrompt(gate.value.problem) : undefined);
 const currentApp = computed(() => page.value === "app" ? projects.current.value?.id : undefined);
 const title = computed(() => {
   if (page.value === "team") return "Members";
   if (page.value === "team-settings") return "Team settings";
-  if (page.value === "env") return "Env values";
+  if (page.value === "env-values") return "Env values";
   if (page.value === "settings") return "Account settings";
   if (page.value === "home") return "Apps";
   if (gate.value.kind === "setup") return gate.value.project.publicKey === null ? appName(gate.value.project) : `Connect ${appName(gate.value.project)}`;
@@ -82,7 +79,6 @@ function pagePath(target: ConsoleAccountPage): string {
   return `${projects.home.replace(/\/+$/, "")}/${target}`;
 }
 
-/** A plain click changes the page in place. A click with a modifier key opens the link as the browser does. */
 function follow(event: MouseEvent, action: () => void): boolean {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return false;
   event.preventDefault();
@@ -91,8 +87,6 @@ function follow(event: MouseEvent, action: () => void): boolean {
 }
 
 
-// After a page change in place, from the sidebar, a menu, or a button on the page, the drawer of a small screen closes
-// and focus moves to the page title, as a page load would.
 watch(() => [page.value, title.value], () => {
   if (consoleSidebarDrawer.value) closeConsoleSidebarDrawer();
   void nextTick(() => document.getElementById("vitehub-account-title")?.focus());
@@ -102,16 +96,13 @@ watchEffect(() => {
   document.title = page.value === "settings" ? `${title.value} · ViteHub Console` : `${title.value} · ${team.value?.name ?? "Team"} · ViteHub Console`;
 });
 
-/** Keep the code of a page that is not open, so the page renders at once when it opens. */
 function preparePage(target: LazyPage): void {
   if (loadedPages[target]) return;
   void pageCode[target]().then((module) => {
-    // The open page keeps its component, so it does not mount again.
     if (page.value !== target) loadedPages[target] = module.default;
   }, () => undefined);
 }
 
-/** The pointer or the focus reached the link of a page: its data starts to load. */
 function intent(target: LazyPage): void {
   if (page.value === target) return;
   if (target === "team") void earlyConsoleTeam.start();
@@ -119,8 +110,6 @@ function intent(target: LazyPage): void {
   preparePage(target);
 }
 
-// The server calls each app with its token. A linked app answers, and an app without the variable refuses it. The
-// device keeps each answer, so the names of the apps show in the first frame of the next visit.
 for (const app of apps.value) {
   if (app.publicKey === null) {
     status[app.id] = "site";
@@ -132,7 +121,6 @@ for (const app of apps.value) {
     rememberConsoleProjectName(app.id, check.data.value.name);
     checks[app.id] = check.data.value;
   }
-  // The read starts over when the page names its account, and only its last call answers here.
   watch(check.status, (state) => {
     if (state === "error") status[app.id] = "unreachable";
     if (state !== "success" || !check.data.value) return;
@@ -147,7 +135,7 @@ onMounted(() => {
   idle(() => {
     preparePage("team");
     preparePage("team-settings");
-    preparePage("env");
+    preparePage("env-values");
     preparePage("settings");
   });
 });
@@ -197,15 +185,15 @@ async function retry(): Promise<void> {
       <ConsoleSidebarItem
         label="Env values"
         icon="i-lucide-key-round"
-        :href="pagePath('env')"
-        :current="page === 'env'"
-        @pointerenter="intent('env')"
-        @focus="intent('env')"
-        @click="follow($event, () => showConsoleAccountPage('env'))"
+        :href="pagePath('env-values')"
+        :current="page === 'env-values'"
+        @pointerenter="intent('env-values')"
+        @focus="intent('env-values')"
+        @click="follow($event, () => showConsoleAccountPage('env-values'))"
       />
 
       <template #footer>
-        <ConsoleAccountMenu />
+        <ConsoleAccountMenu :current="page === 'settings'" />
       </template>
     </ConsoleSidebar>
 
@@ -234,9 +222,9 @@ async function retry(): Promise<void> {
           <ConsoleAccountHome v-if="page === 'home'" :status="status" :checks="checks" />
           <component :is="ConsoleAccountTeam" v-else-if="page === 'team'" />
           <component :is="ConsoleAccountTeamSettings" v-else-if="page === 'team-settings'" />
-          <component :is="ConsoleAccountEnv" v-else-if="page === 'env'" />
+          <component :is="ConsoleAccountEnv" v-else-if="page === 'env-values'" />
           <component :is="ConsoleAccountSettings" v-else-if="page === 'settings'" />
-          <ConsoleAccountSetup v-else-if="gate.kind === 'setup'" :key="gate.project.id" :project="gate.project" @checked="(value) => { status[gate.project.id] = value; }" />
+          <ConsoleAccountSetup v-else-if="gate.kind === 'setup'" :key="gate.project.id" :project="gate.project" :problem="gate.problem" @checked="(value) => { status[gate.project.id] = value; }" />
           <p v-else-if="gate.kind === 'opening'" role="status" class="flex max-w-2xl items-center gap-2 text-sm text-muted">
             <Icon name="i-lucide-loader-circle" class="size-4 motion-safe:animate-spin" aria-hidden="true" />
             Opening {{ title }}…
@@ -245,13 +233,18 @@ async function retry(): Promise<void> {
             <header class="grid gap-1" role="alert">
               <h2 class="text-xl font-semibold text-highlighted">{{ gate.problem.title }}</h2>
               <p class="text-sm text-pretty text-muted"><ConsoleCodeText :text="gate.problem.message" /></p>
-              <p v-if="gate.problem.fix" class="text-sm text-pretty text-default"><ConsoleCodeText :text="gate.problem.fix" /></p>
+              <p v-if="gate.problem.fix && !problemPrompt" class="text-sm text-pretty text-default"><ConsoleCodeText :text="gate.problem.fix" /></p>
             </header>
+            <ConsoleCopyPrompt v-if="problemPrompt" :prompt="problemPrompt">
+              <p v-if="gate.problem.fix" class="text-sm text-pretty text-muted"><ConsoleCodeText :text="gate.problem.fix" /></p>
+              <ConsoleDocsButton :href="gate.problem.docs" />
+            </ConsoleCopyPrompt>
             <div class="flex flex-wrap gap-2">
-              <UButton icon="i-lucide-refresh-cw" label="Try again" :loading="busy" @click="retry" />
-              <UButton v-if="projects.current.value?.id" color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${appName(projects.current.value)}`" @click="unlinking = true" />
+              <UButton :color="problemPrompt ? 'neutral' : 'primary'" :variant="problemPrompt ? 'outline' : 'solid'" icon="i-lucide-refresh-cw" label="Try again" :loading="busy" @click="retry" />
+              <ConsoleDocsButton v-if="!problemPrompt" :href="gate.problem.docs" variant="ghost" size="md" />
+              <UButton v-if="manage && projects.current.value?.id" color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${appName(projects.current.value)}`" @click="unlinking = true" />
             </div>
-            <ConsoleAccountUnlink v-if="projects.current.value?.id" v-model:open="unlinking" :project-id="projects.current.value.id" :name="appName(projects.current.value)" />
+            <ConsoleAccountUnlink v-if="manage && projects.current.value?.id" v-model:open="unlinking" :project-id="projects.current.value.id" :name="appName(projects.current.value)" />
           </div>
         </main>
       </template>

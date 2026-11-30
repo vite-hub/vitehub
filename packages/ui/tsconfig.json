@@ -16,7 +16,7 @@
       "@vite-hub/ui/motion": ["./src/motion.ts"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.d.ts", "test/**/*.ts", "test/**/*.test-d.ts"],
+  "include": ["contract/**/*.ts", "src/**/*.ts", "src/**/*.d.ts", "test/**/*.ts", "test/**/*.test-d.ts"],
   "exclude": [
     "dist",
     "node_modules",
