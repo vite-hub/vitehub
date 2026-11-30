@@ -10,13 +10,6 @@ interface DrizzlePostgresPoolOptions {
   user?: string
 }
 
-/**
- * The TLS setting of postgres.js for a URL and the environment, in the form of Drizzle's driver. postgres.js reads
- * `sslmode`, then `ssl`, from the URL, then `PGSSL`. `sslrootcert=system` asks for a verified certificate.
- * `require`, `allow`, and `prefer` encrypt without verification. Each other value verifies the certificate and the
- * host name, so it maps to `verify-full`. Drizzle's driver reads only `sslmode` and `ssl` from the URL, reads no
- * `PGSSL`, and does not verify `verify-ca` or `ssl=true`, so it gets the setting explicitly.
- */
 function postgresJsTls(url: string | undefined, env: NodeJS.ProcessEnv): DrizzlePostgresTls {
   const query = url ? readUrlQuery(url) : undefined
   const value = query?.get("sslrootcert") === "system"
@@ -37,8 +30,9 @@ function readUrlQuery(url: string): URLSearchParams | undefined {
 
 /**
  * The options of a Drizzle Postgres Pool with the connection rules of postgres.js: `url`, else the PG* variables, with
- * `PGUSERNAME` as an alias of `PGUSER`. The TLS setting is explicit, so the driver never opens a weaker connection
- * than postgres.js does with the same settings.
+ * `PGUSERNAME` as an alias of `PGUSER`. TLS follows postgres.js too: `sslmode`, then `ssl`, from the URL, then `PGSSL`.
+ * `require`, `allow`, and `prefer` encrypt without a certificate check, and `sslrootcert=system` and each other value
+ * check it. Drizzle's driver reads no `PGSSL` and does not check `verify-ca` or `ssl=true`, so it gets `ssl` explicitly.
  */
 export function drizzlePostgresPoolOptions(url: string | undefined, env: NodeJS.ProcessEnv): DrizzlePostgresPoolOptions {
   const ssl = postgresJsTls(url, env)
