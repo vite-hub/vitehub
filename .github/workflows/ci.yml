@@ -484,6 +484,14 @@ jobs:
       - name: Install Chromium
         if: ${{ steps.changed.outputs.run == 'true' }}
         run: ./packages/ui/node_modules/.bin/playwright-core install --with-deps --only-shell chromium
+      - name: Build stable registry examples with published npm dependencies
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        env:
+          REGISTRY_PUBLISHED: stable
+        run: node --test --test-timeout=600000 test/registry-install/install.mjs
+      - name: Build @vite-hub/ui for the code engine preview
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --cache -t @vite-hub/ui#build
       - name: Install every item into four apps
         if: ${{ steps.changed.outputs.run == 'true' }}
         run: node --test --test-timeout=2400000 test/registry-install/install.mjs
@@ -890,6 +898,11 @@ jobs:
         with:
           name: vitehub-docs-output
           path: docs/.output
+
+      - name: Build registry code examples with published npm dependencies
+        env:
+          REGISTRY_PUBLISHED: "1"
+        run: node --test --test-timeout=600000 test/registry-install/install.mjs
 
       - name: Deploy vitehub.dev
         env:
