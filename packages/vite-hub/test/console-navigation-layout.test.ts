@@ -25,10 +25,10 @@ describe("shared Console navigation layout", () => {
 
   it("moves page header tabs to their own row on a phone and keeps compact action labels for screen readers", () => {
     const header = readFileSync(new URL("../src/console/runtime/components/console-page-header.vue", import.meta.url), "utf8")
-    expect(header).toMatch(/\.vitehub-page-header__tabs > \[data-slot="root"\] \{\s*width: max-content;/)
+    expect(header).toMatch(/\.vitehub-page-header__tabs > \[data-slot="tabs"\] \{\s*width: max-content;/)
     const phone = [...header.matchAll(/@media \(width < 40rem\) \{([\s\S]*?)\n\}/g)].map((match) => match[1]).join("\n")
     expect(phone).toMatch(/\.vitehub-page-header__tabs \{[^}]*flex-basis: 100%;[^}]*order: 1;/)
-    expect(phone).toContain('.vitehub-page-header__tabs [data-slot="trigger"] [data-slot="leadingIcon"] {\n    display: none;')
+    expect(phone).toContain('.vitehub-page-header__tabs [data-slot="tabs-tab"] [data-slot="leadingIcon"] {\n    display: none;')
     const compactLabel = phone.match(/\[data-compact\] > \[data-slot="label"\] \{([^}]*)\}/)?.[1] ?? ""
     expect(compactLabel).toContain("clip-path: inset(50%);")
     expect(compactLabel).not.toMatch(/display:\s*none|visibility:\s*hidden/)
