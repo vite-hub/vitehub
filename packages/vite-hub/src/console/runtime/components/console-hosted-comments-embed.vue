@@ -3,8 +3,10 @@ import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } fr
 import { computed, ref } from "vue";
 
 import { canManageConsoleProjects, useConsoleProjects } from "../client/project-session";
+import { consoleHostedCommentsPrompt } from "../client/prompts/connect";
 import { grantSummary, inviteHostedCommentsGuest, readHostedCommentsAccess, revokeHostedCommentsAccess } from "../client/site-access";
 import { useConsoleToast } from "../client/toast";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import Icon from "./console-icon.vue";
 
 const props = defineProps<{ projectId: string }>();
@@ -12,6 +14,7 @@ const { account, pageOrigin } = useConsoleProjects();
 const manage = computed(() => account.value ? canManageConsoleProjects(account.value) : false);
 const toast = useConsoleToast();
 const code = computed(() => `<script type="module" src="${pageOrigin}/hosted-comments.js" data-vitehub-comments="${props.projectId}"><${"/script"}>`);
+const prompt = consoleHostedCommentsPrompt();
 const access = ref<Awaited<ReturnType<typeof readHostedCommentsAccess>>>();
 const name = ref("");
 const permission = ref("write");
@@ -57,13 +60,15 @@ function opened(event: Event): void {
 </script>
 
 <template>
-  <div class="grid gap-3">
-    <CodeBlock size="sm">
-      <CodeBlockActions>
-        <CodeBlockCopyButton :value="code" aria-label="Copy the Hosted Comments script" color="neutral" @error="toast.error('The browser blocked the clipboard. Select the script and copy it.')" />
-      </CodeBlockActions>
-      <CodeBlockContent wrap class="break-all pr-10 pointer-coarse:pr-14 text-[13px] text-highlighted">{{ code }}</CodeBlockContent>
-    </CodeBlock>
+  <div class="grid gap-5">
+    <ConsoleCopyPrompt :prompt="prompt">
+      <CodeBlock size="sm">
+        <CodeBlockActions>
+          <CodeBlockCopyButton :value="code" aria-label="Copy the Hosted Comments script" color="neutral" @error="toast.error('The browser blocked the clipboard. Select the script and copy it.')" />
+        </CodeBlockActions>
+        <CodeBlockContent wrap class="break-all pr-10 pointer-coarse:pr-14 text-[13px] text-highlighted">{{ code }}</CodeBlockContent>
+      </CodeBlock>
+    </ConsoleCopyPrompt>
     <details class="group grid gap-3" @toggle="opened">
       <summary class="inline-flex cursor-pointer list-none items-center gap-1.5 justify-self-start rounded-md text-sm font-medium text-highlighted select-none [&::-webkit-details-marker]:hidden">
         <Icon name="i-lucide-chevron-right" class="size-4 text-muted group-open:rotate-90" aria-hidden="true" />
