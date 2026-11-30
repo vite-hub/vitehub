@@ -6,7 +6,8 @@ import { invariantError } from "@vite-hub/internal/invariant"
 import { viteHubSessionMarkerCookie } from "@vite-hub/internal/runtime/page-tools-shared"
 
 import { resolveAuthMountPath } from "../application-path.ts"
-import { hasRole } from "../roles.ts"
+import { authErrorDiagnostics } from "../error-diagnostics.ts"
+import { hasRole, isAuthRole } from "../roles.ts"
 // The composables stay out of this plugin, so a page that uses no Auth composable and no Auth page guard does not
 // download them. The plugin installs its hooks through the bridge, and the browser guard loads them on demand.
 import { setDefaultAuthBasePath, setNuxtAppResolver, setNuxtErrorFactory, setRequestFetchResolver, setSessionSeedResolver, setSignOutHandler } from "../nuxt-bridge.ts"
@@ -157,6 +158,9 @@ const viteHubAuthPlugin: unknown = defineNuxtPlugin({
       const mode = typeof meta === "string" ? meta : meta === true ? "user" : meta.only ?? "user"
       const redirectTo = typeof meta === "object" ? meta.redirectTo : undefined
       const role = typeof meta === "object" ? meta.role : undefined
+      if (role !== undefined && !isAuthRole(role)) {
+        throw authErrorDiagnostics.AUTH_ACCESS_ROLE_INVALID({ message: "`definePageMeta()` auth.role must be a role name or a non-empty list of role names." })
+      }
       // A redirect to the page itself would loop. Ask Vue Router, which knows `strict` and `sensitive`, and compare with the record and params it chose for `to`.
       const isThisPage = (target: string) => {
         const page = (useRouter() as RouterLike).resolve(target)

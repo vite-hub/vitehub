@@ -403,6 +403,14 @@ describe("Nuxt session and page guard", () => {
     expect(mocks.showError).toHaveBeenCalledTimes(2)
   })
 
+  it("rejects an invalid role in page metadata before reading the session", async () => {
+    await plugin.setup({ payload: mocks.payload })
+
+    expect(() => mocks.middleware?.({ path: "/dashboard", fullPath: "/dashboard", meta: { auth: { role: "" } } }))
+      .toThrow(expect.objectContaining({ code: "AUTH_ACCESS_ROLE_INVALID" }))
+    expect(mocks.requestFetch).not.toHaveBeenCalled()
+  })
+
   it("lets a user with one of the roles open the page, and sends a signed-out visitor to sign in", async () => {
     vi.stubGlobal("window", {})
     mocks.config = { public: { vitehubAuth: { basePath: "/api/auth", signInPage: "/login", afterSignIn: "/", pageRoles: ["admin"] } } }
