@@ -83,6 +83,25 @@ export default defineRealtime({ authorize: () => true, document: false })
     })
   })
 
+  it("describes a const-asserted Agent page definition", async () => {
+    const file = ".vitehub/realtime/agent-pages.mjs"
+    const root = await project({
+      [file]: `export default /** @type {const} */ ({ access: "public", document: false, requests: true, scope: "user" })`,
+    })
+
+    const [summary] = await inspectRealtimeDefinitions({
+      contributed: [{ handler: join(root, file), name: "agent-pages", source: "contributed" }],
+      driver: "memory",
+      projectRoot: root,
+    })
+
+    expect(summary?.fields).toEqual(expect.arrayContaining([
+      { label: "Document", value: "none: presence only, nothing stored" },
+      { label: "Identity", value: "anonymous; presence names are client-asserted" },
+      { label: "Access", value: "public: anyone may read and write" },
+    ]))
+  })
+
   it("shows public access and a definition that sets no access rule", async () => {
     const root = await project({
       "server/realtime/open.ts": `import { defineRealtime } from "vite-hub/realtime"
@@ -99,6 +118,56 @@ export default defineRealtime({ access: "public", document: { workspace: "docs" 
       unset: "missing: the server rejects this definition",
     })
     for (const field of summaries.flatMap(summary => summary.fields)) expect(redactInspectionValue(field.value, field.label)).toBe(field.value)
+  })
+
+  it("reports access that the source does not establish as unknown", async () => {
+    const root = await project({
+      "server/realtime/constant.ts": `import { defineRealtime } from "vite-hub/realtime"
+const roomAccess = "public" as const
+export default defineRealtime({ access: roomAccess, document: false })
+`,
+      "server/realtime/signed.ts": `import { defineRealtime } from "vite-hub/realtime"
+const signedIn = true as const
+export default defineRealtime({ authorize: signedIn, document: false })
+`,
+      "server/realtime/spread.ts": `import { defineRealtime } from "vite-hub/realtime"
+const shared = { access: "public" } as const
+export default defineRealtime({ ...shared, document: false })
+`,
+    })
+
+    const summaries = await inspectRealtimeDefinitions({ driver: "memory", projectRoot: root })
+    const fields = Object.fromEntries(summaries.map(summary => [summary.name, Object.fromEntries(summary.fields.map(field => [field.label, field.value]))]))
+
+    expect(fields.constant?.Access).toBe("unknown: not statically inspectable")
+    expect(fields.signed?.Access).toBe("unknown: not statically inspectable")
+    expect(fields.signed?.Identity).toBe("whether a session is used or required is not statically inspectable")
+    expect(fields.spread?.Access).toBe("unknown: not statically inspectable")
+  })
+
+  it.each([
+    { name: "a later opaque spread", setup: `const rules: { authorize?: true } = { authorize: true }`, options: `authorize: () => true, ...rules`, access: "unknown: not statically inspectable", identity: "unknown: not statically inspectable" },
+    { name: "a later literal spread", options: `authorize: () => true, ...{ ...{ authorize: true } }`, access: "every identified user", identity: "ViteHub Auth session, required" },
+    { name: "an earlier literal spread", options: `...{ authorize: () => true }, authorize: true`, access: "every identified user", identity: "ViteHub Auth session, required" },
+    { name: "an unrelated spread", options: `...{ requests: true }, access: "public"`, access: "public: anyone may read and write", identity: "anonymous; presence names are client-asserted" },
+    { name: "an unresolved computed name", setup: `const access = "authorize" as const`, options: `[access]: true`, access: "unknown: not statically inspectable", identity: "unknown: not statically inspectable" },
+    { name: "literal computed names", options: `["authorize"]() { return true }, [0]: true, "": true`, access: "authorize() per room, read only", identity: "ViteHub Auth session when signed in" },
+    { name: "an authorize getter", options: `get authorize() { return true as const }`, access: "unknown: not statically inspectable", identity: "whether a session is used or required is not statically inspectable" },
+    { name: "known custom identity with unknown authorization", setup: `const rules: { authorize?: true } = { authorize: true }`, options: `...rules, identify() { return { id: "member" } }`, access: "unknown: not statically inspectable", identity: "identify(); whether it is required is not statically inspectable" },
+  ])("reports access and identity with $name", async ({ setup, options, access, identity }) => {
+    const root = await project({
+      "server/realtime/room.ts": `import { defineRealtime } from "vite-hub/realtime"
+${setup ?? ""}
+export default defineRealtime({ ${options}, document: false })
+`,
+    })
+
+    const [summary] = await inspectRealtimeDefinitions({ driver: "memory", projectRoot: root })
+
+    expect(summary?.fields).toEqual(expect.arrayContaining([
+      { label: "Access", value: access },
+      { label: "Identity", value: identity },
+    ]))
   })
 
   it("reports the resolved Durable Object driver through the plugin inspector", async () => {

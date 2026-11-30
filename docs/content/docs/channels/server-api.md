@@ -65,7 +65,7 @@ The handler returns a result like this:
 }
 ```
 
-For each send, Channels tries to write `outbound.started` and either `outbound.completed` or `outbound.failed` JSON events under the `vitehub.channel.send` scope. Input checks and definition loading return before logging starts. Logging is best effort, and a logging failure does not change the result.
+For each send, Channels tries to write `outbound.started` and either `outbound.completed` or `outbound.failed` JSON events under the `vitehub.channel.send` scope. Input checks and definition loading return before logging starts. Logging is best effort, and a logging failure does not change the result. In development (`NODE_ENV=development`, as in `vite dev` and `nuxt dev`), Channels prints one readable line for each finished send instead, such as `[channels] release: sent with slack, message 123 (delivery …)`.
 
 The events include `deliveryId`, the Channel, the adapter `kind`, and, when available, the provider message ID or the error message. ViteHub leaves out the message text and the options. Failed events include up to 2,000 characters of the thrown error message, so adapters must remove credentials and message content from provider errors before they throw.
 

@@ -116,6 +116,7 @@ export async function openRemoteSandbox(
       throw new AggregateError(
         [error, cleanupError],
         `[vitehub] ${options.runtime} Sandbox initialization failed: ${remoteFailureMessage(error)} Cleanup failed: ${remoteFailureMessage(cleanupError)}`,
+        { cause: error },
       );
     }
     throw error;
