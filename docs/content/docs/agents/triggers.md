@@ -99,7 +99,6 @@ export default defineEventHandler(async (event) => {
         threadId,
       },
     },
-    { output: 'ui-message-stream' },
   )
 })
 ```

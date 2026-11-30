@@ -6,7 +6,7 @@ export const consoleAuthEventsDocs = "https://vitehub.dev/docs/auth/console#enab
 export function consoleKeyPrompt(keyVariable: string | null): string {
   const variable = keyVariable ?? "VITEHUB_CONSOLE_KEY_<NAME>"
   return agentPrompt({
-    task: `Set \`console: true\` only if off and keep existing options including \`authorize\`; ask me for the Console public key for \`${variable}\`, set it on the host, configure the linked origin on Node, and redeploy.`,
+    task: `Set \`console: true\` only if off and keep existing options including \`authorize\`; ask me for the Console public key for \`${variable}\`, set it on the host, configure the linked origin on Node, and redeploy the app.`,
     docs: consoleLinkDocs,
   })
 }
