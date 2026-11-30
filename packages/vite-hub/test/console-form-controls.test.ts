@@ -13,7 +13,7 @@ it.each([false, true])("uses only visible options for keyboard selection (multip
   const create = vi.fn()
   const wrapper = mount(defineComponent(() => () => h(ConsoleSelect, {
     modelValue: value.value,
-    "onUpdate:modelValue": (next) => { value.value = next },
+    "onUpdate:modelValue": (next: typeof value.value) => { value.value = next },
     "aria-label": "Stage",
     items: ["preview", "staging", "production"],
     search: true,
@@ -98,7 +98,7 @@ it("keeps UTC time when replacing a date segment", async () => {
     kind: "date-time",
     label: "Timestamp",
     modelValue: value.value,
-    "onUpdate:modelValue": (next) => { value.value = next },
+    "onUpdate:modelValue": (next: unknown) => { value.value = next },
   })), { attachTo: document.body })
   try {
     const month = wrapper.get<HTMLElement>('[aria-label="Timestamp date, month" i]')
