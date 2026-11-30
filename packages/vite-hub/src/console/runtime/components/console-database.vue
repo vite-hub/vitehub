@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { TableColumn, TableRow } from "@nuxt/ui";
+import { Button } from "@ui-sdk/vue/button";
 import { CopyButton } from "@vite-hub/ui";
 import { computed, h, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -369,7 +370,7 @@ onBeforeUnmount(() => {
         <div v-if="!collapsed" class="vitehub-console__panel-title">
           <span class="min-w-0 flex-1 truncate">Database</span>
           <UTooltip text="Refresh">
-            <UButton aria-label="Refresh database" icon="i-lucide-refresh-cw" size="xs" variant="ghost" :loading="loading" @click="loadDatabase" />
+            <Button aria-label="Refresh database" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="loadDatabase"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </UTooltip>
         </div>
       </template>
@@ -457,12 +458,15 @@ onBeforeUnmount(() => {
               @update:model-value="setSort"
             />
             <UTooltip :text="direction === 'asc' ? 'Ascending' : 'Descending'">
-              <UButton
+              <Button
                 :aria-label="direction === 'asc' ? 'Sort ascending' : 'Sort descending'"
-                :icon="direction === 'asc' ? 'i-lucide-arrow-up-narrow-wide' : 'i-lucide-arrow-down-wide-narrow'"
-                variant="ghost"
+                data-variant="ghost"
+                data-size="sm"
+                data-square
                 @click="toggleDirection"
-              />
+              >
+                <Icon :name="direction === 'asc' ? 'i-lucide-arrow-up-narrow-wide' : 'i-lucide-arrow-down-wide-narrow'" data-slot="leadingIcon" />
+              </Button>
             </UTooltip>
           </div>
         </ConsolePageToolbar>
@@ -496,10 +500,10 @@ onBeforeUnmount(() => {
           <span class="hidden text-dimmed sm:inline">{{ selectedTable.columns.length }} {{ selectedTable.columns.length === 1 ? "column" : "columns" }}</span>
           <div class="ml-auto flex items-center gap-0.5">
             <UTooltip text="Previous page">
-              <UButton aria-label="Previous page" icon="i-lucide-chevron-left" size="xs" variant="ghost" :disabled="!canGoBack || loading" @click="movePage(-1)" />
+              <Button aria-label="Previous page" data-variant="ghost" data-size="xs" data-square :disabled="!canGoBack || loading" @click="movePage(-1)"><Icon name="i-lucide-chevron-left" data-slot="leadingIcon" /></Button>
             </UTooltip>
             <UTooltip text="Next page">
-              <UButton aria-label="Next page" icon="i-lucide-chevron-right" size="xs" variant="ghost" :disabled="!canGoForward || loading" @click="movePage(1)" />
+              <Button aria-label="Next page" data-variant="ghost" data-size="xs" data-square :disabled="!canGoForward || loading" @click="movePage(1)"><Icon name="i-lucide-chevron-right" data-slot="leadingIcon" /></Button>
             </UTooltip>
           </div>
         </footer>

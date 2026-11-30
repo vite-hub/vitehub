@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { RollNumber } from "@vite-hub/ui";
 import { consoleNumber } from "../client/format";
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
@@ -518,9 +519,9 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
       <ConsolePageHeader title="Usage" :toggle="false">
         <template #right>
           <span v-if="updatedAt && !keptSummary" class="hidden text-xs text-dimmed tabular-nums sm:inline">Updated {{ updatedAt }}</span>
-          <UButton class="md:hidden" aria-label="Open agent sessions" color="neutral" icon="i-lucide-list" label="Sessions" size="sm" variant="ghost" @click="emit('open-sessions')" />
+          <Button class="md:hidden" aria-label="Open agent sessions" data-variant="ghost" data-size="sm" @click="emit('open-sessions')"><Icon name="i-lucide-list" data-slot="leadingIcon" /><span data-slot="label">Sessions</span></Button>
           <UTooltip text="Refresh usage">
-            <UButton aria-label="Refresh usage" color="neutral" icon="i-lucide-refresh-cw" size="sm" variant="ghost" :loading="loading" @click="refresh(); loadStatus();" />
+            <Button aria-label="Refresh usage" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="refresh(); loadStatus();"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </UTooltip>
         </template>
       </ConsolePageHeader>
@@ -596,7 +597,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                 :to="formatPeriod(summary.to, summary.resolution)"
               >
                 <template #unavailable>
-                  <UButton v-if="metric === 'cost' && tokenEvidence" label="Show tokens" color="neutral" variant="outline" size="xs" @click="metric = 'tokens'" />
+                  <Button v-if="metric === 'cost' && tokenEvidence" data-variant="outline" data-size="xs" @click="metric = 'tokens'"><span data-slot="label">Show tokens</span></Button>
                 </template>
               </ConsoleUsageChart>
 
@@ -711,8 +712,8 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
               <div v-if="summary.sessions.length || previousCursors.length" class="mt-3 flex items-center justify-between gap-3 text-xs text-muted">
                 <span>{{ summary.sessions.length ? `${previousCursors.length * 50 + 1}–${previousCursors.length * 50 + summary.sessions.length} of ${summary.sessionCount}` : `${summary.sessionCount} sessions` }}{{ summary.totals.invocationsAvailable ? '' : ' recorded' }}</span>
                 <div class="flex gap-1">
-                  <UButton label="Previous" aria-label="Previous history page" color="neutral" variant="ghost" size="xs" :disabled="!previousCursors.length || loading" @click="previousRuns" />
-                  <UButton label="Next" aria-label="Next history page" color="neutral" variant="ghost" size="xs" :disabled="!summary.cursor || loading" @click="nextRuns" />
+                  <Button aria-label="Previous history page" data-variant="ghost" data-size="xs" :disabled="!previousCursors.length || loading" @click="previousRuns"><span data-slot="label">Previous</span></Button>
+                  <Button aria-label="Next history page" data-variant="ghost" data-size="xs" :disabled="!summary.cursor || loading" @click="nextRuns"><span data-slot="label">Next</span></Button>
                 </div>
               </div>
             </section>

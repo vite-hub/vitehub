@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { MultiFileDiff } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
@@ -272,7 +273,7 @@ onBeforeUnmount(() => events?.abort());
     <ConsolePageHeader title="Setup" description="development only" :toggle="false">
       <template #right>
         <UTooltip text="Read the project again">
-          <UButton aria-label="Read the project again" icon="i-lucide-refresh-cw" size="sm" variant="ghost" :loading="loading" :disabled="step === 'apply' || step === 'restart'" @click="load" />
+          <Button aria-label="Read the project again" data-variant="ghost" data-size="sm" data-square :disabled="(step === 'apply' || step === 'restart') || loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
         </UTooltip>
       </template>
     </ConsolePageHeader>
@@ -361,7 +362,7 @@ onBeforeUnmount(() => events?.abort());
                   :description="[failure.error.why === failure.error.message ? '' : failure.error.why, failure.error.fix].filter(Boolean).join(' ')"
                 />
                 <div class="flex gap-2">
-                  <UButton type="submit" :label="action === 'add' ? 'Show the changes' : 'Show what goes'" :icon="action === 'add' ? 'i-lucide-plus' : 'i-lucide-minus'" :loading="planning" />
+                  <Button data-variant="solid" data-size="sm" type="submit" :disabled="planning" :aria-busy="planning || undefined"><Icon v-if="planning" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else :name="action === 'add' ? 'i-lucide-plus' : 'i-lucide-minus'" data-slot="leadingIcon" /><span data-slot="label">{{ action === 'add' ? 'Show the changes' : 'Show what goes' }}</span></Button>
                 </div>
               </form>
               <p v-else class="text-sm text-muted">{{ selected.title }} does not run on {{ hostName }}. Set another preset in vitehub() to use it.</p>
@@ -391,9 +392,9 @@ onBeforeUnmount(() => events?.abort());
               <UAlert v-if="failure?.error" color="error" variant="subtle" :title="failure.error.message" :description="[failure.error.why === failure.error.message ? '' : failure.error.why, failure.error.fix].filter(Boolean).join(' ')" />
               <pre v-if="logs" class="max-h-56 overflow-auto rounded-md border border-default bg-elevated/50 p-3 font-mono text-xs leading-5 text-toned" aria-label="Install output" aria-live="polite">{{ logs }}</pre>
               <div class="flex gap-2">
-                <UButton v-if="plan?.planId && !readOnly" label="Apply" icon="i-lucide-check" :loading="step === 'apply'" @click="apply" />
-                <UButton v-else-if="failure?.error" label="Plan again" icon="i-lucide-refresh-cw" @click="makePlan" />
-                <UButton label="Back" variant="ghost" :disabled="step === 'apply'" @click="select(selected.id)" />
+                <Button v-if="plan?.planId && !readOnly" data-variant="solid" data-size="sm" :disabled="step === 'apply'" :aria-busy="(step === 'apply') || undefined" @click="apply"><Icon v-if="step === 'apply'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-check" data-slot="leadingIcon" /><span data-slot="label">Apply</span></Button>
+                <Button v-else-if="failure?.error" data-variant="solid" data-size="sm" @click="makePlan"><Icon name="i-lucide-refresh-cw" data-slot="leadingIcon" /><span data-slot="label">Plan again</span></Button>
+                <Button data-variant="ghost" data-size="sm" :disabled="step === 'apply'" @click="select(selected.id)"><span data-slot="label">Back</span></Button>
               </div>
             </template>
 
@@ -419,7 +420,7 @@ onBeforeUnmount(() => events?.abort());
           <span class="shrink-0 text-xs text-muted">CLI</span>
           <code class="min-w-0 flex-1 truncate font-mono text-xs text-highlighted" :title="command">{{ command }}</code>
           <UTooltip text="Copy the command">
-            <UButton aria-label="Copy the command" icon="i-lucide-copy" size="xs" variant="ghost" @click="copyCommand" />
+            <Button aria-label="Copy the command" data-variant="ghost" data-size="xs" data-square @click="copyCommand"><Icon name="i-lucide-copy" data-slot="leadingIcon" /></Button>
           </UTooltip>
         </footer>
       </section>

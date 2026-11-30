@@ -11,6 +11,7 @@ import ConsoleDocumentEditor from "../src/console/runtime/components/console-doc
 import ConsoleDocumentDiff from "../src/console/runtime/components/console-document-diff.vue"
 
 import type { ConsoleDocument, ConsoleDocumentCollection } from "../src/console/runtime/client/documents"
+import { ButtonStub } from "./console-button"
 
 const claimLease = vi.hoisted(() => vi.fn(async () => true))
 const beforeRouteLeave = vi.hoisted(() => vi.fn<(guard: () => Promise<false | undefined>) => void>())
@@ -71,10 +72,6 @@ const draft: ConsoleDocument = {
 const site: ConsoleDocument = { ...draft, conflict: undefined, data: { title: "Site version" }, digest: "site-digest", state: "published" }
 const saved: ConsoleDocument = { ...draft, conflict: undefined, digest: "saved-digest" }
 
-const UButton = defineComponent({
-  props: { label: String, disabled: Boolean, loading: Boolean },
-  setup: props => () => h("button", { "data-label": props.label, disabled: props.disabled || props.loading }, props.label),
-})
 const UModal = defineComponent({
   props: { open: Boolean },
   setup: (props, { slots }) => () => props.open ? h("section", [slots.body?.(), slots.footer?.()]) : null,
@@ -95,7 +92,7 @@ const stubs = {
   Status: { props: ["label"], template: "<span><slot>{{ label }}</slot></span>" },
   StatusIndicator: { template: "<span />" },
   StatusLabel: { template: "<span><slot /></span>" },
-  UButton,
+  Button: ButtonStub,
   UModal,
   UTooltip: { template: "<slot />" },
   UFieldGroup: { template: "<slot />" },

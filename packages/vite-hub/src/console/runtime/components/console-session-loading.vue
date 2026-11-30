@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
+
+import Icon from "./console-icon.vue";
 import ConsoleState from "./console-state.vue";
 
 const props = withDefaults(
@@ -29,37 +32,43 @@ const emit = defineEmits<{
         <div class="session-inspector__tabstrip">
           <USkeleton class="h-6 w-28 rounded-md" />
           <UTooltip text="Open inspector view">
-            <UButton
+            <Button
               class="session-inspector__icon-button"
-              icon="i-lucide-plus"
-              variant="ghost"
-              size="xs"
-              disabled
               aria-label="Open inspector view"
-            />
+              data-variant="ghost"
+              data-size="xs"
+              data-square
+              disabled
+            >
+              <Icon name="i-lucide-plus" data-slot="leadingIcon" />
+            </Button>
           </UTooltip>
         </div>
         <div class="session-inspector__actions">
           <UTooltip :text="props.maximized ? 'Restore split view' : 'Maximize details'">
-            <UButton
+            <Button
               class="session-inspector__icon-button"
-              :icon="props.maximized ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'"
-              variant="ghost"
-              size="xs"
-              :disabled="!props.maximizable"
               :aria-label="props.maximized ? 'Restore split view' : 'Maximize details'"
+              data-variant="ghost"
+              data-size="xs"
+              data-square
+              :disabled="!props.maximizable"
               @click="emit('toggleMaximized')"
-            />
+            >
+              <Icon :name="props.maximized ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'" data-slot="leadingIcon" />
+            </Button>
           </UTooltip>
           <UTooltip v-if="props.maximized" text="Close details">
-            <UButton
+            <Button
               class="session-inspector__icon-button"
-              icon="i-lucide-panel-right-close"
-              variant="ghost"
-              size="xs"
               aria-label="Close details"
+              data-variant="ghost"
+              data-size="xs"
+              data-square
               @click="emit('close')"
-            />
+            >
+              <Icon name="i-lucide-panel-right-close" data-slot="leadingIcon" />
+            </Button>
           </UTooltip>
         </div>
       </header>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref, watch } from "vue";
 
 import { consoleErrorMessage } from "../client/documents";
@@ -128,15 +129,17 @@ defineExpose({
               :style="{ paddingInlineStart: `${node.depth * 1}rem` }"
               @click="selected = node.path"
             >
-              <UButton
+              <Button
                 v-if="node.path"
-                variant="ghost"
-                size="xs"
                 class="text-dimmed"
-                :icon="loading.has(node.path) ? 'i-lucide-loader-circle' : expanded.has(node.path) ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
                 :aria-label="expanded.has(node.path) ? `Collapse ${consoleFolderName(node.path)}` : `Expand ${consoleFolderName(node.path)}`"
+                data-variant="ghost"
+                data-size="xs"
+                data-square
                 @click.stop="toggle(node.path)"
-              />
+              >
+                <Icon :name="loading.has(node.path) ? 'i-lucide-loader-circle' : expanded.has(node.path) ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" data-slot="leadingIcon" />
+              </Button>
               <span v-else class="w-1" />
               <Icon :name="node.path ? 'i-lucide-folder' : 'i-lucide-images'" class="size-4 shrink-0 opacity-70" aria-hidden="true" />
               <span class="truncate">{{ consoleFolderName(node.path) }}</span>
@@ -153,8 +156,8 @@ defineExpose({
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton variant="ghost" label="Cancel" @click="open = false" />
-        <UButton type="submit" form="vitehub-media-move" :label="props.name !== undefined && selected === folder ? 'Rename' : 'Move'" :disabled="unchanged" :loading="busy" />
+        <Button data-variant="ghost" data-size="sm" @click="open = false"><span data-slot="label">Cancel</span></Button>
+        <Button form="vitehub-media-move" data-variant="solid" data-size="sm" type="submit" :disabled="unchanged || busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ props.name !== undefined && selected === folder ? 'Rename' : 'Move' }}</span></Button>
       </div>
     </template>
   </UModal>

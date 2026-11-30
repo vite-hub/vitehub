@@ -473,7 +473,7 @@ describe("framework package contract", () => {
     expect(consolePage).toContain(':loading="refreshing"');
     expect(consolePage).toContain("<template #loading />");
     expect(consolePage).toContain('status === "completed" || status === "failed" || status === "cancelled"');
-    expect(consolePage).toContain('label="Load older sessions"');
+    expect(consolePage).toContain('<span data-slot="label">Load older sessions</span>');
     expect(consolePage).not.toContain('@end-reached="list.loadMore()"');
     expect(consolePage).toContain(':loading="list.isLoading.value || list.isLoadingMore.value"');
     expect(consolePage).toContain("immediate: pageVisible.value && !isUsageRoute.value");
@@ -519,7 +519,7 @@ describe("framework package contract", () => {
     );
     expect(consoleSessionLoading).toContain(":role=\"props.error ? 'alert' : 'status'\"");
     expect(consoleSessionLoading).toContain("surface === 'inspector'");
-    expect(consoleSessionLoading).toContain('icon="i-lucide-panel-right-close"');
+    expect(consoleSessionLoading).toContain('name="i-lucide-panel-right-close"');
     expect(consoleSessionLoading).toContain(':disabled="!props.maximizable"');
     expect(consoleSessionLoading).toContain('class="session-inspector__header"');
     expect(consoleSessionLoading).toContain("emit('toggleMaximized')");
@@ -529,7 +529,7 @@ describe("framework package contract", () => {
     );
     // The AgentSession panel is the only panel, so its inspector surfaces do not maximize.
     expect(consoleAgentSession).toContain(':maximizable="false"');
-    expect(consoleSessionNavbar).toContain('data-slot="session-details-toggle"');
+    expect(consoleSessionNavbar).toContain('data-part="session-details-toggle"');
     expect(consoleSessionNavbar).toContain(':disabled="!hasSelection"');
     expect(consoleSessionNavbar).toContain('icon: "i-lucide-github"');
     expect(consoleSessionNavbar).toContain('label: "Open on GitHub"');
@@ -563,7 +563,7 @@ describe("framework package contract", () => {
     expect(sessionInspector).toContain('if (tab.value === "workspace") void loadWorkspace();');
     expect(sessionInspector).toContain("workspaceLoading.value = false;");
     expect(sessionInspector).toContain("workspaceRequest = undefined;");
-    expect(sessionInspector).toMatch(/<UButton\s+v-if="props.workspaceBase"/);
+    expect(sessionInspector).toMatch(/<Button\s+v-if="props.workspaceBase"/);
     expect(sessionInspector).toMatch(
       /const invocationId = props\.invocation\.id;[\s\S]*?if \(!workspace\.value\) await loadWorkspace\(\);[\s\S]*?if \(props\.invocation\.id !== invocationId\) return;/,
     );
@@ -579,7 +579,7 @@ describe("framework package contract", () => {
     expect(sessionInspector).toContain('<TabsList class="session-inspector__tablist">');
     expect(sessionInspector).toContain('import { Tabs, TabsList, TabsTab } from "@ui-sdk/vue/tabs";');
     expect(sessionInspector).toMatch(
-      /<TabsTab[\s\S]*?<\/TabsTab>[\s\S]*?<UButton[\s\S]*?:aria-label="`Close \$\{item\.label\}`"/,
+      /<TabsTab[\s\S]*?<\/TabsTab>[\s\S]*?<Button[\s\S]*?:aria-label="`Close \$\{item\.label\}`"/,
     );
     expect(sessionInspector).not.toContain('<template #leading="{ item }">');
     expect(sessionInspector).not.toContain("scrollIntoView");
@@ -660,7 +660,7 @@ describe("framework package contract", () => {
     );
     expect(consolePage).toContain("encodeAgentRouteParam(agentName)");
     expect(consolePage).toContain("decodeAgentRouteParam(route.params.agent)");
-    expect(consoleSessionNavbar).toContain('data-slot="mobile-session-navigation"');
+    expect(consoleSessionNavbar).toContain('data-part="mobile-session-navigation"');
     expect(consolePage).toContain('window.matchMedia("(min-width: 981px)")');
     expect(consolePage).toContain("root: 'md:flex'");
     expect(consolePage).toContain("content: 'md:hidden w-[calc(100vw-0.75rem)] max-w-none'");

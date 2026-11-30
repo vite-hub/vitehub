@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import * as v from "valibot";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/vue/dialog";
@@ -212,21 +213,28 @@ onBeforeUnmount(() => {
         </template>
         <template #right>
           <UTooltip text="Refresh logs">
-            <UButton
-              variant="ghost"
-              icon="i-lucide-refresh-cw"
+            <Button
               aria-label="Refresh logs"
-              :loading="loading"
+              data-variant="ghost"
+              data-size="sm"
+              data-square
+              :disabled="loading"
+              :aria-busy="loading || undefined"
               @click="load()"
-            />
+            >
+              <Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" />
+              <Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" />
+            </Button>
           </UTooltip>
           <!-- The label names the next action, so the button is not a pressed toggle. -->
-          <UButton
-            variant="ghost"
-            :icon="following ? 'i-lucide-pause' : 'i-lucide-play'"
+          <Button
+            data-variant="ghost"
+            data-size="sm"
             @click="following = !following"
-            >{{ following ? "Pause" : "Follow" }}</UButton
           >
+            <Icon :name="following ? 'i-lucide-pause' : 'i-lucide-play'" data-slot="leadingIcon" />
+            {{ following ? "Pause" : "Follow" }}
+          </Button>
         </template>
       </ConsolePageHeader>
       <ConsolePageToolbar>
@@ -313,9 +321,16 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div v-if="cursor && !following" class="p-3">
-            <UButton variant="ghost" :loading="loading" @click="load(true)"
-              >Load older events</UButton
+            <Button
+              data-variant="ghost"
+              data-size="sm"
+              :disabled="loading"
+              :aria-busy="loading || undefined"
+              @click="load(true)"
             >
+              <Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" />
+              Load older events
+            </Button>
           </div>
         </section>
         <DefineDetails v-slot="{ heading }">

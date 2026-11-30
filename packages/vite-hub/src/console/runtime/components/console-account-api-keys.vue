@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle, CopyButton } from "@vite-hub/ui";
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 
@@ -132,13 +133,13 @@ function detail(key: ConsoleApiKey): string {
           <span class="truncate text-xs text-muted">{{ detail(key) }}</span>
         </span>
         <UTooltip text="Revoke key">
-          <UButton icon="i-lucide-trash-2" size="xs" color="neutral" variant="ghost" :aria-label="`Revoke the API key ${key.name}`" @click="revoking = key" />
+          <Button :aria-label="`Revoke the API key ${key.name}`" data-variant="ghost" data-size="xs" data-square @click="revoking = key"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /></Button>
         </UTooltip>
       </li>
     </ul>
     <div v-if="loadProblem" role="alert" class="flex items-center gap-2 text-[13px] text-error">
       The API keys did not load.
-      <UButton size="xs" color="neutral" variant="ghost" label="Retry" @click="load()" />
+      <Button data-variant="ghost" data-size="xs" @click="load()"><span data-slot="label">Retry</span></Button>
     </div>
     <div class="mt-5 grid gap-2">
       <p class="text-sm text-pretty text-muted">The CLI makes its own key when it signs in.</p>
@@ -155,7 +156,7 @@ function detail(key: ConsoleApiKey): string {
       </ConsoleCopyPrompt>
     </div>
     <template v-if="team" #action>
-      <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-plus" label="Create a key" @click="creating = true" />
+      <Button data-variant="outline" data-size="sm" @click="creating = true"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Create a key</span></Button>
     </template>
 
     <UModal
@@ -188,11 +189,11 @@ function detail(key: ConsoleApiKey): string {
       <template #footer>
         <div class="flex w-full justify-end gap-2">
           <template v-if="created">
-            <UButton label="Done" @click="creating = false" />
+            <Button data-variant="solid" data-size="sm" @click="creating = false"><span data-slot="label">Done</span></Button>
           </template>
           <template v-else>
-            <UButton color="neutral" variant="ghost" label="Cancel" :disabled="createBusy" @click="creating = false" />
-            <UButton type="submit" form="vitehub-api-key-create" label="Create key" :loading="createBusy" />
+            <Button data-variant="ghost" data-size="sm" :disabled="createBusy" @click="creating = false"><span data-slot="label">Cancel</span></Button>
+            <Button form="vitehub-api-key-create" data-variant="solid" data-size="sm" type="submit" :disabled="createBusy" :aria-busy="createBusy || undefined"><Icon v-if="createBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create key</span></Button>
           </template>
         </div>
       </template>
@@ -208,8 +209,8 @@ function detail(key: ConsoleApiKey): string {
     >
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <UButton color="neutral" variant="ghost" label="Cancel" :disabled="revokeBusy" @click="revoking = undefined" />
-          <UButton color="error" label="Revoke key" :loading="revokeBusy" @click="revoke" />
+          <Button data-variant="ghost" data-size="sm" :disabled="revokeBusy" @click="revoking = undefined"><span data-slot="label">Cancel</span></Button>
+          <Button data-variant="solid" data-color="error" data-size="sm" :disabled="revokeBusy" :aria-busy="revokeBusy || undefined" @click="revoke"><Icon v-if="revokeBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Revoke key</span></Button>
         </div>
       </template>
     </UModal>

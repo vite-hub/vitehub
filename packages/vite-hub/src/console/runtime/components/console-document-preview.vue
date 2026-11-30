@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 import {
@@ -347,9 +348,9 @@ onBeforeUnmount(() => {
 <template>
   <section class="flex min-h-0 min-w-0 flex-col bg-default" aria-label="Page preview">
     <div class="flex h-11 shrink-0 items-center gap-1.5 border-b border-default px-2 sm:px-3">
-      <UButton v-if="overlay" variant="ghost" icon="i-lucide-arrow-left" label="Editor" @click="emit('close')" />
+      <Button v-if="overlay" data-variant="ghost" data-size="sm" @click="emit('close')"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /><span data-slot="label">Editor</span></Button>
       <UTooltip text="Reload" :content="{ side: 'bottom' }">
-        <UButton variant="ghost" icon="i-lucide-rotate-cw" aria-label="Reload the preview" :loading="loading" @click="render" />
+        <Button aria-label="Reload the preview" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="render"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-rotate-cw" data-slot="leadingIcon" /></Button>
       </UTooltip>
       <div class="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md bg-elevated px-2.5">
         <Icon :name="view === 'published' ? 'i-lucide-globe' : 'i-lucide-eye'" class="size-3.5 shrink-0 text-dimmed" aria-hidden="true" />
@@ -371,16 +372,16 @@ onBeforeUnmount(() => {
         </template>
       </UTabs>
       <UTooltip text="Open in a new tab" :content="{ side: 'bottom' }">
-        <UButton variant="ghost" icon="i-lucide-external-link" aria-label="Open the preview in a new tab" @click="openInTab" />
+        <Button aria-label="Open the preview in a new tab" data-variant="ghost" data-size="sm" data-square @click="openInTab"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /></Button>
       </UTooltip>
       <UTooltip v-if="!overlay" text="Close the preview" :content="{ side: 'bottom' }">
-        <UButton variant="ghost" icon="i-lucide-x" aria-label="Close the preview" @click="emit('close')" />
+        <Button aria-label="Close the preview" data-variant="ghost" data-size="sm" data-square @click="emit('close')"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
       </UTooltip>
     </div>
     <div class="relative min-h-0 flex-1 overflow-auto" :class="viewport === 'mobile' ? 'bg-elevated px-4 py-5' : ''">
       <div v-if="failure" class="grid justify-items-start gap-3 p-6" role="alert">
         <p class="text-sm text-muted">{{ failure }}</p>
-        <UButton variant="outline" label="Retry" @click="render" />
+        <Button data-variant="outline" data-size="sm" @click="render"><span data-slot="label">Retry</span></Button>
       </div>
       <!-- The site's own page shows on the browser's default light canvas, whatever the Console theme. -->
       <div

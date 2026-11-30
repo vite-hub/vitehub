@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref, watch } from "vue";
 
 import { cancelConsoleInvocation } from "../client/invocation";
+import Icon from "./console-icon.vue";
 
 const props = defineProps<{
   apiBase: string;
@@ -75,15 +77,18 @@ async function cancelInvocation(): Promise<void> {
     :title="error ?? notice"
   >{{ error ?? notice }}</span>
   <UTooltip :text="label">
-    <UButton
-      data-slot="session-cancel"
-      icon="i-lucide-circle-stop"
-      variant="ghost"
-      size="xs"
-      :loading="pending"
-      :disabled="pending || (!terminal && cancelRequested)"
+    <Button
+      data-part="session-cancel"
       :aria-label="label"
+      data-variant="ghost"
+      data-size="xs"
+      data-square
+      :disabled="(pending || (!terminal && cancelRequested)) || pending"
+      :aria-busy="pending || undefined"
       @click="cancelInvocation"
-    />
+    >
+      <Icon v-if="pending" name="i-lucide-loader-circle" data-slot="spinner" />
+      <Icon v-else name="i-lucide-circle-stop" data-slot="leadingIcon" />
+    </Button>
   </UTooltip>
 </template>

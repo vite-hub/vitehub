@@ -8,10 +8,6 @@ import ConsoleDocumentPreview from "../src/console/runtime/components/console-do
 import type { ConsoleDocumentPreview as PreviewToken, ConsoleDocumentsClient } from "../src/console/runtime/client/documents"
 import type { ConsolePreviewDocument } from "../src/console/runtime/client/preview"
 
-const UButton = defineComponent({
-  props: { label: String, loading: Boolean },
-  setup: props => () => h("button", { "data-loading": props.loading ? "" : undefined }, props.label),
-})
 // The happy-dom environment provides the document. Browser types stay local to this test.
 const document: { body: { innerHTML: string }, querySelector(selector: string): unknown } = Reflect.get(globalThis, "document")
 interface SubmittedForm { target: string, isConnected: boolean, querySelector(selector: string): { value: string } | null }
@@ -25,7 +21,7 @@ const UTabs = defineComponent({
     h("button", { role: "tab", "aria-selected": String(item.value === props.modelValue), onClick: () => emit("update:modelValue", item.value) }, item.label ?? item.name))),
 })
 
-const stubs = { UBadge: true, UButton, UTabs, UTooltip: { template: "<slot />" }, UIcon: true }
+const stubs = { UBadge: true, UTabs, UTooltip: { template: "<slot />" }, UIcon: true }
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -97,7 +93,7 @@ async function load(wrapper: ReturnType<typeof setup>["wrapper"], name: string) 
   await flushPromises()
 }
 
-const loading = (wrapper: ReturnType<typeof setup>["wrapper"]) => wrapper.get('[aria-label="Reload the preview"]').attributes("data-loading") !== undefined
+const loading = (wrapper: ReturnType<typeof setup>["wrapper"]) => wrapper.get('[aria-label="Reload the preview"]').attributes("aria-busy") === "true"
 
 describe("Console document preview renders", () => {
   it("drops a draft render whose token arrives after the switch to Published", async () => {

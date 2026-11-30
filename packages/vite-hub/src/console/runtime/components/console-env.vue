@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { CopyButton, Status } from "@vite-hub/ui";
 import type { ServerEnvDescriptionEntry } from "@vite-hub/env";
 import * as v from "valibot";
@@ -181,14 +182,17 @@ onBeforeUnmount(() => request?.abort());
     <UDashboardPanel id="env">
       <ConsolePageHeader title="Env" :toggle="false">
         <template #right>
-          <UButton
-            icon="i-lucide-heart-pulse"
-            label="Check status"
-            variant="ghost"
-            :loading="checking"
-            :disabled="loading"
+          <Button
+            data-variant="ghost"
+            data-size="sm"
+            :disabled="loading || checking"
+            :aria-busy="checking || undefined"
             @click="refresh()"
-          />
+          >
+            <Icon v-if="checking" name="i-lucide-loader-circle" data-slot="spinner" />
+            <Icon v-else name="i-lucide-heart-pulse" data-slot="leadingIcon" />
+            <span data-slot="label">Check status</span>
+          </Button>
         </template>
       </ConsolePageHeader>
       <ConsolePageToolbar v-if="entries.length" width="page">
@@ -209,16 +213,16 @@ onBeforeUnmount(() => request?.abort());
         <div class="ms-auto flex items-center gap-3 text-xs text-muted tabular-nums" aria-live="polite">
           <span v-if="statusFailed" role="alert" class="text-error">Could not check status. Try again.</span>
           <span v-else-if="statusUnavailable">This app cannot check status. Update vite-hub.</span>
-          <UButton
+          <Button
             v-else-if="statuses && blockingCount"
-            color="neutral"
-            variant="outline"
             :class="attentionOnly ? 'bg-elevated' : undefined"
             :aria-pressed="attentionOnly"
+            data-variant="outline"
+            data-size="sm"
             @click="attentionOnly = !attentionOnly"
           >
             <Status :label="`${blockingCount} blocked`" tone="error" />
-          </UButton>
+          </Button>
           <Status v-else-if="statuses" label="All values resolve" tone="success" />
           <span v-if="checkedTime && !checking && !statusFailed" class="text-dimmed max-sm:hidden">Checked at {{ checkedTime }}</span>
           <span class="max-sm:hidden">{{ summary }}</span>

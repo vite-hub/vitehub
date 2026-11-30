@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { Status } from "@vite-hub/ui";
 import { computed, ref } from "vue";
 
 import { consoleErrorMessage, consoleRevisionLabel as label, consoleRevisionTone as tone, groupConsoleRevisionRuns } from "../client/documents";
 import { consoleInitials, dayLabel } from "../client/format";
+import Icon from "./console-icon.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 
 import type { ConsoleDocumentRevision, ConsoleRevisionRun } from "../client/documents";
@@ -83,36 +85,38 @@ function toggle(run: ConsoleRevisionRun): void {
                 </span>
                 <span class="text-xs text-muted"><ConsoleRelativeTime :value="run.revisions[0]!.createdAt" /></span>
               </button>
-              <UButton
+              <Button
                 v-if="run.revisions.length > 1"
-                variant="ghost"
-                size="xs"
                 class="me-1"
-                :icon="expanded.has(key(run.revisions[0]!)) ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
                 :aria-label="expanded.has(key(run.revisions[0]!)) ? 'Hide each save' : `Show each of ${run.revisions.length} saves`"
                 :aria-expanded="expanded.has(key(run.revisions[0]!))"
+                data-variant="ghost"
+                data-size="xs"
+                data-square
                 @click="toggle(run)"
-              />
+              >
+                <Icon :name="expanded.has(key(run.revisions[0]!)) ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" data-slot="leadingIcon" />
+              </Button>
             </div>
             <ol v-if="expanded.has(key(run.revisions[0]!))" class="ms-4 grid border-s border-default ps-2">
               <li v-for="revision in run.revisions" :key="key(revision)">
-                <UButton
-                  variant="ghost"
-                  size="xs"
-                  class="w-full justify-between"
+                <Button
                   :class="{ 'bg-elevated text-highlighted': selected === revision.id }"
+                  class="w-full justify-between"
                   :aria-current="selected === revision.id ? 'true' : undefined"
+                  data-variant="ghost"
+                  data-size="xs"
                   @click="emit('open', revision)"
                 >
                   <span class="font-mono">{{ revision.id.slice(0, 7) }}</span>
                   <ConsoleRelativeTime :value="revision.createdAt" />
-                </UButton>
+                </Button>
               </li>
             </ol>
           </li>
         </ol>
       </section>
     </template>
-    <UButton v-if="cursor" class="justify-self-start" variant="outline" size="xs" label="Older versions" :loading="loading" @click="emit('more')" />
+    <Button v-if="cursor" class="justify-self-start" data-variant="outline" data-size="xs" :disabled="loading" :aria-busy="loading || undefined" @click="emit('more')"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Older versions</span></Button>
   </div>
 </template>

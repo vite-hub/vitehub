@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { consoleDateTime } from "../client/format";
+import { Button } from "@ui-sdk/vue/button";
 import { inlineChannelArchiveMedia } from "@vite-hub/internal/channel-archive";
 import { ChatMessage, Status } from "@vite-hub/ui";
 import type { UIMessage } from "ai";
@@ -420,13 +421,13 @@ onBeforeUnmount(() => {
     <UDashboardPanel id="channels-conversation">
       <ConsolePageHeader title="Channels" :description="selectedThread ?? selected?.channel" :toggle="false">
         <template #right>
-          <UButton v-if="selected?.simulator" label="Open chat" icon="i-lucide-external-link" size="sm" variant="outline" color="neutral" :href="selected.simulator" external target="_blank" rel="noopener" />
+          <a v-if="selected?.simulator" data-slot="button" data-variant="outline" data-size="sm" :href="selected.simulator" target="_blank" rel="noopener"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Open chat</span></a>
           <template v-if="selectedThread">
-            <UButton label="Markdown" icon="i-lucide-download" variant="outline" :loading="downloading === 'markdown'" :disabled="Boolean(downloading)" @click="download('markdown')" />
-            <UButton label="JSON" icon="i-lucide-download" variant="outline" :loading="downloading === 'json'" :disabled="Boolean(downloading)" @click="download('json')" />
+            <Button data-variant="outline" data-size="sm" :disabled="(Boolean(downloading)) || (downloading === 'markdown')" :aria-busy="(downloading === 'markdown') || undefined" @click="download('markdown')"><Icon v-if="downloading === 'markdown'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-download" data-slot="leadingIcon" /><span data-slot="label">Markdown</span></Button>
+            <Button data-variant="outline" data-size="sm" :disabled="(Boolean(downloading)) || (downloading === 'json')" :aria-busy="(downloading === 'json') || undefined" @click="download('json')"><Icon v-if="downloading === 'json'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-download" data-slot="leadingIcon" /><span data-slot="label">JSON</span></Button>
           </template>
           <UTooltip text="Refresh">
-            <UButton aria-label="Refresh" icon="i-lucide-refresh-cw" variant="ghost" :loading="channelsLoading || threadsLoading || messagesLoading || deliveriesLoading" @click="loadChannels" />
+            <Button aria-label="Refresh" data-variant="ghost" data-size="sm" data-square :disabled="channelsLoading || threadsLoading || messagesLoading || deliveriesLoading" :aria-busy="(channelsLoading || threadsLoading || messagesLoading || deliveriesLoading) || undefined" @click="loadChannels"><Icon v-if="channelsLoading || threadsLoading || messagesLoading || deliveriesLoading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </UTooltip>
         </template>
       </ConsolePageHeader>
@@ -500,7 +501,7 @@ onBeforeUnmount(() => {
                   </span>
                 </span>
               </button>
-              <UButton v-if="threadsCursor" class="mt-1 self-start" label="Load more" variant="ghost" :loading="threadsLoading" @click="loadThreads('append')" />
+              <Button v-if="threadsCursor" class="mt-1 self-start" data-variant="ghost" data-size="sm" :disabled="threadsLoading" :aria-busy="threadsLoading || undefined" @click="loadThreads('append')"><Icon v-if="threadsLoading" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Load more</span></Button>
             </template>
             <UEmpty v-else variant="naked" size="xs" icon="i-lucide-messages-square" title="No conversations yet" description="A thread shows here after an Agent answers in it." />
           </template>
@@ -582,7 +583,7 @@ onBeforeUnmount(() => {
               </ChatMessage>
             </li>
             <li v-if="messagesCursor" class="self-center">
-              <UButton label="Load more" variant="ghost" :loading="messagesLoading" @click="loadMessages(true)" />
+              <Button data-variant="ghost" data-size="sm" :disabled="messagesLoading" :aria-busy="messagesLoading || undefined" @click="loadMessages(true)"><Icon v-if="messagesLoading" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Load more</span></Button>
             </li>
           </ol>
         </section>

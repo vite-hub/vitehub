@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { consoleTimeOfDay } from "../client/format";
 import { Time, today } from "@internationalized/date";
+import { Button } from "@ui-sdk/vue/button";
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { AvatarStack, ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel, CopyButton, Status, StatusIndicator, StatusLabel, useCopy } from "@vite-hub/ui";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
@@ -2103,14 +2104,14 @@ const menuItems = computed(() => [[
         <span class="me-1 hidden lg:inline-flex"><Status label="Can't check who else is editing" /></span>
       </UTooltip>
       <span class="me-1 inline-flex" role="status" aria-live="polite">
-        <UButton
+        <Button
           v-if="headerStatus?.action && !savingVisible"
-          variant="ghost"
-          size="xs"
+          data-variant="ghost"
+          data-size="xs"
           @click="onHeaderAction(headerStatus.action)"
         >
           <Status :label="headerStatus.label" :tone="headerStatus.tone" class="underline decoration-dotted underline-offset-4" />
-        </UButton>
+        </Button>
         <UTooltip v-else-if="headerStatus" :text="creating ? 'Create saves the first draft' : 'Drafts save as you type. ⌘S saves now.'" :content="{ side: 'bottom' }">
           <!-- On a phone only the dot shows, so the title keeps its place. Screen readers still hear the label. -->
           <Status :tone="headerStatus.tone" :pulse="headerStatus.pending">
@@ -2127,36 +2128,45 @@ const menuItems = computed(() => [[
         :content="{ align: 'end' }"
         :ui="{ content: 'w-72', itemDescription: 'whitespace-normal!' }"
       >
-        <UButton
-          variant="ghost"
-          :icon="local ? 'i-lucide-laptop' : 'i-lucide-users'"
-          trailing-icon="i-lucide-chevron-down"
+        <Button
           :aria-label="`Editing: ${local ? 'Local only' : 'Collaborative'}`"
-          :loading="applyingLocal"
+          data-variant="ghost"
+          data-size="sm"
+          :disabled="applyingLocal"
+          :aria-busy="applyingLocal || undefined"
         >
+          <Icon v-if="applyingLocal" name="i-lucide-loader-circle" data-slot="spinner" />
           <span class="hidden sm:inline">{{ local ? "Local only" : "Collaborative" }}</span>
-        </UButton>
+          <Icon name="i-lucide-chevron-down" data-slot="trailingIcon" />
+        </Button>
       </UDropdownMenu>
       <!-- The preview frame shows pages of the Console origin. A Console on another origin opens the page in a new tab. -->
       <UTooltip v-if="remote && base && !creating && !missing && !locale" :text="base.url ? 'Open the page with the saved draft in a new tab' : 'Set url on the collection to preview its pages'" :content="{ side: 'bottom' }">
-        <UButton
-          variant="ghost"
-          icon="i-lucide-external-link"
+        <Button
           aria-label="Open the preview in a new tab"
-          :disabled="!base.url"
-          :loading="openingPreview"
+          data-variant="ghost"
+          data-size="sm"
+          data-square
+          :disabled="!base.url || openingPreview"
+          :aria-busy="openingPreview || undefined"
           @click="openPreviewTab"
-        />
+        >
+          <Icon v-if="openingPreview" name="i-lucide-loader-circle" data-slot="spinner" />
+          <Icon v-else name="i-lucide-external-link" data-slot="leadingIcon" />
+        </Button>
       </UTooltip>
       <UTooltip v-if="!remote && base && !creating && !missing && !locale" :text="previewUrl ? 'Preview the page' : 'Set url on the collection to preview its pages'" :content="{ side: 'bottom' }">
-        <UButton
-          variant="ghost"
-          icon="i-lucide-app-window"
+        <Button
           aria-label="Preview the page"
           :aria-pressed="previewOpen"
+          data-variant="ghost"
+          data-size="sm"
+          data-square
           :disabled="!previewUrl"
           @click="setPreview(!previewOpen)"
-        />
+        >
+          <Icon name="i-lucide-app-window" data-slot="leadingIcon" />
+        </Button>
       </UTooltip>
       <UTooltip
         v-if="hasBody && !creating && !loading && !missing && !deleted && !loadError"
@@ -2173,17 +2183,22 @@ const menuItems = computed(() => [[
           aria-label="Editing mode"
         />
       </UTooltip>
-      <UButton v-if="creating && canWrite" label="Create" :loading="saving" @click="save()" />
+      <Button v-if="creating && canWrite" data-variant="solid" data-size="sm" :disabled="saving" :aria-busy="saving || undefined" @click="save()"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create</span></Button>
       <!-- A split button: Publish now, or Schedule… from the arrow. A deleted document publishes its deletion now only. -->
       <UFieldGroup v-else-if="publishable">
         <UTooltip :text="errorCount ? consoleFixFieldsLabel(errorCount) : undefined" :disabled="!errorCount" :content="{ side: 'bottom' }">
-          <UButton
-            :label="state === 'deleted' ? 'Publish deletion' : local ? 'Publish shared draft' : 'Publish'"
-            :loading="publishing"
-            :disabled="Boolean(conflict) || scheduling || Boolean(errorCount)"
+          <Button
+            class="not-only:first:rounded-e-none not-only:last:rounded-s-none not-last:not-first:rounded-none focus-visible:z-[1]"
             :aria-description="errorCount ? consoleFixFieldsLabel(errorCount) : undefined"
+            data-variant="solid"
+            data-size="sm"
+            :disabled="(Boolean(conflict) || scheduling || Boolean(errorCount)) || publishing"
+            :aria-busy="publishing || undefined"
             @click="publish"
-          />
+          >
+            <Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" />
+            <span data-slot="label">{{ state === 'deleted' ? 'Publish deletion' : local ? 'Publish shared draft' : 'Publish' }}</span>
+          </Button>
         </UTooltip>
         <UDropdownMenu
           v-if="state !== 'deleted' && !local && !locale"
@@ -2191,21 +2206,24 @@ const menuItems = computed(() => [[
           :content="{ align: 'end' }"
           :ui="{ content: 'max-w-72', itemDescription: 'whitespace-normal!' }"
         >
-          <UButton icon="i-lucide-chevron-down" aria-label="More publish options" :disabled="Boolean(conflict) || publishing || Boolean(errorCount)" :loading="scheduling" class="border-s border-(--ui-bg)/25" />
+          <Button class="border-s border-(--ui-bg)/25 not-only:first:rounded-e-none not-only:last:rounded-s-none not-last:not-first:rounded-none focus-visible:z-[1]" aria-label="More publish options" data-variant="solid" data-size="sm" data-square :disabled="(Boolean(conflict) || publishing || Boolean(errorCount)) || scheduling" :aria-busy="scheduling || undefined"><Icon v-if="scheduling" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-chevron-down" data-slot="leadingIcon" /></Button>
         </UDropdownMenu>
       </UFieldGroup>
       <UTooltip v-if="!creating && !missing" text="Outline and history" :content="{ side: 'bottom' }">
-        <UButton
+        <Button
           class="hidden lg:inline-flex"
-          variant="ghost"
-          icon="i-lucide-panel-right"
           aria-label="Toggle the side panel"
           :aria-pressed="Boolean(panel)"
+          data-variant="ghost"
+          data-size="sm"
+          data-square
           @click="setPanel(panel ? undefined : hasBody ? 'outline' : 'history')"
-        />
+        >
+          <Icon name="i-lucide-panel-right" data-slot="leadingIcon" />
+        </Button>
       </UTooltip>
       <UDropdownMenu v-if="!missing" :items="menuItems" :content="{ align: 'end' }">
-        <UButton variant="ghost" icon="i-lucide-ellipsis" aria-label="More actions" />
+        <Button aria-label="More actions" data-variant="ghost" data-size="sm" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
       </UDropdownMenu>
     </template>
   </ConsolePageHeader>
@@ -2260,8 +2278,8 @@ const menuItems = computed(() => [[
           </template>
           <template #actions>
             <CopyButton v-if="sharedGone" :value="localText" size="xs" label="Copy" aria-label="Copy your local edits" />
-            <UButton size="xs" variant="ghost" label="Discard…" :disabled="(!localChanged && !sharedGone) || applyingLocal" @click="localExitOpen = true" />
-            <UButton size="xs" variant="outline" label="Apply to shared draft" :disabled="!localChanged && !sharedGone" :loading="applyingLocal" @click="applyLocal()" />
+            <Button data-variant="ghost" data-size="xs" :disabled="(!localChanged && !sharedGone) || applyingLocal" @click="localExitOpen = true"><span data-slot="label">Discard…</span></Button>
+            <Button data-variant="outline" data-size="xs" :disabled="(!localChanged && !sharedGone) || applyingLocal" :aria-busy="applyingLocal || undefined" @click="applyLocal()"><Icon v-if="applyingLocal" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Apply to shared draft</span></Button>
           </template>
         </UAlert>
         <UAlert
@@ -2279,22 +2297,22 @@ const menuItems = computed(() => [[
           </template>
           <template v-if="leaseMode === 'blocked' || leaseMode === 'taken' || leaseMode === 'left'" #actions>
             <template v-if="leaseMode === 'blocked'">
-              <UButton v-if="holderLive && liveDefinition" size="xs" variant="outline" label="Join" @click="joinLive" />
-              <UButton v-else-if="!holderLive" size="xs" variant="outline" label="Take over" @click="takeOver" />
+              <Button v-if="holderLive && liveDefinition" data-variant="outline" data-size="xs" @click="joinLive"><span data-slot="label">Join</span></Button>
+              <Button v-else-if="!holderLive" data-variant="outline" data-size="xs" @click="takeOver"><span data-slot="label">Take over</span></Button>
             </template>
             <template v-else-if="leaseMode === 'taken'">
               <CopyButton v-if="refusedEdits" :value="unsavedText" size="xs" label="Copy unsaved edits" />
-              <UButton size="xs" variant="ghost" label="Compare" @click="compareWithHolder" />
-              <UButton size="xs" variant="outline" label="Take back" @click="takeOver" />
+              <Button data-variant="ghost" data-size="xs" @click="compareWithHolder"><span data-slot="label">Compare</span></Button>
+              <Button data-variant="outline" data-size="xs" @click="takeOver"><span data-slot="label">Take back</span></Button>
             </template>
-            <UButton v-else size="xs" variant="outline" label="Reload and edit" @click="reloadAndEdit" />
+            <Button v-else data-variant="outline" data-size="xs" @click="reloadAndEdit"><span data-slot="label">Reload and edit</span></Button>
           </template>
         </UAlert>
         <div v-if="translationNote" class="mb-6 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md px-3 py-2 text-[13px] ring-1 ring-default ring-inset" role="status">
           <Icon name="i-lucide-languages" class="size-4 shrink-0 text-muted" aria-hidden="true" />
           <span class="min-w-0 flex-1 text-default">{{ translationNote }}</span>
-          <UButton v-if="sourceLocale" size="xs" variant="outline" :label="`Open ${consoleLocaleName(sourceLocale)}`" :to="localeRoute(sourceLocale)" />
-          <UButton v-if="stale && canWrite && sourceClient" size="xs" variant="outline" label="Mark as up to date" @click="openMarkCurrent()" />
+          <RouterLink v-if="sourceLocale" data-slot="button" data-variant="outline" data-size="xs" :to="localeRoute(sourceLocale)"><span data-slot="label">{{ `Open ${consoleLocaleName(sourceLocale)}` }}</span></RouterLink>
+          <Button v-if="stale && canWrite && sourceClient" data-variant="outline" data-size="xs" @click="openMarkCurrent()"><span data-slot="label">Mark as up to date</span></Button>
         </div>
         <p v-if="!canWrite" class="mb-6 flex items-center gap-2 text-[13px] text-muted">
           <Icon name="i-lucide-lock" class="size-4 shrink-0" aria-hidden="true" />
@@ -2452,21 +2470,22 @@ const menuItems = computed(() => [[
     <aside v-if="panel && !creating && !missing" class="hidden w-72 shrink-0 flex-col border-s border-default lg:flex" aria-label="Side panel">
       <div class="flex h-11 shrink-0 items-end gap-1 border-b border-default px-2">
         <UTabs v-model="panelTab" :items="panelItems" :content="false" class="min-w-0" aria-label="Side panel" />
-        <UButton class="ms-auto self-center" size="xs" variant="ghost" icon="i-lucide-x" aria-label="Close the side panel" @click="setPanel(undefined)" />
+        <Button class="ms-auto self-center" aria-label="Close the side panel" data-variant="ghost" data-size="xs" data-square @click="setPanel(undefined)"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto p-2">
         <nav v-if="panel === 'outline'" aria-label="Outline">
           <UEmpty v-if="!outline.length" variant="naked" size="sm" icon="i-lucide-list-tree" title="No headings yet" description="Headings in the body show here." />
           <ol v-else class="grid">
             <li v-for="heading in outline" :key="`${heading.pos}`">
-              <UButton
-                variant="ghost"
-                size="xs"
+              <Button
                 class="w-full"
                 :style="{ paddingInlineStart: `${0.5 + (heading.level - 1) * 0.75}rem` }"
-                :label="heading.text"
+                data-variant="ghost"
+                data-size="xs"
                 @click="bodyEditor?.scrollTo(heading.pos)"
-              />
+              >
+                <span data-slot="label">{{ heading.text }}</span>
+              </Button>
             </li>
           </ol>
         </nav>
@@ -2547,9 +2566,9 @@ const menuItems = computed(() => [[
     </template>
     <template #footer>
       <div class="flex w-full flex-wrap justify-end gap-2">
-        <UButton variant="ghost" label="Keep editing" @click="conflictOpen = false" />
-        <UButton variant="outline" label="Load theirs" @click="useTheirs" />
-        <UButton color="error" label="Overwrite with mine" :loading="saving" @click="keepMine" />
+        <Button data-variant="ghost" data-size="sm" @click="conflictOpen = false"><span data-slot="label">Keep editing</span></Button>
+        <Button data-variant="outline" data-size="sm" @click="useTheirs"><span data-slot="label">Load theirs</span></Button>
+        <Button data-variant="solid" data-color="error" data-size="sm" :disabled="saving" :aria-busy="saving || undefined" @click="keepMine"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Overwrite with mine</span></Button>
       </div>
     </template>
   </UModal>
@@ -2566,9 +2585,9 @@ const menuItems = computed(() => [[
     </template>
     <template #footer>
       <div class="flex w-full flex-wrap justify-end gap-2">
-        <UButton variant="ghost" label="Keep editing locally" @click="localExitOpen = false" />
-        <UButton color="error" variant="outline" label="Discard local edits" :disabled="applyingLocal" @click="discardLocal" />
-        <UButton label="Apply to shared draft" :loading="applyingLocal" @click="applyLocal()" />
+        <Button data-variant="ghost" data-size="sm" @click="localExitOpen = false"><span data-slot="label">Keep editing locally</span></Button>
+        <Button data-variant="outline" data-color="error" data-size="sm" :disabled="applyingLocal" @click="discardLocal"><span data-slot="label">Discard local edits</span></Button>
+        <Button data-variant="solid" data-size="sm" :disabled="applyingLocal" :aria-busy="applyingLocal || undefined" @click="applyLocal()"><Icon v-if="applyingLocal" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Apply to shared draft</span></Button>
       </div>
     </template>
   </UModal>
@@ -2598,11 +2617,11 @@ const menuItems = computed(() => [[
     </template>
     <template #footer>
       <div class="flex w-full flex-wrap justify-end gap-2">
-        <UButton variant="ghost" label="Keep editing locally" @click="localConflict = undefined" />
-        <UButton v-if="localConflict && 'failed' in localConflict" label="Retry" :loading="readingConflict" @click="readLocalConflict" />
+        <Button data-variant="ghost" data-size="sm" @click="localConflict = undefined"><span data-slot="label">Keep editing locally</span></Button>
+        <Button v-if="localConflict && 'failed' in localConflict" data-variant="solid" data-size="sm" :disabled="readingConflict" :aria-busy="readingConflict || undefined" @click="readLocalConflict"><Icon v-if="readingConflict" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Retry</span></Button>
         <template v-else-if="localConflict">
-          <UButton variant="outline" label="Discard mine" :disabled="applyingLocal" @click="discardLocal" />
-          <UButton color="error" :label="localConflict.theirs ? 'Overwrite with mine' : 'Create again from mine'" :loading="applyingLocal" @click="applyLocal(localConflict.theirs?.digest ?? null)" />
+          <Button data-variant="outline" data-size="sm" :disabled="applyingLocal" @click="discardLocal"><span data-slot="label">Discard mine</span></Button>
+          <Button data-variant="solid" data-color="error" data-size="sm" :disabled="applyingLocal" :aria-busy="applyingLocal || undefined" @click="applyLocal(localConflict.theirs?.digest ?? null)"><Icon v-if="applyingLocal" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ localConflict.theirs ? 'Overwrite with mine' : 'Create again from mine' }}</span></Button>
         </template>
       </div>
     </template>
@@ -2632,8 +2651,8 @@ const menuItems = computed(() => [[
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton variant="ghost" label="Cancel" @click="sharedPublishOpen = false" />
-        <UButton label="Publish shared draft" :disabled="!sharedPublish?.draft" :loading="publishing" @click="publishShared" />
+        <Button data-variant="ghost" data-size="sm" @click="sharedPublishOpen = false"><span data-slot="label">Cancel</span></Button>
+        <Button data-variant="solid" data-size="sm" :disabled="!sharedPublish?.draft || publishing" :aria-busy="publishing || undefined" @click="publishShared"><Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Publish shared draft</span></Button>
       </div>
     </template>
   </UModal>
@@ -2649,7 +2668,7 @@ const menuItems = computed(() => [[
       <ConsoleLoading v-if="siteConflictLoading" label="Loading the site version…" />
       <div v-else-if="siteConflictError" class="grid justify-items-start gap-3">
         <p role="alert" class="text-sm text-muted">{{ siteConflictError }}</p>
-        <UButton variant="outline" label="Retry" @click="openSiteConflict(siteConflictShared)" />
+        <Button data-variant="outline" data-size="sm" @click="openSiteConflict(siteConflictShared)"><span data-slot="label">Retry</span></Button>
       </div>
       <div v-else-if="siteConflict" class="grid gap-3">
         <p class="text-xs text-muted">
@@ -2667,9 +2686,9 @@ const menuItems = computed(() => [[
     </template>
     <template #footer>
       <div class="flex w-full flex-wrap justify-end gap-2">
-        <UButton variant="ghost" label="Keep editing" @click="siteConflictOpen = false" />
-        <UButton v-if="siteConflict?.site" variant="outline" label="Use the site version" :loading="resolvingSite" @click="resolveSiteConflict('site')" />
-        <UButton :label="siteConflict?.shared ? 'Keep the shared draft' : 'Keep my draft'" :disabled="!siteConflict" :loading="resolvingSite" @click="resolveSiteConflict('draft')" />
+        <Button data-variant="ghost" data-size="sm" @click="siteConflictOpen = false"><span data-slot="label">Keep editing</span></Button>
+        <Button v-if="siteConflict?.site" data-variant="outline" data-size="sm" :disabled="resolvingSite" :aria-busy="resolvingSite || undefined" @click="resolveSiteConflict('site')"><Icon v-if="resolvingSite" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Use the site version</span></Button>
+        <Button data-variant="solid" data-size="sm" :disabled="!siteConflict || resolvingSite" :aria-busy="resolvingSite || undefined" @click="resolveSiteConflict('draft')"><Icon v-if="resolvingSite" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ siteConflict?.shared ? 'Keep the shared draft' : 'Keep my draft' }}</span></Button>
       </div>
     </template>
   </UModal>
@@ -2688,9 +2707,9 @@ const menuItems = computed(() => [[
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton variant="outline" label="Open read-only" @click="openReadOnly" />
-        <UButton v-if="canWrite && holderLive && liveDefinition" label="Join" @click="joinLive" />
-        <UButton v-else-if="canWrite && !holderLive" label="Take over" @click="takeOver" />
+        <Button data-variant="outline" data-size="sm" @click="openReadOnly"><span data-slot="label">Open read-only</span></Button>
+        <Button v-if="canWrite && holderLive && liveDefinition" data-variant="solid" data-size="sm" @click="joinLive"><span data-slot="label">Join</span></Button>
+        <Button v-else-if="canWrite && !holderLive" data-variant="solid" data-size="sm" @click="takeOver"><span data-slot="label">Take over</span></Button>
       </div>
     </template>
   </UModal>
@@ -2707,7 +2726,7 @@ const menuItems = computed(() => [[
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton variant="ghost" label="Close" @click="leaseCompareOpen = false" />
+        <Button data-variant="ghost" data-size="sm" @click="leaseCompareOpen = false"><span data-slot="label">Close</span></Button>
         <CopyButton :value="unsavedText" variant="outline" label="Copy mine" />
       </div>
     </template>
@@ -2732,8 +2751,8 @@ const menuItems = computed(() => [[
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton variant="ghost" label="Cancel" @click="scheduleOpen = false" />
-        <UButton label="Schedule" :disabled="!scheduleAt || scheduleInPast" :loading="scheduling" @click="scheduleDraft" />
+        <Button data-variant="ghost" data-size="sm" @click="scheduleOpen = false"><span data-slot="label">Cancel</span></Button>
+        <Button data-variant="solid" data-size="sm" :disabled="(!scheduleAt || scheduleInPast) || scheduling" :aria-busy="scheduling || undefined" @click="scheduleDraft"><Icon v-if="scheduling" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Schedule</span></Button>
       </div>
     </template>
   </UModal>
@@ -2756,8 +2775,8 @@ const menuItems = computed(() => [[
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton variant="ghost" label="Cancel" @click="markOpen = false" />
-        <UButton label="Mark as up to date" :disabled="!markSource?.source" :loading="saving" @click="markCurrent" />
+        <Button data-variant="ghost" data-size="sm" @click="markOpen = false"><span data-slot="label">Cancel</span></Button>
+        <Button data-variant="solid" data-size="sm" :disabled="!markSource?.source || saving" :aria-busy="saving || undefined" @click="markCurrent"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Mark as up to date</span></Button>
       </div>
     </template>
   </UModal>
@@ -2776,7 +2795,7 @@ const menuItems = computed(() => [[
     <template #body>
       <div v-if="preview" class="grid gap-3">
         <div class="flex items-center gap-2">
-          <UButton variant="ghost" size="xs" icon="i-lucide-arrow-left" label="All versions" @click="preview = undefined" />
+          <Button data-variant="ghost" data-size="xs" @click="preview = undefined"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /><span data-slot="label">All versions</span></Button>
         </div>
         <div>
           <p class="text-sm font-medium text-highlighted">
@@ -2800,7 +2819,7 @@ const menuItems = computed(() => [[
       />
     </template>
     <template v-if="preview?.document && editable && !local" #footer>
-      <UButton icon="i-lucide-rotate-ccw" label="Restore this version" :loading="restoring" @click="restore" />
+      <Button data-variant="solid" data-size="sm" :disabled="restoring" :aria-busy="restoring || undefined" @click="restore"><Icon v-if="restoring" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-rotate-ccw" data-slot="leadingIcon" /><span data-slot="label">Restore this version</span></Button>
     </template>
   </USlideover>
 </template>

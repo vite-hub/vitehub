@@ -11,6 +11,7 @@ import ConsoleDocumentEditor from "../src/console/runtime/components/console-doc
 import ConsoleDocumentDiff from "../src/console/runtime/components/console-document-diff.vue"
 
 import type { ConsoleDocument, ConsoleDocumentCollection } from "../src/console/runtime/client/documents"
+import { ButtonStub } from "./console-button"
 
 const requestConsole = vi.hoisted(() => vi.fn<(path: string, options: { body?: unknown, query?: Record<string, unknown> }) => Promise<unknown>>(async () => null))
 const route = vi.hoisted(() => ({ path: "/content/docs/guide", query: {} as Record<string, unknown> }))
@@ -149,7 +150,7 @@ describe("Editing a translation", () => {
       props: { to: { type: Object, required: true } },
       setup: (props, { attrs, slots }) => () => h("a", { ...attrs, "data-to": JSON.stringify(props.to) }, slots.default?.()),
     }),
-    UButton: defineComponent({ props: { label: String }, setup: props => () => h("button", { "data-label": props.label }, props.label) }),
+    Button: ButtonStub,
     UTooltip: { template: "<slot />" },
     UFieldGroup: { template: "<slot />" },
     UDropdownMenu: true, UEmpty: true, UIcon: true,
@@ -213,7 +214,7 @@ describe("Editing a translation", () => {
       expect(wrapper.text()).toContain("Not translated yet · This is the English version. Your first edit saves the Spanish translation.")
       expect(wrapper.get("textarea").element.value).toBe("Guide")
       expect(JSON.parse(wrapper.get("nav a[aria-current='page']").attributes("data-to")!)).toEqual({ query: { locale: "es" } })
-      expect(wrapper.find("button[data-label='Open English']").exists()).toBe(true)
+      expect(wrapper.findAll("a").some(link => link.text() === "Open English")).toBe(true)
       expect(client.save).not.toHaveBeenCalled()
 
       await wrapper.get("textarea").setValue("Guía")

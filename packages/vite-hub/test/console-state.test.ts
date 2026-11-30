@@ -8,15 +8,8 @@ import { ConsoleRequestError } from "../src/console/runtime/client/request"
 import ConsoleSetupHint from "../src/console/runtime/components/console-setup-hint.vue"
 import ConsoleState from "../src/console/runtime/components/console-state.vue"
 import { consoleDiagnostic, type ConsoleDiagnosticCode } from "../src/console/runtime/diagnostics"
+import { buttonLabel } from "./console-button"
 
-const UButton = defineComponent({
-  props: { label: String, onClick: Function, target: String, to: String },
-  setup(props, { slots }) {
-    return () => props.to
-      ? h("a", { "data-button": props.label, href: props.to, target: props.target }, props.label)
-      : h("button", { "data-button": props.label, onClick: props.onClick }, props.label ?? slots.default?.())
-  },
-})
 // UEmpty as ConsoleState uses it: the title, the description, and the body.
 const UEmpty = defineComponent({
   props: { description: String, title: String },
@@ -33,9 +26,9 @@ const UTooltip = defineComponent({ setup: (_props, { slots }) => () => slots.def
 function render(props: Record<string, unknown>, component: Component = ConsoleState as Component) {
   const root = new Window().document.createElement("div")
   const app = createApp(component, props)
-  app.component("UAlert", UAlert).component("UButton", UButton).component("UEmpty", UEmpty).component("UIcon", UIcon).component("UTooltip", UTooltip)
+  app.component("UAlert", UAlert).component("UEmpty", UEmpty).component("UIcon", UIcon).component("UTooltip", UTooltip)
   app.mount(root)
-  const buttons = [...root.querySelectorAll("[data-button]")].map(button => button.getAttribute("data-button"))
+  const buttons = [...root.querySelectorAll("[data-slot=button]")].map(buttonLabel).filter(label => label !== null)
   return { app, buttons, root }
 }
 
@@ -80,7 +73,7 @@ describe("Console state", () => {
       expect(transient.buttons).toEqual(["Try again", "Read the docs"])
       const view = transient.root.ownerDocument.defaultView
       if (!view) throw new TypeError("Expected a happy-dom window.")
-      transient.root.querySelector("[data-button='Try again']")?.dispatchEvent(new view.MouseEvent("click"))
+      ;[...transient.root.querySelectorAll("[data-slot=button]")].find(button => buttonLabel(button) === "Try again")?.dispatchEvent(new view.MouseEvent("click"))
       expect(retry).toHaveBeenCalledOnce()
       expect(withoutHandler.buttons).toEqual(["Read the docs"])
     }

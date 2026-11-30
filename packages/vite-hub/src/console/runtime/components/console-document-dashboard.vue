@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { consoleDayTime } from "../client/format";
+import { Button } from "@ui-sdk/vue/button";
 import { Status } from "@vite-hub/ui";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -22,6 +23,7 @@ import { useConsoleToast } from "../client/toast";
 import { resolveConsoleRouteName } from "../console-route";
 import { consoleSectionPageRouteName, consoleSectionRouteName } from "../sections";
 import ConsoleContentHeads from "./console-content-heads.vue";
+import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePresenceAvatars from "./console-presence-avatars.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
@@ -210,11 +212,17 @@ async function publishAll(): Promise<void> {
   <ConsolePageHeader :title="setup?.sourceHeadsOnly ? 'Content' : label">
     <template #right>
       <UPopover v-if="canPublishAny && publishable.length" v-model:open="publishOpen">
-        <UButton label="Publish" :loading="publishing" :aria-label="`Publish ${publishable.length} ${publishable.length === 1 ? 'change' : 'changes'}`">
-          <template #trailing>
-            <span class="tabular-nums opacity-70">{{ publishable.length }}</span>
-          </template>
-        </UButton>
+        <Button
+          :aria-label="`Publish ${publishable.length} ${publishable.length === 1 ? 'change' : 'changes'}`"
+          data-variant="solid"
+          data-size="sm"
+          :disabled="publishing"
+          :aria-busy="publishing || undefined"
+        >
+          <Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" />
+          <span data-slot="label">Publish</span>
+          <span class="tabular-nums opacity-70">{{ publishable.length }}</span>
+        </Button>
         <template #content>
           <div class="grid max-w-72 gap-3 p-3">
             <p class="text-[13px] text-muted">
@@ -222,8 +230,8 @@ async function publishAll(): Promise<void> {
               <template v-if="blocked"> {{ blocked === 1 ? "1 draft with field issues stays" : `${blocked} drafts with field issues stay` }} unpublished.</template>
             </p>
             <div class="flex justify-end gap-2">
-              <UButton variant="ghost" label="Cancel" @click="publishOpen = false" />
-              <UButton label="Publish all" :loading="publishing" @click="publishAll" />
+              <Button data-variant="ghost" data-size="sm" @click="publishOpen = false"><span data-slot="label">Cancel</span></Button>
+              <Button data-variant="solid" data-size="sm" :disabled="publishing" :aria-busy="publishing || undefined" @click="publishAll"><Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Publish all</span></Button>
             </div>
           </div>
         </template>
@@ -350,15 +358,17 @@ async function publishAll(): Promise<void> {
                   <Status v-for="count in collectionCounts([collection.name])" :key="count.state" class="hidden sm:inline-flex" :tone="consoleDocumentStateColor(count.state)" :label="count.label" />
                   <span>{{ statesOf([collection.name]).published }} published</span>
                 </span>
-                <UButton
+                <RouterLink
                   v-if="collection.access.write"
-                  :to="newRoute(collection.name)"
-                  size="xs"
-                  variant="outline"
-                  icon="i-lucide-plus"
-                  :label="consoleSingularLabel(collection)"
+                  data-slot="button"
                   :aria-label="`New ${consoleSingularLabel(collection).toLowerCase()}`"
-                />
+                  data-variant="outline"
+                  data-size="xs"
+                  :to="newRoute(collection.name)"
+                >
+                  <Icon name="i-lucide-plus" data-slot="leadingIcon" />
+                  <span data-slot="label">{{ consoleSingularLabel(collection) }}</span>
+                </RouterLink>
               </li>
               <li v-if="singletons.length && settingsRoute" class="flex h-11 items-center gap-3 px-3">
                 <RouterLink :to="settingsRoute" class="flex min-w-0 flex-1 items-baseline gap-2">
@@ -400,15 +410,16 @@ async function publishAll(): Promise<void> {
                 <span class="text-xs whitespace-nowrap text-dimmed tabular-nums"><ConsoleRelativeTime :value="entry.createdAt" /></span>
               </li>
             </ol>
-            <UButton
+            <Button
               v-if="(overview?.activity.length ?? 0) > activityLimit"
-              variant="ghost"
-              size="xs"
               class="w-fit"
-              :label="showAllActivity ? 'Show less' : `Show all ${overview?.activity.length}`"
               :aria-expanded="showAllActivity"
+              data-variant="ghost"
+              data-size="xs"
               @click="showAllActivity = !showAllActivity"
-            />
+            >
+              <span data-slot="label">{{ showAllActivity ? 'Show less' : `Show all ${overview?.activity.length}` }}</span>
+            </Button>
           </ConsoleSection>
           <!-- Below the activity, so the list does not move when the Sources arrive: most apps have none. -->
           <ConsoleContentHeads v-if="section === 'content'" />

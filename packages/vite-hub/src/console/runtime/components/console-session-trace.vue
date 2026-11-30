@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { consoleDuration } from "../client/format";
+import { Button } from "@ui-sdk/vue/button";
 import { CopyButton } from "@vite-hub/ui";
 import { useConsoleWordWrap } from "./console-wrap";
 const wordWrap = useConsoleWordWrap();
@@ -611,7 +612,7 @@ const selectedAttributesText = () => JSON.stringify(selectedAttributes.value, nu
           <strong
             ><i :data-status="selectedSpan.status" />Span {{ shortId(selectedSpan.id) }}</strong
           >
-          <UButton icon="i-lucide-wrap-text" label="Wrap" variant="ghost" size="xs" aria-label="Wrap lines" :aria-pressed="wordWrap" @click="wordWrap = !wordWrap" />
+          <Button aria-label="Wrap lines" :aria-pressed="wordWrap" data-variant="ghost" data-size="xs" @click="wordWrap = !wordWrap"><Icon name="i-lucide-wrap-text" data-slot="leadingIcon" /><span data-slot="label">Wrap</span></Button>
           <CopyButton :key="selectedSpan.id" :value="selectedAttributesText" label="Copy attributes" size="xs" />
         </header>
         <section class="session-trace__summary">
