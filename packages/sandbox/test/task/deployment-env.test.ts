@@ -13,8 +13,12 @@ describe("sandboxDeploymentEnv", () => {
     ])
   })
 
-  it("names nothing on Vercel, so deploy never copies a shell VERCEL_TOKEN to the host", () => {
-    expect(sandboxDeploymentEnv({ driver: "vercel" }, "vercel", { host: "vercel" })).toEqual([])
+  it("keeps only the dedicated credentials optional on Vercel", () => {
+    expect(sandboxDeploymentEnv({ driver: "vercel" }, "vercel", { host: "vercel" })).toEqual([
+      { names: ["VITE_SANDBOX_TOKEN"], required: false, secret: true, hasDefault: false, owners },
+      { names: ["VITE_SANDBOX_TEAM_ID"], required: false, secret: false, hasDefault: false, owners },
+      { names: ["VITE_SANDBOX_PROJECT_ID"], required: false, secret: false, hasDefault: false, owners },
+    ])
   })
 
   it("skips a credential that the config sets, and never writes it", () => {
