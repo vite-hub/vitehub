@@ -710,8 +710,8 @@ function streamEventType(event: unknown): string | undefined {
 
 function workspaceFallbackFinishEvent(finishEvent: unknown): unknown {
   return typeof finishEvent === "object" && finishEvent !== null
-    ? { ...finishEvent, finishReason: "workspace-fallback", type: "finish" }
-    : { finishReason: "workspace-fallback", type: "finish" }
+    ? { ...finishEvent, finishReason: "stop", type: "finish" }
+    : { finishReason: "stop", type: "finish" }
 }
 
 function finishEventReason(event: unknown): string | undefined {
@@ -723,7 +723,21 @@ function finishEventReason(event: unknown): string | undefined {
 }
 
 function workspaceFallbackTextEvents(text: string): unknown[] {
-  return [{ id: "workspace-fallback", text, type: "text-delta" }]
+  return [
+    { id: "workspace-fallback", type: "text-start" },
+    { id: "workspace-fallback", text, type: "text-delta" },
+    { id: "workspace-fallback", type: "text-end" },
+  ]
+}
+
+function hasToolApprovalRequest(value: unknown): boolean {
+  const record = recordFrom(value)
+  if (!record) return false
+  if (record.type === "tool-approval-request") return true
+  return ["content", "steps"].some((key) => {
+    const items = record[key]
+    return Array.isArray(items) && items.some(hasToolApprovalRequest)
+  })
 }
 
 function cloneStreamTextResult<T extends object>(result: T, streams: { fullStream?: AsyncIterable<unknown>, stream?: AsyncIterable<unknown> }): T {
@@ -745,8 +759,10 @@ function withWorkspaceFallbackFullStream(
     let textAfterLastToolResult = ""
     const evidence: string[] = []
     let finishEvent: unknown
+    let approvalRequested = false
 
     for await (const event of stream) {
+      if (hasToolApprovalRequest(event)) approvalRequested = true
       const eventText = streamEventText(event) || ""
       text += eventText
       textAfterLastToolResult += eventText
@@ -775,7 +791,7 @@ function withWorkspaceFallbackFullStream(
 
     const fallbackEvidence = evidence.length ? evidence : capturedEvidence?.() ?? []
     const hasFinalText = evidence.length ? textAfterLastToolResult.trim() : text.trim()
-    if ((hasFinalText && finishEventReason(finishEvent) !== "tool-calls") || fallbackEvidence.length === 0) {
+    if ((hasFinalText && finishEventReason(finishEvent) !== "tool-calls") || fallbackEvidence.length === 0 || approvalRequested) {
       if (finishEvent) yield finishEvent
       return
     }
@@ -1827,7 +1843,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       finally {
         steering?.close()
       }
-      if (!repaired && fallback.enabled && (generated.finishReason === "tool-calls" || !generated.text.trim() && hasToolResults(generated))) {
+      if (!repaired && fallback.enabled && !hasToolApprovalRequest(generated) && (generated.finishReason === "tool-calls" || !generated.text.trim() && hasToolResults(generated))) {
         // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
         const synthesized = await synthesizeWorkspaceFallback(model as never, context, generated, fallback.maxToolResults, fallbackUsageCapture)
           // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
