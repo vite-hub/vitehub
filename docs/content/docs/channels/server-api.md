@@ -44,6 +44,8 @@ The optional provider `id` must be a string. Unreadable or non-string IDs are le
 
 Clients share one definition load per runtime registry. A failed load retries on the next send. A new registry clears the cache.
 
+`useChannel(name)` first looks for `server/channels/<name>.ts`. When no file has the name, it uses the Channel that an Agent defines inline under that name, such as `defineAgent({ channels: { slack: slack() } })`. Two Agents cannot define the same inline name. If neither exists, `send()` returns `CHANNEL_DEFINITION_FAILED`. The Agent plugin writes the inline names to `.vitehub/types/agents.d.ts`, so `useChannel('slack')` type checks with the Chat SDK send options.
+
 ```ts [server/api/build-finished.post.ts]
 import { defineEventHandler } from 'h3'
 import { useChannel } from 'vite-hub/channels/server'
@@ -201,11 +203,33 @@ if (error) throw error
 
 | Option | Value |
 | --- | --- |
-| `recipient` | A Chat SDK thread ID where the bot got a message, or `user:<id>` for a direct message. |
+| `recipient` | A Chat SDK thread ID, such as a channel or thread where the bot got a message, or `{ user: '<id>' }` for a direct message to that platform user. `user:<id>` is the same as `{ user: '<id>' }`. |
 | `thread` | Optional. Sends with the same `key` reply under one root. ViteHub posts the root once, from `root` or the first message, and stores it in KV. The recipient must be a channel without a message ID. |
 | `idempotencyKey` | Optional. A repeated key for the same recipient returns the stored receipt and posts nothing, even if the platform posted the message without returning its ID. |
 | `update` | Optional. With `idempotencyKey`, a repeated key edits the stored message and returns the same receipt. Without a stored receipt, it posts as usual. |
 | `replace` | Optional. Needs `idempotencyKey`. Set it to the `idempotencyKey` of an earlier send to the same `recipient` and `thread`, not this send's key. After this send posts or edits, ViteHub deletes that message and its receipt. Without a stored receipt, it deletes nothing. |
+
+Post from a Schedule to a Slack thread, and send a direct message by user ID, through the `slack()` Channel of an Agent:
+
+```ts [server/schedules/daily-report.ts] fragment
+import { useChannel } from 'vite-hub/channels/server'
+import { defineSchedule } from 'vite-hub/schedule'
+
+export default defineSchedule({
+  cron: '0 8 * * *',
+  async handler({ scheduledAt }) {
+    const slack = useChannel('slack')
+    const day = scheduledAt.toISOString().slice(0, 10)
+    const [threadError] = await slack.send(`Daily report for ${day} is ready.`, {
+      recipient: 'slack:C0123:1700000000.000100',
+      idempotencyKey: `daily-report:${day}`,
+    })
+    if (threadError) throw threadError
+    const [dmError] = await slack.send('Your daily report is ready.', { recipient: { user: 'U0456' } })
+    if (dmError) throw dmError
+  },
+})
+```
 
 If the platform posts a message without returning its ID, the receipt has no `id`. The Channel client returns `CHANNEL_SEND_FAILED` with `AGENT_CHANNEL_MESSAGE_ID_MISSING` on `error.cause` if `update` or `replace` targets that message. With `replace`, the new message is already posted or edited, but the old message stays. Retrying with the same key does not post the new message again.
 

@@ -64,18 +64,12 @@ const nitroServerStubs: EsbuildPlugin = {
   },
 }
 
-it("runs and inspects a generated Workflow through Nitro and the Vercel DevKit flow", { timeout: 60_000 }, async () => {
-  const root = await createApp({
-    "server/workflows/welcome.ts": [
-      "import { defineWorkflow } from '@vite-hub/workflow'",
-      "",
-      "export default defineWorkflow<string>({ handler: async ({ id, payload }) => payload === 'response'",
-      "  ? new Response(id, { status: 201, headers: { 'x-workflow': 'welcome' } })",
-      "  : { id, date: new Date(0), missing: undefined } })",
-      "",
-    ].join("\n"),
-    "server/workflows/inline.ts": "import { createWorkflow } from '@vite-hub/workflow'\nexport default createWorkflow('inline', async () => 'inline')\n",
-  })
+interface VercelFlowServer {
+  start: (name: string, payload?: string) => Promise<{ id: string, metadata: Record<string, unknown>, status: string }>
+  inspect: (id: string) => Promise<{ status: string, result: unknown }>
+}
+
+async function runVercelFlow(root: string, use: (server: VercelFlowServer, inspectCompleted: (id: string) => Promise<unknown>) => Promise<void>) {
   const { startupPlugin } = await configureNitroVercelBuild(root)
 
   const entry = join(root, "server-entry.mjs")
@@ -126,24 +120,12 @@ it("runs and inspects a generated Workflow through Nitro and the Vercel DevKit f
     const flow = await import(pathToFileURL(join(root, ".vercel/output/functions/.well-known/workflow/v1/flow.func/index.mjs")).href)
     world.registerHandler?.("__wkf_workflow_", flow.POST)
     await world.start?.()
-    const server = await import(pathToFileURL(outfile).href)
-    await expect(server.start("inline")).rejects.toMatchObject({ code: "WORKFLOW_VERCEL_DISCOVERED_NOT_NATIVE" })
-    const run = await server.start("welcome", "json")
-    expect(run).toMatchObject({ id: expect.stringMatching(/^wrun_/), metadata: { workflow: "welcome" }, status: "queued" })
-    expect(run.metadata).not.toHaveProperty("mode")
-    expect(Reflect.get(globalThis, "__vitehubWaitUntil")).toHaveLength(0)
-    const inspectCompleted = async (id: string) => await vi.waitFor(async () => {
+    const server = await import(pathToFileURL(outfile).href) as VercelFlowServer
+    await use(server, async id => await vi.waitFor(async () => {
       const stored = await server.inspect(id)
       expect(stored.status).toBe("completed")
       return stored.result
-    }, { timeout: 10_000 })
-    await expect(inspectCompleted(run.id)).resolves.toStrictEqual({ id: run.id, date: "1970-01-01T00:00:00.000Z" })
-    const responseRun = await server.start("welcome", "response")
-    const response = await inspectCompleted(responseRun.id)
-    expect(response).toBeInstanceOf(Response)
-    expect(response.status).toBe(201)
-    expect(response.headers.get("x-workflow")).toBe("welcome")
-    await expect(response.text()).resolves.toBe(responseRun.id)
+    }, { timeout: 10_000 }))
   }
   finally {
     setWorld(undefined)
@@ -151,6 +133,56 @@ it("runs and inspects a generated Workflow through Nitro and the Vercel DevKit f
     vi.unstubAllEnvs()
     Reflect.deleteProperty(globalThis, "__vitehubWaitUntil")
   }
+}
+
+it("runs and inspects a generated Workflow through Nitro and the Vercel DevKit flow", { timeout: 60_000 }, async () => {
+  const root = await createApp({
+    "server/workflows/welcome.ts": [
+      "import { defineWorkflow } from '@vite-hub/workflow'",
+      "",
+      "export default defineWorkflow<string>({ handler: async ({ id, payload }) => payload === 'response'",
+      "  ? new Response(id, { status: 201, headers: { 'x-workflow': 'welcome' } })",
+      "  : { id, date: new Date(0), missing: undefined } })",
+      "",
+    ].join("\n"),
+    "server/workflows/inline.ts": "import { createWorkflow } from '@vite-hub/workflow'\nexport default createWorkflow('inline', async () => 'inline')\n",
+  })
+  await runVercelFlow(root, async (server, inspectCompleted) => {
+    await expect(server.start("inline")).rejects.toMatchObject({ code: "WORKFLOW_VERCEL_DISCOVERED_NOT_NATIVE" })
+    const run = await server.start("welcome", "json")
+    expect(run).toMatchObject({ id: expect.stringMatching(/^wrun_/), metadata: { workflow: "welcome" }, status: "queued" })
+    expect(run.metadata).not.toHaveProperty("mode")
+    expect(Reflect.get(globalThis, "__vitehubWaitUntil")).toHaveLength(0)
+    await expect(inspectCompleted(run.id)).resolves.toStrictEqual({ id: run.id, date: "1970-01-01T00:00:00.000Z" })
+    const responseRun = await server.start("welcome", "response")
+    const response = await inspectCompleted(responseRun.id) as Response
+    expect(response).toBeInstanceOf(Response)
+    expect(response.status).toBe(201)
+    expect(response.headers.get("x-workflow")).toBe("welcome")
+    await expect(response.text()).resolves.toBe(responseRun.id)
+  })
+})
+
+it("runs a step that imports a vite-hub entry whose package another module loads lazily", { timeout: 60_000 }, async () => {
+  const root = await createApp({
+    "node_modules/vite-hub/package.json": JSON.stringify({ name: "vite-hub", type: "module", sideEffects: false, exports: { "./forge": "./forge.js" } }),
+    "node_modules/vite-hub/forge.js": "export * from \"@vite-hub/forge\"\n",
+    "node_modules/@vite-hub/forge/package.json": JSON.stringify({ name: "@vite-hub/forge", type: "module", sideEffects: false, exports: "./index.js" }),
+    "node_modules/@vite-hub/forge/index.js": "export let forgeEnv\nforgeEnv = { github: 'app' }\nexport function readGitHub() { const { github } = forgeEnv; return github }\n",
+    "server/utils/forge.ts": "export async function loadForge() { return await import('@vite-hub/forge') }\n",
+    "server/workflows/welcome.ts": [
+      "import { defineWorkflow } from '@vite-hub/workflow'",
+      "import { readGitHub } from 'vite-hub/forge'",
+      "import { loadForge } from '../utils/forge'",
+      "",
+      "export default defineWorkflow<string>({ handler: async ({ payload }) => payload === 'lazy' ? (await loadForge()).readGitHub() : readGitHub() })",
+      "",
+    ].join("\n"),
+  })
+  await runVercelFlow(root, async (server, inspectCompleted) => {
+    const run = await server.start("welcome", "static")
+    await expect(inspectCompleted(run.id)).resolves.toBe("app")
+  })
 })
 
 it.each(["vite", "nitro"])("gives a native entry in %s the ID of the native Workflow build", async (pipeline) => {

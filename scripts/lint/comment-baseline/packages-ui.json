@@ -160,7 +160,6 @@
   "packages/ui/test/docs-sync.test.ts": 3,
   "packages/ui/test/highlighted-code-retry.test.ts": 1,
   "packages/ui/test/icons.test.ts": 3,
-  "packages/ui/test/markdown-editor.test.ts": 2,
   "packages/ui/test/message-scroller.test.ts": 1,
   "packages/ui/test/motion-lists.test.ts": 2,
   "packages/ui/test/motion-spring.test.ts": 5,
