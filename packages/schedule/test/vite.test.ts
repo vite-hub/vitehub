@@ -10,6 +10,8 @@ import { createServer } from "vite"
 import { contributeProviderDeploymentOutput, createDefaultCloudflareOutputRoot, createDefaultNetlifyOutputRoot, createDefaultVercelOutputRoot, finalizeProviderDeploymentOutputs, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { defineSchedule } from "../src/definition.ts"
+import { executeCloudflareStaticSchedules } from "../src/runtime/static.ts"
 import { createScheduleNitroConfig, hubSchedule } from "../src/vite.ts"
 
 const temporaryDirectories: string[] = []
@@ -1223,6 +1225,45 @@ describe("Vite schedule integration", () => {
   })
 
   describe("cron per host", () => {
+    it.each(["build", "serve"] as const)("rejects an unsupported Process Runtime cron in %s", async (command) => {
+      const root = await temporaryDirectory("vitehub-schedule-unsupported-cron-")
+      const file = join(root, "close-month.schedule.ts")
+      await writeFile(file, "export default defineSchedule({\n  cron: '59 23 L * *',\n  handler: () => {},\n})\n")
+
+      await expect(createScheduleNitroConfig({ command, root, runtime: { driver: "process" } })).rejects.toMatchObject({
+        code: "SCHEDULE_CRON_UNSUPPORTED",
+        message: `[vitehub] ${file}:2: \`defineSchedule()\` uses cron "59 23 L * *", which the Schedule runtime cannot read: Failed to parse L: L is NaN.`,
+      })
+    })
+
+    it("checks only the last cron property in a JavaScript Definition", async () => {
+      const root = await temporaryDirectory("vitehub-schedule-shadowed-cron-")
+      await writeFile(join(root, "cleanup.schedule.js"), "export default defineSchedule({ cron: '59 23 L * *', cron: '0 4 * * 1-5', handler: () => {} })\n")
+
+      await expect(createScheduleNitroConfig({ command: "build", root, runtime: { driver: "process" } })).resolves.not.toBeNull()
+    })
+
+    it.each([
+      { cron: "0\t4 * * 1-5", override: undefined },
+      { cron: "99 4 * * *", override: { cleanup: "0 4 * * 1-5" } },
+    ])("builds and dispatches a Cloudflare wake for $cron", async ({ cron, override }) => {
+      const root = await temporaryDirectory("vitehub-schedule-cloudflare-effective-cron-")
+      await mkdir(join(root, "server", "schedules"), { recursive: true })
+      await writeFile(join(root, "server", "schedules", "cleanup.ts"), `export default defineSchedule({ cron: ${JSON.stringify(cron)}, handler: () => {} })\n`)
+
+      const config = await createScheduleNitroConfig({ command: "build", cron: override, nitro: { preset: "cloudflare" }, root })
+      const expectedTrigger = "0 4 * * MON,TUE,WED,THU,FRI"
+      expect(config).toMatchObject({ cloudflare: { wrangler: { triggers: { crons: [expectedTrigger] } } } })
+      const handler = vi.fn()
+      const scheduledAt = new Date("2026-11-30T04:00:00Z")
+      await executeCloudflareStaticSchedules({ cron: expectedTrigger, scheduledTime: scheduledAt.getTime() }, {
+        cronOverrides: override,
+        registry: { cleanup: async () => ({ default: defineSchedule({ cron, handler }) }) },
+        triggerCrons: { cleanup: expectedTrigger },
+      })
+      expect(handler).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scheduleId: "cleanup", scheduledAt }))
+    })
+
     async function createHourlyCleanup(prefix: string) {
       const root = await temporaryDirectory(prefix)
       await mkdir(join(root, "server", "schedules"), { recursive: true })
