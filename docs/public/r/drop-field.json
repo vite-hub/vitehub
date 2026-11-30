@@ -1,0 +1,35 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "drop-field",
+  "type": "registry:component",
+  "title": "Drop field",
+  "description": "A place to drop or pick files, with a grid of dots that leans toward the dragged file.",
+  "dependencies": [
+    "@vite-hub/ui@^0.6.1"
+  ],
+  "registryDependencies": [
+    "@vitehub/core"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/drop-field/DropField.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./drop-field.css\";\nimport { createDropField, type DropField } from \"@vite-hub/ui/motion\";\nimport { onBeforeUnmount, onMounted, ref, useTemplateRef } from \"vue\";\nimport type { DropFieldEmits, DropFieldProps, DropFieldSlots } from \"./types.ts\";\n\nconst {\n  accept,\n  multiple = false,\n  disabled = false,\n  label = \"Drop files to upload\",\n  description = \"or click to browse\",\n} = defineProps<DropFieldProps>();\nconst emit = defineEmits<DropFieldEmits>();\ndefineSlots<DropFieldSlots>();\n\nconst root = useTemplateRef<HTMLElement>(\"root\");\nconst over = ref(false);\nlet field: DropField | undefined;\nconst watcher = typeof MutationObserver === \"function\" ? new MutationObserver(() => (over.value = root.value?.dataset.over !== undefined)) : undefined;\nonMounted(() => {\n  if (!root.value) return;\n  field = createDropField(root.value, {\n    accepts: event => !disabled && [...event.dataTransfer?.types ?? []].includes(\"Files\"),\n    onFiles: (files) => {\n      if (files.length) emit(\"select\", { files: multiple ? files : files.slice(0, 1) });\n    },\n  });\n  watcher?.observe(root.value, { attributeFilter: [\"data-over\"] });\n});\nonBeforeUnmount(() => {\n  watcher?.disconnect();\n  field?.destroy();\n});\nfunction pick(event: Event) {\n  const input = event.target;\n  if (!(input instanceof HTMLInputElement)) return;\n  const files = [...input.files ?? []];\n  input.value = \"\";\n  if (files.length) emit(\"select\", { files });\n}\n</script>\n\n<template>\n  <label ref=\"root\" data-slot=\"drop-field\" data-focus-ring=\"\" :data-disabled=\"disabled ? '' : undefined\">\n    <input data-slot=\"drop-field-input\" type=\"file\" :accept=\"accept\" :multiple=\"multiple\" :disabled=\"disabled\" @change=\"pick\">\n    <slot :over=\"over\">\n      <span data-slot=\"drop-field-label\">{{ over ? \"Release to upload\" : label }}</span>\n      <span v-if=\"description\" data-slot=\"drop-field-description\">{{ description }}</span>\n    </slot>\n  </label>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/drop-field/drop-field.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  /* DropField: a label around a file input, with the dot grid of the drop field helper behind its text. */\n  [data-slot=\"drop-field\"] {\n    --vh-drop-dot: var(--vh-highlighted);\n    align-content: center;\n    background: var(--vh-bg);\n    border: 1px solid var(--vh-border-accented);\n    border-radius: var(--vh-radius);\n    color: var(--vh-highlighted);\n    cursor: pointer;\n    display: grid;\n    gap: 0.125rem;\n    justify-items: center;\n    min-height: 10rem;\n    overflow: hidden;\n    padding: 1rem;\n    text-align: center;\n  }\n\n  [data-slot=\"drop-field\"][data-disabled] {\n    cursor: not-allowed;\n    opacity: 0.6;\n  }\n\n  [data-slot=\"drop-field-input\"] {\n    clip-path: inset(50%);\n    height: 1px;\n    overflow: hidden;\n    position: absolute;\n    white-space: nowrap;\n    width: 1px;\n  }\n\n  [data-slot=\"drop-field-label\"] {\n    font-size: 0.8125rem;\n    font-weight: 500;\n  }\n\n  [data-slot=\"drop-field-description\"] {\n    color: var(--vh-dimmed);\n    font-size: 0.75rem;\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/drop-field/index.ts",
+      "type": "registry:component",
+      "content": "export { default as DropField } from \"./DropField.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/drop-field/types.ts",
+      "type": "registry:component",
+      "content": "export interface DropFieldProps {\n  accept?: string;\n  multiple?: boolean;\n  disabled?: boolean;\n  label?: string;\n  description?: string;\n}\n\nexport interface DropFieldEmits {\n  select: [event: { files: File[] }];\n}\n\nexport interface DropFieldSlots {\n  default?: (props: { over: boolean }) => unknown;\n}\n"
+    }
+  ]
+}

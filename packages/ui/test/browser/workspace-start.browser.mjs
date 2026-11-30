@@ -6,6 +6,7 @@ import nuxtUi from "@nuxt/ui/vite"
 import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
+import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const root = fileURLToPath(new URL("./start-page", import.meta.url))
 const dist = fileURLToPath(new URL("../../dist/", import.meta.url))
@@ -13,7 +14,7 @@ const server = await createServer({
   cacheDir: join(root, "node_modules/.vite"),
   configFile: false,
   logLevel: "warn",
-  plugins: [vue(), nuxtUi({ dts: false })],
+  plugins: [registrySourceStyles(), vue(), nuxtUi({ dts: false })],
   resolve: {
     alias: [
       { find: "@vite-hub/ui/styles.css", replacement: join(dist, "styles.css") },
