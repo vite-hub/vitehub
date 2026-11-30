@@ -172,7 +172,10 @@ it('generates a Vite alias and an empty registry without agents', async () => {
   const { root, configured } = await fixture(false)
   const target = join(root, '.vitehub/agent/registry.mjs')
   expect(configured).toMatchObject({ resolve: { alias: { '#vitehub/agent/registry': target } } })
-  expect(await readFile(target, 'utf8')).toContain('export default {}')
+  const registry = await readFile(target, 'utf8')
+  expect(registry).toContain('const agents = {}')
+  expect(registry).toContain('export default agents')
+  expect(registry).toContain('export function loadAgentChannel(name) { return loadInlineAgentChannel(agents, name) }')
 })
 
 it.each(['review', '__proto__'])('bundles the published runtime lookup for %s with lazy decorated definitions and embedded Markdown', async (name) => {
