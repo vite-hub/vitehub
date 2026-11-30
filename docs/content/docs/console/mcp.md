@@ -179,9 +179,9 @@ The `--url` commands above call the app directly. Give the CLI [its own app sign
 
 ### Where the MCP and the CLI differ
 
-The MCP and the CLI run the same operations, with two exceptions.
+The MCP and the CLI share an operation catalog, but listing an operation is not the same as being able to run it. For example, `vitehub project get` can list `site.access` even though it has no CLI command. The MCP can run it when the app has Site access and the caller has permission.
 
-**Operations that the MCP hides.** An operation with `mcp: false` is not in `list_operations`, and the app refuses it when the MCP calls it. The Console page still runs it, and `vitehub project get` still lists it for the CLI. These built-in operations set `mcp: false`. Each one exists only when the app uses its primitive:
+**Operations that the MCP hides.** An operation with `mcp: false` is not in `list_operations`, and the app refuses it when the MCP calls it. The Console page can still run it, and `vitehub project get` can still list it. These built-in operations set `mcp: false`. Each one exists only when the app uses its primitive:
 
 | Section | Operations |
 | --- | --- |
@@ -191,7 +191,7 @@ The MCP and the CLI run the same operations, with two exceptions.
 | Content | `documents.action`, `documents.preview` |
 | Blob | `media.action`, `media.upload` |
 
-**Confirmation.** The CLI asks for confirmation only for an operation of kind `destructive`, or takes `--yes`. It runs a `write` operation, such as `kv.set`, with no prompt. The MCP needs `run_destructive_operation` with `confirm: true` for every change except `comments.reply` and `comments.resolve`, also for a `write` operation. Without it, the app answers `409` with `CONSOLE_CONFLICT`.
+**Confirmation.** The CLI requires confirmation for `destructive` operations that make changes. Confirm at the prompt or pass `--yes`. It runs `write` operations such as `kv.set` without a prompt. For MCP changes, use `run_destructive_operation` with `confirm: true`, even for `write` operations. The tool rejects a missing or false `confirm` before it contacts the app. The exceptions are `comments.reply` and `comments.resolve`, which use `run_operation` without confirmation.
 
 The Console runs each operation with a [signed request](/docs/console/signed-requests), as its UI does, so the app's `console.authorize` gets `via: "console"` and your Console user and decides what the agent may do. The agent's sign-in and the link's key never reach your app or the agent. An operation with `mcp: false` is [hidden from the MCP](#where-the-mcp-and-the-cli-differ). Clients that prompt only for tools marked destructive let agents reply to and resolve comments through `run_operation` without asking. Other changes use `run_destructive_operation`, which is marked destructive. The client decides whether to prompt based on that hint. The agent must ask before passing `confirm: true`: this is the caller's assertion, not proof of consent. The app refuses other changes from signed MCP callers without signed confirmation.
 
