@@ -560,16 +560,38 @@ it("binds the Durable Object that counts runs only when a Cloudflare Workflow se
     }
   }
 
+  const wranglerFile = join(createDefaultCloudflareOutputRoot(rootDir), "wrangler.json")
+  const existingBinding = { class_name: "Cart", name: "CART" }
+  const existingMigration = { new_sqlite_classes: ["Cart"], tag: "cart-v1" }
+  const laterMigration = { new_sqlite_classes: ["Inventory"], tag: "inventory-v1" }
   const plain = await build()
   expect(plain.entry).not.toContain("ViteHubWorkflowConcurrency")
   expect(plain.wrangler).not.toHaveProperty("durable_objects")
+  await writeFile(wranglerFile, JSON.stringify({
+    ...plain.wrangler,
+    durable_objects: { bindings: [existingBinding] },
+    migrations: [existingMigration],
+  }))
 
   await writeFile(join(workflowsDir, "review", "index.ts"), "const review = { concurrency: 3, handler: async () => 'reviewed' }\nexport default review\n")
   const limited = await build()
   expect(limited.entry).toContain("ViteHubWorkflowConcurrency")
-  expect(limited.wrangler).toMatchObject({
-    durable_objects: { bindings: [{ class_name: "ViteHubWorkflowConcurrency", name: "VITEHUB_WORKFLOW_CONCURRENCY" }] },
-    migrations: [{ new_sqlite_classes: ["ViteHubWorkflowConcurrency"], tag: "vitehub-workflow-concurrency-v1" }],
+  const bindings = [existingBinding, { class_name: "ViteHubWorkflowConcurrency", name: "VITEHUB_WORKFLOW_CONCURRENCY" }]
+  const migrations = [existingMigration, { new_sqlite_classes: ["ViteHubWorkflowConcurrency"], tag: "vitehub-workflow-concurrency-v1" }]
+  expect(limited.wrangler).toMatchObject({ durable_objects: { bindings }, migrations })
+  await writeFile(wranglerFile, JSON.stringify({ ...limited.wrangler, migrations: [...migrations, laterMigration] }))
+  expect((await build()).wrangler).toMatchObject({ durable_objects: { bindings }, migrations: [...migrations, laterMigration] })
+
+  await rm(join(workflowsDir, "review"), { recursive: true })
+  const removed = await build()
+  expect(removed.entry).not.toContain("ViteHubWorkflowConcurrency")
+  expect(removed.wrangler).toMatchObject({ durable_objects: { bindings: [existingBinding] }, migrations: [existingMigration, laterMigration] })
+
+  await writeFile(wranglerFile, JSON.stringify(limited.wrangler))
+  await generateWorkflowProviderOutputs({ clientOutDir: join(rootDir, "dist", "client"), rootDir, workflow: { driver: "openworkflow", sqlite: { path: ":memory:" } } })
+  await expect(readFile(wranglerFile, "utf8").then(JSON.parse)).resolves.toEqual({
+    durable_objects: { bindings: [existingBinding] },
+    migrations: [existingMigration],
   })
 })
 

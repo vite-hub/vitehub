@@ -128,6 +128,10 @@ async function readVercelNativeWorkflowOwnership(ownershipFile: string): Promise
 const generatedRegistryFileName = "registry.mjs"
 const generatedRegistryRuntimeFileName = "registry-runtime.mjs"
 const cloudflareWorkflowWranglerConfigKeys = ["compatibility_date", "compatibility_flags", "main", "observability", "workflows"]
+const cloudflareConcurrencyWranglerOwnership = {
+  arrays: { migrations: { key: "tag", preserveOrder: true, values: [cloudflareConcurrencyMigrationTag] } },
+  objects: { durable_objects: { arrays: { bindings: { key: "name", values: [cloudflareConcurrencyBinding] } } } },
+}
 const cloudflareWorkflowWrapperImport = `import worker, { runViteHubWorkflowDefinition } from "./worker.mjs"`
 const nodeBuiltinExternals = [...new Set(["node:*", ...builtinModules, ...builtinModules.map(module => `node:${module}`)])]
 const optionalAgentRuntimeExternals = ["@vite-hub/workspace", "@vite-hub/workspace/*"]
@@ -1698,7 +1702,7 @@ function createCloudflareOutput(
     bundleOutfileName: "worker.mjs",
     files: { "index.js": createCloudflareWorkflowWrapper(artifacts) },
     outputRoot: createDefaultCloudflareOutputRoot(rootDir),
-    wranglerConfigKeys: concurrency ? [...cloudflareWorkflowWranglerConfigKeys, "durable_objects", "migrations"] : cloudflareWorkflowWranglerConfigKeys,
+    wranglerConfigOwnership: { ...cloudflareConcurrencyWranglerOwnership, keys: cloudflareWorkflowWranglerConfigKeys },
     wranglerConfig,
   }
 }
@@ -1725,6 +1729,7 @@ async function createCloudflareWorkflowCleanup(rootDir: string, cloudflareInNitr
     fileNames: ownsWrapper ? ["index.js", "worker.mjs", deployedWorkflowSourcesPath] : ["worker.mjs", deployedWorkflowSourcesPath],
     outputRoot,
     wranglerConfigOwnership: {
+      ...(ownsWrapper && !cloudflareInNitro ? cloudflareConcurrencyWranglerOwnership : {}),
       keys: cloudflareInNitro ? [] : ownsWrapper ? cloudflareWorkflowWranglerConfigKeys : ["workflows"],
     },
   }
