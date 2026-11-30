@@ -121,6 +121,8 @@ curl -N http://localhost:3000/_vitehub/agents/support/webhooks/discord \
 
 Open the same URL in a browser to chat in an unofficial simulator page that looks like the platform. It streams replies from the same route, and its top bar links the other simulated Channels of the Agent. You can also point an AI SDK `useChat` client at the route.
 
+The page comes from `@vite-hub/channels/simulator`. Use `renderSimulatorPage()` from it to draw the same page for a demo, with fixed messages or your own AI SDK chat route. See the [Channels server API](/docs/channels/server-api#draw-a-chat-page-for-a-demo).
+
 To find the simulated Channels:
 
 - `pnpm vitehub channels list` marks each one and prints the path of its chat page.
