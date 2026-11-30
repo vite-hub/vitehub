@@ -20,7 +20,24 @@ When the emulator packages are installed and `AI_GATEWAY_API_KEY` is not set, `v
 - Fallback does not set `VITEHUB_MODELS=emulate`. A model with its own `apiKey`, a Cloudflare key binding, or a Vercel OIDC token calls its gateway. Set `AI_GATEWAY_API_KEY` and restart dev to use the AI Gateway.
 - A production build never falls back. A model without a key returns `AGENT_MODEL_GATEWAY_UNAUTHENTICATED` with the fix.
 - `agent.models.emulate: false` turns the fallback off. Set `agent.models.emulate` to write your own rules, as below.
+- Name a tool in the prompt to run it, for example `Use feedback_stats.` See [Call a tool](#call-a-tool).
 - Run `pnpm vitehub agent emulator` from another terminal in the project to view the emulator URL, rules, and calls.
+
+## Call a tool
+
+When your prompt names a tool of the Agent, the emulator calls that tool. It builds the arguments from the tool input schema, so the same prompt gives the same arguments on each run. After the tool runs, the answer is `Received the result of <tool>.`
+
+```bash [Terminal]
+pnpm vitehub agent dev --agent assistant --prompt 'How many reports are open? Use feedback_stats.'
+```
+
+```txt [Output]
+Received the result of feedback_stats.
+```
+
+- The name must stand as a whole word: `feedback_stats` matches, `feedback_statistics` does not. When the prompt names two tools, the first one wins.
+- A prompt that names no tool gets the default answer, which repeats the prompt.
+- A rule that matches the prompt answers first. Write a rule when the tool needs exact arguments or the answer must use the tool result.
 
 ## Turn it on in dev
 
