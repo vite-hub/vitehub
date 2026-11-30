@@ -25,10 +25,7 @@ import { defineConnection } from "@vite-hub/connections";
 import { google } from "@vite-hub/connections/google";
 
 export default defineConnection({
-  provider: google({
-    clientId: () => process.env.GOOGLE_CLIENT_ID,
-    clientSecret: () => process.env.GOOGLE_CLIENT_SECRET,
-  }),
+  provider: google(),
   scopes: ["https://www.googleapis.com/auth/gmail.modify"],
   api: { gmail: ["users.labels.*", "users.messages.list", "users.messages.modify"] },
   access: {
@@ -37,6 +34,8 @@ export default defineConnection({
   },
 });
 ```
+
+`google()` reads `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. ViteHub declares both keys in Server Env, with the secret marked, so `vitehub env list` and the Console show them. When a key has no value, connecting throws `CONNECTIONS_INVALID_DEFINITION` with the variable name. Pass `clientId` or `clientSecret` to use other values.
 
 Connection names may include punctuation, spaces, Unicode, and nested paths. They must not exceed 501 characters, including path separators, so the default Env key fits its 512-character limit.
 

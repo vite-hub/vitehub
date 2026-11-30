@@ -6,9 +6,7 @@ import { useDocsHeaderActionsTarget } from "../composables/headerActions"
 const route = useRoute()
 const { base, github, site, socials, start } = useDocsConfig()
 const docsHome = docsHomePath(useDocsManifest(), start)
-// Docs routes and the start links use the docs shell. There the brand opens the docs home, like a docs site logo,
-// and the menu shows the docs sidebar. Elsewhere the brand opens the home page.
-// The header is the same on every page: the brand, search in the middle, and the site's links and controls.
+const brandLink = useDocsBrandLink()
 const shell = useDocsShell()
 const error = useError()
 const isDocsRoute = computed(() => shell.value && !error.value)
@@ -16,10 +14,8 @@ const menuOpen = ref(false)
 const wide = useMediaQuery("(min-width: 64rem)", { ssrWidth: 0 })
 const actionsTargetId = useDocsHeaderActionsTarget()
 const actionsTarget = computed(() => wide.value && actionsTargetId.value ? document.getElementById(actionsTargetId.value) : null)
-// Nuxt turns a `null` in runtime config into "", so only a number counts.
 const stars = github && typeof github.stars === "number" ? new Intl.NumberFormat("en", { notation: "compact" }).format(github.stars) : null
 
-// A site without docs pages has no "Docs" link. A start link that "Docs" already opens would repeat it.
 const navLinks = [
   ...docsHome ? [{ label: "Docs", to: docsHome }] : [],
   ...(start?.links ?? []).filter(link => link.to !== base && normalizeDocsPath(link.to) !== docsHome).map(link => ({ label: link.label, to: link.to })),
@@ -30,14 +26,12 @@ const mobileLinks = [
   ...navLinks,
 ]
 
-// The docs drawer already lists the docs pages.
 const docsMobileLinks = mobileLinks.filter(link => !isDocsPath(link.to, base))
 
 function isActiveLink(to: string) {
   return route.path === to || route.path.startsWith(`${to}/`)
 }
 
-// Touch screens get 44px header icon buttons. Below 360px they are 40px wide, so the brand and four buttons fit a 320px row.
 const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-10 pointer-coarse:justify-center"
 </script>
 
@@ -61,7 +55,7 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
           ignore-non-keyboard-focus
           :ui="{ content: 'h-auto max-w-64 whitespace-normal px-3 py-2 text-left leading-5' }"
         >
-          <ULink :to="isDocsRoute && docsHome ? docsHome : '/'" class="vh-brand" :aria-label="site.badge ? `${site.name} ${site.badge.label}` : site.name">
+          <ULink v-bind="brandLink" class="vh-brand" :aria-label="site.badge ? `${site.name} ${site.badge.label}` : site.name">
             <DocsBrandMark class="vh-brand-mark" />
             <span class="vh-brand-name">
               <span>{{ site.name }}</span>
