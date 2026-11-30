@@ -4,6 +4,7 @@ import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core"
 import { canonical, fingerprint, toJson } from "./canonical.ts"
 import { syncErrors } from "./errors.ts"
 
+import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core"
 import type { SyncRow } from "./protocol.ts"
 import type { DefineSyncOptions, InferSyncTableRow, SyncDefinition } from "./types.ts"
@@ -83,21 +84,27 @@ export function syncTableVersion(table: SyncTable): Promise<string> {
 
 const actionName = /^[a-zA-Z]\w*$/
 
+type ActionSchemas<TSchemas> = { [TName in keyof TSchemas]: { args: TSchemas[TName] } | object }
+
+type ActionInputs<TArgs, TSchemas> = {
+  [TName in keyof TArgs]: TName extends keyof TSchemas
+    ? TSchemas[TName] extends StandardSchemaV1 ? StandardSchemaV1.InferInput<TSchemas[TName]> : TArgs[TName]
+    : TArgs[TName]
+}
+
 /**
  * A table that the browser keeps a local copy of. The browser reads and writes the copy at once, also offline, and
  * the server applies each write once, in order, as the authority. Put it in `server/sync/<name>.ts` as the default
  * export, and read it with `useSync("<name>")`.
  */
-export function defineSync<const TTable, TArgs = Record<string, never>, const TSubset extends keyof InferSyncTableRow<TTable> & string = never>(options: DefineSyncOptions<TTable, InferSyncTableRow<TTable>, TArgs, TSubset>): SyncDefinition<TTable, InferSyncTableRow<TTable>, TArgs, TSubset> {
+export function defineSync<const TTable, TArgs = Record<string, never>, const TSubset extends keyof InferSyncTableRow<TTable> & string = never, TSchemas = unknown>(options: DefineSyncOptions<TTable, InferSyncTableRow<TTable>, TArgs, TSubset> & { actions?: ActionSchemas<TSchemas> }): SyncDefinition<TTable, InferSyncTableRow<TTable>, TArgs, TSubset, ActionInputs<TArgs, TSchemas>> {
   if (!options || typeof options !== "object") throw invalid("Pass an object with `table` and `where`.")
   const table = describeSyncTable(options.table)
   if (typeof options.where !== "function") throw invalid("`where` must be a function that returns the column values of the caller's rows, such as `({ user }) => user ? { ownerId: user.id } : false`. Return `{}` for every row.")
-  const { write, schema, actions, live, subsets, identify } = options
+  const { write, schema, actions, live, subsets, identify, onCommit } = options
   if (write !== undefined && typeof write !== "boolean" && typeof write !== "function") throw invalid("`write` must be `true`, `false`, or a function that returns a boolean.")
-  if (schema !== undefined) {
-    const standard: unknown = Reflect.get(Object(schema), "~standard")
-    if (!standard || typeof standard !== "object" || typeof Reflect.get(standard, "validate") !== "function") throw invalid("`schema` must be a Standard Schema, such as a Valibot or Zod object schema.")
-  }
+  if (schema !== undefined && !isStandardSchema(schema)) throw invalid("`schema` must be a Standard Schema, such as a Valibot or Zod object schema.")
+  if (onCommit !== undefined && typeof onCommit !== "function") throw invalid("`onCommit` must be a function, such as `() => invalidateTag(\"feedback\")`.")
   if (live !== undefined && typeof live !== "boolean") throw invalid("`live` must be `true` or `false`.")
   if (identify !== undefined && typeof identify !== "function") throw invalid("`identify` must be a function that returns the user of the request or `null`, such as `({ request }) => getUser(request)`.")
   if (subsets !== undefined) {
@@ -112,10 +119,16 @@ export function defineSync<const TTable, TArgs = Record<string, never>, const TS
     if (!actions || typeof actions !== "object" || Array.isArray(actions)) throw invalid("`actions` must be an object of functions, such as `{ complete: async ({ update }, { id }: { id: string }) => update(id, { done: true }) }`.")
     for (const [name, action] of Object.entries(actions)) {
       if (!actionName.test(name)) throw invalid(`The action name ${JSON.stringify(name)} must start with a letter and have only letters, digits, and \`_\`, such as \`complete\`.`)
-      if (typeof action !== "function") throw invalid(`The action \`${name}\` must be a function \`(context, args) => result\`.`)
+      if (typeof action === "function") continue
+      if (typeof Reflect.get(Object(action), "run") !== "function" || !isStandardSchema(Reflect.get(Object(action), "args"))) throw invalid(`The action \`${name}\` must be \`{ args, run }\` with a Standard Schema in \`args\`, such as \`{ args: v.object({ id: v.string() }), run: ({ update }, { id }) => update(id, { done: true }) }\`, or a function \`(context, args) => result\`.`)
     }
   }
   return { "~sync": true, options }
+}
+
+function isStandardSchema(value: unknown): boolean {
+  const standard: unknown = Reflect.get(Object(value), "~standard")
+  return Boolean(standard) && typeof standard === "object" && typeof Reflect.get(Object(standard), "validate") === "function"
 }
 
 export function isSyncDefinition(value: unknown): value is SyncDefinition {
