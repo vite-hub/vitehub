@@ -10,6 +10,7 @@ import { useRoute, useRouter } from "vue-router";
 import { requestConsole } from "../client/request";
 import { queryText, useConsoleQuery } from "../client/route-query";
 import { consoleMountBase, consoleMountPath, encodeAgentRouteParam } from "../console-route";
+import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import { rememberConsoleSection } from "../sections";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
@@ -25,13 +26,13 @@ interface Retention {
 }
 
 interface ChannelRow {
+  deliveries: boolean;
   agent: string;
   channel: string;
   conversations: boolean;
   provider: string;
-  retention: Retention;
+  retention?: Retention;
   simulated: boolean;
-  /** The Agent's chat page of a simulated Channel, a path on this origin. */
   simulator?: string;
 }
 
@@ -50,7 +51,6 @@ interface AttachmentRow {
   url?: string;
 }
 
-/** One message the Channel received, with its outcome. */
 interface DeliveryRow {
   error?: string;
   id: string;
@@ -115,7 +115,6 @@ function list(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value.map(record) : [];
 }
 
-/** A path on this origin, so a page from the Channel list cannot send the browser elsewhere. */
 function localPath(value: unknown): string | undefined {
   const path = text(value);
   return path?.startsWith("/") && !path.startsWith("//") && !path.startsWith("/\\") ? path : undefined;
@@ -135,16 +134,15 @@ function parseRetention(value: unknown): Retention {
   };
 }
 
-const selectedAgent = computed(() => queryString(route.query.agent));
+const selectedAgent = computed(() => queryString(route.query.agent) ?? "");
 const selectedChannel = computed(() => queryString(route.query.channel));
 const selectedThread = computed(() => queryString(route.query.thread));
 const selected = computed(() => channels.value.find(entry => entry.agent === selectedAgent.value && entry.channel === selectedChannel.value));
-// The thread search lives in the URL with the Channel and the thread, so a reload or a shared link opens the same list.
+const sendOnly = computed(() => selected.value && !selected.value.deliveries && !selected.value.conversations);
 const { q: threadSearch } = useConsoleQuery({ q: queryText() });
 function clearThreadSearch(): void {
   threadSearch.value = "";
 }
-/** Loaded threads whose title, participants, or id contain the search. */
 const visibleThreads = computed(() => {
   const query = threadSearch.value.trim().toLowerCase();
   if (!query) return threads.value;
@@ -169,8 +167,9 @@ async function loadChannels(): Promise<void> {
         agent: text(entry.agent) ?? "",
         channel: text(entry.channel) ?? "",
         conversations: entry.conversations === true,
+        deliveries: entry.deliveries !== false,
         provider: text(entry.provider) ?? "",
-        retention: parseRetention(entry.retention),
+        ...(entry.retention === undefined ? {} : { retention: parseRetention(entry.retention) }),
         simulated: entry.simulated === true,
         ...(simulator ? { simulator } : {}),
       };
@@ -183,7 +182,6 @@ async function loadChannels(): Promise<void> {
   }
 }
 
-/** `append` adds the next page. `refresh` keeps the loaded threads on screen until the new first page arrives. */
 async function loadThreads(mode: "append" | "refresh" | "replace" = "replace"): Promise<void> {
   threadsRequest?.abort();
   const append = mode === "append";
@@ -199,7 +197,7 @@ async function loadThreads(mode: "append" | "refresh" | "replace" = "replace"): 
   if (mode === "replace") threads.value = [];
   try {
     const value = record(await requestConsole(`${props.channelsBase}/threads`, {
-      query: { agent: entry.agent, channel: entry.channel, cursor: append ? threadsCursor.value : undefined },
+      query: { ...address(entry), cursor: append ? threadsCursor.value : undefined },
       signal: controller.signal,
     }));
     const page = list(value.threads).map((thread): ThreadRow => ({
@@ -234,7 +232,7 @@ async function loadMessages(append = false): Promise<void> {
   if (!append) messages.value = [];
   try {
     const value = record(await requestConsole(`${props.channelsBase}/conversation`, {
-      query: { agent: entry.agent, channel: entry.channel, cursor: append ? messagesCursor.value : undefined, thread },
+      query: { ...address(entry), cursor: append ? messagesCursor.value : undefined, thread },
       signal: controller.signal,
     }));
     const page = list(value.messages).map((message): MessageRow => ({
@@ -263,25 +261,24 @@ async function loadMessages(append = false): Promise<void> {
   }
 }
 
-/** The newest messages of the Channel with their outcome, shown while no thread is open. */
 async function loadDeliveries(): Promise<void> {
   deliveriesRequest?.abort();
   const entry = selected.value;
-  if (!entry || selectedThread.value || entry.simulator) {
+  if (!entry?.deliveries || selectedThread.value || entry.simulator) {
     deliveriesRequest = undefined;
     deliveriesSelection = undefined;
     deliveries.value = [];
     deliveriesLoading.value = false;
     return;
   }
-  if (deliveriesSelection?.agent !== entry.agent || deliveriesSelection.channel !== entry.channel) deliveries.value = [];
+  if (deliveriesSelection?.agent !== entry.agent || deliveriesSelection?.channel !== entry.channel) deliveries.value = [];
   deliveriesSelection = entry;
   const controller = new AbortController();
   deliveriesRequest = controller;
   deliveriesLoading.value = true;
   try {
     const value = record(await requestConsole(`${props.channelsBase}/deliveries`, {
-      query: { agent: entry.agent, channel: entry.channel },
+      query: address(entry),
       signal: controller.signal,
     }));
     if (controller.signal.aborted) return;
@@ -321,9 +318,16 @@ function deliveryRoute(delivery: DeliveryRow): string | undefined {
     : undefined;
 }
 
+function address(entry: Pick<ChannelRow, "agent" | "channel">): { agent?: string; channel: string } {
+  return entry.agent ? { agent: entry.agent, channel: entry.channel } : { channel: entry.channel };
+}
+
+function channelLabel(entry: Pick<ChannelRow, "agent" | "channel">): string {
+  return entry.agent ? `${entry.agent} · ${entry.channel}` : entry.channel;
+}
+
 function select(query: { agent?: string; channel?: string; thread?: string }): void {
-  // A thread of the same Channel keeps the thread search. Another Channel starts without it.
-  const search = query.thread && query.agent === selectedAgent.value && query.channel === selectedChannel.value ? threadSearch.value.trim() : "";
+  const search = query.thread && (query.agent ?? "") === selectedAgent.value && query.channel === selectedChannel.value ? threadSearch.value.trim() : "";
   void router.push({ query: { ...query, ...(search ? { q: search } : {}) } });
 }
 
@@ -358,11 +362,10 @@ async function download(format: "json" | "markdown"): Promise<void> {
   downloading.value = format;
   try {
     const value = record(await requestConsole(`${props.channelsBase}/export`, {
-      query: { agent: entry.agent, channel: entry.channel, format, media: format === "json" ? "true" : "false", thread },
+      query: { ...address(entry), format, media: format === "json" ? "true" : "false", thread },
     }));
     const name = text(value.filename) ?? (format === "json" ? "history.json" : "conversation.md");
     if (format === "json") {
-      // The archive keeps its attachments in media/ files. One download carries their data instead.
       const archive = inlineChannelArchiveMedia(record(JSON.parse(text(value.text) ?? "{}")) as { messages: Record<string, unknown>[] }, list(value.media).map(file => ({ base64: text(file.base64) ?? "", path: text(file.path) ?? "" })));
       save(name, "application/json", [`${JSON.stringify(archive, null, 2)}\n`]);
     } else save(name, "text/markdown", [text(value.text) ?? ""]);
@@ -373,7 +376,6 @@ async function download(format: "json" | "markdown"): Promise<void> {
   }
 }
 
-// The chat page of a simulated Channel posts this message at the end of each reply, so a new thread shows at once.
 function onSimulatorMessage(event: MessageEvent): void {
   const frame = simulatorFrame.value?.contentWindow;
   if (!frame || event.source !== frame || event.origin !== location.origin) return;
@@ -435,7 +437,7 @@ onBeforeUnmount(() => {
           <template v-if="channelsLoading && !channels.length">
             <USkeleton v-for="index in 4" :key="index" class="my-0.5 h-10 rounded-md" />
           </template>
-          <UEmpty v-else-if="!channels.length" variant="naked" size="xs" icon="i-lucide-message-square" title="No Channels yet" description="Add a Channel to an Agent, such as Slack or Teams, to see its threads here." />
+          <UEmpty v-else-if="!channels.length" variant="naked" size="xs" icon="i-lucide-message-square" title="No Channels yet" />
           <template v-else>
             <div
               v-for="entry in channels"
@@ -446,15 +448,15 @@ onBeforeUnmount(() => {
                 type="button"
                 class="vitehub-console__section-link min-w-0 flex-1 text-start"
                 :aria-current="entry === selected && !selectedThread ? 'true' : undefined"
-                @click="select({ agent: entry.agent, channel: entry.channel })"
+                @click="select(address(entry))"
               >
                 <span class="min-w-0 flex-1">
-                  <span class="block truncate text-sm">{{ entry.agent }} · {{ entry.channel }}</span>
-                  <span class="block truncate text-xs text-muted">{{ entry.provider }}{{ entry.simulated ? " · simulated" : entry.retention.durable ? " · durable" : " · provider window" }}</span>
+                  <span class="block truncate text-sm">{{ channelLabel(entry) }}</span>
+                  <span class="block truncate text-xs text-muted">{{ entry.provider }}{{ entry.simulated ? " · simulated" : !entry.retention ? "" : entry.retention.durable ? " · durable" : " · provider window" }}</span>
                 </span>
                 <UBadge v-if="entry.simulated" class="shrink-0" color="neutral" variant="subtle" size="sm" label="Simulated" />
               </button>
-              <a v-if="entry.simulator" :href="entry.simulator" :aria-label="`Open ${entry.agent} · ${entry.channel} chat page`" class="shrink-0 px-2 text-xs text-muted hover:text-default">Chat page</a>
+              <a v-if="entry.simulator" :href="entry.simulator" :aria-label="`Open ${channelLabel(entry)} chat page`" class="shrink-0 px-2 text-xs text-muted hover:text-default">Chat page</a>
             </div>
           </template>
 
@@ -489,7 +491,7 @@ onBeforeUnmount(() => {
                 class="vitehub-console__section-link shrink-0 text-start"
                 :aria-current="thread.thread === selectedThread ? 'true' : undefined"
                 :title="thread.thread"
-                @click="select({ agent: selected.agent, channel: selected.channel, thread: thread.thread })"
+                @click="select({ ...address(selected), thread: thread.thread })"
               >
                 <span class="min-w-0 flex-1">
                   <span class="block truncate text-sm">{{ thread.title || thread.participants.join(", ") || thread.thread }}</span>
@@ -523,7 +525,7 @@ onBeforeUnmount(() => {
             :key="selected.simulator"
             class="min-h-0 w-full flex-1 border-0"
             :src="selected.simulator"
-            :title="`Chat with ${selected.agent} through ${selected.channel}`"
+            :title="`Chat with ${channelLabel(selected)}`"
           />
           <div v-if="messagesLoading && !messages.length" class="grid gap-3 p-4" aria-busy="true">
             <USkeleton v-for="index in 5" :key="index" class="h-12" :class="index % 2 ? 'w-2/3' : 'ms-auto w-1/2'" />
@@ -542,13 +544,22 @@ onBeforeUnmount(() => {
               </li>
             </ol>
           </section>
+          <ConsoleState
+            v-else-if="!channelsLoading && !channels.length"
+            icon="i-vitehub-channels"
+            title="No Channels yet"
+            description="An Agent with a Channel, such as Slack or Teams, shows its threads here."
+            :prompt="consoleEmptyPrompt('channels')"
+            fix="Define a Channel in `server/channels` with an adapter from `vite-hub/channels/adapters`, and list its name in the Agent."
+            :docs="consoleEmptyDocs('channels')"
+          />
           <UEmpty
-            v-else-if="!selectedThread && !selected?.simulator"
+            v-else-if="sendOnly || (!selectedThread && !selected?.simulator)"
             variant="naked"
             class="flex-1 py-16"
             icon="i-vitehub-channels"
-            :title="selected ? 'Choose a thread' : 'Choose a Channel'"
-            description="Read a whole conversation from the provider history, the transcripts, and the Agent's runs, then download it."
+            :title="sendOnly ? 'Send-only Channel' : selected ? 'Choose a thread' : 'Choose a Channel'"
+            :description="sendOnly ? 'This Channel does not receive messages.' : `Read a whole conversation from the provider history, the transcripts, and the Agent's runs, then download it.`"
           />
           <UEmpty v-else-if="selectedThread && !messages.length" variant="naked" class="flex-1 py-16" icon="i-lucide-message-square-off" title="No messages found" description="The provider and the transcripts have nothing for this thread." />
           <ol v-else-if="selectedThread" class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">

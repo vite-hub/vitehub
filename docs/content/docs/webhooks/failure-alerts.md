@@ -58,4 +58,4 @@ For Discord, add `/slack` to the end of the Discord webhook URL. Discord then re
 
 ## Where it runs
 
-The process that runs the failed code must load the app's Webhooks. A Cloudflare cron that runs in the app's Nitro Worker can send `schedule.failed`. Standalone cron entries, including Vercel and Netlify cron functions, do not load the app's Webhooks and do not send alerts. A Vercel Workflow that runs in the Workflow DevKit (a `native` entry) does not send `workflow.failed` because it runs in a separate sandbox.
+The process that runs the failed code must load the app's Webhooks. A cron that runs in the app's Nitro server can send `schedule.failed`: a Cloudflare cron in the app's Worker, a Vercel cron route in the app's server function, and a Netlify scheduled function with its copy of the server bundle. Standalone cron entries, such as `Deno.cron` and `providerOutput: 'standalone'` output, do not load the app's Webhooks and do not send alerts. A Vercel Workflow that runs in the Workflow DevKit (a `native` entry) does not send `workflow.failed` because it runs in a separate sandbox.

@@ -21,6 +21,7 @@ const pages: Record<string, string> = {
   FileDiff: "diff",
   FileTree: "file-tree",
   DeviceFrame: "device-frame",
+  DeviceFrameToolbar: "device-frame",
   Markdown: "markdown",
   MessageParts: "message-parts",
   MultiFileDiff: "diff",
