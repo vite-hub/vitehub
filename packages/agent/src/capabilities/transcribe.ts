@@ -590,6 +590,7 @@ export function transcribe(options: TranscribeOptions): AgentCapabilityDefinitio
     id: "transcribe",
     metadata: {
       kind: "transcribe",
+      ...(typeof options === "function" ? { mayHoldChannelAuthority: true } : {}),
     },
     input: async (context) => {
       const messages = []

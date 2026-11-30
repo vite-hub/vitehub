@@ -24,6 +24,7 @@ import { chromium } from "playwright-core"
 import { createServer } from "vite"
 
 import { vitehubTheme } from "../../src/theme.ts"
+import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const root = fileURLToPath(new URL("./kit-parts/", import.meta.url))
 const shots = process.env.KIT_PARTS_SHOTS
@@ -38,7 +39,7 @@ const server = await createServer({
   configFile: false,
   logLevel: "warn",
   plugins: [
-    vue(),
+    registrySourceStyles(), vue(),
     nuxtUI({ autoImport: false, colorMode: false, components: false, dts: false, router: false, ui: vitehubTheme }),
   ],
   resolve: {

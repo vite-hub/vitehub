@@ -86,17 +86,19 @@ For Provider Drivers, paths that other Capabilities add, such as Skill directori
 
 For each message that an adapter-backed Channel receives, ViteHub calls `chat.resolve` before the Invocation starts. The context has `invoker`, the message `input`, the Channel `provider`, the `request`, and the `webhook` registration. If `resolve` returns `false`, ViteHub records the delivery as rejected and starts no Invocation. Any other value accepts the message.
 
-An Agent that can act with the owner's authority refuses every Channel author until `access({ chat })` admits them. This applies when a Capability writes (`mode: "write"`, such as `email()`, `operations()`, or `forge({ mode: "write" })`), uses Connections (such as `gmail()`, or `mcp()` and `openapi()` with a `connection`), or writes to the Workspace (such as `browser()`, `git()`, or `workspaceShell({ commands })`). ViteHub records each refused message as a rejected delivery with the reason `unauthorized`. The build warns with `AGENT_CHANNELS_REFUSE_ALL_AUTHORS` when it finds such an Agent in the static `capabilities` array. Web chat routes use their own route admission, and trigger Channels such as `gmail()` and `github()` have no chat authors, so the rule does not apply to them.
+Chat Channels refuse authors until `access({ chat })` admits them if the Agent or the active Channel has a Capability that writes (`mode: "write"`, such as `email()`, `operations()`, or `forge({ mode: "write" })`), uses Connections (such as `gmail()`, or `mcp()` and `openapi()` with a `connection`), or writes to the Workspace (such as `browser()`, `git()`, or `workspaceShell({ commands })`). A per-Invocation Capability resolver, an MCP server resolver, or a transcription options resolver also requires explicit chat admission: any of those resolvers could select owner authority after admission. ViteHub records refused messages as rejected deliveries with the reason `unauthorized`. The build warns with `AGENT_CHANNELS_REFUSE_ALL_AUTHORS` for statically recognized configurations. Web chat routes use their own admission, and trigger Channels such as `gmail()` and `github()` have no chat authors, so the rule does not apply to them.
 
 ```ts [server/agents/assistant.ts]
 import { access, gmail } from 'vite-hub/agent/capabilities'
+import { defineAgent } from 'vite-hub/agent'
 
 export default defineAgent({
   channels: ['slack'],
   capabilities: [
-    access({ chat: { resolve: ({ invoker }) => invoker?.id === process.env.OWNER_SLACK_ID } }),
+    access({ chat: { resolve: ({ invoker }) => invoker?.id === `slack:${process.env.OWNER_SLACK_ID}` } }),
     gmail(),
   ],
+  driver: { model: 'openai/gpt-5.1-mini' },
 })
 ```
 

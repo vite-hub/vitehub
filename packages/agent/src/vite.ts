@@ -795,10 +795,16 @@ async function postgresAgentStateDatabase(options: false | ResolvedAgentModuleOp
   return owner.api.getConfig()?.databases.default?.dialect === "postgresql" ? "default" : undefined
 }
 
-function warnOpenChannelAuthority(config: ViteHubHintsConfig, definitions: readonly DiscoveredAgentDefinition[]): void {
+function warnOpenChannelAuthority(config: ViteHubHintsConfig, serverDirs: string[]): void {
+  const definitions = discoverProjectAgentDefinitions(config.root, serverDirs)
+  const channels = new Map(discoverAgentChannelModules(serverDirs).map(({ name, handler }) => [name, handler]))
   for (const definition of definitions) {
-    const capabilities = discoverOpenChannelAuthority(readFileSync(definition.handler, "utf8"), definition.handler)
-    if (capabilities.length) reportViteHubHint(config, agentDiagnostics.AGENT_CHANNELS_REFUSE_ALL_AUTHORS({ agent: definition.name, capabilities: capabilities.map(name => `${name}()`).join(", ") }))
+    const capabilities = discoverOpenChannelAuthority(readFileSync(definition.handler, "utf8"), definition.handler, channels)
+    if (capabilities.length) reportViteHubHint(config, agentDiagnostics.AGENT_CHANNELS_REFUSE_ALL_AUTHORS({
+      agent: definition.name,
+      capabilities: capabilities.map(name => `${name}()`).join(", "),
+      sources: [`${relative(config.root, definition.handler)}:1:1`],
+    }))
   }
 }
 
@@ -3114,7 +3120,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     if (normalized && hasHostedAgents) {
       if (normalized.runtime !== "deno" && config.command === "build" && !Reflect.get(config, VITEHUB_NUXT_HINTS)) {
         warnMissingServerlessStateUrl(config, libsqlState(normalized, config))
-        warnOpenChannelAuthority(config, discoverProjectAgentDefinitions(config.root, definitionServerDirs))
+        warnOpenChannelAuthority(config, definitionServerDirs)
       }
       if (normalized.runtime === "deno") {
         await writeAgentDenoServer(generatedRoot, {
@@ -3481,7 +3487,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       if (resolved && hasHostedAgents && !denoOutput && environment?.command === "build" && typeof Reflect.get(config, VITEHUB_NUXT_HINTS) === "function") {
         const buildConfig = { ...config, root, command: environment.command }
         warnMissingServerlessStateUrl(buildConfig, resolveLibsqlAgentState(resolved, buildConfig, stateDatabase))
-        warnOpenChannelAuthority(buildConfig, discoverProjectAgentDefinitions(root, serverDirs))
+        warnOpenChannelAuthority(buildConfig, serverDirs)
       }
       const stateDriver = resolved && resolved.providers.state.driver
       stateDurability = resolved && hasHostedAgents && !denoOutput ? agentStateDurabilityInput(resolved, environment ? { ...config, command: environment.command } : config, installCloudflareState, stateDatabase) : undefined
@@ -3983,7 +3989,7 @@ export async function contributeAgentPageRealtime(context: { directory: string }
   await writeFileIfChanged(handler, [
     "// A room for each page that `connectPage()` joins, kept per person: the Agent's `page()` Capability asks the one",
     "// browser in the room of the run's own person. Pages need no sign-in, so the definition is public.",
-    "export default { access: \"public\", document: false, requests: true, scope: \"user\" }",
+    "export default /** @type {const} */ ({ access: \"public\", document: false, requests: true, scope: \"user\" })",
     "",
   ].join("\n"))
   return { definitions: [{ handler, name: pageRealtimeDefinition }] }

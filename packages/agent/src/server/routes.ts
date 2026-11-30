@@ -35,7 +35,7 @@ import {
   uiMessagesToAgentMessages,
   withDriverTriggerHistoryDefaults,
 } from "../chat-message-input.ts"
-import { channelDeliveryFinishEffectsContextKey, normalizeCapabilities } from "../capability-runtime.ts"
+import { baseAgentCapabilitiesResolver, channelDeliveryFinishEffectsContextKey, normalizeCapabilities } from "../capability-runtime.ts"
 import { deliveryArtifactAttachments } from "../delivery-artifacts.ts"
 import { createAgentInvocationContextStore } from "../invocation-context.ts"
 import { withAgentInvocationResponseOwner } from "../internal/agent-invocation-response-owner.ts"
@@ -621,12 +621,13 @@ async function resolveWebhookSecret(
   return value
 }
 
-function getAgentCapabilities(agent: unknown): AgentCapabilityDefinition[] {
+function getAgentCapabilities(agent: unknown, channelId?: string): AgentCapabilityDefinition[] {
   if (!isRecord(agent)) return []
   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
-  const definition = agent as AgentDefinitionWithCapabilities
+  const definition = agent as AgentDefinitionWithCapabilities & Pick<AgentDefinition, "channels">
   const capabilities = definition.capabilities || definition.__vitehubWorkspaceAgentOptions?.capabilities
-  return normalizeCapabilities(Array.isArray(capabilities) ? capabilities : undefined)
+  const channelCapabilities = channelId ? definition.channels?.[channelId]?.capabilities : undefined
+  return normalizeCapabilities([...(Array.isArray(capabilities) ? capabilities : []), ...(channelCapabilities || [])])
 }
 
 // The Driver kind that defineAgent() stores on each Agent Definition.
@@ -5893,9 +5894,10 @@ async function isChatMessageAuthorized(
     run,
   )
   if (derivedInvoker) markDerivedChatTriggerInvoker(invoker, derivedInvoker)
-  const capabilities = getAgentCapabilities(agent)
+  const capabilities = getAgentCapabilities(agent, run?.channelId || registration.channelId)
   const chatAccess = getAccessCapabilityOptions(capabilities).flatMap(options => options.chat ? [options.chat] : [])
-  if (!chatAccess.length && holdsChannelAuthority(capabilities)) return
+  const resolvesCapabilities = isRecord(agent) && typeof Reflect.get(agent, baseAgentCapabilitiesResolver) === "function"
+  if (!chatAccess.length && (resolvesCapabilities || holdsChannelAuthority(capabilities))) return
   for (const chat of chatAccess) {
     const result = await chat.resolve({
       ...context,

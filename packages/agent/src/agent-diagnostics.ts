@@ -4867,8 +4867,8 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Check that all instances using the State tables run the same ViteHub version. If a queue record was modified outside ViteHub, restore it from a known-good backup.",
     },
     AGENT_CHANNELS_REFUSE_ALL_AUTHORS: {
-      why: ({ agent, capabilities }: { agent: string, capabilities: string }) => `The Agent ${agent} has adapter Channels and ${capabilities}, which act with the owner's authority, but no access({ chat }). Its Channels refuse every author.`,
-      fix: "Add `access({ chat: { resolve } })` as the first Capability. Return `true` only for the Channel authors that may use the Agent, for example `resolve: ({ invoker }) => invoker.id === ownerId`.",
+      why: ({ agent, capabilities }: { agent: string, capabilities: string }) => `The Agent ${agent} has chat Channels with ${capabilities}, which act with the owner's authority, but no access({ chat }) on those Channels. The affected Channels refuse every author.`,
+      fix: "Add `access({ chat: { resolve } })` as the first Agent Capability. Return `false` for authors that may not use the Agent, for example `resolve: ({ invoker }) => invoker?.id === 'slack:U0123456789'` for a Slack owner.",
     },
     AGENT_STATE_URL_NOT_VISIBLE_AT_BUILD: {
       why: ({ host }: { host: "vercel" | "netlify" }) => `VITEHUB_AGENT_STATE_URL is not visible to this ${host === "vercel" ? "Vercel" : "Netlify"} build, and agent.providers.state sets no URL. If the deployed function also lacks it, Agent State fails with AGENT_R0893.`,

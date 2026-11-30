@@ -57,7 +57,7 @@ describe("Markdown from the UI root entry", () => {
 
   it("finds Pierre in a lazy chunk when the app renders a diff", { timeout: 240_000 }, async () => {
     const bundle = await buildApp("PatchDiff", "@vite-hub/ui")
-    expect(bundle.initialPierreFiles.filter(fileName => fileName.includes("pierre-code-view"))).toEqual([])
+    expect(bundle.initialPierreFiles.filter(fileName => fileName.includes("diffs"))).toEqual([])
     expect(bundle.pierreFiles.length).toBeGreaterThan(bundle.initialPierreFiles.length)
   })
 })

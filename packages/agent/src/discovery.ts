@@ -10,7 +10,7 @@ import {
   mergeDefinitions,
   normalizeSuffixDefinitionName,
 } from "@vite-hub/internal/definition-catalog"
-import { argumentExpression, exportNames, findProperty, moduleTokens, scanModule, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
+import { argumentExpression, exportNames, findProperty, moduleTokens, objectProperties, scanModule, staticValue, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
 
 import type { CallExpression, Expression, Node, ObjectExpression, Program, ScannedModule } from "@vite-hub/internal/build/scan-module"
 
@@ -467,46 +467,101 @@ function callOptions(call: CallExpression, scope: Scope): ObjectExpression | und
   return node.type === "ObjectExpression" ? node : undefined
 }
 
-function hasPropertyNamed(node: Node, name: string): boolean {
-  let found = false
-  walk(node, (child) => {
-    if (found) return false
-    if (child.type === "Property" && ((child.key.type === "Identifier" && child.key.name === name) || (child.key.type === "Literal" && child.key.value === name))) found = true
-  })
-  return found
+const chatAdapterCalls = new Set(["discord", "slack", "teams", "telegram"])
+const writeModeCalls = new Set(["blob", "db", "defineCapability", "forge", "kv", "workspaceShell"])
+
+function resolveProperty(options: ObjectExpression, name: string, scope: Scope): Expression | undefined {
+  const property = findProperty(options, name)
+  return property && resolveValue(property.value, scope).node
 }
 
-/** Channels that do not admit chat authors: web chat has its own route admission, and the others are triggers. */
-const nonMessageChannels = new Set(["github", "gmail", "webChat"])
+function literalOption(options: ObjectExpression, name: string, scope: Scope) {
+  const value = resolveProperty(options, name, scope)
+  return value && staticValue(value)
+}
 
-function hasAdapterChannels(value: Expression | undefined, scope: Scope): boolean {
-  if (!value) return false
+function literalProperties(options: ObjectExpression): boolean {
+  return options.properties.every(property => property.type === "Property" && !property.computed)
+}
+
+function capabilityCalls(value: Expression | undefined, scope: Scope): AgentFactoryCall[] | undefined {
+  if (!value) return []
   const { node, scope: at } = resolveValue(value, scope)
-  if (node.type === "ArrayExpression") return node.elements.length > 0
-  if (node.type !== "ObjectExpression") return true
-  return node.properties.some((property) => {
-    if (property.type !== "Property") return true
-    const channel = resolveValue(property.value as Expression, at).node
-    return channel.type !== "CallExpression" || !nonMessageChannels.has(calleeName(channel) ?? "")
-  })
+  if (node.type !== "ArrayExpression") return
+  const calls: AgentFactoryCall[] = []
+  for (const element of node.elements) {
+    if (!element || element.type === "SpreadElement") return
+    const entry = resolveValue(element, at)
+    if (entry.node.type !== "CallExpression") return
+    calls.push({ call: entry.node, scope: entry.scope })
+  }
+  return calls
+}
+
+function chatAdapterCapabilities(value: Expression, scope: Scope): AgentFactoryCall[] | undefined {
+  const { node, scope: at } = resolveValue(value, scope)
+  if (node.type !== "CallExpression") return
+  const name = calleeName(node) ?? ""
+  const options = callOptions(node, at)
+  if (node.arguments.length && (!options || !literalProperties(options))) return
+  if (options && literalOption(options, "messages", at) === false) return
+  const capabilities = capabilityCalls(options && findProperty(options, "capabilities")?.value, at)
+  if (chatAdapterCalls.has(name)) return capabilities
+  if (name !== "defineChannel" || !options || !capabilities) return
+  const adapter = findProperty(options, "adapter")?.value
+  const adapterCapabilities = adapter && chatAdapterCapabilities(adapter, at)
+  if (adapterCapabilities) return findProperty(options, "capabilities") ? capabilities : adapterCapabilities
+}
+
+function namedChatAdapterCapabilities(file: string): AgentFactoryCall[] | undefined {
+  const { module, scope } = readAgentModule(readFileSync(file, "utf8"), file)
+  const exported = module.program.body.find(statement => statement.type === "ExportDefaultDeclaration")
+  if (!exported || exported.declaration.type === "FunctionDeclaration" || exported.declaration.type === "ClassDeclaration" || exported.declaration.type === "TSInterfaceDeclaration") return
+  return chatAdapterCapabilities(exported.declaration, scope)
+}
+
+function chatHasWebhooks(options: ObjectExpression, scope: Scope): boolean {
+  if (!literalProperties(options)) return false
+  const webhooks = resolveProperty(options, "webhooks", scope)
+  if (webhooks && (webhooks.type !== "ObjectExpression" || !literalProperties(webhooks))) return false
+  if (webhooks?.properties.some(property => {
+    if (property.type !== "Property") return false
+    const value = resolveValue(property.value as Expression, scope).node
+    return value.type === "ObjectExpression" || (value.type === "ArrayExpression" && value.elements.some(element => element?.type === "ObjectExpression"))
+  })) return true
+  const platforms = resolveProperty(options, "platforms", scope)
+  return platforms?.type === "ObjectExpression" && literalProperties(platforms) && !findProperty(platforms, "resolve")
+    && objectProperties(platforms).some(({ key }) => key !== undefined && (!webhooks || !findProperty(webhooks, key)))
 }
 
 function admitsChat(options: ObjectExpression | undefined): boolean {
-  return options === undefined || findProperty(options, "chat") !== undefined
+  return options === undefined || !literalProperties(options) || findProperty(options, "chat") !== undefined
+}
+
+function isResolver(value: Expression | undefined): boolean {
+  return value?.type === "ArrowFunctionExpression" || value?.type === "FunctionExpression"
 }
 
 function holdsStaticChannelAuthority(call: CallExpression, scope: Scope): boolean {
   const name = calleeName(call)
   if (!name) return false
   if (channelAuthorityCalls.has(name)) return true
+  const argument = argumentExpression(call.arguments[0])
+  if (name === "transcribe" && argument && isResolver(resolveValue(argument, scope).node)) return true
   const options = callOptions(call, scope)
   if (!options) return false
-  if (name === "workspaceShell" || name === "forge") {
-    const mode = findProperty(options, "mode")?.value
-    return (mode !== undefined && staticValue(resolveValue(mode, scope).node) === "write") || findProperty(options, "commands") !== undefined
+  if (!literalProperties(options)) return false
+  if (writeModeCalls.has(name)) return literalOption(options, "mode", scope) === "write"
+  if (name === "skills") return literalOption(options, "shellExecution", scope) === "write"
+  if (name === "mcp") {
+    const servers = resolveProperty(options, "servers", scope)
+    return servers?.type === "ObjectExpression" && literalProperties(servers) && objectProperties(servers).some(({ value }) => {
+      const server = value && resolveValue(value, scope).node
+      return isResolver(server) || (server?.type === "ObjectExpression" && literalProperties(server) && typeof literalOption(server, "connection", scope) === "string")
+    })
   }
-  if (name === "mcp" || name === "openapi") return hasPropertyNamed(options, "connection")
-  if (name === "transcribe") return findProperty(options, "artifacts") !== undefined
+  if (name === "openapi") return typeof literalOption(options, "connection", scope) === "string"
+  if (name === "transcribe") return resolveProperty(options, "artifacts", scope)?.type === "ObjectExpression"
   return false
 }
 
@@ -515,27 +570,42 @@ function holdsStaticChannelAuthority(call: CallExpression, scope: Scope): boolea
  * Channels refuse every author of such an Agent. ViteHub reads the `defineAgent()` options without running the module,
  * so a `capabilities` resolver function or a Capability built elsewhere is not checked here.
  */
-export function discoverOpenChannelAuthority(source: string, file: string): string[] {
+export function discoverOpenChannelAuthority(source: string, file: string, namedChannels: ReadonlyMap<string, string> = new Map()): string[] {
   const names = new Set<string>()
   for (const call of readAgentModule(source, file).calls) {
     const options = agentOptions(call)
-    if (!options) continue
-    const list = findProperty(options.node, "capabilities")?.value
-    const capabilities = list && resolveValue(list, options.scope)
-    if (capabilities?.node.type !== "ArrayExpression") continue
-    const calls = capabilities.node.elements.flatMap((element) => {
-      if (!element || element.type === "SpreadElement") return []
-      const { node, scope } = resolveValue(element, capabilities.scope)
-      return node.type === "CallExpression" ? [{ node, scope }] : []
-    })
-    const chat = calls.find(entry => calleeName(entry.node) === "chat")
-    const chatOptions = chat && callOptions(chat.node, chat.scope)
-    const hasChannels = hasAdapterChannels(findProperty(options.node, "channels")?.value, options.scope)
-      || (chatOptions !== undefined && (findProperty(chatOptions, "webhooks") !== undefined || findProperty(chatOptions, "platforms") !== undefined))
-    if (!hasChannels) continue
-    if (calls.some(entry => calleeName(entry.node) === "access" && admitsChat(callOptions(entry.node, entry.scope)))) continue
-    for (const entry of calls) {
-      if (holdsStaticChannelAuthority(entry.node, entry.scope)) names.add(calleeName(entry.node) ?? "")
+    if (!options || !literalProperties(options.node)) continue
+    const capabilities = capabilityCalls(findProperty(options.node, "capabilities")?.value, options.scope)
+    if (!capabilities) continue
+    const channels: AgentFactoryCall[][] = []
+    const channelValue = findProperty(options.node, "channels")?.value
+    if (channelValue) {
+      const { node, scope } = resolveValue(channelValue, options.scope)
+      if (node.type === "ObjectExpression" && literalProperties(node)) {
+        for (const property of node.properties) {
+          if (property.type !== "Property") continue
+          const channel = chatAdapterCapabilities(property.value as Expression, scope)
+          if (channel) channels.push(channel)
+        }
+      }
+      if (node.type === "ArrayExpression") {
+        for (const entry of node.elements) {
+          if (entry?.type !== "Literal" || typeof entry.value !== "string") continue
+          const handler = namedChannels.get(entry.value)
+          const channel = handler && namedChatAdapterCapabilities(handler)
+          if (channel) channels.push(channel)
+        }
+      }
+    }
+    const chat = capabilities.find(entry => calleeName(entry.call) === "chat")
+    const chatOptions = chat && callOptions(chat.call, chat.scope)
+    if (chat && chatOptions && chatHasWebhooks(chatOptions, chat.scope)) channels.push([])
+    for (const channel of channels) {
+      const calls = [...capabilities, ...channel]
+      if (calls.some(entry => calleeName(entry.call) === "access" && admitsChat(callOptions(entry.call, entry.scope)))) continue
+      for (const entry of calls) {
+        if (holdsStaticChannelAuthority(entry.call, entry.scope)) names.add(calleeName(entry.call) ?? "")
+      }
     }
   }
   return [...names].sort()

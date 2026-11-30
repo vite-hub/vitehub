@@ -353,13 +353,12 @@ export function getAccessCapabilityOptions(
 }
 
 /**
- * Returns true when a Capability, or one that it nests, can act with the owner's authority:
- * it writes, it uses Connections, or it writes to a Workspace. Channels refuse authors of such an Agent unless `access({ chat })` admits them.
+ * Checks normalized Capabilities for write or Connection authority, including authority selected at Invocation time.
  */
 export function holdsChannelAuthority(capabilities: readonly AgentCapabilityDefinition[]): boolean {
   return capabilities.some(capability => capability.mode === "write"
     || capability.requires?.some(requirement => requirement.primitive === "connections" || requirement.workspace?.mode === "write") === true
-    || holdsChannelAuthority(capability.capabilities || []))
+    || capability.metadata?.mayHoldChannelAuthority === true)
 }
 
 export function access<

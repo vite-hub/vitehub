@@ -1,6 +1,6 @@
 import { channelDeliveryHandlers } from "../src/internal/channel-delivery-handlers.ts"
 import { asUnknownBoundary } from "../src/internal/runtime-type.ts"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Readable } from "node:stream"
@@ -166,22 +166,62 @@ async function invokeMiddleware(
 describe("open Channel authority", () => {
   const agent = (options: string) => `import { defineAgent } from "@vite-hub/agent"\nexport default defineAgent({ ${options} })\n`
 
+  it("warns for literal write Capabilities on a chat Channel", () => {
+    expect(discoverOpenChannelAuthority(agent(`channels: { slack: defineChannel({ adapter: slack(), capabilities: [kv({ mode: "write" }), db({ mode: "write" }), blob({ mode: "write" }), skills({ shellExecution: "write" }), defineCapability({ id: "writer", mode: "write" })] }) }`), "agent.ts"))
+      .toEqual(["blob", "db", "defineCapability", "kv", "skills"])
+  })
+
+  it("does not assume unknown named Channels, triggers, or disabled webhooks admit authors", () => {
+    for (const options of [
+      `channels: ["portal", "github"], capabilities: [email()]`,
+      `channels: { gitlab: gitlab(), forgejo: forgejo() }, capabilities: [email()]`,
+      `capabilities: [chat({ platforms: { slack: () => ({}) }, webhooks: { slack: false } }), email()]`,
+    ]) expect(discoverOpenChannelAuthority(agent(options), "agent.ts")).toEqual([])
+  })
+
+  it("reports a distinct build warning for each affected Agent with named Channels", async () => {
+    const root = await createTempRoot("vitehub-channel-authority-")
+    try {
+      await mkdir(join(root, "server", "agents"), { recursive: true })
+      await mkdir(join(root, "server", "channels"))
+      for (const name of ["one", "two"]) {
+        await writeFile(join(root, "server", "agents", `${name}.ts`), agent(`channels: ["${name}"], capabilities: [email()]`))
+        await writeFile(join(root, "server", "channels", `${name}.ts`), `export default defineChannel({ adapter: slack() })`)
+      }
+      await writeFile(join(root, "server", "agents", "portal.ts"), agent(`channels: ["portal"], capabilities: [email()]`))
+      await writeFile(join(root, "server", "channels", "portal.ts"), `export default defineChannel({ adapter: webChat() })`)
+      const { resolveConfig } = await import("vite")
+      const { hubAgent } = await import("../src/vite.ts")
+      await resolveConfig({ configFile: false, logLevel: "silent", plugins: [hubAgent()], root }, "build")
+      const { hints } = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8"))
+      expect(hints).toEqual(expect.arrayContaining(["one", "two"].map(name => expect.objectContaining({
+        code: "AGENT_CHANNELS_REFUSE_ALL_AUTHORS",
+        sources: [`server/agents/${name}.ts:1:1`],
+        why: expect.stringContaining(`Agent ${name}`),
+      }))))
+      expect(hints).not.toContainEqual(expect.objectContaining({ sources: ["server/agents/portal.ts:1:1"] }))
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
   it("names the Capabilities that act with the owner's authority when adapter Channels have no access({ chat })", () => {
-    expect(discoverOpenChannelAuthority(agent(`channels: ["slack"], capabilities: [gmail(), workspaceShell({ mode: "write" }), mcp({ servers: { github: { connection: "github" } } }), fetch()]`), "agent.ts"))
+    expect(discoverOpenChannelAuthority(agent(`channels: { slack: slack() }, capabilities: [gmail(), workspaceShell({ mode: "write" }), mcp({ servers: { github: { connection: "github" } } }), fetch()]`), "agent.ts"))
       .toEqual(["gmail", "mcp", "workspaceShell"])
     expect(discoverOpenChannelAuthority(agent(`capabilities: [chat({ webhooks: { slack: {} } }), email()]`), "agent.ts")).toEqual(["email"])
   })
 
   it("stays quiet with access({ chat }), without adapter Channels, or without authority", () => {
-    expect(discoverOpenChannelAuthority(agent(`channels: ["slack"], capabilities: [access({ chat: { resolve: () => true } }), gmail()]`), "agent.ts")).toEqual([])
+    expect(discoverOpenChannelAuthority(agent(`channels: { slack: slack() }, capabilities: [access({ chat: { resolve: () => true } }), gmail()]`), "agent.ts")).toEqual([])
     expect(discoverOpenChannelAuthority(agent(`capabilities: [chat(), gmail()]`), "agent.ts")).toEqual([])
     expect(discoverOpenChannelAuthority(agent(`channels: { web: webChat(), inbox: gmail() }, capabilities: [email()]`), "agent.ts")).toEqual([])
     expect(discoverOpenChannelAuthority(agent(`channels: { web: webChat(), slack: slack() }, capabilities: [email()]`), "agent.ts")).toEqual(["email"])
-    expect(discoverOpenChannelAuthority(agent(`channels: ["slack"], capabilities: [workspaceShell(), forge(), mcp({ servers: { docs: { url: "https://example.com" } } })]`), "agent.ts")).toEqual([])
+    expect(discoverOpenChannelAuthority(agent(`channels: { slack: slack() }, capabilities: [workspaceShell(), forge(), mcp({ servers: { docs: { url: "https://example.com" } } })]`), "agent.ts")).toEqual([])
   })
 
   it("still names authority when access() only scopes a Workspace", () => {
-    expect(discoverOpenChannelAuthority(agent(`channels: ["slack"], capabilities: [access({ workspace: { scope: () => "a" } }), forge({ mode: "write" })]`), "agent.ts")).toEqual(["forge"])
+    expect(discoverOpenChannelAuthority(agent(`channels: { slack: slack() }, capabilities: [access({ workspace: { scope: () => "a" } }), forge({ mode: "write" })]`), "agent.ts")).toEqual(["forge"])
   })
 })
 
