@@ -486,7 +486,6 @@
   "packages/vite-hub/test/pure-facades.test.ts": 3,
   "packages/vite-hub/test/redirects-build.test.ts": 3,
   "packages/vite-hub/test/redirects.test.ts": 2,
-  "packages/vite-hub/test/request-policy-build.test.ts": 2,
   "packages/vite-hub/test/request-policy.test.ts": 1,
   "packages/vite-hub/test/runtime-cli.test.ts": 4,
   "packages/vite-hub/test/runtime-h3.test.ts": 3,

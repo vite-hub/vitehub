@@ -47,7 +47,7 @@ it("builds a `vitehub init` Cloudflare app for real and uploads it with a fake W
   await writeFile(join(app, "package.json"), JSON.stringify(manifest, null, 2))
 
   const hosts = await fakeHosts({ CLOUDFLARE_ACCOUNT_ID: "acc-1", CLOUDFLARE_API_TOKEN: "cf-token-1" })
-  const { CI: _ci, CLOUDFLARE_API_TOKEN: _token, ...machine } = process.env
+  const { CI: _ci, CLOUDFLARE_API_TOKEN: _token, VITEHUB_TRUST_PROXY: _trustProxy, ...machine } = process.env
   const env: NodeJS.ProcessEnv = { ...machine, ...hosts.env, PATH: [hosts.env.PATH, process.env.PATH].join(delimiter) }
   const result = await runSetup<SetupDeployOutput>(["deploy", "--yes", "--json"], app, env, { spawn: realSpawn })
 
@@ -64,12 +64,20 @@ it("builds a `vitehub init` Cloudflare app for real and uploads it with a fake W
   ])
   const url = `https://${wrangler.name}.example.workers.dev`
   expect(result.json).toEqual({
-    env: { checked: ["VITEHUB_SECRET"], missing: [{ names: ["VITEHUB_SECRET"], owners: ["env"], secret: true }], pushed: [], stage: "production" },
+    env: {
+      checked: ["VITEHUB_TRUST_PROXY", "VITEHUB_SECRET"],
+      missing: [
+        { names: ["VITEHUB_TRUST_PROXY"], path: "env.server.vitehub.trustProxy", secret: false },
+        { names: ["VITEHUB_SECRET"], owners: ["env"], secret: true },
+      ],
+      pushed: [],
+      stage: "production",
+    },
     host: "cloudflare",
     schemaVersion: 1,
     url,
     version: "version-1",
   })
-  expect(result.stderr).toContain("Warning: optional env not set on cloudflare: VITEHUB_SECRET (env).")
+  expect(result.stderr).toContain("Warning: optional env not set on cloudflare: VITEHUB_TRUST_PROXY (env.server.vitehub.trustProxy), VITEHUB_SECRET (env).")
   expectNoLeak(calls, result.stdout + result.stderr, ["cf-token-1"])
 }, 600_000)

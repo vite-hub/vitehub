@@ -1,4 +1,5 @@
 import { readdir } from "node:fs/promises"
+import { request } from "node:http"
 import { join } from "node:path"
 
 import { Miniflare } from "miniflare"
@@ -11,6 +12,15 @@ import { createProject } from "./support/content-cms.ts"
 
 const echo = "import { defineHandler, getRequestIP } from 'h3'\nexport default defineHandler(event => ({ url: event.url.href, req: event.req.url, ip: getRequestIP(event) }))\n"
 
+async function sendToHost(port: number, path: string, headers: Record<string, string>, method = "GET") {
+  const response = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => {
+    request({ hostname: "127.0.0.1", port, path, method, headers }, resolve).on("error", reject).end()
+  })
+  let body = ""
+  for await (const chunk of response.setEncoding("utf8")) body += chunk
+  return { status: response.statusCode, location: response.headers.location, body }
+}
+
 describe("trustProxy and sameOriginWrites in a built Node server", () => {
   it("serves https URLs behind a proxy and refuses cross-origin writes with cookies", async () => {
     const root = await createProject({
@@ -20,7 +30,6 @@ describe("trustProxy and sameOriginWrites in a built Node server", () => {
       "server/routes/api/url.ts": echo,
       "server/routes/api/notes.post.ts": echo,
       "server/routes/hooks/inbox.post.ts": echo,
-      // A middleware that a cross-origin write must never reach.
       "server/middleware/writes.ts": "import { defineHandler, HTTPError } from 'h3'\nexport default defineHandler((event) => {\n  if (event.req.headers.get('x-reached') === 'fail') throw new HTTPError({ status: 500 })\n})\n",
     })
     const { nitro } = (await import("nitro/vite" as string)) as { nitro: () => unknown }
@@ -32,7 +41,6 @@ describe("trustProxy and sameOriginWrites in a built Node server", () => {
     const base = `127.0.0.1:${server.port}`
     try {
       const proxied = await (await server.fetch("/api/url", { headers: { "x-forwarded-proto": "https" } })).json()
-      // The route and code that reads the Web request, such as Better Auth, both see https.
       expect(proxied).toMatchObject({ url: `https://${base}/api/url`, req: `https://${base}/api/url` })
       expect(await (await server.fetch("/api/url")).json()).toMatchObject({ url: `http://${base}/api/url` })
       expect(await (await server.fetch("/api/url", { headers: { "x-forwarded-for": "203.0.113.9, 198.51.100.7" } })).json()).toMatchObject({ ip: "198.51.100.7" })
@@ -57,13 +65,13 @@ describe("trustProxy and sameOriginWrites in a built Node server", () => {
     const publicServer = await startBuiltServer(root, { VITEHUB_PUBLIC_URL: origin })
     try {
       const headers = { host: "upstream.example.com", cookie: "session=1", "sec-fetch-site": "same-origin" }
-      const own = await publicServer.fetch("/api/notes?draft=1", { method: "POST", headers: { ...headers, origin, "x-forwarded-host": "upstream.example.com" } })
+      const own = await sendToHost(publicServer.port, "/api/notes?draft=1", { ...headers, origin, "x-forwarded-host": "upstream.example.com" }, "POST")
       expect(own.status).toBe(200)
-      expect(await own.json()).toMatchObject({ url: `${origin}/api/notes?draft=1`, req: "http://upstream.example.com/api/notes?draft=1" })
-      const foreign = await publicServer.fetch("/api/notes", { method: "POST", headers: { ...headers, origin: "https://other.example.com", "x-forwarded-host": "other.example.com", "x-forwarded-proto": "https" } })
+      expect(JSON.parse(own.body)).toMatchObject({ url: `${origin}/api/notes?draft=1`, req: "http://upstream.example.com/api/notes?draft=1" })
+      const foreign = await sendToHost(publicServer.port, "/api/notes", { ...headers, origin: "https://other.example.com", "x-forwarded-host": "other.example.com", "x-forwarded-proto": "https" }, "POST")
       expect(foreign.status).toBe(403)
-      expect((await publicServer.fetch("/_vitehub", { headers: { host: "other.example.com" }, redirect: "manual" })).status).toBe(404)
-      expect((await publicServer.fetch("/_vitehub", { headers: { host: "shop.example.com" }, redirect: "manual" })).headers.get("location")).toBeTruthy()
+      expect((await sendToHost(publicServer.port, "/_vitehub", { host: "other.example.com" })).status).toBe(404)
+      expect((await sendToHost(publicServer.port, "/_vitehub", { host: "shop.example.com" })).location).toBeTruthy()
     }
     finally {
       publicServer.close()
