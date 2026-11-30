@@ -1,5 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
+import type { ChatConnector } from "../src/channels.ts"
+
+declare global {
+  interface ViteHubChannelDefinitionModules {
+    slack: { default: { adapter: ChatConnector } }
+  }
+}
+
 const store = vi.hoisted(() => new Map<string, unknown>())
 
 const kvModule = vi.hoisted(() => ({
@@ -62,6 +70,13 @@ describe("slack() send", () => {
     expect(adapter.postMessage.mock.calls).toEqual([[channel, { markdown: "Hello" }], ["slack:DU1:", { markdown: "Hi" }]])
   })
 
+  it("opens a direct message for a { user } recipient", async () => {
+    const { adapter, connector } = await setup()
+    await connector.send("Your report is ready.", { recipient: { user: "U2" } })
+    expect(adapter.openDM).toHaveBeenCalledWith("U2")
+    expect(adapter.postMessage.mock.calls).toEqual([["slack:DU2:", { markdown: "Your report is ready." }]])
+  })
+
   it("returns the stored receipt for a repeated idempotency key and edits it with update", async () => {
     const { adapter, connector } = await setup()
     const results = await Promise.all([
@@ -116,5 +131,33 @@ describe("slack() send", () => {
     const { slack } = await import("../src/channels.ts")
     // SAFETY: The test checks the runtime guard for an untyped caller.
     await expect(slack().send("x", { recipient: "slack:C123:" })).rejects.toThrow("requires an adapter")
+  })
+})
+
+describe("useChannel() with a Channel that an Agent defines inline", () => {
+  it("sends from server code, such as a Schedule, through the Agent's slack() Channel", async () => {
+    const adapter = createAdapter()
+    const { defineAgent } = await import("../src/index.ts")
+    const { slack } = await import("../src/channels.ts")
+    const { loadInlineAgentChannel } = await import("../src/internal/named-channels.ts")
+    const { setChannelRuntimeRegistry, useChannel } = await import("@vite-hub/channels/server")
+    // SAFETY: The fake implements the Slack adapter methods that the connector calls.
+    const support = defineAgent({ name: "support", channels: { slack: slack({ adapter: adapter as never }) }, driver: { run: () => "unused" }, runtime: false })
+    const agents = { support: async () => ({ default: support }) }
+    setChannelRuntimeRegistry({}, name => loadInlineAgentChannel(agents, name))
+    try {
+      const [dmError] = await useChannel("slack").send("Your report is ready.", { recipient: { user: "U7" } })
+      const [threadError] = await useChannel("slack").send("Deploy finished.", { recipient: "slack:C123:1700000000.001" })
+      expect([dmError, threadError]).toEqual([undefined, undefined])
+      expect(adapter.openDM).toHaveBeenCalledWith("U7")
+      expect(adapter.postMessage.mock.calls).toEqual([
+        ["slack:DU7:", { markdown: "Your report is ready." }],
+        ["slack:C123:1700000000.001", { markdown: "Deploy finished." }],
+      ])
+      await expect(loadInlineAgentChannel({ ...agents, other: async () => ({ default: support }) }, "slack")).rejects.toThrow('both define the Channel "slack" inline')
+    }
+    finally {
+      setChannelRuntimeRegistry(undefined)
+    }
   })
 })
