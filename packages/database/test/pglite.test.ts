@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 
+import type { PGlite } from "@electric-sql/pglite"
 import { defineRelations, sql } from "drizzle-orm"
 import { integer, pgSchema, pgTable, serial, text } from "drizzle-orm/pg-core"
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -20,8 +21,6 @@ import { createPostgresDatabase } from "../src/runtime/postgres.ts"
 import { postgresEnvNames } from "../src/runtime/postgres-env.ts"
 import { runWithDatabaseRequestStats } from "../src/runtime/request-stats.ts"
 import { hubDatabase } from "../src/vite.ts"
-
-import type { PGlite } from "@electric-sql/pglite"
 
 const createDevPostgresDatabase = withDevPglite(createPostgresDatabase)
 const notes = pgTable("notes", {
