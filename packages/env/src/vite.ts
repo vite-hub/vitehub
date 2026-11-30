@@ -12,6 +12,7 @@ import {
   createNoExternalAddition,
   createViteHubEnvImportAliases,
   isServerEnvironment,
+  PACKAGE_SERVER_ENV_FIELD,
   resolveViteHubProjectRoot,
   VITEHUB_ENV_PUBLIC_ID,
   VITEHUB_ENV_SERVER,
@@ -105,8 +106,20 @@ function mergeDeclarationGroups(base: EnvRuntimeConfigOptions, overrides: EnvRun
   }
 }
 
+/** Declare the fields that ViteHub packages add with `contributeServerEnv()` as optional `env()` values. */
+function declarePackageFields(value: unknown): unknown {
+  if (!isDeclarationGroup(value)) return value
+  if (value.kind === PACKAGE_SERVER_ENV_FIELD) {
+    const names: unknown = value.names
+    const description: unknown = value.description
+    if (!Array.isArray(names) || !names.every(name => typeof name === "string") || typeof description !== "string") return value
+    return env({ optional: true, secret: value.secret === true, source: env.source(names, { canonical: false }), description })
+  }
+  return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, declarePackageFields(field)]))
+}
+
 function resolveDeclarations(options: EnvDeclarations, config: object): EnvDeclarations | undefined {
-  const contributed: unknown = Reflect.get(config, VITEHUB_ENV_SERVER)
+  const contributed: unknown = declarePackageFields(Reflect.get(config, VITEHUB_ENV_SERVER))
   let server = options.server
   if (isDeclarationGroup(contributed)) {
     markBuiltInServerEnv(contributed)

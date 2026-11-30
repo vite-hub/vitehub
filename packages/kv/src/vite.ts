@@ -17,7 +17,7 @@ import {
   isProviderJsonRecord,
   useProviderOutputCatalog,
 } from "@vite-hub/internal/build/deployment-output"
-import { VITEHUB_NITRO_CONFIG_CONTEXT, createNoExternalAddition, hasNitroConfigContext, isServerEnvironment, markViteConfigPlugin, resolveViteHubProjectRoot, shouldSkipViteProviderBuild } from "@vite-hub/internal/build/vite"
+import { VITEHUB_NITRO_CONFIG_CONTEXT, contributeServerEnv, createNoExternalAddition, hasNitroConfigContext, isServerEnvironment, markViteConfigPlugin, resolveViteHubProjectRoot, shouldSkipViteProviderBuild } from "@vite-hub/internal/build/vite"
 import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS, type ViteHubHintsConfig } from "@vite-hub/internal/hints"
 import { isPlainObject } from "@vite-hub/internal/object"
 import { resolveHostPreset } from "@vite-hub/internal/hosting"
@@ -31,6 +31,7 @@ import { createKVCloudflareProvisionStep } from "./provision.ts"
 import { resolveUpstashRuntimeValues } from "./runtime/upstash.ts"
 import { kvRedisEnvHint } from "./config.ts"
 import { kvDeploymentEnv } from "./deployment-env.ts"
+import { kvServerEnv } from "./server-env.ts"
 
 import type { KVResolutionInput } from "./config.ts"
 import type { KVViteRuntimeConfig } from "./vite-config.ts"
@@ -491,6 +492,7 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
         projectRoot = resolveViteHubProjectRoot(config.root || process.cwd())
         viteEnv = loadAllEnv((await import("vite")).loadEnv, mode, config.envDir === false ? false : resolve(config.root || process.cwd(), config.envDir ?? "."))
         nitroOwned = configureNitroCloudflareKV(config, options, resolutionInput(), ownedNitroNamespaces, readProvisionStateSync(projectRoot))
+        contributeServerEnv(config, "kv", kvServerEnv(getConfig().kv))
         return installStandaloneOperationRpc(config, env?.command ?? "build", operationsModule)
       },
     },

@@ -4,6 +4,7 @@ import { basename, dirname, parse, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { readViteHubDevServerFile, removeViteHubDevServerFile, writeViteHubDevServerFile } from "../cli.ts"
+import { isRecord } from "../object.ts"
 
 import type { NuxtServerDirOptions } from "./paths.ts"
 import type { ConfigEnv, EnvironmentOptions, ViteDevServer } from "vite"
@@ -253,6 +254,61 @@ export const VITEHUB_SERVER_DIRS = "__vitehubServerDirs" as const
  * discovered Channels. The application's `env.server` wins field by field.
  */
 export const VITEHUB_ENV_SERVER = "__vitehubEnvServer" as const
+
+/** A host variable that a ViteHub package reads for the provider that the application configured. */
+export interface PackageServerEnvField {
+  /** The host variable names, in read order. The first name that is set supplies the value. */
+  names: readonly string[]
+  /** One sentence that says what the value unlocks. `inspectServerEnv()` and Setup pages show it. */
+  description: string
+  secret: boolean
+}
+
+/** Server Env fields by key. A nested object groups the fields of one store or Definition. */
+export interface PackageServerEnvFields { [key: string]: PackageServerEnvField | PackageServerEnvFields }
+
+function isPackageServerEnvField(value: PackageServerEnvField | PackageServerEnvFields): value is PackageServerEnvField {
+  return Array.isArray(value.names)
+}
+
+/** The kind of a contributed field. `hubEnv()` declares it as an optional `env()` with a non-canonical source. */
+export const PACKAGE_SERVER_ENV_FIELD = "vitehub-package-env-field" as const
+function packageServerEnvDeclarations(fields: PackageServerEnvFields): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(fields).flatMap(([key, field]) => {
+    if (!isPackageServerEnvField(field)) {
+      const group = packageServerEnvDeclarations(field)
+      return Object.keys(group).length ? [[key, group]] : []
+    }
+    return [[key, { kind: PACKAGE_SERVER_ENV_FIELD, names: [...field.names], description: field.description, secret: field.secret }]]
+  }))
+}
+function isServerEnvGroup(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && value.kind !== "env-variable" && value.kind !== PACKAGE_SERVER_ENV_FIELD
+}
+
+function mergeServerEnvGroups(base: Record<string, unknown>, added: Record<string, unknown>): Record<string, unknown> {
+  const merged = { ...base }
+  for (const [key, value] of Object.entries(added)) {
+    const current = merged[key]
+    merged[key] = isServerEnvGroup(current) && isServerEnvGroup(value) ? mergeServerEnvGroups(current, value) : current ?? value
+  }
+  return merged
+}
+
+/**
+ * Declare in Server Env the host variables that a package reads for its configured provider, under
+ * `env.server.<group>`, so `inspectServerEnv()` and Setup pages list them with a description. Each value is optional:
+ * the package reports a missing value when it uses the provider, and `deployment.json` keeps the deploy rule. The
+ * source claims no canonical name, so the application can also read the variable under its own key. Declarations
+ * that another feature already added at the same path stay, and the application's `env.server` wins field by field.
+ */
+export function contributeServerEnv(config: object, group: string, fields: PackageServerEnvFields): void {
+  const declarations = packageServerEnvDeclarations(fields)
+  if (!Object.keys(declarations).length) return
+  const contributed: unknown = Reflect.get(config, VITEHUB_ENV_SERVER)
+  const server = isRecord(contributed) ? contributed : {}
+  Reflect.set(config, VITEHUB_ENV_SERVER, mergeServerEnvGroups(server, { [group]: declarations }))
+}
 /** The deployment host that `vitehub()` selected, such as `"cloudflare"`. */
 export const VITEHUB_DEPLOYMENT_HOST = "__vitehubDeploymentHost" as const
 /**

@@ -46,6 +46,7 @@ import { vitestInlinePlugin } from "./vitest-inline.ts"
 import { cloudflareNodeDevPlugin } from "./cloudflare-node-dev.ts"
 import { miniflareDevEnvPlugin } from "./miniflare-dev-env.ts"
 import { forgeBuildCheckPlugin } from "./internal/forge-build-check.ts"
+import { forgeServerEnvPlugin } from "./internal/forge-server-env.ts"
 import { drizzleBuildCheckPlugin } from "./internal/drizzle-build-check.ts"
 import { errorLogVitePlugin, resultErrorVitePlugin } from "./error-log-vite.ts"
 import { evlogBridgeVitePlugin } from "./evlog-bridge-vite.ts"
@@ -1719,6 +1720,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (plan.host === "cloudflare") plugins.push(cloudflareNodeDevPlugin())
   plugins.push(miniflareDevEnvPlugin())
   plugins.push(drizzleBuildCheckPlugin(), forgeBuildCheckPlugin())
+  if (envPlugin) plugins.push(forgeServerEnvPlugin())
   const providerImportAliases: Record<string, string> = {}
   const configuredKV = options.kv && options.kv !== true ? options.kv : undefined
   // hubKV() gets the preset only when `kv` is enabled; through the cache alone, it infers the host from env.
