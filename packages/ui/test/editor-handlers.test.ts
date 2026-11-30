@@ -5,7 +5,7 @@ import Image from "@tiptap/extension-image";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import StarterKit from "@tiptap/starter-kit";
 import { afterEach, expect, it } from "vitest";
-import { mapEditorItems } from "../src/editor/handlers";
+import { mapEditorItems } from "../src/editor/handlers.ts";
 
 let editor: Editor;
 
