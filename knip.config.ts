@@ -137,7 +137,6 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
       "@takumi-rs/core",
     ],
   },
-  email: { ignoreDependencies: ["@vitejs/plugin-vue"] },
   env: { ignoreDependencies: ["nuxt"] },
   i18n: { ignoreDependencies: ["@diglot/cli"] },
   internal: {
@@ -151,7 +150,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   sandbox: { ignoreDependencies: ["@cloudflare/sandbox"] },
   schedule: { ignoreBinaries: ["systemd-analyze"] },
   ui: {
-    entry: ["registry/build.ts", "registry/example-*/*.vue"],
+    entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts"],
     ignoreBinaries: ["ffmpeg", "ffprobe"],
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [
@@ -216,7 +215,6 @@ const config: KnipConfiguration = {
         "scripts/lint/update-comment-baseline.mjs",
         ".github/scripts/claim-npm-packages.mjs",
         "test/local/vercel-bridge-server.mjs",
-        "test/registry-install/install.mjs",
         "test/local/vercel-bridge.d.mts",
         ...matching("playground/vite", ["vite.config.ts", ...viteConfigEntries("playground/vite"), ...viteHubAppEntries])
           .map(pattern => `playground/vite/${pattern}`),

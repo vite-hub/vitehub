@@ -10,6 +10,7 @@ import { array, object, parse, picklist, string } from "valibot"
 
 import { createVercelBridge } from "../local/vercel-bridge.mjs"
 import { repoRoot, run, stopProcessGroup } from "../consumer/packed-app.ts"
+import { nuxtBuild } from "./nuxt-build.ts"
 
 export const templatesRoot = join(repoRoot, "templates/nuxt")
 export const modes = ["dev", "docker", "cloudflare", "vercel", "url"] as const
@@ -56,12 +57,8 @@ async function waitForFreePort(port: number) {
   throw new Error(`Port ${port} is in use. Stop the process that holds it, or pass --port.`)
 }
 
-export function nuxt(template: Template, args: string[], preset?: string) {
-  return run(join(template.dir, "node_modules/.bin/nuxt"), args, template.dir, {
-    ...process.env,
-    NUXT_TELEMETRY_DISABLED: "1",
-    ...(preset ? { NITRO_PRESET: preset } : {}),
-  })
+export function nuxt(template: Template, args: string[]) {
+  return run(join(template.dir, "node_modules/.bin/nuxt"), args, template.dir, { ...process.env, NUXT_TELEMETRY_DISABLED: "1" })
 }
 
 function vitehub(template: Template, args: string[]) {
@@ -216,7 +213,7 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
   const productionEnv = { ...env, VITEHUB_SECRET: productionSecret }
 
   if (mode === "vercel") {
-    await nuxt(template, ["build"], "vercel")
+    await nuxtBuild(template.dir, "vercel")
     const services = await startVercelServices(template, port, origin)
     Object.assign(process.env, productionEnv, services.env)
     if (hasDatabase(template)) await vitehub(template, ["database", "migrate"])
@@ -237,14 +234,14 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
   }
   else if (mode === "cloudflare") {
     if (hasDatabase(template)) await writePlaceholderProvisionState(template)
-    await nuxt(template, ["build"], "cloudflare_module")
+    await nuxtBuild(template.dir, "cloudflare_module")
     if (hasDatabase(template)) await applyLocalD1Migrations(template)
     server = spawnServer(join(repoRoot, "node_modules/.bin/wrangler"), ["dev", "--config", ".output/server/wrangler.json", "--persist-to", ".wrangler/state", "--ip", "127.0.0.1", "--port", String(port), "--local", "--show-interactive-dev-session=false", "--enable-containers=false", ...Object.entries(productionEnv).map(([name, value]) => `--var=${name}:${value}`)], template.dir)
   }
   else {
     const image = `vitehub-template-${template.name}:test`
     const container = `vitehub-template-${template.name}-${port}`
-    await nuxt(template, ["build"], "node-server")
+    await nuxtBuild(template.dir, "node-server")
     await run("docker", ["build", "--tag", image, template.dir], template.dir)
     const volume = hasDatabase(template) ? ["--volume", `${join(template.dir, ".vitehub/data")}:/app/.vitehub/data`] : []
     if (hasDatabase(template)) await vitehub(template, ["database", "migrate"])

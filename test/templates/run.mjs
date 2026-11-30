@@ -34,7 +34,7 @@ if (testJobs) {
   if (prepare.status !== 0) process.exit(prepare.status ?? 1)
 }
 
-const files = ["test/templates/coverage.test.ts", ...(testJobs ? ["test/templates/jobs.test.ts"] : []), ...values["no-gates"] || mode === "url" ? [] : ["test/templates/gates.test.ts"], "test/templates/smoke.test.ts"]
+const files = ["test/templates/build-lock.test.ts", "test/templates/coverage.test.ts", ...(testJobs ? ["test/templates/jobs.test.ts"] : []), ...values["no-gates"] || mode === "url" ? [] : ["test/templates/gates.test.ts"], "test/templates/smoke.test.ts"]
 const result = spawnSync(vp, ["test", "run", "--config", "test/templates/vitest.config.ts", ...files], {
   cwd: root,
   env: {

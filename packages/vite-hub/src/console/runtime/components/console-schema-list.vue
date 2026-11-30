@@ -152,7 +152,10 @@ function toggle(key: number): void {
 
 <template>
   <div class="grid grid-cols-1 ms-3 border-s border-default ps-[calc(0.75rem-1px)]">
-    <MotionList tag="ol" class="grid grid-cols-1" :aria-label="field.label">
+    <MotionList class="grid grid-cols-1" :aria-label="field.label">
+      <template #render="{ props, children }">
+        <ol v-bind="props"><component :is="children" /></ol>
+      </template>
       <li v-for="{ key, index, value, removed } in displayRows" :id="itemId(key)" :key="key" class="group/item relative grid grid-cols-1">
         <p v-if="removed" class="flex h-8 min-w-0 items-center px-1.5 text-sm text-dimmed">
           <span class="truncate">Removed {{ title(value, index).title }}</span>
