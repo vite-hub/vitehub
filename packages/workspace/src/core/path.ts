@@ -113,7 +113,7 @@ export function decodeFile<TOptions extends ReadFileOptions | undefined>(
   content: WorkspaceContent,
   options?: TOptions,
 ): ReadFileResult<TOptions> {
-  if (options?.encoding === "binary") return content as ReadFileResult<TOptions>
+  if (options?.encoding === "binary") return contentToBytes(content) as ReadFileResult<TOptions>
   return (typeof content === "string" ? content : new TextDecoder().decode(content)) as ReadFileResult<TOptions>
 }
 

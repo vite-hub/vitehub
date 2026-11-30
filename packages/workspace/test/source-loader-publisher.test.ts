@@ -1171,7 +1171,7 @@ describe("sources and loaders", () => {
     }, store)
 
     await expect(store.readFile("docs/README.md")).resolves.toMatchObject({
-      content: "# Bundled Docs\n",
+      content: new TextEncoder().encode("# Bundled Docs\n"),
       mediaType: "text/markdown",
       metadata: { source: "docs" },
     })
@@ -1305,7 +1305,7 @@ describe("sources and loaders", () => {
     }, store)
 
     await expect(store.readFile("skills/agent-browser/SKILL.md")).resolves.toMatchObject({
-      content: "# Browser\n",
+      content: new TextEncoder().encode("# Browser\n"),
     })
     await expect(store.readFile("AGENTS.md")).resolves.toMatchObject({
       content: "# Instructions\n",
