@@ -31,6 +31,7 @@ export async function withCloudflareRequest<T>(operation: string, options: Cloud
     catch (error) {
       if (signal?.aborted) throw signal.reason
       const failure = readCloudflareFailure(error)
+      if (failure.containerFailure) throw failure.containerFailure.error
       if (attempt === cloudflareRetryDelays.length || !canRetryCloudflareRequest(failure, options.idempotent))
         throw sandboxErrorDiagnostics.SANDBOX_R0088({ message: `[vitehub] Cloudflare Sandbox ${operation} failed: ${failure.message.trim()}`, cause: error, retryable: failure.retryable })
       await waitForRetry(cloudflareRetryDelays[attempt], signal)

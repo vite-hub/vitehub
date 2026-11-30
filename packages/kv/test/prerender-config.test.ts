@@ -19,6 +19,22 @@ async function prerenderConfig(options: KVOptions, hosting?: string): Promise<{ 
 }
 
 describe("the KV config in a Nitro prerender build", () => {
+  it.each(["inline", "resolved"])("uses the %s Nitro preset for the build but keeps prerender local", async (source) => {
+    const plugin = hubKV()
+    const config = typeof plugin.config === "object" ? plugin.config.handler : plugin.config
+    const nitro = { preset: "vercel" }
+    await Reflect.apply(config!, {}, [{ root: "/app", ...(source === "inline" && { nitro }) }, { command: "build", mode: "production" }])
+    const hooks: Array<(config: PrerenderConfig) => void> = []
+    plugin.nitro.setup({ hooks: { hook: (_name, callback) => hooks.push(callback) }, options: source === "resolved" ? nitro : {} })
+    expect(plugin.api.getBuildConfig().kv).toMatchObject({ store: { driver: "upstash" } })
+    const prerender: PrerenderConfig = {}
+    for (const hook of hooks) hook(prerender)
+    const module = prerender.virtual?.["#vitehub/kv/config"]
+    expect(typeof module === "function" && module()).toContain('"driver":"fs-lite"')
+    plugin.nitro.setup({ options: { preset: "nitro-prerender" } })
+    expect(plugin.api.getBuildConfig().kv).toMatchObject({ store: { driver: "upstash" } })
+  })
+
   it("adds the configured store as a Nitro virtual module", async () => {
     const { module, prerender } = await prerenderConfig({ base: "/srv/kv", driver: "fs-lite" })
     expect(prerender.virtual?.["#nitro/existing"]).toBe("export default 1")

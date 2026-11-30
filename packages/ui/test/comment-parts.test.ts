@@ -576,6 +576,16 @@ describe("posted messages", () => {
     expect(wrapper.get("i").text()).toBe("a.png");
     expect(wrapper.find("[data-slot=comment-reply-body]").exists()).toBe(false);
   });
+
+  it("renders the footer below the message, but not in a preview", () => {
+    const footer = ({ message: item }: { message: CommentMessage }) => h("button", { class: "fix" }, item.id);
+    const wrapper = keep(mount(CommentReply, { global, props: { message: message("m1") }, slots: { footer } }));
+    const content = wrapper.get("[data-slot=comment-reply-content]").element;
+    expect(content.lastElementChild?.getAttribute("data-slot")).toBe("comment-reply-footer");
+    expect(wrapper.get("[data-slot=comment-reply-footer] .fix").text()).toBe("m1");
+    const preview = keep(mount(CommentReply, { global, props: { compact: true, message: message("m1") }, slots: { footer } }));
+    expect(preview.find("[data-slot=comment-reply-footer]").exists()).toBe(false);
+  });
 });
 
 describe("thread slots", () => {
@@ -591,9 +601,11 @@ describe("thread slots", () => {
         anchor: scope("anchor"),
         body: ({ message: item }: { message: CommentMessage }) => h("p", { class: "body" }, item.body),
         extra: () => h("span", { class: "extra" }),
+        footer: ({ message: item }: { message: CommentMessage }) => h("span", { class: "footer" }, item.id),
       },
     }));
     expect(wrapper.get("[data-slot=comment-thread-actions] .action").text()).toBe("4");
+    expect(wrapper.findAll("[data-slot=comment-reply-footer] .footer").length).toBe(quoted.messages.length);
     expect(wrapper.get(".anchor").text()).toBe("4");
     expect(wrapper.find("[data-slot=comment-thread-quote]").exists()).toBe(false);
     expect(wrapper.get("[data-slot=comment-thread-after] .after").text()).toBe("4");
@@ -973,7 +985,7 @@ describe("sizes", () => {
 describe("icons", () => {
   const UIcon = defineComponent({ setup: (_props, { attrs }) => () => h("span", { "data-icon": attrs.name }) });
   const icons = (wrapper: VueWrapper) => [
-    ...wrapper.findAll("button[aria-label]").map(button => `${button.attributes("aria-label")}: ${button.attributes("icon")}`),
+    ...wrapper.findAll("button[aria-label]").map(button => `${button.attributes("aria-label")}: ${button.attributes("icon") ?? button.element.querySelector("[data-icon]")?.getAttribute("data-icon")}`),
     ...wrapper.findAll("[data-icon]").map(icon => `icon: ${icon.attributes("data-icon")}`),
   ];
 
@@ -1388,7 +1400,7 @@ describe("composer layout", () => {
   it("draws attach as a ghost icon in a row box and as an outlined button in a bordered one", () => {
     const attach = (layout?: "row") =>
       keep(mount(withState(() => h(CommentComposer, { autofocus: false, guard: false, layout })), { attachTo: document.body, global }))
-        .get('button[aria-label="Add attachment"]').attributes("variant");
+        .get('button[aria-label="Add attachment"]').attributes("data-variant");
     expect(attach()).toBe("outline");
     expect(attach("row")).toBe("ghost");
   });
