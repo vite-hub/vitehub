@@ -13,11 +13,10 @@ import {
 } from "@ui-sdk/vue/calendar";
 import { DateInput, DateInputSegment } from "@ui-sdk/vue/date-input";
 import { TimeInput, TimeInputSegment } from "@ui-sdk/vue/time-input";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 
 import Icon from "./console-icon.vue";
 import ConsolePopover from "./console-popover.vue";
-/** The control of a schema form date field: a date, or a UTC date and time with `kind: "date-time"`. */
 const props = defineProps<{
   disabled?: boolean;
   id: string;
@@ -27,8 +26,12 @@ const props = defineProps<{
 }>();
 
 const model = defineModel<unknown>();
+const timeWhileDateIncomplete = ref<string | null>(null);
 
-// Dates are stored as ISO strings. A date field keeps `YYYY-MM-DD`; a date-time field edits the UTC date and time.
+watch(model, (value) => {
+  if (value !== undefined) timeWhileDateIncomplete.value = null;
+});
+
 function stored(): string {
   return String(model.value) === model.value ? model.value : "";
 }
@@ -36,6 +39,7 @@ const date = computed<string | null>({
   get: () => (/^\d{4}-\d{2}-\d{2}/.test(stored()) ? stored().slice(0, 10) : null),
   set: (value) => {
     if (!value) {
+      timeWhileDateIncomplete.value = time.value;
       model.value = undefined;
       return;
     }
@@ -43,7 +47,7 @@ const date = computed<string | null>({
   },
 });
 const time = computed<string | null>({
-  get: () => /T(\d{2}:\d{2})/.exec(stored())?.[1] ?? null,
+  get: () => /T(\d{2}:\d{2})/.exec(stored())?.[1] ?? timeWhileDateIncomplete.value,
   set: (value) => {
     if (!date.value) return;
     model.value = `${date.value}T${value ?? "00:00"}:00.000Z`;
@@ -51,7 +55,8 @@ const time = computed<string | null>({
 });
 const calendarOpen = ref(false);
 
-function pick(value: string | null) {
+function pick(value: string | string[] | null) {
+  if (value !== null && typeof value !== "string") return;
   date.value = value;
   calendarOpen.value = false;
 }
@@ -59,7 +64,6 @@ function pick(value: string | null) {
 
 <template>
   <div class="flex min-w-0 flex-wrap items-center gap-x-1">
-    <!-- The calendar button sits outside DateInput: a click inside its root focuses the nearest segment. -->
     <div class="relative inline-flex">
       <DateInput
         v-model:value="date"

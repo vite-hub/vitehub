@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/vue/popover";
-import { cloneVNode, Comment, Fragment, mergeProps, useAttrs, type VNode } from "vue";
+import { cloneVNode, Comment, computed, Fragment, mergeProps, useAttrs, useTemplateRef, type VNode } from "vue";
 
 /**
  * A ui-sdk `Popover` on its first child, with the props of Nuxt UI's `UPopover` that the Console used, and a `content`
- * slot that gets `close`. Attributes such as `class` go to the child. The content goes to `document.body`, or stays in
- * place with `portal: false`. `v-model:open` binds the open state. The look comes from `client/form.css`.
+ * slot that gets `close`. Attributes such as `class` go to the child. The content goes to the parent dialog or
+ * `document.body`, or stays in place with `portal: false`. `v-model:open` binds the open state.
  */
 export interface ConsolePopoverProps {
   side?: "top" | "right" | "bottom" | "left";
@@ -19,11 +19,14 @@ export interface ConsolePopoverProps {
 defineOptions({ inheritAttrs: false });
 
 const props = withDefaults(defineProps<ConsolePopoverProps>(), { side: "bottom", align: "center", sideOffset: 8, collisionPadding: 8, portal: true });
-const open = defineModel<boolean>("open", { default: undefined });
+const open = defineModel<boolean | undefined>("open", { default: undefined });
 const slots = defineSlots<{ default(): VNode[]; content(props: { close: () => void }): VNode[] }>();
 const attrs = useAttrs();
 
-const container = typeof document === "undefined" || !props.portal ? undefined : document.body;
+const triggerPart = useTemplateRef<{ $el: HTMLElement }>("triggerPart");
+const container = computed(() => props.portal
+  ? triggerPart.value?.$el.closest('[role="dialog"], [role="alertdialog"], dialog') ?? triggerPart.value?.$el.ownerDocument.body
+  : undefined);
 
 function close() {
   open.value = false;
@@ -55,7 +58,7 @@ function TriggerNode({ trigger }: { trigger: Record<string, unknown> }) {
 
 <template>
   <Popover v-model:open="open">
-    <PopoverTrigger>
+    <PopoverTrigger ref="triggerPart">
       <template #render="{ props: trigger }">
         <TriggerNode :trigger="trigger" />
       </template>
