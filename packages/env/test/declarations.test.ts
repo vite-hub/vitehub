@@ -302,8 +302,16 @@ describe("env declarations", () => {
   })
 
   it("rejects options that env() does not know", () => {
-    expect(() => env({ secret: true, description: "API token" } as never)).toThrow("env() does not accept description.")
+    expect(() => env({ secret: true, hint: "API token" } as never)).toThrow("env() does not accept hint. Use default, description, optional, schema, secret, source, or type.")
     expect(() => env.number({ min: 1 } as never)).toThrow("env() does not accept min.")
+  })
+
+  it("accepts a description and rejects an empty one", () => {
+    expect(env({ description: "Signs Slack requests" })).toMatchObject({ description: "Signs Slack requests" })
+    expect(env.boolean({ description: "Turns on the Slack bot", default: false })).toMatchObject({ description: "Turns on the Slack bot" })
+    expect(env()).not.toHaveProperty("description")
+    expect(() => env({ description: " " })).toThrow("env() description must be a non-empty string.")
+    expect(() => env({ description: 1 } as never)).toThrow("env() description must be a non-empty string.")
   })
 
   it("keeps non-enumerable declaration options", () => {

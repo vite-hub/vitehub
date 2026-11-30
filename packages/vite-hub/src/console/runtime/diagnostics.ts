@@ -113,7 +113,7 @@ const consoleDiagnostics = /*#__PURE__*/ defineDiagnostics({
     ),
     CONSOLE_SIGNATURE_ORIGIN: code(
       "The request was signed for another origin, or the app has no trusted origin.",
-      "Link the app with the URL that serves it. A Node.js server must set `vitehub({ publicUrl })` to its public URL for signed requests.",
+      "Link the app with the URL that serves it. A Node.js server needs its public URL for signed requests: set `VITEHUB_PUBLIC_URL` on the server and restart it, or set `vitehub({ publicUrl })` and build again.",
       `${consoleGuide}/signed-requests`,
       "docs",
     ),
@@ -197,7 +197,7 @@ const consoleDiagnostics = /*#__PURE__*/ defineDiagnostics({
     ),
     CONSOLE_SITE_TOKEN_REFUSED: code(
       "The app refused the Site access token that the ViteHub Console sent.",
-      "Open the site again from the ViteHub Console, in the same browser. Check that the app has the `VITEHUB_CONSOLE_KEY_<NAME>` of its link and that `vitehub({ publicUrl })` is the URL that you open.",
+      "Open the site again from the ViteHub Console, in the same browser. Check that the app has the `VITEHUB_CONSOLE_KEY_<NAME>` of its link and that `vitehub({ publicUrl })` or `VITEHUB_PUBLIC_URL` is the URL that you open.",
       `${consoleGuide}/site-access#how-the-app-checks-a-visit`,
       "docs",
     ),

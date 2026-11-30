@@ -4,7 +4,7 @@ import { featureIds, featurePackages, features, featureSupport, formatInstallArg
 import { isRecord } from "@vite-hub/internal/object"
 import { join, resolve } from "pathe"
 
-import type { ConfigForm, ManualReason } from "@vite-hub/internal/config-edit"
+import type { ConfigForm, JsonValue, ManualReason } from "@vite-hub/internal/config-edit"
 import type { ViteHubHost } from "@vite-hub/internal/deployment"
 import type { FeatureId, HostSupport } from "@vite-hub/internal/features"
 import type { SetupPackageManager, SetupProject } from "./project.ts"
@@ -122,6 +122,25 @@ export function missingProviderOption(project: SetupProject, option: string, val
   if (!isRecord(options) || !(key in options)) return option
 }
 
+export function rateLimitUsesVercelKV(host: ViteHubHost | "unknown", value: JsonValue | undefined): boolean {
+  const driver = isRecord(value) ? value.driver : undefined
+  return host === "vercel" && (driver === undefined || driver === "auto" || driver === "kv")
+}
+
+function vercelKVPackages(value: JsonValue | undefined): string[] {
+  const options = isRecord(value) && (value.driver !== undefined || value.stores !== undefined) ? value : { driver: "upstash" }
+  return featurePackages("kv", options, "vercel")
+}
+
+export function setupFeaturePackages(id: FeatureId, valueOf: (id: FeatureId) => JsonValue | undefined, host: ViteHubHost | "unknown", enabled: readonly FeatureId[]): string[] {
+  const value = valueOf(id)
+  if (id === "kv" && host === "vercel" && value !== false) return vercelKVPackages(value)
+  const packages = featurePackages(id, value, host, enabled)
+  if (id !== "rateLimit" || !rateLimitUsesVercelKV(host, value)) return packages
+  const kv = valueOf("kv")
+  return kv === false ? packages : [...new Set([...packages, ...vercelKVPackages(kv)])]
+}
+
 function featureFix(project: SetupProject, id: FeatureId, support: SetupFeatureStatus["support"], host: SetupStatus["host"]["name"], missing: { dev: string[], prod: string[] }, providerChosen: boolean): string | undefined {
   const install = installCommand(project.packageManager, missing.prod.map(installSpecifier), missing.dev.map(installSpecifier))
   if (install) return install
@@ -154,6 +173,11 @@ export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, witho
       ? { file: project.configFile!, form: project.config.site.form }
       : { file: project.configFile!, manual: project.config.reason, ...(project.config.line === undefined ? {} : { line: project.config.line }) }
 
+  const literalValue = (id: FeatureId): JsonValue | undefined => {
+    const value = project.config?.ok ? project.config.site.keys[id] : undefined
+    return value?.kind === "literal" ? value.value : undefined
+  }
+
   return {
     config,
     features: featureIds.map((id) => {
@@ -162,9 +186,8 @@ export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, witho
         ? { level: "unknown", detail: "The config does not statically identify the deployment host." }
         : featureSupport(id, host.name)
       const definition = features[id]
-      const value = project.config?.ok ? project.config.site.keys[id] : undefined
-      const literal = value?.kind === "literal" ? value.value : undefined
-      const packages = featurePackages(id, literal, host.name, featureIds.filter(feature => enabled.get(feature)?.enabled === "on"))
+      const literal = literalValue(id)
+      const packages = setupFeaturePackages(id, literalValue, host.name, featureIds.filter(feature => enabled.get(feature)?.enabled === "on"))
       const missing = state.enabled === "on"
         ? { dev: definition.devPackages.filter(name => !project.installed(name)), prod: packages.filter(name => !project.installed(name)) }
         : { dev: [], prod: [] }
