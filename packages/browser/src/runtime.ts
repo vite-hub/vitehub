@@ -135,7 +135,10 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
 
   private async openSession(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession> {
     this.throwIfEnded()
-    const providerSession = await (this.options.client ?? resolveConfiguredClient()).open(options)
+    const { client, privateContext } = this.options.client
+      ? { client: this.options.client, privateContext: false }
+      : resolveConfiguredClient()
+    const providerSession = await client.open(options)
     let control: BrowserControl<CDPClient> | undefined
     try {
       this.throwIfEnded()
@@ -144,7 +147,7 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
         () => browserErrorDiagnostics.BROWSER_ATTACH_TIMEOUT({ timeoutMs: ATTACH_TIMEOUT_MS }),
         { timeoutMs: ATTACH_TIMEOUT_MS },
       )
-      const { page } = await attachCDPPage(control.client)
+      const { page } = await attachCDPPage(control.client, privateContext)
       this.throwIfEnded()
       const session = new ManagedBrowserPageSession(providerSession, control, page)
       this.sessions.push(session)
@@ -192,7 +195,7 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
   }
 }
 
-let configuredClient: { key: string, client: BrowserClient<PlaywrightBrowserConnection> } | undefined
+let configuredClient: { key: string, client: BrowserClient<PlaywrightBrowserConnection>, privateContext: boolean } | undefined
 let remoteSessions = 0
 
 function remoteBrowser(endpoint: string): BrowserDriver<PlaywrightBrowserConnection> {
@@ -230,12 +233,14 @@ function providerDriver(provider: HostBrowserProvider): BrowserDriver<Playwright
   return createCloudflareBrowser({ binding: runtimeConfig.binding, engine: runtimeConfig.engine }, configuredLoader)
 }
 
-function resolveConfiguredClient(): BrowserClient<PlaywrightBrowserConnection> {
+function resolveConfiguredClient() {
   const provider = selectBrowserProvider()
   if (!provider) throw browserUnavailableError()
   const key = provider.kind === "cdp" ? `cdp:${provider.endpoint}` : provider.kind === "local" ? `local:${provider.executablePath}` : "cloudflare"
-  if (configuredClient?.key !== key) configuredClient = { key, client: createBrowser({ driver: providerDriver(provider) }) }
-  return configuredClient.client
+  if (configuredClient?.key !== key) {
+    configuredClient = { key, client: createBrowser({ driver: providerDriver(provider) }), privateContext: provider.kind === "cdp" }
+  }
+  return configuredClient
 }
 
 function isBrowserDefinition(value: unknown): value is BrowserDefinition {

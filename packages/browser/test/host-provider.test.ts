@@ -100,6 +100,36 @@ describe("Browser providers per host", () => {
     expect(seen).toEqual([{ endpoint: "ws://local//usr/bin/chromium", kind: "cdp" }])
   })
 
+  it("opens a private page in a remote Chromium and disposes it on disconnect", async () => {
+    process.env.BROWSER_CDP_URL = "wss://browser.example/devtools"
+    const send = vi.fn(async (method: string, _params?: object) => {
+      if (method === "Target.getTargets") return { targetInfos: [{ type: "page", targetId: "existing-page" }] }
+      if (method === "Target.createBrowserContext") return { browserContextId: "private-context" }
+      if (method === "Target.createTarget") return { targetId: "private-page" }
+      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
+      return {}
+    })
+    const release = vi.fn(async () => {})
+    const controller: BrowserController<CDPClient, PlaywrightBrowserConnection> = {
+      features: { attachExistingSession: true },
+      name: "spy",
+      attach: async () => ({
+        client: {
+          on: () => () => {},
+          send: async <TResult>(method: string, params?: object) => await send(method, params) as TResult,
+        },
+        release,
+      }),
+    }
+
+    await executeBrowserDefinition(openPage, undefined, { controller })
+
+    expect(send).toHaveBeenCalledWith("Target.createBrowserContext", { disposeOnDetach: true })
+    expect(send).toHaveBeenCalledWith("Target.createTarget", { url: "about:blank", browserContextId: "private-context" })
+    expect(send).toHaveBeenCalledWith("Target.attachToTarget", { flatten: true, targetId: "private-page" })
+    expect(release).toHaveBeenCalledOnce()
+  })
+
   it("prefers a Browser binding, then BROWSER_CDP_URL, then BROWSER_EXECUTABLE_PATH", async () => {
     process.env.BROWSER_EXECUTABLE_PATH = "/usr/bin/chromium"
     process.env.BROWSER_CDP_URL = "wss://browser.example/devtools"
