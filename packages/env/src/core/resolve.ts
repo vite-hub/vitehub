@@ -204,6 +204,10 @@ export function markBuiltInServerEnv(declarations: unknown, seen: WeakSet<object
   for (const value of Object.values(declarations)) markBuiltInServerEnv(value, seen)
 }
 
+function declarationDescription(declaration: EnvVariableDeclaration): { description?: string } {
+  return declaration.description === undefined ? {} : { description: declaration.description }
+}
+
 function registryEntry<TEntry extends object>(declaration: EnvVariableDeclaration, entry: TEntry): TEntry {
   if (builtInDeclarations.has(declaration)) builtInRegistryEntries.add(entry)
   return entry
@@ -360,6 +364,7 @@ function buildRegistry(declarations: EnvRuntimeConfigOptions | undefined, path: 
       }
       return [key, registryEntry(value, {
         default: value.default,
+        ...declarationDescription(value),
         required: value.required,
         schemaModule,
         secret: value.secret,
@@ -381,6 +386,7 @@ function buildRegistry(declarations: EnvRuntimeConfigOptions | undefined, path: 
       default: typeof value.default === "undefined"
         ? undefined
         : parseRuntimeDefault(schema, value.default, valuePath),
+      ...declarationDescription(value),
       required: value.required,
       schema,
       secret: value.secret,

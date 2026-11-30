@@ -307,10 +307,10 @@ describe("Server Env providers", () => {
 
     const inspection = await inspectServerEnv(registry, undefined, { providers: { failed, values } })
     expect(inspection.entries).toEqual([
-      { masked: false, path: "env.server.defaulted", provider: "values", required: true, source: "provider", status: "defaulted" },
-      { masked: false, path: "env.server.invalid", provider: "values", required: false, source: "provider", status: "invalid" },
-      { masked: true, path: "env.server.missing", provider: "values", required: false, source: "provider", status: "missing" },
-      { masked: true, path: "env.server.failed", provider: "failed", required: false, source: "provider", status: "error" },
+      { secret: false, path: "env.server.defaulted", provider: "values", required: true, source: "provider", hasDefault: true, type: "string", status: "defaulted" },
+      { secret: false, path: "env.server.invalid", provider: "values", required: false, source: "provider", hasDefault: false, type: "string", status: "invalid" },
+      { secret: true, path: "env.server.missing", provider: "values", required: false, source: "provider", hasDefault: false, type: "string", status: "missing" },
+      { secret: true, path: "env.server.failed", provider: "failed", required: false, source: "provider", hasDefault: false, type: "string", status: "error" },
     ])
     expect(Object.isFrozen(inspection)).toBe(true)
     expect(JSON.stringify(inspection)).not.toMatch(/remote-key|credential|example\.test|must-not-leak/)
@@ -340,7 +340,7 @@ describe("Server Env providers", () => {
     })
     const hostileInspection = await inspectServerEnv(hostile, undefined, { providers: { values } })
     expect(hostileInspection.entries).toEqual([
-      { masked: false, provider: "values", required: false, source: "provider", status: "missing" },
+      { secret: false, provider: "values", required: false, source: "provider", hasDefault: false, type: "string", status: "missing" },
     ])
     expect(JSON.stringify(hostileInspection)).not.toMatch(/token|example\.test|remote-key/)
   })

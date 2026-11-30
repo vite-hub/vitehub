@@ -70,9 +70,9 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
           ? `kv.lock() needs \`setIfAbsent()\` with a TTL and \`deleteIfEquals()\`, and the "${store}" store does not support both.`
           : `kv.${operation}() needs atomic operations, and the "${store}" store does not support them.`,
       fix: ({ operation }: { operation: KVOperation, store: string }) => operation === "setIfAbsent"
-        ? "On Cloudflare, keep single-use tokens in D1 with `INSERT ... ON CONFLICT DO NOTHING`, or in a Durable Object. Otherwise use the `redis`, `database`, `upstash`, `deno-kv`, or `fs-lite` driver for this store."
+        ? "On Cloudflare Workers, install `@vite-hub/database`, set `database: true`, and configure a native D1 binding in `server/databases/default.ts`. Add `claims: { driver: 'database' }` to `kv.stores` and call `kv.store('claims').setIfAbsent()`. A Durable Object also works. Elsewhere, use the `redis`, `database`, `upstash`, `deno-kv`, or `fs-lite` driver for this store."
         : operation === "lock"
-          ? "Use the `redis`, `database`, or `upstash` driver for this store. On Cloudflare, use a Durable Object or a D1 row as the lock."
+          ? "Use the `redis`, `database`, or `upstash` driver for this store, or `fs-lite` on one host. On Cloudflare Workers, install `@vite-hub/database`, set `database: true`, and configure a native D1 binding in `server/databases/default.ts`. Add `locks: { driver: 'database' }` to `kv.stores` and call `kv.store('locks').lock()`."
           : "Use the `redis`, `database`, or `upstash` driver for this store. For request budgets, use the Rate Limit primitive.",
     },
 
@@ -101,10 +101,10 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
     KV_DATABASE_UNAVAILABLE: {
       why: ({ database, problem }: { database: string, problem: "missing" | "unsupported" }) => problem === "missing"
         ? `The KV \`database\` driver keeps keys in the Database "${database}", and the app has no Database with that name.`
-        : `The KV \`database\` driver needs the Database "${database}" on Postgres or libSQL. It does not support D1.`,
+        : `The KV \`database\` driver needs the Database "${database}" to use Postgres, libSQL, or a native D1 binding or session. D1 over HTTP is not supported.`,
       fix: ({ problem }: { database: string, problem: "missing" | "unsupported" }) => problem === "missing"
-        ? "Add a Database Definition, for example `server/database.ts` with `defineDatabase({ dialect: 'postgresql', schema: {} })`, or select another KV driver."
-        : "On Cloudflare, use the `cloudflare` driver. Elsewhere, point the Database at Postgres or libSQL.",
+        ? "Add a Database Definition for this name, such as `server/databases/default.ts` for the default Database, or select another KV driver."
+        : "Point the Database at Postgres, libSQL, or a D1 binding, or select another KV driver.",
     },
     KV_DENO_KV_UNAVAILABLE: {
       why: "The `deno-kv` driver needs `Deno.openKv()`, and this runtime does not have it.",
