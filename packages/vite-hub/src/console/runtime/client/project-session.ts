@@ -54,7 +54,7 @@ export type ConsoleProjectGate =
    * The OAuth callback of the MCP client, `/mcp-client/callback`. `search` is its query, with the code and the state.
    * The Console finishes the sign-in on the project of the state, in any team of the person, before it opens a project.
    */
-  | { kind: "mcp-callback", search: string, problem?: ConsoleProjectProblem }
+  | { kind: "mcp-callback", search: string, problem?: Pick<ConsoleProjectProblem, "title" | "message" | "fix"> }
   | { kind: "ready" }
 
 /** The pages of an `account` Console outside the projects. Each one has its own path, such as `/team`. */

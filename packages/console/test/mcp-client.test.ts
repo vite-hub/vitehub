@@ -9,6 +9,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
 import { afterAll, afterEach, beforeAll, describe, expect, expectTypeOf, it, vi } from "vitest"
 
+import { createConsoleApiKey } from "../src/api-keys.ts"
 import { resetConsoleMcp } from "../src/mcp-client.ts"
 import { databaseConsoleMcpRecords } from "../src/mcp-client-records.ts"
 import { answerConsoleMcpCall, consoleMcpCompletionProject, readConsoleMcpRequest } from "../src/mcp-client-rpc.ts"
@@ -234,13 +235,13 @@ describe("Console MCP client", () => {
       const started = valueOf(await call(scopeOf(db), "mcp-client.connect", { server: `${origin}/mcp` }))
       const state = new URL(String(started.authorizationUrl)).searchParams.get("state")
       grants.set("code-2", "Lucía")
-      return { client, state }
+      return { client, db, state }
     }
 
-    function complete(project: string, state: string | null) {
+    function complete(project: string, state: string | null, headers: Record<string, string> = {}) {
       return mcpRoute.fetch(new Request(`https://console.example.com/p/${project}/mcp-client`, {
         body: JSON.stringify({ a: [{ code: "code-2", state }], i: "complete", m: "mcp-client.complete", t: "q" }),
-        headers: { "content-type": "application/json", "x-vitehub-console": "1" },
+        headers: { "content-type": "application/json", "x-vitehub-console": "1", ...headers },
         method: "POST",
       }))
     }
@@ -286,6 +287,29 @@ describe("Console MCP client", () => {
       const refused = await complete("project-1", state)
       expect(refused.status).toBe(404)
       expect(await refused.json()).toMatchObject({ e: { code: "CONSOLE_MCP_AUTHORIZATION_FAILED" } })
+    })
+
+    it("refuses an API key, also one of the person who started the sign-in, and does not use up the state", async () => {
+      const { db, state } = await signInStartedInTeamOne()
+      for (const projectIds of [["project-1"], ["project-3"]]) {
+        const teamId = projectIds[0] === "project-1" ? "team-1" : "team-2"
+        const created = await createConsoleApiKey(db, { name: "CI", projectIds, teamId, userId: "user-1" })
+        const refused = await complete("project-1", state, { authorization: `Bearer ${created?.key}` })
+        expect(refused.status).toBe(403)
+        expect(await refused.json()).toMatchObject({ code: "CONSOLE_ACCESS_DENIED" })
+      }
+      expect((await complete("project-1", state)).status).toBe(200)
+    })
+
+    it("refuses the state after the person left the team of its project", async () => {
+      const { client, state } = await signInStartedInTeamOne()
+      await client.execute("DELETE FROM member WHERE id = 'm-1'")
+      session.team = "team-2"
+      const refused = await complete("project-3", state)
+      expect(refused.status).toBe(404)
+      expect(await refused.json()).toMatchObject({ code: "CONSOLE_PROJECT_NOT_FOUND" })
+      const { rows } = await client.execute("SELECT project_id FROM console_mcp_connections")
+      expect(rows).toHaveLength(1)
     })
 
     it("refuses a state without a project instead of finishing it on the project of the route", async () => {
