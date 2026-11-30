@@ -580,6 +580,7 @@ describe("built-in host integration", () => {
 
       const text = await readFile(join(root, ".output", "deployment.json"), "utf8")
       expect(JSON.parse(text).env).toEqual([
+        { path: "env.server.vitehub.trustProxy", names: ["VITEHUB_TRUST_PROXY"], required: false, secret: false, hasDefault: false },
         { path: "env.server.token", names: ["VITEHUB_TOKEN", "VENDOR_TOKEN", "LEGACY_TOKEN"], required: true, secret: true, hasDefault: false },
         { path: "env.server.region", names: ["VITEHUB_REGION", "REGION"], required: true, secret: false, hasDefault: true },
         { path: "env.server.direct", names: ["DIRECT_URL"], required: false, secret: false, hasDefault: false },
@@ -627,6 +628,7 @@ describe("built-in host integration", () => {
 
       const text = await readFile(join(root, ".output", "deployment.json"), "utf8")
       expect(JSON.parse(text).env).toEqual([
+        { path: "env.server.vitehub.trustProxy", names: ["VITEHUB_TRUST_PROXY"], required: false, secret: false, hasDefault: false },
         { names: ["VITEHUB_SECRET"], required: false, secret: true, hasDefault: false, owners: ["env"] },
         { names: [], prefix: "VITEHUB_CONSOLE_KEY_", required: true, secret: false, hasDefault: false, owners: ["console"] },
       ])
@@ -671,6 +673,7 @@ describe("built-in host integration", () => {
 
       const text = await readFile(join(root, ".vercel", "output", "deployment.json"), "utf8")
       expect(JSON.parse(text).env).toEqual([
+        { path: "env.server.vitehub.trustProxy", names: ["VITEHUB_TRUST_PROXY"], required: false, secret: false, hasDefault: false },
         { names: ["TURSO_DATABASE_URL"], required: true, secret: true, hasDefault: false, owners: ["database"] },
         { names: ["TURSO_AUTH_TOKEN"], required: true, secret: true, hasDefault: false, owners: ["database"] },
         { names: ["VITEHUB_SECRET"], required: false, secret: true, hasDefault: false, owners: ["env"] },
