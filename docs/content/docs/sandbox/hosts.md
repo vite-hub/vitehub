@@ -150,6 +150,10 @@ On Cloudflare, `vitehub inspect resources` shows the instance type and the insta
 | `networkPolicy` | `'allow-all'` | Outbound traffic. See [Network policy](#network-policy). Vercel also takes `subnets`. |
 | `token`, `teamId`, `projectId` | - | Credentials. Or set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID`, or use the project environment. |
 
+On Vercel, the Sandbox signs in with the OIDC token of the deployment. Anywhere else, such as `vite preview` or a Node server, a Sandbox Task needs `token`, `teamId`, and `projectId`, their env variables, or an OIDC token. Run `npx vercel link` and `npx vercel env pull` and load `.env.local` into the server env to set `VERCEL_OIDC_TOKEN`. With `@vercel/sandbox` 4, you can also point `VERCEL_OIDC_TOKEN_FILE` to a readable token file. A build that finds no credentials prints `SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD`. A run without credentials fails with `SANDBOX_TASK_RUN_FAILED`, and `error.data.code` is `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`.
+
+The low-level `vercel` runtime of `@vite-hub/sandbox` throws `SANDBOX_VERCEL_CREDENTIALS_MISSING` when it cannot sign in. Use OIDC or pass `token`, `teamId`, and `projectId` in `runtime: { kind: "vercel", token, teamId, projectId }`. Unlike Sandbox Tasks, the low-level runtime does not read `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, or `VERCEL_PROJECT_ID`.
+
 ### Container options
 
 | Option | Default | Description |

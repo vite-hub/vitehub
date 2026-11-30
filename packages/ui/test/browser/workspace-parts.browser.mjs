@@ -15,6 +15,7 @@ import { chromium } from "playwright-core"
 import { createServer } from "vite"
 
 import { viewport } from "./workspace-parts/prototype.mjs"
+import { registrySourceStyles } from "../../registry/source-styles.ts"
 
 const root = fileURLToPath(new URL("./workspace-parts/", import.meta.url))
 const fakeWebContainer = fileURLToPath(new URL("./ui-sdk/fake-web-container.ts", import.meta.url))
@@ -26,7 +27,7 @@ const server = await createServer({
   configFile: false,
   logLevel: "warn",
   plugins: [
-    vue(),
+    registrySourceStyles(), vue(),
     {
       // The parts render their controls through the ui-sdk set, so a Nuxt UI import fails the page, as on the ui-sdk page.
       name: "no-nuxt-ui",

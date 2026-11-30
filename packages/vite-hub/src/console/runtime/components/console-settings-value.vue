@@ -2,13 +2,11 @@
 import { CopyButton } from "@vite-hub/ui";
 import { useConsoleToast } from "../client/toast";
 
-/** A value that the Console reads and does not change, such as an ID, in a field-shaped box. `copy` adds a copy button. */
 const props = defineProps<{
   value?: string;
   label: string;
   mono?: boolean;
   copy?: boolean;
-  /** A skeleton holds the place of a value that has not loaded. */
   loading?: boolean;
 }>();
 
@@ -20,11 +18,11 @@ function copyFailed(): void {
 </script>
 
 <template>
-  <div class="vitehub-settings-value">
+  <div class="vitehub-settings-value" :data-copy="copy ? '' : undefined">
     <USkeleton v-if="loading" class="h-3 w-40" />
     <span v-else class="min-w-0 flex-1 truncate" :class="mono ? 'font-mono text-[0.8125rem]' : ''"><slot>{{ value }}</slot></span>
     <UTooltip v-if="copy && value && !loading" :text="`Copy ${label.toLowerCase()}`">
-      <CopyButton :value="value" size="xs" :aria-label="`Copy ${label.toLowerCase()}`" @error="copyFailed" />
+      <CopyButton :value="value" size="xs" class="vitehub-settings-value__copy" :aria-label="`Copy ${label.toLowerCase()}`" @error="copyFailed" />
     </UTooltip>
   </div>
 </template>
@@ -32,14 +30,31 @@ function copyFailed(): void {
 <style>
 .vitehub-settings-value {
   align-items: center;
-  background: var(--ui-bg-muted);
-  border: 1px solid var(--border);
-  border-radius: 0.375rem;
+  color: var(--foreground);
   display: flex;
   font-size: 0.875rem;
   gap: 0.5rem;
   max-width: 26.25rem;
-  min-height: 2.125rem;
-  padding: 0 0.25rem 0 0.625rem;
+  min-height: 2rem;
+}
+
+.vitehub-settings-value[data-copy] {
+  background: var(--ui-bg-muted);
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  padding: 0 0.1875rem 0 0.625rem;
+}
+
+@media (pointer: coarse) {
+  .vitehub-settings-value[data-copy] {
+    min-height: 2.75rem;
+    padding-right: 0;
+  }
+
+  .vitehub-settings-value__copy {
+    justify-content: center;
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
 }
 </style>

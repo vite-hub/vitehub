@@ -7,6 +7,7 @@ import { ownModule } from "@vite-hub/internal/build/paths"
 import { createNativePackageLoading, createNoExternalAddition, isProductionBuild, isServerEnvironment, generatedViteHubWatchIgnoredAddition, publishViteHubDevServer, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { registerViteHubDevEndpoint, setViteHubDevResponseHeaders } from "@vite-hub/internal/dev-endpoint"
 import { createNitroServerKit, mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
+import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS } from "@vite-hub/internal/hints"
 import { getHostingProvider, resolveHostPreset } from "@vite-hub/internal/hosting"
 
 import { createWorkspaceDefinitionLoader, loadDiscoveredWorkspaceDefinition, resolveWorkspaceDefinitionModule } from "../../build/assets.ts"
@@ -179,12 +180,12 @@ async function readStaticWorkspaceStore(
   file: string,
   loader: ReturnType<typeof createWorkspaceDefinitionLoader>,
   exportedName = "default",
-): Promise<{ driver?: string } | undefined> {
+): Promise<{ driver?: string, usage?: "default" | "implicit" } | undefined> {
   // Indirect and contributed exports keep every loader unless we can establish their store contract here.
   if (exportedName !== "default") return
   const loaded = await readSourceModule(file)
   if (!loaded) return
-  let staticStore: { driver?: string } | undefined
+  let staticStore: Awaited<ReturnType<typeof readStaticWorkspaceStore>>
   loader.transform({
     filename: loaded.file,
     jsx: extname(loaded.file).endsWith("x"),
@@ -202,7 +203,7 @@ async function readStaticWorkspaceStore(
             if (!properties) return
             const storeProperty = properties.findLast(property => (property.key?.name ?? property.key?.value) === "store")
             if (!storeProperty) {
-              staticStore = {}
+              staticStore = { usage: "default" }
               return
             }
             if (storeProperty.type !== "ObjectProperty") return
@@ -215,6 +216,10 @@ async function readStaticWorkspaceStore(
             }
             const storeProperties = babelStaticObjectProperties(store)
             if (!storeProperties) return
+            if (storeProperties.length === 0) {
+              staticStore = { usage: "implicit" }
+              return
+            }
             const readFile = storeProperties.findLast(property => (property.key?.name ?? property.key?.value) === "readFile")
             if (readFile) {
               // A custom Store must remain a custom Store when the module is evaluated in production.
@@ -268,6 +273,7 @@ async function resolveDefinitionCloudflareArtifactsConfigs(
         })
       }
       options.storeUsage?.add("unknown")
+      if (store.usage) options.storeUsage?.add(store.usage)
       if (store.driver === "github") options.storeUsage?.add("github")
       continue
     }
@@ -277,6 +283,7 @@ async function resolveDefinitionCloudflareArtifactsConfigs(
     const workspace = normalizeWorkspaceDefinition(definition.name, loaded)
     if (!workspace.store) options.storeUsage?.add("default")
     if (!workspace.store || isWorkspaceStore(workspace.store)) continue
+    if (isImplicitWorkspaceStore(workspace.store)) options.storeUsage?.add("implicit")
     const config = normalizeWorkspaceOptions({ store: workspace.store }, {
       dev: false,
       env: options.env || process.env,
@@ -300,6 +307,10 @@ async function resolveDefinitionCloudflareArtifactsConfigs(
  */
 function definitionsToLoad(definitions: DiscoveredWorkspaceDefinition[], command: string | undefined, hosting: string | undefined): DiscoveredWorkspaceDefinition[] {
   return command !== "serve" || getHostingProvider(hosting) === "cloudflare" ? definitions : []
+}
+
+function isImplicitWorkspaceStore(store: WorkspaceDefinitionInput["store"]): boolean {
+  return !store || (!isWorkspaceStore(store) && store.driver === undefined && !store.root)
 }
 
 async function resolveCloudflareArtifactsConfigs(
@@ -468,7 +479,7 @@ const hostedWorkspaceStoreDrivers: readonly HostedWorkspaceStoreDriver[] = ["clo
  * What a build learned about the stores of the discovered definitions: a hosted driver, `default` for a definition
  * without a store, or `unknown` for a definition the build could not load or whose store may change at runtime.
  */
-type WorkspaceDefinitionStoreUsage = Set<HostedWorkspaceStoreDriver | "default" | "unknown">
+type WorkspaceDefinitionStoreUsage = Set<HostedWorkspaceStoreDriver | "default" | "implicit" | "unknown">
 
 function isHostedWorkspaceStore(store: ResolvedWorkspaceModuleOptions["store"]): store is Extract<ResolvedWorkspaceModuleOptions["store"], { driver: HostedWorkspaceStoreDriver }> {
   return store.driver === "cloudflare" || store.driver === "github" || store.driver === "vercel"
@@ -488,7 +499,7 @@ function resolveNitroHostedStoreProviders(
   if (storeUsage.has("unknown")) return new Set(hostedWorkspaceStoreDrivers)
   const providers = new Set<HostedWorkspaceStoreDriver>(configProvider ? [configProvider] : [])
   for (const usage of storeUsage) {
-    if (usage === "unknown") continue
+    if (usage === "unknown" || usage === "implicit") continue
     // A definition without a store uses the runtime config. Without one, `BLOB_STORE_ID` at runtime selects Vercel Blob.
     if (usage === "default") {
       if (!config) providers.add("vercel")
@@ -952,6 +963,8 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
   let serverDirs: string[] | undefined
   let contributions: CollectedWorkspaceContribution[] = []
   let hasArtifacts = false
+  let workerMemoryNotice = false
+  let nitroPreset: string | undefined
 
   async function refreshManifest(roots: WorkspacePluginRoots) {
     const definitions = discoverDefinitions(roots, serverDirs, contributions)
@@ -980,7 +993,12 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
 
   return {
     name: "@vite-hub/workspace/vite",
-    nitro: packageLoading.nitro,
+    nitro: {
+      setup(nitro: Parameters<typeof packageLoading.nitro.setup>[0] & { options: { preset?: string } }) {
+        if (nitro.options.preset !== "nitro-prerender") nitroPreset = nitro.options.preset
+        packageLoading.nitro.setup(nitro)
+      },
+    },
     enforce: "pre",
     [setWorkspacePluginHosting](value) {
       hosting = value
@@ -990,6 +1008,8 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
     },
     async config(config, env) {
       hasArtifacts = false
+      workerMemoryNotice = false
+      nitroPreset = undefined
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
       const workspaceOptions = publicOptions
       const roots = resolveWorkspacePluginRoots(config.root || process.cwd(), workspaceOptions)
@@ -1033,6 +1053,13 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
         })
         if (normalized.store.driver !== "github" && storeUsage?.has("github")) assertGitHubStoreAvailable?.()
         hasArtifacts = artifacts.length > 0
+        const implicitModuleStore = isImplicitWorkspaceStore(workspaceOptions ? workspaceOptions.store : undefined)
+          && (!runtimeConfig || runtimeConfig.store.driver === "memory")
+        workerMemoryNotice = env?.command === "build" && (Boolean(storeUsage?.has("implicit"))
+          || (implicitModuleStore && (definitions.length === 0 || Boolean(storeUsage?.has("default")))))
+        if (workerMemoryNotice && getHostingProvider(resolvedHosting) === "cloudflare" && typeof Reflect.get(config, VITEHUB_NUXT_HINTS) === "function") {
+          reportViteHubHint({ ...config, command: "build", root: roots.viteRoot }, workspaceErrorDiagnostics.WORKSPACE_STORE_IN_WORKER_MEMORY())
+        }
         const usesCloudflareRuntime = hasArtifacts || getHostingProvider(resolvedHosting) === "cloudflare"
         await writeNitroWorkspacePlugin(roots.projectRoot, runtimeConfig, runtimeOptions, definitions, usesCloudflareRuntime, definitionOverrides, storeUsage)
         const nitro = mergeNitroWorkspaceConfig((config as ViteConfigWithWorkspaceNitro).nitro, roots.projectRoot, env?.command === "serve")
@@ -1062,6 +1089,7 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
       return viteConfig
     },
     async configResolved(config) {
+      startViteHubHints(config)
       resolved = config
       providerOutput = useProviderOutputCatalog(config)
       const workspaceOptions = publicOptions
@@ -1083,6 +1111,9 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
         rootDir: roots.projectRoot,
       })
       if (resolvedOptions) contributions = await collectPluginWorkspaceContributions(config.plugins, roots, serverDirs)
+      if (workerMemoryNotice && config.command === "build" && getHostingProvider(nitroPreset ?? resolvedHosting) === "cloudflare" && !Reflect.get(config, VITEHUB_NUXT_HINTS)) {
+        reportViteHubHint(config, workspaceErrorDiagnostics.WORKSPACE_STORE_IN_WORKER_MEMORY())
+      }
       assetsRegistryFile = resolve(roots.projectRoot, workspaceAssetsRegistryPath)
       await initializeWorkspaceAssetRegistry(assetsRegistryFile)
       await refreshManifest(roots)

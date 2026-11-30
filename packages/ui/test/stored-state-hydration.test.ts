@@ -52,7 +52,7 @@ it("hydrates DeviceFrame, then shows the stored device size", async () => {
     localStorage.setItem("frame", JSON.stringify({ on: true, id: "iphone", width: 390, height: 844, zoom: null }));
   });
   expect(mismatches).toEqual([]);
-  expect(container.querySelector<HTMLElement>(".vh-device-frame__page")?.style.width).toBe("390px");
+  expect(container.querySelector<HTMLElement>('[data-slot="device-frame-page"]')?.style.width).toBe("390px");
 });
 
 it("hydrates WorkspacePreview, then shows the stored device width", async () => {
@@ -61,7 +61,7 @@ it("hydrates WorkspacePreview, then shows the stored device width", async () => 
   });
   expect(mismatches).toEqual([]);
   expect(container.querySelector("[aria-label='Phone']")?.getAttribute("aria-pressed")).toBe("true");
-  expect(container.querySelector<HTMLElement>(".vh-device-frame__page")?.style.width).toBe("390px");
+  expect(container.querySelector<HTMLElement>('[data-slot="device-frame-page"]')?.style.width).toBe("390px");
 });
 
 it("hydrates a component that uses useConnectStore, then loads the stored tokens", async () => {

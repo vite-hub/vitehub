@@ -1,7 +1,7 @@
 import { asUnknownBoundary, isRuntimeRecord } from "./runtime-type.ts"
 
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
-import { requireViteHubDevServerUrl } from "@vite-hub/internal/cli"
+import { requireViteHubDevServerUrl, type ViteHubCliContext } from "@vite-hub/internal/cli"
 import { callOperationFromCli } from "@vite-hub/internal/operations"
 import { formatRuntimeDiagnosticError, isExecutionAuthority, isRuntimeDiagnostic, type ExecutionAuthority } from "@vite-hub/runtime"
 
@@ -12,6 +12,7 @@ import type { AgentInspectionMetadata } from "../types.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 
 interface AgentInfoCliContext {
+  consoleRoute?: ViteHubCliContext["consoleRoute"]
   env: NodeJS.ProcessEnv
   rootDir: string
   stderr: { write: (chunk: string | Uint8Array) => unknown }
@@ -173,8 +174,7 @@ function writeAgentInfo(context: AgentInfoCliContext, metadata: AgentInspectionM
     `Agent: ${metadata.name || "unknown"}`,
     "Metadata: ready",
     `Driver: ${agentInfoDriver(metadata.config)}`,
-    // The dev server reports the emulator for the whole project. Provider status tells if this Driver runs on it.
-    ...(emulator ? [`AI emulator: ${emulator.url} (the dev server sets VITEHUB_MODELS=emulate)`] : []),
+    ...(emulator ? [`AI emulator: ${emulator.url}`] : []),
     `Capacity: ${agentInfoCapacity(metadata.config)}`,
     ...(isExecutionAuthority(authority) ? agentInfoExecutionAuthority(authority) : ["Execution authority: unavailable"]),
     `Capabilities: ${plural(metadata.capabilities?.length || 0, "Capability", "Capabilities")} (${agentInfoNames(metadata.capabilities || [], "none")})`,
@@ -187,7 +187,6 @@ function writeAgentInfo(context: AgentInfoCliContext, metadata: AgentInspectionM
   ].join("\n"))
 }
 
-/** The AI emulator that the dev server reports when `VITEHUB_MODELS=emulate` is set. */
 interface AgentEmulatorInfo {
   url: string
 }
@@ -229,6 +228,7 @@ async function fetchAgentInfo(url: string, rootDir: string, fetchImpl: typeof fe
 
 async function readDeployedAgent(parsed: ParsedInfoArgs, context: AgentInfoCliContext, options: AgentInfoCliOptions): Promise<number> {
   const result = await callOperationFromCli({
+    consoleRoute: context.consoleRoute,
     env: context.env,
     ...(options.fetch ? { fetch: options.fetch } : {}),
     rootDir: context.rootDir,

@@ -1,118 +1,147 @@
-interface KeptTool {
-  home: Element
-  atomic: boolean
-}
+const keptTools = new Map<HTMLElement, Element>()
+let watcher: ReturnType<typeof watchTopLayer> | undefined
 
-type MovableParent = Element & { moveBefore?: (node: Node, child: Node | null) => void }
-
-const keptTools = new Map<HTMLElement, KeptTool>()
-let topLayers: Element[] = []
-let watchingTopLayer: (() => void) | undefined
-
-function canMoveAtomically(): boolean {
-  return typeof Element !== "undefined" && "moveBefore" in Element.prototype
-}
-
-/**
- * Keeps `host` above the page's modal dialogs and fullscreen element until `signal` aborts. Call it after `host` is in
- * its place: that parent is where it comes back to. The host's styles must not depend on its parent. With `atomic`, the
- * host moves only in a browser that keeps its state through a move, such as a host with an iframe. In other browsers it
- * stays where it is.
- */
-export function keepViteHubPageToolAboveTopLayer(host: HTMLElement, options: { signal: AbortSignal, atomic?: boolean }): void {
+/** Keeps a pill or off mark above native modal dialogs and fullscreen until `signal` aborts. */
+export function keepViteHubPageToolAboveTopLayer(host: HTMLElement, signal: AbortSignal): void {
   const home = host.parentElement
-  if (!home || options.signal.aborted) return
-  const atomic = options.atomic === true
-  if (atomic && !canMoveAtomically()) return
-  keptTools.set(host, { home, atomic })
-  options.signal.addEventListener("abort", () => {
+  if (!home || signal.aborted) return
+  keptTools.set(host, home)
+  signal.addEventListener("abort", () => {
     keptTools.delete(host)
     leaveTopLayer(host)
-    if (!keptTools.size) stopWatchingTopLayer()
+    if (!keptTools.size) {
+      watcher?.stop()
+      watcher = undefined
+    }
   }, { once: true })
-  if (!watchingTopLayer) watchTopLayer()
-  scanTopLayer()
-  followTopLayer()
-}
-
-function scanTopLayer() {
-  for (const dialog of document.querySelectorAll("dialog")) addTopLayer(dialog)
-  addTopLayer(document.fullscreenElement)
+  watcher ??= watchTopLayer()
+  watcher.refresh()
 }
 
 function watchTopLayer() {
-  const mutations = new MutationObserver((records) => {
-    for (const record of records) {
-      if (record.type === "attributes" && record.target instanceof HTMLDialogElement) addTopLayer(record.target)
-    }
-    followTopLayer()
-  })
-  mutations.observe(document.documentElement, { attributes: true, attributeFilter: ["open"], childList: true, subtree: true })
-  const fullscreen = () => {
-    addTopLayer(document.fullscreenElement)
-    followTopLayer()
-  }
-  document.addEventListener("fullscreenchange", fullscreen)
-  watchingTopLayer = () => {
-    mutations.disconnect()
-    document.removeEventListener("fullscreenchange", fullscreen)
-  }
-}
+  const lifetime = new AbortController()
+  const roots = new Set<Document | ShadowRoot>([document])
+  const dialogs = new Set<HTMLDialogElement>()
+  const probe = document.createElement("div")
+  probe.popover = "manual"
+  probe.style.cssText = "all:initial!important;display:block!important;position:fixed!important;inset:0 auto auto 0!important;width:2px!important;height:2px!important;opacity:0!important"
 
-function stopWatchingTopLayer() {
-  watchingTopLayer?.()
-  watchingTopLayer = undefined
-  topLayers = []
-}
-
-function addTopLayer(element: Element | null) {
-  if (element && !topLayers.includes(element) && isTopLayer(element)) topLayers.push(element)
-}
-
-function isTopLayer(element: Element): boolean {
-  if (!element.isConnected) return false
-  if (element instanceof HTMLDialogElement) return element.matches(":modal")
-  return element === document.fullscreenElement && !(element instanceof HTMLMediaElement || element instanceof HTMLIFrameElement || element instanceof HTMLCanvasElement || element instanceof HTMLImageElement || element instanceof HTMLEmbedElement || element instanceof HTMLObjectElement)
-}
-
-function followTopLayer() {
-  topLayers = topLayers.filter(isTopLayer)
-  const top = topLayers.at(-1)
-  const moved: HTMLElement[] = []
-  for (const [host, { home, atomic }] of keptTools) {
-    const parent = host.parentElement
-    if (!host.isConnected) {
-      if (parent && parent !== home && !parent.isConnected && home.isConnected) {
+  const follow = (raise = false) => {
+    const top = activeModal(dialogs, probe) ?? fullscreenTarget()
+    for (const [host, home] of keptTools) {
+      if (!host.parentElement) continue
+      const target = top ?? home
+      if (!target.isConnected) continue
+      if (host.parentElement !== target) {
         leaveTopLayer(host)
-        home.append(host)
+        target.append(host)
       }
-      continue
+      if (!top) leaveTopLayer(host)
+      else if (typeof host.showPopover === "function" && (raise || !host.matches(":popover-open"))) {
+        leaveTopLayer(host)
+        host.popover = "manual"
+        host.showPopover()
+      }
     }
-    const target = top ?? home
-    if (parent === target || !target.isConnected) continue
-    leaveTopLayer(host)
-    const into: MovableParent = target
-    if (into.moveBefore) into.moveBefore(host, null)
-    else if (!atomic) into.append(host)
-    else continue
-    if (top) moved.push(host)
   }
-  moved.sort((a, b) => zIndex(a) - zIndex(b))
-  for (const host of moved) enterTopLayer(host)
+
+  const observer = new MutationObserver((records) => {
+    let changed = false
+    let raise = false
+    for (const record of records) {
+      if (record.target instanceof HTMLDialogElement && record.type === "attributes") {
+        changed = true
+        if (record.target.matches(":modal")) raise = true
+      }
+      for (const node of record.addedNodes) {
+        if (node instanceof Element && node.isConnected && node !== probe && !(node instanceof HTMLElement && keptTools.has(node))) {
+          if (scan(node)) changed = true
+        }
+      }
+    }
+    for (const dialog of dialogs) {
+      if (dialog.isConnected) continue
+      dialogs.delete(dialog)
+      changed = true
+    }
+    let detachedRoot = false
+    for (const root of roots) {
+      if (root instanceof ShadowRoot && !root.host.isConnected) {
+        roots.delete(root)
+        detachedRoot = true
+      }
+    }
+    if (detachedRoot) {
+      observer.disconnect()
+      for (const root of roots) observe(root)
+    }
+    if (changed || [...keptTools.keys()].some(host => !host.isConnected && host.parentElement)) follow(raise)
+  })
+
+  function observe(root: Document | ShadowRoot) {
+    observer.observe(root, { attributes: true, attributeFilter: ["open"], childList: true, subtree: true })
+  }
+
+  function scan(node: Element | ShadowRoot): boolean {
+    let foundDialog = false
+    const visit = (element: Element) => {
+      if (element instanceof HTMLDialogElement && !dialogs.has(element)) {
+        dialogs.add(element)
+        foundDialog = true
+      }
+      if (element.shadowRoot && addRoot(element.shadowRoot)) foundDialog = true
+    }
+    if (node instanceof Element) visit(node)
+    for (const element of node.querySelectorAll("*")) visit(element)
+    return foundDialog
+  }
+
+  function addRoot(root: ShadowRoot) {
+    if (roots.has(root)) return false
+    roots.add(root)
+    observe(root)
+    return scan(root)
+  }
+
+  observe(document)
+  document.addEventListener("focusin", (event) => {
+    let foundDialog = false
+    for (const node of event.composedPath()) {
+      if (node instanceof ShadowRoot && node.mode === "open" && addRoot(node)) foundDialog = true
+    }
+    if (foundDialog) queueMicrotask(() => { if (!lifetime.signal.aborted) follow() })
+  }, { signal: lifetime.signal })
+  document.addEventListener("fullscreenchange", () => follow(true), { signal: lifetime.signal })
+  return {
+    refresh() { scan(document.documentElement); follow() },
+    stop() { observer.disconnect(); lifetime.abort() },
+  }
 }
 
-function enterTopLayer(host: HTMLElement) {
-  if (!("showPopover" in host)) return
-  host.popover = "manual"
-  host.showPopover()
+function activeModal(dialogs: Set<HTMLDialogElement>, probe: HTMLElement): HTMLDialogElement | undefined {
+  const modals = [...dialogs].filter(dialog => dialog.isConnected && dialog.matches(":modal"))
+  if (modals.length < 2 || typeof probe.showPopover !== "function") return modals[0]
+  return modals.find(dialog => {
+    const root = dialog.getRootNode()
+    dialog.append(probe)
+    probe.showPopover()
+    const hit = (root instanceof ShadowRoot ? root : document).elementFromPoint(1, 1)
+    probe.hidePopover()
+    probe.remove()
+    return hit === probe
+  })
+}
+
+function fullscreenTarget(): Element | null {
+  let target = document.fullscreenElement
+  while (target?.shadowRoot?.fullscreenElement && target.shadowRoot.fullscreenElement !== target) {
+    target = target.shadowRoot.fullscreenElement
+  }
+  return target
 }
 
 function leaveTopLayer(host: HTMLElement) {
   if (!host.hasAttribute("popover")) return
   if (host.matches(":popover-open")) host.hidePopover()
   host.removeAttribute("popover")
-}
-
-function zIndex(host: HTMLElement): number {
-  return Number.parseInt(getComputedStyle(host).zIndex) || 0
 }

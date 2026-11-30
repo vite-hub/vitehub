@@ -9,6 +9,8 @@ export interface BuiltInEnvField {
   names: readonly [string, ...string[]]
   secret?: true
   canonical?: false
+  /** What the value unlocks, in one sentence. Server Env shows it next to the declaration. */
+  description: string
   /**
    * The value is required when an Agent uses the factory without one of these option keys.
    * Omit it to keep the value optional.
@@ -94,7 +96,7 @@ function envGroup(env: unknown, group: string): Record<PropertyKey, unknown> | u
  */
 export async function readBuiltInEnv(
   group: string,
-  specs: Readonly<Record<string, BuiltInEnvField>>,
+  specs: Readonly<Record<string, Pick<BuiltInEnvField, "names" | "secret">>>,
   fields: readonly string[],
   context: BuiltInEnvContext,
 ): Promise<Partial<Record<string, unknown>>> {

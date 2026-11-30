@@ -3,7 +3,7 @@ import { appearEffect, createSpring, installMotion, pressEffect, springs, writeM
 import { mountViteHubPageAccount, viteHubPageExitMenu } from "./page-account.ts"
 import { invariant } from "../invariant.ts"
 import { closeViteHubPagePill, dragViteHubPageDock, mountViteHubPagePill, storedViteHubPageDock, viteHubPageHexagonSize, viteHubPagePillStyles, viteHubPageSvgIcon, viteHubPillMotion } from "./page-pill.ts"
-import { createViteHubPageWindow, dockViteHubPageWindows } from "./page-tools-window.ts"
+import { createViteHubPageWindow, dockViteHubPageWindows, hideViteHubPageWindows, viteHubPageWindowShown, watchViteHubPageWindows } from "./page-tools-window.ts"
 import { keepViteHubPageToolAboveTopLayer } from "./page-top-layer.ts"
 import type { ViteHubPageToolsDock, ViteHubPageWindow, ViteHubPageWindowOptions } from "./page-tools-window.ts"
 
@@ -294,7 +294,7 @@ function mountOffMark(pill: PageToolsPill, stopped: AbortSignal, turnOn: () => v
   button.append(viteHubPageSvgIcon("0 0 20 18", markPath, {}))
   shadow.append(style, button)
   document.documentElement.append(mark)
-  keepViteHubPageToolAboveTopLayer(mark, { signal: watching.signal })
+  keepViteHubPageToolAboveTopLayer(mark, watching.signal)
   if (from) {
     // It starts at the size of the pill's hexagon and springs to its own.
     const start = from / viteHubPageHexagonSize(mark).height
@@ -377,6 +377,10 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
   const sessionRoute = typeof options.session === "string" ? options.session : viteHubPageSessionUrl(import.meta.url)
   if (!given && !viteHubPageToolsWanted(location.search, document.cookie)) return []
   const { signal: stopped } = running
+  try {
+    CSS.registerProperty({ name: "--vitehub-page-bar", syntax: "<length>", inherits: true, initialValue: "0px" })
+  }
+  catch {}
   const controls = options.pill ?? defaultPill
   if (controls === defaultPill) {
     docked = storedViteHubPageDock(dockKey) !== undefined
@@ -458,6 +462,7 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
       ...(account && !account.guest ? { menu: (button: HTMLButtonElement) => viteHubPageExitMenu({ account, button, turnOff: { label: `Turn off ${controls.label}`, press: exit }, canExit, signal: pillController.signal }) } : {}),
     },
     onPlace: dockViteHubPageWindows,
+    windows: { shown: viteHubPageWindowShown, hide: hideViteHubPageWindows, watch: watchViteHubPageWindows },
     ...(controls === defaultPill ? { markOnly: { active: pageAsksForMark, watch: watchPageAsk, opened: turnedOn } } : {}),
     signal: pillController.signal,
   })
