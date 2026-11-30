@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "pathe"
 
 import { resolveConfigValue } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+import { drizzlePostgresPoolOptions } from "../runtime/drizzle-postgres-options.ts"
 import { localPgliteDir, resolveLocalSqlitePath } from "../runtime/local-path.ts"
 import { findMisplacedMigrations, findPostgresLedger, groupPostgresTargets, migratePostgres, misplacedLedgerError, reconcilePostgresHistory, toDrizzlePostgresMigrationClient, toPgliteMigrationClient, toPostgresMigrationClient } from "../runtime/migrate-on-start.ts"
 import { runsOnPglite } from "../runtime/postgres-env.ts"
@@ -242,7 +243,7 @@ function connectMigrationPostgres(target: { url?: string }, projectRoot: string,
   }
   if (driver === "drizzle-postgres") {
     const { createPool } = requireProjectDriver("drizzle-orm", projectRoot, "drizzle-orm/postgres/client/node") as typeof import("drizzle-orm/postgres/client/node")
-    const pool = createPool({ ...target.url ? { url: target.url } : readPostgresServerOptions(env), connectTimeout: 10_000, max: 1 })
+    const pool = createPool({ ...drizzlePostgresPoolOptions(target.url, env), connectTimeout: 10_000, max: 1 })
     return { ...toDrizzlePostgresMigrationClient(pool), end: () => pool.end() }
   }
   const sql = connectPostgres(target, projectRoot, env)
