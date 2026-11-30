@@ -231,6 +231,12 @@ export function hasRemoteDefinitionRuntime(database: ResolvedDrizzleDatabaseConf
   return typeof url === "string" && /^(?:libsql:|https?:\/\/|wss?:\/\/)/i.test(url)
 }
 
+const longRunningServerPresets = new Set(["bun", "node", "node-cluster", "node-server"])
+
+export function isLongRunningServerPreset(preset: string | undefined) {
+  return longRunningServerPresets.has(preset?.trim().toLowerCase().replaceAll("_", "-") ?? "")
+}
+
 /** Reports whether the hosted runtime module can serve every configured database on the provider. */
 export function supportsHostedDatabaseRuntime(provider: DBProvider, runtimeConfig: ResolvedDBViteConfig, provisionState: ProvisionState) {
   return provider === "cloudflare"

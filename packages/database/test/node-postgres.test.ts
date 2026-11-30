@@ -145,6 +145,19 @@ describe("driver: \"node-postgres\"", () => {
     }
   })
 
+  it("ends every shared pool once when the server stops, replicas included, and opens none for an unused Database", async () => {
+    const { createNodePostgresDatabase } = await import("../src/runtime/node-postgres.ts")
+    const { closePostgresClients } = await import("../src/runtime/postgres-database.ts")
+    const db = createNodePostgresDatabase({ ...definition, connection: { replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
+    createNodePostgresDatabase({ ...definition, connection: { url: "postgres://unused/app" }, name: "unused" }, { binding: "HYPERDRIVE" })
+    Reflect.get(db, "$client")
+
+    await closePostgresClients()
+    await closePostgresClients()
+    expect(fake.pools.map(pool => pool.options.connectionString)).toEqual(["postgres://primary/app", "postgres://replica/app"])
+    for (const pool of fake.pools) expect(pool.end).toHaveBeenCalledOnce()
+  })
+
   it("opens one pg Pool per read replica, and `db.$replica` reads from one of them", async () => {
     const { createNodePostgresDatabase } = await import("../src/runtime/node-postgres.ts")
     const db = createNodePostgresDatabase({ ...definition, connection: { replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })

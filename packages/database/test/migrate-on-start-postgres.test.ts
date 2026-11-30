@@ -215,7 +215,7 @@ describe.skipIf(!adminUrl)("ensureMigrations on Postgres", () => {
       'await Promise.all([ensureMigrations(), ensureMigrations("default")])',
       "await ensureMigrations()",
     ])
-    expect(server.config.plugins).toBeUndefined()
+    expect(server.config.plugins).toEqual([join(packageRoot, "src/runtime/postgres-shutdown.js")])
 
     const runs = await Promise.all(Array.from({ length: 4 }, () => server.start(url)))
     const lines = runs.flatMap(run => run.stdout.trim().split("\n"))
@@ -286,7 +286,7 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
     const url = await createDatabase()
     // Postgres on Node migrates on start without the option.
     const server = await buildNodeServer(root, {})
-    expect(server.config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    expect(server.config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs"), join(packageRoot, "src/runtime/postgres-shutdown.js")])
 
     const runs = await Promise.all(Array.from({ length: 4 }, () => server.start(url)))
     const lines = runs.flatMap(run => run.stdout.trim().split("\n"))
@@ -368,7 +368,7 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
   it("does not migrate with migrateOnStart: false", async () => {
     const { root } = await createProject([init])
     const server = await buildNodeServer(root, { migrateOnStart: false })
-    expect(server.config.plugins).toBeUndefined()
+    expect(server.config.plugins).toEqual([join(packageRoot, "src/runtime/postgres-shutdown.js")])
   })
 
   it("waits for the lock that `vitehub db migrate` and a starting server share", { timeout: 60_000 }, async () => {

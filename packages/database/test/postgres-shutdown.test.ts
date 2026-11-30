@@ -1,0 +1,166 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { integer, pgTable } from "drizzle-orm/pg-core"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { createRuntimeEnvConfigValue } from "../src/config-value.ts"
+import { defineDatabase } from "../src/definition.ts"
+import { hubDatabase } from "../src/nuxt.ts"
+import { closePostgresClients, createDriverPostgresDatabase } from "../src/runtime/postgres-database.ts"
+import { hubDatabase as hubDatabaseVite } from "../src/vite.ts"
+
+import type { AnyRelations } from "drizzle-orm"
+import type { PostgresDriverConnect, PostgresDrizzle } from "../src/runtime/postgres-database.ts"
+
+const packageRoot = fileURLToPath(new URL("..", import.meta.url))
+const notes = pgTable("notes", { id: integer("id").primaryKey() })
+const cleanups: Array<() => Promise<unknown>> = []
+
+afterEach(async () => {
+  await closePostgresClients()
+  vi.unstubAllEnvs()
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+})
+
+function fakeDriver() {
+  const opened: string[] = []
+  const ended: string[] = []
+  const connect: PostgresDriverConnect = <TRelations extends AnyRelations>({ url }: { url?: string }) => {
+    opened.push(url ?? "env")
+    // SAFETY: the tests read only `$client` and plain properties, which this object answers.
+    const db = { $client: { url } } as unknown as PostgresDrizzle<TRelations>
+    return { db, end: async () => { ended.push(url ?? "env") } }
+  }
+  return { connect, ended, opened }
+}
+
+describe("closePostgresClients", () => {
+  it("ends each shared client once, read replicas included", async () => {
+    const driver = fakeDriver()
+    const primary = createDriverPostgresDatabase(driver.connect, defineDatabase({
+      connection: { replicas: ["postgres://replica-1/app", "postgres://replica-2/app"], url: "postgres://primary/app" },
+      dialect: "postgresql",
+      schema: { notes },
+    }), { binding: "HYPERDRIVE" })
+    const named = createDriverPostgresDatabase(driver.connect, defineDatabase({
+      connection: { url: "postgres://analytics/app" },
+      dialect: "postgresql",
+      name: "analytics",
+      schema: { notes },
+    }), { binding: "HYPERDRIVE" })
+    Reflect.get(primary, "$client")
+    Reflect.get(named, "$client")
+    expect(driver.opened).toEqual(["postgres://primary/app", "postgres://replica-1/app", "postgres://replica-2/app", "postgres://analytics/app"])
+
+    await Promise.all([closePostgresClients(), closePostgresClients()])
+    await closePostgresClients()
+    expect(driver.ended.sort()).toEqual(["postgres://analytics/app", "postgres://primary/app", "postgres://replica-1/app", "postgres://replica-2/app"])
+  })
+
+  it("opens no client for a Database that was never used, nor for a Cloudflare request", async () => {
+    const driver = fakeDriver()
+    const db = createDriverPostgresDatabase(driver.connect, defineDatabase({
+      connection: { url: "postgres://primary/app" },
+      dialect: "postgresql",
+      schema: { notes },
+    }), { binding: "HYPERDRIVE" })
+    runWithActiveCloudflareEnv({ HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }, () => Reflect.get(db, "$client"))
+    expect(driver.opened).toEqual(["postgres://hyperdrive/app"])
+
+    await closePostgresClients()
+    expect(driver.opened).toEqual(["postgres://hyperdrive/app"])
+    expect(driver.ended).toEqual([])
+  })
+
+  it("waits for a client that a new URL replaced, and ends it once", async () => {
+    const driver = fakeDriver()
+    let finishFirst!: () => void
+    const connect: PostgresDriverConnect = (options) => {
+      const client = driver.connect(options)
+      if (options.url !== "postgres://first/app") return client
+      return { ...client, end: () => new Promise<void>(resolve => finishFirst = () => resolve(client.end() as undefined)) }
+    }
+    vi.stubEnv("SHUTDOWN_TEST_URL", "postgres://first/app")
+    const db = createDriverPostgresDatabase(connect, defineDatabase({
+      connection: { url: createRuntimeEnvConfigValue(["SHUTDOWN_TEST_URL"]) },
+      dialect: "postgresql",
+      schema: { notes },
+    }), { binding: "HYPERDRIVE" })
+    Reflect.get(db, "$client")
+    vi.stubEnv("SHUTDOWN_TEST_URL", "postgres://second/app")
+    Reflect.get(db, "$client")
+    expect(driver.opened).toEqual(["postgres://first/app", "postgres://second/app"])
+
+    let closed = false
+    const closing = closePostgresClients().then(() => closed = true)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(driver.ended).toEqual(["postgres://second/app"])
+    expect(closed).toBe(false)
+    finishFirst()
+    await closing
+    expect(driver.ended.sort()).toEqual(["postgres://first/app", "postgres://second/app"])
+  })
+})
+
+async function createPostgresProject() {
+  const root = await mkdtemp(join(packageRoot, ".vitest-postgres-shutdown-"))
+  cleanups.push(() => rm(root, { force: true, recursive: true }))
+  await writeFile(join(root, "package.json"), '{"private":true,"type":"module"}')
+  await mkdir(join(root, "server/databases"), { recursive: true })
+  await writeFile(join(root, "server/databases/default.ts"), [
+    'import { defineDatabase } from "@vite-hub/database"',
+    'import { integer, pgTable } from "drizzle-orm/pg-core"',
+    "export default defineDatabase({",
+    '  connection: { url: process.env.SHUTDOWN_TEST_DATABASE_URL },',
+    '  dialect: "postgresql",',
+    '  schema: { notes: pgTable("notes", { id: integer("id").primaryKey() }) },',
+    "})",
+  ].join("\n"))
+  return root
+}
+
+const isShutdownPlugin = (plugin: string) => /runtime[\\/]postgres-shutdown\.(?:js|ts)$/.test(plugin)
+
+describe("the Postgres shutdown plugin", () => {
+  it("is in long-running Node and Bun builds of the Vite integration only", async () => {
+    const root = await createPostgresProject()
+    const setup = async (options: { dev?: boolean, preset?: string }) => {
+      const plugin = hubDatabaseVite({ migrateOnStart: false })
+      await (plugin.configResolved as (config: unknown) => Promise<void>)({ command: "build", plugins: [], root })
+      const nitroOptions: Parameters<typeof plugin.nitro.setup>[0]["options"] = { ...options, output: { serverDir: join(root, ".output/server") } }
+      plugin.nitro.setup({ hooks: { hook: () => {} }, options: nitroOptions })
+      return (nitroOptions.plugins ?? []).filter(isShutdownPlugin)
+    }
+    expect(await setup({ preset: "node-server" })).toHaveLength(1)
+    expect(await setup({ preset: "bun" })).toHaveLength(1)
+    for (const options of [{ dev: true, preset: "node-server" }, {}, { preset: "nitro-prerender" }, { preset: "vercel" }, { preset: "netlify" }, { preset: "aws-lambda" }])
+      expect(await setup(options)).toEqual([])
+  })
+
+  it("is in Nuxt builds on the Node host, not in Nuxt builds for serverless hosts", async () => {
+    const root = await createPostgresProject()
+    const build = async (preset: string) => {
+      const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
+      await hubDatabase({ migrateOnStart: false })(undefined, {
+        hook: (event: string, callback: (config: Record<string, unknown>) => Promise<void> | void) => {
+          if (event === "nitro:config") hooks.push(callback)
+        },
+        options: { buildDir: join(root, ".nuxt"), dev: false, nitro: {}, rootDir: root },
+      })
+      const config: Record<string, unknown> & { alias: Record<string, string>, plugins?: string[] } = { alias: {} }
+      for (const hook of hooks) await hook(config)
+      const nitroOptions: { plugins?: string[], preset: string } = { plugins: config.plugins, preset }
+      for (const module of Array.isArray(config.modules) ? config.modules : []) {
+        if (typeof module === "function") await module({ hooks: { hook: () => {} }, options: nitroOptions })
+      }
+      return (nitroOptions.plugins ?? []).filter(isShutdownPlugin)
+    }
+    expect(await build("node-server")).toHaveLength(1)
+    expect(await build("nitro-prerender")).toEqual([])
+    expect(await build("netlify")).toEqual([])
+    expect(await build("aws-lambda")).toEqual([])
+  })
+})

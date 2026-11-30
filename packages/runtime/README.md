@@ -59,13 +59,17 @@ in parallel and keeps HTTP open. Each drain gets the shared budget from
 `VITEHUB_SHUTDOWN_DRAIN_MS` (default 0) and an `AbortSignal` that aborts when the
 budget ends. A drain that does not settle 15 seconds after the budget ends is
 reported as `timeout`. Then the server closes HTTP, Nitro runs its `close` hooks
-for up to 10 seconds, and the process exits once with code 0. Give the host a
-termination grace period longer than the budget plus 25 seconds. The Node, Bun, and
+for up to 10 seconds, and the releases from `onShutdownRelease(name, release)` run
+for up to 5 seconds. Releases close what the drains and `close` hooks still use,
+such as the Postgres clients of the Database package. Registering a release also
+makes ViteHub handle stop signals. Then the process exits once with code 0. Give
+the host a termination grace period longer than the budget plus 30 seconds. The Node, Bun, and
 Deno server presets own stop signals. In development, during prerender, on
 serverless and Cloudflare hosts, and when the server's graceful shutdown is off,
 ViteHub does not handle signals; the drains run when the Nitro app calls its
-`close` hooks. `shutdownState()` (also `process.__vitehubShutdown`) shows the
-registered drains, the signal, and each drain result. The logs have the events
+`close` hooks, and releases do not run. `shutdownState()` (also
+`process.__vitehubShutdown`) shows the registered drains and releases, the signal,
+and each drain result. The logs have the events
 `shutdown.draining`, `shutdown.drained`, and `shutdown.exited`.
 
 ## Get a first result

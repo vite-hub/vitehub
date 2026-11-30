@@ -25,7 +25,7 @@ import { resolveSourceImport } from "./internal/source-dependencies.ts"
 import { assertDistinctLoadedSchemas, loadContributedDatabaseSchema, loadDefinitionSchemas, mergeLoadedSchemas } from "./internal/schema-tables.ts"
 import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
 import { collectDatabaseContributions, describeDatabaseContribution } from "./contributions.ts"
-import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, hasRemoteDefinitionRuntime, unsetConnectionUrlEnv, usesD1HttpOnly, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
+import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, hasRemoteDefinitionRuntime, isLongRunningServerPreset, unsetConnectionUrlEnv, usesD1HttpOnly, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
 import { assertMigrateOnStartSupported, migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases, type MigrateOnStartSettings } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy, type MigrateOnDeployNitro } from "./internal/migrate-on-deploy.ts"
 import { resolveConfigValue, withConfigValueFallback } from "./config-value.ts"
@@ -355,6 +355,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
             // Nuxt CLI clears buildDir after nitro:config, before compiling the generated runtime.
             const localRuntime = await installNitroLocalDatabaseRuntime(config, root, provisionRoot, resolve(root, ".vitehub"), runtimeOptions, serverDirs, d1, contributions, migratesOnStart ? runtime : undefined)
             if (migrateOnStart && migratesOnStart && localRuntime) await installNitroMigrateOnStart(config, root, localRuntime, migrateOnStart, startDatabases, { localDatabases: localStartDatabases })
+            if (localRuntime && usesPostgres(localRuntime)) installNitroPostgresShutdown(config)
           }
           else if (nodeD1Http && migrateOnStart && migratesOnStart) await installNitroMigrateOnStart(config, root, nodeD1Http, migrateOnStart, startDatabases, { localDatabases: localStartDatabases })
           // The D1 bindings whose migrations the build copies into the server output.
@@ -928,6 +929,18 @@ async function installNitroMigrateOnStart(config: Record<string, unknown>, root:
     await writeFileIfChanged(file, plugin)
     const plugins = nitro.options.plugins ??= []
     if (!plugins.includes(file)) plugins.push(file)
+  })
+  config.modules = modules
+}
+
+/** A long-running server ends its Postgres clients when it stops. Prerender and serverless hosts do not. */
+function installNitroPostgresShutdown(config: Record<string, unknown>) {
+  const plugin = resolve(databaseRuntimeDir, "postgres-shutdown.js")
+  const modules = Array.isArray(config.modules) ? [...config.modules] : []
+  modules.push((nitro: { options: { dev?: boolean, plugins?: string[], preset?: string } }) => {
+    if (nitro.options.dev || !isLongRunningServerPreset(nitro.options.preset)) return
+    const plugins = nitro.options.plugins ??= []
+    if (!plugins.includes(plugin)) plugins.push(plugin)
   })
   config.modules = modules
 }

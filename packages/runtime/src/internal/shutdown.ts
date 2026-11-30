@@ -3,7 +3,7 @@
  *
  * Each package registers its drain once with `onShutdown()`. On a stop signal, ViteHub runs
  * every drain in parallel with one shared budget, then lets the server close HTTP, waits for
- * Nitro `close` hooks, and exits the process once.
+ * Nitro `close` hooks, runs the releases from `onShutdownRelease()`, and exits the process once.
  */
 
 export type ShutdownSignal = "SIGINT" | "SIGTERM"
@@ -25,6 +25,13 @@ export interface ShutdownDrainResult {
   status: "drained" | "failed" | "timeout"
 }
 
+export type ShutdownRelease = () => unknown
+
+export interface ShutdownReleaseEntry {
+  name: string
+  release: ShutdownRelease
+}
+
 export interface ShutdownDrainEntry {
   app: ShutdownApp
   drain: ShutdownDrain
@@ -40,6 +47,7 @@ export interface ShutdownState {
   /** Nitro apps that already run their drains from a `close` hook. */
   apps: WeakSet<ShutdownApp>
   entries: Set<ShutdownDrainEntry>
+  releases: Set<ShutdownReleaseEntry>
   results: ShutdownDrainResult[]
   signal?: ShutdownSignal
   /** `true` when ViteHub handles SIGTERM and SIGINT for this process. */
@@ -72,6 +80,7 @@ export const shutdownDrainEnv = "VITEHUB_SHUTDOWN_DRAIN_MS"
 
 const settleMs = 15_000
 const closeMs = 10_000
+const releaseMs = 5_000
 const signals: ShutdownSignal[] = ["SIGTERM", "SIGINT"]
 
 function currentProcess(): ShutdownRuntime | undefined {
@@ -85,9 +94,10 @@ let isolateState: ShutdownState | undefined
 
 /** Returns the shutdown state of this process. */
 export function shutdownState(runtime: ShutdownRuntime | undefined = currentProcess()): ShutdownState {
-  const create = (): ShutdownState => ({ apps: new WeakSet(), entries: new Set(), results: [], signals: false, status: "running" })
-  if (!runtime) return isolateState ??= create()
-  return runtime.__vitehubShutdown ??= create()
+  const create = (): ShutdownState => ({ apps: new WeakSet(), entries: new Set(), releases: new Set(), results: [], signals: false, status: "running" })
+  const state = runtime ? runtime.__vitehubShutdown ??= create() : isolateState ??= create()
+  state.releases ??= new Set()
+  return state
 }
 
 function drainBudget(runtime: ShutdownRuntime | undefined): number {
@@ -181,8 +191,15 @@ function installSignalTrap(runtime: ShutdownRuntime, state: ShutdownState): void
         closeServer,
         new Promise((resolve) => { setTimeout(resolve, closeMs).unref?.() }),
       ])
+      const releases = [...state.releases]
+      await Promise.race([
+        Promise.all(releases.map(entry => Promise.resolve().then(entry.release).catch((error: unknown) => {
+          console.error(`[vitehub] Shutdown release "${entry.name}" failed.`, error)
+        }))),
+        new Promise((resolve) => { setTimeout(resolve, releaseMs).unref?.() }),
+      ])
       state.status = "exited"
-      const exited = JSON.stringify({ durationMs: Date.now() - startedAt, event: "shutdown.exited", signal, timestamp: new Date().toISOString() })
+      const exited = JSON.stringify({ durationMs: Date.now() - startedAt, event: "shutdown.exited", releases: releases.map(entry => entry.name), signal, timestamp: new Date().toISOString() })
       if (runtime.stdout) {
         await new Promise<void>(resolve => {
           let settled = false
@@ -243,8 +260,25 @@ export function onShutdown(app: ShutdownApp, name: string, drain: ShutdownDrain,
     state.apps.add(app)
     app.hooks.hook("close", () => runShutdownDrains(app, runtime))
   }
-  if (runtime && !state.trap) {
-    if ((runtime.release?.name === "node" || runtime.release?.name === "bun") && globalThis.navigator?.userAgent !== "Cloudflare-Workers") installSignalTrap(runtime, state)
-    else state.trap = "skipped"
-  }
+  ensureSignalTrap(runtime, state)
+}
+
+/**
+ * Registers a release that ViteHub runs once when a server that owns stop signals gets SIGTERM
+ * or SIGINT: after the drains, after the server closed HTTP and the Nitro `close` hooks ended,
+ * and before the process exits. Use it for resources that drains and `close` hooks still need,
+ * such as the database clients of a long-running server. Releases run in parallel for up to 5
+ * seconds. Registering one handles stop signals even when no drain is registered. Where ViteHub
+ * does not handle signals, releases do not run.
+ */
+export function onShutdownRelease(name: string, release: ShutdownRelease, runtime: ShutdownRuntime | undefined = currentProcess()): void {
+  const state = shutdownState(runtime)
+  state.releases.add({ name, release })
+  ensureSignalTrap(runtime, state)
+}
+
+function ensureSignalTrap(runtime: ShutdownRuntime | undefined, state: ShutdownState): void {
+  if (!runtime || state.trap) return
+  if ((runtime.release?.name === "node" || runtime.release?.name === "bun") && globalThis.navigator?.userAgent !== "Cloudflare-Workers") installSignalTrap(runtime, state)
+  else state.trap = "skipped"
 }

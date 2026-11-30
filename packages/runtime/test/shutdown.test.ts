@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { onShutdown, runShutdownDrains, shutdownState } from "../src/internal/shutdown.ts"
+import { onShutdown, onShutdownRelease, runShutdownDrains, shutdownState } from "../src/internal/shutdown.ts"
 import type { ShutdownApp, ShutdownRuntime, ShutdownSignal } from "../src/internal/shutdown.ts"
 
 afterEach(() => {
@@ -107,6 +107,77 @@ describe("onShutdown", () => {
       signal: "SIGTERM",
       status: "exited",
     })
+  })
+
+  it("runs releases after the drains and every Nitro close hook, then exits", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {})
+    const { emitter, exit, runtime } = fakeRuntime()
+    const { app, close, closeHooks } = fakeApp()
+    const order: string[] = []
+    onShutdownRelease("database.postgres", async () => {
+      await nextTimer()
+      order.push("release")
+    }, runtime)
+    onShutdown(app, "queue", () => { order.push("drain") }, runtime)
+    closeHooks.push(async () => {
+      await nextTimer()
+      order.push("close hook")
+    })
+    addServerShutdown(emitter, async () => {
+      order.push("server")
+      await close()
+    })
+    await nextTimer()
+
+    emitter.emit("SIGTERM", "SIGTERM")
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0))
+    expect(order).toEqual(["drain", "server", "close hook", "release"])
+    expect(exit).toHaveBeenCalledOnce()
+  })
+
+  it("handles stop signals for a release without any drain, and exits after a failed release", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {})
+    const failed = vi.spyOn(console, "error").mockImplementation(() => {})
+    const { emitter, exit, runtime } = fakeRuntime()
+    const healthy = vi.fn()
+    onShutdownRelease("broken", () => { throw new Error("end failed") }, runtime)
+    onShutdownRelease("healthy", healthy, runtime)
+    const closeServer = vi.fn(async (_signal: ShutdownSignal) => {})
+    const host = addServerShutdown(emitter, closeServer)
+    await nextTimer()
+
+    expect(shutdownState(runtime)).toMatchObject({ entries: new Set(), signals: true, trap: "installed" })
+    expect(emitter.listeners("SIGTERM")).not.toContain(host)
+    emitter.emit("SIGTERM", "SIGTERM")
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0))
+    expect(healthy).toHaveBeenCalledOnce()
+    expect(healthy).toHaveBeenCalledAfter(closeServer)
+    expect(failed).toHaveBeenCalledWith("[vitehub] Shutdown release \"broken\" failed.", expect.any(Error))
+  })
+
+  it("does not wait more than 5 seconds for a release", async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, "info").mockImplementation(() => {})
+    const { emitter, exit, runtime } = fakeRuntime()
+    onShutdownRelease("stuck", () => new Promise(() => {}), runtime)
+    addServerShutdown(emitter, async () => {})
+    await vi.advanceTimersByTimeAsync(0)
+
+    emitter.emit("SIGTERM", "SIGTERM")
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(exit).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0))
+  })
+
+  it("does not run releases where it does not handle signals", async () => {
+    const { emitter, runtime } = fakeRuntime()
+    const workerd = { ...runtime, release: { name: "workerd" } }
+    const release = vi.fn()
+    onShutdownRelease("database.postgres", release, workerd)
+    expect(emitter.listenerCount("SIGTERM")).toBe(0)
+    expect(shutdownState(workerd)).toMatchObject({ trap: "skipped" })
+    expect(release).not.toHaveBeenCalled()
   })
 
   it("keeps the default signal behavior when no server owns stop signals", async () => {
