@@ -203,6 +203,7 @@ async function createSandboxTaskRunner(
               onCommandStart() {
                 commandMayHaveRun = true
               },
+              onOutput: options.onOutput,
             }
             const result = options.signal
               ? await executeSandboxTaskDefinition<TPayload>(taskSandbox, name, definition.options, definition.bundle, payload, options.context, lifecycle, options.signal)
