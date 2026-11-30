@@ -12,6 +12,7 @@ const fixedCodes = [
   "FORGE_R0006",
   "FORGE_R0007",
   "FORGE_R0009",
+  "FORGE_R0010",
 ] as const
 
 const gitlab = { forge: "gitlab" } as never

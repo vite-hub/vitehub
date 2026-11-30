@@ -27,3 +27,65 @@ export async function forgeArchive(provider: ForgeProvider, repo: RepoRef, optio
   const response = await provider.request("GET", path, { raw: true, signal: options.signal })
   return response.body
 }
+
+export interface ReadForgeArchiveOptions {
+  /** Branch, tag or commit sha. A branch or tag resolves to its commit first, so `commit` names the archived tree. */
+  ref: string
+  /** The largest archive to read, compressed. Default: 64 MiB. A larger archive rejects with `FORGE_R0010`. */
+  maxBytes?: number
+  signal?: AbortSignal
+}
+
+export interface ForgeArchive {
+  /** The full commit sha of the archived tree. */
+  commit: string
+  /** The `tar.gz` bytes. */
+  bytes: Uint8Array<ArrayBuffer>
+}
+
+const defaultArchiveMaxBytes = 64 * 1024 * 1024
+
+/**
+ * The repository tree at `ref` as `tar.gz` bytes, with the commit it came from. Reads at most `maxBytes` (64 MiB by
+ * default). GitHub only.
+ *
+ * ```ts
+ * const { commit, bytes } = await readForgeArchive(provider, repo, { ref: "main", maxBytes: 32 * 1024 * 1024 })
+ * ```
+ */
+export async function readForgeArchive(provider: ForgeProvider, repo: RepoRef, options: ReadForgeArchiveOptions): Promise<ForgeArchive> {
+  const maxBytes = options.maxBytes ?? defaultArchiveMaxBytes
+  const commit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(options.ref)
+    ? options.ref
+    : await provider.contents.resolveRef(repo, options.ref, { signal: options.signal })
+  const tooLarge = () => forgeDiagnostics.FORGE_R0010({
+    message: `The archive of ${repo.owner}/${repo.name} at ${commit} is larger than ${formatBytes(maxBytes)} (\`maxBytes\`).`,
+  })
+  const reader = (await forgeArchive(provider, repo, { ref: commit, signal: options.signal })).getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > maxBytes) throw tooLarge()
+      chunks.push(value)
+    }
+  }
+  finally {
+    await reader.cancel().catch(() => {})
+  }
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return { commit, bytes }
+}
+
+function formatBytes(bytes: number): string {
+  const mib = bytes / (1024 * 1024)
+  return Number.isInteger(mib) ? `${mib} MiB` : `${bytes} bytes`
+}

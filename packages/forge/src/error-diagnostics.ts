@@ -15,6 +15,7 @@ export const forgeDiagnostics = /*#__PURE__*/ defineDiagnostics({
     FORGE_R0006: { ...dynamicError, fix: "Call the helper that the message names with a GitHub provider." },
     FORGE_R0007: { ...dynamicError, fix: "Read the branch rules with a GitHub token that can read the branch protection and rulesets of the repository, and pass the result of `provider.repos.branchRules()` unchanged." },
     FORGE_R0009: { ...dynamicError, fix: "Pass a pull request thread with a `number` and a nonempty base branch. For `forgeMerge({ bypassRules })`, also pass `method` and `sha`." },
+    FORGE_R0010: { ...dynamicError, fix: "Pass a larger `maxBytes` to `readForgeArchive()`, or read only the files you need with `provider.contents.getFile()`." },
     // Named errors.
     FORGE_RESPONSE_INVALID: {
       why: ({ problem }: { problem: string }) => problem,

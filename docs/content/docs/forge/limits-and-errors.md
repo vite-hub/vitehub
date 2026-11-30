@@ -79,4 +79,8 @@ A GitHub-only helper got a provider for another Forge.
 
 A GitHub-only helper got a reference that is not a numbered pull request, or an empty input.
 
+### FORGE_R0010
+
+`readForgeArchive()` read more than `maxBytes` (default 64 MiB) of the archive. It stops the download at the limit. Pass a larger `maxBytes`, or read only the files you need with `provider.contents.getFile()`.
+
 See the dedicated pages for [`FORGE_RESPONSE_INVALID`](/docs/forge/diagnostics/forge_response_invalid) and [`FORGE_UNSUPPORTED`](/docs/forge/diagnostics/forge_unsupported).
