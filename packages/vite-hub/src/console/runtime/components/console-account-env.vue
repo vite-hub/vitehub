@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from "@nuxt/ui";
+import { Button } from "@ui-sdk/vue/button";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "@vite-hub/ui";
 import { computed, ref, shallowRef, watch } from "vue";
 
@@ -9,6 +10,7 @@ import { consoleProjectDisplayName, useConsoleProjects } from "../client/project
 import { consoleEnvPullCommand, consoleEnvPullPrompt } from "../client/prompts/empty";
 import { useConsoleToast } from "../client/toast";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import Icon from "./console-icon.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSettings from "./console-settings.vue";
 
@@ -194,14 +196,14 @@ async function copyRevealed(): Promise<void> {
           <h2 id="vitehub-env-values" class="vitehub-account-heading">
             Values <span v-if="state && !state.off" class="vitehub-account-heading__count">{{ variables.length }}</span>
           </h2>
-          <UButton v-if="canWrite" size="sm" icon="i-lucide-plus" label="Add value" @click="openEditor()" />
+          <Button v-if="canWrite" data-variant="solid" data-size="sm" @click="openEditor()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Add value</span></Button>
         </div>
         <p v-if="state && !state.off && !state.canReveal" class="text-xs text-muted">You see the names. Owners and admins of the team set and reveal values.</p>
         <ul class="vitehub-account-list">
           <li v-if="!state && !loadProblem" class="vitehub-account-list__row" aria-hidden="true">
             <span class="grid flex-1 gap-1.5 py-0.5">
-              <USkeleton class="h-3.5 w-28" />
-              <USkeleton class="h-3 w-40" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-3.5 w-28" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-3 w-40" />
             </span>
           </li>
           <li v-if="state && !variables.length" class="vitehub-account-list__row text-sm text-muted">No values in {{ stage }} yet.</li>
@@ -211,13 +213,13 @@ async function copyRevealed(): Promise<void> {
               <span class="truncate text-xs text-muted"><ConsoleRelativeTime prefix="Updated" :value="variable.updatedAt" /></span>
             </span>
             <UDropdownMenu v-if="canWrite" :items="variableActions(variable)" :content="{ align: 'end' }">
-              <UButton icon="i-lucide-ellipsis" size="sm" color="neutral" variant="ghost" class="vitehub-account-row-action text-muted hover:text-highlighted" :aria-label="`Actions for ${variable.name}`" />
+              <Button class="vitehub-account-row-action text-muted hover:text-highlighted" :aria-label="`Actions for ${variable.name}`" data-variant="ghost" data-size="sm" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
             </UDropdownMenu>
           </li>
         </ul>
         <div v-if="loadProblem" role="alert" class="flex items-center gap-2 text-sm text-error">
           {{ loadProblem }}
-          <UButton size="xs" color="neutral" variant="ghost" label="Retry" @click="load()" />
+          <Button data-variant="ghost" data-size="xs" @click="load()"><span data-slot="label">Retry</span></Button>
         </div>
         <ConsoleCopyPrompt v-if="pullCommand" :prompt="pullPrompt" class="mt-2">
           <CodeBlock size="sm">
@@ -255,8 +257,8 @@ async function copyRevealed(): Promise<void> {
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <UButton color="neutral" variant="outline" label="Cancel" :disabled="editBusy" @click="editing = undefined" />
-          <UButton type="submit" form="vitehub-env-value" :label="editing?.replace ? 'Replace value' : 'Save value'" :loading="editBusy" />
+          <Button data-variant="outline" data-size="sm" :disabled="editBusy" @click="editing = undefined"><span data-slot="label">Cancel</span></Button>
+          <Button form="vitehub-env-value" data-variant="solid" data-size="sm" type="submit" :disabled="editBusy" :aria-busy="editBusy || undefined"><Icon v-if="editBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ editing?.replace ? 'Replace value' : 'Save value' }}</span></Button>
         </div>
       </template>
     </UModal>
@@ -271,16 +273,16 @@ async function copyRevealed(): Promise<void> {
       <template v-if="revealed !== undefined" #body>
         <div class="flex gap-2">
           <UInput :model-value="revealed" readonly :aria-label="`Value of ${revealing?.name}`" class="min-w-0 flex-1 font-mono" @focus="($event.target as HTMLInputElement).select()" />
-          <UButton icon="i-lucide-copy" color="neutral" variant="outline" label="Copy" @click="copyRevealed" />
+          <Button data-variant="outline" data-size="sm" @click="copyRevealed"><Icon name="i-lucide-copy" data-slot="leadingIcon" /><span data-slot="label">Copy</span></Button>
         </div>
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
           <template v-if="revealed === undefined">
-            <UButton color="neutral" variant="outline" label="Cancel" :disabled="revealBusy" @click="closeReveal" />
-            <UButton label="Reveal" icon="i-lucide-eye" :loading="revealBusy" @click="reveal" />
+            <Button data-variant="outline" data-size="sm" :disabled="revealBusy" @click="closeReveal"><span data-slot="label">Cancel</span></Button>
+            <Button data-variant="solid" data-size="sm" :disabled="revealBusy" :aria-busy="revealBusy || undefined" @click="reveal"><Icon v-if="revealBusy" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-eye" data-slot="leadingIcon" /><span data-slot="label">Reveal</span></Button>
           </template>
-          <UButton v-else label="Done" @click="closeReveal" />
+          <Button v-else data-variant="solid" data-size="sm" @click="closeReveal"><span data-slot="label">Done</span></Button>
         </div>
       </template>
     </UModal>
@@ -294,8 +296,8 @@ async function copyRevealed(): Promise<void> {
     >
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <UButton color="neutral" variant="outline" label="Cancel" :disabled="removeBusy" @click="removing = undefined" />
-          <UButton color="error" label="Delete value" :loading="removeBusy" @click="remove" />
+          <Button data-variant="outline" data-size="sm" :disabled="removeBusy" @click="removing = undefined"><span data-slot="label">Cancel</span></Button>
+          <Button data-variant="solid" data-color="error" data-size="sm" :disabled="removeBusy" :aria-busy="removeBusy || undefined" @click="remove"><Icon v-if="removeBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Delete value</span></Button>
         </div>
       </template>
     </UModal>

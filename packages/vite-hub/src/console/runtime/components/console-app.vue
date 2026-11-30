@@ -7,6 +7,7 @@ import {
   agentInvocationProject,
   agentInvocationTitle,
 } from "./invocation";
+import { Button } from "@ui-sdk/vue/button";
 import { useAgentInvocation, useAgentInvocations } from "vite-hub/agent/vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -50,12 +51,14 @@ import ConsoleSessionActions from "./console-session-actions.vue";
 import type { ConsoleSessionRerun } from "./console-session-actions.vue";
 import ConsoleSessionInspector from "./console-session-inspector.vue";
 import ConsoleAgentSession from "./console-agent-session.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleUsage from "./console-usage.vue";
 import Icon from "./console-icon.vue";
 import { formatConsoleUsageCost } from "./console-usage-model";
 import { refreshCapabilityFilteredInvocations, useConsoleSessionBootstrap } from "./console-session-bootstrap";
 import "./console-session.css";
+import ConsoleTooltip from "./console-tooltip.vue";
 import "./invocation/invocation.css";
 
 const route = useRoute();
@@ -471,12 +474,12 @@ watch([detailsOpen, detailsMaximized], () => {
   const focused = document.activeElement;
   const panel = focused instanceof HTMLElement ? focused.closest(".vitehub-console__session-panel") : null;
   if (!isDesktop.value || !(focused instanceof HTMLElement) || !panel) return;
-  const slot = focused.dataset.slot;
+  const part = focused.dataset.part;
   void nextTick(() => {
     if (document.activeElement && document.activeElement !== document.body) return;
-    const same = detailsOpen.value && slot ? panel.querySelector(`[data-slot="${CSS.escape(slot)}"]`) : null;
-    const tab = detailsOpen.value && slot !== "session-details-toggle" ? panel.querySelector(".session-inspector [aria-selected='true']") : null;
-    const target = same ?? tab ?? panel.querySelector("[data-slot='session-details-toggle']");
+    const same = detailsOpen.value && part ? panel.querySelector(`[data-part="${CSS.escape(part)}"]`) : null;
+    const tab = detailsOpen.value && part !== "session-details-toggle" ? panel.querySelector(".session-inspector [aria-selected='true']") : null;
+    const target = same ?? tab ?? panel.querySelector("[data-part='session-details-toggle']");
     if (target instanceof HTMLElement) target.focus();
   });
 });
@@ -1075,16 +1078,17 @@ onBeforeUnmount(() => {
       <template #header>
         <div class="vitehub-console__panel-title mx-2 min-w-0 flex-1">
           <span class="min-w-0 flex-1 truncate">Agents</span>
-          <UTooltip v-if="newChatTargetName" text="New chat">
-            <UButton
+          <ConsoleTooltip v-if="newChatTargetName" text="New chat">
+            <Button
               aria-label="New chat"
-              icon="i-lucide-square-pen"
-              size="xs"
-              square
-              variant="ghost"
+              data-variant="ghost"
+              data-size="xs"
+              data-square
               @click="startNewChat"
-            />
-          </UTooltip>
+            >
+              <Icon name="i-lucide-square-pen" data-slot="leadingIcon" />
+            </Button>
+          </ConsoleTooltip>
           <UPopover
             v-if="!sessionsPanelError"
             v-model:open="filterOpen"
@@ -1092,27 +1096,28 @@ onBeforeUnmount(() => {
             :ui="{ content: 'w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden p-0' }"
           >
             <!-- A dot on the funnel marks active filters; the Sessions label says how many. -->
-            <UButton
+            <Button
               :aria-label="activeFilterCount ? `Filter sessions, ${activeFilterCount} active` : 'Filter sessions'"
-              size="xs"
-              square
-              variant="ghost"
+              data-variant="ghost"
+              data-size="xs"
+              data-square
             >
               <UChip as="span" :show="activeFilterCount > 0" color="neutral" size="sm">
                 <Icon name="i-lucide-funnel" class="size-4" />
               </UChip>
-            </UButton>
+            </Button>
             <template #content>
               <!-- A select panel like GitHub's filters: search, then one checked value per group. -->
               <div class="flex h-10 items-center gap-2 border-b border-default ps-3 pe-1.5">
                 <p class="min-w-0 flex-1 truncate text-sm font-medium text-highlighted">Filter sessions</p>
-                <UButton
+                <Button
                   v-if="activeFilterCount"
-                  label="Clear"
-                  size="xs"
-                  variant="ghost"
+                  data-variant="ghost"
+                  data-size="xs"
                   @click="resetSessionFilters"
-                />
+                >
+                  <span data-slot="label">Clear</span>
+                </Button>
               </div>
               <div
                 v-if="capabilitiesLoading"
@@ -1120,19 +1125,19 @@ onBeforeUnmount(() => {
                 aria-label="Loading session filters"
                 role="status"
               >
-                <USkeleton v-for="index in 4" :key="index" class="h-7" />
+                <div v-for="index in 4" :key="index" data-slot="skeleton" aria-hidden="true" class="h-7" />
               </div>
               <div v-else-if="capabilitiesError" class="p-2">
                 <ConsoleState compact :error="capabilitiesError" title="Could not load session filters" :retry="loadCapabilityIds" />
               </div>
-              <UEmpty
+              <ConsoleEmpty
                 v-else-if="!sessionFilterGroups.length"
                 variant="naked"
                 size="xs"
                 icon="i-lucide-list-filter"
                 title="No filter values yet"
                 description="Sessions record their Capabilities and who triggered them."
-              />
+               />
               <UCommandPalette
                 v-else
                 by="id"
@@ -1159,20 +1164,19 @@ onBeforeUnmount(() => {
         </div>
         <section v-if="hasMultipleAgents" class="vitehub-console__agents shrink-0 px-1.5 pb-2">
           <h2 class="m-0">
-            <UButton
-              class="vitehub-console__section-toggle"
+            <Button
+              class="vitehub-console__section-toggle w-full justify-center"
               data-focus-inset
               aria-controls="vitehub-console-agent-list"
               :aria-expanded="agentListOpen"
-              block
-              size="xs"
-              trailing-icon="i-lucide-chevron-right"
-              variant="ghost"
+              data-variant="ghost"
+              data-size="xs"
               @click="toggleAgentList"
             >
               <span>Agents</span>
               <span class="vitehub-console__section-count">{{ agentNames.length }}</span>
-            </UButton>
+              <Icon name="i-lucide-chevron-right" data-slot="trailingIcon" class="ms-auto" />
+            </Button>
           </h2>
           <ul
             v-show="agentListOpen"
@@ -1234,14 +1238,18 @@ onBeforeUnmount(() => {
             title="Could not load sessions"
             :retry="!connectionUnavailable && list.error.value ? list.refresh : undefined"
           />
-          <UButton
+          <Button
             v-if="list.cursor.value && list.loadMoreError.value"
             class="mt-2"
-            label="Retry loading older sessions"
-            variant="outline"
-            :loading="list.isLoadingMore.value"
+            data-variant="outline"
+            data-size="sm"
+            :disabled="list.isLoadingMore.value"
+            :aria-busy="list.isLoadingMore.value || undefined"
             @click="list.loadMore"
-          />
+          >
+            <Icon v-if="list.isLoadingMore.value" name="i-lucide-loader-circle" data-slot="spinner" />
+            <span data-slot="label">Retry loading older sessions</span>
+          </Button>
         </div>
         <div
           v-if="!connectionUnavailable && (agentsLoading || list.isLoading.value || (list.cursor.value && !list.loadMoreError.value)) && !invocationItems.length"
@@ -1252,14 +1260,14 @@ onBeforeUnmount(() => {
           <div
             class="grid grid-cols-[1rem_minmax(0,1fr)] gap-x-2 gap-y-2 rounded-md px-2 py-2.5"
           >
-            <USkeleton class="mt-0.5 size-4" />
+            <div data-slot="skeleton" aria-hidden="true" class="mt-0.5 size-4" />
             <div class="grid min-w-0 gap-2">
               <div class="flex items-center justify-between gap-3">
-                <USkeleton class="h-3 w-16" />
-                <USkeleton class="h-3 w-14" />
+                <div data-slot="skeleton" aria-hidden="true" class="h-3 w-16" />
+                <div data-slot="skeleton" aria-hidden="true" class="h-3 w-14" />
               </div>
-              <USkeleton class="h-4 w-full" />
-              <USkeleton class="h-3 w-2/3" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-4 w-full" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-3 w-2/3" />
             </div>
           </div>
         </div>
@@ -1283,22 +1291,26 @@ onBeforeUnmount(() => {
           <template #loading />
           <template #footer>
             <div v-if="list.cursor.value && invocationItems.length" class="flex justify-center px-2 py-3">
-              <UButton
-                label="Load older sessions"
-                size="xs"
-                variant="ghost"
-                :loading="list.isLoadingMore.value"
+              <Button
+                data-variant="ghost"
+                data-size="xs"
+                :disabled="list.isLoadingMore.value"
+                :aria-busy="list.isLoadingMore.value || undefined"
                 @click="loadMoreSessions"
-              />
+              >
+                <Icon v-if="list.isLoadingMore.value" name="i-lucide-loader-circle" data-slot="spinner" />
+                <span data-slot="label">Load older sessions</span>
+              </Button>
             </div>
           </template>
           <template #empty
-            ><UEmpty
+            ><ConsoleEmpty
               v-if="activeFilterCount || sessionSearch.trim()"
               class="px-4"
               icon="i-lucide-message-square-more"
               title="No matching sessions"
-              :actions="[{ label: 'Clear filters', onClick: clearSessionSearchAndFilters }]" /><ConsoleState
+              :actions="[{ label: 'Clear filters', onClick: clearSessionSearchAndFilters }]"
+             /><ConsoleState
               v-else
               section="agents"
               icon="i-lucide-message-square-more"
@@ -1392,9 +1404,9 @@ onBeforeUnmount(() => {
             @refresh="refresh"
           >
             <template #actions>
-              <UTooltip v-if="selectedExternalUrl" text="Open related page">
-                <UButton :to="selectedExternalUrl" target="_blank" icon="i-lucide-external-link" color="neutral" variant="ghost" size="xs" aria-label="Open related page" />
-              </UTooltip>
+              <ConsoleTooltip v-if="selectedExternalUrl" text="Open related page">
+                <a data-slot="button" aria-label="Open related page" data-variant="ghost" data-size="xs" data-square :href="selectedExternalUrl" target="_blank" rel="noopener noreferrer"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /></a>
+              </ConsoleTooltip>
               <ConsoleSessionActions
                 v-if="selectedActions"
                 v-bind="selectedActions"
@@ -1409,9 +1421,9 @@ onBeforeUnmount(() => {
                 :api-base="apiBase"
                 @cancelled="refresh"
               />
-              <UTooltip v-if="selectedRefreshable" text="Refresh session">
-                <UButton icon="i-lucide-refresh-cw" color="neutral" variant="ghost" size="xs" :loading="refreshing" aria-label="Refresh session" @click="refresh" />
-              </UTooltip>
+              <ConsoleTooltip v-if="selectedRefreshable" text="Refresh session">
+                <Button aria-label="Refresh session" data-variant="ghost" data-size="xs" data-square :disabled="refreshing" :aria-busy="refreshing || undefined" @click="refresh"><Icon v-if="refreshing" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
+              </ConsoleTooltip>
             </template>
           </ConsoleAgentSession>
           <div v-else class="flex min-h-0 flex-1 flex-col overflow-hidden">

@@ -3,6 +3,7 @@ import { computed } from "vue";
 
 import { consoleInitials } from "../client/format";
 import { consoleLiveLabel } from "../client/presence";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleDocumentSession, ConsoleDocumentSessionUser } from "../client/documents";
 
@@ -54,7 +55,7 @@ const label = computed(() => people.value.map(describe).join(", "));
 
 <template>
   <span v-if="people.length" class="flex shrink-0 items-center" role="img" :aria-label="label">
-    <UTooltip v-for="(session, index) in shown" :key="session.user.id" :text="describe(session)" :content="{ side: 'bottom' }">
+    <ConsoleTooltip v-for="(session, index) in shown" :key="session.user.id" :text="describe(session)">
       <span
         class="relative inline-flex rounded-full ring-2 ring-(--background)"
         :class="[index ? '-ms-1.5' : '', session.kind === 'view' ? 'opacity-60' : '']"
@@ -63,12 +64,12 @@ const label = computed(() => people.value.map(describe).join(", "));
         <UAvatar v-if="session.kind === 'live'" icon="i-lucide-users" :alt="describe(session)" :size="variant === 'row' ? '2xs' : 'xs'" />
         <UAvatar v-else :src="session.user.image" :text="consoleInitials(session.user.name)" :alt="session.user.name" :size="variant === 'row' ? '2xs' : 'xs'" />
       </span>
-    </UTooltip>
-    <UTooltip v-if="hidden.length" :text="hidden.map(describe).join(', ')" :content="{ side: 'bottom' }">
+    </ConsoleTooltip>
+    <ConsoleTooltip v-if="hidden.length" :text="hidden.map(describe).join(', ')">
       <span
         class="relative -ms-1.5 inline-flex items-center justify-center rounded-full bg-elevated px-1.5 text-xs/none font-medium text-muted tabular-nums ring-2 ring-(--background)"
         :class="variant === 'row' ? 'h-5 min-w-5' : 'h-6 min-w-6'"
       >+{{ hidden.length }}</span>
-    </UTooltip>
+    </ConsoleTooltip>
   </span>
 </template>

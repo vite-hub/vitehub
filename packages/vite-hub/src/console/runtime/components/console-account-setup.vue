@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "@vite-hub/ui";
 import { computed, ref } from "vue";
 
@@ -15,6 +16,7 @@ import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleDocsButton from "./console-docs-button.vue";
 import ConsoleHostedCommentsEmbed from "./console-hosted-comments-embed.vue";
+import Icon from "./console-icon.vue";
 
 const props = defineProps<{ project: ConsoleAccountProject; problem?: ConsoleProjectProblem }>();
 const emit = defineEmits<{ checked: [status: ConsoleAccountAppStatus] }>();
@@ -60,8 +62,8 @@ async function check(): Promise<void> {
       <ConsoleHostedCommentsEmbed :project-id="project.id" />
     </div>
     <div class="flex flex-wrap gap-2">
-      <UButton icon="i-lucide-external-link" label="Open site" :to="`${project.url}?vitehub`" target="_blank" rel="noopener" />
-      <UButton v-if="manage" color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${name}`" @click="unlinking = true" />
+      <a data-slot="button" data-variant="solid" data-size="sm" :href="`${project.url}?vitehub`" target="_blank" rel="noopener"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Open site</span></a>
+      <Button v-if="manage" data-variant="ghost" data-size="sm" @click="unlinking = true"><Icon name="i-lucide-unlink" data-slot="leadingIcon" /><span data-slot="label">{{ `Unlink ${name}` }}</span></Button>
     </div>
   </div>
   <div v-else class="grid max-w-2xl gap-6">
@@ -92,8 +94,8 @@ async function check(): Promise<void> {
 
     <div class="grid gap-2">
       <div class="flex flex-wrap gap-2">
-        <UButton icon="i-lucide-refresh-cw" label="Check connection" :loading="busy" @click="check" />
-        <UButton v-if="manage" color="neutral" variant="ghost" icon="i-lucide-unlink" :label="`Unlink ${name}`" @click="unlinking = true" />
+        <Button data-variant="solid" data-size="sm" :disabled="busy" :aria-busy="busy || undefined" @click="check"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /><span data-slot="label">Check connection</span></Button>
+        <Button v-if="manage" data-variant="ghost" data-size="sm" @click="unlinking = true"><Icon name="i-lucide-unlink" data-slot="leadingIcon" /><span data-slot="label">{{ `Unlink ${name}` }}</span></Button>
       </div>
       <p role="status" class="text-[13px] leading-5 text-muted">{{ result }}</p>
     </div>

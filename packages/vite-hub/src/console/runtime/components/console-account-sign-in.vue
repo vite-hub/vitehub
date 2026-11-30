@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, nextTick, onMounted, ref, shallowRef } from "vue";
 
 import type { ConsoleSignInMethods } from "../client/account";
 import { acceptConsoleInvitation, linkConsoleGitHub, loadConsoleSignInMethods, signInWithGitHub, signInWithPasskey, signUpWithPasskey } from "../client/account";
 import { consoleSignInReturnPath, consoleSiteLink, finishConsoleSignIn, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
 import { consoleProjectHost } from "../client/projects";
+import Icon from "./console-icon.vue";
 
 const props = defineProps<{ invitation?: string }>();
 
@@ -71,9 +73,9 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
       <p v-else class="vitehub-project-gate__text">Invitations go to the email of a GitHub account, and {{ account.user.name }} signs in with a passkey only. Connect GitHub, and this page opens again to accept.</p>
     </div>
     <div class="flex flex-wrap gap-2">
-      <UButton v-if="account.hasEmail" label="Accept invitation" :loading="busy === 'accept'" @click="run('accept', () => acceptConsoleInvitation(invitation!))" />
-      <UButton v-else icon="i-lucide-github" label="Connect GitHub" :loading="busy === 'github'" @click="run('github', () => linkConsoleGitHub(`${projects.pageOrigin}${invitationPath}`))" />
-      <UButton color="neutral" variant="ghost" label="Not now" @click="reloadConsoleAccount" />
+      <Button v-if="account.hasEmail" data-variant="solid" data-size="sm" :disabled="busy === 'accept'" :aria-busy="(busy === 'accept') || undefined" @click="run('accept', () => acceptConsoleInvitation(invitation!))"><Icon v-if="busy === 'accept'" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Accept invitation</span></Button>
+      <Button v-else data-variant="solid" data-size="sm" :disabled="busy === 'github'" :aria-busy="(busy === 'github') || undefined" @click="run('github', () => linkConsoleGitHub(`${projects.pageOrigin}${invitationPath}`))"><Icon v-if="busy === 'github'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-github" data-slot="leadingIcon" /><span data-slot="label">Connect GitHub</span></Button>
+      <Button data-variant="ghost" data-size="sm" @click="reloadConsoleAccount"><span data-slot="label">Not now</span></Button>
     </div>
   </template>
 
@@ -86,28 +88,33 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
 
     <!-- The buttons wait for the sign-in methods in a reserved space, so GitHub does not push the passkey button down. -->
     <div v-if="!creating" class="grid min-h-[8.5rem] content-start gap-2" :aria-busy="!methods">
-      <UButton
+      <Button
         v-if="methods?.github"
-        icon="i-lucide-github"
-        label="Continue with GitHub"
-        block
-        size="lg"
-        class="h-10"
-        :loading="busy === 'github'"
+        class="h-10 w-full justify-center"
+        data-variant="solid"
+        data-size="lg"
+        :disabled="busy === 'github'"
+        :aria-busy="(busy === 'github') || undefined"
         @click="run('github', () => signInWithGitHub(`${projects.pageOrigin}${invitationPath ?? consoleSignInReturnPath()}`))"
-      />
-      <UButton
+      >
+        <Icon v-if="busy === 'github'" name="i-lucide-loader-circle" data-slot="spinner" />
+        <Icon v-else name="i-lucide-github" data-slot="leadingIcon" />
+        <span data-slot="label">Continue with GitHub</span>
+      </Button>
+      <Button
         v-if="passkeys && methods"
-        :color="methods?.github ? 'neutral' : 'primary'"
-        :variant="methods?.github ? 'outline' : 'solid'"
-        icon="i-lucide-key-round"
-        label="Sign in with a passkey"
-        block
-        size="lg"
-        class="h-10"
-        :loading="busy === 'passkey'"
+        class="h-10 w-full justify-center"
+        :data-variant="methods?.github ? 'outline' : 'solid'"
+        :data-color="methods?.github ? 'neutral' : 'primary'"
+        data-size="lg"
+        :disabled="busy === 'passkey'"
+        :aria-busy="(busy === 'passkey') || undefined"
         @click="run('passkey', signInWithPasskey)"
-      />
+      >
+        <Icon v-if="busy === 'passkey'" name="i-lucide-loader-circle" data-slot="spinner" />
+        <Icon v-else name="i-lucide-key-round" data-slot="leadingIcon" />
+        <span data-slot="label">Sign in with a passkey</span>
+      </Button>
       <!-- A new passkey account has no email, so it cannot accept an invitation. Invitation pages do not offer it. -->
       <button v-if="passkeys && methods && !invitation" ref="createLink" type="button" class="vitehub-account-sign-in__link" @click="startCreate">Create account</button>
       <p v-if="methods && !passkeys && !methods.github" class="vitehub-project-gate__text">This browser has no passkeys. Use a current browser to sign in.</p>
@@ -117,7 +124,7 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
       <UFormField label="Name" name="name" class="mb-2">
         <UInput v-model="name" autocomplete="name" required maxlength="100" size="lg" class="w-full" :ui="{ base: 'h-10' }" />
       </UFormField>
-      <UButton type="submit" icon="i-lucide-key-round" label="Create passkey" block size="lg" class="h-10" :loading="busy === 'create'" :disabled="!name.trim()" />
+      <Button class="h-10 w-full justify-center" data-variant="solid" data-size="lg" type="submit" :disabled="(!name.trim()) || (busy === 'create')" :aria-busy="(busy === 'create') || undefined"><Icon v-if="busy === 'create'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-key-round" data-slot="leadingIcon" /><span data-slot="label">Create passkey</span></Button>
       <button type="button" class="vitehub-account-sign-in__link" @click="back">Back</button>
     </form>
   </template>

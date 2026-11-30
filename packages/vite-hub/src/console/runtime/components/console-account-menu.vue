@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, inject, ref, watch } from "vue";
 
 import type { DropdownMenuItem } from "@nuxt/ui";
@@ -113,8 +114,8 @@ async function create(): Promise<void> {
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton color="neutral" variant="outline" label="Cancel" @click="creating = false" />
-        <UButton type="submit" form="vitehub-account-team" label="Create team" :loading="busy" />
+        <Button data-variant="outline" data-size="sm" @click="creating = false"><span data-slot="label">Cancel</span></Button>
+        <Button form="vitehub-account-team" data-variant="solid" data-size="sm" type="submit" :disabled="busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create team</span></Button>
       </div>
     </template>
   </UModal>

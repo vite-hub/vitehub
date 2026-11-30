@@ -11,6 +11,7 @@ import { useConsoleToast } from "../src/console/runtime/client/toast"
 import ConsoleDocumentEditor from "../src/console/runtime/components/console-document-editor.vue"
 
 import type { ConsoleDocument, ConsoleDocumentCollection, ConsoleDocumentPresence, ConsoleDocumentSession } from "../src/console/runtime/client/documents"
+import { ButtonStub } from "./console-button"
 
 vi.mock("vue-router", () => ({
   onBeforeRouteLeave: vi.fn(),
@@ -39,10 +40,6 @@ const collection: ConsoleDocumentCollection = {
   titleField: "title",
 }
 
-const UButton = defineComponent({
-  props: { label: String, disabled: Boolean, loading: Boolean },
-  setup: props => () => h("button", { "data-label": props.label, disabled: props.disabled || props.loading }, props.label),
-})
 const UModal = defineComponent({
   props: { open: Boolean },
   setup: (props, { slots }) => () => props.open ? h("section", [slots.body?.(), slots.footer?.()]) : null,
@@ -59,12 +56,12 @@ const stubs = {
   Status: { props: ["label"], template: "<span><slot>{{ label }}</slot></span>" },
   StatusIndicator: { template: "<span />" },
   StatusLabel: { template: "<span><slot /></span>" },
-  UButton,
+  Button: ButtonStub,
   UModal,
   UDropdownMenu,
-  UTooltip: { template: "<slot />" },
+  ConsoleTooltip: { template: "<slot />" },
   UFieldGroup: { template: "<slot />" },
-  UEmpty: true, UFormField: true, UInputDate: true, UInputTime: true,
+  UFormField: true, UInputDate: true, UInputTime: true,
 }
 
 const wrappers: Array<{ unmount(): void }> = []

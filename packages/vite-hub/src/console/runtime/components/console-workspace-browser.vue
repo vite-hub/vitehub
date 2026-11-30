@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import * as v from "valibot";
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
 
@@ -11,6 +12,7 @@ import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
 import { useConsoleWordWrap } from "./console-wrap";
 import "./console-session.css";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const ConsoleFileTree = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.FileTree));
 const ConsoleFileDiff = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.FileDiff));
@@ -296,7 +298,7 @@ onBeforeUnmount(() => {
     <aside class="workspace-browser__tree" aria-label="Files">
       <ConsoleFileTree v-if="descriptor" :key="`${descriptor.revision}`" class="session-inspector__tree" :paths="descriptor.paths" :options="treeOptions" />
       <div v-else-if="loading" class="grid gap-1.5 p-3">
-        <USkeleton v-for="index in 6" :key="index" class="h-5 w-full" />
+        <div v-for="index in 6" :key="index" data-slot="skeleton" aria-hidden="true" class="h-5 w-full" />
       </div>
     </aside>
 
@@ -310,31 +312,33 @@ onBeforeUnmount(() => {
           </template>
         </template>
         <div class="session-inspector__workspace-actions">
-          <UTooltip v-if="selectedChange && descriptor?.base" :text="diffOpen ? 'Show the whole file' : `Show changes since ${descriptor.base.ref}`">
-            <UButton
-              icon="i-lucide-git-compare-arrows"
-              color="neutral"
-              variant="ghost"
-              size="xs"
+          <ConsoleTooltip v-if="selectedChange && descriptor?.base" :text="diffOpen ? 'Show the whole file' : `Show changes since ${descriptor.base.ref}`">
+            <Button
               :aria-label="diffOpen ? 'Show the whole file' : `Show changes since ${descriptor.base.ref}`"
               :aria-pressed="diffOpen"
+              data-variant="ghost"
+              data-size="xs"
+              data-square
               @click="diffOpen = !diffOpen"
-            />
-          </UTooltip>
-          <UTooltip :text="wrapLines ? 'Disable line wrap' : 'Enable line wrap'">
-            <UButton
-              icon="i-lucide-wrap-text"
-              color="neutral"
-              variant="ghost"
-              size="xs"
+            >
+              <Icon name="i-lucide-git-compare-arrows" data-slot="leadingIcon" />
+            </Button>
+          </ConsoleTooltip>
+          <ConsoleTooltip :text="wrapLines ? 'Disable line wrap' : 'Enable line wrap'">
+            <Button
               :aria-label="wrapLines ? 'Disable line wrap' : 'Enable line wrap'"
               :aria-pressed="wrapLines"
+              data-variant="ghost"
+              data-size="xs"
+              data-square
               @click="wrapLines = !wrapLines"
-            />
-          </UTooltip>
-          <UTooltip text="Reload">
-            <UButton icon="i-lucide-rotate-cw" color="neutral" variant="ghost" size="xs" aria-label="Reload Workspace" :loading="loading" @click="load" />
-          </UTooltip>
+            >
+              <Icon name="i-lucide-wrap-text" data-slot="leadingIcon" />
+            </Button>
+          </ConsoleTooltip>
+          <ConsoleTooltip text="Reload">
+            <Button aria-label="Reload Workspace" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-rotate-cw" data-slot="leadingIcon" /></Button>
+          </ConsoleTooltip>
         </div>
       </header>
       <div class="workspace-browser__body">
