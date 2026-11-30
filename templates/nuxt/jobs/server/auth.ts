@@ -4,9 +4,8 @@ import { authDatabase } from "vite-hub/auth/database"
 
 import { isOwner } from "../shared/jobs"
 
-export default defineAuth(({ requestOrigin }) => ({
+export default defineAuth({
   appName: "Jobs",
-  baseURL: requestOrigin,
   database: authDatabase(),
   emailAndPassword: { enabled: true },
   plugins: [admin()],
@@ -15,4 +14,4 @@ export default defineAuth(({ requestOrigin }) => ({
     pages: { "/**": "user", "/login": "guest" },
     routes: [{ route: "/api/**", authorize: ({ user }) => isOwner(user) }],
   },
-}))
+})

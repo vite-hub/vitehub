@@ -230,10 +230,14 @@ export const jobs: Record<string, Flow> = {
     expect(anonymous.status).toBe(401)
     expect(page.status).toBe(302)
     expect(page.headers.get("location")).toMatch(/^\/login/)
-    if (selectedMode !== "dev") {
-      const visitor = await app.fetch("/api/repositories", { headers: { cookie: await signUp(app, "visitor") } })
-      expect(visitor.status).toBe(403)
-    }
+    const visitorCookie = await signUp(app, "visitor")
+    const visitor = await app.fetch("/api/repositories", { headers: { cookie: visitorCookie } })
+    const wrongCode = await app.fetch("/api/auth/vitehub/admin-claim", { method: "POST", headers: { "content-type": "application/json", "cookie": visitorCookie, "origin": app.origin }, body: JSON.stringify({ code: "not-the-code" }) })
+    const foreign = await app.fetch("/api/auth/sign-up/email", { method: "POST", headers: { "content-type": "application/json", "origin": "https://evil.example" }, body: JSON.stringify({ name: "evil", email: `evil-${Date.now()}@example.com`, password: "jobs-flow-password" }) })
+    expect(visitor.status).toBe(403)
+    expect(wrongCode.status).toBe(403)
+    expect(await wrongCode.json()).toMatchObject({ message: "The claim code is wrong." })
+    expect(foreign.status).toBe(403)
     for (const source of ["file:///etc", "https://gitlab.com/acme/fixture", "../acme"]) {
       const response = await api(app, "/api/repositories", { method: "POST", body: JSON.stringify({ source }) })
       expect(response.status, source).toBe(400)
@@ -329,7 +333,7 @@ export const jobs: Record<string, Flow> = {
     else {
       expect(digest?.delivery.skipped).toBe("Set RESEND_API_KEY to send the digest.")
     }
-    expect(digest?.text).toContain("acme/fixture")
+    expect(digest?.text).toContain("**acme/fixture** on `release`")
     expect(digest?.text).toContain("**acme/inaccessible**: failed")
   },
   "markdown-template": async (app) => {

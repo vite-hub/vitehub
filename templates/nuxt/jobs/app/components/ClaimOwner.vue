@@ -16,8 +16,8 @@ async function claim() {
     await refresh()
     emit("claimed")
   }
-  catch {
-    failure.value = "This code does not match. Run vitehub auth claim again and set the new hash."
+  catch (error) {
+    failure.value = (error as { data?: { message?: string } }).data?.message ?? "Jobs could not check the code. Try again."
   }
   finally {
     pending.value = false
@@ -32,7 +32,7 @@ async function claim() {
         Only the owner can see Jobs
       </h2>
       <p class="m-0 text-sm text-muted-foreground text-pretty">
-        To become the owner, run <code class="font-mono text-xs">vitehub auth claim</code>, set <code class="font-mono text-xs">VITEHUB_ADMIN_CLAIM</code> to the hash it prints, redeploy, and enter the code here.
+        To become the owner, run <code class="font-mono text-xs">vitehub auth claim</code>, set <code class="font-mono text-xs">VITEHUB_ADMIN_CLAIM</code> to the hash it prints, restart or redeploy, and enter the code here.
       </p>
     </div>
     <form class="flex gap-2" @submit.prevent="claim">

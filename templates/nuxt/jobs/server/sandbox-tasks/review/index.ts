@@ -12,7 +12,7 @@ export default async function review(input: Input) {
   const lines: string[] = []
   const run = (command: string, args: string[], cwd: string) => new Promise<number>((resolve) => {
     lines.push(`$ ${[command, ...args].join(" ")}`)
-    const child = spawn(command, args, { cwd, env: { ...process.env, CI: "1" } })
+    const child = spawn(command, args, { cwd, env: { CI: "1", HOME: process.env.HOME, PATH: process.env.PATH } })
     const output = (chunk: Buffer) => lines.push(...chunk.toString().split("\n").filter(Boolean))
     child.stdout.on("data", output)
     child.stderr.on("data", output)

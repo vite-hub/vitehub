@@ -43,7 +43,7 @@ onMounted(() => {
 
     <header class="flex flex-wrap items-center gap-x-3 gap-y-1">
       <h1 class="min-w-0 truncate font-mono text-xl font-semibold">
-        {{ run.source }}
+        {{ run.source }}<span v-if="run.branch" class="text-muted-foreground"> · {{ run.branch }}</span>
       </h1>
       <StatusBadge :status="run.status" />
       <p class="m-0 w-full text-sm text-muted-foreground">

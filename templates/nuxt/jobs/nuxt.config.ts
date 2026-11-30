@@ -28,6 +28,10 @@ export default defineNuxtConfig({
         sandbox: {
           vercelToken: env({ optional: true, secret: true, description: "The Sandbox on Vercel outside a Vercel deployment. A Vercel deployment uses OIDC.", source: env.source("VERCEL_TOKEN") }),
         },
+        kv: {
+          url: env({ optional: true, description: "Vercel only. The REST URL of the Upstash Redis store that keeps ViteHub's KV state on Vercel.", source: env.source("KV_REST_API_URL") }),
+          token: env({ optional: true, secret: true, description: "The token for KV_REST_API_URL.", source: env.source("KV_REST_API_TOKEN") }),
+        },
         realtime: {
           redisUrl: env({ optional: true, secret: true, description: "Realtime across server instances on Node or Vercel. One instance needs no key.", source: env.source("REDIS_URL") }),
         },

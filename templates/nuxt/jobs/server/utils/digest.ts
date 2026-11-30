@@ -52,7 +52,7 @@ export async function digest(input: { runId: string, failure?: { step: StepName,
     batch: run.batch,
     total: batchRuns.length,
     failed: batchRuns.filter(item => item.status === "failed").length,
-    rows: batchRuns.map(item => `- **${item.source}**: ${item.status}${item.commit ? ` at \`${item.commit.slice(0, 7)}\`` : ""}`).join("\n"),
+    rows: batchRuns.map(item => `- **${item.source}**${item.branch ? ` on \`${item.branch}\`` : ""}: ${item.status}${item.commit ? ` at \`${item.commit.slice(0, 7)}\`` : ""}`).join("\n"),
     url: resolvePublicUrl() ?? "",
   })
   let delivery: Digest["delivery"] = { skipped: config.to ? "Set RESEND_API_KEY to send the digest." : "Set DIGEST_TO to send the digest." }

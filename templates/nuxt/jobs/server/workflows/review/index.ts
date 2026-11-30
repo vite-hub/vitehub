@@ -1,9 +1,10 @@
+import { parseDuration } from "vite-hub/runtime"
 import { defineWorkflow, type WorkflowProviderContext } from "vite-hub/workflow"
 
 import type { StepName } from "#shared/jobs"
 
 import checkout from "./01.checkout"
-import checks from "./02.checks"
+import checks, { timeout as checksTimeout } from "./02.checks"
 import report from "./03.report"
 import digest from "./04.digest"
 
@@ -41,7 +42,7 @@ async function checkoutStep(input: Payload) {
 
 async function checksStep(input: Source) {
   "use step"
-  return await checks(input, { signal: new AbortController().signal })
+  return await checks(input, { signal: AbortSignal.timeout(parseDuration(checksTimeout)) })
 }
 checksStep.maxRetries = 0
 

@@ -13,7 +13,9 @@ useSeoMeta({ title: "Jobs", description: "A nightly repository reviewer that run
 const { data: repositories, error, refresh } = await useFetch("/api/repositories", { default: () => [] })
 const { data: runs, refresh: refreshRuns } = await useFetch("/api/runs", { default: () => [] })
 const source = ref("")
+const branch = ref("")
 const busy = ref(false)
+const failed = (error: unknown, fallback: string) => toast.error((error as { data?: { message?: string } }).data?.message ?? fallback)
 
 onMounted(() => watch(() => error.value ? "" : repositories.value.map(repository => repository.id).join(), (_ids, _old, onCleanup) => {
   if (error.value) return
@@ -30,12 +32,13 @@ const lastRun = (repositoryId: string) => runs.value.find(run => run.repositoryI
 async function add() {
   busy.value = true
   try {
-    await $fetch("/api/repositories", { method: "POST", body: { source: source.value } })
+    await $fetch("/api/repositories", { method: "POST", body: { source: source.value, branch: branch.value } })
     source.value = ""
+    branch.value = ""
     await refresh()
   }
   catch (error) {
-    toast.error((error as { data?: { message?: string } }).data?.message ?? "Jobs could not add this repository.")
+    failed(error, "Jobs could not add this repository.")
   }
   finally {
     busy.value = false
@@ -43,21 +46,39 @@ async function add() {
 }
 
 async function remove(id: string) {
-  await $fetch(`/api/repositories/${id}`, { method: "DELETE" })
-  await refresh()
+  try {
+    await $fetch(`/api/repositories/${id}`, { method: "DELETE" })
+    await refresh()
+  }
+  catch (error) {
+    failed(error, "Jobs could not remove this repository.")
+  }
 }
 
 async function runNow(id: string) {
-  const run = await $fetch(`/api/repositories/${id}/run`, { method: "POST" })
-  await navigateTo(`/runs/${run.id}`)
+  try {
+    const run = await $fetch(`/api/repositories/${id}/run`, { method: "POST" })
+    await navigateTo(`/runs/${run.id}`)
+  }
+  catch (error) {
+    failed(error, "Jobs could not start the run. See Setup.")
+  }
 }
 
 const nightly = ref(false)
 
 async function runNightly() {
   nightly.value = true
-  await $fetch("/api/nightly", { method: "POST" }).finally(() => nightly.value = false)
-  toast.success("The nightly review started for every repository.")
+  try {
+    await $fetch("/api/nightly", { method: "POST" })
+    toast.success("The nightly review started for every repository.")
+  }
+  catch (error) {
+    failed(error, "Jobs could not start the nightly review. See Setup.")
+  }
+  finally {
+    nightly.value = false
+  }
 }
 </script>
 
@@ -80,10 +101,22 @@ async function runNightly() {
 
     <ClaimOwner v-if="error?.statusCode === 403" @claimed="refreshNuxtData()" />
 
+    <Empty v-else-if="error" class="border">
+      <EmptyHeader>
+        <EmptyTitle>Jobs could not load the repositories</EmptyTitle>
+        <EmptyDescription>The server answered {{ error.statusCode ?? "with an error" }}. Check the server log and the Setup page.</EmptyDescription>
+      </EmptyHeader>
+      <Button variant="outline" @click="refresh()">
+        Try again
+      </Button>
+    </Empty>
+
     <template v-else>
-      <form class="flex gap-2" @submit.prevent="add">
+      <form class="flex flex-wrap gap-2 sm:flex-nowrap" @submit.prevent="add">
         <label for="source" class="sr-only">Repository</label>
-        <Input id="source" v-model="source" placeholder="owner/name or https://github.com/owner/name" autocomplete="off" spellcheck="false" required />
+        <Input id="source" v-model="source" placeholder="owner/name or https://github.com/owner/name" autocomplete="off" spellcheck="false" required class="basis-full sm:basis-auto" />
+        <label for="branch" class="sr-only">Branch</label>
+        <Input id="branch" v-model="branch" placeholder="Default branch" autocomplete="off" spellcheck="false" class="flex-1 sm:w-40 sm:flex-none" />
         <Button type="submit" :disabled="busy || !source.trim()">
           Add
         </Button>
@@ -102,7 +135,7 @@ async function runNightly() {
       <ul v-else class="divide-y rounded-lg border">
         <li v-for="repository in repositories" :key="repository.id" class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
           <div class="flex min-w-0 flex-1 basis-full flex-col gap-0.5 sm:basis-0">
-            <span class="truncate font-mono text-[0.8125rem] font-medium">{{ repository.source }}</span>
+            <span class="truncate font-mono text-[0.8125rem] font-medium">{{ repository.source }}<span class="text-muted-foreground">{{ repository.branch ? ` · ${repository.branch}` : "" }}</span></span>
             <NuxtLink v-if="lastRun(repository.id)" :to="`/runs/${lastRun(repository.id)!.id}`" class="w-fit rounded-sm text-xs text-muted-foreground hover:text-foreground">
               Last run <NuxtTime :datetime="lastRun(repository.id)!.createdAt" relative />
             </NuxtLink>
@@ -142,7 +175,7 @@ async function runNightly() {
         <ul class="divide-y rounded-lg border">
           <li v-for="run in runs.slice(0, 10)" :key="run.id">
             <NuxtLink :to="`/runs/${run.id}`" class="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none">
-              <span class="min-w-0 flex-1 truncate font-mono text-[0.8125rem]">{{ run.source }}</span>
+              <span class="min-w-0 flex-1 truncate font-mono text-[0.8125rem]">{{ run.source }}<span class="text-muted-foreground">{{ run.branch ? ` · ${run.branch}` : "" }}</span></span>
               <span class="hidden text-xs text-muted-foreground sm:inline">{{ run.trigger === "schedule" ? "Nightly" : "Manual" }}</span>
               <NuxtTime :datetime="run.createdAt" relative class="text-xs text-muted-foreground" />
               <StatusBadge :status="run.status" />

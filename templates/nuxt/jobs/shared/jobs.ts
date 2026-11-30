@@ -52,5 +52,5 @@ export interface Digest {
 
 export function isOwner(user: unknown): boolean {
   if (typeof user !== "object" || user === null) return false
-  return import.meta.dev || ("role" in user && typeof user.role === "string" && user.role.split(",").includes("admin"))
+  return "role" in user && typeof user.role === "string" && user.role.split(",").includes("admin")
 }
