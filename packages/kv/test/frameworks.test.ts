@@ -323,7 +323,7 @@ describe("hubKV", () => {
 
     expect(steps.map(step => ({ id: step.id, provider: step.provider }))).toEqual([{ id: "kv:cloudflare-kv", provider: "cloudflare" }])
     expect(actions).toEqual([])
-    expect(warnings).toEqual(["kv: skipping Cloudflare KV, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN."])
+    expect(warnings).toEqual(["kv: skipping Cloudflare KV, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN. Install Wrangler in the project and run `npx wrangler login`, or set both variables. With more than one Cloudflare account, also set CLOUDFLARE_ACCOUNT_ID."])
   })
 
   it("preserves a later manual namespace with the same binding", async () => {

@@ -8,6 +8,7 @@ import { consoleProjectHost, consoleProjectTarget } from "./projects"
 /** The name, host, and logo of an app, as the sidebar, the app switcher, and the page header show them. */
 export interface ConsoleAppIdentity {
   name: string
+  nameSource?: "label" | "app"
   /** The host and mount, such as `app.example.com/portal`. Empty when the app has no URL. */
   host: string
   /** The favicon of the app. The logo shows the first letter of the name when it does not load. */
@@ -25,7 +26,6 @@ function letterOf(name: string): string {
   return name.trim().charAt(0).toUpperCase() || "A"
 }
 
-// The navigation that the sidebar loads also names the app. It is the name when `project.get` reported none.
 const navigationName = shallowRef<string>()
 
 /** Keep the app name that the navigation reported, for the header and the sidebar. */
@@ -38,7 +38,7 @@ export function useConsoleApp(): ComputedRef<ConsoleAppIdentity> {
   const projects = useConsoleProjects()
   return computed(() => {
     const current = projects.current.value
-    const name = consoleOpenProjectName(projects.info.value?.name || navigationName.value) || (current ? consoleProjectDisplayName(current) : "App")
-    return current ? consoleAppIdentity(current, name) : { name, host: "", letter: letterOf(name) }
+    const name = consoleOpenProjectName(navigationName.value)
+    return current ? { ...consoleAppIdentity(current, name.name), ...name } : { ...name, host: "", letter: letterOf(name.name) }
   })
 }

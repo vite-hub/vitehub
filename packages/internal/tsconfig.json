@@ -17,6 +17,7 @@
     "src/runtime/page-account.ts",
     "src/runtime/page-pill.ts",
     "src/runtime/page-tools-loader.ts",
-    "src/runtime/page-tools-window.ts"
+    "src/runtime/page-tools-window.ts",
+    "src/runtime/page-top-layer.ts"
   ]
 }

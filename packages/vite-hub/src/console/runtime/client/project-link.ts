@@ -4,7 +4,7 @@ import { viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-sha
 import { consoleDiagnostic, isConsoleDiagnosticCode } from "../diagnostics"
 import { consoleRpcHeader } from "../rpc"
 import { githubAuthorLogin } from "../github-login"
-import { consoleErrorFields } from "./request"
+import { consoleErrorFields, type ConsoleErrorFields } from "./request"
 import { parseConsoleNavigation } from "./sections"
 
 import type { ConsoleProjectTarget } from "./projects"
@@ -196,15 +196,21 @@ export async function probeConsoleProject(
   const { response } = outcome.answer
   if (outcome.ok) return parseProjectInfo(outcome.value)
   // The signature check answers with the diagnostic body and no birpc reply.
-  const fields = consoleErrorFields(outcome.error ?? outcome.answer.body)
-  if (response.status === 401) {
-    return { kind: "signed", code: fields.code ?? "CONSOLE_SIGNATURE_INVALID", ...(fields.message ? { message: fields.message } : {}), ...(fields.fix ? { fix: fields.fix } : {}) }
-  }
-  // A vite-hub release without `project.get` has the RPC endpoint but not the operation.
-  if (response.status === 404 && fields.message === "Console operation not found.") return { kind: "protocol" }
-  // A page that is not JSON means the app has no Console route, unless the server failed: a proxy's 502 page is an outage.
-  if (response.status === 404 || (!(outcome.answer.body instanceof Object) && response.status < 500)) return { kind: "missing" }
-  return { kind: "failed", status: response.status, ...(fields.code ? { code: fields.code } : {}), ...(fields.message ? { message: fields.message } : {}), ...(fields.fix ? { fix: fields.fix } : {}) }
+  const { body } = outcome.answer
+  return consoleProjectFailure(response.status, consoleErrorFields(outcome.error ?? body), !(body instanceof Object))
+}
+
+export function consoleProjectFailure(status: number, { code, message, fix }: ConsoleErrorFields, missingBody = false): Exclude<ConsoleProjectProbe, { kind: "ready" }> {
+  const details = { ...(message ? { message } : {}), ...(fix ? { fix } : {}) }
+  if (status === 401) return { kind: "signed", code: code ?? "CONSOLE_SIGNATURE_INVALID", ...details }
+  if (code === "CONSOLE_FORWARD_UNREACHABLE") return { kind: "unreachable" }
+  if (status === 404 && (code === "CONSOLE_NOT_FOUND" || message === "Console operation not found.")) return { kind: "protocol" }
+  if (!code?.startsWith("CONSOLE_") && (status === 404 || (missingBody && status < 500))) return { kind: "missing" }
+  return { kind: "failed", status, ...(code ? { code } : {}), ...details }
+}
+
+export function consoleProjectNeedsKey(code: string | undefined): boolean {
+  return code === "CONSOLE_KEY_NOT_CONFIGURED" || code === "CONSOLE_KEY_MALFORMED" || code === "CONSOLE_KEY_UNKNOWN" || code === "CONSOLE_SIGNATURE_INVALID"
 }
 
 /** What the Console says about a probe that did not open the project. */
@@ -230,15 +236,19 @@ const projectDocs = {
 /** The words for a probe that did not open the project. `host` is the project host, such as `app.example.com`. */
 export function consoleProjectProblem(probe: Exclude<ConsoleProjectProbe, { kind: "ready" }>, context: { host: string, url: string }): ConsoleProjectProblem {
   switch (probe.kind) {
-    case "signed":
+    case "signed": {
+      const needsKey = consoleProjectNeedsKey(probe.code)
+      const diagnostic = isConsoleDiagnosticCode(probe.code) ? consoleDiagnostic(probe.code) : undefined
+      const fix = probe.fix ?? (needsKey ? undefined : diagnostic?.fix)
       return {
         kind: probe.kind,
         code: probe.code,
         title: `${context.host} takes signed requests only`,
-        message: probe.message ?? `${context.host} refused the signature of this Console. Set the VITEHUB_CONSOLE_KEY_<NAME> line that the Console shows for this app.`,
-        ...(probe.fix ? { fix: probe.fix } : {}),
-        docs: projectDocs.link,
+        message: probe.message ?? (needsKey ? `${context.host} refused the signature of this Console. Set the VITEHUB_CONSOLE_KEY_<NAME> line that the Console shows for this app.` : diagnostic?.why ?? `${context.host} refused the signature of this Console.`),
+        ...(fix ? { fix } : {}),
+        docs: (needsKey ? projectDocs.link : diagnostic?.docs) ?? projectDocs.codes,
       }
+    }
     case "protocol":
       return {
         kind: probe.kind,
@@ -251,12 +261,12 @@ export function consoleProjectProblem(probe: Exclude<ConsoleProjectProbe, { kind
     case "unreachable":
       return { kind: probe.kind, title: `Cannot reach ${context.host}`, message: `${context.host} did not answer this Console. Check that the app is online at ${context.url}.`, docs: projectDocs.failures }
     case "missing":
-      return { kind: probe.kind, title: "No project found", message: `No ViteHub Console answers at ${context.url}. Check the URL, and check that the app sets \`console\` in \`vitehub()\`.`, docs: projectDocs.link }
+      return { kind: probe.kind, title: "No project found", message: `No ViteHub app answers at ${context.url}. Check that the app is deployed at this address and that its config has \`console: true\`.`, docs: projectDocs.link }
     case "failed":
       return {
         kind: probe.kind,
         ...(probe.code ? { code: probe.code } : {}),
-        title: probe.status === 403 ? "Access denied" : `${context.host} answered with an error`,
+        title: probe.code === "CONSOLE_PROJECT_NOT_FOUND" ? "Cannot open the project link" : probe.status === 403 ? "Access denied" : `${context.host} answered with an error`,
         message: probe.message ?? `The project answered with status ${probe.status}.`,
         ...(probe.fix ? { fix: probe.fix } : {}),
         docs: (probe.code && isConsoleDiagnosticCode(probe.code) ? consoleDiagnostic(probe.code).docs : undefined) ?? projectDocs.codes,

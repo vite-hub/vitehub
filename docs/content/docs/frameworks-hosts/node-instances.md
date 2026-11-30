@@ -198,6 +198,14 @@ on a later sweep, not at expiry. The sweep does not retry turns or handle
 Invocations that a persisted delivery will retry. A Node server at startup can
 retry an interrupted inline Channel chat as a new run.
 
+The [multi-instance harness](https://github.com/vite-hub/vitehub/tree/main/test/multi-instance)
+checks this setup on three Node instances with one Postgres. It checks that the
+journal is shared and claims each Invocation once, that a repeated chat message
+calls the model once, that another server fails an Invocation of a killed
+server, that one server runs a process host and another takes over, that a
+shared chat stream resumes on another server, and that a Blob + Database
+Workspace is shared and detects conflicts.
+
 The Workflow and its recovery run own the outcome of a Workflow-backed
 Invocation. A Workflow-backed turn runs its Driver at most once. See
 [Recover interrupted Invocations](/docs/agents/invocation-storage#recover-interrupted-invocations)

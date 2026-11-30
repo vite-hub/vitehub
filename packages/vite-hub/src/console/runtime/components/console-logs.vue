@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import * as v from "valibot";
-import { useVirtualList } from "@vueuse/core";
+import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/vue/dialog";
+import { CopyButton } from "@vite-hub/ui";
+import { createReusableTemplate, useMediaQuery, useVirtualList } from "@vueuse/core";
 import { logPageSchema, logSourceInfoSchema } from "../../../logs/source";
 import type { LogEntry, LogSourceInfo } from "../../../logs/source";
 import { requestConsole } from "../client/request";
 import { queryChoice, querySelection, queryText, useConsoleQuery } from "../client/route-query";
 import { consoleClockTime, exactTimestamps } from "../client/format";
 import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
+import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
@@ -42,15 +45,38 @@ function logDate(timestamp: string) {
   return Number.isFinite(time) ? logDateFormat.format(time) : "";
 }
 const entries = ref<LogEntry[]>([]);
+const phone = useMediaQuery("(max-width: 640px)");
+const coarse = useMediaQuery("(pointer: coarse)");
+const rowHeight = computed(() => (phone.value ? 52 : coarse.value ? 44 : 32));
 const {
   list: visibleEntries,
   containerProps,
   wrapperProps,
   scrollTo,
-} = useVirtualList(entries, { itemHeight: 32, overscan: 8 });
+} = useVirtualList(entries, { itemHeight: () => rowHeight.value, overscan: 8 });
 const source = ref<LogSourceInfo>();
-// Without an open event in the URL, or when the open event left the list, the newest event shows.
-const selected = computed(() => entries.value.find((entry) => entry.id === selectedId.value) ?? entries.value[0]);
+const opened = shallowRef<LogEntry>();
+watch([entries, selectedId], () => {
+  const entry = entries.value.find((item) => item.id === selectedId.value);
+  if (entry || !selectedId.value) opened.value = entry;
+});
+const selected = computed(() =>
+  entries.value.find((entry) => entry.id === selectedId.value)
+  ?? (opened.value?.id === selectedId.value ? opened.value : undefined)
+  ?? entries.value[0],
+);
+function marked(entry: LogEntry): boolean {
+  return phone.value ? selectedId.value === entry.id : selected.value?.id === entry.id;
+}
+const [DefineDetails, Details] = createReusableTemplate<{ heading: boolean }>();
+const [DefineViewTabs, ViewTabs] = createReusableTemplate();
+const detailOpen = computed({
+  get: () => phone.value && Boolean(selectedId.value) && selected.value?.id === selectedId.value,
+  set: (open: boolean) => {
+    if (!open) selectedId.value = undefined;
+  },
+});
+const structuredData = computed(() => JSON.stringify(selected.value?.data, null, 2));
 const cursor = ref<string>();
 // The first load starts on mount, so the page opens in its loading state instead of the empty state.
 const loading = ref(true);
@@ -67,7 +93,7 @@ const responseSchema = v.union([
 ]);
 const retention = computed(() =>
   source.value?.retention.kind === "memory"
-    ? `Temporary · this process · ${source.value.retention.maxEntries} events maximum`
+    ? `Temporary · up to ${source.value.retention.maxEntries} events per process`
     : source.value?.retention.description,
 );
 const levels = [
@@ -160,6 +186,7 @@ function schedule() {
 }
 watch(following, schedule);
 watch([text, level], () => {
+  opened.value = undefined;
   clearTimeout(debounce);
   request?.abort();
   debounce = setTimeout(() => load(), 250);
@@ -174,9 +201,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+    <DefineViewTabs>
+      <UTabs v-model="mode" :items="modeItems" :content="false" aria-label="Log view" />
+    </DefineViewTabs>
     <ConsoleSearch :agents-base="`${apiBase}/agents`" :definitions-base="`${apiBase}/definitions`" :kv-base="`${apiBase}/kv`" :search-base="`${apiBase}/search`" :sections-base="sectionsBase" />
     <UDashboardPanel id="logs">
-      <ConsolePageHeader title="Logs" :description="source?.label" :toggle="false">
+      <ConsolePageHeader title="Logs" :toggle="false">
+        <template v-if="!phone" #tabs>
+          <ViewTabs />
+        </template>
         <template #right>
           <UTooltip text="Refresh logs">
             <UButton
@@ -187,24 +220,24 @@ onBeforeUnmount(() => {
               @click="load()"
             />
           </UTooltip>
-          <!-- The label names the next action, so the button is not a pressed toggle. -->
           <UButton
             variant="ghost"
+            data-compact
             :icon="following ? 'i-lucide-pause' : 'i-lucide-play'"
+            :label="following ? 'Pause' : 'Follow'"
             @click="following = !following"
-            >{{ following ? "Pause" : "Follow" }}</UButton
-          >
+          />
         </template>
       </ConsolePageHeader>
       <ConsolePageToolbar>
-        <template #tabs>
-          <UTabs v-model="mode" :items="modeItems" :content="false" aria-label="Log view" />
+        <template v-if="phone" #tabs>
+          <ViewTabs />
         </template>
         <UInput
           v-model="text"
           icon="i-lucide-search"
           class="min-w-24 flex-1 max-w-80"
-          placeholder="Search structured events…"
+          placeholder="Search logs"
           aria-label="Search logs"
           :disabled="!!source && !source.filters.includes('text')"
         />
@@ -233,10 +266,9 @@ onBeforeUnmount(() => {
       <div v-else class="logs-workspace min-h-0 flex-1">
         <section aria-label="Log events" class="flex min-h-0 min-w-0 flex-col">
           <div
-            class="sticky top-0 z-10 flex justify-between bg-default px-4 py-2 text-xs text-muted"
+            class="sticky top-0 z-10 flex justify-between bg-default px-5 py-2 text-xs text-muted"
           >
-            <span class="tabular-nums">{{ entries.length === 1 ? "1 event" : `${entries.length} events` }}{{ following ? " · polling every 2s" : "" }}</span
-            ><span>Newest first</span>
+            <span class="tabular-nums">{{ entries.length === 1 ? "1 event" : `${entries.length} events` }}{{ following ? " · polling every 2s" : "" }}</span>
           </div>
           <p v-if="loading && !entries.length" role="status" class="p-6 text-sm text-muted">
             Loading events…
@@ -257,25 +289,27 @@ onBeforeUnmount(() => {
               <button
                 v-for="{ data: entry } in visibleEntries"
                 :key="entry.id"
+                data-touch-exact
                 class="log-row w-full rounded-md text-left hover:bg-elevated"
-                :class="[{ 'bg-elevated': selected?.id === entry.id }, mode]"
+                :class="[{ 'bg-elevated': marked(entry) }, mode]"
+                :style="{ height: `${rowHeight}px` }"
                 data-focus-inset
-                :aria-pressed="selected?.id === entry.id"
+                :aria-pressed="marked(entry)"
                 @click="selectedId = entry.id"
               >
                 <time
-                  class="whitespace-nowrap font-mono text-xs text-muted tabular-nums"
+                  class="log-time whitespace-nowrap font-mono text-xs text-muted tabular-nums"
                   :datetime="entry.timestamp"
                   :title="exactTitle(entry.timestamp)"
-                  ><span class="text-dimmed">{{ logDate(entry.timestamp) }}</span> {{ consoleClockTime(entry.timestamp) }}</time
+                  ><span class="log-date me-[1ch] text-dimmed">{{ logDate(entry.timestamp) }}</span>{{ consoleClockTime(entry.timestamp) }}</time
                 >
-                <span class="font-mono text-xs uppercase" :class="levelClass(entry.level)">{{
+                <span class="log-level font-mono text-xs uppercase" :class="levelClass(entry.level)">{{
                   entry.level
                 }}</span>
-                <span v-if="mode === 'explorer'" class="truncate text-xs text-muted">{{
+                <span v-if="mode === 'explorer'" class="log-service truncate text-xs text-muted">{{
                   entry.service
                 }}</span>
-                <span class="truncate text-[13px]">{{ entry.message }}</span>
+                <span class="log-message truncate text-[13px]">{{ entry.message }}</span>
               </button>
             </div>
           </div>
@@ -285,16 +319,12 @@ onBeforeUnmount(() => {
             >
           </div>
         </section>
-        <aside
-          aria-label="Event details"
-          class="min-h-0 min-w-0 overflow-auto border-l border-default p-5"
-        >
-          <ConsoleSection v-if="selected" title="Event details" class="gap-5">
-            <template #actions>
-              <span class="font-mono text-xs uppercase" :class="levelClass(selected.level)">{{ selected.level }}</span>
-            </template>
-            <p class="break-words text-sm font-medium text-highlighted">{{ selected.message }}</p>
-            <!-- The exact timestamp, not a relative time: a log is read next to other logs. -->
+        <DefineDetails v-slot="{ heading }">
+          <div v-if="selected" class="grid gap-5">
+            <div v-if="heading" class="flex items-start justify-between gap-3">
+              <h2 class="min-w-0 break-words text-sm font-medium text-highlighted">{{ selected.message }}</h2>
+              <span class="shrink-0 font-mono text-xs uppercase leading-5" :class="levelClass(selected.level)">{{ selected.level }}</span>
+            </div>
             <ConsolePropertyList :items="selectedProperties">
               <template #value="{ item }">{{ item.value }}</template>
             </ConsolePropertyList>
@@ -322,12 +352,19 @@ onBeforeUnmount(() => {
               >
             </div>
             <ConsoleSection :level="3" title="Structured data">
-              <pre class="whitespace-pre-wrap break-all font-mono text-xs leading-6">{{
-                JSON.stringify(selected.data, null, 2)
-              }}</pre>
+              <template #actions>
+                <CopyButton :key="selected.id" :value="structuredData" size="xs" color="neutral" aria-label="Copy structured data" />
+              </template>
+              <pre class="whitespace-pre-wrap break-all font-mono text-xs leading-4.5">{{ structuredData }}</pre>
             </ConsoleSection>
-          </ConsoleSection>
+          </div>
           <UEmpty v-else variant="naked" size="sm" icon="i-lucide-mouse-pointer-click" title="No event selected" description="Select an event to inspect its data." />
+        </DefineDetails>
+        <aside
+          aria-label="Event details"
+          class="logs-details min-h-0 min-w-0 overflow-auto border-l border-default p-5"
+        >
+          <Details :heading="true" />
         </aside>
       </div>
       <footer
@@ -335,9 +372,27 @@ onBeforeUnmount(() => {
         class="flex flex-wrap justify-between gap-2 border-t border-default px-4 py-2 text-xs text-muted"
       >
         <span>{{ retention }}</span
-        ><span v-if="dropped">{{ dropped }} dropped or evicted</span><span>Read-only</span>
+        ><span v-if="dropped">{{ dropped }} dropped or evicted</span>
       </footer>
     </UDashboardPanel>
+    <Dialog v-model:open="detailOpen">
+      <DialogBackdrop class="fixed inset-0 bg-black/40 dark:bg-black/60" />
+      <DialogContent class="fixed inset-y-0 end-0 start-auto m-0 flex h-dvh max-h-none w-[min(100vw-2rem,28rem)] max-w-none flex-col overflow-hidden border-0 border-s border-default bg-default p-0 text-sm text-default shadow-(--vh-shadow-dialog)">
+        <div class="flex shrink-0 justify-end border-b border-default px-2 py-2">
+          <DialogClose aria-label="Close" class="inline-flex shrink-0 items-center rounded-md border-0 bg-transparent p-1.5 text-muted hover:bg-elevated hover:text-default">
+            <Icon name="i-lucide-x" class="size-4" />
+          </DialogClose>
+        </div>
+        <DialogDescription class="sr-only">Event details</DialogDescription>
+        <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+          <div class="flex items-start gap-3">
+            <DialogTitle class="m-0 min-w-0 flex-1 text-sm font-semibold wrap-anywhere text-highlighted">{{ selected?.message ?? "Event" }}</DialogTitle>
+            <span v-if="selected" class="shrink-0 pt-0.5 font-mono text-xs uppercase" :class="levelClass(selected.level)">{{ selected.level }}</span>
+          </div>
+          <Details :heading="false" />
+        </div>
+      </DialogContent>
+    </Dialog>
 </template>
 
 <style scoped>
@@ -349,8 +404,6 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 12px;
   align-items: center;
-  /* 32px rows, as in the other Console lists. The virtual list uses the same item height. */
-  height: 2rem;
   padding: 0 16px;
 }
 .log-row.explorer {
@@ -370,16 +423,32 @@ onBeforeUnmount(() => {
 @media (max-width: 640px) {
   .logs-workspace {
     grid-template-columns: minmax(0, 1fr);
-    overflow: auto;
   }
-  .logs-workspace > section {
-    min-height: 240px;
-    max-height: 40vh;
+  .logs-details,
+  .log-date {
+    display: none;
   }
-  .logs-workspace > aside {
-    border-left: 0;
-    border-top: 1px solid var(--border);
-    min-height: 280px;
+  .log-row.explorer,
+  .log-row.stream {
+    align-content: center;
+    gap: 2px 8px;
+    grid-template-areas: "message message message" "level time service";
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+  .log-row.explorer > .log-service {
+    display: block;
+  }
+  .log-message {
+    grid-area: message;
+  }
+  .log-level {
+    grid-area: level;
+  }
+  .log-time {
+    grid-area: time;
+  }
+  .log-service {
+    grid-area: service;
   }
 }
 </style>

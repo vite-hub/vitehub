@@ -249,6 +249,17 @@ describe("ViteHub MCP at /mcp/account", () => {
     expect((await call("list_apps", {}, tokens.ada)).body!.result.structuredContent).toMatchObject({ apps: [] })
   })
 
+  it.each([
+    ["http://localhost:4742", "CONSOLE_PROJECT_URL_PRIVATE: localhost is a private address.", "Link a public https:// URL"],
+    ["ftp://app.example.com", "CONSOLE_PROJECT_URL_INVALID: \"ftp://app.example.com\" is not a project URL.", "Use the https:// URL of the app"],
+  ])("includes the reason and fix when link_app rejects %s", async (url, reason, fix) => {
+    const { body } = await call("link_app", { url }, tokens.ada)
+    expect(body!.result).toMatchObject({ isError: true })
+    const text = body!.result.content[0]?.text
+    expect(text).toContain(reason)
+    expect(text).toContain(`Fix: ${fix}`)
+  })
+
   it("registers a site for Hosted Comments with kind: \"site\"", async () => {
     const { body } = await call("link_app", { kind: "site", url: "https://docs.example.com" }, tokens.ada)
     const site = body!.result.structuredContent as { app: { id: string }, script: string }
