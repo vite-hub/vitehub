@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton } from "@vite-hub/ui";
 import { computed, ref } from "vue";
 
@@ -7,7 +8,10 @@ import { consoleHostedCommentsPrompt } from "../client/prompts/connect";
 import { grantSummary, inviteHostedCommentsGuest, readHostedCommentsAccess, revokeHostedCommentsAccess } from "../client/site-access";
 import { useConsoleToast } from "../client/toast";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
 
 const props = defineProps<{ projectId: string }>();
 const { account, pageOrigin } = useConsoleProjects();
@@ -77,33 +81,33 @@ function opened(event: Event): void {
       <p v-if="!manage" class="mt-3 text-sm text-muted">Owners and admins of the team invite and remove guests.</p>
       <form v-else class="mt-3 grid gap-3" @submit.prevent="invite">
         <div class="flex flex-wrap items-end gap-2">
-          <UFormField label="Guest name" required>
-            <UInput v-model="name" maxlength="64" required />
-          </UFormField>
-          <UFormField label="Permission">
-            <USelect v-model="permission" :items="permissions" />
-          </UFormField>
-          <UFormField label="Expires in">
-            <USelect v-model="days" :items="lifetimes" />
-          </UFormField>
-          <UButton label="Create invite" type="submit" :disabled="busy || !name.trim()" />
+          <ConsoleField label="Guest name" required>
+            <ConsoleInput v-model="name" maxlength="64" required />
+          </ConsoleField>
+          <ConsoleField label="Permission">
+            <ConsoleSelect v-model="permission" :items="permissions" />
+          </ConsoleField>
+          <ConsoleField label="Expires in">
+            <ConsoleSelect v-model="days" :items="lifetimes" />
+          </ConsoleField>
+          <Button data-variant="solid" data-size="sm" type="submit" :disabled="busy || !name.trim()"><span data-slot="label">Create invite</span></Button>
         </div>
         <p v-if="problem" class="text-sm text-error" role="alert">{{ problem }}</p>
         <div v-if="inviteUrl" class="flex items-end gap-2">
-          <UFormField class="min-w-0 flex-1" label="One-time invite link">
-            <UInput class="w-full" :model-value="inviteUrl" readonly />
-          </UFormField>
+          <ConsoleField class="min-w-0 flex-1" label="One-time invite link">
+            <ConsoleInput class="w-full" :model-value="inviteUrl" readonly />
+          </ConsoleField>
           <CodeBlockCopyButton :value="inviteUrl" aria-label="Copy invite link" color="neutral" />
         </div>
       </form>
       <ul v-if="access" class="mt-3 divide-y divide-default">
         <li v-for="item in access.invites" :key="item.id" class="flex items-center justify-between gap-2 py-2 text-sm">
           <span>{{ item.name }} · Open invite · {{ grantSummary("guest", item.grants, access.grants) }}</span>
-          <UButton v-if="manage" label="Revoke" :aria-label="`Revoke the invite for ${item.name}`" color="neutral" variant="ghost" size="xs" :disabled="busy" @click="run(() => revokeHostedCommentsAccess(projectId, 'invites', item.id))" />
+          <Button v-if="manage" :aria-label="`Revoke the invite for ${item.name}`" data-variant="ghost" data-size="xs" :disabled="busy" @click="run(() => revokeHostedCommentsAccess(projectId, 'invites', item.id))"><span data-slot="label">Revoke</span></Button>
         </li>
         <li v-for="item in access.sessions" :key="item.id" class="flex items-center justify-between gap-2 py-2 text-sm">
           <span>{{ item.person.name }} · {{ item.device }} · {{ grantSummary("guest", item.grants, access.grants) }}</span>
-          <UButton v-if="manage" label="Revoke" :aria-label="`Revoke access for ${item.person.name}`" color="neutral" variant="ghost" size="xs" :disabled="busy" @click="run(() => revokeHostedCommentsAccess(projectId, 'sessions', item.id))" />
+          <Button v-if="manage" :aria-label="`Revoke access for ${item.person.name}`" data-variant="ghost" data-size="xs" :disabled="busy" @click="run(() => revokeHostedCommentsAccess(projectId, 'sessions', item.id))"><span data-slot="label">Revoke</span></Button>
         </li>
       </ul>
     </details>

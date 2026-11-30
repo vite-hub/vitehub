@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref, watch } from "vue";
 
 import { forgetConsoleProject, useConsoleProjects } from "../client/project-session";
 import ConsoleDialog from "./console-dialog.vue";
+import Icon from "./console-icon.vue";
 
 const props = defineProps<{ projectId: string, name: string }>();
 const open = defineModel<boolean>("open", { required: true });
@@ -44,8 +46,8 @@ async function unlink(): Promise<void> {
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton color="neutral" variant="outline" label="Cancel" :disabled="busy" @click="open = false" />
-        <UButton color="error" label="Unlink and delete comments" :loading="busy" @click="unlink" />
+        <Button data-variant="outline" data-size="sm" :disabled="busy" @click="open = false"><span data-slot="label">Cancel</span></Button>
+        <Button data-variant="solid" data-color="error" data-size="sm" :disabled="busy" :aria-busy="busy || undefined" @click="unlink"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Unlink and delete comments</span></Button>
       </div>
     </template>
   </ConsoleDialog>

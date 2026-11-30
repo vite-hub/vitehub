@@ -6,11 +6,14 @@ import type {
   AuthConsoleUserDetail,
   AuthConsoleValue,
 } from "@vite-hub/auth/console";
+import { Button } from "@ui-sdk/vue/button";
 import { computed, ref, shallowRef, watch } from "vue";
 import { authDate, authFieldValue, changeAuthConsole, readAuthConsole } from "../client/auth-management";
 import { consoleDurationWords } from "../client/format";
 import ConsoleAuthAction from "./console-auth-action.vue";
 import ConsoleAuthUserEvents from "./console-auth-user-events.vue";
+import ConsoleEmpty from "./console-empty.vue";
+import Icon from "./console-icon.vue";
 import type { ConsoleProperty } from "./console-facts";
 import ConsolePropertyList from "./console-property-list.vue";
 import ConsoleSection from "./console-section.vue";
@@ -165,21 +168,27 @@ async function stopImpersonating() {
       <div v-else-if="detail" class="text-sm">
         <ConsoleSection v-if="impersonation" :level="3" title="Open the app as this user" class="p-4">
           <template #actions>
-            <UButton
-              icon="i-lucide-venetian-mask"
-              variant="outline"
+            <Button
               class="shrink-0"
               aria-describedby="auth-impersonate-note"
+              data-variant="outline"
+              data-size="sm"
               :disabled="!impersonation.enabled"
               @click="act('impersonate')"
-              >Impersonate</UButton
-            ><UButton
-              variant="ghost"
-              class="shrink-0"
-              :loading="stopping"
-              @click="stopImpersonating"
-              >Stop impersonating</UButton
             >
+              <Icon name="i-lucide-venetian-mask" data-slot="leadingIcon" />
+              Impersonate
+            </Button><Button
+              class="shrink-0"
+              data-variant="ghost"
+              data-size="sm"
+              :disabled="stopping"
+              :aria-busy="stopping || undefined"
+              @click="stopImpersonating"
+            >
+              <Icon v-if="stopping" name="i-lucide-loader-circle" data-slot="spinner" />
+              Stop impersonating
+            </Button>
           </template>
           <p id="auth-impersonate-note" class="text-xs text-pretty text-muted">{{ impersonation.note }}</p>
           <p v-if="stopError" role="alert" class="text-xs text-error">{{ stopError }}</p>
@@ -189,13 +198,14 @@ async function stopImpersonating() {
             <template v-if="item.kind === 'role'">
               <div class="flex items-center justify-between gap-2">
                 <span>{{ item.value }}</span
-                ><UButton
-                  size="xs"
-                  variant="ghost"
+                ><Button
+                  data-variant="ghost"
+                  data-size="xs"
                   :disabled="!description.actions.setRole.enabled"
                   @click="act('setRole')"
-                  >Change role</UButton
                 >
+                  Change role
+                </Button>
               </div>
               <p v-if="description.actions.setRole.reason" class="mt-1 text-xs text-muted">{{ description.actions.setRole.reason }}</p>
             </template>
@@ -208,15 +218,16 @@ async function stopImpersonating() {
             <template v-else-if="item.field">
               <div class="flex items-center justify-between gap-2">
                 <span class="min-w-0 break-words">{{ item.value }}</span
-                ><UButton
+                ><Button
                   v-if="!item.field.computed"
-                  size="xs"
-                  variant="ghost"
-                  :disabled="!item.field.edit.enabled"
                   :aria-label="`Edit ${item.label}`"
+                  data-variant="ghost"
+                  data-size="xs"
+                  :disabled="!item.field.edit.enabled"
                   @click="act('editField', undefined, item.field)"
-                  >Edit</UButton
                 >
+                  Edit
+                </Button>
               </div>
               <p v-if="!item.field.edit.enabled" class="mt-1 text-xs text-muted">{{ item.field.edit.reason }}</p>
             </template>
@@ -224,7 +235,7 @@ async function stopImpersonating() {
           </template>
         </ConsolePropertyList>
         <ConsoleSection :level="3" title="Sessions" :count="detail.sessions.total" class="p-4">
-          <UEmpty v-if="!detail.sessions.total" variant="naked" size="sm" icon="i-lucide-monitor-smartphone" title="No active sessions" description="A session shows here when the user signs in." />
+          <ConsoleEmpty v-if="!detail.sessions.total" variant="naked" size="sm" icon="i-lucide-monitor-smartphone" title="No active sessions" description="A session shows here when the user signs in." />
           <ul class="space-y-3">
             <li
               v-for="session in detail.sessions.items"
@@ -235,35 +246,38 @@ async function stopImpersonating() {
                 <p>{{ session.device }}</p>
                 <p class="text-xs text-muted">Expires {{ authDate(session.expiresAt) }}</p>
               </div>
-              <UButton
-                size="xs"
-                variant="ghost"
-                :disabled="!description.actions.revokeSession.enabled"
+              <Button
                 :title="description.actions.revokeSession.reason"
+                data-variant="ghost"
+                data-size="xs"
+                :disabled="!description.actions.revokeSession.enabled"
                 @click="act('revokeSession', session.id)"
-                >Revoke</UButton
               >
+                Revoke
+              </Button>
             </li>
           </ul>
           <p v-if="description.actions.revokeSession.reason" class="text-xs text-muted">
             {{ description.actions.revokeSession.reason }}
           </p>
           <div v-if="detail.sessions.total > detail.sessions.limit" class="flex justify-between">
-            <UButton
-              size="xs"
-              variant="ghost"
+            <Button
+              data-variant="ghost"
+              data-size="xs"
               :disabled="paging || detail.sessions.offset === 0"
               @click="page('sessions', -1)"
-              >Previous</UButton
-            ><UButton
-              size="xs"
-              variant="ghost"
+            >
+              Previous
+            </Button><Button
+              data-variant="ghost"
+              data-size="xs"
               :disabled="
                 paging || detail.sessions.offset + detail.sessions.limit >= detail.sessions.total
               "
               @click="page('sessions', 1)"
-              >Next</UButton
             >
+              Next
+            </Button>
           </div>
         </ConsoleSection>
         <ConsoleSection :level="3" title="Linked accounts" :count="detail.accountsTotal" class="p-4">
@@ -271,7 +285,7 @@ async function stopImpersonating() {
             Showing the first {{ detail.accounts.length }} of {{ detail.accountsTotal }} linked
             accounts.
           </p>
-          <UEmpty v-if="!detail.accounts.length" variant="naked" size="sm" icon="i-lucide-link" title="No linked accounts" description="An account shows here when the user signs in with a provider." />
+          <ConsoleEmpty v-if="!detail.accounts.length" variant="naked" size="sm" icon="i-lucide-link" title="No linked accounts" description="An account shows here when the user signs in with a provider." />
           <ul class="space-y-2">
             <li
               v-for="account in detail.accounts"
@@ -284,7 +298,7 @@ async function stopImpersonating() {
           </ul>
         </ConsoleSection>
         <ConsoleSection v-if="description.pages.includes('agents')" :level="3" title="Approved clients" :count="detail.agents.total" class="p-4">
-          <UEmpty v-if="!detail.agents.total" variant="naked" size="sm" icon="i-lucide-bot" title="No approved clients" description="A client shows here after the user approves its access." />
+          <ConsoleEmpty v-if="!detail.agents.total" variant="naked" size="sm" icon="i-lucide-bot" title="No approved clients" description="A client shows here after the user approves its access." />
           <ul class="space-y-3">
             <li
               v-for="client in detail.agents.items"
@@ -295,34 +309,37 @@ async function stopImpersonating() {
                 <p>{{ client.name }}</p>
                 <p class="break-words text-xs text-muted">{{ client.scopes.join(", ") }}</p>
               </div>
-              <UButton
-                size="xs"
-                variant="ghost"
+              <Button
+                data-variant="ghost"
+                data-size="xs"
                 :disabled="!description.actions.revokeConsent.enabled"
                 @click="act('revokeConsent', client.id)"
-                >Revoke</UButton
               >
+                Revoke
+              </Button>
             </li>
           </ul>
           <p v-if="description.actions.revokeConsent.reason" class="text-xs text-muted">
             {{ description.actions.revokeConsent.reason }}
           </p>
           <div v-if="detail.agents.total > detail.agents.limit" class="flex justify-between">
-            <UButton
-              size="xs"
-              variant="ghost"
+            <Button
+              data-variant="ghost"
+              data-size="xs"
               :disabled="paging || detail.agents.offset === 0"
               @click="page('agents', -1)"
-              >Previous</UButton
-            ><UButton
-              size="xs"
-              variant="ghost"
+            >
+              Previous
+            </Button><Button
+              data-variant="ghost"
+              data-size="xs"
               :disabled="
                 paging || detail.agents.offset + detail.agents.limit >= detail.agents.total
               "
               @click="page('agents', 1)"
-              >Next</UButton
             >
+              Next
+            </Button>
           </div>
         </ConsoleSection>
         <ConsoleSection v-if="description.pages.includes('organizations')" :level="3" title="Organizations" :count="detail.organizationsTotal" class="p-4">
@@ -333,7 +350,7 @@ async function stopImpersonating() {
             Showing the first {{ detail.organizations.length }} of
             {{ detail.organizationsTotal }} memberships.
           </p>
-          <UEmpty v-if="!detail.organizations.length" variant="naked" size="sm" icon="i-lucide-building-2" title="No organizations" description="A membership shows here when the user joins an organization." />
+          <ConsoleEmpty v-if="!detail.organizations.length" variant="naked" size="sm" icon="i-lucide-building-2" title="No organizations" description="A membership shows here when the user joins an organization." />
           <ul class="space-y-2">
             <li
               v-for="org in detail.organizations"
@@ -352,13 +369,15 @@ async function stopImpersonating() {
         />
         <ConsoleSection :level="3" title="Actions" class="p-4">
           <div v-for="item in actions" :key="item.id">
-            <UButton
-              :color="item.id === 'remove' ? 'error' : 'neutral'"
-              variant="ghost"
+            <Button
+              data-variant="ghost"
+              :data-color="item.id === 'remove' ? 'error' : 'neutral'"
+              data-size="sm"
               :disabled="!description.actions[item.id].enabled"
               @click="act(item.id)"
-              >{{ item.label }}</UButton
             >
+              {{ item.label }}
+            </Button>
             <p v-if="description.actions[item.id].reason" class="px-2 text-xs text-muted">
               {{ description.actions[item.id].reason }}
             </p>

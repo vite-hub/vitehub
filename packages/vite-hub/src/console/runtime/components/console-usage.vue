@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { RollNumber } from "@vite-hub/ui";
 import { consoleNumber } from "../client/format";
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
@@ -7,12 +8,15 @@ import * as v from "valibot";
 import { useRoute, useRouter } from "vue-router";
 import { encodeAgentRouteParam, resolveConsoleRouteName } from "../console-route";
 import { requestConsole, requestConsoleUsage } from "../client/request";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleUsageChart from "./console-usage-chart.vue";
 import ConsoleUsageModelDetail from "./console-usage-model-detail.vue";
 import ConsoleUsageShareBar from "./console-usage-share-bar.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 import {
   consoleUsageCacheHitRate,
   consoleUsageMetricValue,
@@ -519,10 +523,10 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
       <ConsolePageHeader title="Usage" :toggle="false">
         <template #right>
           <span v-if="updatedAt && !keptSummary" class="hidden text-xs text-dimmed tabular-nums sm:inline">Updated {{ updatedAt }}</span>
-          <UButton class="md:hidden" aria-label="Open agent sessions" color="neutral" icon="i-lucide-list" label="Sessions" size="sm" variant="ghost" @click="emit('open-sessions')" />
-          <UTooltip text="Refresh usage">
-            <UButton aria-label="Refresh usage" color="neutral" icon="i-lucide-refresh-cw" size="sm" variant="ghost" :loading="loading" @click="refresh(); loadStatus();" />
-          </UTooltip>
+          <Button class="md:hidden" aria-label="Open agent sessions" data-variant="ghost" data-size="sm" @click="emit('open-sessions')"><Icon name="i-lucide-list" data-slot="leadingIcon" /><span data-slot="label">Sessions</span></Button>
+          <ConsoleTooltip text="Refresh usage">
+            <Button aria-label="Refresh usage" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="refresh(); loadStatus();"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
+          </ConsoleTooltip>
         </template>
       </ConsolePageHeader>
     </template>
@@ -546,14 +550,14 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
           <!-- The skeleton has the height of the numbers, so they do not push the page down when they arrive. -->
           <div v-if="loading && (!summary || (keptSummary && (section === 'sessions' || !summary.available)))" class="usage-headline" role="status" aria-label="Loading usage">
             <div v-for="index in 3" :key="index" class="grid gap-1.5">
-              <USkeleton class="h-3.5 w-16" />
-              <USkeleton class="h-10 w-28" />
-              <USkeleton class="h-3 w-20" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-3.5 w-16" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-10 w-28" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-3 w-20" />
             </div>
           </div>
 
           <template v-if="section === 'overview'">
-            <UEmpty v-if="summary && !keptSummary && !summary.available && summary.totals.invocationsAvailable" v-bind="emptyState" variant="naked" />
+            <ConsoleEmpty v-if="summary && !keptSummary && !summary.available && summary.totals.invocationsAvailable" v-bind="emptyState" variant="naked" />
             <template v-if="summary?.available">
               <!-- Big numbers with small labels. Each one picks the metric of the chart and the ranking below. -->
               <div class="usage-headline" role="group" aria-label="Usage metric">
@@ -597,7 +601,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                 :to="formatPeriod(summary.to, summary.resolution)"
               >
                 <template #unavailable>
-                  <UButton v-if="metric === 'cost' && tokenEvidence" label="Show tokens" color="neutral" variant="outline" size="xs" @click="metric = 'tokens'" />
+                  <Button v-if="metric === 'cost' && tokenEvidence" data-variant="outline" data-size="xs" @click="metric = 'tokens'"><span data-slot="label">Show tokens</span></Button>
                 </template>
               </ConsoleUsageChart>
 
@@ -708,12 +712,12 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                 </table>
               </div>
               <p v-if="!summary.sessions.length && !summary.totals.invocationsAvailable" class="py-6 text-sm text-muted" role="status">Session history is still loading…</p>
-              <UEmpty v-else-if="!summary.sessions.length" v-bind="emptyState" variant="naked" />
+              <ConsoleEmpty v-else-if="!summary.sessions.length" v-bind="emptyState" variant="naked" />
               <div v-if="summary.sessions.length || previousCursors.length" class="mt-3 flex items-center justify-between gap-3 text-xs text-muted">
                 <span>{{ summary.sessions.length ? `${previousCursors.length * 50 + 1}–${previousCursors.length * 50 + summary.sessions.length} of ${summary.sessionCount}` : `${summary.sessionCount} sessions` }}{{ summary.totals.invocationsAvailable ? '' : ' recorded' }}</span>
                 <div class="flex gap-1">
-                  <UButton label="Previous" aria-label="Previous history page" color="neutral" variant="ghost" size="xs" :disabled="!previousCursors.length || loading" @click="previousRuns" />
-                  <UButton label="Next" aria-label="Next history page" color="neutral" variant="ghost" size="xs" :disabled="!summary.cursor || loading" @click="nextRuns" />
+                  <Button aria-label="Previous history page" data-variant="ghost" data-size="xs" :disabled="!previousCursors.length || loading" @click="previousRuns"><span data-slot="label">Previous</span></Button>
+                  <Button aria-label="Next history page" data-variant="ghost" data-size="xs" :disabled="!summary.cursor || loading" @click="nextRuns"><span data-slot="label">Next</span></Button>
                 </div>
               </div>
             </section>
@@ -819,7 +823,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
 
         <!-- A quiet column for filters, like the sidebar of a usage dashboard. -->
         <aside class="usage-filters" aria-label="Usage filters">
-          <UInput v-model="searchInput" type="search" icon="i-lucide-search" placeholder="Search sessions" aria-label="Search sessions" size="sm" variant="ghost" class="w-full" :ui="{ base: 'text-base sm:text-sm' }" />
+          <ConsoleInput v-model="searchInput" type="search" icon="i-lucide-search" placeholder="Search sessions" aria-label="Search sessions" size="sm" variant="ghost" class="w-full" input-class="text-base sm:text-sm md:text-sm/4" />
           <section aria-labelledby="usage-filter-agents">
             <h2 id="usage-filter-agents"><span>Agents</span><small v-if="!keptSummary && agentRows.length">{{ agentRows.length }}</small></h2>
             <ul>

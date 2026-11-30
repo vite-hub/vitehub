@@ -54,7 +54,7 @@ describe("Console inspector initialization", () => {
       activeSurface: "view:details",
       openViews: ["details"],
     })
-    for (const name of ["UIcon", "UButton", "UTooltip", "UKbd", "UEmpty"]) {
+    for (const name of ["UButton", "UIcon", "UKbd", "UTooltip"]) {
       app.component(name, { render: () => null })
     }
     expect(await renderToString(app)).toContain("Recorded Sources")
@@ -70,7 +70,6 @@ describe("Console inspector initialization", () => {
     })
     app.component("UTooltip", defineComponent({ setup: (_props, { slots }) => () => slots.default?.() }))
     app.component("UKbd", defineComponent({ setup: (_props, { slots }) => () => h("kbd", slots.default?.()) }))
-    app.component("UEmpty", defineComponent({ props: { title: String }, setup: (props, { slots }) => () => h("div", [props.title, slots.body?.()]) }))
     for (const name of ["UIcon", "UButton"]) {
       app.component(name, { render: () => null })
     }

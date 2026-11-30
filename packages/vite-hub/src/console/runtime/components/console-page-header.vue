@@ -2,6 +2,7 @@
 import type { RouteLocationRaw } from "vue-router";
 import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleAppCrumb from "./console-app-crumb.vue";
+import Icon from "./console-icon.vue";
 
 /**
  * The header of every Console page, in one row: the sidebar button, the app, the pages above this one, the title, a
@@ -29,7 +30,7 @@ withDefaults(defineProps<{
   <UDashboardNavbar class="vitehub-page-header" :ui="{ root: 'border-b border-default', left: 'self-stretch', right: 'gap-1.5' }" :toggle="toggle ? { 'aria-label': 'Open section navigation' } : false">
     <template #leading>
       <ConsoleSidebarTrigger />
-      <UButton v-if="back" :to="back.to" variant="ghost" icon="i-lucide-arrow-left" :aria-label="`Back to ${back.label}`" />
+      <RouterLink v-if="back" data-slot="button" :aria-label="`Back to ${back.label}`" data-variant="ghost" data-size="sm" data-square :to="back.to"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /></RouterLink>
     </template>
     <template #title>
       <span class="flex min-w-0 items-center gap-2">

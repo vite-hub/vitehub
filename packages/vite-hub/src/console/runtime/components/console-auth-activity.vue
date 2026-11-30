@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import type { AuthConsoleActivity, AuthConsoleActivityQuery } from "@vite-hub/auth/console";
@@ -6,7 +7,10 @@ import { readAuthConsole } from "../client/auth-management";
 import { querySelection, useConsoleQuery } from "../client/route-query";
 import ConsoleAuthEventList from "./console-auth-event-list.vue";
 import ConsoleAuthEventSetup from "./console-auth-event-setup.vue";
+import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
+import ConsoleSelect from "./console-select.vue";
 import ConsoleState from "./console-state.vue";
 
 const props = defineProps<{ enabled: boolean; revision: number }>();
@@ -100,26 +104,28 @@ onBeforeUnmount(() => controller?.abort());
   <div v-else class="flex min-h-0 flex-1 flex-col">
     <ConsolePageToolbar width="page">
       <form class="contents" @submit.prevent="filter(group, userInput)">
-        <USelect
+        <ConsoleSelect
           :model-value="group"
           :items="groups"
           aria-label="Event type group"
           class="w-40"
           @update:model-value="filter(String($event), userId)"
         />
-        <UInput
+        <ConsoleInput
           v-model="userInput"
           aria-label="Filter by subject user ID"
           placeholder="Subject user ID"
           class="min-w-40 flex-1 sm:max-w-64"
         />
-        <UButton type="submit" variant="ghost">Apply</UButton>
-        <UButton
+        <Button data-variant="ghost" data-size="sm" type="submit">Apply</Button>
+        <Button
           v-if="userId || group !== 'all'"
-          variant="ghost"
+          data-variant="ghost"
+          data-size="sm"
           @click="filter('all', '')"
-          >Clear filters</UButton
         >
+          Clear filters
+        </Button>
       </form>
     </ConsolePageToolbar>
     <div class="min-h-0 flex-1 overflow-y-auto" :aria-busy="loading">
@@ -141,19 +147,21 @@ onBeforeUnmount(() => controller?.abort());
     >
       <span class="tabular-nums">{{ cursors[0] === undefined ? `Page ${page + 1} · ` : "" }}Newest first</span>
       <div class="flex gap-1">
-        <UButton
-          variant="ghost"
-          size="xs"
+        <Button
+          data-variant="ghost"
+          data-size="xs"
           :disabled="loading || !cursor"
           @click="previous"
-          >Previous</UButton
-        ><UButton
-          variant="ghost"
-          size="xs"
+        >
+          Previous
+        </Button><Button
+          data-variant="ghost"
+          data-size="xs"
           :disabled="loading || Boolean(error) || !data?.nextCursor"
           @click="next"
-          >Next</UButton
         >
+          Next
+        </Button>
       </div>
     </footer>
       </div>

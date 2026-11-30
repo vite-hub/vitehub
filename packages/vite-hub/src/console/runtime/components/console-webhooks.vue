@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { Status, StatusIndicator, StatusLabel } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
@@ -34,12 +35,15 @@ import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import { invocationBrand, invocationBrandMark } from "./invocation/internal/invocation-brand";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleConfirm from "./console-confirm.vue";
+import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleSection from "./console-section.vue";
+import ConsoleSelect from "./console-select.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleDialog from "./console-dialog.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
  * The Webhooks section: the member endpoints, each webhook of `server/webhooks/`, the debounce timers that wait now, and
@@ -278,9 +282,9 @@ onBeforeUnmount(() => {
     <template #header>
       <ConsolePageHeader :title="details.label" :toggle="false">
         <template #right>
-          <UTooltip text="Refresh">
-            <UButton aria-label="Refresh" icon="i-lucide-refresh-cw" size="xs" variant="ghost" :loading="loading" @click="load" />
-          </UTooltip>
+          <ConsoleTooltip text="Refresh">
+            <Button aria-label="Refresh" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
+          </ConsoleTooltip>
         </template>
       </ConsolePageHeader>
     </template>
@@ -288,8 +292,8 @@ onBeforeUnmount(() => {
       <div class="flex flex-1 flex-col">
         <ConsoleState v-if="error" :error="error" title="Couldn't load the webhooks" :retry="load" />
         <div v-else-if="loading" class="mx-auto grid w-full max-w-5xl gap-3 p-6" aria-busy="true">
-          <USkeleton class="h-5 w-40" />
-          <USkeleton v-for="index in 3" :key="index" class="h-14 w-full" />
+          <div data-slot="skeleton" aria-hidden="true" class="h-5 w-40" />
+          <div v-for="index in 3" :key="index" data-slot="skeleton" aria-hidden="true" class="h-14 w-full" />
         </div>
         <ConsoleState
           v-else-if="!webhooks.length && memberEndpoints === undefined && !memberEndpointsError"
@@ -330,15 +334,17 @@ onBeforeUnmount(() => {
                       </Status>
                     </td>
                     <td v-if="!readOnly" class="whitespace-nowrap px-3 py-2 text-right">
-                      <UButton
-                        size="xs"
-                        variant="ghost"
-                        color="neutral"
-                        :label="endpoint.disabledAt === null ? 'Disable' : 'Enable'"
+                      <Button
                         :aria-label="`${endpoint.disabledAt === null ? 'Disable' : 'Enable'} the endpoint of ${memberEndpointOwner(endpoint)}`"
-                        :loading="busy.has(endpoint.id)"
+                        data-variant="ghost"
+                        data-size="xs"
+                        :disabled="busy.has(endpoint.id)"
+                        :aria-busy="(busy.has(endpoint.id)) || undefined"
                         @click="toggleEndpoint(endpoint)"
-                      />
+                      >
+                        <Icon v-if="busy.has(endpoint.id)" name="i-lucide-loader-circle" data-slot="spinner" />
+                        <span data-slot="label">{{ endpoint.disabledAt === null ? 'Disable' : 'Enable' }}</span>
+                      </Button>
                     </td>
                   </tr>
                 </tbody>
@@ -370,19 +376,20 @@ onBeforeUnmount(() => {
                     </span>
                   </span>
                 </span>
-                <UTooltip v-if="!readOnly" :text="webhook.urlSet && webhook.secretSet ? 'Send a test delivery now, without the debounce' : 'Set the URL and secret in Env first'">
-                  <UButton
-                    size="xs"
-                    variant="ghost"
-                    color="neutral"
-                    icon="i-lucide-send"
-                    label="Send test"
+                <ConsoleTooltip v-if="!readOnly" :text="webhook.urlSet && webhook.secretSet ? 'Send a test delivery now, without the debounce' : 'Set the URL and secret in Env first'">
+                  <Button
                     :aria-label="`Send a test to ${webhook.name}`"
-                    :disabled="!webhook.urlSet || !webhook.secretSet"
-                    :loading="busy.has(`test:${webhook.name}`)"
+                    data-variant="ghost"
+                    data-size="xs"
+                    :disabled="(!webhook.urlSet || !webhook.secretSet) || (busy.has(`test:${webhook.name}`))"
+                    :aria-busy="(busy.has(`test:${webhook.name}`)) || undefined"
                     @click="sendTest(webhook)"
-                  />
-                </UTooltip>
+                  >
+                    <Icon v-if="busy.has(`test:${webhook.name}`)" name="i-lucide-loader-circle" data-slot="spinner" />
+                    <Icon v-else name="i-lucide-send" data-slot="leadingIcon" />
+                    <span data-slot="label">Send test</span>
+                  </Button>
+                </ConsoleTooltip>
               </li>
             </ul>
           </ConsoleSection>
@@ -397,8 +404,8 @@ onBeforeUnmount(() => {
                 </span>
                 <span class="ms-auto shrink-0 text-xs tabular-nums text-muted" :title="consoleDateTime(entry.dueAt)">{{ webhookCountdown(entry.dueAt, now) }}</span>
                 <template v-if="!readOnly">
-                  <UButton v-if="canSendNow(entry)" size="xs" variant="ghost" color="neutral" label="Send now" :aria-label="`Send ${entry.event} to ${deliveryTarget(entry)} now`" :disabled="busy.has(entry.id)" @click="sendNow(entry)" />
-                  <UButton size="xs" variant="ghost" color="neutral" label="Cancel" :aria-label="`Cancel ${entry.event} to ${deliveryTarget(entry)}`" :disabled="busy.has(entry.id)" @click="cancelling = entry" />
+                  <Button v-if="canSendNow(entry)" :aria-label="`Send ${entry.event} to ${deliveryTarget(entry)} now`" data-variant="ghost" data-size="xs" :disabled="busy.has(entry.id)" @click="sendNow(entry)"><span data-slot="label">Send now</span></Button>
+                  <Button :aria-label="`Cancel ${entry.event} to ${deliveryTarget(entry)}`" data-variant="ghost" data-size="xs" :disabled="busy.has(entry.id)" @click="cancelling = entry"><span data-slot="label">Cancel</span></Button>
                 </template>
               </li>
             </ul>
@@ -409,15 +416,15 @@ onBeforeUnmount(() => {
             <template #actions>
               <div class="flex flex-wrap items-center gap-2">
                 <template v-if="memberList.length">
-                  <USelect :model-value="ownerFilter ?? 'all'" :items="ownerItems" aria-label="Owner" class="min-w-32" @update:model-value="chooseOwner" />
-                  <USelect :model-value="webhookFilter ?? 'all'" :items="endpointItems" aria-label="Endpoint" class="min-w-36" @update:model-value="chooseEndpoint" />
+                  <ConsoleSelect :model-value="ownerFilter ?? 'all'" :items="ownerItems" aria-label="Owner" class="min-w-32" @update:model-value="chooseOwner" />
+                  <ConsoleSelect :model-value="webhookFilter ?? 'all'" :items="endpointItems" aria-label="Endpoint" class="min-w-36" @update:model-value="chooseEndpoint" />
                 </template>
                 <UTabs :model-value="filter" :items="filterItems" :content="false" size="xs" class="w-max" aria-label="Delivery state" @update:model-value="chooseFilter" />
               </div>
             </template>
             <ConsoleState v-if="deliveriesError" compact :error="deliveriesError" title="Couldn't load the deliveries" :retry="loadLog" />
             <div v-else-if="deliveriesLoading && !deliveries.length" aria-busy="true">
-              <USkeleton v-for="index in 3" :key="index" class="my-1 h-12 w-full" />
+              <div v-for="index in 3" :key="index" data-slot="skeleton" aria-hidden="true" class="my-1 h-12 w-full" />
             </div>
             <ul v-else-if="deliveries.length" class="divide-y divide-default overflow-hidden rounded-lg border border-default">
               <li v-for="entry in deliveries" :key="entry.id" class="relative flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5 hover:bg-elevated">
@@ -428,17 +435,17 @@ onBeforeUnmount(() => {
                   <span class="truncate text-xs text-dimmed">{{ deliveryTarget(entry) }} · {{ entry.attempts ? `${webhookAttempts(entry.attempts)} · ${deliveryLastResult(entry, memberList)}` : deliveryLastResult(entry, memberList) }}</span>
                 </span>
                 <span class="relative shrink-0 text-xs text-muted tabular-nums max-sm:hidden"><ConsoleRelativeTime :value="isoTime(entry.createdAt)" /></span>
-                <UButton
+                <Button
                   v-if="!readOnly && canRedeliver(entry)"
                   class="relative ms-auto"
-                  size="xs"
-                  variant="ghost"
-                  color="neutral"
-                  label="Redeliver"
                   :aria-label="`Redeliver ${entry.event} to ${deliveryTarget(entry)}`"
+                  data-variant="ghost"
+                  data-size="xs"
                   :disabled="busy.has(entry.id)"
                   @click="redeliver(entry)"
-                />
+                >
+                  <span data-slot="label">Redeliver</span>
+                </Button>
               </li>
             </ul>
             <p v-else class="rounded-lg border border-dashed border-default px-3 py-4 text-center text-xs text-dimmed">
@@ -466,7 +473,7 @@ onBeforeUnmount(() => {
     <template #body>
       <ConsoleState v-if="openedError" compact :error="openedError" title="Couldn't load the delivery" :retry="loadOpened" />
       <div v-else-if="!opened" class="grid gap-2" aria-busy="true">
-        <USkeleton v-for="index in 6" :key="index" class="h-4" :class="index % 2 ? 'w-2/3' : 'w-1/2'" />
+        <div v-for="index in 6" :key="index" data-slot="skeleton" aria-hidden="true" class="h-4" :class="index % 2 ? 'w-2/3' : 'w-1/2'" />
       </div>
       <div v-else class="grid gap-4">
         <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-xs">

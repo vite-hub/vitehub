@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { PromptInput, PromptInputAttach, PromptInputAttachments, PromptInputTextarea, PromptInputToolbar } from "@vite-hub/ui";
 import type { FileUIPart } from "ai";
 import { computed, ref, watch } from "vue";
@@ -8,6 +9,7 @@ import { startConsoleAgentInvocation, useConsoleInvocationTarget } from "../clie
 import { ConsoleRequestError } from "../client/request";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleSelect from "./console-select.vue";
 
 interface ConsoleAgentProfile {
   id: string;
@@ -124,7 +126,7 @@ async function submit(message: { text: string; files?: readonly FileUIPart[] }):
                 </span>
                 <template v-if="profiles.length > 1">
                   <span class="mx-0.5 h-4 w-px shrink-0 bg-default" aria-hidden="true" />
-                  <USelect
+                  <ConsoleSelect
                     v-model="selectedProfileId"
                     aria-label="Invoker profile"
                     :items="profileItems"
@@ -137,16 +139,20 @@ async function submit(message: { text: string; files?: readonly FileUIPart[] }):
                 </template>
               </div>
               <!-- While the Agent starts, this button shows a spinner, not the Stop button of PromptInputSubmit. ms-auto puts it at the end. -->
-              <UButton
-                aria-label="Start Agent"
+              <Button
                 class="console-invocation-composer__submit ms-auto"
-                icon="i-lucide-arrow-up"
-                :disabled="!canSubmit"
-                :loading="loading"
-                square
+                aria-label="Start Agent"
+                data-variant="solid"
+                data-size="sm"
+                data-square
                 type="button"
+                :disabled="!canSubmit || loading"
+                :aria-busy="loading || undefined"
                 @click="submit({ text: draft, files })"
-              />
+              >
+                <Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" />
+                <Icon v-else name="i-lucide-arrow-up" data-slot="leadingIcon" />
+              </Button>
             </PromptInputToolbar>
           </template>
         </PromptInput>

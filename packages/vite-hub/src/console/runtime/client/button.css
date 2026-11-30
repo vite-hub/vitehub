@@ -1,0 +1,88 @@
+/*
+ * Console buttons outside a `.ui-sdk` scope root: ui-sdk `Button`, and `a` or `RouterLink` with `data-slot="button"`.
+ * The classes are the ones that Nuxt UI's `UButton` drew with the `vitehubTheme` app config, so the Console looks the
+ * same. `data-variant` (solid, outline, soft, ghost, link), `data-color` (neutral when absent, error, primary),
+ * `data-size` (xs, sm), and `data-square` (an icon-only button) choose them. The rules sit in `components`, so classes
+ * on the button still win. A ui-sdk `Button` sets `aria-disabled` while its async `onClick` runs (`data-pending`); it
+ * keeps its look then, as `UButton` had no pending state. theme.css draws the focus ring. Error text uses
+ * `--vh-text-error`, the darker shade that theme.css gives the `text-error` class.
+ */
+@custom-variant button-disabled (&:is(:disabled, [aria-disabled="true"]:not([data-pending])));
+
+@layer components {
+  [data-slot="button"]:not(.ui-sdk *) {
+    @apply inline-flex items-center rounded-md font-medium transition-[color,background-color,box-shadow] duration-150 ease-out motion-reduce:transition-none button-disabled:cursor-not-allowed button-disabled:opacity-50;
+  }
+
+  [data-slot="button"][data-size="xs"]:not(.ui-sdk *) {
+    @apply gap-1 px-2 py-1 text-xs;
+  }
+
+  [data-slot="button"][data-size="sm"]:not(.ui-sdk *) {
+    @apply gap-1.5 px-2.5 py-1.5 text-xs;
+  }
+
+  [data-slot="button"][data-size="xs"][data-square]:not(.ui-sdk *) {
+    @apply p-1;
+  }
+
+  [data-slot="button"][data-size="sm"][data-square]:not(.ui-sdk *) {
+    @apply p-1.5;
+  }
+
+  [data-slot="button"]:not(.ui-sdk *) > [data-slot="label"] {
+    @apply truncate;
+  }
+
+  [data-slot="button"]:not(.ui-sdk *) > :is([data-slot="leadingIcon"], [data-slot="spinner"]) {
+    @apply size-4 shrink-0 opacity-80;
+  }
+
+  [data-slot="button"]:not(.ui-sdk *) > [data-slot="spinner"] {
+    @apply animate-spin;
+  }
+
+  [data-slot="button"]:not(.ui-sdk *) > [data-slot="trailingIcon"] {
+    @apply size-4 shrink-0 opacity-75;
+  }
+
+  [data-slot="button"][data-variant="solid"]:not([data-color="error"], [data-color="primary"], .ui-sdk *) {
+    @apply bg-inverted text-inverted hover:bg-inverted/90 active:bg-inverted/90 button-disabled:bg-inverted;
+  }
+
+  [data-slot="button"][data-variant="solid"][data-color="primary"]:not(.ui-sdk *) {
+    @apply bg-primary text-inverted hover:bg-primary/75 active:bg-primary/75 button-disabled:bg-primary;
+  }
+
+  [data-slot="button"][data-variant="solid"][data-color="error"]:not(.ui-sdk *) {
+    @apply bg-error text-inverted hover:bg-error/75 active:bg-error/75 button-disabled:bg-error;
+  }
+
+  [data-slot="button"][data-variant="outline"]:not([data-color="error"], [data-color="primary"], .ui-sdk *) {
+    @apply bg-default text-default ring ring-accented ring-inset hover:bg-elevated active:bg-elevated button-disabled:bg-default;
+  }
+
+  [data-slot="button"][data-variant="outline"][data-color="error"]:not(.ui-sdk *) {
+    @apply text-(--vh-text-error) ring ring-error/50 ring-inset hover:bg-error/10 active:bg-error/10 button-disabled:bg-transparent;
+  }
+
+  [data-slot="button"][data-variant="soft"]:not([data-color="error"], [data-color="primary"], .ui-sdk *) {
+    @apply bg-elevated text-default hover:bg-accented/75 active:bg-accented/75 button-disabled:bg-elevated;
+  }
+
+  [data-slot="button"][data-variant="soft"][data-color="error"]:not(.ui-sdk *) {
+    @apply bg-error/10 text-(--vh-text-error) hover:bg-error/15 active:bg-error/15 button-disabled:bg-error/10;
+  }
+
+  [data-slot="button"][data-variant="ghost"]:not([data-color="error"], [data-color="primary"], .ui-sdk *) {
+    @apply text-default hover:bg-elevated active:bg-elevated aria-pressed:bg-elevated aria-pressed:text-highlighted hover:button-disabled:bg-transparent;
+  }
+
+  [data-slot="button"][data-variant="ghost"][data-color="error"]:not(.ui-sdk *) {
+    @apply text-(--vh-text-error) hover:bg-error/10 active:bg-error/10 aria-pressed:bg-elevated aria-pressed:text-highlighted button-disabled:bg-transparent;
+  }
+
+  [data-slot="button"][data-variant="link"]:not([data-color="error"], [data-color="primary"], .ui-sdk *) {
+    @apply text-muted hover:text-default active:text-default button-disabled:text-muted;
+  }
+}

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import * as v from "valibot";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/vue/dialog";
@@ -10,13 +11,17 @@ import { requestConsole } from "../client/request";
 import { queryChoice, querySelection, queryText, useConsoleQuery } from "../client/route-query";
 import { consoleClockTime, exactTimestamps } from "../client/format";
 import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import ConsolePropertyList from "./console-property-list.vue";
 import ConsoleSection from "./console-section.vue";
+import ConsoleSelect from "./console-select.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{ logsBase: string; sectionsBase: string }>();
 // The rail's Search button and Cmd+K open the search of the page. Its API routes sit next to the sections route.
@@ -211,29 +216,36 @@ onBeforeUnmount(() => {
           <ViewTabs />
         </template>
         <template #right>
-          <UTooltip text="Refresh logs">
-            <UButton
-              variant="ghost"
-              icon="i-lucide-refresh-cw"
+          <ConsoleTooltip text="Refresh logs">
+            <Button
               aria-label="Refresh logs"
-              :loading="loading"
+              data-variant="ghost"
+              data-size="sm"
+              data-square
+              :disabled="loading"
+              :aria-busy="loading || undefined"
               @click="load()"
-            />
-          </UTooltip>
+            >
+              <Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" />
+              <Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" />
+            </Button>
+          </ConsoleTooltip>
           <!-- The label names the next action, so the button is not a pressed toggle. -->
-          <UButton
-            variant="ghost"
-            :icon="following ? 'i-lucide-pause' : 'i-lucide-play'"
+          <Button
+            data-variant="ghost"
+            data-size="sm"
             @click="following = !following"
-            >{{ following ? "Pause" : "Follow" }}</UButton
           >
+            <Icon :name="following ? 'i-lucide-pause' : 'i-lucide-play'" data-slot="leadingIcon" />
+            {{ following ? "Pause" : "Follow" }}
+          </Button>
         </template>
       </ConsolePageHeader>
       <ConsolePageToolbar>
         <template v-if="phone" #tabs>
           <ViewTabs />
         </template>
-        <UInput
+        <ConsoleInput
           v-model="text"
           icon="i-lucide-search"
           class="min-w-24 flex-1 max-w-80"
@@ -241,7 +253,7 @@ onBeforeUnmount(() => {
           aria-label="Search logs"
           :disabled="!!source && !source.filters.includes('text')"
         />
-        <USelect
+        <ConsoleSelect
           v-model="level"
           :items="levels"
           aria-label="Log level"
@@ -273,7 +285,7 @@ onBeforeUnmount(() => {
           <p v-if="loading && !entries.length" role="status" class="p-6 text-sm text-muted">
             Loading events…
           </p>
-          <UEmpty
+          <ConsoleEmpty
             v-else-if="!entries.length"
             role="status"
             variant="naked"
@@ -282,7 +294,7 @@ onBeforeUnmount(() => {
             :title="text || level !== 'all' ? 'No events match these filters' : 'No events yet'"
             :description="text || level !== 'all' ? 'Change the search or the level.' : 'Events show here when the application logs them.'"
             :actions="text || level !== 'all' ? [{ label: 'Clear filters', variant: 'ghost', onClick: clearFilters }] : undefined"
-          />
+           />
           <div v-bind="containerProps" class="min-h-0 flex-1 overflow-auto">
             <!-- The inset keeps the hover fill off the edges; data-focus-inset keeps the focus ring inside the scroller. -->
             <div v-bind="wrapperProps" class="px-1">
@@ -313,9 +325,16 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div v-if="cursor && !following" class="p-3">
-            <UButton variant="ghost" :loading="loading" @click="load(true)"
-              >Load older events</UButton
+            <Button
+              data-variant="ghost"
+              data-size="sm"
+              :disabled="loading"
+              :aria-busy="loading || undefined"
+              @click="load(true)"
             >
+              <Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" />
+              Load older events
+            </Button>
           </div>
         </section>
         <DefineDetails v-slot="{ heading }">
@@ -357,7 +376,7 @@ onBeforeUnmount(() => {
               <pre class="whitespace-pre-wrap break-all font-mono text-xs leading-4.5">{{ structuredData }}</pre>
             </ConsoleSection>
           </div>
-          <UEmpty v-else variant="naked" size="sm" icon="i-lucide-mouse-pointer-click" title="No event selected" description="Select an event to inspect its data." />
+          <ConsoleEmpty v-else variant="naked" size="sm" icon="i-lucide-mouse-pointer-click" title="No event selected" description="Select an event to inspect its data." />
         </DefineDetails>
         <aside
           aria-label="Event details"

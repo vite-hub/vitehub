@@ -1,0 +1,36 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "calendar",
+  "type": "registry:component",
+  "title": "Calendar",
+  "description": "A month grid to pick one date, with keyboard navigation and a minimum and maximum.",
+  "dependencies": [
+    "@lucide/vue",
+    "@ui-sdk/vue@0.1.0-beta.20"
+  ],
+  "registryDependencies": [
+    "@vitehub/core"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/calendar/Calendar.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./calendar.css\";\nimport { ChevronLeft, ChevronRight } from \"@lucide/vue\";\nimport {\n  Calendar as CalendarPart,\n  CalendarDay,\n  CalendarGrid,\n  CalendarHeading,\n  CalendarNext,\n  CalendarPrevious,\n  CalendarWeekday,\n  CalendarWeekdays,\n  CalendarWeeks,\n} from \"@ui-sdk/vue/calendar\";\nimport type { CalendarEmits, CalendarProps, CalendarSlots } from \"./types.ts\";\n\nconst model = defineModel<string | null | undefined>({ default: undefined });\nconst { defaultValue, min, max, locale, weekStartsOn, disabled = false, readOnly = false } = defineProps<CalendarProps>();\ndefineEmits<CalendarEmits>();\ndefineSlots<CalendarSlots>();\n</script>\n\n<template>\n  <CalendarPart\n    v-model:value=\"model\"\n    :default-value=\"defaultValue ?? undefined\"\n    :min=\"min\"\n    :max=\"max\"\n    :locale=\"locale\"\n    :week-starts-on=\"weekStartsOn\"\n    :disabled=\"disabled || undefined\"\n    :read-only=\"readOnly || undefined\"\n  >\n    <slot>\n      <CalendarPrevious><slot name=\"previous-icon\"><ChevronLeft aria-hidden=\"true\" /></slot></CalendarPrevious>\n      <CalendarHeading />\n      <CalendarNext><slot name=\"next-icon\"><ChevronRight aria-hidden=\"true\" /></slot></CalendarNext>\n      <CalendarGrid>\n        <CalendarWeekdays v-slot=\"{ index }\"><CalendarWeekday :index=\"index\" /></CalendarWeekdays>\n        <CalendarWeeks v-slot=\"{ cell }\"><CalendarDay :value=\"cell.date\" /></CalendarWeeks>\n      </CalendarGrid>\n    </slot>\n  </CalendarPart>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/calendar/calendar.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  [data-slot=\"calendar\"] {\n    background: var(--vh-bg);\n    border-color: var(--vh-border);\n    border-radius: calc(var(--vh-radius) * 1.125);\n    color: var(--vh-text);\n    font-size: 0.8125rem;\n    padding: 0.5rem;\n  }\n\n  :is([data-slot=\"calendar-previous\"], [data-slot=\"calendar-next\"]) {\n    align-items: center;\n    background: transparent;\n    border: 0;\n    border-radius: var(--vh-radius);\n    color: var(--vh-muted);\n    display: inline-flex;\n    height: 1.75rem;\n    justify-content: center;\n    padding: 0;\n    width: 1.75rem;\n  }\n\n  @media (hover: hover) {\n    :is([data-slot=\"calendar-previous\"], [data-slot=\"calendar-next\"]):hover:not([data-disabled]) {\n      background: var(--vh-bg-muted);\n      color: var(--vh-text);\n    }\n  }\n\n  :is([data-slot=\"calendar-previous\"], [data-slot=\"calendar-next\"]) > svg {\n    height: 1rem;\n    width: 1rem;\n  }\n\n  [data-slot=\"calendar-heading\"] {\n    font-size: 0.8125rem;\n    font-weight: 500;\n  }\n\n  :is([data-slot=\"calendar-weekday\"], [data-slot=\"calendar-day\"]) {\n    font-size: 0.8125rem;\n    height: 2rem;\n    width: 2rem;\n  }\n\n  [data-slot=\"calendar-weekday\"] {\n    color: var(--vh-muted);\n    font-size: 0.75rem;\n  }\n\n  [data-slot=\"calendar-day\"] {\n    border-radius: calc(var(--vh-radius) * 0.75);\n  }\n\n  @media (hover: hover) {\n    [data-slot=\"calendar-day\"]:hover:not([data-outside], [data-disabled], [data-unavailable], [data-selected]) {\n      background: var(--vh-bg-muted);\n    }\n  }\n\n  [data-slot=\"calendar-day\"][data-selected] {\n    background: var(--vh-primary);\n    color: var(--vh-inverted);\n  }\n\n  :is([data-slot=\"calendar-day\"], [data-slot=\"calendar-previous\"], [data-slot=\"calendar-next\"]):focus-visible {\n    outline: 2px solid var(--vh-ring);\n    outline-offset: 1px;\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/calendar/index.ts",
+      "type": "registry:component",
+      "content": "export { default as Calendar } from \"./Calendar.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/calendar/types.ts",
+      "type": "registry:component",
+      "content": "export interface CalendarProps {\n  modelValue?: string | null;\n  defaultValue?: string | null;\n  min?: string;\n  max?: string;\n  locale?: string;\n  weekStartsOn?: number;\n  disabled?: boolean;\n  readOnly?: boolean;\n}\n\nexport interface CalendarEmits {\n  \"update:modelValue\": [value: string | null];\n}\n\nexport interface CalendarSlots {\n  default?: () => unknown;\n  \"previous-icon\"?: () => unknown;\n  \"next-icon\"?: () => unknown;\n}\n"
+    }
+  ]
+}

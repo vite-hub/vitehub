@@ -9,6 +9,7 @@ import { ConsoleRequestError } from "../src/console/runtime/client/request"
 import ConsoleDocumentEditor from "../src/console/runtime/components/console-document-editor.vue"
 
 import type { ConsoleDocument, ConsoleDocumentCollection } from "../src/console/runtime/client/documents"
+import { ButtonStub } from "./console-button"
 
 /** The body the live room editor holds now: the person keeps typing after the room took its save. */
 const roomBody = vi.hoisted(() => ({ value: "" }))
@@ -80,10 +81,6 @@ const collection: ConsoleDocumentCollection = {
 }
 const shared: ConsoleDocument = { body: "Saved by the room", collection: "posts", data: { title: "Shared" }, digest: "room-1", id: "hello", path: "posts/hello.md", revision: "r1", state: "changed", updatedAt: null }
 
-const UButton = defineComponent({
-  props: { label: String, disabled: Boolean, loading: Boolean },
-  setup: props => () => h("button", { "data-label": props.label, disabled: props.disabled || props.loading }, props.label),
-})
 const ConsoleMenu = defineComponent({
   name: "ConsoleMenu",
   props: { items: { type: Array, default: () => [] } },
@@ -95,12 +92,11 @@ const stubs = {
   Status: { props: ["label"], template: "<span><slot>{{ label }}</slot></span>" },
   StatusIndicator: { template: "<span />" },
   StatusLabel: { template: "<span><slot /></span>" },
-  UButton,
+  Button: ButtonStub,
   ConsoleMenu,
   ConsoleDialog: true,
-  UTooltip: { template: "<slot />" },
+  ConsoleTooltip: { template: "<slot />" },
   UFieldGroup: { template: "<slot />" },
-  UEmpty: true, UFormField: true, UInputDate: true, UInputTime: true,
 }
 
 const wrappers: Array<{ unmount(): void }> = []

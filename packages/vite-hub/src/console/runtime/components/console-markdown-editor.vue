@@ -6,6 +6,7 @@ import CollaborationCaret from "@tiptap/extension-collaboration-caret";
 import { Placeholder } from "@tiptap/extensions";
 import { Plugin } from "@tiptap/pm/state";
 import { EditorContent, nodeViewProps, useEditor, VueNodeViewRenderer } from "@tiptap/vue-3";
+import { Button } from "@ui-sdk/vue/button";
 import { createContentEditorCodec } from "@vite-hub/content/editor";
 import { useCopy } from "@vite-hub/ui";
 import { computed, defineComponent, h, markRaw, onBeforeUnmount, provide, ref, shallowRef, watch } from "vue";
@@ -25,6 +26,8 @@ import ConsoleComarkComponent from "./console-comark-component.vue";
 import ConsoleMediaDialog from "./console-media-dialog.vue";
 import ConsoleLoading from "./console-loading.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsolePopover from "./console-popover.vue";
 
 import type { EditorCustomHandlers, EditorToolbarItem } from "@nuxt/ui";
 import type { Editor, JSONContent } from "@tiptap/vue-3";
@@ -519,22 +522,23 @@ watch(editor, (instance) => {
         @keydown.escape="editor.commands.focus()"
       >
         <template #link>
-          <UPopover :open="linkOpen" :portal="false" :content="{ align: 'start', side: 'bottom', sideOffset: 8 }" @update:open="openLink">
-            <UButton
-              icon="i-lucide-link"
-              variant="ghost"
+          <ConsolePopover :open="linkOpen" :portal="false" align="start" side="bottom" :side-offset="8" @update:open="openLink">
+            <Button
               aria-label="Link"
-              :active="editor.isActive('link')"
-              active-variant="soft"
-            />
+              :data-variant="(editor.isActive('link')) ? 'soft' : 'ghost'"
+              data-size="sm"
+              data-square
+            >
+              <Icon name="i-lucide-link" data-slot="leadingIcon" />
+            </Button>
             <template #content>
               <form class="flex w-72 items-center gap-1 p-1" @submit.prevent="applyLink">
-                <UInput v-model="linkHref" autofocus class="flex-1" variant="none" placeholder="https://vitehub.dev" aria-label="Link URL" />
-                <UButton type="submit" size="xs" variant="ghost" icon="i-lucide-corner-down-left" aria-label="Apply link" />
-                <UButton v-if="editor.isActive('link')" size="xs" variant="ghost" icon="i-lucide-link-2-off" aria-label="Remove link" @click="linkHref = ''; applyLink()" />
+                <ConsoleInput v-model="linkHref" autofocus class="flex-1" variant="none" placeholder="https://vitehub.dev" aria-label="Link URL" />
+                <Button aria-label="Apply link" data-variant="ghost" data-size="xs" data-square type="submit"><Icon name="i-lucide-corner-down-left" data-slot="leadingIcon" /></Button>
+                <Button v-if="editor.isActive('link')" aria-label="Remove link" data-variant="ghost" data-size="xs" data-square @click="linkHref = ''; applyLink()"><Icon name="i-lucide-link-2-off" data-slot="leadingIcon" /></Button>
               </form>
             </template>
-          </UPopover>
+          </ConsolePopover>
         </template>
       </UEditorToolbar>
       <UEditorSuggestionMenu :editor="editor" :items="slashItems" :filter-fields="['label', 'keywords']" :limit="24" />
@@ -544,14 +548,16 @@ watch(editor, (instance) => {
         :editor="editor"
         @node-change="handleNode = $event"
       >
-        <UButton
-          icon="i-lucide-plus"
-          variant="ghost"
-          size="xs"
-          aria-label="Insert block below"
+        <Button
           :class="ui.handle()"
+          aria-label="Insert block below"
+          data-variant="ghost"
+          data-size="xs"
+          data-square
           @click.stop="insertBelow(editor, onClick)"
-        />
+        >
+          <Icon name="i-lucide-plus" data-slot="leadingIcon" />
+        </Button>
         <ConsoleMenu
           v-slot="{ open }"
           :modal="false"
@@ -560,15 +566,15 @@ watch(editor, (instance) => {
           :ui="{ content: 'w-52' }"
           @update:open="toggleBlockMenu(editor, $event, onClick)"
         >
-          <UButton
-            icon="i-lucide-grip-vertical"
-            variant="ghost"
-            size="xs"
-            active-variant="soft"
-            aria-label="Block actions. Drag to move."
-            :active="open"
+          <Button
             :class="ui.handle()"
-          />
+            aria-label="Block actions. Drag to move."
+            :data-variant="open ? 'soft' : 'ghost'"
+            data-size="xs"
+            data-square
+          >
+            <Icon name="i-lucide-grip-vertical" data-slot="leadingIcon" />
+          </Button>
         </ConsoleMenu>
       </UEditorDragHandle>
     </template>

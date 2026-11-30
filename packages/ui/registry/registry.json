@@ -291,6 +291,72 @@
       "description": "A file tree with search and a selected path, on the Pierre tree engine of @vite-hub/ui/file-tree."
     },
     {
+      "name": "select",
+      "type": "registry:component",
+      "title": "Select",
+      "description": "A field that opens a list to pick one value, with descriptions, sizes, a ghost look and an invalid state."
+    },
+    {
+      "name": "combobox",
+      "type": "registry:component",
+      "title": "Combobox",
+      "description": "A text field that filters a list, for one value or several as chips, with an option to create a new item."
+    },
+    {
+      "name": "switch",
+      "type": "registry:component",
+      "title": "Switch",
+      "description": "A toggle for an on or off setting, with a label and a small size."
+    },
+    {
+      "name": "checkbox",
+      "type": "registry:component",
+      "title": "Checkbox",
+      "description": "A checkbox with a label, a description and an indeterminate state."
+    },
+    {
+      "name": "radio-group",
+      "type": "registry:component",
+      "title": "Radio group",
+      "description": "A set of choices where one is picked, as a list, a row or outline cards, with descriptions."
+    },
+    {
+      "name": "popover",
+      "type": "registry:component",
+      "title": "Popover",
+      "description": "A floating panel opened from a trigger, which any element such as a Button can be."
+    },
+    {
+      "name": "calendar",
+      "type": "registry:component",
+      "title": "Calendar",
+      "description": "A month grid to pick one date, with keyboard navigation and a minimum and maximum."
+    },
+    {
+      "name": "date-input",
+      "type": "registry:component",
+      "title": "Date input",
+      "description": "A date typed one part at a time in the order of the locale, as an ISO string."
+    },
+    {
+      "name": "time-input",
+      "type": "registry:component",
+      "title": "Time input",
+      "description": "A time typed one part at a time, as a string like 14:30, with a 12 or 24 hour cycle."
+    },
+    {
+      "name": "number-input",
+      "type": "registry:component",
+      "title": "Number input",
+      "description": "A number field with Decrease and Increase buttons, a minimum, a maximum and a step."
+    },
+    {
+      "name": "tags-input",
+      "type": "registry:component",
+      "title": "Tags input",
+      "description": "Free text as a list of tags: Enter or a comma adds one, Backspace removes the last."
+    },
+    {
       "name": "example-status",
       "type": "registry:block",
       "title": "Status example",
@@ -547,6 +613,72 @@
       "type": "registry:block",
       "title": "File tree example",
       "description": "A file tree with a selected file and the path it selects."
+    },
+    {
+      "name": "example-select",
+      "type": "registry:block",
+      "title": "Select example",
+      "description": "Selects with v-model, item descriptions, a disabled item, a small size, the ghost look and an invalid state."
+    },
+    {
+      "name": "example-combobox",
+      "type": "registry:block",
+      "title": "Combobox example",
+      "description": "A searchable person picker and a multiple label picker that creates new labels."
+    },
+    {
+      "name": "example-switch",
+      "type": "registry:block",
+      "title": "Switch example",
+      "description": "Switches with v-model, a small size, a disabled state and an aria-label only."
+    },
+    {
+      "name": "example-checkbox",
+      "type": "registry:block",
+      "title": "Checkbox example",
+      "description": "Checkboxes with v-model, a description, the indeterminate state and a disabled state."
+    },
+    {
+      "name": "example-radio-group",
+      "type": "registry:block",
+      "title": "Radio group example",
+      "description": "Radio groups as a list with descriptions, a horizontal row and outline cards."
+    },
+    {
+      "name": "example-popover",
+      "type": "registry:block",
+      "title": "Popover example",
+      "description": "A popover opened from a Button, closed by a Done button."
+    },
+    {
+      "name": "example-calendar",
+      "type": "registry:block",
+      "title": "Calendar example",
+      "description": "A calendar with v-model and a minimum date."
+    },
+    {
+      "name": "example-date-input",
+      "type": "registry:block",
+      "title": "Date input example",
+      "description": "Date inputs with v-model, a small size and an invalid state."
+    },
+    {
+      "name": "example-time-input",
+      "type": "registry:block",
+      "title": "Time input example",
+      "description": "Time inputs with v-model, a 24 hour cycle and seconds."
+    },
+    {
+      "name": "example-number-input",
+      "type": "registry:block",
+      "title": "Number input example",
+      "description": "Number inputs with v-model and limits, a decimal step and an invalid state."
+    },
+    {
+      "name": "example-tags-input",
+      "type": "registry:block",
+      "title": "Tags input example",
+      "description": "Tags inputs with v-model, paste support and a small size."
     },
     {
       "name": "markdown",

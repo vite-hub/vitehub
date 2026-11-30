@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { Status, type StatusTone } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -175,13 +176,13 @@ onBeforeUnmount(() => unsubscribe?.());
             <ConsoleSettingsCard title="Primitives">
               <template v-if="!navigation && !navigationFailed">
                 <div v-for="index in 3" :key="index" class="vitehub-app-settings__row" aria-hidden="true">
-                  <USkeleton class="size-4 shrink-0 rounded-sm" />
-                  <USkeleton class="h-3 w-24" />
+                  <div data-slot="skeleton" aria-hidden="true" class="size-4 shrink-0 rounded-sm" />
+                  <div data-slot="skeleton" aria-hidden="true" class="h-3 w-24" />
                 </div>
               </template>
               <div v-else-if="navigationFailed" class="vitehub-app-settings__row">
                 <span class="flex-1 text-muted" role="alert">The primitives did not load.</span>
-                <UButton size="xs" color="neutral" variant="ghost" label="Retry" @click="loadNavigation" />
+                <Button data-variant="ghost" data-size="xs" @click="loadNavigation"><span data-slot="label">Retry</span></Button>
               </div>
               <p v-else-if="!primitiveGroups.length" class="text-sm text-muted">No primitive in this app has a Console page yet.</p>
               <div v-for="group in primitiveGroups" :key="group.label" class="vitehub-app-settings__group">
@@ -201,7 +202,7 @@ onBeforeUnmount(() => unsubscribe?.());
                 <template v-else>Set in the ViteHub config of the app, such as <code>vite.config.ts</code> or <code>nuxt.config.ts</code>.</template>
               </template>
               <template #action>
-                <UButton size="sm" icon="i-lucide-plus" label="Add primitive" @click="addPrimitive" />
+                <Button data-variant="solid" data-size="sm" @click="addPrimitive"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Add primitive</span></Button>
               </template>
             </ConsoleSettingsCard>
           </template>
@@ -228,7 +229,7 @@ onBeforeUnmount(() => unsubscribe?.());
 
             <ConsoleSettingsCard title="Connection check" description="The Console server calls the app with a signed request.">
               <p class="flex min-h-8 items-center gap-2 text-sm text-highlighted" role="status">
-                <USkeleton v-if="checking || (!check && !checkFailed)" class="h-3 w-48" />
+                <div v-if="checking || (!check && !checkFailed)" data-slot="skeleton" aria-hidden="true" class="h-3 w-48" />
                 <template v-else-if="checkFailed">
                   <Status tone="error" />
                   The Console server did not answer.
@@ -241,7 +242,7 @@ onBeforeUnmount(() => unsubscribe?.());
               </p>
               <template #footer><span class="tabular-nums">{{ checkNote }}</span></template>
               <template #action>
-                <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-refresh-cw" label="Check again" :loading="checking" @click="runCheck" />
+                <Button data-variant="outline" data-size="sm" :disabled="checking" :aria-busy="checking || undefined" @click="runCheck"><Icon v-if="checking" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /><span data-slot="label">Check again</span></Button>
               </template>
             </ConsoleSettingsCard>
           </template>
@@ -252,7 +253,7 @@ onBeforeUnmount(() => unsubscribe?.());
                 <template v-if="link.keyVariable">After this, <code class="break-all">{{ link.keyVariable }}</code> stops working. Remove it from the app.</template>
               </template>
               <template #action>
-                <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-unlink" label="Unlink app" @click="unlinking = true" />
+                <Button data-variant="outline" data-size="sm" @click="unlinking = true"><Icon name="i-lucide-unlink" data-slot="leadingIcon" /><span data-slot="label">Unlink app</span></Button>
               </template>
             </ConsoleSettingsCard>
             <ConsoleAccountUnlink v-model:open="unlinking" :project-id="link.id" :name="app.name" />

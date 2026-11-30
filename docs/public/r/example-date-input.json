@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-date-input",
+  "type": "registry:block",
+  "title": "Date input example",
+  "description": "Date inputs with v-model, a small size and an invalid state.",
+  "registryDependencies": [
+    "@vitehub/date-input"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-date-input/DateInputExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { DateInput } from \"../date-input/index.ts\";\nimport { ref } from \"vue\";\n\nconst start = ref<string | null>(\"2026-11-02\");\n</script>\n\n<template>\n  <div data-slot=\"example-date-input\" style=\"display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem\">\n    <DateInput v-model=\"start\" aria-label=\"Start date\" />\n    <DateInput size=\"sm\" aria-label=\"End date\" />\n    <DateInput default-value=\"2026-13-40\" aria-label=\"Expiry\" invalid />\n  </div>\n</template>\n"
+    }
+  ]
+}

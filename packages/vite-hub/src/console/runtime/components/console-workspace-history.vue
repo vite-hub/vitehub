@@ -1,7 +1,11 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed } from "vue";
 
 import { consoleDateTime } from "../client/format";
+import ConsoleField from "./console-field.vue";
+import Icon from "./console-icon.vue";
+import ConsoleSelect from "./console-select.vue";
 
 type WorkspaceRevision = {
   id: string;
@@ -62,15 +66,15 @@ function selectRevision(value: unknown): void {
 
 <template>
   <section v-if="props.refs.length" class="flex flex-wrap items-end gap-3" aria-label="Workspace history">
-    <UFormField label="Ref">
-      <USelect :model-value="props.selectedRef" :items="refItems" class="w-40" aria-label="Workspace history ref" @update:model-value="emit('selectRef', String($event))" />
-    </UFormField>
-    <UFormField label="Revision">
-      <USelect :model-value="props.selectedRevision ?? currentFiles" :items="revisionItems" class="w-64" aria-label="Workspace history revision" @update:model-value="selectRevision" />
-    </UFormField>
-    <UButton v-if="selectedUrl" :to="selectedUrl" target="_blank" rel="noreferrer" variant="ghost" icon="i-lucide-github" label="GitHub" aria-label="Open revision on GitHub" />
+    <ConsoleField label="Ref">
+      <ConsoleSelect :model-value="props.selectedRef" :items="refItems" class="w-40" aria-label="Workspace history ref" @update:model-value="emit('selectRef', String($event))" />
+    </ConsoleField>
+    <ConsoleField label="Revision">
+      <ConsoleSelect :model-value="props.selectedRevision ?? currentFiles" :items="revisionItems" class="w-64" aria-label="Workspace history revision" @update:model-value="selectRevision" />
+    </ConsoleField>
+    <a v-if="selectedUrl" data-slot="button" aria-label="Open revision on GitHub" data-variant="ghost" data-size="sm" :href="selectedUrl" target="_blank" rel="noreferrer"><Icon name="i-lucide-github" data-slot="leadingIcon" /><span data-slot="label">GitHub</span></a>
     <small v-if="selected" class="text-xs text-dimmed" :title="selected.createdAt">{{ revisionDate(selected) }}</small>
-    <UButton v-if="props.cursor" variant="outline" :loading="props.loading" :label="props.loading ? 'Loading…' : 'Load older'" @click="emit('loadMore')" />
+    <Button v-if="props.cursor" data-variant="outline" data-size="sm" :disabled="props.loading" :aria-busy="props.loading || undefined" @click="emit('loadMore')"><Icon v-if="props.loading" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">{{ props.loading ? 'Loading…' : 'Load older' }}</span></Button>
     <p v-if="props.error" role="alert" class="w-full text-sm text-error">{{ props.error }}</p>
   </section>
 </template>

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-number-input",
+  "type": "registry:block",
+  "title": "Number input example",
+  "description": "Number inputs with v-model and limits, a decimal step and an invalid state.",
+  "registryDependencies": [
+    "@vitehub/number-input"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-number-input/NumberInputExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { NumberInput } from \"../number-input/index.ts\";\nimport { ref } from \"vue\";\n\nconst replicas = ref<number | null>(2);\n</script>\n\n<template>\n  <div data-slot=\"example-number-input\" style=\"display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem\">\n    <NumberInput v-model=\"replicas\" :min=\"1\" :max=\"10\" aria-label=\"Replicas\" />\n    <NumberInput :step=\"0.5\" :default-value=\"1.5\" size=\"sm\" aria-label=\"Memory in GB\" />\n    <NumberInput :default-value=\"0\" aria-label=\"Retries\" invalid />\n  </div>\n</template>\n"
+    }
+  ]
+}

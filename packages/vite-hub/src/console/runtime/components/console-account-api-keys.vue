@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle, CopyButton } from "@vite-hub/ui";
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 
@@ -8,9 +9,13 @@ import { consoleProjectDisplayName, useConsoleProjects } from "../client/project
 import { consoleLoginCommand, consoleLoginPrompt } from "../client/prompts/empty";
 import { useConsoleToast } from "../client/toast";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleField from "./console-field.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
 import ConsoleDialog from "./console-dialog.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -115,10 +120,10 @@ function lifetime(key: ConsoleApiKey): string {
     <ul v-else-if="!loadProblem || keys" class="vitehub-account-list">
       <template v-if="!keys && !loadProblem">
         <li class="vitehub-account-list__row" aria-hidden="true">
-          <USkeleton class="vitehub-account-icon shrink-0" />
+          <div data-slot="skeleton" aria-hidden="true" class="vitehub-account-icon shrink-0" />
           <span class="grid flex-1 gap-1.5 py-0.5">
-            <USkeleton class="h-3.5 w-24" />
-            <USkeleton class="h-3 w-56" />
+            <div data-slot="skeleton" aria-hidden="true" class="h-3.5 w-24" />
+            <div data-slot="skeleton" aria-hidden="true" class="h-3 w-56" />
           </span>
         </li>
       </template>
@@ -134,14 +139,14 @@ function lifetime(key: ConsoleApiKey): string {
             <span class="sm:before:me-1 sm:before:content-['·']">{{ lifetime(key) }}</span>
           </span>
         </span>
-        <UTooltip text="Revoke key">
-          <UButton icon="i-lucide-trash-2" size="xs" color="neutral" variant="ghost" class="vitehub-account-row-action" :aria-label="`Revoke the API key ${key.name}`" @click="revoking = key" />
-        </UTooltip>
+        <ConsoleTooltip text="Revoke key">
+          <Button class="vitehub-account-row-action" :aria-label="`Revoke the API key ${key.name}`" data-variant="ghost" data-size="xs" data-square @click="revoking = key"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /></Button>
+        </ConsoleTooltip>
       </li>
     </ul>
     <div v-if="loadProblem" role="alert" class="flex items-center gap-2 text-sm text-error">
       The API keys did not load.
-      <UButton size="xs" color="neutral" variant="ghost" label="Retry" @click="load()" />
+      <Button data-variant="ghost" data-size="xs" @click="load()"><span data-slot="label">Retry</span></Button>
     </div>
     <div class="mt-5 grid gap-2">
       <p class="text-sm text-pretty text-muted">The CLI makes its own key when it signs in.</p>
@@ -158,7 +163,7 @@ function lifetime(key: ConsoleApiKey): string {
       </ConsoleCopyPrompt>
     </div>
     <template v-if="team" #action>
-      <UButton size="sm" color="neutral" variant="outline" class="pointer-coarse:min-h-11" icon="i-lucide-plus" label="Create key" @click="creating = true" />
+      <Button class="pointer-coarse:min-h-11" data-variant="outline" data-size="sm" @click="creating = true"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Create key</span></Button>
     </template>
 
     <ConsoleDialog
@@ -169,32 +174,32 @@ function lifetime(key: ConsoleApiKey): string {
     >
       <template #body>
         <div v-if="created" class="flex gap-2">
-          <UInput :model-value="created" readonly aria-label="API key" class="min-w-0 flex-1 font-mono" @focus="($event.target as HTMLInputElement).select()" />
+          <ConsoleInput :model-value="created" readonly aria-label="API key" class="min-w-0 flex-1 font-mono" @focus="($event.target as HTMLInputElement).select()" />
           <CopyButton :value="created" variant="outline" label="Copy" @error="copyKeyFailed" />
         </div>
         <form v-else id="vitehub-api-key-create" class="grid gap-4" @submit.prevent="create">
-          <UFormField label="Name" name="name" required :error="createProblem" :ui="{ error: createProblem ? undefined : 'mt-0' }">
+          <ConsoleField label="Name" required :error="createProblem">
             <template #error="{ error }">
               <span role="alert">{{ error }}</span>
             </template>
-            <UInput v-model="name" required maxlength="100" placeholder="GitHub Actions" class="w-full" autofocus />
-          </UFormField>
-          <UFormField label="Projects" name="projects" hint="Optional" help="Without projects, the key opens every project of the team.">
-            <USelectMenu v-model="scope" :items="teamProjects" value-key="value" multiple placeholder="All projects" class="w-full" />
-          </UFormField>
-          <UFormField label="Expires after" name="days">
-            <USelect v-model="days" :items="lifetimes" class="w-full" />
-          </UFormField>
+            <ConsoleInput v-model="name" required maxlength="100" placeholder="GitHub Actions" class="w-full" autofocus />
+          </ConsoleField>
+          <ConsoleField label="Projects" hint="Optional" help="Without projects, the key opens every project of the team.">
+            <ConsoleSelect v-model="scope" :items="teamProjects" search multiple placeholder="All projects" class="w-full" />
+          </ConsoleField>
+          <ConsoleField label="Expires after">
+            <ConsoleSelect v-model="days" :items="lifetimes" class="w-full" />
+          </ConsoleField>
         </form>
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
           <template v-if="created">
-            <UButton label="Done" @click="creating = false" />
+            <Button data-variant="solid" data-size="sm" @click="creating = false"><span data-slot="label">Done</span></Button>
           </template>
           <template v-else>
-            <UButton color="neutral" variant="outline" label="Cancel" :disabled="createBusy" @click="creating = false" />
-            <UButton type="submit" form="vitehub-api-key-create" label="Create key" :loading="createBusy" />
+            <Button data-variant="outline" data-size="sm" :disabled="createBusy" @click="creating = false"><span data-slot="label">Cancel</span></Button>
+            <Button form="vitehub-api-key-create" data-variant="solid" data-size="sm" type="submit" :disabled="createBusy" :aria-busy="createBusy || undefined"><Icon v-if="createBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create key</span></Button>
           </template>
         </div>
       </template>
@@ -209,8 +214,8 @@ function lifetime(key: ConsoleApiKey): string {
     >
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <UButton color="neutral" variant="outline" label="Cancel" :disabled="revokeBusy" @click="revoking = undefined" />
-          <UButton color="error" label="Revoke key" :loading="revokeBusy" @click="revoke" />
+          <Button data-variant="outline" data-size="sm" :disabled="revokeBusy" @click="revoking = undefined"><span data-slot="label">Cancel</span></Button>
+          <Button data-variant="solid" data-color="error" data-size="sm" :disabled="revokeBusy" :aria-busy="revokeBusy || undefined" @click="revoke"><Icon v-if="revokeBusy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Revoke key</span></Button>
         </div>
       </template>
     </ConsoleDialog>

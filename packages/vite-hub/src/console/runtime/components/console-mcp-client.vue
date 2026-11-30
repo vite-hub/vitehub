@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import { consoleInitials } from "../client/format";
+import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { consoleMcpAccount, consoleMcpEndpoint, consoleMcpStatus, groupConsoleMcpConnections, requestConsoleMcp } from "../client/mcp-client";
 import { projectAppUrl } from "../client/project";
 import { rememberConsoleSection } from "../sections";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsoleMcpConnect from "./console-mcp-connect.vue";
 import ConsoleMcpConnectionView from "./console-mcp-connection.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleMcpConnection, ConsoleMcpOverview } from "../mcp-client";
 
@@ -135,16 +138,16 @@ onBeforeUnmount(() => request?.abort());
     <template #header="{ collapsed }">
       <div v-if="!collapsed" class="vitehub-console__panel-title">
         <span class="min-w-0 flex-1 truncate">MCP client</span>
-        <UTooltip text="Connect to a server">
-          <UButton aria-label="Connect to a server" icon="i-lucide-plus" size="xs" variant="ghost" @click="connect()" />
-        </UTooltip>
+        <ConsoleTooltip text="Connect to a server">
+          <Button aria-label="Connect to a server" data-variant="ghost" data-size="xs" data-square @click="connect()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /></Button>
+        </ConsoleTooltip>
       </div>
     </template>
 
     <template #default="{ collapsed }">
       <nav class="vitehub-console__section-nav" :class="{ 'is-collapsed': collapsed }" aria-label="MCP connections">
         <template v-if="loading && !overview">
-          <USkeleton v-for="index in 4" :key="index" class="my-0.5 h-11 rounded-md" />
+          <div v-for="index in 4" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-11 rounded-md" />
         </template>
         <template v-for="(group, index) in groups" v-else :key="group.url">
           <div v-if="collapsed && index > 0" class="vitehub-console__section-rule" />
@@ -152,7 +155,7 @@ onBeforeUnmount(() => request?.abort());
             <span class="min-w-0 truncate">{{ group.title }}</span>
             <span v-if="group.sameOrigin" class="vitehub-console__section-hint shrink-0">This app</span>
           </p>
-          <UTooltip v-for="connection in group.connections" :key="connection.id" :text="`${consoleMcpAccount(connection).primary} · ${consoleMcpStatus[connection.status].label}`" :disabled="!collapsed" :content="{ side: 'right' }">
+          <ConsoleTooltip v-for="connection in group.connections" :key="connection.id" :text="`${consoleMcpAccount(connection).primary} · ${consoleMcpStatus[connection.status].label}`" :disabled="!collapsed" side="right">
             <button
               type="button"
               class="vitehub-console__section-link is-detailed"
@@ -171,9 +174,9 @@ onBeforeUnmount(() => request?.abort());
                 <span class="sr-only">{{ consoleMcpStatus[connection.status].label }}</span>
               </template>
             </button>
-          </UTooltip>
+          </ConsoleTooltip>
           <!-- ViteHub MCP has one account: the Console session. -->
-          <UTooltip v-if="!(group.candidate?.auth === 'console' && group.connections.length)" :text="group.connections.length ? 'Add an account' : 'Connect'" :disabled="!collapsed" :content="{ side: 'right' }">
+          <ConsoleTooltip v-if="!(group.candidate?.auth === 'console' && group.connections.length)" :text="group.connections.length ? 'Add an account' : 'Connect'" :disabled="!collapsed" side="right">
             <button
               type="button"
               class="vitehub-console__section-link text-dimmed"
@@ -183,9 +186,9 @@ onBeforeUnmount(() => request?.abort());
               <Icon :name="group.connections.length ? 'i-lucide-user-plus' : 'i-lucide-plug'" class="vitehub-console__section-icon" aria-hidden="true" />
               <span v-if="!collapsed" class="truncate font-normal">{{ group.connections.length ? "Add an account" : "Connect" }}</span>
             </button>
-          </UTooltip>
+          </ConsoleTooltip>
         </template>
-        <UEmpty v-if="!collapsed && overview && !groups.length" variant="naked" size="xs" icon="i-lucide-server" title="No servers yet" description="Connect to an MCP server to see its tools here." />
+        <ConsoleEmpty v-if="!collapsed && overview && !groups.length" variant="naked" size="xs" icon="i-lucide-server" title="No servers yet" description="Connect to an MCP server to see its tools here." />
       </nav>
     </template>
   </UDashboardSidebar>
@@ -213,14 +216,14 @@ onBeforeUnmount(() => request?.abort());
     <template v-else>
       <ConsolePageHeader title="MCP client">
         <template #right>
-          <UButton icon="i-lucide-plus" label="Connect" variant="soft" @click="connect()" />
+          <Button data-variant="soft" data-size="sm" @click="connect()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Connect</span></Button>
         </template>
       </ConsolePageHeader>
       <main class="min-h-0 flex-1 overflow-auto">
         <ConsoleState v-if="error" :error="error" title="Couldn't load MCP connections" :retry="load" />
         <div v-else-if="loading && !overview" class="mx-auto grid w-full max-w-xl gap-3 p-6" aria-busy="true">
-          <USkeleton class="h-6 w-56" />
-          <USkeleton class="h-16 w-full" />
+          <div data-slot="skeleton" aria-hidden="true" class="h-6 w-56" />
+          <div data-slot="skeleton" aria-hidden="true" class="h-16 w-full" />
         </div>
         <ConsoleState
           v-else
@@ -237,7 +240,7 @@ onBeforeUnmount(() => request?.abort());
                 <span class="truncate text-[13px] font-medium text-highlighted">{{ candidate.label }}</span>
                 <span class="truncate font-mono text-xs text-dimmed">{{ consoleMcpEndpoint(candidate.url) }}</span>
               </span>
-              <UButton size="xs" label="Connect" :aria-label="`Connect to ${candidate.label}`" @click="connect({ server: candidate.url })" />
+              <Button :aria-label="`Connect to ${candidate.label}`" data-variant="solid" data-size="xs" @click="connect({ server: candidate.url })"><span data-slot="label">Connect</span></Button>
             </li>
           </ul>
         </ConsoleState>

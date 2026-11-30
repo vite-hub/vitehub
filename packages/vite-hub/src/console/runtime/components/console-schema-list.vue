@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { HoldToDelete, MotionList } from "@vite-hub/ui";
 import { computed, nextTick, ref, watch } from "vue";
 
@@ -178,8 +179,8 @@ function toggle(key: number): void {
             <slot name="item" :id="itemId(key)" :depth="depth + 1" :index="index" :value="value" :update="(next: unknown) => update(key, next)" />
           </div>
           <div v-if="!disabled" class="flex h-8 shrink-0 items-center opacity-0 group-hover/item:opacity-100 group-focus-within/item:opacity-100 max-sm:opacity-100">
-            <UButton :id="`${itemId(key)}-up`" icon="i-lucide-arrow-up" size="xs" variant="ghost" :disabled="index === 0" :aria-label="`Move ${title(value, index).title} up`" @click="move(index, -1)" />
-            <UButton :id="`${itemId(key)}-down`" icon="i-lucide-arrow-down" size="xs" variant="ghost" :disabled="index === items.length - 1" :aria-label="`Move ${title(value, index).title} down`" @click="move(index, 1)" />
+            <Button :id="`${itemId(key)}-up`" :aria-label="`Move ${title(value, index).title} up`" data-variant="ghost" data-size="xs" data-square :disabled="index === 0" @click="move(index, -1)"><Icon name="i-lucide-arrow-up" data-slot="leadingIcon" /></Button>
+            <Button :id="`${itemId(key)}-down`" :aria-label="`Move ${title(value, index).title} down`" data-variant="ghost" data-size="xs" data-square :disabled="index === items.length - 1" @click="move(index, 1)"><Icon name="i-lucide-arrow-down" data-slot="leadingIcon" /></Button>
           </div>
         </div>
         <!-- One button for remove and Undo, so it keeps its state while the row waits for the Undo window. -->
@@ -201,14 +202,16 @@ function toggle(key: number): void {
         </div>
       </li>
     </MotionList>
-    <UButton
+    <Button
       v-if="!disabled"
-      :id="`${inputId}-add`"
-      icon="i-lucide-plus"
-      variant="ghost"
       class="w-fit"
-      :label="`Add ${noun}`"
+      :id="`${inputId}-add`"
+      data-variant="ghost"
+      data-size="sm"
       @click="add"
-    />
+    >
+      <Icon name="i-lucide-plus" data-slot="leadingIcon" />
+      <span data-slot="label">{{ `Add ${noun}` }}</span>
+    </Button>
   </div>
 </template>

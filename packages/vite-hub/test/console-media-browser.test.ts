@@ -46,7 +46,7 @@ it.each([
     : { ...listing, blobs: [object], stores: ["default"] })
   const client = content ? createConsoleMediaClient("/media", "content") : createConsoleBlobMediaClient("/blob", { readOnly, store: "default" })
   const app = createApp(ConsoleMediaBrowser, { client, mode: "page", selected: ["one.txt"] })
-  for (const name of ["UAlert", "UCheckbox", "UEmpty", "UIcon", "UInput", "UPopover", "USelect", "USkeleton", "UTooltip"]) app.component(name, slot)
+  for (const name of ["UAlert", "UIcon", "UPopover", "UTooltip"]) app.component(name, slot)
   app.component("UButton", button)
   app.component("UTabs", tabs)
   // SAFETY: This test runs in happy-dom, whose window is the global scope.
@@ -71,7 +71,7 @@ it("shows the grid as a list of controls and exposes the picked file", async () 
   mocks.request.mockResolvedValue({ blobs: [object], folders: [], hasMore: false, store: "default", stores: ["default"] })
   const client = createConsoleBlobMediaClient("/blob", { readOnly: true, store: "default" })
   const app = createApp(ConsoleMediaBrowser, { client, defaultView: "grid", mode: "picker", selected: ["one.png"] })
-  for (const name of ["UAlert", "UCheckbox", "UEmpty", "UIcon", "UInput", "UPopover", "USelect", "USkeleton", "UTooltip"]) app.component(name, slot)
+  for (const name of ["UAlert", "UIcon", "UPopover", "UTooltip"]) app.component(name, slot)
   app.component("UButton", button)
   app.component("UTabs", tabs)
   // SAFETY: This test runs in happy-dom, whose window is the global scope.

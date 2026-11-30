@@ -1,4 +1,8 @@
 <script setup lang="ts" generic="T">
+import { Button } from "@ui-sdk/vue/button";
+
+import ConsoleEmpty from "./console-empty.vue";
+import Icon from "./console-icon.vue";
 import ConsoleState from "./console-state.vue";
 
 /**
@@ -40,30 +44,34 @@ defineSlots<{
   <div class="space-y-4">
     <div class="flex items-start justify-between gap-3">
       <p class="text-xs text-muted">{{ description }}</p>
-      <UButton v-if="refresh" label="Refresh" variant="ghost" :loading="loading" @click="refresh()" />
+      <Button v-if="refresh" data-variant="ghost" data-size="sm" :disabled="loading" :aria-busy="loading || undefined" @click="refresh()"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Refresh</span></Button>
     </div>
     <ConsoleState v-if="error" compact :error="error" :title="errorTitle" />
     <slot name="notices" />
-    <UEmpty
+    <ConsoleEmpty
       v-if="!items.length && !loading && !error"
       variant="naked"
       size="sm"
       :icon="emptyIcon"
       :title="emptyTitle"
       :description="emptyDescription"
-    />
+     />
     <ol v-if="items.length" role="list" :aria-label="label" class="divide-y divide-default">
       <li v-for="item in items" :key="props.itemKey(item)" class="py-3 text-xs">
         <slot name="item" :item="item" />
       </li>
     </ol>
-    <UButton
+    <Button
       v-if="more && hasMore"
-      label="Load older activity"
-      variant="outline"
-      :loading="loading"
+      data-variant="outline"
+      data-size="sm"
+      :disabled="loading"
+      :aria-busy="loading || undefined"
       @click="more()"
-    />
+    >
+      <Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" />
+      <span data-slot="label">Load older activity</span>
+    </Button>
     <slot />
   </div>
 </template>

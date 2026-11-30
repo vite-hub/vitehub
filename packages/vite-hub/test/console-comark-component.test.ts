@@ -33,9 +33,9 @@ function mountNote(attrs: Record<string, unknown>) {
       stubs: {
         UButton: { inheritAttrs: false, props: ["icon"], template: "<button type=\"button\" :aria-label=\"$attrs['aria-label']\" @click=\"$attrs.onClick\"><slot /></button>" },
         UIcon: true,
-        UInput: { props: ["modelValue"], template: "<input :value=\"modelValue\">" },
-        UPopover: { template: "<div><slot /><slot name=\"content\" /></div>" },
-        USwitch: true,
+        ConsoleInput: { props: ["modelValue"], template: "<input :value=\"modelValue\">" },
+        ConsolePopover: { template: "<div><slot /><slot name=\"content\" /></div>" },
+        ConsoleSwitch: true,
       },
     },
   })
