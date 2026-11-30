@@ -4,7 +4,7 @@ import { ref, shallowRef, watch } from "vue"
 import type { Ref, ShallowRef } from "vue"
 
 import { setConsoleProject } from "./project"
-import { consoleProjectProblem, probeConsoleProject } from "./project-link"
+import { consoleProjectNeedsKey, consoleProjectProblem, probeConsoleProject } from "./project-link"
 import { consoleProjectHost, consoleProjectTarget, consoleProjectsStorageKey, createConsoleProjectStore, memoryProjectStorage } from "./projects"
 import { consoleResponseError } from "./request"
 import { consoleSectionsPath, reloadConsoleNavigation, seedConsoleNavigation } from "./sections"
@@ -224,7 +224,7 @@ function gateOf(probe: ConsoleProjectProbe, target: ConsoleProjectTarget): Conso
   const projects = useState()
   if (projects.mode === "embedded") return undefined
   const problem = consoleProjectProblem(probe, { host: consoleProjectHost(target), url: target.url })
-  if (probe.kind === "signed" || probe.kind === "missing" || (probe.kind === "failed" && (probe.code === "CONSOLE_KEY_NOT_CONFIGURED" || probe.code === "CONSOLE_KEY_MALFORMED"))) {
+  if (problem.kind === "missing" || consoleProjectNeedsKey(problem.code)) {
     const linked = projects.account.value?.projects.find(project => project.url === target.url)
     if (linked) return { kind: "setup", project: linked, problem }
   }

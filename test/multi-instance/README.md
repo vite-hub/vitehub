@@ -62,6 +62,12 @@ them to the script.
 | `kv-shared` | A KV value written on instance A is read on instance B. |
 | `blob-shared` | A Blob written on instance A is read on instance B, with a shared Blob store set in the config. |
 | `workflow-shared` | With OpenWorkflow on Postgres set in the config, a Workflow started on A completes once and B reads its result. |
+| `agent-journal-shared` | 30 Invocations started over the three instances give 30 journal rows. Each row is claimed once, and every instance reads all 30. |
+| `agent-chat-turn-once` | The same web chat message id sent to A, and to B after A restarts, gives one model call. |
+| `agent-recovery` | A is killed while an Invocation runs. B or C marks it `failed` once, within the claim expiry, and the model gets one call. A starts again after the check. |
+| `agent-process-host-single` | One instance holds the process host Lease and runs the host. When the holder stops, another instance takes over and starts the host once. |
+| `agent-stream-resume` | A shared resumable web chat stream read partly on A and then on B gives every chunk once, in order. |
+| `agent-workspace-shared` | A Workspace snapshot committed on A is read on B. Two commits on one head give exactly one conflict. |
 | `queue-failover` | Jobs queued on A with a 5 second delay run on B or C after A stops. This check runs last, because it stops A. |
 
 ## What the instances share
@@ -78,6 +84,20 @@ starts in its own working directory, and only these stores are shared:
   that every instance mounts.
 - Workflow, set by hand to `driver: 'openworkflow'`. The generated Workflow
   startup plugin starts an OpenWorkflow worker in each instance.
+- Agents, with `agent.invocations: 'database'`. The Invocation journal,
+  Agent State, shared web chat streams and the recovery and process host
+  Leases use Postgres. The `shared` Workspace uses the Blob + Database Store.
+
+The Agents call a deterministic model from `@emulators/ai`. The harness starts
+the emulator once and gives its URL to every instance as `VITEHUB_EMULATE_URL`,
+so the checks need no provider key. The checks read the emulator call log to
+count model calls. The `keeper` Agent gets its process host from the local
+package in `app/host-preset/`, which records `host-start` and `host-close` in
+the oracle table.
+
+Some checks stop or kill an instance and start it again in the same working
+directory, on a new port. `queue-failover` stops A last and does not
+start it again.
 
 The fixture ships one migration in `app/server/databases/default/migrations/`. The
 harness does not run `vitehub database migrate`, because `migrations-once` checks that
@@ -86,8 +106,11 @@ build the app with `--keep`, run `pnpm exec vitehub database generate` in the ke
 `app` directory, and copy the new files back.
 
 The fixture app writes what happened to an `oracle_events` table in Postgres
-with its own `postgres` client. The checks read this table, so the result does
-not depend on the primitive under test.
+with its own `postgres` client. The checks read this table, and the Agent
+checks also read the journal table `vitehub_agent_invocations` and the Lease
+table `vitehub_leases`. A trigger copies every journal claim to a
+`claim_log` table, because a run clears its claim when it ends. So the result
+does not depend on the primitive under test.
 
 ## Known failures
 
