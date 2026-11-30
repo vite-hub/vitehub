@@ -74,12 +74,15 @@ describe("Cloudflare Database without a D1 name", () => {
     expect(await plannedD1(root, vitehub({ host: "cloudflare", env: false, name: "Shop", database: true }))).toEqual(["shop-db"])
   }, 60_000)
 
-  it("uses the linked Worker name when the app was renamed", async () => {
+  it.each([
+    [undefined, "shop-live-db"],
+    ["shop-original", "shop-original-db"],
+  ])("uses the linked scope when the app was renamed (resource scope: %s)", async (resourceScope, databaseName) => {
     const root = await project({
-      ".vitehub/link.json": JSON.stringify({ schemaVersion: 2, targets: { cloudflare: { project: { name: "shop-live" } } } }),
+      ".vitehub/link.json": JSON.stringify({ schemaVersion: 2, targets: { cloudflare: { project: { name: "shop-live" }, resourceScope } } }),
       "server/databases/default.ts": sqliteDefinition,
     })
-    expect(await plannedD1(root, vitehub({ host: "cloudflare", env: false, name: "shop-renamed", database: true }))).toEqual(["shop-live-db"])
+    expect(await plannedD1(root, vitehub({ host: "cloudflare", env: false, name: "shop-renamed", database: true }))).toEqual([databaseName])
   }, 60_000)
 
   it("keeps a complete inline Wrangler binding in discovery and output", async () => {

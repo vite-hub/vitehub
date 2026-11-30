@@ -2304,6 +2304,22 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await application.runCloseHook()
   })
 
+  it.each([
+    [undefined, "shop-live-db"],
+    ["shop-original", "shop-original-db"],
+  ])("keeps the linked default D1 after a Nuxt app rename (resource scope: %s)", async (resourceScope, databaseName) => {
+    const root = `${tmp}/vitehub-nuxt`
+    const link = resolve(root, ".vitehub/link.json")
+    await mkdir(resolve(root, ".vitehub"), { recursive: true })
+    onTestFinished(() => rm(link, { force: true }))
+    await writeFile(link, JSON.stringify({ schemaVersion: 1, host: "cloudflare", project: { name: "shop-live" }, resourceScope }))
+    const application = createNuxt(false)
+    await viteHubNuxtModule({ host: "cloudflare", name: "shop-renamed", database: true }, application.nuxt)
+
+    expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBe(databaseName)
+    await application.runCloseHook()
+  })
+
   it("keeps the deployment name when `databaseName` is set to undefined", async () => {
     const application = createNuxt(false)
     await viteHubNuxtModule({ host: "cloudflare", name: "My App", database: { databaseName: undefined } }, application.nuxt)

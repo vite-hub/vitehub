@@ -33,7 +33,7 @@ import { mergeGeneratedSourceNitroConfig, type GeneratedSourceHandler } from "@v
 import { createLogger, mergeConfig } from "vite"
 
 import { isIncludedNitroPlugin } from "@vite-hub/internal/build/included-nitro-registry"
-import { applyCloudflareNodeCompatOptOut, resolveDeploymentIdentity, resolveResourceScope, resolveSandboxTaskDriver, viteHubPlugins, type ViteHubOptions } from "./plugins.ts"
+import { applyCloudflareNodeCompatOptOut, resolveCloudflareNames, resolveDeploymentIdentity, resolveSandboxTaskDriver, viteHubPlugins, type ViteHubOptions } from "./plugins.ts"
 import { installBrowserErrorsNuxt } from "./browser-errors-vite.ts"
 import { installStaleChunkReloadNuxt, staleChunkReloadPluginName } from "./stale-chunk-reload.ts"
 import { markCmsPresetFeaturesResolved, resolveCmsPresetFeatures } from "./internal/cms-preset-features.ts"
@@ -1001,10 +1001,11 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const configuredDatabase = options.database === true ? {} : options.database
   const databaseDefinitionRoot = configuredDatabase ? resolveViteHubProjectRoot(rootDir, { projectRoot: configuredDatabase.projectRoot }) : rootDir
   const databaseDefinitionDirs = configuredDatabase && configuredDatabase.projectRoot === undefined ? discoveryProject.serverDirs : undefined
+  const workersBuildsName = process.env.WRANGLER_CI_OVERRIDE_NAME
   const database = plan.host === "cloudflare" && configuredDatabase
     ? withCloudflareD1Default(
       configuredDatabase,
-      resolveResourceScope(resolveDeploymentIdentity(viteRoot, options.name, process.env.WRANGLER_CI_OVERRIDE_NAME), projectRoot, plan.host),
+      resolveCloudflareNames(resolveDeploymentIdentity(viteRoot, options.name, workersBuildsName), projectRoot, workersBuildsName).resourceScope,
       () => usesOnlyPostgresDatabases(databaseDefinitionRoot, databaseDefinitionDirs),
       explicitWranglerD1Bindings(nuxt.options.nitro, readProjectWranglerConfig(viteRoot)),
       !requireOptionalOwner(ownerModules.databaseConfig, "database").discoverDatabaseDefinitions(databaseDefinitionRoot, { serverDirs: databaseDefinitionDirs }).length,

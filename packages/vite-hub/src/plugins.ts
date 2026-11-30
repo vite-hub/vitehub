@@ -1,5 +1,4 @@
 import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
-import { readLinkedProjectName } from "./internal/linked-project.ts"
 import { applyCacheStorage, resolveCacheStorage, type CacheOptions } from "./cache-storage.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { invariant } from "@vite-hub/internal/invariant"
@@ -40,6 +39,7 @@ import { assertViteHubOptionKeys } from "./removed-options.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { disabledRedisDriver, disabledUpstashDriver, hasRedisStore, hasUpstashStore, redisDriverSpecifier, upstashDriverSpecifier } from "./internal/kv-runtime.ts"
 import { generatedModules } from "./internal/generated-modules.ts"
+import { readLinkedProject } from "./internal/linked-project.ts"
 import { agentChannelEnvPlugin } from "./agent-channel-env.ts"
 import { agentInvocationsVitePlugin } from "./agent-invocations-vite.ts"
 import { devDefinesVitePlugin } from "./dev-defines-vite.ts"
@@ -819,9 +819,13 @@ export function resolveDeploymentIdentity(
   }
 }
 
-export function resolveResourceScope(identity: DeploymentIdentity, projectRoot: string, host: ViteHubHost): string {
-  if (identity.source === "WRANGLER_CI_OVERRIDE_NAME") return identity.name
-  return normalizeDeploymentName(readLinkedProjectName(projectRoot, host)) ?? identity.name
+export function resolveCloudflareNames(identity: DeploymentIdentity, projectRoot: string, workersBuildsName: string | undefined): { worker: string | undefined, resourceScope: string } {
+  const worker = workersBuildsName?.trim()
+  if (worker) return { worker, resourceScope: identity.name }
+  const linked = readLinkedProject(projectRoot, "cloudflare")
+  if (!linked) return { worker: undefined, resourceScope: identity.name }
+  const linkedScope = linked.name === cloudflareResourceScope(identity.name) ? identity.name : linked.name
+  return { worker: linked.name, resourceScope: normalizeDeploymentName(linked.resourceScope ?? linkedScope) ?? identity.name }
 }
 
 function requiredCloudflareSecretNames(registry: EnvRuntimeRegistry): string[] {
@@ -1205,22 +1209,25 @@ function deploymentPlugins(
           for (const service of requestedServices) assertHostService(plan, service)
           // The dev server keeps manual runs working without a wake owner.
           if (building && plan.host === "node") assertNodeScheduleWake(options.schedule)
+          const workersBuildsName = plan.host === "cloudflare" ? process.env.WRANGLER_CI_OVERRIDE_NAME : undefined
           const identity = resolveDeploymentIdentity(
             typeof config.root === "string" ? config.root : undefined,
             options.name,
-            plan.host === "cloudflare" ? process.env.WRANGLER_CI_OVERRIDE_NAME : undefined,
+            workersBuildsName,
           )
-          const name = identity.name
+          const root = resolve(config.root ?? process.cwd())
+          const projectRoot: unknown = Reflect.get(config, VITEHUB_PROJECT_ROOT)
+          const cloudflareNames = plan.host === "cloudflare"
+            ? resolveCloudflareNames(identity, typeof projectRoot === "string" && projectRoot ? resolve(projectRoot) : resolveViteHubProjectRoot(root), workersBuildsName)
+            : undefined
+          const name = cloudflareNames?.resourceScope ?? identity.name
           const resolvedDatabase = getResolvedFeatureOptions<Exclude<DatabaseOptions, false> & { nuxtHostResource?: true, nuxtServerDirs?: string[] }>(config, "database")
           const nuxtHostBinding = resolvedDatabase?.nuxtHostResource && resolvedDatabase.binding !== undefined
-          if (plan.host === "cloudflare" && options.database && !nuxtHostBinding) {
+          if (cloudflareNames && options.database && !nuxtHostBinding) {
             const database = resolvedDatabase ?? (options.database === true ? {} : options.database)
-            const databaseRoot = resolve(config.root ?? process.cwd(), database.projectRoot ?? ".")
-            const root = resolve(config.root ?? process.cwd())
-            const projectRoot: unknown = Reflect.get(config, VITEHUB_PROJECT_ROOT)
-            const scope = resolveResourceScope(identity, typeof projectRoot === "string" ? projectRoot : resolveViteHubProjectRoot(root), plan.host)
+            const databaseRoot = resolve(root, database.projectRoot ?? ".")
             const externalBindings = explicitWranglerD1Bindings(Reflect.get(config, "nitro"), readProjectWranglerConfig(root))
-            setResolvedFeatureOptions(config, "database", withCloudflareD1Default(database, scope, () => usesOnlyPostgresDatabases(databaseRoot, resolvedDatabase?.nuxtServerDirs), externalBindings))
+            setResolvedFeatureOptions(config, "database", withCloudflareD1Default(database, name, () => usesOnlyPostgresDatabases(databaseRoot, resolvedDatabase?.nuxtServerDirs), externalBindings))
           }
           const configuredQueue = queueConfigObject(options.queue)
           if (requestedServices.includes("queue") && plan.services.queue.supported && (options.queue === true || configuredQueue)) {
@@ -1272,7 +1279,8 @@ function deploymentPlugins(
             if (building) nitro.modules = [...(Array.isArray(nitro.modules) ? nitro.modules : []), cloudflareEntryExportsModule]
             const cloudflare = cloneRecord(nitro.cloudflare)
             const wrangler = cloneRecord(cloudflare.wrangler)
-            if (typeof wrangler.name !== "string") wrangler.name = cloudflareResourceScope(name)
+            if (cloudflareNames?.worker) wrangler.name = cloudflareNames.worker
+            else if (typeof wrangler.name !== "string") wrangler.name = cloudflareResourceScope(name)
             // Nitro reads the project wrangler file from its root, which is the Vite root. Its keys lose to this config.
             const project = readProjectWranglerConfig(resolve(config.root ?? process.cwd()))
             // Workers keep no logs without `observability`. An explicit value in either config wins, also `enabled: false`.
