@@ -233,10 +233,12 @@ For a recurring run, call `startWorkflow()` from a [Schedule](https://vitehub.de
 Set `concurrency` on the Workflow to let at most that number of its runs execute at the same time, on all servers. A Queue `concurrency` only limits starts.
 
 ```ts
-export default defineWorkflow({
+import { defineWorkflow } from "@vite-hub/workflow";
+
+export default defineWorkflow<{ pullRequest: number }>({
   concurrency: 3,
-  handler: async ({ payload, steps }) => await steps.review(payload),
-})
+  handler: async ({ payload }) => ({ reviewed: payload.pullRequest }),
+});
 ```
 
 A run that finds no free place sleeps before its handler and tries again, after 1 second and then after up to 60 seconds. A run that ends without freeing its place loses it at the next try.
