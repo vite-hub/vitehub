@@ -285,7 +285,7 @@ function transformFile(file, tags, report) {
       const start = startTag(node, code, mapper)
       edits.push({ start: node.loc.start.offset, end: start.end, text: start.text })
       if (!start.selfClosing) {
-        const closing = code.lastIndexOf(`</${node.tag}`, node.loc.end.offset)
+        const closing = code.lastIndexOf(`</${node.tag}`, node.loc.end.offset - 1)
         edits.push({ start: closing, end: closing + 2 + node.tag.length, text: `</${mapper.component}` })
       }
       components.add(mapper.component)

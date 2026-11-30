@@ -1,12 +1,11 @@
-import { execFile } from "node:child_process"
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { promisify } from "node:util"
 
 import { expect, it } from "vitest"
 
-it("maps the Nuxt UI form props to the Console form components and skips what it cannot map", async () => {
+it("maps the Nuxt UI form props to the Console form components and skips what it cannot map", () => {
   const root = mkdtempSync(join(tmpdir(), "console-forms-codemod-"))
   try {
     const components = join(root, "packages/vite-hub/src/console/runtime/components")
@@ -28,6 +27,7 @@ const items = ["a", "b"];
   <UFormField label="Name" name="name" :error="error" :ui="{ error: error ? undefined : 'mt-0' }">
     <UInput v-model="name" :highlight="Boolean(error)" :color="error ? 'error' : undefined" :ui="{ base: 'font-mono' }" autofocus />
   </UFormField>
+  <UFormField label="Outer"><UFormField label="Inner"><UInput /></UFormField></UFormField>
   <UInput v-model="name" leading-icon="i-lucide-search" />
   <USelectMenu v-model="name" :items="items" value-key="value" :search-input="{ placeholder: 'Find a team' }" create-item />
   <USelect v-model="name" :items="items" :content="{ align: 'end' }" />
@@ -44,10 +44,23 @@ const items = ["a", "b"];
 </template>
 `)
 
-    const { stdout } = await promisify(execFile)(process.execPath, [script, "UFormField", "UInput", "USelect", "USelectMenu", "URadioGroup", "UPopover"])
+    const log = join(root, "report.txt")
+    const stdoutFd = openSync(log, "w")
+    try {
+      const result = spawnSync(process.execPath, [script, "UFormField", "UInput", "USelect", "USelectMenu", "URadioGroup", "UPopover"], {
+        stdio: ["ignore", stdoutFd, "inherit"],
+      })
+      if (result.error) throw result.error
+      expect(result.status).toBe(0)
+    }
+    finally {
+      closeSync(stdoutFd)
+    }
+    const stdout = readFileSync(log, "utf8")
     const output = readFileSync(file, "utf8")
     expect(output).toContain(`<ConsoleField label="Name" :error="error">`)
     expect(output).toContain(`</ConsoleField>`)
+    expect(output).toContain(`<ConsoleField label="Outer"><ConsoleField label="Inner"><ConsoleInput /></ConsoleField></ConsoleField>`)
     expect(output).toContain(`<ConsoleInput v-model="name" :invalid="Boolean(error)" input-class="font-mono" autofocus />`)
     expect(output).toContain(`<UInput v-model="name" leading-icon="i-lucide-search" />`)
     expect(output).toContain(`<ConsoleSelect v-model="name" :items="items" search="Find a team" create />`)
