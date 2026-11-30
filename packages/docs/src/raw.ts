@@ -812,6 +812,7 @@ const presentationDirectives = new Set([
   "collapsible",
   "code-tree",
   "component-preview",
+  "copy-prompt",
   "correct",
   "example",
   "examples",

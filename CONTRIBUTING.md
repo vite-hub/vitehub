@@ -110,7 +110,7 @@ Package typechecks use the pinned `tsrs` Rust port of TypeScript in its default 
 
 Root contracts do not include package tests. The full local gate does not replace provider runtime or browser checks. Read [CI](.github/workflows/ci.yml) for checks enabled on each event and the [live smoke workflow](.github/workflows/live-smoke.yml) for external-service requirements. Do not run live tasks without authorization.
 
-A push to `main` deploys the docs site to vitehub.dev after all repository verification jobs pass. Scheduled and manual live-smoke runs test the newest `main` commit with successful CI from the last 48 hours, and fail when there is none. The `docs-deploy` job uses the Cloudflare token of the `Production` environment. `vp run --filter vitehub-docs deploy:cloudflare` remains the manual path.
+A push to `main` deploys the docs site to vitehub.dev after all repository verification jobs pass. Scheduled and manual live-smoke runs test the newest `main` commit with successful CI from the last 48 hours, and fail when there is none. The `docs-deploy` job uses the Cloudflare token of the `Production` environment. It builds the registry code examples using the dependencies named in the published manifests, not workspace tarballs. If the UI engine exports are not on npm yet, release them before deploying. For a manual deployment, run `REGISTRY_PUBLISHED=1 node --test --test-timeout=600000 test/registry-install/install.mjs` before `vp run --filter vitehub-docs deploy:cloudflare`.
 
 The [Console playground](playground/console/README.md) exercises the real UI with synthetic data. It cannot prove invocation execution, persistence, or provider behavior. For a Console runtime change, also exercise the real route and runtime with a local consumer.
 
@@ -188,7 +188,7 @@ Agents get each page as raw Markdown at `/raw/<page>.md`, in llms-full.txt, and 
 
 ```md
 ::agent-only
-Run `pnpm vitehub schedule run weekday-report` to start a Schedule Definition with `manual: true`, the same run that the Console button starts.
+Run `pnpm vitehub schedule run weekday-report` to start a Static Schedule Definition now, the same run that the Console button starts.
 ::
 ```
 
@@ -249,7 +249,7 @@ The fix is complete when the consumer works without the patch. Retire combined p
 
 - Make interface, layout, and copy changes directly. Create a mock only when the task asks for one.
 - When T3 Code is the named reference, inspect its current source and screenshots. Do not copy it from memory.
-- Use Nuxt UI components when they fit. Match ViteHub's compact spacing and T3 Code's interaction patterns.
+- Build new app UI on ui-sdk parts (`@ui-sdk/vue`) and the kit tokens (`@vite-hub/kit/styles/tokens.css`). Do not add `@nuxt/ui` or `reka-ui` to a new app. The Console and the docs site still use Nuxt UI until they move. Match ViteHub's compact spacing and T3 Code's interaction patterns.
 - Prefer dense layouts, small icons, minimal copy, a near black page in dark mode (the tokens of `@vite-hub/ui/theme.css`), white primary text, and few borders.
 - Avoid decorative cards, pills, shadows, and subtitle rows.
 - Avoid continuously repainting animations such as pulse, shimmer, blur, and spinning loaders.
