@@ -25,5 +25,5 @@ Each form gives the Agent one tool, `ask_<name>`. `forms()` checks each entry:
 
 ## Related
 
-- [Ask a person to fill in a form](/docs/agents/channels#ask-a-person-to-fill-in-a-form)
+- [Ask a person to fill in a form](/docs/agents/channel-attachments-forms#ask-a-person-to-fill-in-a-form)
 - [One schema on every surface](/docs/forms/server-api)

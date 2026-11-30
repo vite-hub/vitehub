@@ -1,5 +1,5 @@
 import { computed, defineComponent, h, onBeforeUnmount, onBeforeUpdate, onMounted, onUpdated, type PropType, ref } from "vue";
-import { RollNumber } from "../components/motion.ts";
+import { type MotionRenderProps, RollNumber } from "../components/motion.ts";
 import { useViteHubUIIcons } from "../config.ts";
 import { createMotionList, type MotionList } from "../motion/list.ts";
 import { travel } from "../motion/helpers/travel.ts";
@@ -13,12 +13,11 @@ export interface CommentStackImage {
   url: string;
 }
 
-// How long the fan stays open after the pointer leaves it, so a pointer that slips off a card doesn't close it.
 const closeDelay = 250;
 
 /**
  * The pictures of a comment box as one stack of cards beside the text, with their count. Hover or focus fans them out
- * above the box, where each card opens full size and has its Remove button. A tap on the stack fans it out too.
+ * above the box or below it if there is more room there, with a Remove button on each card. A tap fans it out too.
  *
  * A new picture comes out of `origin`, such as the text for a paste or the attach button for a pick, and the others
  * move to make room (docs/design/motion.md, "Items are added, removed, or reordered"). The fan travels each card from
@@ -28,9 +27,7 @@ export const CommentImageStack = defineComponent({
   name: "CommentImageStack",
   props: {
     images: { required: true, type: Array as PropType<readonly CommentStackImage[]> },
-    /** The pictures can't be removed, such as while the comment is sent. */
     disabled: { default: false, type: Boolean },
-    /** Where the next new picture comes from. Read once for each change of `images`. */
     origin: { type: Function as PropType<() => Element | null | undefined> },
   },
   emits: ["remove"],
@@ -40,16 +37,13 @@ export const CommentImageStack = defineComponent({
     const root = ref<HTMLElement>();
     const cards = ref<HTMLElement>();
     const fanned = ref(false);
-    const bounds = ref({ left: 0, width: 0, scrollable: false });
+    const bounds = ref({ left: 0, width: 0, scrollable: false, below: false });
     let observer: ResizeObserver | undefined;
     let list: MotionList | undefined;
     let closer: ReturnType<typeof setTimeout> | undefined;
-    // The pointer opened the fan, so a click on the stack under it keeps the fan open instead of folding it.
     let hovered = false;
     let focused = false;
-    // Esc gives the focus back to the toggle, which must not fan the cards out again.
     let refocus = false;
-    // The places of the cards before the fan opens or closes. The update after that travels each card from it.
     let fanFrom: Map<HTMLElement, DOMRect> | undefined;
 
     const cardElements = () => [...(cards.value?.children ?? [])].filter((child): child is HTMLElement => child instanceof HTMLElement && child.hasAttribute("data-key") && !child.hasAttribute("data-motion-ghost"));
@@ -61,11 +55,13 @@ export const CommentImageStack = defineComponent({
       const left = Math.max(0, rect.left);
       const documentRoot = stack.ownerDocument.documentElement;
       const width = Math.max(0, Math.min(documentRoot.clientWidth, rect.right) - left);
-      const offset = left - stack.getBoundingClientRect().left;
+      const stackRect = stack.getBoundingClientRect();
+      const offset = left - stackRect.left;
       const rem = Number.parseFloat(getComputedStyle(documentRoot).fontSize) || 16;
       const scrollable = width < (props.images.length * 4 + 0.5) * rem;
-      if (bounds.value.left !== offset || bounds.value.width !== width || bounds.value.scrollable !== scrollable) {
-        bounds.value = { left: offset, width, scrollable };
+      const below = stackRect.top < 4.5 * rem && documentRoot.clientHeight - stackRect.bottom > stackRect.top;
+      if (bounds.value.left !== offset || bounds.value.width !== width || bounds.value.scrollable !== scrollable || bounds.value.below !== below) {
+        bounds.value = { left: offset, width, scrollable, below };
       }
     }
     function setFanned(value: boolean) {
@@ -119,7 +115,6 @@ export const CommentImageStack = defineComponent({
         {
           "data-fanned": fanned.value ? "true" : undefined,
           "data-slot": "comment-image-stack",
-          // Only the keyboard fans out on focus: a click focuses the toggle too, and the click fans out itself.
           onFocusin: (event: FocusEvent) => {
             focused = true;
             if (refocus) return;
@@ -130,7 +125,6 @@ export const CommentImageStack = defineComponent({
             focused = false;
             closeSoon();
           },
-          // Esc folds the fan first, and leaves the box and its text alone.
           onKeydown: (event: KeyboardEvent) => {
             if (event.key !== "Escape" || !fanned.value) return;
             event.preventDefault();
@@ -165,14 +159,13 @@ export const CommentImageStack = defineComponent({
           }),
           h(
             "div",
-            { "data-slot": "comment-image-stack-cards", "data-scrollable": fanned.value && bounds.value.scrollable ? "true" : undefined, ref: cards },
+            { "data-slot": "comment-image-stack-cards", "data-scrollable": fanned.value && bounds.value.scrollable ? "true" : undefined, "data-below": bounds.value.below ? "" : undefined, ref: cards },
             props.images.map((image, index) =>
               h(
                 "div",
                 {
                   "data-key": image.key,
                   "data-slot": "comment-image-stack-card",
-                  // The stack hides the cards behind the toggle, so a click on it fans them out instead of opening one.
                   inert: fanned.value ? undefined : true,
                   key: image.key,
                   style: { "--vh-stack-depth": count - 1 - index },
@@ -194,7 +187,9 @@ export const CommentImageStack = defineComponent({
               ),
             ),
           ),
-          count > 1 ? h(RollNumber, { "aria-hidden": "true", "data-slot": "comment-image-stack-count", value: count }) : null,
+          count > 1
+            ? h(RollNumber, { value: count }, { render: ({ props: number, children }: MotionRenderProps) => h("span", { ...number, "aria-hidden": "true", "data-slot": "comment-image-stack-count" }, [children]) })
+            : null,
         ],
       );
     };

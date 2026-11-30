@@ -7,13 +7,12 @@ declare module "#vitehub/env/public" {
 declare module "#vitehub/env/server" {
   export interface ServerEnv extends Record<string, unknown> {}
   export function describeServerEnv(): import("@vite-hub/env").ServerEnvDescription
-  export interface ServerEnvInspectionEntry {
-    masked: boolean
-    path?: string
-    provider?: string
-    required: boolean
-    source: "env" | "literal" | "provider"
+  type ServerEnvDescriptionEntry = import("@vite-hub/env").ServerEnvDescriptionEntry
+  export interface ServerEnvInspectionEntry extends ServerEnvDescriptionEntry {
+    name?: string
     status: "available" | "defaulted" | "error" | "invalid" | "missing"
+    via?: "canonical" | "conventional"
+    conflict?: true
   }
   export interface ServerEnvInspection {
     entries: readonly ServerEnvInspectionEntry[]

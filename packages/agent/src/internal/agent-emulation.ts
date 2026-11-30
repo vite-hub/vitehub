@@ -6,7 +6,7 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { readHostEnv } from "./builtin-env.ts"
 
 import type { AiGatewayLanguageModelRoute } from "@vite-hub/gateways/internal"
-import type { LanguageModelV4 } from "@ai-sdk/provider"
+import type { LanguageModelV4, LanguageModelV4CallOptions } from "@ai-sdk/provider"
 import type { BuiltInEnvContext } from "./builtin-env.ts"
 
 declare global {
@@ -21,6 +21,8 @@ export const modelEmulationEnv = "VITEHUB_MODELS"
 
 /** The host variable with the origin of the AI emulator. */
 export const emulatorUrlEnv = "VITEHUB_EMULATE_URL"
+
+export const devModelFallbackUrlEnv = "VITEHUB_DEV_MODEL_FALLBACK_URL"
 
 /** The gateway name that Invocation and inspection metadata show for an emulated model. */
 export const emulatedGateway = "emulate"
@@ -78,6 +80,19 @@ export function emulatorUrl(context: BuiltInEnvContext = {}): string | undefined
   return typeof url === "string" ? url : undefined
 }
 
+export function devModelFallbackUrl(context: BuiltInEnvContext = {}): string | undefined {
+  const host = hostContext(context)
+  if (isProduction(host)) return
+  const url = readHostEnv([devModelFallbackUrlEnv], host)
+  return typeof url === "string" ? url : undefined
+}
+
+export function missingKeyEmulatorUrl(context: BuiltInEnvContext = {}): string | undefined {
+  const host = hostContext(context)
+  if (readHostEnv(["VERCEL_OIDC_TOKEN"], host)) return
+  return devModelFallbackUrl(host)
+}
+
 /** The route of a model from `languageModel()` or the ChatGPT plan, or undefined for any other model object. */
 export function languageModelRoute(model: unknown): AiGatewayLanguageModelRoute | undefined {
   if (typeof model !== "object" || model === null) return
@@ -97,11 +112,51 @@ export function emulatedModelApi(id: string): ModelApi {
   return "chat"
 }
 
-/** A model that sends its requests to the AI emulator at `emulatorUrl()`. */
-export async function emulatedLanguageModel(modelId: string, api: ModelApi, context: BuiltInEnvContext): Promise<LanguageModelV4> {
+function wholeWordIndex(text: string, name: string): number {
+  const word = /[\w-]/
+  for (let index = text.indexOf(name); index !== -1; index = text.indexOf(name, index + 1)) {
+    if (!word.test(text[index - 1] ?? "") && !word.test(text[index + name.length] ?? "")) return index
+  }
+  return -1
+}
+
+/**
+ * The call options with the tool that the latest user message names forced, so the emulator calls it with arguments
+ * from its input schema. It acts only when the prompt ends with a user message, the call sets no tool choice of its
+ * own, and a function tool name stands in the text as a whole word. The tool named first wins.
+ */
+export function withNamedToolChoice(options: LanguageModelV4CallOptions): LanguageModelV4CallOptions {
+  if (options.toolChoice && options.toolChoice.type !== "auto") return options
+  const last = options.prompt.at(-1)
+  if (last?.role !== "user") return options
+  const text = last.content.map(part => part.type === "text" ? part.text : "").join("\n")
+  let named: { name: string, index: number } | undefined
+  for (const tool of options.tools ?? []) {
+    if (tool.type !== "function") continue
+    const index = wholeWordIndex(text, tool.name)
+    if (index !== -1 && (!named || index < named.index)) named = { name: tool.name, index }
+  }
+  return named ? { ...options, toolChoice: { type: "tool", toolName: named.name } } : options
+}
+
+/**
+ * A model that sends its requests to the AI emulator at `emulatorUrl()`. When the latest user message names a tool,
+ * the emulator calls that tool, unless a rule matches first.
+ */
+export async function emulatedLanguageModel(modelId: string, api: ModelApi, context: BuiltInEnvContext, url = emulatorUrl(context)): Promise<LanguageModelV4> {
   const { languageModel } = await import("@vite-hub/gateways/ai-sdk")
-  const url = emulatorUrl(context)
-  return languageModel(emulate(url ? { url } : {}), modelId, { api })
+  const model = languageModel(emulate(url ? { url } : {}), modelId, { api })
+  const emulated: LanguageModelV4 = {
+    specificationVersion: model.specificationVersion,
+    provider: model.provider,
+    modelId: model.modelId,
+    get supportedUrls() {
+      return model.supportedUrls
+    },
+    doGenerate: options => model.doGenerate(withNamedToolChoice(options)),
+    doStream: options => model.doStream(withNamedToolChoice(options)),
+  }
+  return Object.defineProperty(emulated, aiGatewayLanguageModel, { value: languageModelRoute(model) })
 }
 
 /**

@@ -9,9 +9,9 @@ vi.mock("#vitehub/schedule/registry", async () => {
   const { defineSchedule } = await import("../src/definition.ts")
   return {
     default: {
-      cron: async () => ({ default: defineSchedule({ cron: "0 9 * * *", handler: () => {} }) }),
-      invalid: async () => ({ default: defineSchedule({ cron: "0 9 * * *", handler, manual: true, timeZone: "Not/AZone" }) }),
-      report: async () => ({ default: defineSchedule({ cron: "0 9 * * *", handler, manual: true }) }),
+      invalid: async () => ({ default: defineSchedule({ cron: "0 9 * * *", handler, timeZone: "Not/AZone" }) }),
+      locked: async () => ({ default: defineSchedule({ cron: "0 9 * * *", handler: () => {}, manual: false }) }),
+      report: async () => ({ default: defineSchedule({ cron: "0 9 * * *", handler }) }),
     },
   }
 })
@@ -22,7 +22,7 @@ afterEach(() => {
 })
 
 describe("runSchedule() from the Schedule root", () => {
-  it("runs a manual Definition of the generated registry without a registry argument", async () => {
+  it("runs a Definition of the generated registry without manual or a registry argument", async () => {
     const [error, run] = await runSchedule("report", { scheduledAt: "2026-01-31T23:59:00Z" })
 
     expect(error).toBeUndefined()
@@ -33,9 +33,9 @@ describe("runSchedule() from the Schedule root", () => {
     expect(await getScheduleRunStore().getRun(run.id)).toEqual(run)
   })
 
-  it("rejects names outside the generated registry and Definitions without manual: true", async () => {
+  it("rejects names outside the generated registry and Definitions with manual: false", async () => {
     await expect(runSchedule("missing")).rejects.toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND" })
-    await expect(runSchedule("cron")).rejects.toMatchObject({ code: "SCHEDULE_MANUAL_RUN_DISABLED" })
+    await expect(runSchedule("locked")).rejects.toMatchObject({ code: "SCHEDULE_MANUAL_RUN_DISABLED" })
     // @ts-expect-error The registry is no longer an option.
     await runSchedule("report", { registry: {} })
     expect(handler).toHaveBeenCalledOnce()
