@@ -30,6 +30,17 @@ async function readLink(root: string): Promise<Record<string, unknown>> {
 }
 
 describe("vitehub deploy on Cloudflare", () => {
+  it("updates an existing .gitignore for an already linked project", async () => {
+    const link = JSON.stringify({ account: { id: "acc-1" }, host: "cloudflare", linkedAt: "", project: { name: "my-app" }, schemaVersion: 1, verified: true })
+    const root = await builtProject("cloudflare", { ".gitignore": ".output\n.vitehub\n", ".vitehub/link.json": link })
+    const hosts = await fakeHosts(cloudflareEnv)
+    const result = await deploy(["--no-build", "--yes"], root, hosts.env)
+
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
+    expect(await readFile(join(root, ".gitignore"), "utf8")).toBe(".output\n.vitehub\n.wrangler\n")
+    expect(await readFile(join(root, ".vitehub/link.json"), "utf8")).toBe(link)
+  })
+
   it("runs the deploy that the build wrote, and records the host project", async () => {
     const root = await builtProject("cloudflare")
     const hosts = await fakeHosts(cloudflareEnv)

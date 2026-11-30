@@ -238,7 +238,6 @@ async function recordLink(root: string, host: DeployHost, result: DeployResult, 
     verified: false,
     linkedAt: new Date().toISOString(),
   })
-  await ensureViteHubGitignore(root)
 }
 
 function writeDeployed(output: SetupDeployOutput, name: string, context: ViteHubCliContext): void {
@@ -344,7 +343,10 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
   const checkPaths = args.check ? output.deploy.check : []
   const previous = checkPaths.length && !args.preview && !args.temporary ? await previousDeployment(project.root, link, credentials, context, run) : undefined
   let result = await adapter.deploy()
-  if (!savedLink && !args.temporary) await recordLink(project.root, host, result, projectName)
+  if (!args.temporary) {
+    if (!savedLink) await recordLink(project.root, host, result, projectName)
+    await ensureViteHubGitignore(project.root, host)
+  }
   const consoleDeploy = availableConsole && !args.preview ? await deployConsole(availableConsole, result, { context, deployContext, host, onHost: env.onHost, projectName }) : undefined
   if (consoleDeploy) result = consoleDeploy.result
   const linkedConsole = consoleDeploy?.output
