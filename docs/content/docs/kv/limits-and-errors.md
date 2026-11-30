@@ -127,7 +127,7 @@ The serialized value is larger than 25 MiB, the Cloudflare KV limit. Store large
 
 ### KV_DATABASE_UNAVAILABLE
 
-A `database` store cannot reach its Database. Add a [Database Definition](/docs/database/configure) for the name in `database` (default `"default"` uses `server/databases/default.ts`). The driver needs Postgres, libSQL, or a native D1 binding or session. It does not support D1 over HTTP, including with `remote: true` in development. Use a supported client or select another KV driver.
+A `database` store cannot reach its Database. Add a [Database Definition](/docs/database/configure) for the name in `database` (default `"default"` uses `server/databases/default.ts`). The driver needs Postgres (postgres.js, node-postgres, or PGlite), libSQL, or a native D1 binding or session. It does not support D1 over HTTP, including with `remote: true` in development. Use a supported client or select another KV driver.
 
 ### KV_DENO_KV_UNAVAILABLE
 

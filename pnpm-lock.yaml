@@ -3177,12 +3177,18 @@ importers:
         specifier: catalog:runtime
         version: 1.5.0(typescript@6.0.3)
     devDependencies:
+      '@electric-sql/pglite':
+        specifier: catalog:database
+        version: 0.5.17
       '@libsql/client':
         specifier: catalog:database
         version: 0.18.0
       '@types/node':
         specifier: catalog:tooling
         version: 24.19.2
+      '@types/pg':
+        specifier: catalog:database
+        version: 8.23.1
       '@types/proper-lockfile':
         specifier: 'catalog:'
         version: 4.1.4
@@ -3198,6 +3204,9 @@ importers:
       ofetch:
         specifier: catalog:unjs
         version: 1.5.1
+      pg:
+        specifier: catalog:database
+        version: 8.23.1
       postgres:
         specifier: catalog:database
         version: 3.4.9

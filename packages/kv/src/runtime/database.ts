@@ -23,8 +23,12 @@ export interface KVSqlClient {
 /** The databases of the app, as `@vite-hub/database/runtime/registry` exports them. */
 export type KVDatabases = Record<string, { db: object } | undefined>
 
-interface PostgresClient {
+interface PostgresJsClient {
   unsafe(sql: string, params: KVSqlParam[]): Promise<readonly Record<string, unknown>[]>
+}
+
+interface NodePostgresOrPgliteClient {
+  query(sql: string, params: KVSqlParam[]): Promise<{ rows: readonly Record<string, unknown>[] }>
 }
 
 interface LibsqlClient {
@@ -38,12 +42,14 @@ interface D1Client {
 
 const d1MaxParams = 100
 
+const postgresConnectionUrl = Symbol.for("vitehub.database.postgres.connection-url")
+
 function hasMethod(value: unknown, name: string): boolean {
   if ((typeof value !== "object" || value === null) && typeof value !== "function") return false
   return typeof Reflect.get(value, name) === "function"
 }
 
-function isPostgresClient(value: unknown): value is PostgresClient {
+function isPostgresJsClient(value: unknown): value is PostgresJsClient {
   return hasMethod(value, "unsafe")
 }
 
@@ -55,26 +61,48 @@ function isLibsqlClient(value: unknown): value is LibsqlClient {
   return hasMethod(value, "execute")
 }
 
-async function runStatement(client: unknown, database: string, sql: string, params: KVSqlParam[]): Promise<readonly Record<string, unknown>[]> {
-  if (isPostgresClient(client)) return await client.unsafe(sql, params)
-  if (isD1Client(client)) return (await client.prepare(sql).bind(...params).all()).results ?? []
-  if (isLibsqlClient(client)) return (await client.execute({ sql, args: params })).rows
-  throw kvErrorDiagnostics.KV_DATABASE_UNAVAILABLE({ database, problem: "unsupported" })
+function isNodePostgresOrPgliteClient(value: unknown): value is NodePostgresOrPgliteClient {
+  return hasMethod(value, "query")
+}
+
+type SqlClient =
+  | { kind: "postgres.js", client: PostgresJsClient }
+  | { kind: "d1", client: D1Client }
+  | { kind: "libsql", client: LibsqlClient }
+  | { kind: "node-postgres-or-pglite", client: NodePostgresOrPgliteClient }
+
+function sqlClient(value: unknown): SqlClient | undefined {
+  if (isPostgresJsClient(value)) return { kind: "postgres.js", client: value }
+  if (isD1Client(value)) return { kind: "d1", client: value }
+  if (isLibsqlClient(value)) return { kind: "libsql", client: value }
+  if (isNodePostgresOrPgliteClient(value)) return { kind: "node-postgres-or-pglite", client: value }
+}
+
+async function runStatement(value: unknown, database: string, sql: string, params: KVSqlParam[]): Promise<readonly Record<string, unknown>[]> {
+  const target = sqlClient(value)
+  switch (target?.kind) {
+    case "postgres.js": return await target.client.unsafe(sql, params)
+    case "d1": return (await target.client.prepare(sql).bind(...params).all()).results ?? []
+    case "libsql": return (await target.client.execute({ sql, args: params })).rows
+    case "node-postgres-or-pglite": return (await target.client.query(sql, params)).rows
+    case undefined: throw kvErrorDiagnostics.KV_DATABASE_UNAVAILABLE({ database, problem: "unsupported" })
+  }
 }
 
 /**
- * A SQL client over the Drizzle database of the app: Postgres, libSQL, or a D1 binding. It reads `$client` on each
- * query, because a Postgres Database on Cloudflare has a client per request.
+ * A SQL client over the Drizzle database of the app: postgres.js, node-postgres, PGlite, libSQL, or a D1 binding. The
+ * Database gives the dialect. It reads `$client` on each query, because a Postgres Database on Cloudflare has a client
+ * per request.
  */
 export function kvSqlClientFromDatabase(db: object, database: string): KVSqlClient {
   const client = (): unknown => Reflect.get(db, "$client")
-  const first = client()
-  if (!isPostgresClient(first) && !isD1Client(first) && !isLibsqlClient(first)) {
-    throw kvErrorDiagnostics.KV_DATABASE_UNAVAILABLE({ database, problem: "unsupported" })
-  }
+  const kind = sqlClient(client())?.kind
+  if (!kind) throw kvErrorDiagnostics.KV_DATABASE_UNAVAILABLE({ database, problem: "unsupported" })
+  const isPostgresDatabase = typeof Reflect.get(db, postgresConnectionUrl) === "function"
+  const postgresql = isPostgresDatabase || kind === "postgres.js" || kind === "node-postgres-or-pglite"
   return {
-    dialect: isPostgresClient(first) ? "postgresql" : "sqlite",
-    ...(isD1Client(first) ? { maxParams: d1MaxParams } : {}),
+    dialect: postgresql ? "postgresql" : "sqlite",
+    ...(kind === "d1" ? { maxParams: d1MaxParams } : {}),
     query: (sql, params) => runStatement(client(), database, sql, params),
   }
 }
@@ -103,8 +131,8 @@ function decodeCursor(cursor: string | undefined): string | undefined {
 
 /**
  * KV in a table of the app's Database. Each atomic operation is one statement, so two servers that write one key at
- * the same time get one winner. Expiry uses the clock of the Database. Works on Postgres and on SQLite 3.35 or later,
- * such as libSQL.
+ * the same time get one winner. Expiry uses the clock of the Database. Works on Postgres (postgres.js, node-postgres,
+ * and PGlite) and on SQLite 3.35 or later, such as libSQL.
  */
 export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreConfig, connect: () => Promise<KVSqlClient>): KVRuntimeDriver {
   const table = kvTable
