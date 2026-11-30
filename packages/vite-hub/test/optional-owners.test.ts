@@ -40,6 +40,13 @@ it("installs every package that it names, also one that another dependency provi
   expect(missingFeaturePackagesError(["console agents"]).message).toContain('The console agents feature needs @libsql/client, drizzle-orm. Install them in your app with: pnpm add @libsql/client "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"')
 })
 
+it("leaves out the packages that are already installed", () => {
+  const error = missingFeaturePackagesError(["sandboxTask"], { sandboxTask: ["@vercel/sandbox"] }, (_feature, packageName) => packageName === "@vite-hub/sandbox")
+  expect(error.message).toContain("The sandboxTask feature needs @vercel/sandbox. Install them in your app with: pnpm add @vercel/sandbox")
+  expect(error.message).not.toContain("@vite-hub/sandbox")
+  expect(error.fix).toContain("restart the dev server or start the build again")
+})
+
 it.each([
   ["blob", "@vite-hub/blob"],
   ["kv", "@vite-hub/kv"],
@@ -428,7 +435,7 @@ describe("host packages", () => {
       functions.stop()
     }
     expect(viteHubErrorDiagnostics.VITE_HUB_R0136.is(error)).toBe(true)
-    expect(error).toHaveProperty("message", "[vitehub] The workflow feature needs @vite-hub/workflow, @vercel/functions. Install them in your app with: pnpm add @vite-hub/workflow @vercel/functions")
+    expect(error).toHaveProperty("message", "[vitehub] The workflow feature needs @vercel/functions. Install them in your app with: pnpm add @vercel/functions")
   })
 
   it("resolves a host SDK from the owner package that loads it", async () => {
