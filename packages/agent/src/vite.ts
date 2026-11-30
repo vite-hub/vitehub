@@ -1282,6 +1282,45 @@ function listedChannelNames(program: unknown, code: string, file: string): strin
   return [...names]
 }
 
+function inlineChannelNames(program: unknown, code: string, file: string): string[] {
+  const agentOptions = discoverAgentOptionsStarts(code, file)
+  const names = new Set<string>()
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const child of node) visit(child)
+      return
+    }
+    if (node === null || typeof node !== "object") return
+    const value = node as Record<string, unknown>
+    if (isPositionedNode(value) && value.type === "ObjectExpression" && agentOptions.has(value.start)) {
+      for (const property of Array.isArray(value.properties) ? value.properties : []) {
+        if (!isPositionedNode(property) || property.type !== "Property" || nodePropertyName(property) !== "channels") continue
+        if (!isPositionedNode(property.value)) continue
+        const channels = unwrapTypeScriptExpression(property.value)
+        if (channels.type !== "ObjectExpression") continue
+        for (const channel of Array.isArray(channels.properties) ? channels.properties : []) {
+          if (!isPositionedNode(channel) || channel.type !== "Property" || channel.computed === true) continue
+          const name = nodePropertyName(channel)
+          if (typeof name === "string") names.add(name)
+        }
+      }
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (key !== "type" && key !== "start" && key !== "end") visit(child)
+    }
+  }
+  visit(program)
+  return [...names]
+}
+
+function inlineAgentChannelNames(definitions: ReadonlyArray<{ handler: string }>, channelFiles: ReadonlyArray<{ name: string }>): string[] {
+  const files = new Set(channelFiles.map(channel => channel.name))
+  return [...new Set(definitions.flatMap((definition) => {
+    const code = readFileSync(definition.handler, "utf8")
+    return inlineChannelNames(scanModule(code, definition.handler).program, code, definition.handler)
+  }))].filter(name => !files.has(name))
+}
+
 function listedAgentChannelNames(definitions: DiscoveredAgentDefinition[]): Set<string> {
   return new Set(definitions.flatMap((definition) => {
     const code = readFileSync(definition.handler, "utf8")
@@ -1752,9 +1791,11 @@ async function writeAgentRuntimeRegistry(
   // Use a non-cyclic alias reset entry: server internals also import this registry,
   // so their reset re-export can be uninitialized during an internal-first reload.
   await writeFileIfChanged(registryPath, [
-    `import { resetPublicUrlAgentNames } from ${JSON.stringify(agentRuntimeModule("server/registry"))}`,
+    `import { loadInlineAgentChannel, resetPublicUrlAgentNames } from ${JSON.stringify(agentRuntimeModule("server/registry"))}`,
     "resetPublicUrlAgentNames()",
-    `export default {${entries.length ? `\n  ${entries.join(",\n  ")}\n` : ""}}`,
+    `const agents = {${entries.length ? `\n  ${entries.join(",\n  ")}\n` : ""}}`,
+    "export default agents",
+    "export function loadAgentChannel(name) { return loadInlineAgentChannel(agents, name) }",
     `export const metadata = {${generatedAgentIdentityEntries(definitions)}}`,
     `export async function loadAgentHost() {${hostImport ? ` await import(${JSON.stringify(hostImport)}) ` : ""}}`,
     "",
@@ -3062,7 +3103,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     await writeAgentRuntimeRegistry(generatedRoot, registryDefinitions, {
       agentHost: outboundOnly ? generatedOutboundChannelInventory : normalized && hasHostedAgents && normalized.runtime !== "deno" ? generatedAgentHttpRoute : undefined,
     })
-    await writeFileIfChanged(resolve(viteHubProjectRoot(config), generatedAgentNameTypes), renderAgentNameTypes(registryDefinitions))
+    await writeFileIfChanged(resolve(viteHubProjectRoot(config), generatedAgentNameTypes), renderAgentNameTypes(registryDefinitions, inlineAgentChannelNames(registryDefinitions, discoverHostedChannels(config, definitionServerDirs))))
     if (normalized && config.command === "serve") {
       const registryEntry = agentRuntimeModule("server/registry")
       // Standalone hubAgent() also needs the app root in Node-loaded packages. Build the global's name at runtime
@@ -3943,7 +3984,8 @@ export function discoverAgentDefinitionEntries(
 
 /** Writes the discovered Agent names to `.vitehub/types/agents.d.ts`, so `useAgent()` rejects an unknown name. */
 export async function writeAgentNameTypes({ projectRoot, rootDir, serverDirs }: AgentInspectionOptions): Promise<void> {
-  await writeFileIfChanged(resolve(projectRoot, generatedAgentNameTypes), renderAgentNameTypes(discoverAgentDefinitionEntries(rootDir, serverDirs)))
+  const definitions = discoverAgentDefinitionEntries(rootDir, serverDirs)
+  await writeFileIfChanged(resolve(projectRoot, generatedAgentNameTypes), renderAgentNameTypes(definitions, inlineAgentChannelNames(definitions, discoverStandaloneChannels(projectRoot, serverDirs))))
 }
 
 export interface AgentInspectionOptions {
