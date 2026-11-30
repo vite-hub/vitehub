@@ -67,8 +67,10 @@ export interface DefaultAgentInvocationsDatabaseStore {
 export type DefaultAgentInvocationsLibsql = () => Promise<{ openDefaultLibsqlJournal: typeof openDefaultLibsqlJournal }>
 
 export interface DefaultAgentInvocationsOptions {
-  /** The ViteHub project root. A relative `file:` URL and the default file resolve from it. */
+  /** The ViteHub project root. Explicit relative `file:` URLs resolve from it. */
   projectRoot: string
+  /** Resolve the implicit SQLite fallback from the server's working directory instead of `projectRoot`. */
+  defaultFileInCwd?: boolean
   /** A `file:` or libSQL URL. Defaults to `file:.vitehub/data/agent-invocations.sqlite`. `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` overrides it. Workers reject explicit `file:` URLs. */
   databaseUrl?: string
   /** Store the journal in this D1 binding. `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL` selects libSQL instead. */
@@ -142,14 +144,15 @@ function selectTarget(options: Omit<DefaultAgentInvocationsOptions, "observation
     if (url) throw agentDiagnostics.AGENT_R1029()
     return { kind: "memory", url: "memory:" }
   }
-  const beside = url ? undefined : agentJournalBesideState(options.stateUrl, env)
-  return beside ? { kind: "file", ...beside } : { kind: "file", url }
+  if (url) return { kind: "file", url }
+  const beside = agentJournalBesideState(options.stateUrl, env)
+  if (beside) return { kind: "file", ...beside }
+  return options.defaultFileInCwd ? { kind: "file", cwd: true } : { kind: "file" }
 }
 
 async function resolveTarget(projectRoot: string, target: DefaultAgentInvocationsTarget): Promise<DefaultAgentInvocationsLocation & { file?: string }> {
   if (target.kind !== "file") return target.kind === "remote" && target.authToken ? { authToken: target.authToken, url: target.url } : { url: target.url! }
   const { resolveLocalJournalFile } = await import("./default-file.ts")
-  // State opens a relative path from the working directory, so a journal next to it does too.
   return resolveLocalJournalFile(target.cwd ? globalThis.process.cwd() : projectRoot, target.url)
 }
 
