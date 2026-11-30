@@ -164,7 +164,7 @@ The trigger gets the verified webhook as `{ payload, body, request }`, where `pa
 
 The Trigger translates the validated event and adds trusted context. Keep model selection, tools, and execution behavior in the Agent Definition (what `defineAgent()` returns).
 
-When the Channel declares message methods, also return `message`: JSON that identifies the provider message, which hooks use through `event.message`. See [Act on the Channel message in hooks](/docs/agents/channels#act-on-the-channel-message-in-hooks).
+When the Channel declares message methods, also return `message`: JSON that identifies the provider message, which hooks use through `event.message`. See [Act on the Channel message in hooks](/docs/agents/channel-hooks#act-on-the-channel-message-in-hooks).
 
 ### Ignore a webhook
 
@@ -182,7 +182,7 @@ defineChannelTrigger({
 })
 ```
 
-The GitHub Channel uses the same answer for code that runs on pull request comments and reviews. See [Run code on pull request comments and reviews](/docs/agents/channels#run-code-on-pull-request-comments-and-reviews).
+The GitHub Channel uses the same answer for code that runs on pull request comments and reviews. See [Run code on pull request comments and reviews](/docs/agents/pull-request-triggers#run-code-on-pull-request-comments-and-reviews).
 
 Two other helpers answer `{ accepted: false, ok: false, reason }` and start no Invocation.
 
