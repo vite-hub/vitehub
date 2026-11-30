@@ -5,9 +5,11 @@ import { toResultError } from "@vite-hub/runtime"
 import { isRuntimeResponse } from "@vite-hub/runtime/internal/runtime-type"
 import { betterAuth } from "better-auth"
 import { parseUserOutput } from "better-auth/db"
+import { isRecord } from "@vite-hub/internal/object"
 import { HTTPError } from "nitro/h3"
 import { canonicalAccessPath, resolveAuthMountPath } from "../application-path.ts"
 import { normalizeAuthBasePath } from "../shared.ts"
+import { hasRole } from "../roles.ts"
 import { authRequestEvent, unwrapAuthRequest } from "../request.ts"
 import { clientRequestOrigin } from "../client-request.ts"
 import { resolveAuthOptions, trustsProxyHeaders } from "../runtime-options.ts"
@@ -588,11 +590,16 @@ interface RequestSessionRead {
   session: AuthenticationSessionSnapshot | null
 }
 
-async function readSession(input: AuthRequestInput, auth: ViteHubAuth, headers: Headers): Promise<RequestSessionRead> {
-  const { refusal, session, setCookies } = await getAuthenticationSession(auth, { headers })
+async function readSession(input: AuthRequestInput, auth: ViteHubAuth, headers: Headers, query?: { disableCookieCache: true }): Promise<RequestSessionRead> {
+  const { refusal, session, setCookies } = await getAuthenticationSession(auth, query ? { headers, query } : { headers })
   // Before any check, so a refusal or an error of an authorize callback sends the cookies too.
   prepareSessionCookies(input, setCookies)
   return { refusal, session }
+}
+
+function cachesSessions(options: Record<string, unknown>): boolean {
+  const session = options.session
+  return options.preset === undefined && isRecord(session) && isRecord(session.cookieCache) && session.cookieCache.enabled === true
 }
 
 async function readRequestSession(input: AuthRequestInput, definition: AuthDefinition) {
@@ -856,22 +863,33 @@ async function checkAuthRequest(
   redirectToSignIn = true,
   resolveIdentity?: AuthAccessIdentityResolver,
   signInURLs?: AuthSignInURLs,
+  requiredRoleRouteIndexes: number[] = [],
 ): Promise<AuthCheck> {
   const { auth, event, options, refusal: providerRefusal, request, session } = await readRequestSession(input, definition)
   if (providerRefusal) return reject(input, createProviderRefusalResponse(providerRefusal))
   const identity = await resolveIdentity?.(toRequest(request), input, Boolean(session))
   if (isRuntimeResponse(identity)) return reject(input, identity)
   if (identity || session) {
-    const authorization = checkedAuthorization(request, identity ? {} : session!.session, identity ?? session!.user)
+    let authorization = checkedAuthorization(request, identity ? {} : session!.session, identity ?? session!.user)
     if (routeIndexes === undefined) return { authorization }
 
     const requiredAuthorizeRoutes = new Set(requiredAuthorizeRouteIndexes)
+    const requiredRoleRoutes = new Set(requiredRoleRouteIndexes)
     const routes = authAccessRoutes(options, routeIndexes)
+    if (!identity && cachesSessions(options) && routes.some(route => typeof route === "object" && route.role !== undefined)) {
+      const stored = await readSession(input, auth, request.headers, { disableCookieCache: true })
+      if (stored.refusal) return reject(input, createProviderRefusalResponse(stored.refusal))
+      if (!stored.session) return reject(input, createRefusalResponse("SIGNED_OUT"))
+      authorization = checkedAuthorization(request, stored.session.session, stored.session.user)
+    }
     for (const [index, route] of routes.entries()) {
       const authorize = typeof route === "object" && route !== null ? route.authorize : undefined
-      if (!authorize && requiredAuthorizeRoutes.has(routeIndexes[index]!)) {
+      const role = typeof route === "object" && route !== null ? route.role : undefined
+      const missesBuiltCheck = (!authorize && requiredAuthorizeRoutes.has(routeIndexes[index]!)) || (role === undefined && requiredRoleRoutes.has(routeIndexes[index]!))
+      if (missesBuiltCheck) {
         return reject(input, createForbiddenResponse(request))
       }
+      if (role !== undefined && !hasRole(authorization.user, role)) return reject(input, createForbiddenResponse(request))
       if (!authorize) continue
       const rejection = await runAccessAuthorize(authorize, { ...authorization, event })
       if (rejection.response) return reject(input, rejection.response)
@@ -1230,15 +1248,15 @@ async function checkAuthAccessRequest(
   definition: AuthDefinition,
   routeIndexes: number[],
   requiredAuthorizeRouteIndexes: number[],
-  options: { redirectToSignIn?: boolean, reuse?: boolean, remember?: boolean, signIn?: AuthSignInURLs } = {},
+  options: { redirectToSignIn?: boolean, requiredRoleRouteIndexes?: number[], reuse?: boolean, remember?: boolean, signIn?: AuthSignInURLs } = {},
 ): Promise<Response | undefined> {
-  const key = JSON.stringify([routeIndexes, requiredAuthorizeRouteIndexes])
+  const key = JSON.stringify([routeIndexes, requiredAuthorizeRouteIndexes, options.requiredRoleRouteIndexes ?? []])
   const request = unwrapAuthRequest(input)
   let definitions = reusableAccessChecks.get(request)
   let accepted = definitions?.get(definition)
   const reusable = accepted?.get(key)
   if (reusable === true || (options.reuse && reusable === false)) return
-  const { response } = await checkAuthRequest(input, definition, routeIndexes, requiredAuthorizeRouteIndexes, options.redirectToSignIn !== false, getAuthRuntimeState().accessIdentityResolvers?.get(new URL(request.url).pathname), options.signIn)
+  const { response } = await checkAuthRequest(input, definition, routeIndexes, requiredAuthorizeRouteIndexes, options.redirectToSignIn !== false, getAuthRuntimeState().accessIdentityResolvers?.get(new URL(request.url).pathname), options.signIn, options.requiredRoleRouteIndexes)
   if (response) return sendSessionCookies(input, response)
   if (options.reuse || options.remember) {
     if (!definitions) reusableAccessChecks.set(request, definitions = new WeakMap())
@@ -1264,7 +1282,7 @@ export function createAuthAccessHandler(
       definition ?? resolveDefaultDefinition(),
       matched.map(rule => rule.index),
       matched.filter(rule => rule.authorize).map(rule => rule.index),
-      { remember: true },
+      { remember: true, requiredRoleRouteIndexes: matched.filter(rule => rule.role).map(rule => rule.index) },
     )
   }
 }
@@ -1276,6 +1294,8 @@ export async function requireAuthAccessRoutes(
   requiredAuthorizeRouteIndexes: number[] = [],
   options: {
     redirectToSignIn?: boolean
+    /** The indexes of the matched routes that have `role`. A runtime Definition without that role refuses. */
+    requiredRoleRouteIndexes?: number[]
     /** Where Better Auth returns after this sign-in, replacing `access.signIn.callbackURL` and `errorCallbackURL`. */
     signIn?: AuthSignInURLs
     /** Reuse successful checks of these exact rules and Definition on this request, including in app Auth middleware. */
@@ -1287,6 +1307,10 @@ export async function requireAuthAccessRoutes(
   }
   if (!Array.isArray(requiredAuthorizeRouteIndexes) || requiredAuthorizeRouteIndexes.some(routeIndex => !Number.isSafeInteger(routeIndex) || routeIndex < 0)) {
     throw authErrorDiagnostics.AUTH_R0010({ message: "[vitehub] Required Auth authorize route indexes must be an array of non-negative integers." })
+  }
+  const roleIndexes = options.requiredRoleRouteIndexes
+  if (roleIndexes !== undefined && (!Array.isArray(roleIndexes) || roleIndexes.some(routeIndex => !Number.isSafeInteger(routeIndex) || routeIndex < 0))) {
+    throw authErrorDiagnostics.AUTH_R0010({ message: "[vitehub] Required Auth role route indexes must be an array of non-negative integers." })
   }
   return await checkAuthAccessRequest(input, definition, routeIndexes, requiredAuthorizeRouteIndexes, options)
 }
