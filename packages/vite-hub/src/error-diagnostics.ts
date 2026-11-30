@@ -32,8 +32,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Check that the cache driver supports the requested storage operation. Vercel Runtime Cache cannot list keys.",
     },
     DATABASE_TABLE_MISSING: {
-      why: ({ database, table }: { database: string, table: string }) => `The Database Definition "${database}" declares the table "${table}", but the database has no such table. No migration has created it yet.`,
-      fix: "Run `vitehub database generate` to write a migration for the Definition, and `vitehub database migrate` to apply it. Then open the table again.",
+      why: ({ database, table }: { database: string, nativeD1: boolean, table: string }) => `The Database Definition "${database}" declares the table "${table}", but the database has no such table. No migration has created it yet.`,
+      fix: ({ nativeD1 }: { nativeD1: boolean }) => nativeD1
+        ? "Run `vitehub database generate` if the migration does not exist. Use the Worker's Wrangler config to run `wrangler d1 migrations apply <binding> --local` for a local D1 database or `wrangler d1 migrations apply <binding> --remote` for a remote D1 database. Then open the table again."
+        : "Run `vitehub database generate` to write a migration for the Definition, and `vitehub database migrate` to apply it. Then open the table again.",
     },
     LOGS_CURSOR_EXPIRED: {
       why: "The log cursor has expired. Refresh to read the retained events.",

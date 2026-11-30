@@ -1,5 +1,6 @@
 import type { ConsoleDatabaseEntry, ConsoleDatabaseInspection } from "../../console/internal.ts"
 import { asc, count, desc, getTableColumns, is, or, sql } from "drizzle-orm"
+import { DrizzleD1Database } from "drizzle-orm/d1"
 import { getTableConfig as getPgTableConfig, PgTable } from "drizzle-orm/pg-core"
 import { getTableConfig as getSQLiteTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core"
 
@@ -41,7 +42,6 @@ interface ConsoleDatabaseRelationship {
   to: { column: string; table: string }
 }
 
-/** What a `databases.browse` call reads. Without a table, it reads only the tables. */
 interface ConsoleDatabaseQuery {
   database?: string
   direction?: "asc" | "desc"
@@ -73,7 +73,6 @@ interface DatabaseTableEntry {
   table: PgTable | SQLiteTable
 }
 
-/** The parts of the table config that the Console reads. SQLite and Postgres tables give the same shape. */
 interface DatabaseTableConfig {
   columns: readonly Column[]
   foreignKeys: ReadonlyArray<{ reference(): { columns: readonly Column[], foreignColumns: readonly Column[], foreignTable: PgTable | SQLiteTable } }>
@@ -88,7 +87,6 @@ function tableConfig(table: PgTable | SQLiteTable): DatabaseTableConfig {
   return is(table, PgTable) ? getPgTableConfig(table) : getSQLiteTableConfig(table)
 }
 
-/** The name of an index column. SQLite indexes hold the column, Postgres indexes an indexed column, and both can hold SQL. */
 function indexColumnName(column: object | undefined): string | undefined {
   return column && "name" in column && typeof column.name === "string" ? column.name : undefined
 }
@@ -98,12 +96,23 @@ function requestError(statusCode: number, statusMessage: string): Error {
 }
 
 const postgresUndefinedTable = "42P01"
+const sqliteMissingTable = /^(?:(?:SQLITE_ERROR|D1_ERROR)\s*:\s*)?no such table:/iu
+const d1HttpErrorPrefix = /^Cloudflare D1 (?:request|query \d+) failed with HTTP \d+: /u
 
-function isMissingTableError(error: unknown): boolean {
+function isMissingTableError(error: unknown, postgres: boolean): boolean {
   const seen = new Set<unknown>()
   for (let current = error; current instanceof Error && !seen.has(current); current = current.cause) {
     seen.add(current)
-    if (Reflect.get(current, "code") === postgresUndefinedTable || /\bno such table\b/iu.test(current.message)) return true
+    const code = Reflect.get(current, "code")
+    if (postgres) {
+      if (code === postgresUndefinedTable) return true
+    }
+    else {
+      const reason = code === "DATABASE_D1_REQUEST_FAILED"
+        ? current.message.replace(d1HttpErrorPrefix, "")
+        : current.message
+      if (sqliteMissingTable.test(reason)) return true
+    }
   }
   return false
 }
@@ -137,7 +146,6 @@ function isUint8ArrayValue(value: unknown): value is Uint8Array {
   return ArrayBuffer.isView(value) && typedArrayTag !== undefined && typedArrayTag.call(value) === "Uint8Array"
 }
 
-// The intrinsic getter reads the typed array kind without trusting Symbol.toStringTag.
 const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get
 
 function cell(value: unknown): ConsoleDatabaseCell {
@@ -174,7 +182,6 @@ function databaseTables(schema: Record<string, unknown>): DatabaseTableEntry[] {
       // SAFETY: Drizzle's table column map contains Column values, while Object.entries only erases that value type.
       const columns = Object.entries(getTableColumns(table)) as Array<[string, Column]>
       const config = tableConfig(table)
-      // Quote separators so a literal dot in an identifier cannot collide with schema qualification.
       const identifier = (name: string) => /[."]/.test(name) ? `"${name.replaceAll('"', '""')}"` : name
       const name = is(table, PgTable)
         ? [config.schema, config.name].filter((part): part is string => part !== undefined).map(identifier).join(".")
@@ -284,7 +291,6 @@ export async function browseConsoleDatabase(query: ConsoleDatabaseQuery): Promis
   let total = 0
   if (entry) {
     const postgres = is(entry.table, PgTable)
-    // SQLite has `instr` and Postgres has `strpos`. Both find the text without LIKE wildcards.
     const conditions = search
       ? or(...entry.columns.map(([, column]) => postgres
           ? sql`strpos(lower(cast(${column} as text)), lower(${search})) > 0`
@@ -295,7 +301,8 @@ export async function browseConsoleDatabase(query: ConsoleDatabaseQuery): Promis
       ?? entry.columns[0]?.[1]
     // SAFETY: A Definition has one dialect, so a Postgres table comes with a Postgres database. The Postgres and SQLite
     // query builders take the same select, where, orderBy, limit, and offset calls, so the SQLite types describe both.
-    const db = database.db as Extract<ConsoleDatabaseEntry["db"], { run: unknown }>
+    const databaseDriver = database.db
+    const db = databaseDriver as Extract<ConsoleDatabaseEntry["db"], { run: unknown }>
     const table = entry.table as SQLiteTable
     let rowsQuery = db.select().from(table).$dynamic()
     let countQuery = db.select({ value: count() }).from(table).$dynamic()
@@ -309,7 +316,13 @@ export async function browseConsoleDatabase(query: ConsoleDatabaseQuery): Promis
       rowsQuery.limit(limit).offset(offset),
       countQuery,
     ]).catch((error: unknown) => {
-      if (isMissingTableError(error)) throw consoleHttpError(409, viteHubErrorDiagnostics.DATABASE_TABLE_MISSING({ database: requestedDatabase, table: tableName }))
+      if (isMissingTableError(error, postgres)) {
+        throw consoleHttpError(409, viteHubErrorDiagnostics.DATABASE_TABLE_MISSING({
+          database: requestedDatabase,
+          nativeD1: is(databaseDriver, DrizzleD1Database),
+          table: tableName,
+        }))
+      }
       throw error
     })
     rows = selectedRows
