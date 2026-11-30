@@ -4,6 +4,7 @@ import { useDatabase } from "vite-hub/database"
 
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { normalizeConsoleProjectUrl } from "@vite-hub/runtime/internal/console"
+import { isSecureOrigin } from "@vite-hub/internal/runtime/request-origin"
 import {
   createSiteIntent,
   isSiteIntent,
@@ -45,6 +46,7 @@ import type { ConsoleSiteGrantRow, ConsoleSiteIntent, ConsoleSitePerson } from "
 import type { ConsoleTeamCaller } from "./console.ts"
 
 const noStore = { "cache-control": "no-store", "referrer-policy": "no-referrer" }
+const insecureSiteOriginMessage = "Site access needs HTTPS or a localhost name. To open this app from another device, serve it over HTTPS."
 
 function isSecure(request: Request): boolean {
   return new URL(request.url).protocol === "https:"
@@ -209,6 +211,7 @@ export const siteVisitRoute = withAnonymousAuthorization(() => true, async (requ
   const intent = query.get("intent")
   if (!app || !isSiteStateHash(state) || !isSitePath(path) || (intent !== null && !isSiteIntent(intent))) return linkProblem(400, "This Site access link is malformed. Open the site again.")
   if (intent !== null && request.method !== "GET") return new Response(null, { headers: { allow: "GET" }, status: 405 })
+  if (!isSecureOrigin(app)) return linkProblem(403, insecureSiteOriginMessage)
   if (intent !== null) return intentVisit(request, authorization.user, { app, state, only, id: intent })
   const db = useDatabase("default").db
   const projects = (await db.select({ id: consoleProjects.id, teamId: consoleProjects.teamId }).from(consoleProjects).where(eq(consoleProjects.url, app)))
@@ -247,7 +250,7 @@ export async function openSiteLink(request: Request, kind: "invite" | "code" | "
   const what = kind === "code" ? "code" : "invite"
   if (!/^[\w-]{43}$/.test(secret)) return linkProblem(404, `There is no such ${what}.`)
   let handoff: string | undefined
-  let handoffUnavailable = false
+  let refusal: Response | undefined
   const opened = await openConsoleSiteLink(db, {
     kind,
     secret,
@@ -255,18 +258,22 @@ export async function openSiteLink(request: Request, kind: "invite" | "code" | "
     allow: async (link) => {
       const project = { id: link.projectId, teamId: link.teamId }
       if (link.kind === "comments") return Boolean(await siteMember(db, project, link.createdBy))
+      const projects = useConsoleProjects(project.teamId)
+      const target = projects instanceof Response ? undefined : await projects.target(project.id)
+      if (target && !isSecureOrigin(target.project.url)) {
+        refusal = linkProblem(403, insecureSiteOriginMessage)
+        return false
+      }
       const allowed = link.kind === "invite"
         ? (await guestRoles(project, link.createdBy, link.roles ?? [])).length > 0
         : link.userId !== null && Boolean(await memberAccess(project, link.userId))
       if (!allowed) return false
-      const projects = useConsoleProjects(project.teamId)
-      const target = projects instanceof Response ? undefined : await projects.target(project.id)
       handoff = target && await signSiteHandoff({ app: target.project.url, issuer: url.origin, project: project.id, path: link.path, key: target.key })
-      handoffUnavailable = handoff === undefined
-      return !handoffUnavailable
+      if (!handoff) refusal = linkProblem(503, "The Console cannot start this Site access visit. Ask the Console operator to check the project link and Console origin.")
+      return handoff !== undefined
     },
   })
-  if (handoffUnavailable) return linkProblem(503, "The Console cannot start this Site access visit. Ask the Console operator to check the project link and Console origin.")
+  if (refusal) return refusal
   if (opened === "forbidden") return linkProblem(403, `The person of this ${what} can no longer give access to this site from the Console.`)
   if (opened && handoff) {
     return seeOther(handoff, new Headers({ "set-cookie": sitePassSetCookie(opened.projectId, opened.pass, isSecure(request)) }))
@@ -303,6 +310,7 @@ export async function consoleSiteRoute(request: Request, caller: ConsoleTeamCall
   if (hosted && (route === "POST codes" || route === "POST token" || route === "POST open")) return consoleProblem(404, "NOT_FOUND", "Not found.")
   const project = await caller.projects.get(decodeURIComponent(rawId!))
   if (!project) return projectNotFound()
+  if (!hosted && request.method === "POST" && !isSecureOrigin(project.url)) return consoleProblem(403, "CONSOLE_SITE_ORIGIN_INSECURE", insecureSiteOriginMessage)
   if (hosted && route !== "GET " && !canManageProjects(caller)) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "Only owners and admins of the team invite and remove Comments guests.")
   if (route === "POST open") return openSiteIntent(request, caller, project)
   const policy: SiteAccessPolicy | Response = hosted ? { write: true, roles: hostedCommentGuestRoles } : await sitePolicy(caller, project.id, route !== "GET ")
