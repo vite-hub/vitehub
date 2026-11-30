@@ -138,7 +138,7 @@ The parts have no styles until you load a style family. A family is CSS that sty
 
 `default.css` has three parts:
 
-1. ui-sdk's `web.css`, copied into the file when the kit is built. The copy has the `--ui-ring-width`, `--ui-ring-offset`, and `--ui-radius-popup` variables and the tree chevron rotation, which web.css does not have yet. They come from the workspace patch `patches/@ui-sdk__core@0.1.0-beta.14.patch`, which we send to ui-sdk.
+1. ui-sdk's `web.css`, copied into the file when the kit is built. The copy has the `--ui-ring-width`, `--ui-ring-offset`, and `--ui-radius-popup` variables and the tree chevron rotation, which web.css does not have yet. They come from the workspace patch `patches/@ui-sdk__core@0.1.0-beta.20.patch`, which we send to ui-sdk.
 2. An unlayered alias sheet that sets each `--ui-*` variable from its shadcn name, such as `--ui-background: var(--background)`, on `:root`, `.dark`, and `[data-theme="dark"]`, and the ViteHub look.
 3. The rules for Timeline and Waterfall, which web.css does not have yet, the kit's `TagsInput`, the text field focus, the dialog close button, the [CSS-only parts](#css-only-parts), and the looks that the ui-sdk set of `@vite-hub/ui` asks for (see below), in web.css's `ui-sdk` cascade layer.
 
@@ -310,16 +310,7 @@ The group takes ui-sdk `Avatar`s from `@ui-sdk/vue/avatar`, round and 24px (20px
 
 ## Registry
 
-`registry/` holds the `@vitehub` registry in the shadcn-vue format. `pnpm --filter @vite-hub/kit build:registry` writes it to `docs/public/r/`, which vitehub.dev serves at `/r/<name>.json`. A test fails when the files there are out of date, when an item does not match the vendored shadcn-vue 2.9.0 schema, or when an item depends on a registry item outside `@vitehub`, since stock shadcn-vue items install Reka UI.
-
-| Item | Type | What `shadcn-vue add` writes |
-| --- | --- | --- |
-| `vitehub` | `registry:style` | The tokens into the app's CSS, and the family to `styles/vitehub.css` |
-| `vitehub-ui-skill` | `registry:item` | `.agents/skills/vitehub-ui/SKILL.md` |
-
-In an app with Tailwind 4 and a font set in `components.json`, shadcn-vue 2.9.0 can also add its base CSS when it installs the skill. The skill item declares `tw-animate-css` so the base CSS import resolves.
-
-To check this in a Vite + Vue + Tailwind 4 app, point the `@vitehub` entry in `components.json` at the registry under test (`/r/{name}.json` on your local docs server). Set a `font` in `components.json` and start without `tw-animate-css` installed. Run `npx shadcn-vue@2.9.0 add @vitehub/vitehub`, import the installed `styles/vitehub.css` in the app's main stylesheet, and check that the app builds. Then run `npx shadcn-vue@2.9.0 add @vitehub/vitehub-ui-skill`. Check that the skill file exists, `tw-animate-css` is installed, and the app still builds.
+The `@vitehub` registry moved to `@vite-hub/ui`. See the Registry section of `packages/ui/README.md`.
 
 ## Nuxt
 

@@ -61,7 +61,9 @@ function toggle() {
           @click="toggle"
         >
           <template #leading>
-            <SwapIcon :name="paused ? 'i-lucide-play' : 'i-lucide-pause'" class="size-4" />
+            <SwapIcon :name="paused ? 'i-lucide-play' : 'i-lucide-pause'" v-slot="{ name }">
+              <UIcon :name="name" class="size-4" />
+            </SwapIcon>
           </template>
         </UButton>
       </div>

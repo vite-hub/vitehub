@@ -191,25 +191,21 @@ timed AS MATERIALIZED (
   SELECT *, ${utcTimestamp("rawAt")} AS at FROM dated
 )`
   if (mode === "candidates") return { sql: `WITH ${head}\nSELECT id, agent, title FROM timed WHERE ${filters.join(" AND ")}`, args }
-  const attributes = (keys: string[]) => `json_object(${keys.map(key => `'${key}', value -> '$.attributes."${key}"'`).join(", ")})`
+  const event = (name: string, keys: string[]) => `json_object('name', '${name}', 'attributes', json_object(${keys.map(key => `'${key}', j.value -> '$.attributes."${key}"'`).join(", ")}))`
+  const events = (name: string) => `json_each(s.record, '$.observations') j WHERE j.type = 'object' AND json_extract(j.value, '$.name') = '${name}'`
   const evidence = `selected AS MATERIALIZED (
   SELECT *, strftime('${bucketFormat}', at) AS bucket FROM timed WHERE ${filters.join(" AND ")}
 ),
 usageEvents AS MATERIALIZED (
-  SELECT selected.id, (SELECT json_group_object(name, json(items)) FROM (
-    SELECT name, json_group_array(json_object('name', name, 'attributes', json(CASE name
-      WHEN 'agent.invocation.finish' THEN ${attributes(["usage.record", "vitehub.observation.truncated"])}
-      ELSE ${attributes(["usage.costUsd", "usage.hasCost", "usage.costEstimated", "usage.costSource"])} END)) ORDER BY eventKey) AS items FROM (
-      SELECT j.key AS eventKey, CASE WHEN j.type = 'object' THEN json_extract(j.value, '$.name') END AS name,
-        j.value
-      FROM json_each(s.record, '$.observations') j
-    ) WHERE name IN ('agent.invocation.finish', 'agent.usage.recorded') GROUP BY name
-  )) AS events
+  SELECT selected.id,
+    (SELECT ${event("agent.invocation.finish", ["usage.record", "vitehub.observation.truncated"])}
+      FROM ${events("agent.invocation.finish")} ORDER BY j.key DESC LIMIT 1) AS finish,
+    (SELECT CASE WHEN count(*) > 0 THEN json_group_array(${event("agent.usage.recorded", ["usage.costUsd", "usage.hasCost", "usage.costEstimated", "usage.costSource"])}) END
+      FROM ${events("agent.usage.recorded")}) AS recorded
   FROM selected JOIN ${table} s USING (id) WHERE NOT missing
 ),
 evidence AS MATERIALIZED (
-  SELECT selected.*, json_extract(events, '$."agent.invocation.finish"[#-1]') AS finish,
-    json_extract(events, '$."agent.usage.recorded"') AS recorded
+  SELECT selected.*, usageEvents.finish, usageEvents.recorded
   FROM selected LEFT JOIN usageEvents USING (id)
 )`
   if (mode === "exact") return { sql: `WITH ${head}, ${evidence}\nSELECT ${detailObject()} AS data FROM evidence`, args }

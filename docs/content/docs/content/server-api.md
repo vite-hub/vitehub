@@ -21,7 +21,7 @@ icon: i-lucide-code-2
 | `contentHead` from `vite-hub/content` or `vite-hub/content/client` | A document's [head tags](/docs/content/seo#head-tags), in the `useHead()` shape. |
 | `defineContentSitemapHandler`, `defineContentRobotsHandler`, `renderContentSitemap` from `vite-hub/content` | Serve or render the [sitemap and robots.txt](/docs/content/seo#sitemap-and-robotstxt) in another server. |
 | `contentSource` from `vite-hub/content` | Adapt one Source with Comark options such as `prefix` and `schema`, and a sitemap [`url`](/docs/content/seo#source-urls). |
-| `renderContentHtml` from `vite-hub/content` | [Render a document to HTML](/docs/content/configure#render-html-on-the-server) in a server route without a framework. |
+| `renderContentHtml` from `vite-hub/content` | [Render a document to HTML](/docs/content/configure#render-html-on-the-server) in a server route without a framework. The HTML is sanitized unless `sanitize: false`. |
 | `defineContentHandler` from `vite-hub/content` | Serve a Content runtime as a Fetchable route, `{ fetch(request) }`, in another server. Nitro and H3 accept it as a route handler. It asks `authorize` for `read`; pass `{ user: request => ... }` so the policy gets the signed-in user. |
 | `generateContentTypes`, `defineContentTypesPlugin` from `vite-hub/content` | Generate the [Content types](#types), or write them from a Nitro plugin in development. |
 | `createContentClient`, `defineContentClientPlugin` from `vite-hub/content/client` | Use or extend the typed Comark Content client. |
@@ -65,7 +65,7 @@ Editors can read and edit drafts; admins can also publish.
 
 | Method | Behavior |
 | --- | --- |
-| `content.get(path)` | One parsed document by public path, such as `/guide`. |
+| `content.get(path)` | One parsed document by public path, such as `/guide`, or `null` when no document has that path. |
 | `content.list(names?)` | Lists documents. Takes one instance name or an array. |
 | `content.navigation(names?)` | One navigation tree across the selected instances. |
 | `content.search(names, query, options?)` | Full-text search across the named instances. Needs the `sqlite-full-text-search` plugin. |
@@ -144,7 +144,7 @@ export default defineEventHandler(async (event) => {
 | --- | --- |
 | `content.collections()` | Every collection and singleton, in definition order, as `content.collection(name)` returns them, with `name`, `kind`, `format`, `path`, `fields`, and `schema`. Narrow with `kind`. Empty without `collections`. |
 | `posts.list(options?)` | Lists documents without body as `{ items, nextCursor, total, facets? }`. Reads `published` unless `ref: 'draft'` or a preview request. |
-| `posts.get(id, options?)` | One document, or `null`. Reads `published` unless `ref: 'draft'` or a preview request, or one history revision with `revision`. |
+| `posts.get(id, options?)` | One document, or `null`. Reads `published` unless `ref: 'draft'` or a preview request, or one history revision with `revision`. A Markdown document has the parsed `nodes` for `renderContentHtml()`. |
 | `posts.raw(id, options?)` | The stored file as `{ collection, id, path, text, digest, revision }`, or `null`, not parsed or validated. Takes `ref` or `revision` like `get()`. |
 | `posts.save(id, { data, body }, options?)` | Commits the file to `draft` and returns the document. Invalid fields are stored and returned as `issues`. See [Drafts in progress](/docs/content/configure#drafts-in-progress). |
 | `posts.remove(id, options?)` | Deletes the document from `draft`. It stays published until the next `publish()`. |

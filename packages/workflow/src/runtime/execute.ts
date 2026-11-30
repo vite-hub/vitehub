@@ -3,6 +3,7 @@ import { invariantError } from "@vite-hub/internal/invariant"
 import { isResponse, serializeResponse, toResponse } from "@vite-hub/runtime/internal/response"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { createWorkflowError, isNonRetryableError, NonRetryableError } from "../errors.ts"
+import { runInWorkflowPlace } from "./concurrency.ts"
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
 import { closeInlineWorkflowSignals, createWorkflowSignalToken, openInlineWorkflowSignal, waitForInlineWorkflowSignal } from "./signals.ts"
 
@@ -296,6 +297,14 @@ async function runInRootStep<TPayload, TResult, TOutput>(
   definition: WorkflowDefinition<TPayload, TResult>,
   encode: (value: TResult) => TOutput | Promise<TOutput>,
 ): Promise<TOutput> {
+  return await runInWorkflowPlace(context, definition.concurrency, () => runHandler(context, definition, encode))
+}
+
+async function runHandler<TPayload, TResult, TOutput>(
+  context: WorkflowProviderContext<TPayload>,
+  definition: WorkflowDefinition<TPayload, TResult>,
+  encode: (value: TResult) => TOutput | Promise<TOutput>,
+): Promise<TOutput> {
   if (definition.rootStep === false) {
     const signals = createSignals(context)
     try {
@@ -351,6 +360,7 @@ export async function runWorkflowRootStep<TPayload, TResult>(
   context: WorkflowProviderContext<TPayload>,
   definition: WorkflowDefinition<TPayload, TResult>,
 ): Promise<unknown> {
+  if (definition.concurrency !== undefined) throw workflowErrorDiagnostics.WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED({ name: context.name })
   return await runSerializedWorkflowHandler(context, { ...definition, rootStep: true })
 }
 

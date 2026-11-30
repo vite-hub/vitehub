@@ -3,7 +3,7 @@ import { sleep } from '../internal/shared/utils'
 import { isSandboxTaskError, sandboxTaskError } from '../sandbox-task/errors'
 import { executeSandboxTaskDefinition } from './execute'
 import { combineSandboxTaskErrors, readSandboxTaskErrorMetadata, toSandboxTaskError } from './error-normalization'
-import { createTaskSandbox, type TaskSandbox } from './task-sandbox'
+import { createTaskSandbox, type SandboxTaskExecutionProvider, type TaskSandbox } from './task-sandbox'
 import type { ResolvedTaskSandbox } from './provider-loader'
 import {
   assertSandboxTaskDefinitionOptions,
@@ -98,14 +98,18 @@ function canRerunCloudflareTask(error: unknown, commandMayHaveRun: boolean) {
     return false
 
   const failure = readCloudflareFailure(error)
+  if (failure.containerFailure)
+    return false
   if (failure.timedOut)
     return true
   return canRetryCloudflareRequest(failure, true)
 }
 
 export interface SandboxTaskRunner {
+  check: (options?: { signal?: AbortSignal }) => Promise<void>
   readonly executionAuthority: ExecutionAuthority
   name: string
+  provider: SandboxTaskExecutionProvider
   run: <TPayload = unknown, TResult = unknown>(
     ...args: SandboxTaskRunArguments<TPayload>
   ) => Promise<TResult>
@@ -142,12 +146,8 @@ async function resolveSandboxTaskProvider(
 ): Promise<ResolvedTaskSandbox> {
   assertSandboxTaskDefinitionOptions(definition.options ?? {})
   const local = getSandboxTaskRuntimeLocalProvider()
-  if (local && !(sandboxTaskConfig && sandboxTaskConfig.remote)) {
-    const policy = sandboxTaskConfig && 'networkPolicy' in sandboxTaskConfig ? sandboxTaskConfig.networkPolicy : undefined
-    if (policy !== undefined && policy !== 'allow-all')
-      throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_LOCAL_NETWORK_POLICY()
-    return await local()
-  }
+  if (local && !(sandboxTaskConfig && sandboxTaskConfig.remote))
+    return await local(sandboxTaskConfig)
   const config = getSandboxTaskFeatureDriver(sandboxTaskConfig)
   const provider = resolveRuntimeProvider(config)
 
@@ -167,8 +167,13 @@ async function createSandboxTaskRunner(
   const sandbox = await provider.resolveSandbox(['node', ...(packageManager ? [packageManager] : [])])
 
   return {
+    async check(options = {}) {
+      options.signal?.throwIfAborted()
+      await provider.check?.(options.signal)
+    },
     executionAuthority: sandbox.plan.executionAuthority,
     name,
+    provider: provider.provider,
     async run<TPayload = unknown, TResult = unknown>(payload?: TPayload, options: SandboxTaskExecutionOptions = {}): Promise<TResult> {
       const namedSandboxId = options.sandboxId || provider.sandboxId
       const cloudflareSandboxId = provider.provider === 'cloudflare'
@@ -291,6 +296,25 @@ export async function runSandboxTaskRuntime<TPayload = unknown, TResult = unknow
     return [runFailed(name ?? '', toSandboxTaskError(error)), undefined]
   }
 }
+
+export async function checkSandboxTaskRuntime(
+  name?: string,
+  options?: { signal?: AbortSignal },
+): Promise<SandboxTaskCheckResult> {
+  try {
+    options?.signal?.throwIfAborted()
+    const sandbox = await resolveSandboxTaskRunner(name)
+    await sandbox.check(options)
+    return [undefined, { provider: sandbox.provider }]
+  }
+  catch (error) {
+    if (options?.signal?.aborted)
+      throw options.signal.reason ?? error
+    return [toSandboxTaskError(error), undefined]
+  }
+}
+
+export type SandboxTaskCheckResult = [error: ReturnType<typeof toSandboxTaskError>, data: undefined] | [error: undefined, data: { provider: SandboxTaskExecutionProvider }]
 
 export {
   detectSandbox,
