@@ -226,7 +226,6 @@ function isSectionScope(scope: unknown): scope is string {
   return isSectionId(scope) && scope !== "read"
 }
 
-/** `"blob:media"` → `["blob:media", "blob"]`: a grant of the section covers each of its scopes. */
 function grantsFor(section: string): string[] {
   const separator = section.indexOf(":")
   return separator === -1 ? [section] : [section, section.slice(0, separator)]
@@ -455,7 +454,6 @@ export async function callOperation(target: OperationTarget, name: string, input
     if (!base.pathname.endsWith("/")) base.pathname = `${base.pathname}/`
     const url = new URL(operationRpcPath.slice(1), base)
     origin = url.origin
-    // A stale discovery file can point to another local service before its identity is checked.
     const env = target.roots?.length ? {} : target.env
     if (!target.authorization) {
       try {
@@ -467,7 +465,6 @@ export async function callOperation(target: OperationTarget, name: string, input
     }
     const outcome = await callOperationRpc(name, input ?? {}, async (body) => {
       const signal = target.signal ?? AbortSignal.timeout(target.timeout ?? 30_000)
-      // The signature covers the exact body, so the headers are made for each request.
       const headers = target.authorization ? operationHeaders() : await signedOperationHeaders(env, url, body)
       if (target.authorization) headers.set("authorization", target.authorization)
       if (target.confirmed !== undefined) headers.set(operationConfirmationHeader, target.confirmed ? "confirmed" : "required")
@@ -498,10 +495,8 @@ export async function callOperation(target: OperationTarget, name: string, input
       return { ok: false, code: error.code, fix: error.fix, message, status: 409 }
     }
     if (outcome.ok) return { ok: true, value: outcome.value }
-    // Host middleware, such as the Console sign-in check, answers with the diagnostic body and no birpc reply.
     const failure = outcome.error ?? readOperationRpcError(isObject(outcome.answer.body) ? { status: response.status, ...outcome.answer.body } : undefined)
     if (failure) {
-      // A found dev server gets no credentials, so the fix that it sends for a 401 works only with --url.
       if (target.roots?.length && failure.status === 401) failure.fix = `Pass --url ${base.href.slice(0, -1)} to send credentials. A command sends none to the dev server that it finds. ${failure.fix ?? operationCredentialHint}`
       if ((failure.status === 401 || failure.status === 403) && !target.authorization && !hasCredentials(env) && !failure.fix) failure.fix = target.roots?.length ? `Pass --url <origin> to send deployment credentials. ${operationCredentialHint}` : operationCredentialHint
       return { ok: false, ...failure }
@@ -548,7 +543,7 @@ export async function callOperationFromCli(call: CliOperationCall, name: string,
     roots = [call.rootDir]
   }
   const target = { ...(call.confirmed !== undefined ? { confirmed: call.confirmed } : {}), env: call.env, ...(call.fetch ? { fetch: call.fetch } : {}) }
-  if (call.url && call.consoleRoute) {
+  if (call.url && call.consoleRoute && !hasCredentials(call.env)) {
     const signal = AbortSignal.timeout(call.timeout ?? 30_000)
     const route = await call.consoleRoute(call.url, signal)
     return await callOperation({ ...target, ...(route ? { authorization: route.authorization } : {}), signal, url: route?.target ?? call.url }, name, input)

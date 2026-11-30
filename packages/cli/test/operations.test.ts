@@ -378,6 +378,50 @@ describe("generated operation commands", () => {
       expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/a1b2c3d4-0/_vitehub/rpc`])
     })
 
+    it("signs remote seed operations directly with the stage private key", async () => {
+      const root = await project()
+      const { privateKey, publicKey } = await createConsoleKeyPair()
+      await writeFile(join(root, ".env.production"), `VITEHUB_CONSOLE_PRIVATE_KEY_CI=${privateKey}\n`)
+      const discovery = consoleServer()
+      const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(url).startsWith(console)) return await discovery(url, init)
+        const headers = new Headers(init?.headers)
+        const keys = readConsolePublicKeys({ VITEHUB_CONSOLE_KEY_CI: publicKey })
+        if (!(keys instanceof Map)) throw new Error(keys.message)
+        expect(headers.has("authorization")).toBe(false)
+        await expect(verifyConsoleSignature({ headers, keys, method: "POST", origin: app.url, url: String(url) })).resolves.toMatchObject({
+          bodySha256: await consoleBodySha256(String(init?.body)),
+          key: "CI",
+          ok: true,
+        })
+        return operationRpcResponse(init?.body, { ok: true, value: null })
+      })
+      const seeds = ["kv", "blob"].map(name => ({
+        files: `server/seed/${name}/`,
+        name,
+        async run({ url }: { url?: string }, context: ViteHubCliContext) {
+          const result = await callOperationFromCli({ consoleRoute: context.consoleRoute, env: context.env, fetch: context.fetch, rootDir: context.rootDir, url }, name === "kv" ? "kv.set" : "blob.put", {})
+          return result.ok ? 0 : 1
+        },
+      }))
+      const stderr = stream()
+      const code = await runViteHubCli({
+        args: ["seed", "kv", "blob", "--remote", "--stage", "production", "--url", app.url],
+        cwd: root,
+        env,
+        fetch: fetch as unknown as typeof globalThis.fetch,
+        loadConfig: async () => ({ plugins: [{ vitehub: { cli: { namespaces: [], seeds } } }], root }),
+        stderr,
+        stdout: stream(),
+      })
+      expect(discovery).not.toHaveBeenCalled()
+      expect(code, stderr.output()).toBe(0)
+      expect(fetch.mock.calls.map(([url, init]) => [String(url), operationRpcRequest(init?.body).operation])).toEqual([
+        [`${app.url}/_vitehub/rpc`, "kv.set"],
+        [`${app.url}/_vitehub/rpc`, "blob.put"],
+      ])
+    })
+
     it("calls the app itself when the Console does not have it, or with a private key", async () => {
       const unknown = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
         if (String(url) === `${console}/api/projects`) return Response.json({ cliForwarding: true, projects: [{ ...app, url: "https://other.example.com" }] })

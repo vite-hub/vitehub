@@ -45,7 +45,6 @@
   "packages/internal/src/operation-rpc.ts": 8,
   "packages/internal/src/operations-dev.ts": 2,
   "packages/internal/src/operations-vite.ts": 7,
-  "packages/internal/src/operations.ts": 5,
   "packages/internal/src/presets.ts": 1,
   "packages/internal/src/process-sweep.ts": 4,
   "packages/internal/src/provider-failure.ts": 8,

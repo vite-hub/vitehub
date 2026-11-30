@@ -204,6 +204,7 @@ async function runRateLimitCommand(
     }
   }
   const called = await callOperationFromCli({
+    ...(command.name === "reset" ? { confirmed: true } : {}),
     consoleRoute: context.consoleRoute,
     env: context.env,
     fetch: context.fetch ?? options.fetch ?? globalThis.fetch,
