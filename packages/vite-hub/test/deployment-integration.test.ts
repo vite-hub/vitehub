@@ -123,9 +123,12 @@ describe("built-in host integration", () => {
       workingDirectory.mockRestore()
       await Promise.all([cwd, root].map(path => rm(path, { force: true, recursive: true })))
     })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    onTestFinished(() => warn.mockRestore())
     const plugins = vitehub({ host: "node" })
     await expect(resolveConfig({ configFile: false, root, plugins }, "build")).rejects.toMatchObject({ code: "VITE_HUB_DEFINITION_ROOT_MISMATCH" })
-    await expect(resolveConfig({ configFile: false, root: cwd, plugins }, "build")).rejects.toMatchObject({ code: "VITE_HUB_R0088" })
+    await expect(resolveConfig({ configFile: false, root: cwd, plugins }, "build")).resolves.toBeDefined()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("VITE_HUB_BROWSER_PROVIDER_FROM_ENV"))
   })
 
   it("requires a restart when Setup adds or removes the only Queue Definition", async () => {
