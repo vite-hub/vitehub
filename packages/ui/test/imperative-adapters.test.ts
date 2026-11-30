@@ -411,7 +411,6 @@ describe("Pierre lifecycle adapters", () => {
     const instance = codeViewState.instances.at(-1)!;
     expect(instance.scrollTo).toHaveBeenCalledExactlyOnceWith({ align: "center", id: "status", range, type: "range" });
 
-    // The same lines in a new object are not a new selection.
     await wrapper.setProps({ selectedLines: { id: "status", range: { ...range } } });
     await flushRender();
     expect(instance.scrollTo).toHaveBeenCalledOnce();

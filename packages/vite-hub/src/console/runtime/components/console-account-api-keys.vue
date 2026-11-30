@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { CopyButton } from "@vite-hub/ui";
+import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle, CopyButton } from "@vite-hub/ui";
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 
 import type { ConsoleApiKey } from "../client/account";
 import { createConsoleApiKey, listConsoleApiKeys, revokeConsoleApiKey } from "../client/account";
 import { consoleProjectDisplayName, useConsoleProjects } from "../client/project-session";
+import { consoleLoginCommand, consoleLoginPrompt } from "../client/prompts/empty";
 import { useConsoleToast } from "../client/toast";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
 
@@ -26,6 +28,9 @@ const createProblem = ref<string>();
 const created = ref<string>();
 const revoking = ref<ConsoleApiKey>();
 const revokeBusy = ref(false);
+
+const loginCommand = consoleLoginCommand(window.location.origin);
+const loginPrompt = consoleLoginPrompt(window.location.origin);
 
 const lifetimes = [{ label: "30 days", value: 30 }, { label: "90 days", value: 90 }, { label: "1 year", value: 365 }];
 const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -65,6 +70,10 @@ async function create(): Promise<void> {
     createProblem.value = error instanceof Error ? error.message : "The key was not made. Try again.";
   }
   createBusy.value = false;
+}
+
+function copyCommandFailed(): void {
+  toast.show({ title: "The browser blocked the clipboard. Select the command and copy it." });
 }
 
 function copyKeyFailed(): void {
@@ -133,7 +142,20 @@ function lifetime(key: ConsoleApiKey): string {
       The API keys did not load.
       <UButton size="xs" color="neutral" variant="ghost" label="Retry" @click="load()" />
     </div>
-    <template #footer><code class="font-mono">vitehub login</code> makes one for you.</template>
+    <div class="mt-5 grid gap-2">
+      <p class="text-sm text-pretty text-muted">The CLI makes its own key when it signs in.</p>
+      <ConsoleCopyPrompt :prompt="loginPrompt">
+        <CodeBlock size="sm">
+          <CodeBlockHeader>
+            <CodeBlockTitle>Run in a terminal</CodeBlockTitle>
+            <CodeBlockActions>
+              <CodeBlockCopyButton :value="loginCommand" aria-label="Copy command" color="neutral" @error="copyCommandFailed" />
+            </CodeBlockActions>
+          </CodeBlockHeader>
+          <CodeBlockContent>{{ loginCommand }}</CodeBlockContent>
+        </CodeBlock>
+      </ConsoleCopyPrompt>
+    </div>
     <template v-if="team" #action>
       <UButton size="sm" color="neutral" variant="outline" class="pointer-coarse:min-h-11" icon="i-lucide-plus" label="Create key" @click="creating = true" />
     </template>
@@ -147,7 +169,7 @@ function lifetime(key: ConsoleApiKey): string {
       <template #body>
         <div v-if="created" class="flex gap-2">
           <UInput :model-value="created" readonly aria-label="API key" class="min-w-0 flex-1 font-mono" @focus="($event.target as HTMLInputElement).select()" />
-          <CopyButton :value="created" color="neutral" variant="outline" label="Copy" @error="copyKeyFailed" />
+          <CopyButton :value="created" variant="outline" label="Copy" @error="copyKeyFailed" />
         </div>
         <form v-else id="vitehub-api-key-create" class="grid gap-4" @submit.prevent="create">
           <UFormField label="Name" name="name" required :error="createProblem" :ui="{ error: createProblem ? undefined : 'mt-0' }">

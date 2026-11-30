@@ -21,9 +21,9 @@ export interface DeploymentServices {
   blob: SupportedDeploymentServicePolicy<"cloudflare" | "fs" | "netlify-blobs" | "vercel", "native" | "single-host"> | UnsupportedDeploymentServicePolicy
   browser: SupportedDeploymentServicePolicy<"cloudflare"> | UnsupportedDeploymentServicePolicy
   queue: SupportedDeploymentServicePolicy<"cloudflare" | "local" | "vercel", "native" | "single-host"> | UnsupportedDeploymentServicePolicy
-  rateLimit: SupportedDeploymentServicePolicy<"cloudflare" | "memory", "native" | "process-local"> | UnsupportedDeploymentServicePolicy
+  rateLimit: SupportedDeploymentServicePolicy<"cloudflare" | "kv" | "memory", "native" | "process-local"> | UnsupportedDeploymentServicePolicy
   realtime: SupportedDeploymentServicePolicy<"cloudflare" | "node", "native"> | UnsupportedDeploymentServicePolicy
-  sandbox: SupportedDeploymentServicePolicy<"cloudflare" | "vercel"> | UnsupportedDeploymentServicePolicy
+  sandbox: SupportedDeploymentServicePolicy<"cloudflare" | "container" | "vercel", "native" | "single-host"> | UnsupportedDeploymentServicePolicy
 }
 
 export type DeploymentServicePolicy = DeploymentServices[DeploymentService]
@@ -104,7 +104,7 @@ const plans = {
       queue: { driver: "local", guarantee: "single-host", supported: true },
       rateLimit: { driver: "memory", guarantee: "process-local", supported: true },
       realtime: { driver: "node", guarantee: "native", supported: true },
-      sandbox: unsupported("The Node host has no built-in isolated Sandbox Provider."),
+      sandbox: { driver: "container", guarantee: "single-host", supported: true },
     },
   },
   vercel: {
@@ -120,8 +120,8 @@ const plans = {
       blob: { driver: "vercel", guarantee: "native", supported: true },
       browser: unsupported("Vercel has no built-in Browser Provider."),
       queue: { driver: "vercel", guarantee: "native", supported: true },
-      rateLimit: unsupported("Vercel has no built-in distributed Rate Limit driver."),
-      realtime: unsupported("Vercel has no shared room authority for Realtime."),
+      rateLimit: { driver: "kv", guarantee: "native", supported: true },
+      realtime: { driver: "node", guarantee: "native", supported: true },
       sandbox: { driver: "vercel", guarantee: "native", supported: true },
     },
   },

@@ -10,18 +10,17 @@ import { consoleAppIdentity } from "../client/app-identity";
 import { consoleAuthorAvatarUrl, consoleCommentsSiteUrl } from "../client/project-link";
 import { accountProjectPath, canManageConsoleProjects, consoleProjectDisplayName, linkAccountProject, openAccountProject, showConsoleAccountPage, useConsoleProjects } from "../client/project-session";
 import { consoleProjectHost, consoleProjectTarget } from "../client/projects";
+import { consoleLinkPrompt } from "../client/prompts/link";
 import ConsoleAccountRename from "./console-account-rename.vue";
 import { useConsoleToast } from "../client/toast";
+import ConsoleAccountLinkKind from "./console-account-link-kind.vue";
 import ConsoleAccountSnippet from "./console-account-snippet.vue";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleAppLogo from "./console-app-logo.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import Icon from "./console-icon.vue";
 
-/**
- * Home of an `account` Console. Until the team has a connected app, it is the setup checklist, and the first app is
- * linked here without a dialog. After that, it is the table of apps.
- */
 const props = defineProps<{
   status: Record<string, ConsoleAccountAppStatus>;
   checks?: Record<string, ConsoleAccountCheck>;
@@ -59,7 +58,6 @@ const shownRows = computed(() => {
 const firstName = computed(() => account.value?.user.name.split(/\s+/)[0] ?? "");
 const shared = ref(false);
 
-// The app whose Unlink dialog is open. Home is the place to unlink an app that works, so the app switcher stays navigation.
 const unlinking = shallowRef<ConsoleAccountProject>();
 const unlinkOpen = ref(false);
 
@@ -68,7 +66,6 @@ function askUnlink(app: ConsoleAccountProject): void {
   unlinkOpen.value = true;
 }
 
-// The app whose Rename dialog is open.
 const renaming = shallowRef<ConsoleAccountProject>();
 const renameOpen = ref(false);
 
@@ -77,15 +74,10 @@ function askRename(app: ConsoleAccountProject): void {
   renameOpen.value = true;
 }
 
-/** The name that an app reports, which the Console shows when the link has no label. */
 function reportedName(app: ConsoleAccountProject): string {
   return projects.names.value[app.id] || consoleProjectHost(app);
 }
 
-/**
- * The `/_vitehub` address of an app. It comes back here, and the Console sends the browser to the app signed in, with
- * the page tools. Anyone of the team can share it: it holds no secret.
- */
 function siteEntry(app: ConsoleAccountProject): string {
   return app.publicKey === null ? app.url : `${app.url.replace(/\/+$/, "")}/_vitehub`;
 }
@@ -93,7 +85,6 @@ function siteEntry(app: ConsoleAccountProject): string {
 const toast = useConsoleToast();
 const clipboard = useCopy();
 
-// The menu item has no button to show the check, so a toast confirms the copy.
 async function copySiteEntry(app: ConsoleAccountProject): Promise<void> {
   if (await clipboard.copy(siteEntry(app))) toast.show({ title: "Link copied" });
   else toast.error("Couldn't copy the link.");
@@ -105,16 +96,15 @@ function appActions(app: ConsoleAccountProject): DropdownMenuItem[][] {
 }
 
 const url = ref("");
-const commentsOnly = shallowRef(false);
+const kind = ref<"app" | "site">("app");
+const linkPrompt = consoleLinkPrompt();
 const busy = ref(false);
 const problem = ref<string>();
 
 const linked = computed(() => apps.value.length > 0);
 const connected = computed(() => apps.value.some(app => app.publicKey === null || props.status[app.id] === "connected"));
 const checking = computed(() => apps.value.some(app => props.status[app.id] === "checking"));
-// The app that step 3 opens: one that is not connected and not still being checked.
 const setupApp = computed(() => apps.value.find(app => ["setup", "unconfigured", "unreachable"].includes(props.status[app.id] ?? "checking")));
-// The required steps. Inviting people is optional, so it is not a step and does not count.
 const steps = computed(() => [
   { id: "account", done: true },
   { id: "link", done: linked.value },
@@ -122,9 +112,6 @@ const steps = computed(() => [
 ] as const);
 const doneCount = computed(() => steps.value.filter(step => step.done).length);
 const active = computed(() => steps.value.find(step => !step.done)?.id);
-// After setup, Home is the app list. Links and invitations have their own places: the Apps header and Members.
-// This browser remembers that the team finished setup, so a returning visit shows the list while the checks run, and
-// an app that stops answering shows its status there instead of the first-time steps.
 const doneKey = computed(() => `vitehub-console:setup-done:${account.value?.teamId ?? ""}`);
 const finished = ref(readFinished());
 const setupDone = computed(() => linked.value && (connected.value || finished.value));
@@ -147,7 +134,6 @@ watch(connected, (value) => {
   catch {}
 }, { immediate: true });
 
-/** A plain click opens the app in place. A click with a modifier key opens its address as the browser does. */
 function openApp(event: MouseEvent, id: string): void {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
   event.preventDefault();
@@ -172,7 +158,7 @@ async function link(): Promise<void> {
   busy.value = true;
   problem.value = undefined;
   try {
-    await linkAccountProject(url.value, undefined, commentsOnly.value ? "site" : undefined);
+    await linkAccountProject(url.value, undefined, kind.value === "site" ? "site" : undefined);
   }
   catch (error) {
     problem.value = error instanceof Error ? error.message : "Try again.";
@@ -281,7 +267,7 @@ async function link(): Promise<void> {
         :description="`No app name or address contains “${filter.trim()}”.`"
         :actions="[{ label: 'Clear filter', color: 'neutral', variant: 'outline', onClick: () => { filter = ''; } }]"
       />
-      <ConsoleAccountUnlink v-if="unlinking" v-model:open="unlinkOpen" :project-id="unlinking.id" :name="name(unlinking)" :keyed="unlinking.publicKey !== null" />
+      <ConsoleAccountUnlink v-if="unlinking" v-model:open="unlinkOpen" :project-id="unlinking.id" :name="name(unlinking)" />
       <ConsoleAccountRename v-if="renaming" v-model:open="renameOpen" :project-id="renaming.id" :label="renaming.label" :reported="reportedName(renaming)" />
     </section>
 
@@ -305,17 +291,19 @@ async function link(): Promise<void> {
           <div class="vitehub-account-step__body">
             <h3 class="vitehub-account-step__title"><span class="sr-only">{{ stepLabel(1, steps[1].done) }} </span>Link an app</h3>
             <p v-if="!steps[1].done" class="vitehub-account-step__text">
-              <template v-if="manage">{{ commentsOnly ? "Enter the URL of the site you want to review." : "Enable Console access, deploy your app, then enter its URL." }}</template>
+              <template v-if="manage">{{ kind === "site" ? "Enter the URL of the site you want to review. The Console then shows the script for its pages." : "Turn on the Console in your app and deploy it, then enter its URL." }}</template>
               <template v-else>Only owners and admins of {{ teamName }} link apps. Ask one of them to link yours.</template>
             </p>
             <template v-if="active === 'link' && manage">
-              <ConsoleAccountSnippet v-if="!commentsOnly" class="vitehub-account-step__wide" />
+              <ConsoleAccountLinkKind v-model="kind" class="vitehub-account-step__wide sm:max-w-sm" />
+              <ConsoleCopyPrompt v-if="kind === 'app'" :prompt="linkPrompt" class="vitehub-account-step__wide">
+                <ConsoleAccountSnippet />
+              </ConsoleCopyPrompt>
               <form class="vitehub-account-step__wide grid gap-1.5" @submit.prevent="link">
                 <div class="flex flex-wrap gap-2">
-                  <UInput v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" aria-label="App URL" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="min-w-0 flex-1 basis-56" />
-                  <UButton type="submit" icon="i-lucide-link" :label="commentsOnly ? 'Register site' : 'Link app'" class="justify-center max-sm:w-full" :loading="busy" />
+                  <UInput v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" :aria-label="kind === 'site' ? 'Site URL' : 'App URL'" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="min-w-0 flex-1 basis-56" />
+                  <UButton type="submit" icon="i-lucide-link" :label="kind === 'site' ? 'Register site' : 'Link app'" class="justify-center max-sm:w-full" :loading="busy" />
                 </div>
-                <UCheckbox v-model="commentsOnly" label="Hosted Comments only" />
                 <p v-if="problem" id="vitehub-home-link-problem" role="alert" class="text-[13px] text-error">{{ problem }}</p>
               </form>
             </template>
@@ -418,12 +406,10 @@ async function link(): Promise<void> {
 
 .vitehub-account-invite {
   align-items: center;
-  border-top: 1px solid var(--border);
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
   margin-top: 2rem;
-  padding-top: 1.25rem;
 }
 
 /* On a phone, the code and the form use the width under the step number too, so the open step has no rail. */

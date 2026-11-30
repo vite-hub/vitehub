@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 
-import { forgetConsoleProject } from "../client/project-session";
+import { forgetConsoleProject, useConsoleProjects } from "../client/project-session";
 
-const props = defineProps<{ projectId: string, name: string, keyed: boolean }>();
+const props = defineProps<{ projectId: string, name: string }>();
 const open = defineModel<boolean>("open", { required: true });
 
+const { account } = useConsoleProjects();
+const keyed = computed(() => Boolean(account.value?.projects.find(project => project.id === props.projectId)?.publicKey));
 const busy = ref(false);
 const problem = ref<string>();
 
