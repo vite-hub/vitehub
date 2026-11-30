@@ -150,7 +150,7 @@
         },
         {
           "name": "tone",
-          "type": "\"default\" | \"error\" | \"muted\" | \"success\" | \"info\" | undefined",
+          "type": "\"default\" | \"error\" | \"success\" | \"info\" | \"muted\" | undefined",
           "required": false,
           "values": [
             "default",
@@ -292,7 +292,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/attachment.ts",
+      "source": "registry/attachment/Attachment.vue",
       "props": [
         {
           "name": "orientation",
@@ -309,15 +309,15 @@
           "type": "AttachmentSize | undefined",
           "required": false,
           "values": [
-            "default",
+            "md",
             "sm",
             "xs"
           ],
-          "default": "\"default\""
+          "default": "\"md\""
         },
         {
-          "name": "state",
-          "type": "AttachmentState | undefined",
+          "name": "status",
+          "type": "AttachmentStatus | undefined",
           "required": false,
           "values": [
             "done",
@@ -342,23 +342,36 @@
       "dataAttributes": [
         "data-orientation",
         "data-size",
-        "data-state"
+        "data-status"
       ],
-      "types": []
+      "types": [
+        "AttachmentProps",
+        "AttachmentSlots"
+      ]
     },
     {
       "name": "AttachmentAction",
       "entries": [
         "."
       ],
-      "source": "src/components/attachment.ts",
-      "props": [],
+      "source": "registry/attachment/AttachmentAction.vue",
+      "props": [
+        {
+          "name": "disabled",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "label",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Remove\""
+        }
+      ],
       "events": [],
       "slots": [
-        "*",
-        "default",
-        "leading",
-        "trailing"
+        "default"
       ],
       "dataSlots": [
         "attachment-action"
@@ -367,14 +380,17 @@
         "attachment-action"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "AttachmentActionProps",
+        "AttachmentActionSlots"
+      ]
     },
     {
       "name": "AttachmentActions",
       "entries": [
         "."
       ],
-      "source": "src/components/attachment.ts",
+      "source": "registry/attachment/AttachmentActions.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -394,7 +410,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/attachment.ts",
+      "source": "registry/attachment/AttachmentContent.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -414,7 +430,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/attachment.ts",
+      "source": "registry/attachment/AttachmentDescription.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -434,7 +450,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/attachment.ts",
+      "source": "registry/attachment/AttachmentGroup.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -454,11 +470,11 @@
       "entries": [
         "."
       ],
-      "source": "src/components/attachment.ts",
+      "source": "registry/attachment/AttachmentMedia.vue",
       "props": [
         {
-          "name": "variant",
-          "type": "\"image\" | \"icon\" | undefined",
+          "name": "kind",
+          "type": "AttachmentMediaKind | undefined",
           "required": false,
           "values": [
             "icon",
@@ -478,16 +494,19 @@
         "attachment-media"
       ],
       "dataAttributes": [
-        "data-variant"
+        "data-kind"
       ],
-      "types": []
+      "types": [
+        "AttachmentMediaProps",
+        "AttachmentMediaSlots"
+      ]
     },
     {
       "name": "AttachmentTitle",
       "entries": [
         "."
       ],
-      "source": "src/components/attachment.ts",
+      "source": "registry/attachment/AttachmentTitle.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -507,17 +526,12 @@
       "entries": [
         "."
       ],
-      "source": "src/components/attachment.ts",
-      "props": [
-        {
-          "name": "as",
-          "type": "string | Component | undefined",
-          "required": false
-        }
-      ],
+      "source": "registry/attachment/AttachmentTrigger.vue",
+      "props": [],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "attachment-trigger"
@@ -528,14 +542,16 @@
       "dataAttributes": [
         "data-focus-inset"
       ],
-      "types": []
+      "types": [
+        "AttachmentTriggerSlots"
+      ]
     },
     {
       "name": "AvatarStack",
       "entries": [
         "."
       ],
-      "source": "src/components/avatar-stack.ts",
+      "source": "registry/avatar-stack/AvatarStack.vue",
       "props": [
         {
           "name": "max",
@@ -553,21 +569,21 @@
           "type": "AvatarStackSize | undefined",
           "required": false,
           "values": [
-            "default",
             "lg",
+            "md",
             "sm"
           ],
-          "default": "\"default\""
+          "default": "\"md\""
         },
         {
           "name": "variant",
           "type": "AvatarStackVariant | undefined",
           "required": false,
           "values": [
-            "default",
-            "outline"
+            "outline",
+            "solid"
           ],
-          "default": "\"default\""
+          "default": "\"solid\""
         }
       ],
       "events": [],
@@ -586,7 +602,9 @@
         "data-size",
         "data-variant"
       ],
-      "types": []
+      "types": [
+        "AvatarStackProps"
+      ]
     },
     {
       "name": "BrowserSupportNotice",
@@ -643,7 +661,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/bubble.ts",
+      "source": "registry/bubble/Bubble.vue",
       "props": [
         {
           "name": "align",
@@ -656,19 +674,30 @@
           "default": "\"start\""
         },
         {
+          "name": "tone",
+          "type": "BubbleTone | undefined",
+          "required": false,
+          "values": [
+            "error",
+            "info",
+            "neutral",
+            "success",
+            "warning"
+          ],
+          "default": "\"neutral\""
+        },
+        {
           "name": "variant",
           "type": "BubbleVariant | undefined",
           "required": false,
           "values": [
-            "default",
             "destructive",
             "ghost",
-            "muted",
             "outline",
-            "secondary",
-            "tinted"
+            "soft",
+            "solid"
           ],
-          "default": "\"default\""
+          "default": "\"solid\""
         }
       ],
       "events": [],
@@ -683,26 +712,25 @@
       ],
       "dataAttributes": [
         "data-align",
+        "data-tone",
         "data-variant"
       ],
-      "types": []
+      "types": [
+        "BubbleProps",
+        "BubbleSlots"
+      ]
     },
     {
       "name": "BubbleContent",
       "entries": [
         "."
       ],
-      "source": "src/components/bubble.ts",
-      "props": [
-        {
-          "name": "as",
-          "type": "string | Component | undefined",
-          "required": false
-        }
-      ],
+      "source": "registry/bubble/BubbleContent.vue",
+      "props": [],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "bubble-content"
@@ -711,14 +739,16 @@
         "bubble-content"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "BubbleContentSlots"
+      ]
     },
     {
       "name": "BubbleGroup",
       "entries": [
         "."
       ],
-      "source": "src/components/bubble.ts",
+      "source": "registry/bubble/BubbleGroup.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -738,7 +768,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/bubble.ts",
+      "source": "registry/bubble/BubbleReactions.vue",
       "props": [
         {
           "name": "align",
@@ -775,7 +805,10 @@
         "data-align",
         "data-side"
       ],
-      "types": []
+      "types": [
+        "BubbleReactionsProps",
+        "BubbleReactionsSlots"
+      ]
     },
     {
       "name": "Chat",
@@ -821,6 +854,7 @@
       ],
       "events": [],
       "slots": [
+        "*",
         "actions",
         "composer",
         "default",
@@ -868,6 +902,7 @@
       ],
       "events": [],
       "slots": [
+        "*",
         "actions",
         "default",
         "fallback",
@@ -916,6 +951,7 @@
       ],
       "events": [],
       "slots": [
+        "*",
         "actions",
         "composer",
         "default",
@@ -958,7 +994,8 @@
       ],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "choices-input"
@@ -967,7 +1004,9 @@
         "choices-input"
       ],
       "dataAttributes": [
-        "data-state"
+        "data-empty",
+        "data-error",
+        "data-loading"
       ],
       "types": []
     },
@@ -980,11 +1019,6 @@
       "source": "src/headless/choices-input.ts",
       "props": [
         {
-          "name": "as",
-          "type": "string | Component | undefined",
-          "required": false
-        },
-        {
           "name": "label",
           "type": "string | undefined",
           "required": false,
@@ -993,7 +1027,8 @@
       ],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "choices-input-clear"
@@ -1002,7 +1037,9 @@
         "choices-input-clear"
       ],
       "dataAttributes": [
-        "data-state"
+        "data-empty",
+        "data-error",
+        "data-loading"
       ],
       "types": []
     },
@@ -1016,7 +1053,8 @@
       "props": [],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "choices-input-error"
@@ -1025,7 +1063,9 @@
         "choices-input-error"
       ],
       "dataAttributes": [
-        "data-state"
+        "data-empty",
+        "data-error",
+        "data-loading"
       ],
       "types": []
     },
@@ -1038,11 +1078,6 @@
       "source": "src/headless/choices-input.ts",
       "props": [
         {
-          "name": "as",
-          "type": "string | Component | undefined",
-          "required": false
-        },
-        {
           "name": "label",
           "type": "string | undefined",
           "required": false,
@@ -1051,7 +1086,7 @@
       ],
       "events": [],
       "slots": [
-        "*"
+        "render"
       ],
       "dataSlots": [
         "choices-input-field"
@@ -1060,7 +1095,9 @@
         "choices-input-field"
       ],
       "dataAttributes": [
-        "data-state"
+        "data-empty",
+        "data-error",
+        "data-loading"
       ],
       "types": []
     },
@@ -1074,7 +1111,8 @@
       "props": [],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "choices-input-status"
@@ -1083,7 +1121,9 @@
         "choices-input-status"
       ],
       "dataAttributes": [
-        "data-state"
+        "data-empty",
+        "data-error",
+        "data-loading"
       ],
       "types": []
     },
@@ -1092,27 +1132,27 @@
       "entries": [
         "."
       ],
-      "source": "src/components/code-block.ts",
+      "source": "registry/code-block/CodeBlock.vue",
       "props": [
         {
           "name": "size",
           "type": "CodeBlockSize | undefined",
           "required": false,
           "values": [
-            "default",
+            "md",
             "sm"
           ],
-          "default": "\"default\""
+          "default": "\"md\""
         },
         {
-          "name": "variant",
-          "type": "CodeBlockVariant | undefined",
+          "name": "tone",
+          "type": "CodeBlockTone | undefined",
           "required": false,
           "values": [
-            "default",
-            "destructive"
+            "error",
+            "neutral"
           ],
-          "default": "\"default\""
+          "default": "\"neutral\""
         }
       ],
       "events": [],
@@ -1127,16 +1167,19 @@
       ],
       "dataAttributes": [
         "data-size",
-        "data-variant"
+        "data-tone"
       ],
-      "types": []
+      "types": [
+        "CodeBlockProps",
+        "CodeBlockSlots"
+      ]
     },
     {
       "name": "CodeBlockActions",
       "entries": [
         "."
       ],
-      "source": "src/components/code-block.ts",
+      "source": "registry/code-block/CodeBlockActions.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -1156,7 +1199,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/code-block.ts",
+      "source": "registry/code-block/CodeBlockContent.vue",
       "props": [
         {
           "name": "lineNumbers",
@@ -1193,34 +1236,105 @@
         "data-numbered",
         "data-wrap"
       ],
-      "types": []
+      "types": [
+        "CodeBlockContentProps",
+        "CodeBlockContentSlots"
+      ]
     },
     {
       "name": "CodeBlockCopyButton",
       "entries": [
         "."
       ],
-      "source": "src/components/code-block.ts",
+      "source": "registry/code-block/CodeBlockCopyButton.vue",
       "props": [
         {
+          "name": "copiedLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Copied\""
+        },
+        {
+          "name": "copyLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Copy\""
+        },
+        {
+          "name": "disabled",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "duration",
+          "type": "number | undefined",
+          "required": false,
+          "default": "2000"
+        },
+        {
+          "name": "failedLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Copy failed\""
+        },
+        {
+          "name": "label",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "preload",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "CopyButtonSize | undefined",
+          "required": false,
+          "values": [
+            "md",
+            "sm",
+            "xs"
+          ],
+          "default": "\"xs\""
+        },
+        {
           "name": "value",
-          "type": "string",
+          "type": "CopyValue",
           "required": true
+        },
+        {
+          "name": "variant",
+          "type": "CopyButtonVariant | undefined",
+          "required": false,
+          "values": [
+            "ghost",
+            "outline",
+            "solid"
+          ],
+          "default": "\"ghost\""
         }
       ],
       "events": [],
-      "slots": [],
+      "slots": [
+        "copied-icon",
+        "default",
+        "icon"
+      ],
       "dataSlots": [],
       "rootDataSlots": [],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "CodeBlockCopyButtonProps",
+        "CodeBlockCopyButtonSlots"
+      ]
     },
     {
       "name": "CodeBlockFooter",
       "entries": [
         "."
       ],
-      "source": "src/components/code-block.ts",
+      "source": "registry/code-block/CodeBlockFooter.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -1240,7 +1354,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/code-block.ts",
+      "source": "registry/code-block/CodeBlockHeader.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -1260,19 +1374,17 @@
       "entries": [
         "."
       ],
-      "source": "src/components/code-block.ts",
+      "source": "registry/code-block/CodeBlockLine.vue",
       "props": [
         {
-          "name": "variant",
-          "type": "CodeBlockLineVariant | undefined",
+          "name": "kind",
+          "type": "CodeBlockLineKind | undefined",
           "required": false,
           "values": [
             "added",
-            "default",
             "highlighted",
             "removed"
-          ],
-          "default": "\"default\""
+          ]
         }
       ],
       "events": [],
@@ -1287,16 +1399,19 @@
         "code-block-line"
       ],
       "dataAttributes": [
-        "data-variant"
+        "data-kind"
       ],
-      "types": []
+      "types": [
+        "CodeBlockLineProps",
+        "CodeBlockLineSlots"
+      ]
     },
     {
       "name": "CodeBlockTitle",
       "entries": [
         "."
       ],
-      "source": "src/components/code-block.ts",
+      "source": "registry/code-block/CodeBlockTitle.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -1316,7 +1431,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/code-view.ts",
+      "source": "registry/code-view/CodeView.vue",
       "props": [
         {
           "name": "items",
@@ -1331,8 +1446,7 @@
         {
           "name": "scrollToSelectedLines",
           "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "required": false
         },
         {
           "name": "selectedLines",
@@ -1342,10 +1456,16 @@
       ],
       "events": [],
       "slots": [],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "code-view"
+      ],
+      "rootDataSlots": [
+        "code-view"
+      ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "CodeViewProps"
+      ]
     },
     {
       "name": "CommentComposer",
@@ -2546,7 +2666,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/connection-status.ts",
+      "source": "registry/connection-status/ConnectionStatus.vue",
       "props": [
         {
           "name": "delay",
@@ -2578,14 +2698,17 @@
       "dataAttributes": [
         "data-status"
       ],
-      "types": []
+      "types": [
+        "ConnectionStatusProps",
+        "ConnectionStatusSlots"
+      ]
     },
     {
       "name": "ConnectionStatusIndicator",
       "entries": [
         "."
       ],
-      "source": "src/components/connection-status.ts",
+      "source": "registry/connection-status/ConnectionStatusIndicator.vue",
       "props": [],
       "events": [],
       "slots": [],
@@ -2605,7 +2728,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/connection-status.ts",
+      "source": "registry/connection-status/ConnectionStatusLabel.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -2620,7 +2743,9 @@
       "dataAttributes": [
         "data-status"
       ],
-      "types": []
+      "types": [
+        "ConnectionStatusLabelSlots"
+      ]
     },
     {
       "name": "CopyButton",
@@ -2738,7 +2863,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/device-frame.ts",
+      "source": "registry/device-frame/DeviceFrame.vue",
       "props": [
         {
           "name": "breakpoints",
@@ -2753,8 +2878,7 @@
         {
           "name": "disabled",
           "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "required": false
         },
         {
           "name": "insetBottom",
@@ -2776,27 +2900,26 @@
           "name": "storageKey",
           "type": "string | undefined",
           "required": false
-        },
-        {
-          "name": "toolbar",
-          "type": "boolean | undefined",
-          "required": false,
-          "default": "true"
         }
       ],
       "events": [
         {
           "name": "update:modelValue",
-          "type": "[_size: DeviceFrameSize]"
+          "type": "[size: DeviceFrameSize]"
         }
       ],
       "slots": [
         "default",
-        "toolbar-end",
-        "toolbar-start"
+        "toolbar"
       ],
       "dataSlots": [
-        "device-frame"
+        "device-frame",
+        "device-frame-footprint",
+        "device-frame-grip",
+        "device-frame-handle",
+        "device-frame-page",
+        "device-frame-readout",
+        "device-frame-stage"
       ],
       "rootDataSlots": [
         "device-frame"
@@ -2804,19 +2927,70 @@
       "dataAttributes": [
         "data-dragging",
         "data-edge",
+        "data-on"
+      ],
+      "types": [
+        "DeviceFrameProps",
+        "DeviceFrameEmits",
+        "DeviceFrameSlots"
+      ]
+    },
+    {
+      "name": "DeviceFrameToolbar",
+      "entries": [
+        "."
+      ],
+      "source": "registry/device-frame/DeviceFrameToolbar.vue",
+      "props": [
+        {
+          "name": "label",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Device\""
+        }
+      ],
+      "events": [],
+      "slots": [
+        "close-icon",
+        "device-icon",
+        "end",
+        "rotate-icon",
+        "start"
+      ],
+      "dataSlots": [
+        "device-frame-breakpoint",
+        "device-frame-breakpoints",
+        "device-frame-button",
+        "device-frame-chevron",
+        "device-frame-close",
+        "device-frame-end",
+        "device-frame-icon",
+        "device-frame-number",
+        "device-frame-select",
+        "device-frame-select-label",
+        "device-frame-times",
+        "device-frame-toolbar",
+        "device-frame-zoom"
+      ],
+      "rootDataSlots": [
+        "device-frame-toolbar"
+      ],
+      "dataAttributes": [
         "data-focus-frame",
         "data-focus-ring",
-        "data-on",
         "data-within"
       ],
-      "types": []
+      "types": [
+        "DeviceFrameToolbarProps",
+        "DeviceFrameToolbarSlots"
+      ]
     },
     {
       "name": "DropField",
       "entries": [
         "."
       ],
-      "source": "src/components/drop-field.ts",
+      "source": "registry/drop-field/DropField.vue",
       "props": [
         {
           "name": "accept",
@@ -2850,8 +3024,8 @@
       ],
       "events": [
         {
-          "name": "files",
-          "type": "[files: File[]]"
+          "name": "select",
+          "type": "[event: { files: File[]; }]"
         }
       ],
       "slots": [
@@ -2871,6 +3045,8 @@
         "data-focus-ring"
       ],
       "types": [
+        "DropFieldProps",
+        "DropFieldEmits",
         "DropFieldSlots"
       ]
     },
@@ -2879,7 +3055,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/code-view.ts",
+      "source": "registry/code-view/FileDiff.vue",
       "props": [
         {
           "name": "fileDiff",
@@ -2899,8 +3075,7 @@
         {
           "name": "scrollToSelectedLines",
           "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "required": false
         },
         {
           "name": "selectedLines",
@@ -2910,26 +3085,37 @@
       ],
       "events": [],
       "slots": [],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "file-diff"
+      ],
+      "rootDataSlots": [
+        "file-diff"
+      ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "FileDiffProps"
+      ]
     },
     {
       "name": "FileTree",
       "entries": [
         "."
       ],
-      "source": "src/components/file-tree.ts",
+      "source": "registry/file-tree/FileTree.vue",
       "props": [
         {
+          "name": "defaultSelectedPath",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
           "name": "model",
-          "type": "PierreFileTree | undefined",
+          "type": "FileTree | undefined",
           "required": false
         },
         {
           "name": "options",
-          "type": "Omit<PierreFileTreeOptions, \"paths\"> | undefined",
+          "type": "Omit<FileTreeOptions, \"paths\"> | undefined",
           "required": false
         },
         {
@@ -2953,21 +3139,28 @@
       "events": [
         {
           "name": "update:selectedPath",
-          "type": "[_path: string]"
+          "type": "[path: string]"
         }
       ],
       "slots": [],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "file-tree"
+      ],
+      "rootDataSlots": [
+        "file-tree"
+      ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "FileTreeProps",
+        "FileTreeEmits"
+      ]
     },
     {
       "name": "FileView",
       "entries": [
         "."
       ],
-      "source": "src/components/code-view.ts",
+      "source": "registry/code-view/FileView.vue",
       "props": [
         {
           "name": "file",
@@ -2987,8 +3180,7 @@
         {
           "name": "scrollToSelectedLines",
           "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "required": false
         },
         {
           "name": "selectedLines",
@@ -2998,22 +3190,34 @@
       ],
       "events": [],
       "slots": [],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "file-view"
+      ],
+      "rootDataSlots": [
+        "file-view"
+      ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "FileViewProps"
+      ]
     },
     {
       "name": "FilterSearch",
       "entries": [
         "."
       ],
-      "source": "src/components/filter-search.ts",
+      "source": "registry/filter-search/FilterSearch.vue",
       "props": [
         {
           "name": "choices",
           "type": "ChoicesInputSource",
           "required": true
+        },
+        {
+          "name": "clearLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Clear\""
         },
         {
           "name": "label",
@@ -3034,7 +3238,6 @@
             "lg",
             "md",
             "sm",
-            "xl",
             "xs"
           ],
           "default": "\"md\""
@@ -3042,23 +3245,39 @@
       ],
       "events": [],
       "slots": [
+        "clear-icon",
         "error",
         "leading",
+        "loading-icon",
         "trailing"
       ],
       "dataSlots": [
-        "visually-hidden"
+        "filter-search",
+        "filter-search-clear",
+        "filter-search-control",
+        "filter-search-error",
+        "filter-search-input",
+        "filter-search-leading",
+        "filter-search-spinner",
+        "filter-search-status",
+        "filter-search-trailing"
       ],
       "rootDataSlots": [],
-      "dataAttributes": [],
-      "types": []
+      "dataAttributes": [
+        "data-leading",
+        "data-size"
+      ],
+      "types": [
+        "FilterSearchProps",
+        "FilterSearchSlots"
+      ]
     },
     {
       "name": "HoldToDelete",
       "entries": [
         "."
       ],
-      "source": "src/components/hold-to-delete.ts",
+      "source": "registry/hold-to-delete/HoldToDelete.vue",
       "props": [
         {
           "name": "commit",
@@ -3096,23 +3315,25 @@
       ],
       "events": [
         {
+          "name": "change",
+          "type": "[event: { status: HoldToDeleteState; }]"
+        },
+        {
           "name": "delete",
           "type": "[]"
         },
         {
           "name": "error",
-          "type": "[_error: unknown]"
-        },
-        {
-          "name": "state",
-          "type": "[_state: HoldToDeleteState]"
+          "type": "[event: { error: unknown; }]"
         },
         {
           "name": "undo",
           "type": "[]"
         }
       ],
-      "slots": [],
+      "slots": [
+        "icon"
+      ],
       "dataSlots": [
         "hold-to-delete"
       ],
@@ -3120,9 +3341,15 @@
         "hold-to-delete"
       ],
       "dataAttributes": [
-        "data-icon-only"
+        "data-icon-only",
+        "data-part",
+        "data-status"
       ],
-      "types": []
+      "types": [
+        "HoldToDeleteProps",
+        "HoldToDeleteEmits",
+        "HoldToDeleteSlots"
+      ]
     },
     {
       "name": "Markdown",
@@ -3229,28 +3456,23 @@
       "entries": [
         "."
       ],
-      "source": "src/components/marker.ts",
+      "source": "registry/marker/Marker.vue",
       "props": [
-        {
-          "name": "as",
-          "type": "string | Component | undefined",
-          "required": false
-        },
         {
           "name": "variant",
           "type": "MarkerVariant | undefined",
           "required": false,
           "values": [
-            "border",
-            "default",
-            "separator"
+            "ghost",
+            "outline"
           ],
-          "default": "\"default\""
+          "default": "\"ghost\""
         }
       ],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "marker"
@@ -3261,14 +3483,17 @@
       "dataAttributes": [
         "data-variant"
       ],
-      "types": []
+      "types": [
+        "MarkerProps",
+        "MarkerSlots"
+      ]
     },
     {
       "name": "MarkerContent",
       "entries": [
         "."
       ],
-      "source": "src/components/marker.ts",
+      "source": "registry/marker/MarkerContent.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -3281,14 +3506,16 @@
         "marker-content"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "MarkerContentSlots"
+      ]
     },
     {
       "name": "MarkerIcon",
       "entries": [
         "."
       ],
-      "source": "src/components/marker.ts",
+      "source": "registry/marker/MarkerIcon.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -3301,14 +3528,39 @@
         "marker-icon"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "MarkerIconSlots"
+      ]
+    },
+    {
+      "name": "MarkerSeparator",
+      "entries": [
+        "."
+      ],
+      "source": "registry/marker/MarkerSeparator.vue",
+      "props": [],
+      "events": [],
+      "slots": [
+        "default"
+      ],
+      "dataSlots": [
+        "marker-separator"
+      ],
+      "rootDataSlots": [
+        "marker-separator"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "MarkerSeparatorProps",
+        "MarkerSeparatorSlots"
+      ]
     },
     {
       "name": "Message",
       "entries": [
         "."
       ],
-      "source": "src/components/message.ts",
+      "source": "registry/message/Message.vue",
       "props": [
         {
           "name": "align",
@@ -3334,14 +3586,17 @@
       "dataAttributes": [
         "data-align"
       ],
-      "types": []
+      "types": [
+        "MessageProps",
+        "MessageSlots"
+      ]
     },
     {
       "name": "MessageAvatar",
       "entries": [
         "."
       ],
-      "source": "src/components/message.ts",
+      "source": "registry/message/MessageAvatar.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -3361,7 +3616,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/message.ts",
+      "source": "registry/message/MessageContent.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -3381,7 +3636,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/message.ts",
+      "source": "registry/message/MessageFooter.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -3401,7 +3656,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/message.ts",
+      "source": "registry/message/MessageGroup.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -3421,7 +3676,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/message.ts",
+      "source": "registry/message/MessageHeader.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -3689,14 +3944,8 @@
       "entries": [
         "."
       ],
-      "source": "src/components/motion.ts",
+      "source": "registry/motion/MorphText.vue",
       "props": [
-        {
-          "name": "as",
-          "type": "string | undefined",
-          "required": false,
-          "default": "\"span\""
-        },
         {
           "name": "text",
           "type": "string",
@@ -3704,7 +3953,9 @@
         }
       ],
       "events": [],
-      "slots": [],
+      "slots": [
+        "render"
+      ],
       "dataSlots": [
         "morph-text"
       ],
@@ -3712,25 +3963,22 @@
         "morph-text"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "MorphTextProps",
+        "MorphTextSlots"
+      ]
     },
     {
       "name": "MotionList",
       "entries": [
         "."
       ],
-      "source": "src/components/motion-list.ts",
+      "source": "registry/motion/MotionList.vue",
       "props": [
         {
           "name": "origin",
           "type": "((item: HTMLElement) => Element | null | undefined) | undefined",
           "required": false
-        },
-        {
-          "name": "tag",
-          "type": "string | undefined",
-          "required": false,
-          "default": "\"div\""
         },
         {
           "name": "target",
@@ -3740,19 +3988,27 @@
       ],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "motion-list"
+      ],
+      "rootDataSlots": [
+        "motion-list"
+      ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "MotionListProps",
+        "MotionListSlots"
+      ]
     },
     {
       "name": "MultiFileDiff",
       "entries": [
         "."
       ],
-      "source": "src/components/code-view.ts",
+      "source": "registry/code-view/MultiFileDiff.vue",
       "props": [
         {
           "name": "lineAnnotations",
@@ -3777,8 +4033,7 @@
         {
           "name": "scrollToSelectedLines",
           "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "required": false
         },
         {
           "name": "selectedLines",
@@ -3788,17 +4043,23 @@
       ],
       "events": [],
       "slots": [],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "multi-file-diff"
+      ],
+      "rootDataSlots": [
+        "multi-file-diff"
+      ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "MultiFileDiffProps"
+      ]
     },
     {
       "name": "PatchDiff",
       "entries": [
         "."
       ],
-      "source": "src/components/code-view.ts",
+      "source": "registry/code-view/PatchDiff.vue",
       "props": [
         {
           "name": "lineAnnotations",
@@ -3818,8 +4079,7 @@
         {
           "name": "scrollToSelectedLines",
           "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "required": false
         },
         {
           "name": "selectedLines",
@@ -3829,17 +4089,276 @@
       ],
       "events": [],
       "slots": [],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "patch-diff"
+      ],
+      "rootDataSlots": [
+        "patch-diff"
+      ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "PatchDiffProps"
+      ]
+    },
+    {
+      "name": "PierreCodeView",
+      "entries": [
+        "./diffs"
+      ],
+      "source": "src/internal/pierre-code-view.ts",
+      "props": [
+        {
+          "name": "items",
+          "type": "readonly CodeViewItem<unknown>[]",
+          "required": true
+        },
+        {
+          "name": "options",
+          "type": "CodeViewOptions<unknown, unknown> | undefined",
+          "required": false
+        },
+        {
+          "name": "scrollToSelectedLines",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "selectedLines",
+          "type": "CodeViewLineSelection | null | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [],
+      "dataSlots": [
+        "pierre-code-view"
+      ],
+      "rootDataSlots": [
+        "pierre-code-view"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PierreCodeViewProps"
+      ]
+    },
+    {
+      "name": "PierreDiff",
+      "entries": [
+        "./diffs"
+      ],
+      "source": "src/internal/pierre-code-view.ts",
+      "props": [
+        {
+          "name": "fileDiff",
+          "type": "FileDiffMetadata | undefined",
+          "required": false
+        },
+        {
+          "name": "lineAnnotations",
+          "type": "DiffLineAnnotation<unknown>[] | undefined",
+          "required": false
+        },
+        {
+          "name": "newFile",
+          "type": "FileContents | null | undefined",
+          "required": false
+        },
+        {
+          "name": "oldFile",
+          "type": "FileContents | null | undefined",
+          "required": false
+        },
+        {
+          "name": "options",
+          "type": "FileDiffOptions<unknown, unknown> | undefined",
+          "required": false
+        },
+        {
+          "name": "patch",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "scrollToSelectedLines",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "selectedLines",
+          "type": "SelectedLineRange | null | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [],
+      "dataSlots": [
+        "pierre-diff"
+      ],
+      "rootDataSlots": [
+        "pierre-diff"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PierreDiffProps"
+      ]
+    },
+    {
+      "name": "PierreFile",
+      "entries": [
+        "./diffs"
+      ],
+      "source": "src/internal/pierre-code-view.ts",
+      "props": [
+        {
+          "name": "file",
+          "type": "FileContents | undefined",
+          "required": false
+        },
+        {
+          "name": "lineAnnotations",
+          "type": "LineAnnotation<unknown>[] | undefined",
+          "required": false
+        },
+        {
+          "name": "options",
+          "type": "FileOptions<unknown, unknown> | undefined",
+          "required": false
+        },
+        {
+          "name": "scrollToSelectedLines",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "selectedLines",
+          "type": "SelectedLineRange | null | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [],
+      "dataSlots": [
+        "pierre-file"
+      ],
+      "rootDataSlots": [
+        "pierre-file"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PierreFileProps"
+      ]
+    },
+    {
+      "name": "PierreFileTree",
+      "entries": [
+        "./file-tree"
+      ],
+      "source": "src/internal/pierre-file-tree.ts",
+      "props": [
+        {
+          "name": "defaultSelectedPath",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "model",
+          "type": "PierreTreeModel | undefined",
+          "required": false
+        },
+        {
+          "name": "options",
+          "type": "Omit<PierreFileTreeOptions, \"paths\"> | undefined",
+          "required": false
+        },
+        {
+          "name": "paths",
+          "type": "readonly string[] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "searchLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Search files\""
+        },
+        {
+          "name": "selectedPath",
+          "type": "string | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "update:selectedPath",
+          "type": "[path: string]"
+        }
+      ],
+      "slots": [],
+      "dataSlots": [
+        "pierre-file-tree"
+      ],
+      "rootDataSlots": [
+        "pierre-file-tree"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PierreFileTreeProps",
+        "PierreFileTreeEmits"
+      ]
+    },
+    {
+      "name": "PierreUnresolvedFile",
+      "entries": [
+        "./diffs"
+      ],
+      "source": "src/internal/pierre-code-view.ts",
+      "props": [
+        {
+          "name": "file",
+          "type": "FileContents | undefined",
+          "required": false
+        },
+        {
+          "name": "lineAnnotations",
+          "type": "DiffLineAnnotation<unknown>[] | undefined",
+          "required": false
+        },
+        {
+          "name": "options",
+          "type": "UnresolvedFileOptions<unknown> | undefined",
+          "required": false
+        },
+        {
+          "name": "scrollToSelectedLines",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "selectedLines",
+          "type": "SelectedLineRange | null | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [],
+      "dataSlots": [
+        "pierre-unresolved-file"
+      ],
+      "rootDataSlots": [
+        "pierre-unresolved-file"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PierreUnresolvedFileProps"
+      ]
     },
     {
       "name": "Progress",
       "entries": [
         "."
       ],
-      "source": "src/components/progress.ts",
+      "source": "registry/progress/Progress.vue",
       "props": [
         {
           "name": "done",
@@ -3867,14 +4386,16 @@
         "progress"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "ProgressProps"
+      ]
     },
     {
       "name": "PromptInput",
       "entries": [
         "."
       ],
-      "source": "src/components/prompt-input.ts",
+      "source": "registry/prompt-input/PromptInput.vue",
       "props": [
         {
           "name": "accept",
@@ -3882,20 +4403,15 @@
           "required": false
         },
         {
-          "name": "attachVariant",
-          "type": "\"outline\" | \"ghost\" | undefined",
-          "required": false,
-          "values": [
-            "ghost",
-            "outline"
-          ],
-          "default": "\"outline\""
+          "name": "defaultFiles",
+          "type": "readonly cs[] | undefined",
+          "required": false
         },
         {
-          "name": "attachments",
-          "type": "boolean | undefined",
+          "name": "defaultValue",
+          "type": "string | undefined",
           "required": false,
-          "default": "true"
+          "default": "\"\""
         },
         {
           "name": "disabled",
@@ -3905,15 +4421,8 @@
         },
         {
           "name": "files",
-          "type": "readonly FileUIPart[] | undefined",
-          "required": false,
-          "default": "[]"
-        },
-        {
-          "name": "filesDisabled",
-          "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "type": "readonly cs[] | undefined",
+          "required": false
         },
         {
           "name": "filterFiles",
@@ -3923,14 +4432,7 @@
         {
           "name": "modelValue",
           "type": "string | undefined",
-          "required": false,
-          "default": "\"\""
-        },
-        {
-          "name": "multiple",
-          "type": "boolean | undefined",
-          "required": false,
-          "default": "true"
+          "required": false
         },
         {
           "name": "placeholder",
@@ -3944,8 +4446,14 @@
           "default": "false"
         },
         {
+          "name": "single",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
           "name": "status",
-          "type": "ChatStatus | undefined",
+          "type": "ta | undefined",
           "required": false,
           "values": [
             "error",
@@ -3964,43 +4472,35 @@
       "events": [
         {
           "name": "error",
-          "type": "unknown[]"
+          "type": "[event: { error: unknown; }]"
         },
         {
-          "name": "reload",
-          "type": "unknown[]"
+          "name": "retry",
+          "type": "[]"
         },
         {
           "name": "stop",
-          "type": "unknown[]"
+          "type": "[]"
         },
         {
           "name": "submit",
-          "type": "unknown[]"
+          "type": "[event: PromptInputSubmitEvent]"
         },
         {
           "name": "update:files",
-          "type": "unknown[]"
+          "type": "[files: readonly cs[]]"
         },
         {
           "name": "update:modelValue",
-          "type": "unknown[]"
+          "type": "[value: string]"
         }
       ],
       "slots": [
-        "actions",
-        "files",
-        "footer-leading",
-        "submit"
+        "default"
       ],
       "dataSlots": [
         "prompt-input",
-        "prompt-input-attachments",
-        "prompt-input-group",
-        "prompt-input-spacer",
-        "prompt-input-textarea",
-        "prompt-input-toolbar",
-        "visually-hidden"
+        "prompt-input-group"
       ],
       "rootDataSlots": [
         "prompt-input"
@@ -4008,14 +4508,169 @@
       "dataAttributes": [
         "data-focus-frame"
       ],
-      "types": []
+      "types": [
+        "PromptInputProps",
+        "PromptInputEmits",
+        "PromptInputSlots"
+      ]
+    },
+    {
+      "name": "PromptInputAttach",
+      "entries": [
+        "."
+      ],
+      "source": "registry/prompt-input/PromptInputAttach.vue",
+      "props": [
+        {
+          "name": "disabled",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "label",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Add attachment\""
+        },
+        {
+          "name": "variant",
+          "type": "\"outline\" | \"ghost\" | undefined",
+          "required": false,
+          "values": [
+            "ghost",
+            "outline"
+          ],
+          "default": "\"outline\""
+        }
+      ],
+      "events": [],
+      "slots": [
+        "default"
+      ],
+      "dataSlots": [
+        "prompt-input-attach",
+        "prompt-input-attach-icon",
+        "visually-hidden"
+      ],
+      "rootDataSlots": [
+        "prompt-input-attach",
+        "visually-hidden"
+      ],
+      "dataAttributes": [
+        "data-variant"
+      ],
+      "types": [
+        "PromptInputAttachProps",
+        "PromptInputAttachSlots"
+      ]
+    },
+    {
+      "name": "PromptInputAttachments",
+      "entries": [
+        "."
+      ],
+      "source": "registry/prompt-input/PromptInputAttachments.vue",
+      "props": [
+        {
+          "name": "disabled",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        }
+      ],
+      "events": [],
+      "slots": [],
+      "dataSlots": [
+        "prompt-input-attachments"
+      ],
+      "rootDataSlots": [
+        "prompt-input-attachments"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PromptInputAttachmentsProps"
+      ]
+    },
+    {
+      "name": "PromptInputSubmit",
+      "entries": [
+        "."
+      ],
+      "source": "registry/prompt-input/PromptInputSubmit.vue",
+      "props": [],
+      "events": [],
+      "slots": [
+        "default"
+      ],
+      "dataSlots": [
+        "prompt-input-spacer",
+        "prompt-input-submit",
+        "prompt-input-submit-icon"
+      ],
+      "rootDataSlots": [
+        "prompt-input-spacer",
+        "prompt-input-submit"
+      ],
+      "dataAttributes": [
+        "data-loading",
+        "data-status",
+        "data-variant"
+      ],
+      "types": [
+        "PromptInputSubmitProps",
+        "PromptInputSubmitSlots"
+      ]
+    },
+    {
+      "name": "PromptInputTextarea",
+      "entries": [
+        "."
+      ],
+      "source": "registry/prompt-input/PromptInputTextarea.vue",
+      "props": [],
+      "events": [],
+      "slots": [],
+      "dataSlots": [
+        "prompt-input-textarea"
+      ],
+      "rootDataSlots": [
+        "prompt-input-textarea"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PromptInputTextareaProps"
+      ]
+    },
+    {
+      "name": "PromptInputToolbar",
+      "entries": [
+        "."
+      ],
+      "source": "registry/prompt-input/PromptInputToolbar.vue",
+      "props": [],
+      "events": [],
+      "slots": [
+        "default"
+      ],
+      "dataSlots": [
+        "prompt-input-toolbar"
+      ],
+      "rootDataSlots": [
+        "prompt-input-toolbar"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PromptInputToolbarProps",
+        "PromptInputToolbarSlots"
+      ]
     },
     {
       "name": "RelativeTime",
       "entries": [
         "."
       ],
-      "source": "src/components/relative-time.ts",
+      "source": "registry/relative-time/RelativeTime.vue",
       "props": [
         {
           "name": "at",
@@ -4040,16 +4695,16 @@
           "default": "\"en\""
         },
         {
+          "name": "plain",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
           "name": "threshold",
           "type": "string | undefined",
           "required": false,
           "default": "\"3w\""
-        },
-        {
-          "name": "tooltip",
-          "type": "boolean | undefined",
-          "required": false,
-          "default": "true"
         }
       ],
       "events": [],
@@ -4063,21 +4718,17 @@
       "dataAttributes": [
         "data-mode"
       ],
-      "types": []
+      "types": [
+        "RelativeTimeProps"
+      ]
     },
     {
       "name": "RollNumber",
       "entries": [
         "."
       ],
-      "source": "src/components/motion.ts",
+      "source": "registry/motion/RollNumber.vue",
       "props": [
-        {
-          "name": "as",
-          "type": "string | undefined",
-          "required": false,
-          "default": "\"span\""
-        },
         {
           "name": "format",
           "type": "((value: number) => string) | undefined",
@@ -4095,7 +4746,9 @@
         }
       ],
       "events": [],
-      "slots": [],
+      "slots": [
+        "render"
+      ],
       "dataSlots": [
         "roll-number"
       ],
@@ -4103,7 +4756,10 @@
         "roll-number"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "RollNumberProps",
+        "RollNumberSlots"
+      ]
     },
     {
       "name": "Status",
@@ -4217,7 +4873,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/motion.ts",
+      "source": "registry/motion/SwapIcon.vue",
       "props": [
         {
           "name": "enter",
@@ -4252,8 +4908,7 @@
         {
           "name": "spin",
           "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "required": false
         }
       ],
       "events": [],
@@ -4261,22 +4916,27 @@
         "default"
       ],
       "dataSlots": [
-        "swap-icon"
+        "swap-icon",
+        "swap-icon-item"
       ],
       "rootDataSlots": [
         "swap-icon"
       ],
       "dataAttributes": [
-        "data-icon-key"
+        "data-icon-key",
+        "data-spin"
       ],
-      "types": []
+      "types": [
+        "SwapIconProps",
+        "SwapIconSlots"
+      ]
     },
     {
       "name": "SyncStatus",
       "entries": [
         "."
       ],
-      "source": "src/components/sync-status.ts",
+      "source": "registry/sync-status/SyncStatus.vue",
       "props": [
         {
           "name": "status",
@@ -4303,14 +4963,17 @@
       "dataAttributes": [
         "data-status"
       ],
-      "types": []
+      "types": [
+        "SyncStatusProps",
+        "SyncStatusSlots"
+      ]
     },
     {
       "name": "SyncStatusIndicator",
       "entries": [
         "."
       ],
-      "source": "src/components/sync-status.ts",
+      "source": "registry/sync-status/SyncStatusIndicator.vue",
       "props": [],
       "events": [],
       "slots": [],
@@ -4330,7 +4993,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/sync-status.ts",
+      "source": "registry/sync-status/SyncStatusLabel.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -4345,7 +5008,9 @@
       "dataAttributes": [
         "data-status"
       ],
-      "types": []
+      "types": [
+        "SyncStatusLabelSlots"
+      ]
     },
     {
       "name": "ToolList",
@@ -4610,7 +5275,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/code-view.ts",
+      "source": "registry/code-view/UnresolvedFile.vue",
       "props": [
         {
           "name": "file",
@@ -4630,8 +5295,7 @@
         {
           "name": "scrollToSelectedLines",
           "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "required": false
         },
         {
           "name": "selectedLines",
@@ -4641,10 +5305,16 @@
       ],
       "events": [],
       "slots": [],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "unresolved-file"
+      ],
+      "rootDataSlots": [
+        "unresolved-file"
+      ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "UnresolvedFileProps"
+      ]
     },
     {
       "name": "Workspace",

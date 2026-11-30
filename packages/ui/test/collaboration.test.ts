@@ -2,9 +2,9 @@
 
 import { mount } from "@vue/test-utils";
 import { renderToString } from "@vue/server-renderer";
-import { createSSRApp, h, nextTick } from "vue";
+import { createSSRApp, h, nextTick, ref } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AvatarStack, ConnectionStatus, ConnectionStatusLabel, SyncStatus, SyncStatusLabel } from "../src/index.ts";
+import { AvatarStack, ConnectionStatus, ConnectionStatusLabel, type ConnectionStatusValue, SyncStatus, SyncStatusLabel } from "../src/index.ts";
 
 const people = [
   { color: "#E11D48", id: "ana", name: "Ana Ruiz" },
@@ -49,32 +49,38 @@ describe("AvatarStack", () => {
   it("renders on the server", async () => {
     const html = await renderToString(createSSRApp({ render: () => h(AvatarStack, { people }) }));
     expect(html).toContain('data-slot="avatar-stack-count"');
+    expect(html).toContain('data-size="md" data-variant="solid"');
   });
 });
 
 describe("ConnectionStatus", () => {
   it("connects, stays connected through a short drop, and shows reconnecting after the delay", async () => {
     vi.useFakeTimers();
-    const wrapper = mount(ConnectionStatus, { props: { status: "connecting" } });
+    const status = ref<ConnectionStatusValue>("connecting");
+    const wrapper = mount({ render: () => h(ConnectionStatus, { status: status.value }) });
     const state = () => wrapper.get('[data-slot="connection-status"]').attributes("data-status");
     expect(state()).toBe("connecting");
     expect(wrapper.get('[data-slot="connection-status-label"]').text()).toBe("Connecting");
 
-    await wrapper.setProps({ status: "connected" });
+    status.value = "connected";
+    await nextTick();
     expect(state()).toBe("connected");
 
-    await wrapper.setProps({ status: "disconnected" });
+    status.value = "disconnected";
+    await nextTick();
     vi.advanceTimersByTime(1_000);
     await nextTick();
     expect(state()).toBe("connected");
-    await wrapper.setProps({ status: "connecting" });
+    status.value = "connecting";
+    await nextTick();
     vi.advanceTimersByTime(600);
     await nextTick();
     expect(state()).toBe("reconnecting");
     expect(wrapper.get('[data-slot="connection-status-indicator"]').attributes("data-status")).toBe("reconnecting");
     expect(wrapper.get('[data-slot="connection-status-label"]').attributes("data-status")).toBe("reconnecting");
 
-    await wrapper.setProps({ status: "connected" });
+    status.value = "connected";
+    await nextTick();
     expect(state()).toBe("connected");
   });
 

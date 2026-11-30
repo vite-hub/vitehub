@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "@vite-hub/ui";
 import { computed, ref, shallowRef, watch } from "vue";
 
 import type { ConsoleEnvStage, ConsoleEnvVariable } from "../client/account";
 import { deleteConsoleEnvValue, loadConsoleEnvStage, revealConsoleEnvValue, setConsoleEnvValue } from "../client/account";
 import { consoleProjectDisplayName, useConsoleProjects } from "../client/project-session";
+import { consoleEnvPullCommand, consoleEnvPullPrompt } from "../client/prompts/empty";
 import { useConsoleToast } from "../client/toast";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 
 /**
  * The env values of the team's apps, by stage. Only a Console whose operator turned values on stores them. Otherwise
@@ -16,12 +19,16 @@ const toast = useConsoleToast();
 const account = computed(() => projects.account.value);
 const apps = computed(() => (account.value?.projects ?? []).map(project => ({ label: consoleProjectDisplayName(project), value: project.id })));
 
-const appId = ref(apps.value[0]?.value);
-// The first app, once the account lists one.
+function openedAppOr(list: { value: string }[]): string | undefined {
+  const opened = projects.current.value?.id;
+  return list.some(app => app.value === opened) ? opened : list[0]?.value;
+}
+const appId = ref(openedAppOr(apps.value));
 watch(apps, (list) => {
-  if (!list.some(app => app.value === appId.value)) appId.value = list[0]?.value;
+  if (!list.some(app => app.value === appId.value)) appId.value = openedAppOr(list);
 });
 const stage = ref("production");
+const pullPrompt = consoleEnvPullPrompt();
 const state = shallowRef<ConsoleEnvStage>();
 const loadProblem = ref<string>();
 const stages = computed(() => {
@@ -30,6 +37,7 @@ const stages = computed(() => {
 });
 const variables = computed<ConsoleEnvVariable[]>(() => state.value && !state.value.off ? state.value.variables : []);
 const canWrite = computed(() => state.value !== undefined && !state.value.off && state.value.canReveal);
+const pullCommand = computed(() => canWrite.value && appId.value ? consoleEnvPullCommand(appId.value, stage.value, window.location.origin) : undefined);
 
 const editing = ref<{ name: string, replace: boolean }>();
 const editName = ref("");
@@ -139,6 +147,10 @@ function closeReveal(): void {
   revealed.value = undefined;
 }
 
+function copyCommandFailed(): void {
+  toast.show({ title: "The browser blocked the clipboard. Select the command and copy it." });
+}
+
 async function copyRevealed(): Promise<void> {
   const copied = revealed.value !== undefined ? await navigator.clipboard.writeText(revealed.value).then(() => true, () => false) : false;
   toast.show({ title: copied ? "Value copied" : "The browser blocked the clipboard. Select the value and copy it." });
@@ -148,7 +160,7 @@ async function copyRevealed(): Promise<void> {
 <template>
   <div class="grid max-w-2xl gap-6">
     <p class="text-sm text-pretty text-muted">
-      Values for <code class="font-mono">vitehub env pull --from console</code>, by app and stage. Whoever runs this Console can read them.
+      Values that the CLI pulls into a local env file, by app and stage. Whoever runs this Console can read them.
     </p>
 
     <p v-if="!apps.length" class="text-sm text-muted">Link an app first. Each app has its own values.</p>
@@ -210,6 +222,17 @@ async function copyRevealed(): Promise<void> {
           {{ loadProblem }}
           <UButton size="xs" color="neutral" variant="ghost" label="Retry" @click="load()" />
         </div>
+        <ConsoleCopyPrompt v-if="pullCommand" :prompt="pullPrompt" class="mt-2">
+          <CodeBlock size="sm">
+            <CodeBlockHeader>
+              <CodeBlockTitle>Run in the app folder</CodeBlockTitle>
+              <CodeBlockActions>
+                <CodeBlockCopyButton :value="pullCommand" aria-label="Copy command" color="neutral" @error="copyCommandFailed" />
+              </CodeBlockActions>
+            </CodeBlockHeader>
+            <CodeBlockContent>{{ pullCommand }}</CodeBlockContent>
+          </CodeBlock>
+        </ConsoleCopyPrompt>
       </section>
     </template>
 

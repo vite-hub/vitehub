@@ -32,6 +32,10 @@ pnpm add @vite-hub/queue
 ::tutorial-step{title="Define the job"}
 ## Define the job
 
+:::copy-prompt
+Add a Queue Definition to this app in `server/queues/`, and install `@vite-hub/queue` if it is missing. Follow https://vitehub.dev/docs/queue/get-started#define-the-job
+:::
+
 Create `server/queues/welcome-email.ts`. The file name is the queue name, `welcome-email`.
 
 ```ts [server/queues/welcome-email.ts]
@@ -180,7 +184,7 @@ export default defineConfig({
 
 `pnpm dev` still runs the jobs in the dev server, now with the Cloudflare rules: after a retryable failure, the handler runs again at once. [Dev delivery](/docs/queue/limits-and-errors#dev-delivery) lists the rules.
 
-Install Wrangler, the Cloudflare CLI, to deploy and read the logs:
+Install Wrangler, the Cloudflare CLI, to deploy and read the logs. With pnpm 11 or later, first [set the Wrangler builds in `allowBuilds`](/docs/frameworks-hosts/cloudflare#install-wrangler).
 
 ```bash pm [commands/install-wrangler]
 pnpm add -D wrangler
