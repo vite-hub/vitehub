@@ -174,8 +174,7 @@ function writeAgentInfo(context: AgentInfoCliContext, metadata: AgentInspectionM
     `Agent: ${metadata.name || "unknown"}`,
     "Metadata: ready",
     `Driver: ${agentInfoDriver(metadata.config)}`,
-    // The dev server reports the emulator for the whole project. Provider status tells if this Driver runs on it.
-    ...(emulator ? [`AI emulator: ${emulator.url} (the dev server sets VITEHUB_MODELS=emulate)`] : []),
+    ...(emulator ? [`AI emulator: ${emulator.url}`] : []),
     `Capacity: ${agentInfoCapacity(metadata.config)}`,
     ...(isExecutionAuthority(authority) ? agentInfoExecutionAuthority(authority) : ["Execution authority: unavailable"]),
     `Capabilities: ${plural(metadata.capabilities?.length || 0, "Capability", "Capabilities")} (${agentInfoNames(metadata.capabilities || [], "none")})`,
@@ -188,7 +187,6 @@ function writeAgentInfo(context: AgentInfoCliContext, metadata: AgentInspectionM
   ].join("\n"))
 }
 
-/** The AI emulator that the dev server reports when `VITEHUB_MODELS=emulate` is set. */
 interface AgentEmulatorInfo {
   url: string
 }

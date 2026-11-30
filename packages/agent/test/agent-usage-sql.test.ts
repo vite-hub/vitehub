@@ -88,6 +88,20 @@ async function expected(store: Awaited<ReturnType<typeof journal>>["store"], que
   return { period, summary: summarizeAgentUsage(rows, query, period) }
 }
 
+function orderedAggregate(sql: string): string | undefined {
+  for (const match of sql.matchAll(/\b(?:json_group_array|json_group_object|group_concat|string_agg)\s*\(/giu)) {
+    let depth = 0
+    for (let index = match.index + match[0].length - 1; index < sql.length; index++) {
+      if (sql[index] === "(") depth++
+      else if (sql[index] === ")" && --depth === 0) {
+        const call = sql.slice(match.index, index + 1)
+        if (/\bORDER\s+BY\b/iu.test(call)) return call
+        break
+      }
+    }
+  }
+}
+
 function withoutTime<T extends { generatedAt: string }>(value: T): Omit<T, "generatedAt"> {
   const { generatedAt: _generatedAt, ...rest } = value
   return rest
@@ -131,6 +145,22 @@ describe("readAgentUsage()", { timeout: 60_000 }, () => {
     }
     expect(statements).toHaveLength(queries.length + queries.filter(query => query.search).length)
     expect(await tables()).toEqual(before)
+    client.close()
+  })
+
+  it("answers on a Turso database, whose parser rejects ORDER BY inside an aggregate", async () => {
+    const { client, store } = await journal()
+    const turso: AgentUsageSqlClient = {
+      async execute(statement) {
+        const ordered = orderedAggregate(statement.sql)
+        if (ordered) throw new Error(`SQL_PARSE_ERROR: SQL string could not be parsed: near ORDER in ${ordered}`)
+        return await client.execute(statement)
+      },
+    }
+    for (const query of [{ now }, { now, search: "login" }, { now, window: "24h" }] satisfies AgentUsageQuery[]) {
+      const { period, summary } = await expected(store, query)
+      expect(withoutTime(await readAgentUsage(turso, query, period)), JSON.stringify(query)).toEqual(withoutTime(summary))
+    }
     client.close()
   })
 
