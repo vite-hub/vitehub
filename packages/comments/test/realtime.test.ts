@@ -10,11 +10,11 @@ import { createCommentsHandler } from "../src/runtime/handler.ts"
 import { ada, anchor, createDatabase } from "./harness.ts"
 
 import { H3Event } from "h3"
-import type { RealtimeAuthorizeContext, RealtimeDefinition } from "@vite-hub/realtime"
+import type { RealtimeAuthorizeContext, RealtimeUser } from "@vite-hub/realtime"
 
 vi.mock("@vite-hub/realtime/server", async original => ({ ...await original<typeof import("@vite-hub/realtime/server")>(), notifyRealtimeRoom: vi.fn(async () => undefined) }))
 
-function authorizer(definition: RealtimeDefinition) {
+function authorizer(definition: ReturnType<typeof commentsRealtime>) {
   const { authorize } = definition
   if (typeof authorize !== "function") throw new Error("Expected an authorize() callback.")
   return authorize
@@ -143,7 +143,7 @@ describe("commentsRealtime", () => {
     const request = event()
     const user = await definition.identify!({ definition: "comments", event: request, request: new Request("http://site.test?page=%2F") })
     expect(user).toEqual({ id: "ada", name: "Ada", email: "ada@site.test" })
-    const context = (mode: "read" | "write"): RealtimeAuthorizeContext => ({ definition: "comments", documentId: commentRoom("/"), event: request, mode, request: new Request("http://site.test?page=%2F"), user: user! })
+    const context = (mode: "read" | "write"): RealtimeAuthorizeContext<RealtimeUser> => ({ definition: "comments", documentId: commentRoom("/"), event: request, mode, request: new Request("http://site.test?page=%2F"), user: user! })
     expect(await authorizer(definition)(context("read"))).toBe(true)
     expect(await authorizer(definition)(context("write"))).toBe(false)
   })
@@ -152,7 +152,7 @@ describe("commentsRealtime", () => {
     const definition = commentsRealtime(defineComments({ identify: () => ({ id: "w", role: "writer" }), authorize: ({ user }) => user?.role === "editor" }))
     const request = event()
     await definition.identify!({ definition: "comments", event: request, request: new Request("http://site.test?page=%2F") })
-    const context = (target: H3Event): RealtimeAuthorizeContext => ({ definition: "comments", documentId: null, event: target, mode: "read", request: new Request("http://site.test?page=%2F"), user: null })
+    const context = (target: H3Event): RealtimeAuthorizeContext<RealtimeUser> => ({ definition: "comments", documentId: null, event: target, mode: "read", request: new Request("http://site.test?page=%2F"), user: null })
     expect(await authorizer(definition)(context(request))).toBe(false)
     expect(await authorizer(definition)(context(event()))).toBe(false)
   })

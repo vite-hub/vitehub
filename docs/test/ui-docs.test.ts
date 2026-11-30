@@ -3,7 +3,8 @@ import { basename, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const docsRoot = resolve(import.meta.dirname, "..");
-const uiDocsRoot = resolve(docsRoot, "content/docs/ui");
+const contentRoot = resolve(docsRoot, "content");
+const uiDocsRoot = resolve(contentRoot, "docs/ui");
 const examplesRoot = resolve(docsRoot, "app/examples");
 const previewPattern = /^::example\{name="([A-Za-z]+)"[^}]*\}$/gm;
 
@@ -19,7 +20,6 @@ const pages = markdownFiles(uiDocsRoot).map((path) => ({
   name: relative(uiDocsRoot, path),
   source: readFileSync(path, "utf8"),
 }));
-// The Start and AI components groups hold guides. Every other page documents a component.
 const guideGroups = /^navigation\.group: (?:Start|AI components)$/m;
 const componentPages = pages.filter(
   (page) => !guideGroups.test(page.source) && !page.name.startsWith("blocks/") && !page.name.startsWith("diagnostics/"),
@@ -70,7 +70,7 @@ describe("UI documentation", () => {
   });
 
   it("backs every preview with one example file and leaves no example unused", () => {
-    const used = new Set(pages.flatMap((page) => previewNames(page.source)));
+    const used = new Set(markdownFiles(contentRoot).flatMap((path) => previewNames(readFileSync(path, "utf8"))));
     for (const name of used) {
       expect(existsSync(resolve(examplesRoot, `${name}.vue`)), `${name}.vue should exist`).toBe(true);
     }

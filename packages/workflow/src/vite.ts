@@ -24,7 +24,7 @@ import type { OperationContributionEntry } from "@vite-hub/internal/operations"
 import { inspectWorkflowDefinitions, inspectWorkflowResources } from "./inspect.ts"
 import { discoverWorkflowDevDefinitions, registersAgentWorkflows, workflowDevGeneratedDir, workflowTestSetupFile, writeWorkflowDevRegistryFiles } from "./internal/dev-registry.ts"
 import { writeWorkflowTypes } from "./internal/registry-types.ts"
-import { addVercelWorkflowNitroRoutes, assertVercelWorkflowsRunNatively, createCloudflareWorkflowNitroConfig, createOptionalPackagesPlugin, createVercelWorkflowModuleTransform, createVercelWorkflowTransformPlugin, discoverWorkflowProviderSources, generateWorkflowProviderOutputs, hasVercelNativeWorkflowEntry, resolveVercelWorkflowWorld, resolveWorkflowProviderOutputs, workflowPackageName, writeNitroVercelNativeWorkflowOutput, writeProviderEntries } from "./internal/vite-build.ts"
+import { addVercelWorkflowNitroRoutes, assertVercelWorkflowsRunNatively, createCloudflareWorkflowNitroConfig, createOptionalPackagesPlugin, createVercelWorkflowModuleTransform, createVercelWorkflowTransformPlugin, discoverWorkflowProviderSources, generateWorkflowProviderOutputs, hasVercelNativeWorkflowEntry, resolveVercelNativeWorkflowAliases, resolveVercelWorkflowWorld, resolveWorkflowProviderOutputs, workflowPackageName, writeNitroVercelNativeWorkflowOutput, writeProviderEntries } from "./internal/vite-build.ts"
 
 import type { WorkflowVercelNitroRegistry } from "./internal/dev-registry.ts"
 import type { AgentWorkflowModules, VercelWorkflowModuleTransform } from "./internal/vite-build.ts"
@@ -310,7 +310,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
   }
 
   let devRootDir: string | undefined
-  let nitroOptions: object | undefined
+  let nitroOptions: WorkflowNitro["options"] | undefined
   let vercelNativeEntry = false
   let separateNitroConfig: ResolvedConfig | undefined
 
@@ -639,11 +639,10 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
             workspaceRuntime: internalOptions.workspaceRuntimeModule,
             workspaceDependencies: internalOptions.workspaceDependencyRuntimeImports,
           }, nitroServerDirs, internalOptions.includeUserAppEntry, agentWorkflowRegistryTransform(config.plugins), config.root, undefined, undefined, true)
-          const aliases = {
-            ...nitro.options.alias,
+          const aliases = resolveVercelNativeWorkflowAliases({
             ...await providerImportAliases(config),
             ...providerRuntimeImportAliases("vercel", undefined, getProviderOutputCatalog(config)),
-          }
+          }, nitro.options.alias)
           await writeNitroVercelNativeWorkflowOutput(rootDir, artifacts, aliases, resolveViteHubBundleDefines(config))
         })
       },
@@ -781,6 +780,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
               definitionRootDir: retainedDefinitionRoot,
               serverDirs: retainedServerDirs,
               nitroServer,
+              nitroAliases: nitroServer ? nitroOptions?.alias : undefined,
               nativeOutputInNitro,
               sourceRootDir: retainedSources.resolve(rootDir),
               includeUserAppEntry: internalOptions?.includeUserAppEntry,
