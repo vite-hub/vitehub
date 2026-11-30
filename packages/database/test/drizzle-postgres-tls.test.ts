@@ -49,4 +49,14 @@ describe("driver: \"drizzle-postgres\" TLS", () => {
     expect((await poolConfig("postgres://app@db.example/app?sslmode=require")).ssl).toBe("require")
     expect((await poolConfig("postgres://app@db.example/app")).ssl).toBe(false)
   })
+
+  it("keeps the last URL value and ignores an empty sslmode, like postgres.js", async () => {
+    expect((await poolConfig("postgres://app@db.example/app?sslmode=disable&sslmode=verify-full")).ssl).toBe("verify-full")
+    expect((await poolConfig("postgres://app@db.example/app?sslmode=&ssl=true")).ssl).toBe("verify-full")
+  })
+
+  it("does not disable TLS for PGSSL values that postgres.js treats as verification", async () => {
+    expect((await poolConfig("postgres://app@db.example/app", { PGSSL: "false" })).ssl).toBe("verify-full")
+    expect((await poolConfig("postgres://app@db.example/app?sslmode=Require")).ssl).toBe("verify-full")
+  })
 })
