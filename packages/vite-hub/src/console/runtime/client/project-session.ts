@@ -382,16 +382,16 @@ export function consoleProjectDisplayName(project: { id: string, label?: string 
   return project.label || useState().names.value[project.id] || consoleProjectHost(project)
 }
 
-export function consoleOpenProjectName(reported?: string) {
+export function consoleOpenProjectName(reported?: string): { name: string, nameSource?: "label" | "app" } {
   const projects = useState()
   const current = projects.current.value
   const label = current?.label
-  if (projects.mode === "account" && label) return { name: label, nameSource: "label" as const }
+  if (projects.mode === "account" && label) return { name: label, nameSource: "label" }
   const appName = projects.info.value?.name || reported
-  if (appName) return { name: appName, nameSource: "app" as const }
-  if (label) return { name: label, nameSource: "label" as const }
+  if (appName) return { name: appName, nameSource: "app" }
+  if (label) return { name: label, nameSource: "label" }
   const cachedName = current && projects.names.value[current.id]
-  if (cachedName) return { name: cachedName, nameSource: "app" as const }
+  if (cachedName) return { name: cachedName, nameSource: "app" }
   return { name: current ? consoleProjectHost(current) : "App" }
 }
 
