@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 
-import { mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { describe, expect, it, vi } from "vitest";
 import { TooltipProvider, TooltipRoot, TooltipTrigger } from "reka-ui";
-import { defineComponent, h } from "vue";
+import { defineAsyncComponent, defineComponent, h } from "vue";
 import { CommentSelectionBar } from "../src/index.ts";
+import { UTooltip as StandaloneTooltip } from "../src/standalone/nuxt-ui.ts";
 
 const UIcon = defineComponent({ props: { name: String }, setup: (props) => () => h("span", { "data-icon": props.name }) });
 const UTooltip = defineComponent({
@@ -16,9 +17,10 @@ describe("CommentSelectionBar", () => {
     const bar = mount(CommentSelectionBar, { global: { components: { UIcon } } });
     expect(bar.attributes()).toMatchObject({ "aria-label": "Selected text", "data-side": "top", "data-slot": "comment-selection-bar", role: "group" });
     const actions = () => bar.findAll("[data-slot='comment-selection-bar-action']");
+    await vi.waitFor(() => expect(actions()).toHaveLength(1));
     expect(actions().map((action) => [action.text(), action.attributes("aria-keyshortcuts")])).toEqual([["Comment", "C"]]);
-    // Without a tooltip, the hint and the key are in the title.
-    expect(actions()[0]!.attributes("title")).toBe("Comment on the selected text (C)");
+    // The ui-sdk tooltip shows the hint and the key, so the button has no title.
+    expect(actions()[0]!.attributes("title")).toBeUndefined();
     await bar.setProps({ side: "bottom", suggest: true });
     expect(bar.attributes("data-side")).toBe("bottom");
     expect(actions().map((action) => [action.text(), action.attributes("aria-keyshortcuts"), action.attributes("data-action")])).toEqual([
@@ -55,15 +57,26 @@ describe("CommentSelectionBar", () => {
     setup: (_props, { slots }) => () => h(TooltipRoot, null, () => h(TooltipTrigger, { asChild: true }, () => slots.default?.())),
   });
 
-  it("shows both actions with their titles when a registered tooltip has no provider", async () => {
-    const bar = mount(CommentSelectionBar, { global: { components: { UIcon, UTooltip: RekaTooltip } }, props: { suggest: true } });
-    await bar.vm.$nextTick();
+  it.each([false, true])("shows titled actions when a registered tooltip has no provider (async: %s)", async (lazy) => {
+    const tooltip = lazy ? defineAsyncComponent(() => Promise.resolve(RekaTooltip)) : RekaTooltip;
+    const bar = mount(CommentSelectionBar, { global: { components: { UIcon, UTooltip: tooltip } }, props: { suggest: true } });
+    await flushPromises();
     expect(bar.findAll("[data-slot='comment-selection-bar-action']").map((action) => [action.text(), action.attributes("title")])).toEqual([
       ["Comment", "Comment on the selected text (C)"],
       ["Suggest", "Suggest new words (E)"],
     ]);
     await bar.find("[data-action='suggest']").trigger("click");
     expect(bar.emitted("suggest")).toHaveLength(1);
+  });
+
+  it("keeps clickable, titled actions with the standalone overlay's tooltip", async () => {
+    const bar = mount(CommentSelectionBar, { global: { components: { UIcon, UTooltip: StandaloneTooltip } }, props: { suggest: true } });
+    expect(bar.findAll("[data-slot='comment-selection-bar-action']").map((action) => [action.text(), action.attributes("title")])).toEqual([
+      ["Comment", "Comment on the selected text (C)"],
+      ["Suggest", "Suggest new words (E)"],
+    ]);
+    await bar.find("[data-action='comment']").trigger("click");
+    expect(bar.emitted("comment")).toHaveLength(1);
   });
 
   it("uses the registered tooltip inside its provider", async () => {

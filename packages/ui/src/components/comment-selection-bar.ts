@@ -1,8 +1,8 @@
-import { type Component, defineComponent, h, onErrorCaptured, onMounted, type PropType, ref, type VNode } from "vue";
+import { type Component, defineComponent, h, onErrorCaptured, type PropType, ref, type VNode } from "vue";
 import { useViteHubUIIcons } from "../config.ts";
-import { useTooltipComponent, useUIComponent } from "../internal/nuxt-ui.ts";
+import { useUIComponent } from "../internal/nuxt-ui.ts";
 
-// Nuxt UI's tooltip, registered by name, throws when no `UApp` gives it a provider. Then the button shows alone, with
+// Nuxt UI's tooltip, given by name, throws when no `UApp` gives it a provider. Then the button shows alone, with
 // its `title`. Only an error while the tooltip mounts falls back; a later one, such as from a click, goes on up.
 const TooltipOrTitle = defineComponent({
   name: "CommentSelectionBarTooltip",
@@ -17,7 +17,6 @@ const TooltipOrTitle = defineComponent({
   setup(props) {
     const failed = ref(false);
     let mounted = false;
-    onMounted(() => (mounted = true));
     onErrorCaptured(() => {
       if (mounted || failed.value) return;
       failed.value = true;
@@ -26,7 +25,11 @@ const TooltipOrTitle = defineComponent({
     return () =>
       failed.value
         ? props.trigger(props.title)
-        : h(props.tooltip, { content: { side: props.side, sideOffset: 8 } }, { content: props.content, default: () => props.trigger() });
+        : h(props.tooltip, {
+          content: { side: props.side, sideOffset: 8 },
+          onVnodeMounted: () => (mounted = true),
+          text: props.title,
+        }, { content: props.content, default: () => props.trigger() });
   },
 });
 
@@ -52,7 +55,7 @@ export const CommentSelectionBar = defineComponent({
   emits: ["comment", "suggest"],
   setup(props, { emit }) {
     const UIcon = useUIComponent("UIcon");
-    const UTooltip = useTooltipComponent();
+    const UTooltip = useUIComponent("UTooltip");
     const icons = useViteHubUIIcons();
 
     const actions = (): Action[] => [
@@ -88,7 +91,6 @@ export const CommentSelectionBar = defineComponent({
         },
         actions().map((action) => {
           const title = `${action.hint} (${action.key})`;
-          if (!UTooltip) return button(action, title);
           return h(TooltipOrTitle, {
             content: () => [action.hint, h("kbd", { "data-slot": "comment-selection-bar-kbd" }, action.key)],
             key: action.name,
