@@ -915,6 +915,7 @@ interface GenerateProviderOutputsOptions {
   serverDirs?: string[]
   serverFunctionName?: string
   nitroServer?: boolean
+  nitroAliases?: Record<string, string>
   nativeOutputInNitro?: boolean
   sourceRootDir?: string
   includeUserAppEntry?: boolean | string
@@ -1890,6 +1891,14 @@ export function assertVercelWorkflowsRunNatively(definitions: DiscoveredWorkflow
   }
 }
 
+export function resolveVercelNativeWorkflowAliases(providerAliases: Record<string, string>, nitroAliases: Record<string, string> = {}): Record<string, string> {
+  return {
+    ...nitroAliases,
+    ...providerAliases,
+    ...Object.fromEntries(Object.entries(nitroAliases).filter(([find]) => find.startsWith("@vite-hub/") || find.startsWith("#vitehub/"))),
+  }
+}
+
 export async function writeNitroVercelNativeWorkflowOutput(rootDir: string, artifacts: GeneratedWorkflowArtifacts, aliases: Record<string, string>, bundleDefines: Record<string, string>): Promise<void> {
   await withProviderDeploymentOutputLock(rootDir, async () => {
     assertVercelWorkflowsRunNatively(artifacts.providerDefinitions)
@@ -2014,10 +2023,10 @@ async function generateProviderOutputsWithinLock(
       handler: publishedSource(definition.handler),
       ...(definition.steps ? { steps: definition.steps.map(publishedSource) } : {}),
     }))
-    const nativeAliases = Object.fromEntries(Object.entries({
+    const nativeAliases = Object.fromEntries(Object.entries(resolveVercelNativeWorkflowAliases({
       ...options.providerImportAliases,
       ...options.providerRuntimeImportAliases?.vercel,
-    }).map(([alias, target]) => [alias, publishedSource(target)]))
+    }, options.nitroAliases)).map(([alias, target]) => [alias, publishedSource(target)]))
     if (!options.nativeOutputInNitro && vercelWorkflow && hasVercelNativeWorkflowEntry(options.rootDir, nativeDefinitions, nativeAliases, artifacts.vercelNativeFiles)) {
       assertNoExternalCanonicalWorkflowOutput(previousNativeOutput)
     }
