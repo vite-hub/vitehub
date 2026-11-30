@@ -8,7 +8,7 @@ import type { Diagnostic } from "nostics"
 
 import { CommitMemory, commitJson, commitKey, decodeCommit, encodeCommit, parserHash, readCommitJson, withCommitDocuments } from "./commit-cache.ts"
 import { checkContentDocuments, contentCheckReason, parseContentFiles } from "./check.ts"
-import { contentSource, contentSourceDefinition, contentSourceUrl, createContentInstance } from "./content-source.ts"
+import { contentSource, contentSourceDefinition, contentSourceUrl, createContentInstance, parsedContentCacheVersion } from "./content-source.ts"
 import { warnDiagnostic } from "./diagnostic-log.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentKV, contentKVBuild } from "./kv.ts"
@@ -505,7 +505,7 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
 
   function hashOf(state: HeadState): Promise<string> {
     const { prefix, schema } = contentSource(state.input)
-    state.hash ??= parserHash({ parser, source: state.definition.fingerprint ?? null, prefix, schema, build: contentKVBuild() ?? null })
+    state.hash ??= parserHash({ parser, version: parsedContentCacheVersion, source: state.definition.fingerprint ?? null, prefix, schema, build: contentKVBuild() ?? null })
     return state.hash
   }
 

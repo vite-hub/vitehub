@@ -41,7 +41,7 @@ const driverAtomicOperations: { [Driver in KVDriver]: Record<KVDriverAtomicOpera
   "cloudflare": {},
   "database": { deleteIfEquals: true, getAndDelete: true, increment: true, setIfAbsent: true },
   "deno-kv": { setIfAbsent: true },
-  "fs-lite": { setIfAbsent: true },
+  "fs-lite": { deleteIfEquals: true, getAndDelete: true, increment: true, setIfAbsent: true },
   "redis": { deleteIfEquals: true, getAndDelete: true, increment: true, setIfAbsent: true },
   "upstash": { deleteIfEquals: true, getAndDelete: true, increment: true, setIfAbsent: true },
 }

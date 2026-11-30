@@ -18,6 +18,10 @@ In this tutorial, you save a theme setting under the key `settings` in one API r
 ::tutorial-step{title="Enable KV"}
 ## Enable KV
 
+:::copy-prompt
+Install `@vite-hub/kv` and set `kv: true` in the ViteHub options of this app, and keep its other plugins and options. Follow https://vitehub.dev/docs/kv/get-started#enable-kv
+:::
+
 Install the KV package in the app:
 
 ```bash pm [commands/install-kv]

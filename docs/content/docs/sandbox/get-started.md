@@ -61,7 +61,7 @@ export default defineConfig({
 ::::
 :::
 
-- `host: 'vercel'` runs the Sandbox on Vercel. The `node` host has no Sandbox provider, so `sandboxTask: true` fails during config on `node`.
+- `host: 'vercel'` runs the Sandbox on Vercel. On the `node` host, `sandboxTask: true` runs each task in a Docker container. In `vite dev`, every host uses a Docker container.
 
 If you run the built app, export your Vercel keys in the terminal where you start it, using the values from your Vercel project:
 
@@ -71,12 +71,18 @@ export VERCEL_TEAM_ID='your-team-id'
 export VERCEL_PROJECT_ID='your-project-id'
 ```
 
+On Vercel, the deployment signs in with its OIDC token and needs no keys. A build that finds no keys prints `SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD`, and a run without keys outside Vercel fails with `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`. Instead of a token, you can run `npx vercel link` and `npx vercel env pull`, then load `.env.local` where you start the app.
+
 To use Cloudflare instead, you need more than `host: 'cloudflare'`. Install `@cloudflare/sandbox` and follow the [Cloudflare host integration](/docs/frameworks-hosts/cloudflare). See [Hosts](/docs/sandbox/hosts) for the steps.
 
 ::
 
 ::tutorial-step{title="Create the package project"}
 ## Create the package project
+
+:::copy-prompt
+Add a Sandbox Task to this app as a package project in `server/sandbox-tasks/`, and call it from a route. Follow https://vitehub.dev/docs/sandbox/get-started#create-the-package-project
+:::
 
 Create the folder `server/sandbox-tasks/image-optimizer`. The folder name is the task name: `image-optimizer`. This folder is the package that runs in the Sandbox.
 
