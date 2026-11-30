@@ -12,6 +12,7 @@ import { runViteHubCli, runViteHubCliEntrypoint } from "../src/index.ts"
 import { setupCommands } from "../src/setup/commands.ts"
 import { cliProcess } from "./setup-deploy-helpers.ts"
 import { setupCommandNames } from "@vite-hub/internal/operations"
+import { rethrowCliViteImportError } from "@vite-hub/internal/cli"
 
 import type { HostCliRun } from "@vite-hub/internal/host-credentials"
 import type { ProvisionContext } from "@vite-hub/internal/provision"
@@ -650,6 +651,45 @@ export default {
     expect(stderr.output()).toContain("SWEEP_CONFIG_WAS_LOADED\n")
     expect(stdout.output()).toContain("Usage: vitehub env <feature>")
     expect(stdout.output().match(/^ {2}\S+/gm)).toEqual(["  diff", "  push", "  pull"])
+  })
+
+  it.each([{ args: [] }, { args: ["--help"] }, { args: ["-h"] }, { args: ["env", "--help"] }, { args: ["kv", "--help"] }, { args: ["inspect", "-h"] }])("prints help and exits 0 when vite is not installed ($args)", async ({ args }) => {
+    const stdout = stream()
+    const stderr = stream()
+    const loadConfig = vi.fn(async () => {
+      const importer = "/empty/node_modules/vite-hub/dist/cli-config.js"
+      return rethrowCliViteImportError(Object.assign(new Error(`Cannot find package 'vite' imported from ${importer}`), { code: "ERR_MODULE_NOT_FOUND" }), importer)
+    })
+
+    expect(await runViteHubCli({ args, cwd: "/empty", loadConfig, stderr, stdout })).toBe(0)
+    expect(stderr.output()).not.toContain("ERR_MODULE_NOT_FOUND")
+    expect(stderr.output()).not.toContain("did not load")
+    expect(stderr.output()).toContain("Vite is not installed here")
+    expect(stdout.output()).toMatch(/^Usage: vitehub /)
+  })
+
+  it.each([
+    { args: ["cache", "delete", "--yes", "--", "--help"] },
+    { args: ["cache", "list", "--prefix", "-h"] },
+  ])("does not treat a literal argument as help without Vite ($args)", async ({ args }) => {
+    const stdout = stream()
+    const importer = "/empty/node_modules/vite-hub/dist/cli-config.js"
+    const error = Object.assign(new Error(`Cannot find package 'vite' imported from ${importer}`), { code: "ERR_MODULE_NOT_FOUND" })
+    const loadConfig = async () => rethrowCliViteImportError(error, importer)
+
+    await expect(runViteHubCli({ args, cwd: "/empty", loadConfig, stderr: stream(), stdout })).rejects.toBe(error)
+    expect(stdout.output()).toBe("")
+  })
+
+  it("keeps a load failure of another missing package in root help", async () => {
+    const stderr = stream()
+    const loadConfig = vi.fn(async () => {
+      throw Object.assign(new Error("Cannot find package '@vitejs/plugin-vue' imported from /app/vite.config.ts"), { code: "ERR_MODULE_NOT_FOUND" })
+    })
+
+    expect(await runViteHubCli({ args: ["--help"], cwd: "/app", loadConfig, stderr, stdout: stream() })).toBe(1)
+    expect(stderr.output()).toContain("@vitejs/plugin-vue")
+    expect(stderr.output()).toContain("The project config did not load")
   })
 
   it("lists project env commands in env help when the project loads", async () => {
