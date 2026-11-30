@@ -214,7 +214,6 @@
   "packages/vite-hub/src/console/standalone-page.ts": 2,
   "packages/vite-hub/src/console/vite.ts": 13,
   "packages/vite-hub/src/database-disabled.ts": 3,
-  "packages/vite-hub/src/database/console/database.get.ts": 6,
   "packages/vite-hub/src/deploy-options.ts": 1,
   "packages/vite-hub/src/dockerfile.ts": 5,
   "packages/vite-hub/src/doctor/ast.ts": 15,
