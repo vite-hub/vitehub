@@ -6,6 +6,9 @@ import type { RealtimeDefinition } from "./types.ts"
  * `authorize()`, or `access: "public"`. `history.checkpoint` needs a document that can record history: a Workspace
  * document, or an adapter with `checkpoint()`.
  */
+export function defineRealtime(definition: Extract<RealtimeDefinition, { identify: NonNullable<RealtimeDefinition["identify"]> }>): RealtimeDefinition
+export function defineRealtime(definition: Extract<RealtimeDefinition, { identify?: undefined }>): RealtimeDefinition
+export function defineRealtime(definition: RealtimeDefinition): RealtimeDefinition
 export function defineRealtime(definition: RealtimeDefinition): RealtimeDefinition {
   assertRealtimeAccess(definition)
   assertRealtimeCheckpoint(definition)
