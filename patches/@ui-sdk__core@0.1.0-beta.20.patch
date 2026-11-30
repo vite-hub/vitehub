@@ -1,8 +1,8 @@
 diff --git a/dist/components/trigger-menu/trigger-menu-api.js b/dist/components/trigger-menu/trigger-menu-api.js
-index 2724aef063308baa6de755621749ea2b98f3cfaa..e4d87c629e91e48cb423dc84f3f87a3d82e02a98 100644
+index cf94236de4ce366bb4f940a77ee3aaf72eda18fe..bac9c6aa263eade08f33e7d21e3abe14fc6917b0 100644
 --- a/dist/components/trigger-menu/trigger-menu-api.js
 +++ b/dist/components/trigger-menu/trigger-menu-api.js
-@@ -383,9 +383,15 @@ function triggerMenuApiBody(context) {
+@@ -384,9 +384,15 @@ function triggerMenuApiBody(context) {
      if (!ownKeys && typeof document !== "undefined") {
        const onKey = (event) => {
          const target = event.target;

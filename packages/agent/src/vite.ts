@@ -3974,7 +3974,7 @@ export async function contributeAgentPageRealtime(context: { directory: string }
   await writeFileIfChanged(handler, [
     "// A room for each page that `connectPage()` joins, kept per person: the Agent's `page()` Capability asks the one",
     "// browser in the room of the run's own person. Pages need no sign-in, so the definition is public.",
-    "export default { access: \"public\", document: false, requests: true, scope: \"user\" }",
+    "export default /** @type {const} */ ({ access: \"public\", document: false, requests: true, scope: \"user\" })",
     "",
   ].join("\n"))
   return { definitions: [{ handler, name: pageRealtimeDefinition }] }

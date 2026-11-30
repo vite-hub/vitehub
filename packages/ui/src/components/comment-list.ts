@@ -6,6 +6,7 @@ import { rowSlotScope, threadRow } from "../internal/comment-row.ts";
 import { deliveryAttributes } from "../internal/comment-status.ts";
 import { AvatarStack, type AvatarStackPerson } from "./avatar-stack.ts";
 import { MotionList } from "./motion-list.ts";
+import type { MotionRenderProps } from "./motion.ts";
 import type { CommentRowSlots } from "./comment-panel.ts";
 import { useUIComponent } from "../internal/nuxt-ui.ts";
 import { useViteHubUIIcons } from "../config.ts";
@@ -103,8 +104,10 @@ export const CommentList = defineComponent({
             )
           : h(
               MotionList,
-              { "data-slot": "comment-list-items", tag: "ol" },
-              () => rows.map((thread) => {
+              null,
+              {
+                render: ({ props: list, children }: MotionRenderProps) => h("ol", { ...list, "data-slot": "comment-list-items" }, [children]),
+                default: () => rows.map((thread) => {
                 const detached = comments.positions.value.get(thread.id)?.detached === true;
                 return h("li", { key: thread.id }, [
                   h(
@@ -122,7 +125,8 @@ export const CommentList = defineComponent({
                     slots.row?.(rowSlotScope(thread)) ?? threadRow(thread, { detached, preview: slots.preview?.(rowSlotScope(thread)), site: comments.scope.value === "site" }),
                   ),
                 ]);
-              }),
+                }),
+              },
             ),
       ]);
     };

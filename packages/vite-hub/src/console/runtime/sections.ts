@@ -195,7 +195,7 @@ export const consolePrimitives: readonly ConsolePrimitive[] = [
   primitive("skills", "Skills", consoleSectionDetails.skills.icon, "agents/capabilities/skills", "Inspect the bundled Skill files that each Agent receives.", { setup: "agents/capabilities/skills" }),
   primitive("logs", "Logs", consoleSectionDetails.logs.icon, "logs", "Read structured logs from local capture or an existing backend.", { setup: "logs/configure" }),
   primitive("usage", "Usage", consoleSectionDetails.usage.icon, "console/agents", "Review the token use and cost that Agent Invocations record.", { setup: "agents" }),
-  primitive("channels", "Channels", consoleSectionDetails.channels.icon, "agents/channels", "Read and export the conversations that Agents have in Telegram, Slack, and other Channels.", { setup: "agents/channels" }),
+  primitive("channels", "Channels", consoleSectionDetails.channels.icon, "agents/channel-conversations", "Read and export the conversations that Agents have in Telegram, Slack, and other Channels.", { setup: "agents/channels" }),
   primitive("mcp-client", "MCP client", consoleSectionDetails["mcp-client"].icon, "console/mcp-client", "Connect to MCP servers as one or more accounts, and call their tools, resources, and prompts.", { setup: "console/mcp-client" }),
   primitive("content", "Content", "i-vitehub-content", "content", "Edit Markdown documents with validated fields, drafts, publishing, and revision history."),
   primitive("comments", "Comments", "i-vitehub-comments", "comments", "Pin comments to any page of the site, reply, resolve, and edit Content text in place.", { feature: "comments" }),

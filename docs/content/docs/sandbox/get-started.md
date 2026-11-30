@@ -14,7 +14,7 @@ In this tutorial, you create a package that takes an image's width and height an
 Each Sandbox Task is a separate package project with its own `package.json`, not another server route.
 
 > [!NOTE] Before you start
-> Start with the app from [Installation](/docs/getting-started/installation) and run commands from the app root. The dev server runs the package on your computer. To run the built app, you need a Vercel project with Sandbox access. Each run on Vercel can cost money.
+> Start with the app from [Installation](/docs/getting-started/installation) and run commands from the app root. The dev server runs the package in a Docker container, so you need the Docker CLI and a running Docker Engine 28 or newer. To run the built app, you need a Vercel project with Sandbox access. Each run on Vercel can cost money.
 
 ::tutorial-step{title="Install and choose a provider"}
 ## Install and choose a provider
@@ -70,6 +70,8 @@ export VERCEL_TOKEN='your-vercel-token'
 export VERCEL_TEAM_ID='your-team-id'
 export VERCEL_PROJECT_ID='your-project-id'
 ```
+
+On Vercel, the deployment signs in with its OIDC token and needs no keys. A build that finds no keys prints `SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD`, and a run without keys outside Vercel fails with `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING`. Instead of a token, you can run `npx vercel link` and `npx vercel env pull`, then load `.env.local` where you start the app.
 
 To use Cloudflare instead, you need more than `host: 'cloudflare'`. Install `@cloudflare/sandbox` and follow the [Cloudflare host integration](/docs/frameworks-hosts/cloudflare). See [Hosts](/docs/sandbox/hosts) for the steps.
 
@@ -144,7 +146,7 @@ export default defineEventHandler(async (event) => {
 - `runSandboxTask('image-optimizer', input)` runs the package with your input. It returns `[error, result]`.
 - If the run fails, `error` is set. `toResponse(error)` answers with its status and `{ code, why, fix }`.
 
-Start the dev server on macOS, Linux, or WSL. It runs the package as a process on your computer and does not use the Vercel keys:
+With Docker Engine 28 or newer running, start the dev server. Each task run uses a new Docker container and does not need Vercel keys. Docker pulls the `node:24-bookworm` image if it is not already present:
 
 ```bash [commands/dev]
 pnpm dev
@@ -164,7 +166,7 @@ The route returns:
 { "pixels": 786432, "format": "webp" }
 ```
 
-This JSON is the response body, not a file that the Sandbox writes. If the run takes more than 30 seconds, the route answers 504, and `error.data.code` is `SANDBOX_TASK_TIMEOUT`. In dev, the process can access your filesystem and network. In a deployed app, the provider decides what the code can reach.
+This JSON is the response body, not a file that the Sandbox writes. If the run takes more than 30 seconds, the route answers 504, and `error.data.code` is `SANDBOX_TASK_TIMEOUT`. In dev, the container can access the network directly, but Docker does not mount your host filesystem. If the Docker CLI cannot reach the daemon, the route answers 500. The response's `why` field names `SANDBOX_TASK_DOCKER_UNAVAILABLE`, which is also available on the server as `error.data.code`. In a deployed app, the provider decides what the code can reach.
 
 ::
 
