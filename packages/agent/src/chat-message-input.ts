@@ -210,7 +210,8 @@ function uiMessagePartsToAgentParts(message: UIMessageLike): Array<MessagePart |
           },
         ]
       }
-      const errorText = typeof record.errorText === "string" ? record.errorText : undefined
+      const deniedToolCallText = state === "output-denied" ? (typeof approval?.reason === "string" ? approval.reason : "Tool call execution denied.") : undefined
+      const errorText = typeof record.errorText === "string" ? record.errorText : deniedToolCallText
       const hasToolError = errorText !== undefined
       const hasToolOutput = state === "output-available" || state === "output-denied" || state === "output-error" || record.output !== undefined || hasToolError
       if (!hasToolOutput) {

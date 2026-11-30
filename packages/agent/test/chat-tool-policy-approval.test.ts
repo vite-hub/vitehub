@@ -16,11 +16,14 @@ function stream(parts: unknown[]) {
   return { stream: new ReadableStream({ start(controller) { for (const part of parts) controller.enqueue(part); controller.close() } }) }
 }
 
-// The model asks for one refund. After a tool result or a refusal, it answers with text.
-function scriptedModel() {
+// The model asks for one refund when the person asks for it. Else, and after a tool result or a refusal, it answers with text.
+function scriptedModel(prompts: Prompt[]) {
   return {
     async doStream(options: { prompt: Prompt }) {
-      if (options.prompt.some(message => message.role === "tool")) {
+      prompts.push(options.prompt)
+      const last = options.prompt.at(-1)
+      const asksForRefund = last?.role === "user" && JSON.stringify(last.content).includes("Refund")
+      if (options.prompt.some(message => message.role === "tool") || !asksForRefund) {
         return stream([
           { type: "stream-start", warnings: [] },
           { id: "text-1", type: "text-start" },
@@ -42,11 +45,12 @@ function scriptedModel() {
   }
 }
 
-function harness() {
+function harness(chat: Parameters<typeof defineChatCapability>[0] = {}) {
+  const prompts: Prompt[] = []
   const refund = vi.fn(async (input: { amount: number }) => ({ refunded: input.amount }))
   const agent = defineAgent({
     capabilities: [
-      defineChatCapability(),
+      defineChatCapability(chat),
       {
         id: "refunds",
         tools: {
@@ -61,13 +65,13 @@ function harness() {
       },
     ],
     // SAFETY: This object implements the AI SDK LanguageModelV3 methods that the Driver calls.
-    driver: { model: scriptedModel() as never },
+    driver: { model: scriptedModel(prompts) as never },
     invoker: { resolve: () => ({ id: "user-1", kind: "user" }) },
     runtime: false,
   })
   // SAFETY: The test passes only the route options that chat approvals read.
   const handler = createChannelChatRouteHandler(agent as never, { admission: { authenticate: () => true } })
-  return { handler, refund }
+  return { handler, prompts, refund }
 }
 
 const user = { id: "user-message-1", parts: [{ text: "Refund my order.", type: "text" }], role: "user" }
@@ -129,6 +133,60 @@ describe("web chat approval for a require-approval tool policy", () => {
     const chunks = await send(handler, answered(approvalId, false))
 
     expect(chunks).toContainEqual(expect.objectContaining({ toolCallId: "call-1", type: "tool-output-denied" }))
+    expect(refund).not.toHaveBeenCalled()
+  })
+})
+
+function pending(approvalId: string) {
+  return {
+    id: "assistant-1",
+    parts: [{
+      approval: { id: approvalId },
+      input: { amount: 100 },
+      state: "approval-requested",
+      toolCallId: "call-1",
+      type: "tool-refund",
+    }],
+    role: "assistant",
+  }
+}
+
+function userText(id: string, text: string) {
+  return { id, parts: [{ text, type: "text" }], role: "user" }
+}
+
+describe("a new web chat message while an approval is pending", () => {
+  it("denies the pending approval, answers the new message, and never runs the tool", async () => {
+    const { handler, prompts, refund } = harness({ triggerHistory: { maxMessages: 20, source: "thread" } })
+    const approvalId = await askForApproval(handler)
+    const history = [user, pending(approvalId), userText("user-message-2", "actually, hello?")]
+
+    const chunks = await send(handler, history)
+
+    expect(chunks.filter(chunk => chunk.type === "error")).toEqual([])
+    expect(chunks).toContainEqual(expect.objectContaining({ delta: "Done.", type: "text-delta" }))
+    expect(refund).not.toHaveBeenCalled()
+
+    const next = await send(handler, [...history, { id: "assistant-2", parts: [{ text: "Done.", type: "text" }], role: "assistant" }, userText("user-message-3", "hello again?")])
+
+    expect(next.filter(chunk => chunk.type === "error")).toEqual([])
+    expect(next).toContainEqual(expect.objectContaining({ delta: "Done.", type: "text-delta" }))
+    expect(refund).not.toHaveBeenCalled()
+    expect(JSON.stringify(prompts.at(-1))).toContain("The person sent a new message instead of answering this approval.")
+  })
+
+  it("refuses a later approval of the denied request", async () => {
+    const { handler, refund } = harness({ triggerHistory: { maxMessages: 20, source: "thread" } })
+    const approvalId = await askForApproval(handler)
+    await send(handler, [user, pending(approvalId), userText("user-message-2", "actually, hello?")])
+
+    const response = await handler(new Request("https://example.com/_vitehub/agents/support/chat", {
+      body: JSON.stringify({ id: "thread-1", messages: answered(approvalId, true) }),
+      headers: { "content-type": "application/json" },
+      method: "POST",
+    }), { agentName: "support" })
+
+    expect(response.status).toBe(400)
     expect(refund).not.toHaveBeenCalled()
   })
 })

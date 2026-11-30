@@ -40,6 +40,7 @@ const agentChatApprovalGrantKey: unique symbol = Symbol("vitehub.agent.chat-appr
 
 const defaultAgentChatApprovalTtlMs = 24 * 60 * 60 * 1000
 const agentChatApprovalLockTtlMs = 10_000
+const agentChatApprovalSupersededReason = "The person sent a new message instead of answering this approval."
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
@@ -223,6 +224,8 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
         ),
       )
       const consumed = new Set<string>()
+      const newMessageDeniesPendingApprovals = messages.at(-1)?.role === "user"
+      const denied = new Map<string, AgentChatPendingApproval>()
       const authorized = messages
         .map((message, messageIndex) => ({
           ...message,
@@ -246,6 +249,24 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
                   400,
                   `Agent chat approval ${JSON.stringify(id)} was not issued by this session.`,
                 )
+              if (messageIndex < messages.length - 1 && submittedPart.record.state === "approval-requested") {
+                const open = pending.get(id)
+                if (newMessageDeniesPendingApprovals && open) denied.set(id, open)
+                const refusal = denied.has(id)
+                  ? { reason: agentChatApprovalSupersededReason }
+                  : historicalDecision?.approved === false ? { reason: historicalDecision.reason } : undefined
+                if (refusal) {
+                  const reason = refusal.reason
+                  return {
+                    ...submittedPart.record,
+                    approval: { approved: false, id, ...(reason ? { reason } : {}) },
+                    input: request.input,
+                    state: "output-denied",
+                    toolCallId: request.toolCallId,
+                    toolName: request.name,
+                  }
+                }
+              }
               if (submittedPart.record.state === "approval-responded") {
                 if (typeof submittedPart.approval.approved !== "boolean") {
                   throw approvalError(
@@ -317,7 +338,16 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
         }),
       )
       await Promise.all(
-        [...consumed].map((id) => state.delete(agentChatApprovalKey(invokerId, sessionId, id))),
+        [...denied].map(async ([id, request]) => {
+          await state.set(
+            agentChatConsumedApprovalKey(invokerId, sessionId, id),
+            { ...request, approved: false, reason: agentChatApprovalSupersededReason } satisfies AgentChatConsumedApproval,
+            ttlMs,
+          )
+        }),
+      )
+      await Promise.all(
+        [...consumed, ...denied.keys()].map((id) => state.delete(agentChatApprovalKey(invokerId, sessionId, id))),
       )
       return { grant: grantFor(persistedApprovedTools), messages: authorized }
     })
