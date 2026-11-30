@@ -15,7 +15,7 @@ const {
   disabled = false,
   required = false,
   name,
-  loop = false,
+  loop = true,
 } = defineProps<RadioGroupProps>();
 defineEmits<RadioGroupEmits>();
 defineSlots<RadioGroupSlots>();
@@ -30,7 +30,7 @@ const options = computed<RadioGroupItemData[]>(() => (items ?? []).map((item) =>
     :disabled="disabled || undefined"
     :required="required || undefined"
     :name="name"
-    :loop="loop || undefined"
+    :loop="loop"
     :aria-orientation="orientation"
     :data-orientation="orientation"
     :data-variant="variant"

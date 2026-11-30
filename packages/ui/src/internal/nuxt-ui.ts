@@ -1,27 +1,8 @@
 import { injectTooltipProviderContext } from "reka-ui";
-import { type Component, defineAsyncComponent, getCurrentInstance, inject, type InjectionKey } from "vue";
+import { type Component, defineAsyncComponent, getCurrentInstance, inject } from "vue";
+import { uiComponentsKey, type ViteHubUIComponentName } from "./ui-components.ts";
 
-/** The Nuxt UI components that the styled parts render. */
-export type ViteHubUIComponentName =
-  | "UBadge"
-  | "UButton"
-  | "UChatReasoning"
-  | "UChatTool"
-  | "UCollapsible"
-  | "UDropdownMenu"
-  | "UEditorDragHandle"
-  | "UEditorSuggestionMenu"
-  | "UEditorToolbar"
-  | "UIcon"
-  | "UInput"
-  | "UModal"
-  | "UTabs"
-  | "UTooltip";
-
-/** Components that replace the Nuxt UI ones in the parts, by name. Give them to `createViteHubUI({ components })`. */
-export type ViteHubUIComponents = Partial<Record<ViteHubUIComponentName, Component>>;
-
-export const uiComponentsKey: InjectionKey<ViteHubUIComponents> = Symbol("ViteHubUIComponents");
+export { uiComponentsKey, type ViteHubUIComponentName, type ViteHubUIComponents } from "./ui-components.ts";
 
 function lazy(loader: () => Promise<{ default: Component }>): Component {
   return defineAsyncComponent({ loader, suspensible: false });

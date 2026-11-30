@@ -3,7 +3,7 @@ import { ref } from "vue";
 import { Calendar } from "../../../registry/calendar/index.ts";
 import { Checkbox } from "../../../registry/checkbox/index.ts";
 import type { CheckboxValue } from "../../../registry/checkbox/index.ts";
-import { Combobox } from "../../../registry/combobox/index.ts";
+import { Combobox, ComboboxContent, ComboboxInput, ComboboxItem, ComboboxList } from "../../../registry/combobox/index.ts";
 import type { ComboboxCreateEvent, ComboboxValue } from "../../../registry/combobox/index.ts";
 import { DateInput } from "../../../registry/date-input/index.ts";
 import CalendarExample from "../../../registry/example-calendar/CalendarExample.vue";
@@ -52,6 +52,10 @@ const date = ref<string | null>(null);
 const time = ref<string | null>(null);
 const count = ref<number | null>(2);
 const tags = ref<string[]>(["one"]);
+const typedSelect = ref<string | number | null>(null);
+const lateChoice = ref<ComboboxValue>("abc");
+const lateItems = ref<{ value: string; label: string }[]>([]);
+const radioBoundary = ref("a");
 const people = [
   { label: "Maria", value: "maria" },
   { label: "Kenji", value: "kenji" },
@@ -70,6 +74,35 @@ function create({ query }: ComboboxCreateEvent) {
     </div>
   </main>
   <section class="probes">
+    <form class="probe" data-probe="typed-select">
+      <Select v-model="typedSelect" name="choice" :items="[{ value: 1, label: 'Number' }, { value: '1', label: 'Text' }]" />
+      <output data-model="typed-select">{{ JSON.stringify(typedSelect) }}</output>
+    </form>
+    <div class="probe" data-probe="combobox-labels">
+      <Combobox v-model="lateChoice" :items="lateItems" aria-label="Loaded label" />
+      <button type="button" @click="lateItems = [{ value: 'abc', label: 'Alphabet' }]">Load options</button>
+      <Combobox default-value="abc">
+        <ComboboxInput aria-label="Slotted label" />
+        <ComboboxContent><ComboboxList><ComboboxItem value="abc" label="Alphabet" /></ComboboxList></ComboboxContent>
+      </Combobox>
+      <Combobox multiple :default-value="['abc']">
+        <ComboboxInput aria-label="Slotted chip" />
+        <ComboboxContent><ComboboxList><ComboboxItem value="abc" label="Alphabet" /></ComboboxList></ComboboxContent>
+      </Combobox>
+    </div>
+    <div class="probe" data-probe="radio-boundary">
+      <RadioGroup v-model="radioBoundary" :items="['a', 'b']" :loop="false" />
+      <output data-model="radio-boundary">{{ JSON.stringify(radioBoundary) }}</output>
+    </div>
+    <div class="probe" data-probe="checkbox-description">
+      <Checkbox label="Terms" aria-describedby="terms-error" />
+      <Checkbox label="Policy" description="Read before accepting" aria-describedby="terms-error" />
+      <span id="terms-error">Acceptance required</span>
+    </div>
+    <form class="probe" data-probe="tags-reset">
+      <TagsInput name="tags" :default-value="['first']" />
+      <button type="reset">Reset tags</button>
+    </form>
     <div class="probe" data-probe="select">
       <Select v-model="select" :items="['Alpha', 'Beta', 'Gamma']" placeholder="Pick one" aria-label="Probe select" />
       <output data-model="select">{{ JSON.stringify(select) }}</output>

@@ -24,7 +24,7 @@ const descriptionId = useId();
       :required="required || undefined"
       :name="name"
       :value="value"
-      :aria-describedby="description || slots.description ? descriptionId : undefined"
+      :aria-describedby="[$attrs['aria-describedby'], description || slots.description ? descriptionId : undefined].filter(Boolean).join(' ') || undefined"
     >
       <CheckboxIndicator v-slot="{ state }">
         <Minus v-if="state.indeterminate" aria-hidden="true" />

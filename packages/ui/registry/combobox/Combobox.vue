@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./combobox.css";
-import { Combobox as ComboboxPart } from "@ui-sdk/vue/combobox";
+import { Combobox as ComboboxPart, ComboboxContent as ComboboxContentPart } from "@ui-sdk/vue/combobox";
 import { computed, provide } from "vue";
-import ComboboxContent from "./ComboboxContent.vue";
 import ComboboxCreate from "./ComboboxCreate.vue";
 import ComboboxEmpty from "./ComboboxEmpty.vue";
 import ComboboxInput from "./ComboboxInput.vue";
@@ -31,10 +30,9 @@ const {
   name,
 } = defineProps<ComboboxProps>();
 const emit = defineEmits<ComboboxEmits>();
-defineSlots<ComboboxSlots>();
+const slots = defineSlots<ComboboxSlots>();
 
 const options = computed<ComboboxItemData[]>(() => (items ?? []).map((item) => typeof item === "string" ? { label: item, value: item } : item));
-const labelOf = (value: string) => options.value.find((item) => item.value === value)?.label ?? value;
 const create = (event: ComboboxCreateEvent) => emit("create", event);
 
 provide(comboboxKey, { multiple: () => multiple });
@@ -47,14 +45,14 @@ provide(comboboxKey, { multiple: () => multiple });
     :default-value="defaultValue ?? undefined"
     :default-open="defaultOpen || undefined"
     :multiple="multiple"
-    :item-to-label="labelOf"
+    :items="slots.default || !items ? undefined : options"
     :disabled="disabled || undefined"
     :required="required || undefined"
     :name="name"
   >
     <slot>
       <ComboboxInput v-bind="$attrs" :placeholder="placeholder" :size="size" :invalid="invalid" />
-      <ComboboxContent>
+      <ComboboxContentPart side="bottom" align="start" :side-offset="5" :align-offset="-1">
         <ComboboxEmpty v-if="!creatable" :label="emptyLabel" />
         <ComboboxList>
           <ComboboxItem
@@ -67,7 +65,7 @@ provide(comboboxKey, { multiple: () => multiple });
           />
           <ComboboxCreate v-if="creatable" :label="createLabel" @create="create" />
         </ComboboxList>
-      </ComboboxContent>
+      </ComboboxContentPart>
     </slot>
   </ComboboxPart>
 </template>

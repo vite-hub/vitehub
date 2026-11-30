@@ -28,7 +28,8 @@ defineEmits<SelectEmits>();
 defineSlots<SelectSlots>();
 
 const options = computed<SelectItemData[]>(() => (items ?? []).map((item) => typeof item === "string" ? { label: item, value: item } : item));
-const toValue = (value: unknown) => String(value);
+const toValue = (value: unknown) => value === "" ? "" : `${typeof value}:${String(value)}`;
+const submittedValue = computed(() => String((model.value === undefined ? defaultValue : model.value) ?? ""));
 </script>
 
 <template>
@@ -42,14 +43,14 @@ const toValue = (value: unknown) => String(value);
     :placeholder="placeholder"
     :disabled="disabled || undefined"
     :required="required || undefined"
-    :name="name"
+    :name="name ? '' : undefined"
   >
     <slot>
       <SelectTrigger v-bind="$attrs" :size="size" :variant="variant" :invalid="invalid"><SelectValue /></SelectTrigger>
       <SelectContent>
         <SelectItem
           v-for="item in options"
-          :key="String(item.value)"
+          :key="item.value"
           :value="item.value"
           :label="item.label"
           :description="item.description"
@@ -57,5 +58,6 @@ const toValue = (value: unknown) => String(value);
         />
       </SelectContent>
     </slot>
+    <input v-if="name" type="hidden" :name="name" :value="submittedValue" :disabled="disabled">
   </SelectPart>
 </template>

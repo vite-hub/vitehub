@@ -195,6 +195,62 @@ test("tags input: Enter and the delimiter add a tag, Backspace in the empty inpu
   assert.equal(await focused(), "tags-input-input")
 })
 
+test("select keeps typed values distinct and submits their original text", async () => {
+  const form = probe("typed-select")
+  const trigger = form.locator("[data-slot=select-trigger]")
+  const number = page.getByRole("option", { name: "Number", exact: true })
+  const text = page.getByRole("option", { name: "Text", exact: true })
+  await trigger.click()
+  assert.notEqual(await number.getAttribute("id"), await text.getAttribute("id"))
+  await number.click()
+  assert.equal(await model("typed-select"), 1)
+  assert.deepEqual(await form.evaluate(el => new FormData(el).getAll("choice")), ["1"])
+  await trigger.click()
+  await text.click()
+  assert.equal(await model("typed-select"), "1")
+  assert.deepEqual(await form.evaluate(el => new FormData(el).getAll("choice")), ["1"])
+})
+
+test("combobox shows loaded and slotted labels before a choice is made", async () => {
+  const labels = probe("combobox-labels")
+  const input = labels.getByRole("combobox", { name: "Loaded label" })
+  await labels.getByRole("button", { name: "Load options" }).click()
+  assert.equal(await input.inputValue(), "Alphabet")
+  assert.equal(await labels.getByRole("combobox", { name: "Slotted label" }).inputValue(), "Alphabet")
+  assert.equal(await labels.locator("[data-slot=combobox-chip-label]").innerText(), "Alphabet")
+  await input.press("ArrowDown")
+  await page.getByRole("option", { name: "Alphabet" }).waitFor()
+  assert.equal(await page.locator("[data-slot=combobox-content][data-open]").count(), 1)
+  await input.press("Escape")
+  await page.locator("[data-slot=combobox-content][data-open]").waitFor({ state: "detached" })
+})
+
+test("radio group does not wrap when loop is false", async () => {
+  await probe("radio-boundary").getByRole("radio", { name: "a", exact: true }).press("ArrowUp")
+  assert.equal(await model("radio-boundary"), "a")
+})
+
+test("checkbox keeps external and local descriptions", async () => {
+  const field = probe("checkbox-description")
+  assert.equal(await field.getByRole("checkbox").first().getAttribute("aria-describedby"), "terms-error")
+  const descriptionId = await field.locator("[data-slot=checkbox-description]").getAttribute("id")
+  assert.ok(descriptionId)
+  assert.equal(await field.getByRole("checkbox").last().getAttribute("aria-describedby"), `terms-error ${descriptionId}`)
+})
+
+test("tags input resets its chips and submitted values with the form", async () => {
+  const form = probe("tags-reset")
+  const input = form.locator("[data-slot=tags-input-input]")
+  const submitted = () => form.evaluate(el => new FormData(el).getAll("tags"))
+  await input.fill("second")
+  await input.press("Enter")
+  assert.deepEqual(await submitted(), ["first", "second"])
+  await form.getByRole("button", { name: "Reset tags" }).click()
+  await form.getByText("second", { exact: true }).waitFor({ state: "detached" })
+  assert.equal(await form.getByText("first", { exact: true }).count(), 1)
+  assert.deepEqual(await submitted(), ["first"])
+})
+
 test("no page errors while the parts run", () => {
   assert.deepEqual(errors, [])
 })
