@@ -372,7 +372,7 @@ CMD ["node",".output/server/index.mjs"]
   command when you replace a container. Do not mount over `/app` or
   `/app/.output`; the server files there must come from the new image.
 - The image does not include `.env`. Pass Server Env with `--env-file` or `-e`.
-- A Node build [applies pending migrations](/docs/database/configure#migrate-when-the-server-starts)
+- A Node build [applies pending migrations](/docs/database/migrations#migrate-when-the-server-starts)
   to local SQLite files on startup by default, including a new file in the
   volume. If a query fails with `no such table`, check that you ran
   `pnpm vitehub database generate` before building the image and that
