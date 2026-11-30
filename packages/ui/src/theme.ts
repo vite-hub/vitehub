@@ -1,9 +1,9 @@
 const dialogSlots = {
   content: "divide-y-0",
-  header: "min-h-0 px-4 pt-4 pb-2 last:pb-4 sm:px-6 sm:pt-6 sm:pb-3 sm:last:pb-6",
+  header: "min-h-0 shrink-0 px-4 pt-4 pb-2 last:pb-4 sm:px-6 sm:pt-6 sm:pb-3 sm:last:pb-6",
   body: "px-4 py-1 last:pb-4 sm:px-6 sm:py-1 sm:last:pb-6",
   footer: "justify-end gap-2 px-4 pt-3 pb-4 sm:px-6 sm:pt-5 sm:pb-6",
-  close: "top-3 end-3 sm:top-5 sm:end-5",
+  close: "static ms-auto -me-1 -mt-1 shrink-0 self-start",
 };
 
 /**
