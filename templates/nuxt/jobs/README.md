@@ -7,7 +7,7 @@ A nightly repository reviewer: every night it clones each repository, runs its t
 ## Features
 
 - **Schedule**: `server/schedules/nightly-review.ts` starts the review every day at 03:00 UTC. "Run nightly now" starts it by hand.
-- **Queue**: `server/queues/review.ts` starts one Workflow run per repository and retries a start that fails. The runs do not wait for each other, so each one starts its own Sandbox at once.
+- **Queue**: `server/queues/review.ts` starts one Workflow run per repository and retries a start that fails. The handler returns when the run starts, so Queue `concurrency` does not limit how many runs go at once. See [Parallel runs](#parallel-runs).
 - **Workflow**: `server/workflows/review/` checks out, runs the checks, writes the report, and sends the digest. Each step retries on its own.
 - **Sandbox**: `server/sandbox-tasks/review/` installs and runs `npm test` and `npm run lint` in an isolated container.
 - **Forge**: clones the repository at its branch and posts the `jobs/nightly-review` commit status.
@@ -54,10 +54,20 @@ Jobs runs without any key. The Setup page checks the Sandbox, GitHub, Email and 
 | `VITEHUB_GITHUB_BASE_URL` | GitHub Enterprise Server. Set it to the API URL, such as `https://github.example.com/api/v3`. | No |
 | `VERCEL_TOKEN` | The Sandbox on Vercel outside a Vercel deployment. A Vercel deployment uses OIDC. | No |
 | `REDIS_URL` | Realtime across server instances on Node or Vercel. One instance needs no key. | No |
-| `TURSO_DATABASE_URL` | A libSQL or Turso database URL. Without it, Node keeps a SQLite file in .vitehub/data, and Cloudflare uses D1. | No |
-| `TURSO_AUTH_TOKEN` | The Turso token for TURSO_DATABASE_URL. | No |
+| `TURSO_DATABASE_URL` | A libSQL or Turso database URL. Without it, Node keeps a SQLite file in .vitehub/data, and Cloudflare uses D1. | On Vercel |
+| `TURSO_AUTH_TOKEN` | The Turso token for TURSO_DATABASE_URL. | On Vercel |
 | `KV_REST_API_URL` | Vercel only. The REST URL of the Upstash Redis store that keeps ViteHub's KV state on Vercel. | On Vercel |
 | `KV_REST_API_TOKEN` | The token for KV_REST_API_URL. | On Vercel |
+| `CRON_SECRET` | Vercel only. Vercel sends it with each cron call. Without it, the cron route answers `401` and the nightly review never runs. | On Vercel |
+| `VITEHUB_GITHUB_WEBHOOK_SECRET` | The secret of a GitHub push webhook. See [Run the checks on each push](#run-the-checks-on-each-push). | No |
+
+## Parallel runs
+
+Jobs does not limit how many reviews run at once. The Queue retries a failed start, and its handler returns as soon as the Workflow run starts, so `concurrency` on `defineQueue` does not limit runs. ViteHub has no Workflow option for this yet. The host sets the only limit, on Sandboxes:
+
+- Cloudflare runs at most 12 Containers at once. Set `sandboxTask: { maxInstances: 3 }` in `nuxt.config.ts` to change it.
+- Vercel limits concurrent Sandboxes per plan.
+- Docker starts one container per run, so the Docker host is the limit.
 
 For private repositories, the server downloads a source archive (up to 64 MiB) at the branch's commit and passes only the archive and the SHA to the Sandbox. Archive checkouts have no Git history. Resend gets an idempotency key per batch, so a retried digest step does not send the mail twice.
 
@@ -66,7 +76,7 @@ For private repositories, the server downloads a source archive (up to 64 MiB) a
 ### Docker
 
 ```bash
-pnpm exec nuxt build
+NITRO_PRESET=node-server pnpm build
 docker build -t jobs .
 mkdir -p .vitehub/data
 docker run -p 3000:3000 \
@@ -99,8 +109,37 @@ The deploy creates the `jobs` D1 database and stops if a migration is pending. A
 pnpm exec vitehub deploy --host vercel
 ```
 
-Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`, and run `pnpm db:migrate` with the same variables. Set `KV_REST_API_URL` and `KV_REST_API_TOKEN` from an Upstash Redis store, and `REDIS_URL` so Realtime works across Vercel instances. The nightly review runs as a Vercel Workflow, and the Sandbox signs in with the deployment's OIDC token.
+Set these in the Vercel project before the first deploy:
+
+1. `VITEHUB_SECRET` and `VITEHUB_ADMIN_CLAIM`, as on the other hosts.
+2. `CRON_SECRET`, a random string of 16 characters or more, such as the output of `pnpm exec vitehub secret generate`. Vercel sends it with each cron call. Without it, the nightly review never runs, and Setup shows the Schedule as not configured.
+3. `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`. Run `pnpm db:migrate` with the same variables.
+4. `KV_REST_API_URL` and `KV_REST_API_TOKEN` from an Upstash Redis store, and `REDIS_URL` so Realtime works across Vercel instances.
+
+The nightly review runs as a Vercel Workflow, and the Sandbox signs in with the deployment's OIDC token.
 
 ## Run the checks on each push
 
-Every route under `/api/**` is for the owner only, so a GitHub webhook gets `401` there. Put the webhook in a public route outside `/api`, such as `server/routes/github.post.ts`. Read the raw body and check it with `provider.webhooks.verify({ headers, body, secret })` from `useForge().provider()`. Declare the secret with `env({ secret: true })` in `nuxt.config.ts` and give GitHub the same value. Create the run only after the check passes, as `server/api/repositories/[id]/run.post.ts` does.
+Every route under `/api/**` is for the owner only, so a GitHub webhook gets `401` there. Put the webhook in a public route outside `/api`. `verifyWebhook()` checks the GitHub signature with the secret in `VITEHUB_GITHUB_WEBHOOK_SECRET`, the variable that Forge already reads. Give GitHub the same secret, choose the `push` event and the `application/json` content type.
+
+```ts
+// server/routes/github.post.ts
+import { defineEventHandler, HTTPError } from "h3"
+import { useDatabase } from "vite-hub/database"
+import { verifyWebhook } from "vite-hub/env"
+
+import { repositories } from "../databases/default"
+import { createRun, startReview } from "../utils/runs"
+
+export default defineEventHandler(async (event) => {
+  const [error, push] = await verifyWebhook(event, { provider: "github", secret: "VITEHUB_GITHUB_WEBHOOK_SECRET" })
+  if (error) throw new HTTPError({ status: 401, message: error.message })
+  const { ref, repository } = push as { ref?: string, repository?: { full_name: string, default_branch: string } }
+  if (!ref || !repository) return { started: 0 }
+  const { db } = useDatabase()
+  const watched = (await db.select().from(repositories))
+    .filter(item => item.source === repository.full_name && ref === `refs/heads/${item.branch || repository.default_branch}`)
+  for (const item of watched) await startReview((await createRun(item, "manual")).id)
+  return { started: watched.length }
+})
+```

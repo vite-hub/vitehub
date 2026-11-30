@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 
 useSeoMeta({ title: "Setup" })
 
@@ -29,6 +31,15 @@ const status = computed(() => {
 
 <template>
   <ClaimOwner v-if="error?.statusCode === 403" @claimed="refresh()" />
+  <Empty v-else-if="error" class="border">
+    <EmptyHeader>
+      <EmptyTitle>Jobs could not load Setup</EmptyTitle>
+      <EmptyDescription>The server answered {{ error.statusCode ?? "with an error" }}. Check the server log.</EmptyDescription>
+    </EmptyHeader>
+    <Button variant="outline" @click="refresh()">
+      Try again
+    </Button>
+  </Empty>
   <div v-else-if="setup" class="flex flex-col gap-10">
     <header class="flex flex-col gap-1.5">
       <h1 class="text-2xl font-semibold">
@@ -53,8 +64,11 @@ const status = computed(() => {
         </li>
         <li class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
           <span class="w-20 shrink-0 font-medium">Schedule</span>
-          <span class="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">Every day at 03:00 UTC.</span>
-          <code class="font-mono text-xs text-muted-foreground">0 3 * * *</code>
+          <span class="min-w-0 flex-1 basis-48 text-sm text-muted-foreground text-pretty">{{ setup.schedule.cronSecretMissing ? "Set CRON_SECRET in the Vercel project. Until then, Vercel cron gets 401 and the nightly review does not run." : "Every day at 03:00 UTC." }}</span>
+          <Badge v-if="setup.schedule.cronSecretMissing" variant="error">
+            Not configured
+          </Badge>
+          <code v-else class="font-mono text-xs text-muted-foreground">0 3 * * *</code>
         </li>
       </ul>
     </section>

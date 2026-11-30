@@ -72,6 +72,9 @@ export async function log(run: StoredRun, step: StepName, ...lines: string[]): P
   if (!lines.length) return
   const { db } = useDatabase()
   const added = lines.map(text => ({ runId: run.id, at: new Date().toISOString(), step, text }))
-  for (let start = 0; start < added.length; start += linesPerD1Insert) await db.insert(runLogs).values(added.slice(start, start + linesPerD1Insert))
-  for (const { runId: _runId, ...line } of added) await notifyRealtimeRoom("repositories", run.repositoryId, { type: "log", runId: run.id, line } satisfies RunNotice)
+  for (let start = 0; start < added.length; start += linesPerD1Insert) {
+    const chunk = added.slice(start, start + linesPerD1Insert)
+    await db.insert(runLogs).values(chunk)
+    await notifyRealtimeRoom("repositories", run.repositoryId, { type: "log", runId: run.id, lines: chunk.map(({ runId: _runId, ...line }) => line) } satisfies RunNotice)
+  }
 }

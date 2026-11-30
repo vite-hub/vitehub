@@ -123,7 +123,7 @@ interface Run {
   steps: Step[]
   trigger: string
 }
-type Notice = { type: "step", runId: string, step: Step } | { type: "log", runId: string, line: { text: string } }
+type Notice = { type: "step", runId: string, step: Step } | { type: "log", runId: string, lines: { text: string }[] }
 
 async function signUp(app: TemplateApp, name: string) {
   const response = await app.fetch("/api/auth/sign-up/email", {
@@ -258,6 +258,19 @@ export const jobs: Record<string, Flow> = {
 
     expect(run.trigger).toBe("schedule")
     expect(run.batch).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+    const setup = async () => await json<{ keys: { name: string }[], schedule: { cronSecretMissing: boolean } }>(await api(app, "/api/setup"))
+    const local = await setup()
+    expect(local.keys.map(key => key.name)).toContain("CRON_SECRET")
+    expect(local.schedule.cronSecretMissing).toBe(false)
+    if (selectedMode === "vercel") {
+      process.env.VERCEL = "1"
+      try {
+        expect((await setup()).schedule.cronSecretMissing).toBe(true)
+      }
+      finally {
+        delete process.env.VERCEL
+      }
+    }
   },
   queue: async (app) => {
     const { run } = await nightlyRun(app)
@@ -315,7 +328,7 @@ export const jobs: Record<string, Flow> = {
     const steps = notices.flatMap(notice => notice.type === "step" ? [`${notice.step.name}:${notice.step.status}`] : [])
 
     expect(steps).toEqual(expect.arrayContaining(["checkout:running", "checkout:passed", "report:passed", "digest:passed"]))
-    expect(notices.some(notice => notice.type === "log" && notice.line.text.startsWith("Clone "))).toBe(true)
+    expect(notices.some(notice => notice.type === "log" && notice.lines.some(line => line.text.startsWith("Clone ")))).toBe(true)
   },
   email: async (app) => {
     const { run } = await nightlyRun(app)

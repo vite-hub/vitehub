@@ -35,7 +35,7 @@ export type SandboxResult =
 
 export type RunNotice =
   | { type: "step", runId: string, step: RunStep, status: Run["status"] }
-  | { type: "log", runId: string, line: LogLine }
+  | { type: "log", runId: string, lines: LogLine[] }
 
 export function isRunNotice(body: unknown): body is RunNotice {
   return typeof body === "object" && body !== null && "runId" in body && "type" in body

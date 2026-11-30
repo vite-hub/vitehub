@@ -15,6 +15,7 @@ export default defineEventHandler(async (event) => {
     sandbox: sandboxError ? { ready: false as const, message: sandboxError.message } : { ready: true as const, provider: sandbox.provider },
     forge: forgeError ? { ready: false as const, missing: forgeError.code === "FORGE_MISSING_ENV", message: forgeError.message } : { ready: true as const, auth: forge.auth },
     email: { canSend: email.canSend, to: Boolean(useServerEnv().digest.to) },
+    schedule: { cronSecretMissing: Boolean(process.env.VERCEL) && !useServerEnv().schedule.cronSecret },
     publicUrl: resolvePublicUrl() ?? null,
   }
 })

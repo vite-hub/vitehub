@@ -32,6 +32,9 @@ export default defineNuxtConfig({
           url: env({ optional: true, description: "Vercel only. The REST URL of the Upstash Redis store that keeps ViteHub's KV state on Vercel.", source: env.source("KV_REST_API_URL") }),
           token: env({ optional: true, secret: true, description: "The token for KV_REST_API_URL.", source: env.source("KV_REST_API_TOKEN") }),
         },
+        schedule: {
+          cronSecret: env({ optional: true, secret: true, description: "Vercel only, and required there. Vercel sends it with each cron call. Without it, the cron route answers 401 and the nightly review never runs.", source: env.source("CRON_SECRET") }),
+        },
         realtime: {
           redisUrl: env({ optional: true, secret: true, description: "Realtime across server instances on Node or Vercel. One instance needs no key.", source: env.source("REDIS_URL") }),
         },

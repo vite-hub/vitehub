@@ -18,7 +18,7 @@ onMounted(() => {
   const stop = room.onNotice((notice) => {
     if (!run.value || !isRunNotice(notice) || notice.runId !== id) return
     if (notice.type === "log") {
-      run.value.log.push(notice.line)
+      run.value.log.push(...notice.lines)
       nextTick(() => logBox.value?.scrollTo({ top: logBox.value.scrollHeight }))
       return
     }
