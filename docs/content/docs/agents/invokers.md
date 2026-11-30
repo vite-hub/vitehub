@@ -37,6 +37,27 @@ export default defineAgent({
 
 `authenticated()` makes the signed-in user the Agent Invoker. Auth alone does not make every Agent require a user session.
 
+A Schedule, a Queue job, or a script has no request and no session. Name the Auth user in `context.invoker` of the input, with `kind: 'authUser'`. `authenticated()` accepts it only when the run has no request, so no browser can name a user. The Agent then runs as that user, and its [app MCP tools](/docs/agents/capabilities/mcp#call-the-app-mcp-server) get that user as the caller.
+
+```ts [server/schedules/daily-digest.ts]
+import { runAgent } from 'vite-hub/agent'
+import { defineSchedule } from 'vite-hub/schedule'
+import assistant from '../agents/assistant'
+
+export default defineSchedule({
+  cron: '0 8 * * *',
+  async handler(schedule) {
+    const [error] = await runAgent(assistant, {
+      prompt: 'Write the daily digest.',
+      context: { invoker: { id: process.env.DIGEST_USER_ID!, kind: 'authUser' } },
+    }, { schedule })
+    if (error) throw error
+  },
+})
+```
+
+A run without a request that names no Auth user, or names another kind such as a chat user, fails with `AUTHENTICATION_REQUIRED`.
+
 ## The invoker carries trusted caller data
 
 | Field | Meaning |
