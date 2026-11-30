@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { stripVTControlCharacters } from "node:util"
 
+import { abortable } from "@vite-hub/internal/abort"
 import { createVercelProvisionClient } from "@vite-hub/internal/provision"
 import { join } from "pathe"
 
@@ -13,11 +14,11 @@ import type { SetupLink } from "../link.ts"
 import type { DeployAdapter, DeployContext, DeployResult, HostDeployment, HostDeploymentSource, HostEnv, HostEnvContext, ListDeployments } from "./host.ts"
 
 /** Check the CLI's saved session without reading its auth files or exposing a token. */
-export async function hasVercelLogin(root: string, context: ViteHubCliContext): Promise<boolean> {
+export async function hasVercelLogin(root: string, context: ViteHubCliContext, signal?: AbortSignal): Promise<boolean> {
   try {
     const [command, ...args] = hostCli("vercel", "vercel", root, context.env)
     const run = context.runHostCli ?? createDeployRun(context.stderr, [])
-    const result = await run(command, [...args, "whoami"], { cwd: root, env: context.env })
+    const result = await abortable(signal, "Vercel login check timed out", () => run(command, [...args, "whoami"], { cwd: root, env: context.env, ...(signal ? { signal } : {}) }))
     return result.exitCode === 0
   }
   catch {

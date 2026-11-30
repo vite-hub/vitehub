@@ -54,10 +54,33 @@ Use Workflow Steps only when you need parts that the provider can retry or inspe
 
 | Option | Type | Description |
 | --- | --- | --- |
+| `concurrency` | `number` | The most runs of this Workflow that execute at the same time, on all servers. A whole number of 1 or more. See [Limit runs at once](#limit-runs-at-once). |
 | `native` | `(context: WorkflowProviderContext) => unknown` | Durable entry for Vercel Workflow DevKit. |
 | `rootStep` | `boolean` | Wraps the handler in a root Workflow Step when the provider supports steps. `context.sleep()` in a root step throws `WORKFLOW_ROOT_STEP_SLEEP`, and `signal.wait()` throws `WORKFLOW_ROOT_STEP_SIGNAL`. A Vercel build always runs a single file as one root step. A folder Workflow's `index.ts` has no root step, so it can [sleep](/docs/workflows/limits-and-errors#retries-and-sleeps) and [wait for a signal](/docs/workflows/limits-and-errors#wait-for-a-signal). |
 
 The handler gets one object, a `WorkflowExecutionContext`, with `payload`, `name`, `provider`, an optional run `id`, the provider `step` when there is one, `sleep`, `createSignal`, and a `steps` runner. Pass the payload type as the type argument: `defineWorkflow<{ email: string }>({ handler })`. It also types `startWorkflow()` for this Workflow. `steps` has one function per numbered file in the workflow folder, typed from `.vitehub/workflow.d.ts`, and is empty when there are no step files.
+
+### Limit runs at once
+
+Set `concurrency` to let at most that number of runs of one Workflow execute at the same time. A Queue `concurrency` only limits how many runs start at once. It does not limit how many execute.
+
+```ts [server/workflows/review/index.ts] fragment
+export default defineWorkflow<{ pullRequest: number }>({
+  concurrency: 3,
+  handler: async ({ payload, steps }) => await steps.review(payload),
+})
+```
+
+A run that finds no free place waits before its handler and tries again, first after 1 second and then after up to 60 seconds. A waiting Cloudflare or OpenWorkflow run sleeps durably, so it holds no worker. When a run ends, its place goes to the next run that tries. A run that ends without freeing its place, for example after it was cancelled, loses it at the next try.
+
+| Driver | How the limit works |
+| --- | --- |
+| Cloudflare | One Durable Object per Workflow keeps the count. The build exports `ViteHubWorkflowConcurrency` from the Worker and binds it as `VITEHUB_WORKFLOW_CONCURRENCY`, with the migration `vitehub-workflow-concurrency-v1`. Without the binding, the run fails with `WORKFLOW_CONCURRENCY_BINDING_MISSING`. |
+| OpenWorkflow | The table `vitehub_workflow_slots` in the OpenWorkflow database keeps the count, so the limit holds for every worker that shares the database. |
+| Inline runs | The process keeps the count. |
+| Vercel | Not supported, because Workflow DevKit has no store that ViteHub can use to keep the count. The build fails with `WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED`. |
+
+Only a Workflow file whose default export is the object literal, or `defineWorkflow()` called with it, can set `concurrency`, because the build reads the option from the source.
 
 ### Add a durable Vercel entry
 
