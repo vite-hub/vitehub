@@ -2206,6 +2206,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     })
     expect(generated).toContain(`d1: { binding: "${binding ?? "DB"}",`)
     expect(replayed).toContain(`d1: { binding: "${binding ?? "DB"}",`)
+    expect(generated).not.toContain("projectRoot")
+    expect(replayed).not.toContain("projectRoot")
     await rm(`${srcDir}/.vitehub/provision.json`, { force: true })
     await application.runCloseHook()
   })
@@ -2474,7 +2476,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     }
   })
 
-  it("keeps libSQL for the Nuxt Agent journal with a libSQL Database on Cloudflare", async () => {
+  it("keeps the Nuxt Agent journal in memory with a libSQL Database on Cloudflare", async () => {
     const application = createNuxt(false)
     await viteHubNuxtModule({
       host: "cloudflare",
@@ -2484,7 +2486,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     }, application.nuxt)
 
     const generated = await generatedAgentJournal(application)
-    expect(generated).toContain("journal: { projectRoot: ")
+    expect(generated).toContain("journal: {}")
     expect(generated).not.toContain("cloudflare:workers")
     await application.runCloseHook()
   })
