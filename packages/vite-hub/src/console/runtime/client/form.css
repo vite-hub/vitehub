@@ -416,6 +416,25 @@
     @apply ring ring-error ring-inset;
   }
 
+  /* The standalone outlined field of the schedule dialog; the schema form keeps the inline ghost field above. */
+  [data-console="date-input"][data-variant="outline"] {
+    @apply bg-default text-base/5 ring ring-accented ring-inset hover:bg-default has-focus:bg-default md:text-sm;
+  }
+
+  [data-console="date-input"][data-variant="outline"][data-invalid] {
+    @apply ring-error;
+  }
+
+  [data-console="date-input"][data-variant="outline"] > [data-console="date-segment"]:is([data-type="month"], [data-type="day"], [data-type="hour"], [data-type="minute"]) {
+    @apply w-9;
+    field-sizing: fixed;
+  }
+
+  [data-console="date-input"][data-variant="outline"] > [data-console="date-segment"][data-type="year"] {
+    @apply w-11;
+    field-sizing: fixed;
+  }
+
   [data-console="date-input"][data-trailing] {
     @apply pe-8;
   }
