@@ -258,6 +258,10 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
         }],
       }),
     },
+    configEnvironment(name, config) {
+      if (name !== "nitro" || !handlerFiles || config.resolve?.noExternal === true) return
+      return { resolve: { noExternal: [...realtimeServerYjsPackages] } }
+    },
     async config(config, environment) {
       const root = resolveViteHubProjectRoot(resolve(config.root || process.cwd()), options)
       const serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
@@ -298,16 +302,6 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       config.resolve = {
         ...config.resolve,
         dedupe: [...new Set([...(config.resolve?.dedupe || []), "yjs"])],
-      }
-      const environments = { ...(config as { environments?: Record<string, Record<string, unknown>> }).environments }
-      const nitroEnvironment = { ...environments.nitro }
-      const nitroResolve = { ...nitroEnvironment.resolve as Record<string, unknown> }
-      const noExternal = nitroResolve.noExternal
-      if (noExternal !== true) {
-        nitroResolve.noExternal = [...(Array.isArray(noExternal) ? noExternal : noExternal ? [noExternal] : []), ...realtimeServerYjsPackages]
-        nitroEnvironment.resolve = nitroResolve
-        environments.nitro = nitroEnvironment
-        ;(config as { environments?: Record<string, Record<string, unknown>> }).environments = environments
       }
       config.define = {
         __VITEHUB_APP_BASE_URL__: JSON.stringify(applicationBaseURL(config.base)),

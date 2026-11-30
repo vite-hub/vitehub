@@ -26,6 +26,7 @@ export const generatedQueueTestSetup = ".vitehub/queue/test-setup.mjs"
 export const generatedQueueNitroPlugin = ".vitehub/nitro/queue/plugin.ts"
 export const generatedQueueNitroMiddleware = ".vitehub/nitro/queue/middleware.ts"
 export const generatedQueueNitroVercelConsumerDir = ".vitehub/nitro/queue/vercel"
+export const vercelQueueFunctionEnv = "VITEHUB_VERCEL_QUEUE_FUNCTION"
 const vercelQueueConsumerRoutePrefix = "/api/vitehub/queues/vercel"
 const packageDir = computePackageDir(import.meta.url)
 const packageRequire = createRequire(resolve(packageDir, "package.json"))
@@ -245,7 +246,7 @@ export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOp
     writeFileIfChanged(middlewareFile, renderNitroMiddleware(middlewareFile, runtimeConfig, definitions.length > 0, development)),
     ...vercelConsumers.map(async (consumer) => {
       const file = resolve(rootDir, consumer.handler)
-      await writeFileIfChanged(file, renderVercelQueueConsumerHandler(file, consumer.name))
+      await writeFileIfChanged(file, renderVercelQueueConsumerHandler(file, consumer))
     }),
     ...(process.env.VITEST ? [writeFileIfChanged(resolve(rootDir, generatedQueueTestSetup), [
       `import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(resolve(rootDir, generatedQueueTestSetup), resolveRuntimeModule("internal/runtime/state")))}`,
@@ -301,15 +302,17 @@ export function createVercelQueueConsumerRoutes(definitions: DiscoveredQueueDefi
   })
 }
 
-function renderVercelQueueConsumerHandler(file: string, name: string) {
+function renderVercelQueueConsumerHandler(file: string, { consumer, name }: VercelQueueConsumerRoute) {
   return [
     `import { handleHostedVercelQueueCallback } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule("runtime/hosted")))}`,
     `import { loadQueueDefinition, missingQueueDefinitionError } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule("internal/runtime/state")))}`,
     "",
     `const name = ${JSON.stringify(name)}`,
+    `const isConsumerFunction = process.env.${vercelQueueFunctionEnv} === ${JSON.stringify(consumer)}`,
     "",
     "export default {",
     "  async fetch(request) {",
+    "    if (!isConsumerFunction) return new Response(null, { status: 404 })",
     "    const definition = await loadQueueDefinition(name)",
     "    if (!definition) throw missingQueueDefinitionError(name)",
     "    return await handleHostedVercelQueueCallback(request, name, definition)",

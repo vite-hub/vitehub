@@ -14,6 +14,6 @@ const children = () => slots.default?.();
 
 <template>
   <slot name="render" :props="part()" :children="children">
-    <div v-bind="part()"><slot /></div>
+    <div v-bind="part()" data-slot="message-scroller-viewport"><slot /></div>
   </slot>
 </template>

@@ -41,7 +41,7 @@
     {
       "path": "components/vitehub/marker/types.ts",
       "type": "registry:component",
-      "content": "import type { VNode } from \"vue\";\n\nexport type MarkerVariant = \"ghost\" | \"outline\";\n\nexport interface MarkerProps {\n  variant?: MarkerVariant;\n}\n\nexport interface MarkerSlots {\n  default?: () => unknown;\n  render?: (props: { props: Record<string, unknown>; children: VNode }) => unknown;\n}\n\nexport interface MarkerSeparatorSlots {\n  default?: () => unknown;\n}\n\nexport interface MarkerIconSlots {\n  default?: () => unknown;\n}\n\nexport interface MarkerContentSlots {\n  default?: () => unknown;\n}\n"
+      "content": "import type { VNode } from \"vue\";\n\nexport type MarkerVariant = \"ghost\" | \"outline\";\n\nexport interface MarkerProps {\n  variant?: MarkerVariant;\n}\n\nexport interface MarkerSlots {\n  default?: () => unknown;\n  render?: (props: { props: Record<string, unknown>; children: VNode }) => unknown;\n}\n\nexport type MarkerSeparatorProps = Record<never, never>;\n\nexport interface MarkerSeparatorSlots {\n  default?: () => unknown;\n}\n\nexport interface MarkerIconSlots {\n  default?: () => unknown;\n}\n\nexport interface MarkerContentSlots {\n  default?: () => unknown;\n}\n"
     }
   ]
 }

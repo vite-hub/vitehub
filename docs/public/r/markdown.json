@@ -6,8 +6,8 @@
   "description": "Renders Markdown or a Comark tree with the comark-ui preset, KaTeX math, and streaming. Code fences use the code-block item, and an image opens in a dialog. The parser loads from @vite-hub/ui/markdown with the first Markdown that renders.",
   "dependencies": [
     "@lucide/vue",
-    "@ui-sdk/vue@0.1.0-beta.19",
-    "@vite-hub/ui@^0.6.2"
+    "@ui-sdk/vue@0.1.0-beta.20",
+    "@vite-hub/ui@>=0.6.2 <1.0.0"
   ],
   "registryDependencies": [
     "@vitehub/code-block",

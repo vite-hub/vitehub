@@ -4140,6 +4140,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: "Channel history export could not resolve the configured Chat adapter.",
       fix: "Configure the Chat adapter of the Channel, such as its bot token, so that ViteHub can read the provider history.",
     },
+    AGENT_CHANNELS_AGENT_REQUIRED: {
+      why: ({ agents, channel }: { agents: string, channel: string }) => `More than one Agent hosts Channel ${channel}: ${agents}.`,
+      fix: "Pass the Agent before the Channel, such as `vitehub channels deliveries <agent> <channel>`.",
+    },
     AGENT_CHANNELS_CURSOR_INVALID: {
       why: "The cursor is not valid.",
       fix: "Pass the `nextCursor` of the previous page, or omit the cursor to read the first page.",
@@ -4170,10 +4174,11 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Give the Agent a State that can read lists: libSQL with `VITEHUB_AGENT_STATE_URL` or `agent.providers.state`, or a Cloudflare Durable Object State (`agent.providers.state.driver: \"cloudflare\"`). The generated webhook route installs the reader when the server starts.",
     },
     AGENT_CHANNELS_NOT_FOUND: {
-      why: ({ agent, channel, problem }: { agent?: string, channel?: string, problem: "agent" | "channel" | "history" | "unknown" }) => ({
+      why: ({ agent, channel, problem }: { agent?: string, channel?: string, problem: "agent" | "channel" | "history" | "outbound" | "unknown" }) => ({
         agent: `The app has no Agent named ${agent} with Channels.`,
         channel: `The Agent ${agent} has no Channel ${channel}.`,
         history: `Channel ${channel} has its own history collection and no per-thread conversation.`,
+        outbound: `Channel ${channel} only sends messages, so it has no deliveries, threads, or status.`,
         unknown: `Unknown Channel ${channel}.`,
       })[problem],
       fix: "Run `vitehub channels list` to see the Agents and the Channels that keep conversations, and pass one of their names.",
@@ -4332,7 +4337,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_CONNECTOR_RECIPIENT_MISSING: {
       why: ({ label }: { label: string }) => `[vitehub] ${label} send requires a recipient.`,
-      fix: "Pass `recipient` to `send(message, { recipient })`, such as a channel thread ID or `user:<id>`.",
+      fix: "Pass `recipient` to `send(message, { recipient })`, such as a channel thread ID or `{ user: '<id>' }` for a direct message.",
     },
     AGENT_CONNECTOR_REPLACE_INVALID: {
       why: ({ label }: { label: string }) => `[vitehub] ${label} replace requires the idempotency key of an earlier send and its own idempotencyKey.`,

@@ -1,7 +1,7 @@
 import { createRenderer, nextTick, ssrContextKey } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { envPushCommand, envStatusFix } from "../src/console/runtime/client/env-status.ts"
+import { envStatusFix } from "../src/console/runtime/client/env-status.ts"
 import type { ConsoleEnvInspect } from "../src/console/runtime/client/env-status.ts"
 
 const mocks = vi.hoisted(() => ({ operation: vi.fn(), request: vi.fn() }))
@@ -40,7 +40,7 @@ const providerError = { ...available, ok: false, entries: [...available.entries.
 interface EnvState {
   attentionOnly: boolean
   failed: unknown
-  fix: { title: string, description: string } | undefined
+  fix: ReturnType<typeof envStatusFix>
   refresh: () => Promise<void>
   rows: typeof declarations
   statuses: ReadonlyMap<unknown, { name?: string, status: string }> | undefined
@@ -88,7 +88,7 @@ describe("Env status view", () => {
     try {
       expect(state.fix).toEqual({
         title: "1 value blocks the app",
-        description: "`VITEHUB_STRIPE_KEY` is not set on the host. Run `vitehub env push --host cloudflare` to set it from `.env.<stage>`, then deploy again.",
+        steps: [{ command: "vitehub env push --host cloudflare --stage <stage> --only VITEHUB_STRIPE_KEY", text: "`VITEHUB_STRIPE_KEY` is not set on the host. Confirm the deployment stage and replace `<stage>` before running this command from the app folder." }],
       })
       state.attentionOnly = true
       expect(state.rows).toEqual([declarations[0]])
@@ -103,7 +103,7 @@ describe("Env status view", () => {
     mocks.operation.mockResolvedValue(providerError)
     const { state, unmount } = await mountEnv()
     try {
-      expect(state.fix?.description).toBe("`vault` did not answer. Check the provider and its credentials.")
+      expect(state.fix?.steps).toEqual([{ text: "`vault` did not answer. Check the provider and its credentials." }])
       expect([...state.statuses!.values()][2]?.status).toBe("error")
     }
     finally {
@@ -149,12 +149,15 @@ describe("Env status view", () => {
 })
 
 describe("envStatusFix", () => {
-  it("leaves out --host for an app whose host is not known", () => {
-    expect(envPushCommand(undefined)).toBe("vitehub env push")
-    expect(envStatusFix({ ...missing, host: undefined })?.description).toContain("Run `vitehub env push` to set it")
+  it("does not suggest a push without a known host or disclosed names", () => {
+    const step = envStatusFix({ ...missing, host: undefined })?.steps[0]
+    expect(step?.command).toBeUndefined()
+    expect(step?.text).toContain("Check the app's host and deployment stage")
+    const hiddenNames = { ...missing, entries: missing.entries.map(entry => ({ ...entry, names: undefined })) }
+    expect(envStatusFix(hiddenNames)?.steps[0]?.command).toBeUndefined()
   })
 
   it("tells a Node server to set the value in its environment", () => {
-    expect(envStatusFix({ ...missing, host: "node" })?.description).toBe("`VITEHUB_STRIPE_KEY` is not set. Set it in the server environment, then restart the app.")
+    expect(envStatusFix({ ...missing, host: "node" })?.steps).toEqual([{ text: "`VITEHUB_STRIPE_KEY` is not set. Set it in the server environment, then restart the app." }])
   })
 })

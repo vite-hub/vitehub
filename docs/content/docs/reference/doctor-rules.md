@@ -542,7 +542,7 @@ export default defineConnection({
 
 ```ts [server/api/labels.get.ts]
 import { defineEventHandler } from 'h3'
-import { useConnection } from 'vite-hub/connections/server'
+import { useConnection } from 'vite-hub/connections'
 
 // Invalid
 export default defineEventHandler(() => useConnection('google', { actor: 'agent:labeller' }))
@@ -550,7 +550,7 @@ export default defineEventHandler(() => useConnection('google', { actor: 'agent:
 
 ```ts [server/api/labels.get.ts]
 import { defineEventHandler } from 'h3'
-import { useConnection } from 'vite-hub/connections/server'
+import { useConnection } from 'vite-hub/connections'
 
 // Valid
 export default defineEventHandler(() => useConnection('google', { actor: 'schedule:gmail' }))
@@ -773,7 +773,7 @@ export default defineWorkflow<{ email: string }>({
 
 **Use a valid portable cron expression.** Rule `vitehub/valid-schedule-cron`.
 
-`defineSchedule()` checks only that the cron has five fields. The rule checks a literal cron in `defineSchedule({ cron })`:
+This portability rule checks literal crons in `defineSchedule({ cron })`. Its checks overlap with, but do not match, the parser used by the Process Runtime:
 
 - each value is in its range: minute 0-59, hour 0-23, day of month 1-31, month 1-12, day of week 0-7
 - ranges do not run backwards, and steps are positive numbers

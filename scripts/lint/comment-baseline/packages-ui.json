@@ -39,7 +39,6 @@
   "packages/ui/src/internal/icon-shapes.ts": 2,
   "packages/ui/src/internal/image-gallery.ts": 5,
   "packages/ui/src/internal/nuxt-ui.ts": 5,
-  "packages/ui/src/internal/pierre-code-view.ts": 7,
   "packages/ui/src/internal/relative-now.ts": 1,
   "packages/ui/src/internal/slot-part.ts": 5,
   "packages/ui/src/markdown-editor.ts": 1,

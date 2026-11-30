@@ -74,14 +74,14 @@ export const CommentPanel = defineComponent({
   setup(props, { emit, slots }) {
     const UButton = useUIComponent("UButton");
     const inherited = props.comments ?? injectComments();
-    if (!inherited && (!props.client || !props.subject)) {
+    if (!inherited && !props.subject) {
       throw uiErrorDiagnostics.UI_R0002({
-        message: "CommentPanel needs a comments state: put it inside CommentLayer, pass `comments`, or pass a `client` and a `subject`.",
+        message: "CommentPanel needs a comments state: put it inside CommentLayer, pass `comments`, or pass a `subject`.",
       });
     }
-    // SAFETY: the check above leaves `client` and `subject` defined whenever no state was found.
+    // SAFETY: the check above leaves `subject` defined whenever no state was found.
     // A panel of its own has no comment mode, so it takes no hotkey.
-    const state = useCommentsContext(inherited ?? useComments({ client: props.client!, hotkey: false, subject: () => props.subject!, user: () => props.user }));
+    const state = useCommentsContext(inherited ?? useComments({ client: props.client, hotkey: false, subject: () => props.subject!, user: () => props.user }));
     provideComments(state);
 
     const root = ref<HTMLElement | null>(null);

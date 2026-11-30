@@ -28,6 +28,6 @@ const children = () => slots.default?.(scope());
 
 <template>
   <slot name="render" :props="part()" :children="children">
-    <div v-bind="part()"><slot v-bind="scope()" /></div>
+    <div v-bind="part()" data-slot="message-scroller"><slot v-bind="scope()" /></div>
   </slot>
 </template>
