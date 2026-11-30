@@ -12,6 +12,7 @@ const allowedSpecifiers: Readonly<Record<string, string>> = {
 }
 
 const typeDeclarations: Readonly<Record<string, string>> = {
+  "packages/agent/src/internal/agent-name-types.ts": "Agent name and inline Channel declarations. Apps with Agents install `@vite-hub/agent`.",
   "packages/auth/src/nuxt.ts": "`PageMeta.auth` type in the Nuxt app types.",
   "packages/docs/src/nuxt.ts": "Docs template declarations. The app extends `@vite-hub/docs`.",
   "packages/sandbox/src/task/type-template.ts": "Sandbox Task registry declarations.",
