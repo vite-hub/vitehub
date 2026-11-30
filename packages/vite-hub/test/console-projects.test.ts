@@ -516,6 +516,56 @@ describe("account Console", () => {
     expect(browser.get("vitehub-console:account-project:t")).toBe("p-2")
   })
 
+  describe("with a saved app", () => {
+    const key = "vitehub-console:account-project:t"
+    const other = { ...linked, id: "p-2", url: "https://other.example.com", label: "Shop" }
+
+    async function bootAccount(tabId: string, setItem: Storage["setItem"], getItem = () => tabId) {
+      const browser = new Map([[key, linked.id]])
+      vi.stubGlobal("localStorage", { getItem: (key: string) => browser.get(key) ?? null, setItem: (key: string, value: string) => void browser.set(key, value) })
+      vi.stubGlobal("sessionStorage", { getItem, setItem })
+      const session = { user: { id: "u", name: "Ada", email: "ada@example.com", image: null }, hasEmail: true, teams: [], teamId: "t", roles: ["owner"], projects: [other, linked] }
+      vi.stubGlobal("fetch", withAccount(() => session, async () => Response.json(projectGet)))
+      const module = await import("../src/console/runtime/client/project-session.ts")
+      const navigate = vi.fn()
+      const boot = (search = "") => module.startConsoleAccount({ boot: "app", home: "/", navigate, pageOrigin: "https://console.example.com", pathname: "/", search, showPath: () => {} })
+      return { module, browser, navigate, boot }
+    }
+
+    const fullTab = () => { throw new DOMException("Tab storage is full", "QuotaExceededError") }
+
+    it("honors an app link and saves it to browser storage when tab storage is full", async () => {
+      const { module, browser, boot } = await bootAccount(linked.id, fullTab)
+      await boot("?app=p-2")
+      expect(module.useConsoleProjects().current.value?.id).toBe(other.id)
+      expect(browser.get(key)).toBe(other.id)
+    })
+
+    it.each(["switchConsoleProject", "openAccountProject"] as const)("carries the explicit choice through %s when tab storage is full", async (open) => {
+      const { module, browser, navigate, boot } = await bootAccount(linked.id, fullTab)
+      await boot()
+      await module.openConsoleProject()
+      expect(module.useConsoleProjects().gate.value.kind).toBe("ready")
+      module[open](other.id)
+      expect(navigate).toHaveBeenCalledWith("/?app=p-2")
+      expect(browser.get(key)).toBe(other.id)
+      await boot("?app=p-2")
+      expect(module.useConsoleProjects().current.value?.id).toBe(other.id)
+    })
+
+    it("uses the browser preference if the saved tab app has been unlinked", async () => {
+      const { module, boot } = await bootAccount("unlinked", vi.fn())
+      await boot()
+      expect(module.useConsoleProjects().current.value?.id).toBe(linked.id)
+    })
+
+    it("uses the browser preference if tab storage cannot be read", async () => {
+      const { module, boot } = await bootAccount(linked.id, vi.fn(), () => { throw new DOMException("Tab storage is blocked", "SecurityError") })
+      await boot()
+      expect(module.useConsoleProjects().current.value?.id).toBe(linked.id)
+    })
+  })
+
   it("sends the project's calls to the Console server, with the page cookies and no token", async () => {
     const fetch = vi.fn(json(200, { ok: true, value: { protocol: 1, name: "Docs", operations: [], sections: [] } }))
     const { module, state } = await account(fetch)
@@ -598,6 +648,7 @@ describe("account Console", () => {
   })
 
   it("shows an account page in place before a project opens, and loads it from an open project", async () => {
+    vi.stubGlobal("sessionStorage", { setItem: vi.fn() })
     const { module, state } = await account(json(200, { ok: true, value: { protocol: 1, name: "Docs", operations: [], sections: [] } }))
     state.gate.value = { kind: "empty" }
     module.showConsoleAccountPage("team")
