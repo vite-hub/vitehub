@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Status } from "@vite-hub/ui";
+import { CopyButton, Status } from "@vite-hub/ui";
 import type { ServerEnvDescriptionEntry } from "@vite-hub/env";
 import * as v from "valibot";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
@@ -9,6 +9,7 @@ import { envStatusFix, indexEnvStatuses, parseEnvInspect } from "../client/env-s
 import type { ConsoleEnvInspect, ConsoleEnvStatus } from "../client/env-status";
 import { ConsoleRequestError, requestConsole, requestConsoleOperation } from "../client/request";
 import { querySelection, queryText, useConsoleQuery } from "../client/route-query";
+import { consoleEmptyDocs, consoleEmptyPrompt, consoleEnvPushPrompt } from "../client/prompts/empty";
 import { rememberConsoleSection } from "../sections";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
@@ -16,12 +17,14 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleEnvDetails from "./console-env-details.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleCodeText from "./console-code-text.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import Icon from "./console-icon.vue";
 
 const descriptionSchema = v.object({
   entries: v.array(
     v.object({
       path: v.optional(v.string()),
+      description: v.optional(v.string()),
       names: v.optional(v.array(v.string())),
       source: v.picklist(["env", "literal", "provider"]),
       provider: v.optional(v.string()),
@@ -41,15 +44,12 @@ const props = defineProps<{
   sectionsBase: string;
 }>();
 const entries = ref<readonly ServerEnvDescriptionEntry[]>([]);
-// The search, source, and open variable live in the URL, so a reload or a shared link opens the same view.
 const { q: search, source, variable } = useConsoleQuery({
   q: queryText(),
   source: queryText({ fallback: "all" }),
   variable: querySelection(),
 });
-/** After a status check, shows only the values that block the application. */
 const attentionOnly = ref(false);
-// A variable without a disclosed path has no name for the URL. It stays open until another selection.
 const undisclosed = shallowRef<ServerEnvDescriptionEntry>();
 const selected = computed({
   get: () => undisclosed.value ?? (variable.value ? entries.value.find((entry) => entry.path === variable.value) : undefined),
@@ -61,14 +61,12 @@ const selected = computed({
 });
 const loading = ref(true);
 const failed = ref<unknown>();
-// The `env.inspect` operation of Env. It can call providers, so it runs when the page opens and on "Check status".
 const inspection = shallowRef<ConsoleEnvInspect>();
 const statuses = computed<ReadonlyMap<ServerEnvDescriptionEntry, ConsoleEnvStatus> | undefined>(() =>
   inspection.value ? indexEnvStatuses(entries.value, inspection.value.entries) : undefined,
 );
 const fix = computed(() => (inspection.value ? envStatusFix(inspection.value) : undefined));
 const statusFailed = ref(false);
-// A status check can call providers, so the button shows progress and the toolbar shows when it finished.
 const checking = ref(false);
 const checkedAt = ref<Date>();
 const statusUnavailable = ref(false);
@@ -126,7 +124,6 @@ function status(entry: ServerEnvDescriptionEntry) {
     tone: value.blocking ? "error" : value.status === "available" ? "success" : "neutral",
   } as const;
 }
-/** Loads the declarations and, with `env.inspect`, the status of each value. */
 async function refresh() {
   request?.abort();
   const current = new AbortController();
@@ -149,7 +146,6 @@ async function refresh() {
     if ("value" in answer) inspection.value = answer.value;
     else {
       inspection.value = undefined;
-      // An app that runs an older vite-hub answers that the operation does not exist.
       if (answer.error instanceof ConsoleRequestError && answer.error.status === 404) statusUnavailable.value = true;
       else statusFailed.value = true;
     }
@@ -213,20 +209,19 @@ onBeforeUnmount(() => request?.abort());
         <div class="ms-auto flex items-center gap-3 text-xs text-muted tabular-nums" aria-live="polite">
           <span v-if="statusFailed" role="alert" class="text-error">Could not check status. Try again.</span>
           <span v-else-if="statusUnavailable">This app cannot check status. Update vite-hub.</span>
-          <!-- An on and off filter, not a view switch, so it stays a pressed button. -->
           <UButton
             v-else-if="statuses && blockingCount"
-            variant="ghost"
-            size="xs"
+            color="neutral"
+            variant="outline"
             :class="attentionOnly ? 'bg-elevated' : undefined"
             :aria-pressed="attentionOnly"
             @click="attentionOnly = !attentionOnly"
           >
-            <Status :label="`${plural(blockingCount, 'value')} ${blockingCount === 1 ? 'needs' : 'need'} attention`" tone="error" />
+            <Status :label="`${blockingCount} blocked`" tone="error" />
           </UButton>
           <Status v-else-if="statuses" label="All values resolve" tone="success" />
-          <span v-if="checkedTime && !checking && !statusFailed" class="text-dimmed">Checked at {{ checkedTime }}</span>
-          <span>{{ summary }}</span>
+          <span v-if="checkedTime && !checking && !statusFailed" class="text-dimmed max-sm:hidden">Checked at {{ checkedTime }}</span>
+          <span class="max-sm:hidden">{{ summary }}</span>
         </div>
       </ConsolePageToolbar>
 
@@ -238,10 +233,12 @@ onBeforeUnmount(() => request?.abort());
         </div>
         <ConsoleState
           v-else-if="!entries.length"
-          section="env"
           icon="i-vitehub-env"
           title="No Server Env declared"
-          description="Declare a value under env.server in the Vite config to inspect it here."
+          description="Each value that the server reads shows here with its status."
+          :prompt="consoleEmptyPrompt('env')"
+          fix="Declare a value under `env.server` in the ViteHub config, such as `vite.config.ts` or `nuxt.config.ts`."
+          :docs="consoleEmptyDocs('env')"
         />
         <UEmpty
           v-else-if="!rows.length"
@@ -252,8 +249,19 @@ onBeforeUnmount(() => request?.abort());
           :description="attentionOnly && !search.trim() ? 'No values match the filters.' : `No variables match “${search.trim() || source}”.`"
         />
         <main v-else class="vitehub-console-page grid gap-6">
-          <UAlert v-if="fix" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="fix.title">
-            <template #description><p class="text-pretty"><ConsoleCodeText :text="fix.description" /></p></template>
+          <UAlert v-if="fix" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="fix.title" :ui="{ description: 'mt-2 grid gap-2 text-default' }">
+            <template #description>
+              <template v-for="step in fix.steps" :key="step.text">
+                <ConsoleCopyPrompt v-if="step.command" :prompt="consoleEnvPushPrompt(step.command)">
+                  <p class="text-pretty"><ConsoleCodeText :text="step.text" /></p>
+                  <div class="flex min-w-0 items-center gap-2 rounded-md border border-default bg-default py-1 ps-3 pe-1">
+                    <code class="min-w-0 flex-1 font-mono text-xs text-highlighted max-sm:wrap-anywhere sm:overflow-x-auto sm:whitespace-nowrap sm:pe-4 sm:mask-r-from-[calc(100%-1rem)]">{{ step.command }}</code>
+                    <CopyButton :value="step.command" size="xs" color="neutral" aria-label="Copy command" />
+                  </div>
+                </ConsoleCopyPrompt>
+                <p v-else class="text-pretty"><ConsoleCodeText :text="step.text" /></p>
+              </template>
+            </template>
           </UAlert>
           <section
             v-for="group in groups"
@@ -282,19 +290,19 @@ onBeforeUnmount(() => request?.abort());
                       ><span class="text-dimmed">{{ row.parent }}</span><span class="text-highlighted">{{ row.name }}</span></span
                     >
                     <span v-else class="truncate text-[13px] text-muted">Undisclosed name</span>
-                    <span v-if="row.entry.required" class="hidden shrink-0 text-xs text-muted sm:inline">Required</span>
+                    <span v-if="!row.entry.required" class="hidden shrink-0 text-xs text-muted sm:inline">Optional</span>
                     <span v-if="row.entry.secret" class="inline-flex shrink-0 items-center gap-1 text-xs text-muted">
-                      <Icon name="i-lucide-lock" class="size-3" aria-hidden="true" />Secret
+                      <Icon name="i-lucide-lock" class="size-3" aria-hidden="true" /><span class="max-sm:sr-only">Secret</span>
                     </span>
                   </span>
                   <span class="flex items-center gap-4 text-xs">
-                    <Status v-if="status(row.entry)" class="w-28" v-bind="status(row.entry)" />
-                    <span class="hidden w-24 truncate text-end font-mono text-dimmed md:block" :title="row.entry.type">{{ row.entry.type }}</span>
+                    <Status v-if="status(row.entry)" class="w-28 max-sm:hidden" v-bind="status(row.entry)" />
                     <span class="hidden w-36 truncate text-muted sm:block">{{ sourceLabel(row.entry) }}</span>
                     <Icon name="i-lucide-chevron-right" class="size-3.5 text-dimmed group-hover:text-muted" aria-hidden="true" />
                   </span>
+                  <Status v-if="status(row.entry)" class="col-span-2 text-xs sm:hidden" v-bind="status(row.entry)" />
                   <!-- The host variable names in read order. The name that supplied the value is highlighted. -->
-                  <span v-if="row.entry.names?.length" class="col-span-2 flex min-w-0 flex-wrap gap-x-2 font-mono text-xs text-dimmed">
+                  <span v-if="row.entry.names?.length" class="col-span-2 flex min-w-0 flex-wrap gap-x-3 font-mono text-xs text-dimmed">
                     <span
                       v-for="name in row.entry.names"
                       :key="name"

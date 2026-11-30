@@ -129,6 +129,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       channelState: async (...input: Parameters<AgentChannelWebhookRouteHandler["channelState"]>) => await (await load()).channelState(...input),
       channelStatus: async (...input: Parameters<AgentChannelWebhookRouteHandler["channelStatus"]>) => await (await load()).channelStatus(...input),
       channels: async (...input: Parameters<AgentChannelWebhookRouteHandler["channels"]>) => await (await load()).channels(...input),
+      channelIds: async (...input: Parameters<AgentChannelWebhookRouteHandler["channelIds"]>) => await (await load()).channelIds(...input),
       conversation: async (...input: Parameters<AgentChannelWebhookRouteHandler["conversation"]>) => await (await load()).conversation(...input),
       declaredPathMatcher: createDeclaredWebhookPathMatcher(agent),
       deliveries: async (...input: Parameters<AgentChannelWebhookRouteHandler["deliveries"]>) => await (await load()).deliveries(...input),

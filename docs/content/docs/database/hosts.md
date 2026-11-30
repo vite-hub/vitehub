@@ -258,7 +258,7 @@ Use the binding name of your Database, `DB` by default. Wrangler keeps the local
 A project `wrangler.json`, `wrangler.jsonc`, or `wrangler.toml` can still declare a D1 binding that ViteHub also writes, for example one kept from NuxtHub. Nitro merges that file into the generated config. ViteHub then keeps one entry per binding name, at the top level and in each `env`:
 
 - ViteHub's entry wins. The project entry only fills missing fields, such as `preview_database_id` or `migrations_table`.
-- An all-zero `database_id` or `preview_database_id`, such as `00000000-0000-4000-8000-000000000000` in a Deploy to Cloudflare template, names no database. A real id from either side replaces it. A primary `database_id` that stays all-zero is left out, so Wrangler provisions the database on deploy.
+- An all-zero `database_id` or `preview_database_id`, such as `00000000-0000-4000-8000-000000000000` in a Deploy to Cloudflare template, names no database. A real ID from either side replaces it. ViteHub leaves out a primary `database_id` that stays all-zero. On deploy, Wrangler can bind an existing database with the same name in your account or create one.
 - An unresolved `preview_database_id` is kept, so remote development does not fall back to production. Replace it with a real preview database ID before you use remote development.
 - ViteHub keeps its own `migrations_dir` and ignores the project's `migrations_dir` and `migrations_pattern`, because the staged migrations live there.
 - A different `database_id`, `database_name`, or `preview_database_id` fails the build with [`DATABASE_WRANGLER_BINDING_CONFLICT`](/docs/database/limits-and-errors#database_wrangler_binding_conflict).
