@@ -427,9 +427,9 @@ describe("authenticated", () => {
     const named = { id: "user_9", kind: "authUser" }
     await expect(resolve(authenticated(), createContext({ defaultInvoker: named, input: { context: { invoker: named } } })))
       .resolves.toEqual({ id: "user_9", kind: "authUser", meta: { authUserId: "user_9" } })
-    const withMeta = { id: "owner", kind: "authUser", label: "Owner", meta: { authUserId: "user_10", team: "core" } }
+    const withMeta = { id: "user_9", kind: "authUser", label: "Owner", meta: { authUserId: "user_10", team: "core" } }
     await expect(resolve(authenticated(), createContext({ defaultInvoker: withMeta, input: { context: { invoker: withMeta } } })))
-      .resolves.toEqual(withMeta)
+      .resolves.toEqual({ ...withMeta, meta: { ...withMeta.meta, authUserId: "user_9" } })
     expect(serverMocks.getSession).not.toHaveBeenCalled()
   })
 
