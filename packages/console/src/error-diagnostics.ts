@@ -85,7 +85,7 @@ export const consoleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     CONSOLE_PROJECT_URL_PRIVATE: {
       why: ({ hostname }: { hostname: string }) => `${hostname} is a private address. This Console links only apps that it can reach on the public internet.`,
-      fix: "Link a public https:// URL of the app: deploy the app, or expose it through a tunnel, such as `cloudflared tunnel --url http://localhost:3000`. On Node.js, set `vitehub({ publicUrl })` to that URL. Only a Console that you run yourself, next to its apps, can link a private address, with VITEHUB_CONSOLE_ALLOW_PRIVATE=true on that Console.",
+      fix: "Link a public https:// URL of the app: deploy the app, or expose it through a tunnel. If the tunnel points to a dev server, add only the tunnel hostname to Vite's `server.allowedHosts` (`vite.server.allowedHosts` in Nuxt). For a ViteHub app on Node.js, set `vitehub({ publicUrl })` to the public origin, without the mount path. Keep the mount path in the URL you link. Only a Console that you run yourself, next to its apps, can link a private address, with VITEHUB_CONSOLE_ALLOW_PRIVATE=true on that Console.",
     },
     CONSOLE_REQUEST_INVALID: {
       why: ({ message }: ConsoleMcpFailure) => message,

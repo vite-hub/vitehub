@@ -91,6 +91,9 @@ describe("project store", () => {
     const problem = await local.json() as { code: string, fix: string, message: string }
     expect(problem).toMatchObject({ code: "CONSOLE_PROJECT_URL_PRIVATE", message: expect.stringContaining("localhost is a private address") })
     expect(problem.fix).toMatch(/deploy the app, or expose it through a tunnel/)
+    expect(problem.fix).toContain("add only the tunnel hostname to Vite's `server.allowedHosts`")
+    expect(problem.fix).toContain("set `vitehub({ publicUrl })` to the public origin, without the mount path")
+    expect(problem.fix).toContain("Keep the mount path in the URL you link")
     expect(problem.fix).toMatch(/Only a Console that you run yourself.*VITEHUB_CONSOLE_ALLOW_PRIVATE=true/)
     expect(problem.message).not.toContain("VITEHUB_CONSOLE_ALLOW_PRIVATE")
     const typo = await linkProject(caller, { url: "not a url" })
