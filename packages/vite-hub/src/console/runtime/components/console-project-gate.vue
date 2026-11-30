@@ -5,7 +5,10 @@ import type { DropdownMenuItem } from "@nuxt/ui";
 import { consoleAccountViewsKey } from "../client/account-views";
 import { canManageConsoleProjects, openConsoleProject, switchConsoleProject, useConsoleProjects } from "../client/project-session";
 import { consoleProjectHost, consoleProjectName } from "../client/projects";
+import { consoleProjectProblemPrompt } from "../client/prompts/problem";
 import ConsoleCodeText from "./console-code-text.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleDocsButton from "./console-docs-button.vue";
 import ConsoleMark from "./console-mark.vue";
 import Icon from "./console-icon.vue";
 
@@ -27,6 +30,7 @@ const busy = ref(false);
 const unlinking = ref(false);
 
 const current = computed(() => projects.current.value);
+const problemPrompt = computed(() => gate.value.kind === "problem" ? consoleProjectProblemPrompt(gate.value.problem) : undefined);
 // A signed-in person of an `account` Console sees the sidebar of the team on every page before a project opens.
 // A project that is still opening stays in the sidebar when the page started there.
 const accountShell = computed(() => projects.mode === "account" && Boolean(projects.account.value) && (["home", "empty", "setup", "problem"].includes(gate.value.kind) || (gate.value.kind === "opening" && projects.openingView === "shell")));
@@ -115,15 +119,23 @@ onMounted(() => {
         <div class="grid gap-1.5" role="alert">
           <h1 class="vitehub-project-gate__title">{{ gate.problem.title }}</h1>
           <p class="vitehub-project-gate__text"><ConsoleCodeText :text="gate.problem.message" /></p>
-          <p v-if="gate.problem.fix" class="vitehub-project-gate__fix"><ConsoleCodeText :text="gate.problem.fix" /></p>
+          <p v-if="gate.problem.fix && !problemPrompt" class="vitehub-project-gate__fix"><ConsoleCodeText :text="gate.problem.fix" /></p>
         </div>
-        <UButton
-          :icon="gate.home ? 'i-lucide-arrow-left' : 'i-lucide-refresh-cw'"
-          :label="gate.home ? 'Back to the Console' : 'Try again'"
-          class="justify-self-start"
-          :loading="busy"
-          @click="retry"
-        />
+        <ConsoleCopyPrompt v-if="problemPrompt" :prompt="problemPrompt">
+          <p v-if="gate.problem.fix" class="vitehub-project-gate__fix"><ConsoleCodeText :text="gate.problem.fix" /></p>
+          <ConsoleDocsButton :href="gate.problem.docs" />
+        </ConsoleCopyPrompt>
+        <div class="flex flex-wrap gap-2">
+          <UButton
+            color="primary"
+            variant="solid"
+            :icon="gate.home ? 'i-lucide-arrow-left' : 'i-lucide-refresh-cw'"
+            :label="gate.home ? 'Back to the Console' : 'Try again'"
+            :loading="busy"
+            @click="retry"
+          />
+          <ConsoleDocsButton v-if="!problemPrompt" :href="gate.problem.docs" variant="ghost" size="md" />
+        </div>
       </template>
 
       <div v-if="projects.mode !== 'embedded' && current && gate.kind !== 'empty' && gate.kind !== 'account' && gate.kind !== 'site-refused'" class="vitehub-project-gate__host">
@@ -181,7 +193,6 @@ onMounted(() => {
 
 .vitehub-project-gate__host {
   align-items: center;
-  border-top: 1px solid var(--border);
   color: var(--ui-text-dimmed);
   display: flex;
   font-size: 0.75rem;

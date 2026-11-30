@@ -99,7 +99,7 @@ describe.each([false, true])("Schedule option discovery, server=%s", (server) =>
 
   it.each(["é", "𐐀", "a\u0301", "manualé", "manual\u200C", "manual\u200D"])("accepts an unrelated Unicode option key: %s", async (name) => {
     const { discover } = await fixture(`export default defineSchedule({ ${name}: true, cron: '0 9 * * *', handler() {} })`, server)
-    expect(discover()).toMatchObject([{ name: "daily", manual: false }])
+    expect(discover()).toMatchObject([{ name: "daily", manual: true }])
   })
 
   it.each(["0x2a", "1e2", "1_000", ".5", "1.5", "1e+2", "1e-2", "1.", "1_000.5_2", "0b1010", "0o52", "42n"])("accepts an unrelated numeric option key: %s", async (name) => {

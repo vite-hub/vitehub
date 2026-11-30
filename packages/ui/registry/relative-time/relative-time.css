@@ -1,0 +1,5 @@
+@layer components {
+  :is([data-slot="relative-time"], [data-slot="comment-reply-time"]) {
+    font-variant-numeric: tabular-nums;
+  }
+}

@@ -458,10 +458,9 @@ onBeforeUnmount(() => {
 }
 
 .vitehub-overview__add {
-  border-top: 1px solid var(--border);
   color: var(--muted-foreground);
   cursor: pointer;
-  margin-top: 0.25rem;
+  margin-top: 0.5rem;
   transition: background-color 150ms ease, color 150ms ease;
 }
 

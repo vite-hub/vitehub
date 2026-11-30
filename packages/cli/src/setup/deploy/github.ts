@@ -61,7 +61,7 @@ export async function resolveGitHubToken(repository: string, options: { root: st
     if (!forge) {
       throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_CREDENTIALS_MISSING({ fix: "Install @vite-hub/forge to use the GitHub App of VITEHUB_GITHUB_APP_ID, or set GITHUB_TOKEN.", host: "GitHub" }), setupExitCodes.inputNeeded, { missing: [{ field: "GITHUB_TOKEN" }] })
     }
-    const [error, token] = await forge.useForge({ env: options.env, fetch: options.fetch }).token({ repository })
+    const [error, token] = await forge.useForge({ env: options.env, baseUrl: apiBase, fetch: options.fetch }).token({ repository })
     if (error) throw setupFailure(cliErrorDiagnostics.SETUP_GITHUB_REQUEST_FAILED({ operation: `GitHub App token for ${repository}`, reason: error.message }), setupExitCodes.error)
     return token.token
   }

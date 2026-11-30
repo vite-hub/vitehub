@@ -1157,11 +1157,9 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
 }
 
 .usage-filters__note {
-  border-block-start: 1px solid var(--border);
   color: var(--ui-text-dimmed);
   font-size: 0.6875rem;
   line-height: 1.5;
-  padding-block-start: 1rem;
 }
 
 /* A narrow screen stacks the filters under the numbers, and the whole page scrolls. */

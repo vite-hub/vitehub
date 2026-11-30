@@ -11,6 +11,7 @@ import { consoleScheduleRunDescription, runConsoleScheduleDefinition } from "../
 import type { ConsoleScheduleRunView } from "../client/schedule-run";
 import { parseConsoleSectionContent } from "../definitions";
 import { isConsoleSectionReadOnly } from "../client/read-only";
+import { consoleDefinitionsDocs, consoleDefinitionsPrompt } from "../client/prompts/empty";
 import { rememberConsoleSection } from "../sections";
 import { consoleInitials, consoleStatusValue } from "../client/format";
 import ConsolePageHeader from "./console-page-header.vue";
@@ -72,6 +73,8 @@ function clearSearch(): void {
 }
 const sectionReadOnly = ref(false);
 const sectionDetails = computed(() => props.details);
+const emptyPrompt = computed(() => consoleDefinitionsPrompt(props.details.id));
+const emptyDocs = computed(() => consoleDefinitionsDocs(props.details.id));
 // A Workspace browser lists its Definitions like a catalog. The main view browses the selected Workspace.
 const workspaceBrowser = computed(() => props.details.view.kind === "workspace-browser" && Boolean(props.workspaceFilesBase));
 const catalogView = computed(() => props.details.view.kind === "definition-catalog" || props.details.view.kind === "workspace-browser");
@@ -385,7 +388,7 @@ onBeforeUnmount(() => request?.abort());
             size="xs"
             :icon="sectionDetails.icon"
             :title="`No ${sectionDetails.label} Definitions yet`"
-            description="Define one in the project, then reload the Console."
+            :description="emptyPrompt ? undefined : 'Define one in the project, then reload the Console.'"
           />
         </nav>
       </template>
@@ -455,8 +458,16 @@ onBeforeUnmount(() => request?.abort());
           <ConsoleState v-if="error" :error="error" :title="`Couldn't load ${sectionDetails.label}`" :retry="loadDefinitions" />
           <!-- Without rows, the empty state takes the free height above the notice, so it sits in the middle of the pane. -->
           <main v-else class="vitehub-console-page grid flex-1 gap-4" :class="visibleRecords.length ? 'content-start' : 'grid-rows-[1fr_auto]'">
+            <ConsoleState
+              v-if="!records.length && emptyPrompt"
+              class="py-16"
+              :icon="sectionDetails.icon"
+              :title="`No ${sectionDetails.label} yet`"
+              :prompt="emptyPrompt"
+              :docs="emptyDocs"
+            />
             <UEmpty
-              v-if="!records.length"
+              v-else-if="!records.length"
               variant="naked"
               class="py-16"
               :icon="sectionDetails.icon"
@@ -529,6 +540,15 @@ onBeforeUnmount(() => request?.abort());
         </template>
         <!-- The page shows a load failure, as the record table does. The sidebar has no room for its details. -->
         <ConsoleState v-else-if="error" :error="error" :title="`Couldn't load ${sectionDetails.label}`" :retry="loadDefinitions" />
+        <ConsoleState
+          v-else-if="!entries.length && !loading && emptyPrompt"
+          class="py-16"
+          :icon="sectionDetails.icon"
+          :title="`No ${sectionDetails.label} yet`"
+          description="Each definition of the app shows here with its fields."
+          :prompt="emptyPrompt"
+          :docs="emptyDocs"
+        />
         <UEmpty
           v-else-if="!selectedDefinition"
           variant="naked"
