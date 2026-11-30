@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
-import { rm, writeFile } from "node:fs/promises"
+import { readFile, rm, writeFile } from "node:fs/promises"
 import { constants } from "node:os"
 import { dirname, join } from "node:path"
 import process from "node:process"
@@ -426,12 +426,115 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
     expect(deployed.stderr).toContain("Setting API_KEY on cloudflare with the new version from the shell.")
     expectNoLeak(calls, deployed.stdout + deployed.stderr, [canary])
 
-    const vercelRoot = await project("vercel", [apiKey], { linked: false, files: { ".env.production": `API_KEY=${canary}\n` } })
-    const vercel = await fakeHosts(hostEnv.vercel)
-    const unlinked = await deploy([], vercelRoot, vercel.env)
+    const netlifyRoot = await builtProject("netlify", {
+      ".netlify/deployment.json": JSON.stringify({ env: [apiKey], host: "netlify", identity: { name: "my-app", source: "package" } }),
+      ".gitignore": ".netlify\n.vitehub\n.env*\n",
+      ".env.production": `API_KEY=${canary}\n`,
+    })
+    const netlify = await fakeHosts({ NETLIFY_AUTH_TOKEN: "netlify-token-1" })
+    const unlinked = await deploy([], netlifyRoot, netlify.env)
     expect(unlinked.exitCode).toBe(2)
     expect(unlinked.json.error?.code).toBe("SETUP_DEPLOY_ENV_NOT_LINKED")
-    expect(unlinked.json.rerun).toBe("vitehub link --host vercel --create")
-    expect(await vercel.calls()).toEqual([])
+    expect(unlinked.json.rerun).toBe("vitehub link --host netlify --create")
+    expect(await netlify.calls()).toEqual([])
+  })
+
+  const loginDeploy = (root: string, env: NodeJS.ProcessEnv, args: string[] = []) => runSetup<DeployJson>(["deploy", "--no-build", "--yes", "--json", ...args], root, env, { runHostCli: async () => ({ exitCode: 0, stdout: "ada\n" }) })
+
+  it("stops on a lookup outage instead of assuming the Vercel project is missing", async () => {
+    const root = await project("vercel", [apiKey], { files: { ".env.production": `API_KEY=${canary}\n` }, linked: false })
+    const hosts = await fakeHosts()
+    await seed(hosts.env, { vercelInspectError: "Error: Service unavailable (503)", vercel: { production: { API_KEY: "on-host" } } })
+    const result = await loginDeploy(root, hosts.env)
+    expect(result.exitCode).not.toBe(0)
+    expect(result.json.error?.why).toContain("Service unavailable (503)")
+    expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["project", "inspect"]])
+  })
+
+  it("rechecks Vercel Env when project creation can reuse a concurrent project", async () => {
+    const root = await project("vercel", [apiKey], { files: { ".env.production": `API_KEY=${canary}\n` }, linked: false })
+    const hosts = await fakeHosts()
+    await seed(hosts.env, { vercelOnCreate: { production: { API_KEY: "on-host" } } })
+    const result = await loginDeploy(root, hosts.env)
+    expect(result.exitCode, JSON.stringify(result.json)).toBe(0)
+    expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["project", "inspect"], ["project", "add"], ["env", "ls"], ["deploy", "--prebuilt"]])
+    expect(result.json.env?.pushed).toEqual([])
+  })
+
+  it("uses the same Vercel project and scope as a matching folder link without an explicit team", async () => {
+    const loginLink = { default: "vercel", schemaVersion: 2, targets: { vercel: { linkedAt: "", project: { name: "my-app" }, verified: false } } }
+    const root = await project("vercel", [apiKey, sentry], { files: {
+      ".env.production": `SENTRY_DSN=${canary}\n`,
+      ".vercel/project.json": JSON.stringify({ orgId: "team_folder", projectId: "prj_folder", projectName: "my-app" }),
+      ".vitehub/link.json": JSON.stringify(loginLink),
+    }, linked: false })
+    const hosts = await fakeHosts()
+    await seed(hosts.env, { vercel: { production: { API_KEY: "on-host" } } })
+    const result = await loginDeploy(root, hosts.env)
+    expect(result.exitCode, JSON.stringify(result.json)).toBe(0)
+    const argv = (await hosts.calls()).map(call => call.argv)
+    expect(argv.map(args => args.slice(0, 2))).toEqual([["env", "ls"], ["env", "add"], ["deploy", "--prebuilt"]])
+    for (const args of argv) expect(args.slice(args.indexOf("--project"), args.indexOf("--scope") + 2)).toEqual(["--project", "prj_folder", "--scope", "team_folder"])
+  })
+
+  it("requires a production deploy first for a missing Vercel preview project", async () => {
+    const root = await project("vercel", [apiKey], { files: { ".env.preview": `API_KEY=${canary}\n` }, linked: false })
+    const hosts = await fakeHosts()
+    const result = await loginDeploy(root, hosts.env, ["--preview"])
+    expect(result.exitCode).not.toBe(0)
+    expect(result.json.error?.fix).toContain("Remove --preview")
+    expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["project", "inspect"]])
+  })
+
+  it("explicitly targets Preview on an existing Vercel project", async () => {
+    const root = await project("vercel", [apiKey])
+    const hosts = await fakeHosts(hostEnv.vercel)
+    await seed(hosts.env, { vercel: { preview: { API_KEY: "on-host" } } })
+    const result = await deploy(["--preview"], root, hosts.env)
+    expect(result.exitCode, result.stderr).toBe(0)
+    expect((await hosts.calls()).map(call => call.argv)).toEqual([
+      ["env", "ls", "--environment", "preview", "--json", "--project", "prj_1", "--scope", "team_1"],
+      ["deploy", "--prebuilt", "--yes", "--json", "--environment", "preview", "--project", "prj_1", "--scope", "team_1"],
+    ])
+  })
+
+  it("on a first Vercel deploy, creates the project, sets the local values on it, then deploys and links it", async () => {
+    const files = { ".env.production": `API_KEY=${canary}\n` }
+    const login = { VERCEL_TEAM_ID: "team_1" }
+    const root = await project("vercel", [apiKey], { files, linked: false })
+    const hosts = await fakeHosts(login)
+    const deployed = await loginDeploy(root, hosts.env)
+
+    expect(deployed.exitCode, JSON.stringify(deployed.json)).toBe(0)
+    expect((await hosts.calls()).map(call => call.argv.slice(0, 3))).toEqual([
+      ["project", "inspect", "my-app"],
+      ["project", "add", "my-app"],
+      ["env", "ls", "--environment"],
+      ["env", "add", "API_KEY"],
+      ["deploy", "--prebuilt", "--yes"],
+    ])
+    expect((await hosts.calls()).slice(0, 4).map(call => call.argv.slice(3))).toEqual([
+      ["--scope", "team_1"],
+      ["--scope", "team_1"],
+      ["production", "--json", "--project", "my-app", "--scope", "team_1"],
+      ["--environment", "production", "--sensitive", "--yes", "--project", "my-app", "--scope", "team_1"],
+    ])
+    expect(deployed.stderr).toContain("Creating the my-app project on vercel, so deploy can set its variables.")
+    expect(JSON.parse(await readFile(join(root, ".vitehub", "link.json"), "utf8")).targets.vercel.project.name).toBe("my-app")
+    expectNoLeak(await hosts.calls(), deployed.stdout + deployed.stderr, [canary])
+
+    const existingRoot = await project("vercel", [apiKey], { files, linked: false })
+    const existing = await fakeHosts(login)
+    await seed(existing.env, { vercel: { production: { API_KEY: "on-host" } }, vercelProjects: ["my-app"] })
+    const reused = await loginDeploy(existingRoot, existing.env)
+    expect(reused.exitCode, JSON.stringify(reused.json)).toBe(0)
+    expect((await existing.calls()).map(call => call.argv.slice(0, 2))).toEqual([["project", "inspect"], ["env", "ls"], ["deploy", "--prebuilt"]])
+
+    const loginLink = { default: "vercel", schemaVersion: 2, targets: { vercel: { account: { id: "team_1" }, linkedAt: "", project: { name: "my-app" }, verified: false } } }
+    const loginLinkedRoot = await project("vercel", [apiKey], { files: { ...files, ".vitehub/link.json": JSON.stringify(loginLink) }, linked: false })
+    const loginLinked = await fakeHosts(login)
+    const fromLink = await loginDeploy(loginLinkedRoot, loginLinked.env)
+    expect(fromLink.exitCode, JSON.stringify(fromLink.json)).toBe(0)
+    expect((await loginLinked.calls()).map(call => call.argv.slice(0, 2))).toEqual([["project", "inspect"], ["project", "add"], ["env", "ls"], ["env", "add"], ["deploy", "--prebuilt"]])
   })
 })
