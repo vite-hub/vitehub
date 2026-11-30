@@ -393,10 +393,12 @@ export default {
       await Promise.all([
         writeFile(join(appDir, "app/app.vue"), "<template><main>Markdown files</main></template>"),
         writeFile(join(appDir, "nuxt.config.ts"), `
+          import { env } from "vite-hub/env"
+
           export default {
             modules: ["vite-hub/nuxt"],
             nitro: { preset: "node-server" },
-            vitehub: { agent: false, host: "node" },
+            vitehub: { agent: false, host: "node", env: { server: { startupCheck: env() } } },
           }
         `),
         writeFile(join(appDir, "server/api/markdown.get.ts"), `
@@ -435,11 +437,13 @@ export default {
       await run("pnpm", ["run", "build"], appDir)
       await mkdir(join(appDir, ".output/server/templates"), { recursive: true })
       await writeFile(join(appDir, ".output/server/templates/prompt.md"), "Hello {{ data.name }}.")
-      await withNodeServer(join(appDir, ".output/server/index.mjs"), appDir, async (origin) => {
+      const { logs } = await withNodeServer(join(appDir, ".output/server/index.mjs"), appDir, async (origin) => {
         const response = await fetch(`${origin}/api/markdown`)
         expect(response.status).toBe(200)
         expect(await response.text()).toBe("Hello Nitro.")
       })
+      expect(logs().stderr.match(/ENV_SERVER_VALUES_MISSING/g)).toHaveLength(1)
+      expect(logs().stderr).toContain("env.server.startupCheck")
     }
     finally {
       await rm(root, { recursive: true, force: true })
@@ -999,9 +1003,8 @@ export default {
       expect(migrationsDir).toBeDefined()
       expect(isAbsolute(migrationsDir!)).toBe(false)
       expect(existsSync(resolve(artifactDir, migrationsDir!))).toBe(true)
-      const migrations = await run("vp", [
-        "dlx",
-        "wrangler@4.147.0",
+      const migrations = await run(process.execPath, [
+        join(repoRoot, "node_modules/wrangler/bin/wrangler.js"),
         "d1",
         "migrations",
         "list",

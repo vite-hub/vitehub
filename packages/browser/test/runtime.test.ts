@@ -136,6 +136,17 @@ describe("Browser Definitions", () => {
     expect(quickAction).toHaveBeenCalledWith("content", { url: "https://example.com" })
   })
 
+  it("lets definitions read a page as Markdown", async () => {
+    const quickAction = vi.fn(async () => Response.json({ success: true, result: "# Pricing" }))
+    runtime.__env__ = { BROWSER: { quickAction } }
+    const definition = defineBrowser(async (input: { url: string }, { browser }) => {
+      return await browser.content(input.url, { format: "markdown" })
+    })
+
+    await expect(executeBrowserDefinition(definition, { url: "https://example.com" })).resolves.toBe("# Pricing")
+    expect(quickAction).toHaveBeenCalledWith("markdown", { url: "https://example.com" })
+  })
+
   it("runs generic browser actions without exposing the provider method", async () => {
     const response = new Response(new Uint8Array([1, 2, 3]), {
       headers: { "content-type": "image/png" },
@@ -160,7 +171,13 @@ describe("Browser Definitions", () => {
       })
 
       const invocation = executeBrowserDefinition(definition, { url: "https://example.com" })
-      const result = expect(invocation).rejects.toThrow("Browser content request failed with status 500")
+      const result = expect(invocation).rejects.toMatchObject({
+        code: "BROWSER_CONTENT_FAILED",
+        cause: {
+          code: "BROWSER_PROVIDER_ERROR",
+          message: expect.stringContaining("cloudflare could not run content quick action"),
+        },
+      })
       await vi.advanceTimersByTimeAsync(30_000)
 
       await result
@@ -325,7 +342,11 @@ describe("Browser Definitions", () => {
       })
 
       const invocation = executeBrowserDefinition(definition, undefined, { client })
-      const result = expect(invocation).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+      const result = expect(invocation).rejects.toMatchObject({
+        code: "BROWSER_ATTACH_TIMEOUT",
+        message: expect.stringContaining("within 30 seconds"),
+        fix: expect.stringContaining("Downloading browser..."),
+      })
       await vi.advanceTimersByTimeAsync(30_000)
 
       await result

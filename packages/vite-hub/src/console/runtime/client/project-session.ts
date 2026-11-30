@@ -4,7 +4,7 @@ import { ref, shallowRef, watch } from "vue"
 import type { Ref, ShallowRef } from "vue"
 
 import { setConsoleProject } from "./project"
-import { consoleProjectProblem, probeConsoleProject } from "./project-link"
+import { consoleProjectNeedsKey, consoleProjectProblem, probeConsoleProject } from "./project-link"
 import { consoleProjectHost, consoleProjectTarget, consoleProjectsStorageKey, createConsoleProjectStore, memoryProjectStorage } from "./projects"
 import { consoleResponseError } from "./request"
 import { consoleSectionsPath, reloadConsoleNavigation, seedConsoleNavigation } from "./sections"
@@ -38,12 +38,8 @@ export type ConsoleProjectGate =
    * `/open` link that the person followed, which the sign-in opens again when it completes.
    */
   | { kind: "account", invitation?: string, returnTo?: string }
-  /**
-   * An `account` Console linked the project, but the project does not take its calls yet. `missing`: no ViteHub Console
-   * answers at the URL, so the app is not deployed there or has no `console: true`. `key`: the app does not have the
-   * public key of the link.
-   */
-  | { kind: "setup", project: ConsoleAccountProject, reason?: "missing" | "key" }
+  /** An `account` Console linked the project, but the project does not have the public key of the link yet. */
+  | { kind: "setup", project: ConsoleAccountProject, problem?: ConsoleProjectProblem }
   /** A page of an `account` Console that belongs to no project: the onboarding, the team, or the account settings. */
   | { kind: "home", page: ConsoleAccountPage }
   /**
@@ -227,14 +223,12 @@ function gateOf(probe: ConsoleProjectProbe, target: ConsoleProjectTarget): Conso
   if (probe.kind === "ready") return undefined
   const projects = useState()
   if (projects.mode === "embedded") return undefined
-  // The project has no public key for this link yet, or another one: the person sets the variable of this link. An app
-  // without `console: true` yet has no Console route at all. The setup page asks for both, so the person gets the
-  // variable and the next step in one place instead of a retry.
-  if (probe.kind === "signed" || probe.kind === "missing" || (probe.kind === "failed" && probe.code === "CONSOLE_KEY_NOT_CONFIGURED")) {
+  const problem = consoleProjectProblem(probe, { host: consoleProjectHost(target), url: target.url })
+  if (problem.kind === "missing" || consoleProjectNeedsKey(problem.code)) {
     const linked = projects.account.value?.projects.find(project => project.url === target.url)
-    if (linked) return { kind: "setup", project: linked, reason: probe.kind === "missing" ? "missing" : "key" }
+    if (linked) return { kind: "setup", project: linked, problem }
   }
-  return { kind: "problem", problem: consoleProjectProblem(probe, { host: consoleProjectHost(target), url: target.url }) }
+  return { kind: "problem", problem }
 }
 
 /**

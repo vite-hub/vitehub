@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { createSSRApp, defineComponent, h } from "vue"
+import { renderToString } from "vue/server-renderer"
 
 import { consoleProject, isRemoteProject, setConsoleProject } from "../src/console/runtime/client/project.ts"
 import { consoleAuthorAvatarUrl, consoleProjectBuildOf, consoleProjectProblem, probeConsoleProject } from "../src/console/runtime/client/project-link.ts"
@@ -175,6 +177,19 @@ describe("project.get probe", () => {
   })
 
   it.each([
+    [404, { code: "CONSOLE_NOT_FOUND", message: "Console operation not found." }, "unconfigured", "This project runs an older vite-hub."],
+    [404, { code: "NOT_FOUND", message: "The app answered 404." }, "unconfigured", "No ViteHub app answers at https://app.example.com."],
+    [401, { code: "CONSOLE_SIGNATURE_ORIGIN", message: "The request was signed for another origin." }, "unconfigured", "The request was signed for another origin."],
+    [502, { code: "CONSOLE_FORWARD_UNREACHABLE" }, "unreachable", "app.example.com did not answer this Console."],
+  ] as const)("keeps the app's %s diagnostic in a connection check", async (status, answer, appStatus, message) => {
+    vi.stubGlobal("fetch", async () => Response.json({ answer, linked: false, status }))
+    const { checkConsoleAccountProject } = await import("../src/console/runtime/client/account.ts")
+    const checked = await checkConsoleAccountProject("p-1")
+    expect(checked.status).toBe(appStatus)
+    expect(checked.probe && consoleProjectProblem(checked.probe, { host: "app.example.com", url: "https://app.example.com" }).message).toContain(message)
+  })
+
+  it.each([
     { section: "comments", comments: {} },
     { section: "logs", comments: undefined },
   ])("uses the $section section to check Comments availability when there is no count", async ({ section, comments }) => {
@@ -198,7 +213,7 @@ describe("project.get probe", () => {
     expect(await probeConsoleProject(target, { fetch: json(401, signatureRejection, { "www-authenticate": "VitehubSignature realm=\"vitehub-console\"" }) })).toMatchObject({ kind: "signed", code: "CONSOLE_KEY_UNKNOWN" })
     expect(await probeConsoleProject(target, { fetch: json(401, { message: "Sign in." }) })).toEqual({ kind: "signed", code: "CONSOLE_SIGNATURE_INVALID", message: "Sign in." })
     expect(consoleProjectProblem({ kind: "signed", code: "CONSOLE_SIGNATURE_MISSING" }, { host: "app.example.com", url: "https://app.example.com" }).message)
-      .toBe("app.example.com refused the signature of this Console. Set the VITEHUB_CONSOLE_KEY_<NAME> line that the Console shows for this app.")
+      .toBe("This app takes only signed Console requests, and this request is not signed.")
   })
 
   it("reads a fetch TypeError as unreachable", async () => {
@@ -237,10 +252,24 @@ describe("project.get probe", () => {
     // The fix stays its own field, so the Console shows it as its own paragraph.
     if (unset.kind !== "failed") throw new Error("expected a failed probe")
     expect(consoleProjectProblem(unset, { host: "app.example.com", url: "https://app.example.com" })).toEqual({
+      kind: "failed",
+      code: "CONSOLE_KEY_NOT_CONFIGURED",
       title: "app.example.com answered with an error",
       message: "The app needs a VITEHUB_CONSOLE_KEY_<NAME> variable in the server environment, and none is set.",
       fix: "Set VITEHUB_CONSOLE_KEY_<NAME>.",
+      docs: "https://vitehub.dev/docs/console/signed-requests",
     })
+  })
+
+  it("links the docs of every problem", () => {
+    const context = { host: "app.example.com", url: "https://app.example.com" }
+    const docs = (probe: Parameters<typeof consoleProjectProblem>[0]) => consoleProjectProblem(probe, context).docs
+    expect(docs({ kind: "signed", code: "CONSOLE_KEY_UNKNOWN" })).toBe("https://vitehub.dev/docs/console/get-started#link-a-deployed-app")
+    expect(docs({ kind: "missing" })).toBe("https://vitehub.dev/docs/console/get-started#link-a-deployed-app")
+    expect(docs({ kind: "protocol" })).toBe("https://vitehub.dev/docs/cli/project#update-vitehub-packages")
+    expect(docs({ kind: "unreachable" })).toBe("https://vitehub.dev/docs/console/limits-and-errors#fix-common-failures")
+    expect(docs({ kind: "failed", status: 403, code: "CONSOLE_ACCESS_DENIED" })).toBe("https://vitehub.dev/docs/console/access#who-can-call-the-endpoint")
+    expect(docs({ kind: "failed", status: 500, code: "OWNER_FAILED" })).toBe("https://vitehub.dev/docs/console/limits-and-errors#error-codes")
   })
 })
 
@@ -556,19 +585,46 @@ describe("account Console", () => {
     expect(transport.projectUrl("/_vitehub/rpc")).toBe("/p/p-1/_vitehub/rpc")
   })
 
-  it("shows the variable to set while the project has no public key for the link, or another one, or no Console yet", async () => {
-    for (const [answer, reason] of [
-      [json(500, { code: "CONSOLE_KEY_NOT_CONFIGURED", message: "not set", ok: false, status: 500 }), "key"],
-      [operationRpcFetch(async () => new Response("<!doctype html><title>404</title>", { headers: { "content-type": "text/html" }, status: 404 })), "missing"],
-      [operationRpcFetch(async () => new Response("error code: 1042", { headers: { "content-type": "text/plain" }, status: 404 })), "missing"],
-      [json(401, { code: "CONSOLE_KEY_UNKNOWN", message: "unknown", ok: false, status: 401 }), "key"],
-      [json(401, { code: "CONSOLE_SIGNATURE_INVALID", message: "refused", ok: false, status: 401 }), "key"],
-    ] as const) {
-      const { module, state } = await account(answer)
-      await module.openConsoleProject()
-      expect(state.gate.value).toEqual({ kind: "setup", project: linked, reason })
-      vi.resetModules()
-    }
+  it.each([
+    ["CONSOLE_KEY_NOT_CONFIGURED", json(500, { code: "CONSOLE_KEY_NOT_CONFIGURED", message: "not set", ok: false, status: 500 }), "set the"],
+    ["CONSOLE_KEY_MALFORMED", json(500, { code: "CONSOLE_KEY_MALFORMED", message: "malformed", ok: false, status: 500 }), "replace the"],
+    ["console: true", operationRpcFetch(async () => new Response("<!doctype html><title>404</title>", { headers: { "content-type": "text/html" }, status: 404 })), "redeploy the app"],
+    ["console: true", operationRpcFetch(async () => new Response("error code: 1042", { status: 404 })), "redeploy the app"],
+    ["CONSOLE_KEY_UNKNOWN", json(401, { code: "CONSOLE_KEY_UNKNOWN", message: "unknown", ok: false, status: 401 }), "set the"],
+    ["CONSOLE_SIGNATURE_INVALID", json(401, { code: "CONSOLE_SIGNATURE_INVALID", message: "refused", ok: false, status: 401 }), "replace the"],
+  ] as const)("renders linked app setup for %s", async (diagnostic, answer, instruction) => {
+    const { module, state } = await account(answer)
+    await module.openConsoleProject()
+    const gate = state.gate.value
+    expect(gate).toMatchObject({ kind: "setup", project: linked })
+    if (gate.kind !== "setup") throw new Error("Expected linked app setup")
+    const { default: ConsoleAccountSetup } = await import("../src/console/runtime/components/console-account-setup.vue")
+    const app = createSSRApp(ConsoleAccountSetup, { project: gate.project, problem: gate.problem })
+    app.component("UButton", defineComponent({ props: { label: String }, setup: props => () => h("button", props.label) }))
+    app.component("UModal", { render: () => null })
+    const html = await renderToString(app)
+    const prompt = /data-slot="copy-prompt-text">([^<]*)<\/p>/.exec(html)?.[1]
+    expect(prompt).toContain(diagnostic)
+    expect(prompt).toContain(instruction)
+    expect(prompt).toContain("VITEHUB_CONSOLE_KEY_&lt;NAME&gt;")
+    expect(prompt).not.toContain(linked.publicKey)
+    expect(html).toContain("Copy prompt")
+    expect(html).toContain('aria-label="Copy the variable"')
+    expect(html).toContain(`${linked.keyVariable}=${linked.publicKey}`)
+    expect(html).toContain("Check connection")
+    if (diagnostic === "console: true") expect(html).toContain(`No ViteHub app answers at ${linked.url}.`)
+  })
+
+  it.each([
+    [404, "CONSOLE_PROJECT_NOT_FOUND", "There is no such project, or VITEHUB_CONSOLE_SECRET changed since it was linked.", "Cannot open the project link", undefined],
+    [401, "CONSOLE_SIGNATURE_ORIGIN", "The request was signed for another origin.", "app.example.com/portal takes signed requests only", "VITEHUB_PUBLIC_URL"],
+    [401, "CONSOLE_SIGNATURE_STALE", "The request expired.", "app.example.com/portal takes signed requests only", "Sync the clock"],
+  ] as const)("keeps the diagnostic for %s %s instead of showing key setup", async (status, code, message, title, fix) => {
+    const { module, state } = await account(json(status, { code, message, ok: false, status }))
+    await module.openConsoleProject()
+    const gate = state.gate.value
+    expect(gate).toMatchObject({ kind: "problem", problem: { code, message, title } })
+    if (gate.kind === "problem" && fix) expect(gate.problem.fix).toContain(fix)
   })
 
   it("shows why an app did not answer instead of the setup step", async () => {
@@ -646,7 +702,9 @@ describe("account Console", () => {
     pending.resolve(Response.json(status === 200 ? projectGet : signatureRejection, { status }))
     await opening
 
-    expect(state.gate.value).toEqual(status === 200 ? { kind: "ready" } : { kind: "setup", project: linked, reason: "key" })
+    expect(state.gate.value).toMatchObject(status === 200 ? { kind: "ready" } : {
+      kind: "setup", project: linked, problem: { kind: "signed", code: "CONSOLE_KEY_UNKNOWN" },
+    })
   })
 })
 

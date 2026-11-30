@@ -12,9 +12,9 @@
       </MarkerIcon>
       <MarkerContent>Thinking...</MarkerContent>
     </Marker>
-    <Marker variant="separator">
+    <MarkerSeparator>
       <MarkerContent>Conversation compacted</MarkerContent>
-    </Marker>
+    </MarkerSeparator>
     <Marker>
       <MarkerIcon>
         <UIcon name="i-lucide-search" />
