@@ -59,47 +59,50 @@ function pick(value: string | null) {
 
 <template>
   <div class="flex min-w-0 flex-wrap items-center gap-x-1">
-    <DateInput
-      v-model:value="date"
-      data-console="date-input"
-      data-trailing
-      :data-invalid="invalid ? '' : undefined"
-      :disabled="disabled || undefined"
-    >
-      <template #default="{ state }">
-        <DateInputSegment
-          v-for="(segment, index) in state.segments"
-          :id="index === 0 ? id : undefined"
-          :key="segment.key"
-          :segment="segment"
-          :data-console="segment.editable ? 'date-segment' : 'date-literal'"
-          :aria-label="segment.editable ? `${kind === 'date-time' ? `${label} date` : label}, ${segment.label}` : undefined"
-          :aria-invalid="segment.editable && invalid ? 'true' : undefined"
-        />
-        <span data-console="date-trailing">
-          <ConsolePopover v-model:open="calendarOpen" align="start">
-            <Button :aria-label="`Pick ${label.toLowerCase()} from a calendar`" data-variant="ghost" data-size="xs" data-square :disabled="disabled"><Icon name="i-lucide-calendar" data-slot="leadingIcon" /></Button>
-            <template #content>
-              <Calendar :value="date" class="p-2 tabular-nums" @update:value="pick">
-                <div data-console="calendar-header">
-                  <CalendarPrevious data-console="calendar-nav"><Icon name="i-lucide-chevron-left" data-console="calendar-nav-icon" /></CalendarPrevious>
-                  <CalendarHeading data-console="calendar-heading" />
-                  <CalendarNext data-console="calendar-nav"><Icon name="i-lucide-chevron-right" data-console="calendar-nav-icon" /></CalendarNext>
-                </div>
-                <CalendarGrid data-console="calendar-grid">
-                  <CalendarWeekdays v-slot="{ index }" data-console="calendar-weekdays">
-                    <CalendarWeekday :index="index" data-console="calendar-weekday" />
-                  </CalendarWeekdays>
-                  <CalendarWeeks v-slot="{ cell }" data-console="calendar-weeks">
-                    <CalendarDay :value="cell.date" data-console="calendar-day" />
-                  </CalendarWeeks>
-                </CalendarGrid>
-              </Calendar>
-            </template>
-          </ConsolePopover>
-        </span>
-      </template>
-    </DateInput>
+    <!-- The calendar button sits outside DateInput: a click inside its root focuses the nearest segment. -->
+    <div class="relative inline-flex">
+      <DateInput
+        v-model:value="date"
+        data-console="date-input"
+        data-trailing
+        :data-invalid="invalid ? '' : undefined"
+        :disabled="disabled || undefined"
+      >
+        <template #default="{ state }">
+          <DateInputSegment
+            v-for="(segment, index) in state.segments"
+            :id="index === 0 ? id : undefined"
+            :key="segment.key"
+            :segment="segment"
+            :data-console="segment.editable ? 'date-segment' : 'date-literal'"
+            :aria-label="segment.editable ? `${kind === 'date-time' ? `${label} date` : label}, ${segment.label}` : undefined"
+            :aria-invalid="segment.editable && invalid ? 'true' : undefined"
+          />
+        </template>
+      </DateInput>
+      <span data-console="date-trailing">
+        <ConsolePopover v-model:open="calendarOpen" align="start">
+          <Button :aria-label="`Pick ${label.toLowerCase()} from a calendar`" data-variant="ghost" data-size="xs" data-square :disabled="disabled"><Icon name="i-lucide-calendar" data-slot="leadingIcon" /></Button>
+          <template #content>
+            <Calendar :value="date" weekday-format="narrow" class="p-2 tabular-nums" @update:value="pick">
+              <div data-console="calendar-header">
+                <CalendarPrevious data-console="calendar-nav"><Icon name="i-lucide-chevron-left" data-console="calendar-nav-icon" /></CalendarPrevious>
+                <CalendarHeading data-console="calendar-heading" />
+                <CalendarNext data-console="calendar-nav"><Icon name="i-lucide-chevron-right" data-console="calendar-nav-icon" /></CalendarNext>
+              </div>
+              <CalendarGrid data-console="calendar-grid">
+                <CalendarWeekdays v-slot="{ index }" data-console="calendar-weekdays">
+                  <CalendarWeekday :index="index" data-console="calendar-weekday" />
+                </CalendarWeekdays>
+                <CalendarWeeks v-slot="{ cell }" data-console="calendar-weeks">
+                  <CalendarDay :value="cell.date" data-console="calendar-day" />
+                </CalendarWeeks>
+              </CalendarGrid>
+            </Calendar>
+          </template>
+        </ConsolePopover>
+      </span>
+    </div>
     <template v-if="kind === 'date-time'">
       <TimeInput
         v-model:value="time"

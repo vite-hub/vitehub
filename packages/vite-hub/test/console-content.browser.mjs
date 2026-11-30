@@ -509,3 +509,44 @@ test("Schedule publishing draws the date and time as outlined fields", { timeout
     await browser.close();
   }
 });
+
+test("A schema date field opens a compact calendar that takes the focus", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  collections[0].schema.properties.date = { type: "string", format: "date" };
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const controls = await fixture(page);
+    controls.documents[0].data.date = "2026-10-28";
+    await page.goto(`${origin}/_vitehub/content/en/weather`);
+    await page.getByRole("textbox", { name: "Title", exact: true }).waitFor();
+    const field = await page.locator('[data-console="date-input"]').first().evaluate((input) => ({
+      font: getComputedStyle(input).fontSize,
+      height: input.getBoundingClientRect().height,
+    }));
+    assert.deepEqual(field, { font: "14px", height: 32 }, "the field keeps the medium size of the form");
+    const trigger = page.getByRole("button", { name: "Pick date from a calendar" });
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    const grid = page.locator('[data-console="calendar-grid"]');
+    await grid.waitFor();
+    await capture(page, "schema-date-calendar");
+    const calendar = await grid.evaluate((table) => {
+      const content = table.closest("[data-console='popover-content'], [popover]") ?? table.parentElement;
+      return {
+        width: content.getBoundingClientRect().width,
+        focusInside: content.contains(document.activeElement),
+        weekdays: [...table.querySelectorAll('[data-console="calendar-weekday"]')].map((cell) => cell.getBoundingClientRect().left),
+      };
+    });
+    assert.ok(calendar.focusInside, "the calendar takes the focus");
+    assert.ok(calendar.width < 400, `the calendar is ${calendar.width}px wide`);
+    assert.equal(calendar.weekdays.length, 7);
+    assert.equal(new Set(calendar.weekdays.map(Math.round)).size, 7, "each weekday has its own column");
+    await page.keyboard.press("Escape");
+    await grid.waitFor({ state: "hidden" });
+    assert.equal(await trigger.evaluate((button) => button === document.activeElement), true, "Escape returns the focus");
+  } finally {
+    delete collections[0].schema.properties.date;
+    await browser.close();
+  }
+});
