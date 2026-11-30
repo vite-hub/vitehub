@@ -77,11 +77,11 @@ describe("services that a build does not enable", () => {
         error: {
           code: "BROWSER_UNAVAILABLE",
           details: {
-            fix: "Deploy with the Cloudflare host and set `browser: true` in vitehub().",
+            fix: "Set `browser: true` in vitehub() and set `BROWSER_CDP_URL` or `BROWSER_EXECUTABLE_PATH` where the server runs, or deploy with the Cloudflare host.",
             host: "node",
             reason: "The Node host has no built-in Browser Provider.",
           },
-          message: "[vitehub:browser] Browser is not available on the node host. The Node host has no built-in Browser Provider. Deploy with the Cloudflare host and set `browser: true` in vitehub().",
+          message: "[vitehub:browser] Browser is not available on the node host. The Node host has no built-in Browser Provider. Set `browser: true` in vitehub() and set `BROWSER_CDP_URL` or `BROWSER_EXECUTABLE_PATH` where the server runs, or deploy with the Cloudflare host.",
         },
         status: 500,
       },
