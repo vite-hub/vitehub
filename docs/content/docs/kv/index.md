@@ -7,8 +7,8 @@ navigation.order: 1
 icon: i-lucide-database-zap
 ---
 
-::product-hero{tagline="Save small values like settings under a key. Read them from any route." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
-  :hero-figure{name="kv"}
+::product-hero{headline="Save a setting and read it from any route." tagline="Call `kv.set()` and `kv.get()` in any route. Use local files in dev, your host's store in production." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
+  :landing-demo{name="kv"}
 ::
 
 ::code-tree{feature="kv"}
@@ -96,39 +96,33 @@ export default defineEventHandler(async () => {
 ```
 ::
 
+## Pick it when
+
+Pick KV for flags, settings, or cursors read by key. Pick Database for tables, joins, and queries, or Rate Limit for atomic request caps.
+
 ::product-features
-  :::product-feature-item{title="Save and read by key" icon="i-lucide-key-round" to="/docs/kv/server-api#use-it-at-runtime"}
-  `kv.set()` saves a value under a key. `kv.get()` reads it back or returns `null`.
+  :::product-feature-item{title="Check runtime errors without try/catch" icon="i-lucide-code-2" to="/docs/kv/limits-and-errors"}
+  Runtime errors return `[error, value]` with `code`, `why`, and `fix`. Configuration errors throw. Missing keys return `null`.
   :::
 
-  :::product-feature-item{title="Check errors without try/catch" icon="i-lucide-code-2" to="/docs/kv/limits-and-errors"}
-  Each call returns `[error, value]`. Errors have a `code`, `why`, and `fix`.
+  :::product-feature-item{title="Keep stores apart" icon="i-lucide-layers" to="/docs/kv/configure#configuration-options"}
+  Declare named stores in your config and open one with `kv.store(name)`.
   :::
 
-  :::product-feature-item{title="Keep data apart" icon="i-lucide-layers" to="/docs/kv/configure#configuration-options"}
-  Declare named stores in your config and pick one with `kv.store(name)`.
+  :::product-feature-item{title="Same routes across stores" icon="i-lucide-server" to="/docs/kv/configure#providers"}
+  Routes stay unchanged across local files, Cloudflare, Deno, Redis, Postgres, and Upstash.
   :::
 
-  :::product-feature-item{title="Same code on every host" icon="i-lucide-server" to="/docs/kv/configure#providers"}
-  Values stay on disk in development. On Cloudflare, Deno, Redis, Postgres, or Upstash, your routes do not change.
-  :::
-
-  :::product-feature-item{title="Counters and one-time values" icon="i-lucide-circle-plus" to="/docs/kv/server-api#use-it-at-runtime"}
-  `setIfAbsent()` writes a token once. `increment()` counts and `getAndDelete()` reads a value only once, on local files, Redis, a Database, or Upstash.
-  :::
-
-  :::product-feature-item{title="Many keys in one call" icon="i-lucide-list" to="/docs/kv/server-api#read-and-write-many-keys"}
-  `kv.getMany()` reads a list of keys. `kv.setMany()` writes a list of values.
-  :::
-
-  :::product-feature-item{title="Run a job once at a time" icon="i-lucide-lock" to="/docs/kv/server-api#locks"}
-  `kv.lock()` lets one server run a cron job or a sync while the others skip it, on Redis, a Database, or Upstash. Local files lock across the processes of one host.
-  :::
-
-  :::product-feature-item{title="Know when to use a database" icon="i-lucide-database" to="/docs/kv/hosts#production-checks"}
-  Use KV to read by key. Use Database for tables, joins, or queries.
+  :::product-feature-item{title="Lock a job" icon="i-lucide-lock" to="/docs/kv/server-api#locks"}
+  Use `kv.lock()` with a `ttl` longer than the job. Locks never renew. Cloudflare and Deno KV return `KV_UNSUPPORTED_OPERATION`.
   :::
 ::
+
+## Next
+
+- [Save a value](/docs/kv/get-started)
+- [Read the server API](/docs/kv/server-api)
+- [Compare hosts](/docs/kv/hosts)
 
 ::agent-only{skill="kv"}
 Use KV for small values addressed by a key, such as flags, cursors, short-lived state, or counters that do not require relational queries.

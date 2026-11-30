@@ -18,7 +18,7 @@ const stepsOf = (scene: Scene<Plan>, plan: Plan) => typeof scene.steps === "func
 const LOOPS = 20;
 
 describe("hero figures", () => {
-  it("has one scene for each primitive landing page that shows a figure", () => {
+  it("has one scene for each primitive landing page that shows a figure or a landing demo", () => {
     expect(Object.keys(heroFigures).sort()).toEqual(keys);
     const pages = readdirSync(docsRoot, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name);
     const named = pages.flatMap((page) => {
@@ -29,7 +29,17 @@ describe("hero figures", () => {
         return [];
       }
     });
-    expect(named.map(([page]) => page).sort()).toEqual(keys);
+    // A pilot page shows the newer `:landing-demo` frame instead. The scene stays until every page moves.
+    const demos = pages.filter((page) => {
+      try {
+        return readFileSync(resolve(docsRoot, page, "index.md"), "utf8").includes(`:landing-demo{name="${page}"}`);
+      }
+      catch {
+        return false;
+      }
+    });
+    expect([...named.map(([page]) => page), ...demos]).toEqual(expect.arrayContaining(keys));
+    expect(named.map(([page]) => page).filter(page => demos.includes(page))).toEqual([]);
     for (const [page, name] of named) expect(name).toBe(page);
   });
 
