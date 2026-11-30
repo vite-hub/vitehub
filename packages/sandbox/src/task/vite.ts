@@ -1,7 +1,9 @@
 import { ensureGeneratedDir } from '@vite-hub/internal/build/paths'
 import { createNoExternalAddition, getResolvedFeatureOptions, hasNitroConfigContext, isServerEnvironment, resolveViteHubProjectRoot } from '@vite-hub/internal/build/vite'
+import { reportViteHubHint, startViteHubHints } from '@vite-hub/internal/hints'
 import { getHostingProvider } from '@vite-hub/internal/hosting'
 import { isPlainObject, isPlainRecord } from '@vite-hub/internal/object'
+import { loadAllEnv } from '@vite-hub/internal/vite-stage'
 import { realpath } from 'node:fs/promises'
 import { basename, normalize, relative, resolve } from 'pathe'
 
@@ -20,6 +22,7 @@ import { prepareSandboxTaskRuntime } from './internal/runtime-preparation'
 import { readSandboxTaskRuntimeGeneration } from './internal/runtime-generation'
 import { inspectSandboxTaskDefinitions, inspectSandboxTaskResources, type SandboxTaskResourceInspectionOptions } from './inspect'
 import { sandboxDeploymentEnv } from './deployment-env'
+import { lacksVercelCredentialsAtBuild } from './vercel-credentials'
 import type { DeploymentEnvContribution } from '@vite-hub/internal/build/deployment-plan-output'
 import type { ViteHubInspectionPluginMetadata } from '@vite-hub/internal/inspect'
 import type { Alias, ConfigEnv, DevEnvironment, Plugin, ResolvedConfig } from 'vite'
@@ -379,6 +382,18 @@ export function hubSandboxTask(options?: SandboxTaskOptions): SandboxTaskVitePlu
     return true
   }
 
+  async function reportVercelCredentialsHint(config: ResolvedConfig, prepared: Awaited<ReturnType<typeof prepareCurrentSandboxTaskRuntime>>) {
+    const command = config.command ?? rawEnv.command
+    const driver = prepared.driverOptions
+    if (command !== 'build' || !sandboxTaskEnabled || !prepared.definitions.length || driver?.driver !== 'vercel')
+      return
+    const env = config.envDir === false
+      ? process.env
+      : loadAllEnv((await import('vite')).loadEnv, config.mode ?? rawEnv.mode, resolve(config.root, config.envDir ?? '.'))
+    if (lacksVercelCredentialsAtBuild(driver, env))
+      reportViteHubHint({ ...config, command }, sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD())
+  }
+
   return {
     name: '@vite-hub/sandbox/task/vite',
     enforce: 'pre',
@@ -450,9 +465,11 @@ export function hubSandboxTask(options?: SandboxTaskOptions): SandboxTaskVitePlu
     },
     async configResolved(config) {
       resolvedConfig = config
+      startViteHubHints(config)
       const prepared = await refreshSandboxTaskRuntime()
       sandboxTaskEnabled = getResolvedFeatureOptions<SandboxTaskOptions>(rawConfig, 'sandboxTask') !== false && integrationOptions !== false
       selectedProvider = prepared.provider
+      await reportVercelCredentialsHint(config, prepared)
       const composed = await composeCloudflareSandbox(config, prepared, true)
       if (!composed && composedCloudflareEarly && earlyNitroTarget && earlyNitroSnapshot) {
         for (const key of ['cloudflare', 'rollupConfig']) {

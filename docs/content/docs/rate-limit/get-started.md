@@ -18,6 +18,10 @@ In this tutorial, you allow two requests per minute on a route and check that th
 ::tutorial-step{title="Install and configure"}
 ## Install and configure
 
+:::copy-prompt
+Install `@vite-hub/rate-limit`, set `rateLimit: true` in the ViteHub options of this app, and protect one route with a limit. Follow https://vitehub.dev/docs/rate-limit/get-started#install-and-configure
+:::
+
 Install the Rate Limit package:
 
 ```bash pm [commands/install]

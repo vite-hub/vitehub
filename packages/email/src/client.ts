@@ -48,10 +48,16 @@ function invalidMessage(message: unknown, driver: string): EmailProviderError | 
   return undefined
 }
 
+function missingEnvDetail(error: EmailProviderError): string | undefined {
+  const cause: unknown = error.cause
+  if (!cause || typeof cause !== "object" || !("code" in cause) || cause.code !== "ENV_REQUIRED_MISSING" || !("message" in cause) || typeof cause.message !== "string") return undefined
+  return cause.message.replace(/^\[vitehub\] /, "")
+}
+
 function sendError(error: unknown, driver: string): ResultError<EmailErrorCode> {
   if (emailErrorDiagnostics.EMAIL_INVALID_DRIVER.is(error) || emailErrorDiagnostics.EMAIL_NOT_CONFIGURED.is(error) || emailErrorDiagnostics.EMAIL_SMTP_NODEMAILER_MISSING.is(error)) throw error
   if (!isEmailProviderError(error)) return emailErrorDiagnostics.EMAIL_PROVIDER_FAILED({ cause: error, driver })
-  if (error.code === "NOT_CONFIGURED") throw emailErrorDiagnostics.EMAIL_NOT_CONFIGURED({ cause: error, driver: error.driver })
+  if (error.code === "NOT_CONFIGURED") throw emailErrorDiagnostics.EMAIL_NOT_CONFIGURED({ cause: error, detail: missingEnvDetail(error), driver: error.driver })
   return emailErrorDiagnostics[errorCodes[error.code]]({ cause: error, driver: error.driver })
 }
 

@@ -110,13 +110,19 @@ async function assertPathComponents(root, path, finalType) {
 
 const installedDependencySections = ["dependencies", "optionalDependencies", "peerDependencies"]
 const unpublishableSpecifierPattern = /^(?:https?:|git|file:)/i
+const exactVersionPattern = /^(?:=\s*)?v?\d+\.\d+\.\d+(?:-[\da-z.-]+)?(?:\+[\da-z.-]+)?$/i
 
-function assertRegistryDependencies(manifest, name) {
+function assertRegistryDependencies(manifest, name, publicNames) {
   for (const section of installedDependencySections) {
     for (const [dependency, specifier] of Object.entries(manifest[section] || {})) {
       if (isString(specifier) && unpublishableSpecifierPattern.test(specifier.trim())) {
         fail(`Packed ${section} specifier for ${name} -> ${dependency} is ${specifier}. Publish it to npm or bundle it.`)
       }
+    }
+  }
+  for (const [dependency, specifier] of Object.entries(manifest.peerDependencies || {})) {
+    if (!publicNames.has(dependency) && isString(specifier) && exactVersionPattern.test(specifier.trim())) {
+      fail(`Packed peerDependencies specifier for ${name} -> ${dependency} is the exact version ${specifier}. Declare a range, such as ^${specifier.trim().replace(/^(?:=\s*)?v?/, "")}.`)
     }
   }
 }
@@ -413,7 +419,7 @@ export async function verifyReleaseArtifacts(options) {
     if (details.manifest.name !== pkg.name || details.manifest.version !== pkg.version) {
       fail(`Packed manifest identity mismatch for ${pkg.name}`)
     }
-    assertRegistryDependencies(details.manifest, pkg.name)
+    assertRegistryDependencies(details.manifest, pkg.name, names)
     const packedDependencies = workspaceDependencies(details.manifest, names)
     if (JSON.stringify(packedDependencies) !== JSON.stringify([...pkg.workspaceDependencies].toSorted())) {
       fail(`Packed dependency list mismatch for ${pkg.name}`)

@@ -489,7 +489,6 @@ onBeforeUnmount(() => {
   font-weight: 500;
   gap: 0.25rem;
   height: 1.75rem;
-  margin-block: -0.25rem;
   margin-inline-end: -0.5rem;
   padding-inline: 0.5rem;
   transition: background-color 150ms ease, color 150ms ease;
@@ -498,7 +497,6 @@ onBeforeUnmount(() => {
 @media (pointer: coarse) {
   .vitehub-overview__add {
     height: 2.75rem;
-    margin-block: 0;
   }
 }
 
