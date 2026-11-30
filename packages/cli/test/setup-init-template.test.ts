@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
+import { parse } from "yaml"
 
 import { initTemplateInfo, initTemplates, templateVersion } from "../src/setup/init-template.ts"
 import { runInit } from "../src/setup/init.ts"
@@ -16,7 +17,14 @@ const templatesDir = new URL("../../../templates/nuxt/", import.meta.url)
 const complete = {
   "README.md": "# Agent\n",
   "app/app.vue": "<template><NuxtPage /></template>\n",
-  "package.json": `${JSON.stringify({ name: "vitehub-template-agent", private: true, scripts: { dev: "nuxt dev" } }, null, 2)}\n`,
+  "package.json": JSON.stringify({
+    dependencies: { "@vite-hub/agent": "*", nuxt: "^4.7.0", "vite-hub": "*" },
+    devDependencies: { "@vite-hub/kit": "*" },
+    name: "vitehub-template-agent",
+    optionalDependencies: { "@vite-hub/browser": "*" },
+    private: true,
+    scripts: { dev: "nuxt dev" },
+  }),
 }
 
 function fakeGiget(files: Record<string, string>) {
@@ -93,10 +101,40 @@ describe("vitehub init --template", () => {
     expect(existsSync(download!.cwd!)).toBe(false)
     expect(install).toEqual({ args: ["install"], command: "pnpm", cwd: join(parent, "my-agent") })
     const manifest = JSON.parse(await readFile(join(parent, "my-agent", "package.json"), "utf8")) as { name: string, scripts: object }
-    expect(manifest).toEqual({ name: "my-agent", private: true, scripts: { dev: "nuxt dev" } })
+    expect(manifest).toEqual({
+      dependencies: { "@vite-hub/agent": templateVersion(), nuxt: "^4.7.0", "vite-hub": templateVersion() },
+      devDependencies: { "@vite-hub/kit": templateVersion() },
+      name: "my-agent",
+      optionalDependencies: { "@vite-hub/browser": templateVersion() },
+      private: true,
+      scripts: { dev: "nuxt dev" },
+    })
     expect(await readFile(join(parent, "my-agent", "app", "app.vue"), "utf8")).toBe(complete["app/app.vue"])
     expect(result.stdout).toContain("from the Agent template")
     expect(result.stdout).toContain("- cd my-agent\n- Read README.md for the rest of the setup")
+  })
+
+  it.each([
+    ["dashboard", ["esbuild"]],
+    ["agent", ["esbuild", "@mongodb-js/zstd", "node-liblzma"]],
+    ["jobs", ["esbuild", "@swc/core", "cbor-extract"]],
+  ] as const)("prepares %s for a deferred pnpm install", async (template, builds) => {
+    const parent = await createProject()
+    const result = await run(["app", "--template", template, "--yes", "--no-install"], parent)
+    expect(result.exitCode, result.stderr).toBe(0)
+    expect(result.calls).toHaveLength(1)
+    const workspace = await readFile(join(parent, "app", "pnpm-workspace.yaml"), "utf8")
+    expect(parse(workspace)).toEqual({ allowBuilds: Object.fromEntries(builds.map(name => [name, false])) })
+    const manifest = JSON.parse(await readFile(join(parent, "app", "package.json"), "utf8"))
+    expect(manifest.dependencies["vite-hub"]).toBe(templateVersion())
+  })
+
+  it("preserves the template's own pnpm workspace settings", async () => {
+    const parent = await createProject()
+    const workspace = "allowBuilds:\n  esbuild: true\n"
+    const result = await run(["app", "--template", "agent", "--yes", "--no-install"], parent, { files: { ...complete, "pnpm-workspace.yaml": workspace } })
+    expect(result.exitCode, result.stderr).toBe(0)
+    expect(await readFile(join(parent, "app", "pnpm-workspace.yaml"), "utf8")).toBe(workspace)
   })
 
   it("fails and writes nothing when the release has only the skeleton of the template", async () => {

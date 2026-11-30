@@ -1,5 +1,9 @@
 import { existsSync, readFileSync } from "node:fs"
 
+import agent from "../../../../templates/nuxt/agent/template.json" with { type: "json" }
+import dashboard from "../../../../templates/nuxt/dashboard/template.json" with { type: "json" }
+import jobs from "../../../../templates/nuxt/jobs/template.json" with { type: "json" }
+
 import type { SetupPackageManager } from "./project.ts"
 
 /** The templates in `templates/nuxt/` that `vitehub init --template` starts from. */
@@ -8,9 +12,15 @@ export type InitTemplate = typeof initTemplates[number]
 
 /** The title and description of each template, as its `template.json` gives them. A test keeps both in sync. */
 export const initTemplateInfo: Readonly<Record<InitTemplate, { title: string, description: string }>> = {
-  agent: { description: "A chat assistant with tools, memory, and channels.", title: "Agent" },
-  dashboard: { description: "A SaaS app with a public landing page, a blog, and a signed-in dashboard.", title: "Dashboard" },
-  jobs: { description: "A nightly repository reviewer that runs on a schedule.", title: "Jobs" },
+  agent: { description: agent.description, title: agent.title },
+  dashboard: { description: dashboard.description, title: dashboard.title },
+  jobs: { description: jobs.description, title: jobs.title },
+}
+
+export const templatePnpmWorkspace: Readonly<Record<InitTemplate, string>> = {
+  agent: 'allowBuilds:\n  esbuild: false\n  "@mongodb-js/zstd": false\n  node-liblzma: false\n',
+  dashboard: "allowBuilds:\n  esbuild: false\n",
+  jobs: 'allowBuilds:\n  esbuild: false\n  "@swc/core": false\n  cbor-extract: false\n',
 }
 
 /** The pinned giget that downloads a template folder from GitHub. */

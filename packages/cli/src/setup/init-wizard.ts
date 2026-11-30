@@ -34,6 +34,7 @@ function cancelled(): Error {
 /** The wizard on the terminal, with `@clack/prompts`. It loads only when `vitehub init` runs interactively. */
 export async function terminalPrompts(): Promise<InitPrompts> {
   const clack = await import("@clack/prompts")
+  const output = process.stderr
   const answer = <T>(value: T | symbol): T => {
     if (clack.isCancel(value) || typeof value === "symbol") throw cancelled()
     return value
@@ -44,11 +45,11 @@ export async function terminalPrompts(): Promise<InitPrompts> {
     return found.value
   }
   return {
-    confirm: async options => answer<boolean>(await clack.confirm(options)),
-    error: message => clack.log.error(message),
-    multiselect: async ({ message, options }) => answer<string[]>(await clack.multiselect<string>({ message, options: [...options], required: false })).map(value => pick(options, value)),
-    select: async ({ initialValue, message, options }) => pick(options, answer<string>(await clack.select<string>({ message, options: [...options], ...(initialValue ? { initialValue } : {}) }))),
-    text: async ({ defaultValue, message }) => answer<string>(await clack.text({ defaultValue, message, placeholder: defaultValue })) || defaultValue,
+    confirm: async options => answer<boolean>(await clack.confirm({ ...options, output })),
+    error: message => clack.log.error(message, { output }),
+    multiselect: async ({ message, options }) => answer<string[]>(await clack.multiselect<string>({ message, options: [...options], output, required: false })).map(value => pick(options, value)),
+    select: async ({ initialValue, message, options }) => pick(options, answer<string>(await clack.select<string>({ message, options: [...options], output, ...(initialValue ? { initialValue } : {}) }))),
+    text: async ({ defaultValue, message }) => answer<string>(await clack.text({ defaultValue, message, output, placeholder: defaultValue })) || defaultValue,
   }
 }
 
@@ -59,16 +60,13 @@ export function pickableFeatures(host: ViteHubHost): InitPromptOption<FeatureId>
     .map(id => ({ hint: features[id].summary.replaceAll("`", ""), label: features[id].title, value: id }))
 }
 
-/**
- * Asks for the missing provider options, such as `email.driver`, and returns them as `--option` values. Returns
- * `undefined` when an input has no choices to pick from, so the caller reports the original error.
- */
-export async function askMissingOptions(prompts: InitPrompts, missing: readonly SetupMissing[]): Promise<string[] | undefined> {
-  if (!missing.length || missing.some(item => !item.choices?.length)) return undefined
-  const options: string[] = []
-  for (const item of missing) {
-    const values = item.choices!.map(choice => typeof choice === "string" ? { label: choice, value: choice } : { label: choice.name ?? choice.id, value: choice.id })
-    options.push(`${item.field}=${await prompts.select({ message: `Choose ${item.field}`, options: values })}`)
+export async function askOption(prompts: InitPrompts, item: SetupMissing): Promise<string | undefined> {
+  if (item.choices?.length) {
+    const options = item.choices.map(choice => typeof choice === "string" ? { label: choice, value: choice } : { label: choice.name ?? choice.id, value: choice.id })
+    return await prompts.select({ message: `Choose ${item.field}`, options })
   }
-  return options
+  if (item.field === "i18n.locales") {
+    return await prompts.text({ defaultValue: "", message: 'Enter i18n.locales as a JSON array, such as ["en","es"]' })
+  }
 }
+import process from "node:process"

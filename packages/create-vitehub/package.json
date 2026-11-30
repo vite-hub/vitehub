@@ -28,7 +28,7 @@
     "package.json"
   ],
   "type": "module",
-  "sideEffects": true,
+  "sideEffects": ["./dist/index.js"],
   "scripts": {
     "build": "vp pack",
     "typecheck": "vp run --cache -t create-vitehub#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json"

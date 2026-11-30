@@ -92,12 +92,52 @@ describe("vitehub init wizard", () => {
     expect(await readFile(join(parent, "app", "vite.config.ts"), "utf8")).toContain("email: { driver: \"resend\" }")
   })
 
+  it("asks for both a provider choice and locale input", async () => {
+    const parent = await createProject()
+    const wizard = await runWizard(["app", "--framework", "vite", "--host", "vercel", "--features", "email,i18n", "--yes"], parent, { select: ["resend"], text: ['["en","es"]'] })
+    expect(wizard.exitCode, wizard.stderr).toBe(0)
+    expect(wizard.asked).toEqual(["Choose email.driver", 'Enter i18n.locales as a JSON array, such as ["en","es"]'])
+    const config = await readFile(join(parent, "app", "vite.config.ts"), "utf8")
+    expect(config).toContain('driver: "resend"')
+    expect(config).toContain('locales: ["en", "es"]')
+  })
+
+  it("can add Auth when choosing signed MCP access", async () => {
+    const parent = await createProject()
+    const wizard = await runWizard(["app", "--framework", "vite", "--host", "node", "--features", "mcp", "--yes"], parent, { select: ["true"], confirm: [true] })
+    expect(wizard.exitCode, wizard.stderr).toBe(0)
+    expect(wizard.asked).toEqual(["Choose mcp.auth", "Enable Auth for signed MCP requests? (Y/n)"])
+    expect(wizard.stdout).toContain("--features auth,mcp")
+  })
+
+  it("lets the user revise the selection instead of enabling Auth or making MCP public", async () => {
+    const parent = await createProject()
+    const wizard = await runWizard(["app", "--framework", "vite", "--host", "node", "--yes"], parent, { confirm: [false], multiselect: [["mcp"], ["kv"]], select: ["true"] })
+    expect(wizard.exitCode, wizard.stderr).toBe(0)
+    expect(wizard.errors).toHaveLength(1)
+    expect(wizard.stdout).toContain("--features kv")
+    expect(wizard.stdout).not.toContain("mcp")
+  })
+
   it("asks the folder again when it holds files that are not an app", async () => {
     const parent = await createProject({ "notes/todo.txt": "x" })
-    const wizard = await runWizard(["--framework", "vite", "--host", "node", "--features", "", "--yes"], parent, { text: ["notes", "app"] })
+    const wizard = await runWizard(["--framework", "vite", "--host", "node", "--features", "", "--yes"], parent, { text: ["notes/todo.txt", "notes/todo.txt/app", "notes", "app"] })
     expect(wizard.exitCode, wizard.stderr).toBe(0)
-    expect(wizard.asked).toEqual(["Folder of the app", "Folder of the app"])
-    expect(wizard.errors).toHaveLength(1)
+    expect(wizard.asked).toEqual(Array.from({ length: 4 }, () => "Folder of the app"))
+    expect(wizard.errors).toHaveLength(3)
+  })
+
+  it("keeps the host for an existing stack and prints its diff on stderr before confirmation", async () => {
+    const parent = await createProject({
+      "app/package.json": JSON.stringify({ dependencies: { "vite-hub": "1.0.0" }, devDependencies: { vite: "8.0.0" }, name: "app", type: "module" }),
+      "app/vite.config.ts": viteConfig('{ host: "node", kv: true }'),
+    })
+    const wizard = await runWizard(["app", "--features", "blob"], parent, { confirm: [false] })
+    expect(wizard.exitCode).toBe(1)
+    expect(wizard.asked).toEqual(["Apply these changes? (y/N)"])
+    expect(wizard.stderr).toContain("Stack:")
+    expect(wizard.stderr).toContain("--host node")
+    expect(wizard.stdout).toBe("")
   })
 
   it("skips the framework question for an existing app and confirms its diff with no as the default", async () => {
