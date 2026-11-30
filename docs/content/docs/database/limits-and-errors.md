@@ -56,7 +56,6 @@ export default defineEventHandler(async () => {
 | `DATABASE_D1_INVALID_RESPONSE`, `DATABASE_D1_REQUEST_FAILED` | When a D1 HTTP query fails |
 | `DATABASE_D1_STATEMENT_TOO_LONG`, `DATABASE_D1_TOO_MANY_PARAMETERS`, `DATABASE_D1_VALUE_TOO_LARGE` | When a query to D1 is above a [D1 limit](#d1-limits), before D1 runs it |
 | `DATABASE_NAME_REQUIRED`, `DATABASE_NOT_FOUND` | By `useDatabase()`, when the name does not select one Database |
-| `DATABASE_WRITE_INSIDE_TRANSACTION` | When a write on `db` runs inside a `db.transaction()` callback on the same local SQLite file |
 | `DATABASE_DISABLED`, `DATABASE_INVALID_D1_HTTP_URL`, `DATABASE_MISSING_CONNECTION`, `DATABASE_MISSING_D1_HTTP_CONFIG`, `DATABASE_NO_D1_BINDING`, `DATABASE_NOT_FOUND`, `DATABASE_PGLITE_NOT_INSTALLED` | When code first uses the database |
 | `DATABASE_MIGRATION_CHECK_FAILED`, `DATABASE_MIGRATION_DATA_LOSS`, `DATABASE_MIGRATION_FAILED` | Printed by `vitehub database migrate`, which then exits with code 1 |
 | `DATABASE_MIGRATIONS_OLD_LAYOUT` | Printed by `vitehub database generate` and `vitehub database migrate`, which then exit with code 1. Also by the build with `migrateOnStart`, and by test mode |
@@ -101,10 +100,6 @@ The query binds more than 100 parameters, the D1 limit, often from a long `inArr
 ### DATABASE_D1_VALUE_TOO_LARGE
 
 One bound string or BLOB is larger than 2,000,000 bytes, the D1 limit. Store large files in [Blob](/docs/blob) and keep the pathname in the row.
-
-### DATABASE_WRITE_INSIDE_TRANSACTION
-
-A write on `db`, or a second `db.transaction()`, ran inside a `db.transaction()` callback on the same local SQLite file. In one server process, writes and transactions on a local file take turns, so that write would wait for the transaction, and the transaction would wait for the write. Run the write on `tx`, the argument of the callback, or move it after the transaction ends. Reads on `db` inside the callback work, and they do not see the uncommitted rows of `tx`.
 
 ## Configuration errors
 
