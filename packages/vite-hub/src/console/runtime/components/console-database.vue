@@ -146,8 +146,9 @@ const pageEnd = computed(() =>
     ? Math.min(database.value.offset + database.value.rows.length, database.value.total)
     : 0,
 );
-const paged = computed(() => Boolean(database.value && database.value.total > database.value.limit));
 const canGoBack = computed(() => (database.value?.offset ?? 0) > 0);
+const paged = computed(() => canGoBack.value || Boolean(database.value && database.value.total > database.value.limit));
+const stalePage = computed(() => Boolean(database.value && canGoBack.value && database.value.offset >= database.value.total));
 const canGoForward = computed(() =>
   database.value
     ? database.value.offset + database.value.rows.length < database.value.total
@@ -171,14 +172,16 @@ const schemaTables = computed(() => {
   }));
 });
 const schemaLines = computed(() => consoleSchemaLines(database.value?.tables ?? [], database.value?.relationships ?? []));
-const activeTable = ref<string>();
+const hoveredTable = ref<string>();
+const focusedTable = ref<string>();
+const activeTable = computed(() => hoveredTable.value ?? focusedTable.value);
 function lineState(line: (typeof schemaLines.value)[number]): "active" | "faded" | undefined {
   if (!activeTable.value) return undefined;
   return line.from.table === activeTable.value || line.to.table === activeTable.value ? "active" : "faded";
 }
-function leaveTable(event: FocusEvent | PointerEvent, name: string): void {
-  if (event instanceof FocusEvent && event.relatedTarget instanceof Node && (event.currentTarget as HTMLElement).contains(event.relatedTarget)) return;
-  if (activeTable.value === name) activeTable.value = undefined;
+function blurTable(event: FocusEvent, name: string): void {
+  if (event.relatedTarget instanceof Node && (event.currentTarget as HTMLElement).contains(event.relatedTarget)) return;
+  if (focusedTable.value === name) focusedTable.value = undefined;
 }
 
 function routeParams(databaseName: string, table?: string): Record<string, string | undefined> {
@@ -334,8 +337,11 @@ function toggleDirection(): void {
 }
 
 function movePage(delta: -1 | 1): void {
-  if (!database.value) return;
-  offset.value = Math.max(0, offset.value + delta * database.value.limit);
+  const page = database.value;
+  if (!page) return;
+  offset.value = delta === -1 && stalePage.value
+    ? Math.floor(Math.max(0, page.total - 1) / page.limit) * page.limit
+    : Math.max(0, page.offset + delta * page.limit);
 }
 
 onMounted(() => {
@@ -490,12 +496,12 @@ onBeforeUnmount(() => {
             }"
           >
             <template #empty>
-              {{ appliedSearch ? `No rows match “${appliedSearch}”.` : "This table has no rows yet." }}
+              {{ stalePage && database.total ? "This page has no rows." : appliedSearch ? `No rows match “${appliedSearch}”.` : "This table has no rows yet." }}
             </template>
           </UTable>
         </div>
         <footer class="flex h-10 shrink-0 items-center gap-3 border-t border-default px-4 text-xs text-muted tabular-nums">
-          <span v-if="database.total">{{ pageStart }}–{{ pageEnd }} of {{ database.total }} {{ database.total === 1 ? "row" : "rows" }}</span>
+          <span v-if="database.total">{{ stalePage ? 0 : `${pageStart}–${pageEnd}` }} of {{ database.total }} {{ database.total === 1 ? "row" : "rows" }}</span>
           <span v-else>0 rows</span>
           <div v-if="paged" class="ml-auto flex items-center gap-0.5">
             <UTooltip text="Previous page">
@@ -534,10 +540,10 @@ onBeforeUnmount(() => {
               class="schema-table absolute w-(--schema-card-width) rounded-lg border bg-default"
               :class="activeTable === table.name ? 'border-accented' : 'border-default'"
               :style="{ left: `${table.position.x}px`, top: `${table.position.y}px` }"
-              @pointerenter="activeTable = table.name"
-              @pointerleave="leaveTable($event, table.name)"
-              @focusin="activeTable = table.name"
-              @focusout="leaveTable($event, table.name)"
+              @pointerenter="hoveredTable = table.name"
+              @pointerleave="hoveredTable = undefined"
+              @focusin="focusedTable = table.name"
+              @focusout="blurTable($event, table.name)"
             >
               <button
                 class="flex h-10 w-full items-center gap-2 rounded-t-md border-b border-default px-3 text-left hover:bg-elevated"
@@ -561,7 +567,7 @@ onBeforeUnmount(() => {
                     v-if="column.primary"
                     name="i-lucide-key-round"
                     class="size-3 shrink-0 text-dimmed"
-                    aria-label="Primary key"
+                    aria-hidden="true"
                   />
                   <Icon
                     v-else-if="column.reference"
@@ -571,6 +577,7 @@ onBeforeUnmount(() => {
                   />
                   <span v-else class="size-3 shrink-0" />
                   <span class="min-w-0 flex-1 font-mono text-xs text-toned max-sm:break-all sm:truncate">{{ column.name }}</span>
+                  <span v-if="column.primary" class="sr-only">Primary key</span>
                   <span class="font-mono text-xs text-dimmed">{{ column.type }}</span>
                   <span
                     v-if="column.reference"

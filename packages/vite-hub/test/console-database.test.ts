@@ -284,6 +284,37 @@ describe("Console database inspection", () => {
     }
   });
 
+  it("keeps distinct gutter and top lanes when many relationships leave one card", () => {
+    const fields = Array.from({ length: 8 }, (_, index) => `author${index}`);
+    const table = (name: string, columns: string[]) => ({
+      name,
+      columns: columns.map((key) => ({ key, name: key, type: "text" })),
+    });
+    const database = parseConsoleDatabase({
+      database: "default",
+      databases: ["default"],
+      direction: "asc",
+      limit: 50,
+      offset: 0,
+      relationships: fields.map((column) => ({
+        from: { table: "posts", column },
+        to: { table: "users", column: "id" },
+      })),
+      rows: [],
+      search: "",
+      tables: [table("posts", fields), table("sessions", ["id"]), table("users", ["id"])],
+      total: 0,
+    });
+
+    const corners = consoleSchemaLines(database.tables, database.relationships).map((line) =>
+      [...line.d.matchAll(/Q ([\d.]+) ([\d.]+)/g)].map((match) => [Number(match[1]), Number(match[2])]),
+    );
+    expect(new Set(corners.map((points) => points[0]?.[0])).size).toBe(fields.length);
+    expect(new Set(corners.map((points) => points[1]?.[1])).size).toBe(fields.length);
+    expect(new Set(corners.map((points) => points[2]?.[0])).size).toBe(fields.length);
+    expect(Math.min(...corners.flatMap((points) => points.map((point) => point[1] ?? 0)))).toBeGreaterThanOrEqual(16);
+  });
+
   it.each([
     undefined,
     {

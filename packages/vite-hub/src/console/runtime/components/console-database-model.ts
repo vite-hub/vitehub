@@ -205,14 +205,22 @@ export function consoleSchemaLines(
   relationships: readonly ConsoleDatabaseRelationship[],
 ): ConsoleSchemaLine[] {
   const { cardWidth, columnStep, header, origin, row } = consoleSchemaLayout;
-  const lanes = new Map<string, number>();
-  const lane = (key: string) => {
+  const lanes = new Map<number | "top", number>();
+  const reserveLane = (key: number | "top", start: number, end: number) => {
     const index = lanes.get(key) ?? 0;
     lanes.set(key, index + 1);
-    return index;
+    return () => {
+      const intervals = (lanes.get(key) ?? 1) - 1;
+      const step = Math.min(6, Math.abs(end - start) / Math.max(1, intervals));
+      return start + Math.sign(end - start) * index * step;
+    };
   };
-  const gapX = (gap: number) => origin + gap * columnStep - (gap ? columnStep - cardWidth : origin) + 8 + Math.min(lane(`gap-${gap}`), 4) * 6;
-  return relationships.flatMap((relationship) => {
+  const reserveGutter = (gap: number) => {
+    const edge = origin + gap * columnStep;
+    const width = gap ? columnStep - cardWidth : origin;
+    return reserveLane(gap, edge - width + 8, edge - 8);
+  };
+  const routes = relationships.flatMap((relationship) => {
     const from = tables.find((table) => table.name === relationship.from.table);
     const to = tables.find((table) => table.name === relationship.to.table);
     const fromRow = from?.columns.findIndex((column) => column.name === relationship.from.column) ?? -1;
@@ -222,30 +230,28 @@ export function consoleSchemaLines(
     const toColumn = Math.round((to.position.x - origin) / columnStep);
     const fromY = from.position.y + header + fromRow * row + row / 2;
     const toY = to.position.y + header + toRow * row + row / 2;
-    let points: Array<readonly [number, number]>;
-    if (fromColumn === toColumn) {
-      const x = gapX(fromColumn);
-      points = [[from.position.x, fromY], [x, fromY], [x, toY], [to.position.x, toY]];
-    } else {
-      const right = fromColumn < toColumn;
-      const startX = right ? from.position.x + cardWidth : from.position.x;
-      const endX = right ? to.position.x : to.position.x + cardWidth;
-      const nearFrom = gapX(right ? fromColumn + 1 : fromColumn);
-      if (Math.abs(fromColumn - toColumn) === 1) {
-        points = [[startX, fromY], [nearFrom, fromY], [nearFrom, toY], [endX, toY]];
-      } else {
-        const nearTo = gapX(right ? toColumn : toColumn + 1);
-        const top = Math.max(16, origin - 16 - lane("top") * 6);
-        points = [[startX, fromY], [nearFrom, fromY], [nearFrom, top], [nearTo, top], [nearTo, toY], [endX, toY]];
-      }
-    }
-    const [startX, startY] = points[0]!;
+    const right = fromColumn < toColumn;
+    const startX = from.position.x + (right ? cardWidth : 0);
+    const endX = to.position.x + (fromColumn > toColumn ? cardWidth : 0);
+    const nearFrom = reserveGutter(right ? fromColumn + 1 : fromColumn);
+    const overCards = Math.abs(fromColumn - toColumn) > 1;
+    const nearTo = overCards ? reserveGutter(right ? toColumn : toColumn + 1) : nearFrom;
+    const top = overCards ? reserveLane("top", origin - 16, 16) : undefined;
     return [{
-      d: roundedPath(points),
-      from: { table: from.name, x: startX, y: startY },
+      from: { table: from.name, x: startX, y: fromY },
       id: `${relationship.from.table}.${relationship.from.column}-${relationship.to.table}.${relationship.to.column}`,
+      nearFrom, nearTo, top, endX, toY,
       to: { table: to.name },
     }];
+  });
+  return routes.map(({ from, id, to, nearFrom, nearTo, top, endX, toY }) => {
+    const fromX = nearFrom();
+    const toX = nearTo();
+    const topY = top?.();
+    const points: Array<readonly [number, number]> = [[from.x, from.y], [fromX, from.y]];
+    if (topY !== undefined) points.push([fromX, topY], [toX, topY]);
+    points.push([toX, toY], [endX, toY]);
+    return { d: roundedPath(points), from, id, to };
   });
 }
 
