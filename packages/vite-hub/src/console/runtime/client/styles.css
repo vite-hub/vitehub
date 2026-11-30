@@ -204,9 +204,9 @@ body {
 
 .vitehub-account-boot__title {
   color: var(--foreground);
-  font-size: 1.25rem;
+  font-size: 1.125rem;
   font-weight: 600;
-  line-height: 1.75rem;
+  line-height: 1.5rem;
   text-wrap: balance;
 }
 
@@ -224,5 +224,35 @@ body {
 @media (min-width: 40rem) {
   .vitehub-console-page {
     padding: 1.5rem 1.5rem 4rem;
+  }
+}
+
+.vitehub-account-heading {
+  align-items: baseline;
+  color: var(--foreground);
+  display: flex;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  gap: 0.5rem;
+  line-height: 1.25rem;
+}
+
+.vitehub-account-heading__count {
+  color: var(--ui-text-dimmed);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.vitehub-account-label {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+@media (pointer: coarse) {
+  .vitehub-account-row-action {
+    justify-content: center;
+    min-height: 2.75rem;
+    min-width: 2.75rem;
   }
 }

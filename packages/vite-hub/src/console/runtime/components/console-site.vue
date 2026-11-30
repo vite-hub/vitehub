@@ -365,6 +365,7 @@ onBeforeUnmount(() => {
   <UModal v-model:open="phoneOpen" title="Link a phone" description="Scan the code with the phone's camera. The phone gets the page tools as you.">
     <template #body>
       <div class="grid justify-items-center gap-3">
+        <p class="sr-only" role="status">{{ phoneLoading || !phone ? 'Creating the QR code…' : '' }}</p>
         <div v-if="phoneLoading || !phone" data-slot="skeleton" aria-hidden="true" class="size-52" />
         <template v-else-if="phoneLeft > 0">
           <!-- eslint-disable-next-line vue/no-v-html -->

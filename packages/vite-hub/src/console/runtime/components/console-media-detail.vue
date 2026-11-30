@@ -256,6 +256,7 @@ const facts = computed(() => [
       </ConsoleSection>
 
       <ConsoleSection :level="3" title="Used in" class="p-4">
+        <p class="sr-only" role="status">{{ !usageError && !usage ? 'Checking which documents use this file…' : '' }}</p>
         <div v-if="usageError" class="flex items-center gap-2 text-xs text-muted">
           <span class="min-w-0 flex-1">Couldn't find the documents that use this file.</span>
           <Button data-variant="ghost" data-size="xs" @click="loadUsage"><span data-slot="label">Try again</span></Button>

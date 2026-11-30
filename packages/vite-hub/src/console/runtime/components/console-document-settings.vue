@@ -65,6 +65,7 @@ function editorRoute(name: string) {
       :docs="consoleEmptyDocs('singletons')"
     />
     <div v-else class="vitehub-console-page grid gap-2">
+      <p class="sr-only" role="status">{{ !error && firstLoad ? 'Loading singletons…' : '' }}</p>
       <UAlert
         v-if="error"
         color="error"

@@ -201,6 +201,7 @@ onBeforeUnmount(() => {
       <template #icon><ConsoleSectionIcon :icon="setup.icon" /></template>
     </ConsoleSidebarItem>
 
+    <p class="sr-only" role="status">{{ !navigation && !navigationFailed ? 'Loading primitive links…' : '' }}</p>
     <template v-if="!navigation && !navigationFailed">
       <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="mx-[0.5625rem] my-2 size-[1.125rem] shrink-0 rounded-sm" />
     </template>

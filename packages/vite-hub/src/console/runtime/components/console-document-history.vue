@@ -57,6 +57,7 @@ function toggle(run: ConsoleRevisionRun): void {
 
 <template>
   <div class="grid gap-4">
+    <p class="sr-only" role="status">{{ !error && loading && !revisions.length ? 'Loading revision history…' : '' }}</p>
     <UAlert v-if="error" color="error" title="Couldn't load history" :description="consoleErrorMessage(error)" />
     <div v-else-if="loading && !revisions.length" class="grid gap-1">
       <div v-for="index in 4" :key="index" data-slot="skeleton" aria-hidden="true" class="h-10" />

@@ -737,6 +737,7 @@ defineExpose({
       </template>
       <template v-else>
         <p>The {{ removeState?.files?.length === 1 ? "file" : "files" }}, {{ removeState?.files?.length === 1 ? "its" : "their" }} crops, and {{ removeState?.files?.length === 1 ? "its" : "their" }} variants are deleted. This cannot be undone.</p>
+        <p class="sr-only" role="status">{{ removeState?.checking ? 'Checking which documents reference the selected files…' : '' }}</p>
         <div v-if="removeState?.checking" data-slot="skeleton" aria-hidden="true" class="h-9 w-full" />
         <p v-else-if="removeState?.warning" class="flex gap-2 rounded-md bg-elevated/60 px-3 py-2 text-xs">
           <Icon name="i-lucide-triangle-alert" class="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
