@@ -22,7 +22,7 @@ const parts: UIMessage["parts"] = [
           <p class="font-medium text-highlighted">{{ part.data.environment }}</p>
           <p class="font-mono text-xs text-muted">{{ part.data.url }}</p>
         </div>
-        <UBadge :label="part.data.status" color="neutral" variant="outline" />
+        <span data-slot="vh-badge">{{ part.data.status }}</span>
       </div>
     </template>
   </MessageParts>
