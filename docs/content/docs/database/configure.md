@@ -918,6 +918,8 @@ export default defineDatabase({
 | `'drizzle-postgres'` | none (`drizzle-orm`) | Drizzle's own driver, on Node only. `db.$client` is its Pool. See [Use Drizzle's Postgres driver](#use-drizzles-postgres-driver). |
 | `'pglite'` | `@electric-sql/pglite` | PGlite in development, app tests, and `vitehub database migrate`, even with a URL. A production build fails with it. See [Run Postgres locally with PGlite](#run-postgres-locally-with-pglite). |
 
+The generated types give `db.$client` the client type of the driver: `Sql` from `postgres`, `Pool` from `pg`, or `PGlite`. An app without `pg` can still use postgres.js. In development, if the connection can be absent, the type also permits the PGlite fallback. Use Drizzle queries to work with either client, or narrow `$client` before using driver methods. A Postgres [`DatabaseSeed`](#seed-data) gets an `unknown` `$client` because its target selects the client separately from the server driver.
+
 A Postgres Definition has its own connection. It ignores the top-level `connection`, the D1 options, and the local SQLite default. With a Hyperdrive binding at runtime, ViteHub uses its connection string, else `connection.url`. Outside a Cloudflare request with an empty URL, postgres.js reads `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` (or `PGUSERNAME`), and `PGPASSWORD`. When none is set, development uses PGlite, and a production query fails with `DATABASE_MISSING_CONNECTION`.
 
 The client drops the notices of the server, such as `relation already exists, skipping` for each `CREATE ... IF NOT EXISTS`, and prints each Postgres warning with `console.warn`. Errors still reject the query.
@@ -930,6 +932,7 @@ Set `driver: 'node-postgres'` and install `pg` instead of `postgres`:
 
 ```bash
 pnpm add pg
+pnpm add -D @types/pg
 ```
 
 ```ts [server/databases/default.ts] fragment
@@ -1057,6 +1060,7 @@ Keep `connection: { url: process.env.DATABASE_URL }`, and do not set `DATABASE_U
 - `vitehub database generate` and `vitehub database migrate` use the same rule, so `vitehub database migrate` applies the migrations to that folder. Its output names the target, for example `Database "default" (PGlite .vitehub/data/database/pglite)`.
 - App tests with `vite-hub/test` get an empty in-memory PGlite with the migrations of the Definition, again after each reset.
 - `vitehub inspect definitions --kind database` shows the folder in the `Development` field.
+- When the fallback is in use, `db.$client` is a PGlite instance. Narrow the client before calling a driver method: use `typeof client === 'function'` for postgres.js or `client instanceof Pool` for node-postgres. Set `driver: 'pglite'` to always use PGlite in development.
 
 > [!NOTE]
 > PGlite opens its folder in one process only. The dev server applies pending migrations when it starts. Stop it before you run `vitehub database migrate`.
