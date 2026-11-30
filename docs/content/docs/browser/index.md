@@ -115,19 +115,19 @@ Pick Browser to render JavaScript pages or take screenshots. Pick Sandbox to run
 
 ::product-features
   :::product-feature-item{title="Run multi-step page tasks" icon="i-lucide-mouse-pointer-click" to="/docs/browser/server-api#keep-a-page-session-open"}
-  Define tasks in `server/browsers` and call `runBrowser()`. `browser.open()` clicks, fills forms, and closes sessions.
+  Define tasks in `server/browsers` and call `runBrowser()`. `browser.open()` clicks and fills forms.
   :::
 
   :::product-feature-item{title="Run one-shot page actions" icon="i-lucide-image" to="/docs/browser/server-api#browser-actions"}
-  Call `runBrowserAction()` for HTML, Markdown, links, screenshots, or PDFs as a `Response`. Actions wait 30 seconds by default.
+  Call `runBrowserAction()` for HTML, Markdown, links, screenshots, or PDFs.
   :::
 
   :::product-feature-item{title="Cloudflare host or local Chromium" icon="i-lucide-cloud-cog" to="/docs/browser/hosts#providers"}
-  `browser: true` builds only on Cloudflare; Browser is experimental in CI. Trusted Node hosts can use `createBrowser()` with `localBrowser()`, not `server/browsers`.
+  `browser: true` builds only on Cloudflare. Trusted Node hosts can use `localBrowser()`.
   :::
 
   :::product-feature-item{title="Check URLs and availability" icon="i-lucide-shield-alert" to="/docs/browser/limits-and-errors#production-checks"}
-  Treat pages as untrusted. Check URLs, redirects, and subresources. Guard multi-host builds with `isBrowserAvailable()`.
+  Treat pages as untrusted. Check URLs and redirects.
   :::
 ::
 

@@ -68,30 +68,29 @@ const ai = useChoices<typeof forecast>({
 
 ## Pick it when
 
-Pick Choices for fixed filters or commands. Pick Agents for tools or free text, or AI Gateways for custom questions.
+Pick Choices for fixed filters or commands. Pick Agents for tools or free text.
 
 ::product-features
   :::product-feature-item{title="Never invent an option" icon="i-lucide-list-checks" to="/docs/choices/concepts#the-model-never-invents-a-value"}
-  Returns `include` and `exclude`, or ranked choices. Every value comes from your declared options.
+  Returns `include` and `exclude`. Every value comes from your options.
   :::
 
   :::product-feature-item{title="Own the route and state" icon="i-lucide-route" to="/docs/choices/client"}
-  Call `resolve()` in your server route with your auth. `useChoices()` wires Vue inputs via `import type`.
+  Call `resolve()` in your server route. `useChoices()` wires Vue inputs.
   :::
 
   :::product-feature-item{title="Develop without an API key" icon="i-lucide-flask-conical" to="/docs/choices/limits-and-errors#decisions_r0005"}
-  Without a key, gateway presets word-match in dev and tests only.
+  Without a key, presets word-match in dev and tests.
   :::
 
   :::product-feature-item{title="Built-in limits and errors" icon="i-lucide-scale" to="/docs/choices/limits-and-errors#limits"}
-  Defaults cap 100 options, 40 groups, 300 characters. Cannot compare numbers; unsupported text returns `DECISIONS_R0004` outside `infer` groups.
+  Limits: 100 options, 300 characters.
   :::
 ::
 
 ## Next
 
 - [Build a filter box](/docs/choices/get-started)
-- [Read the concepts](/docs/choices/concepts)
 - [Read the server API](/docs/choices/server-api)
 
 ::agent-only
