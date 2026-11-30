@@ -1,4 +1,5 @@
 import type { AnyExtension, JSONContent } from "@tiptap/core"
+import type { AuthAuthorization } from "@vite-hub/auth"
 import type { WorkspaceAuthor, WorkspaceSnapshot } from "@vite-hub/workspace"
 import type { ResultError, ViteHubContext } from "@vite-hub/runtime"
 import type { H3Event } from "h3"
@@ -171,11 +172,17 @@ export interface RealtimeOriginContext extends RealtimeRequestContext {
   origin: string
 }
 
-export interface RealtimeAuthorizeContext extends RealtimeRequestContext {
+/**
+ * The Auth session user that `authorize()` checks when there is no `identify()`. It has the same fields as the
+ * `user` of `requireAuth(event)`. Rooms, presence, and checkpoints get only the `RealtimeUser` fields.
+ */
+export type RealtimeAuthorizeUser = AuthAuthorization["user"]
+
+export interface RealtimeAuthorizeContext<User = RealtimeAuthorizeUser | RealtimeUser> extends RealtimeRequestContext {
   /** Requested document, or `null` for the definition's Workspace event channel. */
   documentId: string | null
   mode: "read" | "write"
-  user: RealtimeUser | null
+  user: User | null
 }
 
 export interface RealtimePersistenceOptions {
@@ -185,31 +192,24 @@ export interface RealtimePersistenceOptions {
   maxWait?: number
 }
 
-interface RealtimeDefinitionIdentity {
-  identify?: (context: RealtimeRequestContext) => RealtimeUser | null | undefined | Promise<RealtimeUser | null | undefined>
-  origins?: (context: RealtimeOriginContext) => boolean | Promise<boolean>
-}
+type RealtimeIdentify = (context: RealtimeRequestContext) => RealtimeUser | null | undefined | Promise<RealtimeUser | null | undefined>
 
-type RealtimeAuthorize = (context: RealtimeAuthorizeContext) => boolean | Promise<boolean>
+type RealtimeAuthorize<User> = (context: RealtimeAuthorizeContext<User>) => boolean | Promise<boolean>
 
 /**
  * Who can use the rooms. Set one: `authorize: true` requires an identified user, `authorize()` decides each request,
  * and `access: "public"` lets anyone read and write.
  */
-export type RealtimeDefinitionAccess = RealtimeDefinitionIdentity & (
-  | {
-    access?: never
-    /**
-     * `true` requires an identified user: `identify()`, or the ViteHub Auth session without it. A callback decides each
-     * request and access mode. It gets the identified user, or `null` when the caller is signed out. Only `true` allows.
-     * Write denial makes a connection read-only.
-     */
-    authorize: true | RealtimeAuthorize
-  }
+export type RealtimeDefinitionAccess = {
+  origins?: (context: RealtimeOriginContext) => boolean | Promise<boolean>
+} & (
+  | { access?: never, identify?: undefined, authorize: true | RealtimeAuthorize<RealtimeAuthorizeUser> }
+  | { access?: never, identify: RealtimeIdentify, authorize: true | RealtimeAuthorize<RealtimeUser> }
   | {
     /** Let anyone who can reach the app read and write every room of this definition. */
     access: "public"
     authorize?: never
+    identify?: RealtimeIdentify
   }
 )
 

@@ -6,10 +6,11 @@ import { addConsolePasskey, deleteConsolePasskey, earlyConsoleSignInState, linkC
 import { useConsoleProjects } from "../client/project-session";
 import { useConsoleToast } from "../client/toast";
 import ConsoleAccountApiKeys from "./console-account-api-keys.vue";
+import ConsoleRelativeTime from "./console-relative-time.vue";
+import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
 
-/** The account settings of an `account` Console: the name, GitHub sign-in, passkeys, and API keys. */
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
 const account = computed(() => projects.account.value);
@@ -23,15 +24,12 @@ const loadProblem = ref(false);
 const removing = ref<ConsolePasskey>();
 const removeBusy = ref(false);
 const removeProblem = ref<string>();
-// The supported check is synchronous, so the passkey button never flashes.
 const passkeySupport = typeof window.PublicKeyCredential === "function";
 
 const github = computed(() => providers.value?.includes("github") ?? false);
-// The Console keeps one way to sign in. The last passkey of an account without GitHub has no Remove button.
 const methodCount = computed(() => (passkeys.value?.length ?? 0) + (github.value ? 1 : 0));
 const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
-/** Loads the sign-in methods. A failed load keeps the rows that the page shows, and says so. */
 async function load(answer = loadConsoleSignInState()): Promise<void> {
   try {
     const state = await answer;
@@ -45,7 +43,6 @@ async function load(answer = loadConsoleSignInState()): Promise<void> {
   }
 }
 
-// The link to this page starts the load when the pointer or the focus reaches it.
 onMounted(() => load(earlyConsoleSignInState.take()));
 
 async function run(id: string, action: () => Promise<void>, done?: string): Promise<void> {
@@ -57,7 +54,6 @@ async function run(id: string, action: () => Promise<void>, done?: string): Prom
     await load();
   }
   catch (error) {
-    // A person who closed the browser's passkey sheet changed nothing.
     if (!(error instanceof DOMException && error.name === "NotAllowedError")) toast.show({ title: error instanceof Error ? error.message : "Try again." });
   }
   busy.value = undefined;
@@ -74,7 +70,6 @@ async function removePasskey(): Promise<void> {
     removeBusy.value = false;
     removing.value = undefined;
     await load();
-    // The removed row took its button along, so focus goes to the list heading once the dialog has closed.
     void nextTick(() => setTimeout(() => document.getElementById("vitehub-settings-sign-in")?.focus(), 300));
   }
   catch (error) {
@@ -93,7 +88,6 @@ async function save(): Promise<void> {
   saving.value = true;
   try {
     await renameConsoleAccount(name.value);
-    // The page loads again where it is, so the new name in the field and the sidebar confirms the change.
     window.location.reload();
   }
   catch (error) {
@@ -108,18 +102,17 @@ function added(value: string | undefined): string {
 </script>
 
 <template>
-  <div class="grid max-w-190 gap-5">
-    <ConsoleSettingsCard title="Name" description="People in your teams see this name.">
+  <ConsoleSettings label="Account settings">
+    <ConsoleSettingsCard title="Name">
       <form id="vitehub-settings-name" @submit.prevent="save">
-        <UInput v-model="name" autocomplete="name" aria-label="Name" required class="w-full max-w-105" />
+        <UInput v-model="name" autocomplete="name" aria-label="Name" required size="md" class="w-full max-w-105" :ui="{ base: 'pointer-coarse:min-h-11' }" />
       </form>
-      <template #footer>The same in every team.</template>
       <template #action>
-        <UButton type="submit" form="vitehub-settings-name" size="sm" label="Save" :loading="saving" :disabled="!name.trim() || name.trim() === account?.user.name" />
+        <UButton type="submit" form="vitehub-settings-name" size="sm" class="pointer-coarse:min-h-11" label="Save" :loading="saving" :disabled="!name.trim() || name.trim() === account?.user.name" />
       </template>
     </ConsoleSettingsCard>
 
-    <ConsoleSettingsCard title="Sign-in methods" description="Use any of them to sign in to the Console." heading-id="vitehub-settings-sign-in">
+    <ConsoleSettingsCard title="Sign-in methods" heading-id="vitehub-settings-sign-in">
       <ul v-if="!passkeys || passkeys.length || githubAvailable || github" class="vitehub-account-list">
         <li v-if="githubAvailable || github" class="vitehub-account-list__row">
           <Icon name="i-lucide-github" class="vitehub-account-icon shrink-0 text-muted" aria-hidden="true" />
@@ -127,7 +120,7 @@ function added(value: string | undefined): string {
             <span class="text-sm font-medium text-highlighted">GitHub</span>
             <span class="text-xs text-muted">{{ github ? "Connected" : "Sign in with GitHub, and accept invitations sent to its email." }}</span>
           </span>
-          <UButton v-if="providers && !github" size="sm" color="neutral" variant="outline" label="Connect" :loading="busy === 'github'" @click="run('github', () => linkConsoleGitHub(`${projects.pageOrigin}/settings`))" />
+          <UButton v-if="providers && !github" size="sm" color="neutral" variant="outline" class="pointer-coarse:min-h-11" label="Connect" :loading="busy === 'github'" @click="run('github', () => linkConsoleGitHub(`${projects.pageOrigin}/settings`))" />
         </li>
         <!-- Two rows, GitHub and a passkey, the list of most accounts. -->
         <template v-if="!passkeys && !loadProblem">
@@ -143,10 +136,10 @@ function added(value: string | undefined): string {
           <Icon name="i-lucide-key-round" class="vitehub-account-icon shrink-0 text-muted" aria-hidden="true" />
           <span class="grid min-w-0 flex-1">
             <span class="truncate text-sm font-medium text-highlighted">Passkey</span>
-            <span class="text-xs text-muted">{{ added(passkey.createdAt) }}{{ methodCount === 1 ? " · Only sign-in method" : "" }}</span>
+            <span class="text-xs text-muted"><ConsoleRelativeTime v-if="passkey.createdAt" prefix="Added" :value="passkey.createdAt" /><template v-else>Added before dates were kept</template></span>
           </span>
           <UTooltip v-if="methodCount > 1" text="Remove passkey">
-            <UButton icon="i-lucide-trash-2" size="xs" color="neutral" variant="ghost" :aria-label="`Remove the passkey ${added(passkey.createdAt).toLowerCase()}`" :loading="busy === passkey.id" @click="removing = passkey" />
+            <UButton icon="i-lucide-trash-2" size="xs" color="neutral" variant="ghost" class="vitehub-account-row-action" :aria-label="`Remove the passkey ${added(passkey.createdAt).toLowerCase()}`" :loading="busy === passkey.id" @click="removing = passkey" />
           </UTooltip>
         </li>
       </ul>
@@ -156,29 +149,28 @@ function added(value: string | undefined): string {
         description="You can no longer sign in with it."
         :dismissible="!removeBusy"
         :close="{ disabled: removeBusy }"
-        :ui="{ content: 'sm:max-w-[440px]' }"
         @update:open="(value: boolean) => { if (!value) closeRemove(); }"
       >
         <template v-if="removeProblem" #body>
-          <p role="alert" class="text-[13px] text-error">{{ removeProblem }}</p>
+          <p role="alert" class="text-sm text-error">{{ removeProblem }}</p>
         </template>
         <template #footer>
           <div class="flex w-full justify-end gap-2">
-            <UButton color="neutral" variant="ghost" label="Cancel" :disabled="removeBusy" @click="closeRemove" />
+            <UButton color="neutral" variant="outline" label="Cancel" :disabled="removeBusy" @click="closeRemove" />
             <UButton color="error" label="Remove passkey" :loading="removeBusy" @click="removePasskey" />
           </div>
         </template>
       </UModal>
-      <div v-if="loadProblem" role="alert" class="mt-3 flex items-center gap-2 text-[13px] text-error">
+      <div v-if="loadProblem" role="alert" class="mt-3 flex items-center gap-2 text-sm text-error">
         The sign-in methods did not load.
         <UButton size="xs" color="neutral" variant="ghost" label="Retry" @click="load()" />
       </div>
       <template #footer>The Console keeps at least one way to sign in.</template>
       <template v-if="passkeySupport" #action>
-        <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-plus" label="Add a passkey" :loading="busy === 'passkey'" @click="run('passkey', addConsolePasskey, 'Passkey added')" />
+        <UButton size="sm" color="neutral" variant="outline" class="pointer-coarse:min-h-11" icon="i-lucide-plus" label="Add passkey" :loading="busy === 'passkey'" @click="run('passkey', addConsolePasskey, 'Passkey added')" />
       </template>
     </ConsoleSettingsCard>
 
     <ConsoleAccountApiKeys />
-  </div>
+  </ConsoleSettings>
 </template>

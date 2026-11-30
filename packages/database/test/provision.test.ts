@@ -50,6 +50,16 @@ function provisionContext(fetchImpl: typeof globalThis.fetch): ProvisionContext 
 }
 
 describe("database provision step", () => {
+  it("names the Wrangler login when it skips without credentials", async () => {
+    const rootDir = await createApp()
+    const warn = vi.fn()
+    const fetchImpl = vi.fn<typeof globalThis.fetch>()
+
+    await expect(createDatabaseProvisionStep(() => rootDir).plan({ env: {}, fetch: fetchImpl, logger: { log: () => {}, warn } })).resolves.toEqual([])
+    expect(warn).toHaveBeenCalledExactlyOnceWith("database: skipping Cloudflare D1, missing CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN. Install Wrangler in the project and run `npx wrangler login`, or set both variables. With more than one Cloudflare account, also set CLOUDFLARE_ACCOUNT_ID.")
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
   it("does not create a D1 database that already exists and writes back its id", async () => {
     const rootDir = await createApp()
     const fetchImpl = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
