@@ -35,6 +35,21 @@ describe("htmlToMarkdownText", () => {
     ].join("\n"))
   })
 
+  it("reads text after a blank line as HTML text, not as Markdown", async () => {
+    const cases = [
+      ["<p>Hi team,\n\nthe export fails at 80%.</p>", "Hi team, the export fails at 80%."],
+      ["<p>Error log:\n\n    at exportRows (export.ts:42)</p>", "Error log: at exportRows (export.ts:42)"],
+      ["<p>Error log:\n\n```\nTypeError: rows is undefined\n```</p>", "Error log: \\`\\`\\` TypeError: rows is undefined \\`\\`\\`"],
+      ["<p>See the invoice:\n\n[invoice]: https://example.com/invoice/7</p>", "See the invoice: \\[invoice\\]: https://example.com/invoice/7"],
+      ["<div>Order\n\n    <p>Total: $40</p>\n    <p><a href=\"https://example.com/pay\">Pay now</a></p></div>", "Order\n\nTotal: $40\n\n[Pay now](https://example.com/pay)"],
+    ]
+    for (const [html, text] of cases) await expect(htmlToMarkdownText(html!)).resolves.toBe(text)
+  })
+
+  it("keeps the text of tags inside preformatted text", async () => {
+    await expect(htmlToMarkdownText("<pre><code>a <b>bold</b> &amp;lt; c</code></pre>")).resolves.toBe("```\na bold &lt; c\n```")
+  })
+
   it("keeps preformatted text as written", async () => {
     await expect(htmlToMarkdownText("<pre><code>a  &lt;b&gt;\n  c</code></pre>")).resolves.toBe("```\na  <b>\n  c\n```")
   })
