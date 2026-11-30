@@ -12,8 +12,8 @@ import { keepConsoleSignInMethod } from "../src/sign-in-methods.ts"
 export default defineAuth(({ env, requestOrigin }) => ({
   appName: "ViteHub Console",
   database: authDatabase(),
-  socialProviders: env.auth.github.clientId
-    ? { github: { clientId: env.auth.github.clientId, clientSecret: env.auth.github.clientSecret?.unseal() ?? "" } }
+  socialProviders: env.auth.github.clientId && env.auth.github.clientSecret
+    ? { github: { clientId: env.auth.github.clientId, clientSecret: env.auth.github.clientSecret.unseal() } }
     : {},
   account: { accountLinking: { allowDifferentEmails: true } },
   disabledPaths: [...consoleDeviceDisabledPaths],
