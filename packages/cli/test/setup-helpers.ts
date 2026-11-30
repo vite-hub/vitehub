@@ -105,7 +105,6 @@ interface SetupRunOptions {
   fetch?: typeof fetch
   provisionRoot?: string
   provisionSteps?: () => readonly ProvisionStep[]
-  provisionRoot?: string
   runHostCli?: HostCliRun
   spawn?: ViteHubCliSpawn
 }
