@@ -409,11 +409,30 @@
 
   /* Date and time inputs of the schema form */
   [data-console="date-input"] {
-    @apply relative inline-flex items-center gap-0.5 rounded-md bg-transparent px-2.5 py-1.5 text-sm/4 text-highlighted transition-colors select-none hover:bg-elevated has-focus:bg-elevated disabled:bg-transparent md:text-xs dark:disabled:bg-transparent;
+    @apply relative inline-flex items-center gap-0.5 rounded-md bg-transparent px-2.5 py-1.5 text-base/5 text-highlighted transition-colors select-none hover:bg-elevated has-focus:bg-elevated disabled:bg-transparent md:text-sm dark:disabled:bg-transparent;
   }
 
   [data-console="date-input"][data-invalid] {
     @apply ring ring-error ring-inset;
+  }
+
+  /* The standalone outlined field of the schedule dialog; the schema form keeps the inline ghost field above. */
+  [data-console="date-input"][data-variant="outline"] {
+    @apply bg-default ring ring-accented ring-inset hover:bg-default has-focus:bg-default;
+  }
+
+  [data-console="date-input"][data-variant="outline"][data-invalid] {
+    @apply ring-error;
+  }
+
+  [data-console="date-input"][data-variant="outline"] > [data-console="date-segment"]:is([data-type="month"], [data-type="day"], [data-type="hour"], [data-type="minute"]) {
+    @apply w-9;
+    field-sizing: fixed;
+  }
+
+  [data-console="date-input"][data-variant="outline"] > [data-console="date-segment"][data-type="year"] {
+    @apply w-11;
+    field-sizing: fixed;
   }
 
   [data-console="date-input"][data-trailing] {
@@ -479,12 +498,17 @@
     @apply size-4 shrink-0;
   }
 
+  /* ui-sdk draws the grid as a table, so the weekday row is the <tr> inside <thead>. */
   [data-console="calendar-grid"] {
-    @apply mt-4 w-full space-y-1 border-collapse select-none;
+    @apply mt-4 block w-full space-y-1 border-collapse select-none;
   }
 
   [data-console="calendar-weekdays"] {
-    @apply mb-1 grid w-full grid-cols-7;
+    @apply mb-1 block w-full;
+  }
+
+  [data-console="calendar-weekdays"] > tr {
+    @apply grid grid-cols-7;
   }
 
   [data-console="calendar-weekday"] {

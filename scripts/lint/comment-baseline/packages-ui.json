@@ -29,7 +29,6 @@
   "packages/ui/src/components/trace-run.ts": 4,
   "packages/ui/src/components/trace.ts": 3,
   "packages/ui/src/composables/highlighted-code.ts": 4,
-  "packages/ui/src/editor/handlers.ts": 3,
   "packages/ui/src/error-diagnostics.ts": 3,
   "packages/ui/src/headless/choices-input.ts": 12,
   "packages/ui/src/headless/comment-visibility.ts": 3,

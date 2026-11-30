@@ -1,14 +1,3 @@
-// Behavior record of the Console search palette and the session filter. It drives each behavior with the keyboard and
-// the pointer, and writes what a person sees: the groups and items, the highlighted item, the field, focus, the page
-// that opens, and the theme. Record on the base and on your branch, then compare. From the repository root, with the
-// playground running (see playground/console/README.md):
-//
-//   node packages/vite-hub/test/console-search.browser.mjs record .cache/console-search/base.json --url http://127.0.0.1:4391
-//   node packages/vite-hub/test/console-search.browser.mjs record .cache/console-search/head.json --url http://127.0.0.1:4391
-//   node packages/vite-hub/test/console-search.browser.mjs compare .cache/console-search/base.json .cache/console-search/head.json
-//
-// The script reads the page through roles and states only (`role="dialog"`, `role="option"`, `data-highlighted`), so
-// the same steps run against Nuxt UI and ui-sdk. `compare` prints each step that differs and exits with 1.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -43,7 +32,6 @@ async function compare(baseFile, headFile) {
   return differences ? 1 : 0;
 }
 
-/** Runs in the page: what the open palette shows. */
 function readPalette() {
   const dialog = [...document.querySelectorAll('[role="dialog"]')].find(element => element.querySelector('[role="option"], input'));
   if (!dialog) return { open: false };
@@ -78,7 +66,6 @@ function readPalette() {
   };
 }
 
-/** Runs in the page: the element that has focus, by its role and name. */
 function readFocus() {
   const active = document.activeElement;
   if (!active || active === document.body) return "body";
@@ -107,7 +94,6 @@ async function record(file) {
       await page.locator('[role="dialog"] [role="option"]').first().waitFor();
       await settle();
     };
-    // Replaces the query. Backspace in an empty field goes back a page, so an empty field gets no Backspace.
     const type = async (text) => {
       const current = await page.evaluate(() => document.activeElement instanceof HTMLInputElement ? document.activeElement.value : "");
       if (current) {
@@ -227,7 +213,6 @@ async function record(file) {
     await page.keyboard.press("Escape");
     await page.waitForTimeout(400);
 
-    // The Search row of the sidebar opens the palette, and focus goes back to it.
     const searchRow = page.locator('[aria-label="Search"], button:has-text("Search")').first();
     await searchRow.focus();
     await page.keyboard.press("Enter");
@@ -243,7 +228,6 @@ async function record(file) {
     await page.waitForTimeout(400);
     result.closeButton = { open: (await palette()).open, focus: await page.evaluate(readFocus) };
 
-    // `/` does not open search while a field has focus. On a Spanish or German keyboard, `/` is Shift+7.
     await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
     await page.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "Digit7", key: "/", shiftKey: true })));
     await page.waitForTimeout(800);
@@ -251,7 +235,6 @@ async function record(file) {
     await page.keyboard.press("Escape");
     await page.waitForTimeout(400);
 
-    // Slow session search shows the loading state.
     await page.route("**/_vitehub/rpc", async (route) => {
       if (route.request().postData()?.includes('"m":"search.query"')) await new Promise(done => setTimeout(done, 2500));
       await route.continue();
@@ -267,7 +250,6 @@ async function record(file) {
     result.loaded = (await palette()).loading;
     await page.unroute("**/_vitehub/rpc");
 
-    // A failed load shows a disabled status item.
     await context.addCookies([{ name: "playground-fail", value: "sections=503", url: options.url }]);
     await page.goto(`${options.url}/_vitehub/`);
     await page.locator('[aria-label="Search"], button:has-text("Search")').first().waitFor({ timeout: 60_000 });
@@ -278,7 +260,6 @@ async function record(file) {
     result.failedLoad = await palette();
     await context.clearCookies();
 
-    // The session filter of the Agents page: a searchable list with one checked value per group.
     await page.goto(`${options.url}/_vitehub/agents`);
     await settle();
     const filter = page.getByRole("button", { name: /^Filter sessions/ });
@@ -294,10 +275,12 @@ async function record(file) {
         inputFocused: document.activeElement === root?.querySelector("input"),
         groups: [...(root?.querySelectorAll('[role="group"]') ?? [])].map(group => ({
           label: text(group.getAttribute("aria-labelledby") ? document.getElementById(group.getAttribute("aria-labelledby")) : group.firstElementChild),
-          // Reka's listbox marks a checked option with aria-selected. ui-sdk uses aria-selected for the highlight and aria-checked for the check.
           items: [...group.querySelectorAll('[role="option"]')].map(option => `${text(option)}${option.getAttribute(option.hasAttribute("aria-checked") ? "aria-checked" : "aria-selected") === "true" ? " [checked]" : ""}`),
         })),
         highlighted: root?.querySelector('[role="option"][data-highlighted]') ? text(root.querySelector('[role="option"][data-highlighted]')) : null,
+        listGap: root?.querySelector("input") && root.querySelector('[role="group"]')
+          ? Math.round(root.querySelector('[role="group"]').getBoundingClientRect().top - root.querySelector("input").getBoundingClientRect().bottom)
+          : null,
       };
     });
     result.filterOpens = await readFilter();
@@ -315,7 +298,6 @@ async function record(file) {
     result.filterEscape = { focus: await page.evaluate(readFocus), open: await page.locator('[role="option"]').count() };
   }
   catch (error) {
-    // Keep the steps that ran, so a failure shows where the two sides part.
     result.failed = { after: Object.keys(result).at(-1) ?? null, error: String(error).split("\n")[0] };
     process.exitCode = 1;
   }

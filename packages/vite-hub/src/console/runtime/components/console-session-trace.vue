@@ -85,7 +85,6 @@ const filteredSpans = computed(() => {
 const selectedSpan = computed(
   () => spans.value.find((span) => span.id === selectedSpanId.value) ?? spans.value[0],
 );
-/** The saved layout keeps the key and format that Nuxt UI used, so users keep their layout. */
 const traceLayoutStorage = rekaLayoutStorage("vitehub-session-trace-layout", ["waterfall", "detail"]);
 const selectedAttributes = computed(() =>
   selectedSpan.value
@@ -468,7 +467,6 @@ function formatDuration(durationMs: number) {
   return consoleDuration(durationMs) ?? "";
 }
 
-/** An axis tick starts at `0ms`, not `<1ms`. */
 function formatAxis(durationMs: number) {
   return durationMs < 1 ? "0ms" : formatDuration(durationMs);
 }

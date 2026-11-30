@@ -199,7 +199,7 @@ onBeforeUnmount(() => {
       <template #header>
         <ConsolePageHeader title="Overview" :toggle="false">
           <template v-if="siteUrl || commentsEnabled" #right>
-            <a v-if="siteUrl" data-slot="button" data-variant="outline" data-size="sm" :href="siteUrl" target="_blank" rel="noreferrer"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit site</span></a>
+            <a v-if="siteUrl" data-slot="button" data-variant="outline" data-size="sm" data-compact :href="siteUrl" target="_blank" rel="noreferrer"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit site</span></a>
             <ConsoleCommentOnSite v-if="commentsEnabled" />
           </template>
         </ConsolePageHeader>

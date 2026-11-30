@@ -4,7 +4,6 @@ import { Button } from "@ui-sdk/vue/button";
 import { useConsoleDashboard } from "./console-dashboard";
 import Icon from "./console-icon.vue";
 
-/** The button that opens and closes the sidebars of a Console dashboard on a small screen. It hides at `lg`. */
 const dashboard = useConsoleDashboard();
 </script>
 

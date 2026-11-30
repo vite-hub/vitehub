@@ -4,7 +4,6 @@ import { Button } from "@ui-sdk/vue/button";
 import { useConsoleDashboard } from "./console-dashboard";
 import Icon from "./console-icon.vue";
 
-/** The button that collapses and expands the sidebars of a Console dashboard. */
 withDefaults(defineProps<{ size?: "xs" | "sm" }>(), { size: "sm" });
 
 const dashboard = useConsoleDashboard();

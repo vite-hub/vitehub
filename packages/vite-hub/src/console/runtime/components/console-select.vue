@@ -9,7 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@ui-sdk/vue/select";
-import { computed, ref, useAttrs } from "vue";
+import { computed, ref, useAttrs, useTemplateRef } from "vue";
 
 import Icon from "./console-icon.vue";
 
@@ -48,21 +48,25 @@ const model = defineModel<string | number | (string | number)[] | null | undefin
 const emit = defineEmits<{ create: [query: string] }>();
 const attrs = useAttrs();
 
-const createValue = "\u0000create";
+const createValue = Symbol("create");
 const query = ref("");
-const container = typeof document === "undefined" ? undefined : document.body;
+const trigger = useTemplateRef<{ $el: HTMLElement }>("trigger");
+const container = computed(() => trigger.value?.$el.closest('[role="dialog"], [role="alertdialog"], dialog') ?? trigger.value?.$el.ownerDocument.body);
 
 const options = computed<ConsoleSelectItem[]>(() => (props.items ?? []).map(item => typeof item === "object" ? item : { label: String(item), value: item }));
 const shown = computed(() => {
   const text = props.search ? query.value.trim().toLowerCase() : "";
   return text ? options.value.filter(item => item.label.toLowerCase().includes(text)) : options.value;
 });
-const creating = computed(() => props.create && Boolean(query.value.trim()) && shown.value.length === 0);
+const visibleItems = computed<(Omit<ConsoleSelectItem, "value"> & { value: ConsoleSelectItem["value"] | typeof createValue })[]>(() => props.create && query.value.trim() && shown.value.length === 0
+  ? [{ value: createValue, label: `Create "${query.value}"` }]
+  : shown.value);
 const searchPlaceholder = computed(() => typeof props.search === "string" ? props.search : "Search…");
-const toValue = (value: unknown) => String(value);
+const toValue = (value: unknown) => value === createValue ? "create" : `${typeof value}:${String(value)}`;
+const toLabel = (value: unknown) => options.value.find(item => item.value === value)?.label ?? String(value);
 
 function pick(value: unknown) {
-  if (value === createValue) {
+  if (value === createValue || (Array.isArray(value) && value.includes(createValue))) {
     emit("create", query.value);
     return;
   }
@@ -74,9 +78,10 @@ function pick(value: unknown) {
   <Select
     :value="model ?? (multiple ? [] : null)"
     :query="query"
-    :items="options"
+    :items="visibleItems"
     :item-to-value="toValue"
-    :multiple="multiple || undefined"
+    :item-to-label="toLabel"
+    :multiple="Boolean(multiple)"
     :filter="false"
     :placeholder="placeholder"
     :disabled="disabled || undefined"
@@ -85,6 +90,7 @@ function pick(value: unknown) {
     @update:query="query = $event"
   >
     <SelectTrigger
+      ref="trigger"
       v-bind="attrs"
       data-console="select-trigger"
       :data-size="size"
@@ -107,25 +113,23 @@ function pick(value: unknown) {
     >
       <SelectInput v-if="search" data-console="select-search" :placeholder="searchPlaceholder" :aria-label="searchPlaceholder" />
       <SelectList data-console="select-viewport">
-        <div v-if="shown.length || creating" data-console="select-group">
+        <div v-if="visibleItems.length" data-console="select-group">
           <SelectItem
-            v-for="item in shown"
-            :key="String(item.value)"
+            v-for="item in visibleItems"
+            :key="toValue(item.value)"
             data-console="select-item"
             :value="item.value"
             :label="item.label"
             :disabled="item.disabled || undefined"
           >
-            <span data-console="select-item-wrapper">
+            <span v-if="item.value === createValue" data-console="select-item-label">{{ item.label }}</span>
+            <span v-else data-console="select-item-wrapper">
               <span data-console="select-item-label">{{ item.label }}</span>
               <span v-if="item.description" data-console="select-item-description">{{ item.description }}</span>
             </span>
-            <span data-console="select-item-trailing">
+            <span v-if="item.value !== createValue" data-console="select-item-trailing">
               <SelectItemIndicator><Icon name="i-lucide-check" data-console="select-item-icon" /></SelectItemIndicator>
             </span>
-          </SelectItem>
-          <SelectItem v-if="creating" data-console="select-item" :value="createValue" :label="query">
-            <span data-console="select-item-label">Create "{{ query }}"</span>
           </SelectItem>
         </div>
         <div v-else-if="search" data-console="select-empty">No data</div>

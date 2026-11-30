@@ -47,7 +47,6 @@ function toggle(id: string): void {
 
 onMounted(() => {
   if (!props.autofocus) return;
-  // After a popover moves focus to its first focusable element, as `UInput`'s `autofocus` did.
   focusTimer = setTimeout(() => root.value?.querySelector("input")?.focus());
 });
 
@@ -69,7 +68,7 @@ onBeforeUnmount(() => clearTimeout(focusTimer));
         />
       </div>
       <div class="relative flex flex-col overflow-hidden" :class="contentClass">
-        <CommandEmpty class="py-4 text-center text-xs text-muted">No matches for “{{ query }}”</CommandEmpty>
+        <CommandEmpty class="py-4 text-center text-xs text-muted empty:hidden">No matches for “{{ query }}”</CommandEmpty>
         <CommandList aria-multiselectable="true" class="relative flex-1 scroll-py-1 divide-y divide-default overflow-y-auto">
           <CommandGroup v-for="group in groups" :key="group.id" class="isolate p-1">
             <CommandGroupLabel v-if="group.label" class="p-1.5 text-[10px]/3 font-semibold text-highlighted">{{ group.label }}</CommandGroupLabel>
