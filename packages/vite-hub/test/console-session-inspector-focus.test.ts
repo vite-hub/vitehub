@@ -24,7 +24,6 @@ const UButton = defineComponent({
 })
 const Slot = defineComponent({ setup: (_props, { slots }) => () => slots.default?.() })
 const Empty = defineComponent({ render: () => null })
-const UEmpty = defineComponent({ setup: (_props, { slots }) => () => h("div", slots.body?.()) })
 
 async function mount(initial: { activeSurface: string; openViews: string[]; tab: string } = { activeSurface: "", openViews: [], tab: "details" }) {
   const root = document.createElement("div")
@@ -47,7 +46,6 @@ async function mount(initial: { activeSurface: string; openViews: string[]; tab:
   })
   const app = createApp(host)
   app.component("UButton", UButton).component("UTooltip", Slot).component("UDropdownMenu", Slot)
-  app.component("UEmpty", UEmpty)
   for (const name of ["UIcon", "UKbd", "UTabs"]) app.component(name, Empty)
   app.mount(root)
   await nextTick()

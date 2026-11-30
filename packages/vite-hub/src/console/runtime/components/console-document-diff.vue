@@ -3,6 +3,7 @@ import { MultiFileDiff } from "@vite-hub/ui";
 import { computed } from "vue";
 
 import { consoleDocumentText } from "../client/documents";
+import ConsoleEmpty from "./console-empty.vue";
 
 import type { ConsoleDocumentFormat } from "../client/documents";
 
@@ -32,7 +33,7 @@ const same = computed(() => oldFile.value.contents === newFile.value.contents);
 </script>
 
 <template>
-  <UEmpty v-if="same" size="sm" icon="i-lucide-equal" title="No changes" description="Both versions are the same." />
+  <ConsoleEmpty v-if="same" size="sm" icon="i-lucide-equal" title="No changes" description="Both versions are the same." />
   <MultiFileDiff
     v-else
     class="overflow-hidden rounded-lg border border-default text-xs tabular-nums"

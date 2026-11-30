@@ -28,6 +28,7 @@ import ConsoleState from "./console-state.vue";
 
 import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile, ConsoleMediaReferenceDocument, ConsoleMediaType, ConsoleMediaUploadResult } from "../client/media-library";
 import ConsoleConfirm from "./console-confirm.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
@@ -576,7 +577,7 @@ defineExpose({
     <div class="flex min-h-0 flex-1 flex-col overflow-y-auto" :class="mode === 'page' ? 'p-4' : 'p-3'">
       <ConsoleState v-if="error" :error="error" :compact="mode === 'picker'" title="Could not load files" :retry="() => load()" />
       <div v-else-if="loading && !items.length && !folders.length" class="vitehub-media-grid" aria-busy="true">
-        <USkeleton v-for="index in 12" :key="index" class="aspect-square rounded-md" />
+        <div v-for="index in 12" :key="index" data-slot="skeleton" aria-hidden="true" class="aspect-square rounded-md" />
       </div>
       <template v-else>
         <p v-if="searching" class="mb-3 text-xs text-muted">
@@ -596,7 +597,7 @@ defineExpose({
           </div>
         </div>
 
-        <UEmpty
+        <ConsoleEmpty
           v-if="!items.length && !searching && !folders.length"
           variant="naked"
           class="flex-1 py-16"
@@ -604,7 +605,7 @@ defineExpose({
           :title="folder ? 'This folder is empty' : 'No media yet'"
           :description="emptyDescription ?? (canWrite ? 'Drop files anywhere here, or upload them.' : 'Files that editors upload show here.')"
           :actions="canWrite ? [{ label: 'Upload files', icon: 'i-lucide-upload', color: 'neutral', variant: 'outline', onClick: () => fileInput?.click() }] : []"
-        />
+         />
 
         <!-- A plain list: each tile holds a button and a checkbox, and a listbox option cannot contain controls. -->
         <ul v-else-if="view === 'grid' && items.length" class="vitehub-media-grid" :aria-label="`Files in ${folderLabel(folder)}`">
@@ -736,7 +737,7 @@ defineExpose({
       </template>
       <template v-else>
         <p>The {{ removeState?.files?.length === 1 ? "file" : "files" }}, {{ removeState?.files?.length === 1 ? "its" : "their" }} crops, and {{ removeState?.files?.length === 1 ? "its" : "their" }} variants are deleted. This cannot be undone.</p>
-        <USkeleton v-if="removeState?.checking" class="h-9 w-full" />
+        <div v-if="removeState?.checking" data-slot="skeleton" aria-hidden="true" class="h-9 w-full" />
         <p v-else-if="removeState?.warning" class="flex gap-2 rounded-md bg-elevated/60 px-3 py-2 text-xs">
           <Icon name="i-lucide-triangle-alert" class="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
           <span>{{ removeState.warning }}</span>

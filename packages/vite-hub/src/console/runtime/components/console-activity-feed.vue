@@ -1,6 +1,7 @@
 <script setup lang="ts" generic="T">
 import { Button } from "@ui-sdk/vue/button";
 
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import ConsoleState from "./console-state.vue";
 
@@ -47,14 +48,14 @@ defineSlots<{
     </div>
     <ConsoleState v-if="error" compact :error="error" :title="errorTitle" />
     <slot name="notices" />
-    <UEmpty
+    <ConsoleEmpty
       v-if="!items.length && !loading && !error"
       variant="naked"
       size="sm"
       :icon="emptyIcon"
       :title="emptyTitle"
       :description="emptyDescription"
-    />
+     />
     <ol v-if="items.length" role="list" :aria-label="label" class="divide-y divide-default">
       <li v-for="item in items" :key="props.itemKey(item)" class="py-3 text-xs">
         <slot name="item" :item="item" />

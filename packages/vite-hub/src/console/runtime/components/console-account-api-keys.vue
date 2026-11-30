@@ -116,10 +116,10 @@ function detail(key: ConsoleApiKey): string {
     <ul class="vitehub-account-list">
       <template v-if="!keys && !loadProblem">
         <li class="vitehub-account-list__row" aria-hidden="true">
-          <USkeleton class="vitehub-account-icon shrink-0" />
+          <div data-slot="skeleton" aria-hidden="true" class="vitehub-account-icon shrink-0" />
           <span class="grid flex-1 gap-1.5 py-0.5">
-            <USkeleton class="h-3.5 w-24" />
-            <USkeleton class="h-3 w-56" />
+            <div data-slot="skeleton" aria-hidden="true" class="h-3.5 w-24" />
+            <div data-slot="skeleton" aria-hidden="true" class="h-3 w-56" />
           </span>
         </li>
       </template>

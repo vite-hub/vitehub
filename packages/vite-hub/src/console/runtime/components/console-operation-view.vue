@@ -12,6 +12,7 @@ import { useConsoleToast } from "../client/toast";
 import { querySelection, queryText, useConsoleQuery } from "../client/route-query";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleConfirm from "./console-confirm.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
@@ -215,10 +216,10 @@ onBeforeUnmount(() => controller?.abort());
         <div class="flex flex-1 flex-col p-4">
           <ConsoleState v-if="error" :error="error" title="Couldn't load the list" :retry="load" />
           <div v-else-if="loading && !items.length">
-            <USkeleton v-for="index in 5" :key="index" class="my-1 h-9 rounded-md" />
+            <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="my-1 h-9 rounded-md" />
           </div>
           <ConsoleState v-else-if="!items.length" :section="details.id" title="Nothing here yet" description="No item matches this filter." />
-          <UEmpty
+          <ConsoleEmpty
             v-else-if="!visibleItems.length"
             variant="naked"
             class="flex-1 py-12"
@@ -226,7 +227,7 @@ onBeforeUnmount(() => controller?.abort());
             title="No matching items"
             :description="`Nothing matches “${search.trim()}”.`"
             :actions="[{ label: 'Clear search', color: 'neutral', variant: 'outline', onClick: () => { search = '' } }]"
-          />
+           />
           <!-- A phone scrolls the table sideways instead of wrapping every cell to one word per line. -->
           <div v-else class="-mx-4 overflow-x-auto px-4">
             <table class="w-full min-w-xl text-left text-sm">

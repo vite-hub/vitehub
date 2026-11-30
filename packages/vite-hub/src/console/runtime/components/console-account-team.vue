@@ -138,8 +138,8 @@ async function copy(link: string): Promise<void> {
       <ul class="vitehub-account-list">
         <template v-if="!details && !loadProblem">
           <li v-for="index in 2" :key="index" class="vitehub-account-list__row">
-            <USkeleton class="size-7 rounded-full" />
-            <USkeleton class="h-3.5 w-40" />
+            <div data-slot="skeleton" aria-hidden="true" class="size-7 rounded-full" />
+            <div data-slot="skeleton" aria-hidden="true" class="h-3.5 w-40" />
           </li>
         </template>
         <li v-for="member in details?.members ?? []" :key="member.id" class="vitehub-account-list__row">

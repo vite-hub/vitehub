@@ -14,6 +14,7 @@ import { useConsoleWordWrap } from "./console-wrap";
 import { consoleBytes } from "../client/format";
 import { requestConsole } from "../client/request";
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 const ConsoleFileTree = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.FileTree));
@@ -672,7 +673,7 @@ function message(error: unknown) {
       </div>
     </header>
 
-    <UEmpty
+    <ConsoleEmpty
       v-if="!props.view && !activeSurfaceExists"
       variant="naked"
       class="session-inspector__empty"
@@ -694,7 +695,7 @@ function message(error: unknown) {
           </Button>
         </div>
       </template>
-    </UEmpty>
+    </ConsoleEmpty>
 
     <AgentCapabilityInspector v-else-if="tab === 'capabilities'" :invocation="invocation" @select-activity="emit('focusActivity', $event)" />
 
@@ -750,7 +751,7 @@ function message(error: unknown) {
         aria-label="Diff turns"
         class="session-inspector__diff-turns"
       />
-      <UEmpty v-if="!diffs.length" icon="i-lucide-git-compare-arrows" title="No code changes" description="Changes made during this run will appear here." />
+      <ConsoleEmpty v-if="!diffs.length" icon="i-lucide-git-compare-arrows" title="No code changes" description="Changes made during this run will appear here." />
       <div v-else class="session-inspector__diff-list">
         <section v-for="(diff, index) in diffs" v-show="activeDiffTurn === 'all' || activeDiffTurn === index" :key="diff.id" class="session-inspector__diff-turn">
           <label class="session-inspector__diff-select">

@@ -5,6 +5,7 @@ import type { AuthConsoleDescription, AuthConsoleOverview } from "@vite-hub/auth
 import ConsoleAuthChart from "./console-auth-chart.vue";
 import ConsoleAuthEventList from "./console-auth-event-list.vue";
 import ConsoleAuthEventSetup from "./console-auth-event-setup.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
@@ -50,7 +51,7 @@ const methodLabel = (method: string) =>
       >
         <ConsoleAuthChart :analytics="data.analytics" />
         <ConsoleSection title="Sign-in methods" description="Last 30 days">
-          <UEmpty v-if="!methods.length" variant="naked" size="sm" icon="i-lucide-log-in" title="No sign-ins recorded yet" description="Each sign-in method shows here with its share after the first sign-in." />
+          <ConsoleEmpty v-if="!methods.length" variant="naked" size="sm" icon="i-lucide-log-in" title="No sign-ins recorded yet" description="Each sign-in method shows here with its share after the first sign-in." />
           <ul class="space-y-4">
             <li v-for="[method, count] in methods" :key="method" class="space-y-1.5">
               <div class="flex items-baseline justify-between gap-2 text-xs">
@@ -84,7 +85,7 @@ const methodLabel = (method: string) =>
         </template>
         <!-- The event rows have their own inline padding, so the list spans the section. -->
         <ConsoleAuthEventList :events="data.recent.events" class="-mx-4" />
-        <UEmpty v-if="!data.recent.events.length" variant="naked" size="sm" icon="i-lucide-history" title="No auth events yet" description="Sign-ins, sign-ups, and admin actions show here when they happen." />
+        <ConsoleEmpty v-if="!data.recent.events.length" variant="naked" size="sm" icon="i-lucide-history" title="No auth events yet" description="Sign-ins, sign-ups, and admin actions show here when they happen." />
       </ConsoleSection>
     </template>
     <p

@@ -26,6 +26,7 @@ import {
 import { describeConsoleSchemaFields, humanizeConsoleFieldIssues } from "../client/schema-form";
 import { useConsoleDocumentSessions } from "../client/presence";
 import { useConsoleToast } from "../client/toast";
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
@@ -472,14 +473,14 @@ onBeforeUnmount(() => {
       :error="error"
       :retry="() => load()"
     />
-    <UEmpty
+    <ConsoleEmpty
       v-if="!loading && !error && !items.length"
       class="m-4 flex-1 py-12"
       icon="i-lucide-file-text"
       :title="emptyState?.title ?? `No ${collection.label.toLowerCase()} yet`"
       :description="emptyState?.description ?? (collection.access.write ? 'Create the first document.' : 'Documents appear here when someone saves one.')"
       :actions="emptyState ? (emptyState.action ? [{ label: 'Clear filters', color: 'neutral', variant: 'outline', onClick: () => { search = ''; state = 'all'; filters = {} } }] : []) : collection.access.write ? [{ label: 'New document', icon: 'i-lucide-plus', onClick: create }] : []"
-    />
+     />
     <table v-if="items.length || loading" class="w-full table-fixed text-left" aria-label="Documents">
       <thead class="sticky top-0 z-10 bg-default text-xs text-muted shadow-[inset_0_-1px_0_var(--border)]">
         <tr class="h-9">
@@ -496,19 +497,19 @@ onBeforeUnmount(() => {
       <tbody class="divide-y divide-default">
         <template v-if="loading && !items.length">
           <tr v-for="index in 9" :key="index" class="h-18 sm:h-12" aria-hidden="true">
-            <td v-if="collection.access.publish" class="ps-4"><USkeleton class="size-4 animate-none" /></td>
+            <td v-if="collection.access.publish" class="ps-4"><div data-slot="skeleton" aria-hidden="true" class="size-4 animate-none" /></td>
             <td class="px-2 py-2 sm:py-1.5">
               <div class="mb-1 h-4">
                 <span v-if="index === 1" class="text-xs text-muted">Loading documents…</span>
-                <USkeleton v-else class="h-4 w-2/3 animate-none" />
+                <div v-else data-slot="skeleton" aria-hidden="true" class="h-4 w-2/3 animate-none" />
               </div>
-              <USkeleton class="h-3 w-1/3 animate-none" />
-              <USkeleton class="mt-1 h-4 w-16 animate-none sm:hidden" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-3 w-1/3 animate-none" />
+              <div data-slot="skeleton" aria-hidden="true" class="mt-1 h-4 w-16 animate-none sm:hidden" />
             </td>
-            <td class="hidden px-2 sm:table-cell"><USkeleton class="h-3 w-16 animate-none" /></td>
-            <td v-if="tagField" class="hidden px-2 lg:table-cell"><USkeleton class="h-3 w-12 animate-none" /></td>
-            <td v-if="dateField" class="hidden px-2 md:table-cell"><USkeleton class="h-3 w-16 animate-none" /></td>
-            <td class="hidden px-4 sm:table-cell"><USkeleton class="ms-auto h-3 w-12 animate-none" /></td>
+            <td class="hidden px-2 sm:table-cell"><div data-slot="skeleton" aria-hidden="true" class="h-3 w-16 animate-none" /></td>
+            <td v-if="tagField" class="hidden px-2 lg:table-cell"><div data-slot="skeleton" aria-hidden="true" class="h-3 w-12 animate-none" /></td>
+            <td v-if="dateField" class="hidden px-2 md:table-cell"><div data-slot="skeleton" aria-hidden="true" class="h-3 w-16 animate-none" /></td>
+            <td class="hidden px-4 sm:table-cell"><div data-slot="skeleton" aria-hidden="true" class="ms-auto h-3 w-12 animate-none" /></td>
           </tr>
         </template>
         <tr

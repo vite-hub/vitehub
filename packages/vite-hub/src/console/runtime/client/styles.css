@@ -17,6 +17,7 @@
 @import "@vite-hub/kit/styles/default.scoped.css" layer(kit);
 @import "./button.css";
 @import "./tooltip.css";
+@import "./skeleton.css";
 @source "../components";
 @source "../../app.config.ts";
 

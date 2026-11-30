@@ -13,6 +13,7 @@ import { queryText, useConsoleQuery } from "../client/route-query";
 import { consoleMountBase, consoleMountPath, encodeAgentRouteParam } from "../console-route";
 import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import { rememberConsoleSection } from "../sections";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
@@ -437,9 +438,9 @@ onBeforeUnmount(() => {
       <div v-else class="flex min-h-0 flex-1 flex-col md:flex-row">
         <nav class="flex max-h-[40vh] min-h-0 shrink-0 flex-col gap-1 overflow-y-auto border-b border-default p-2 md:max-h-none md:w-80 md:border-r md:border-b-0" aria-label="Channels and threads">
           <template v-if="channelsLoading && !channels.length">
-            <USkeleton v-for="index in 4" :key="index" class="my-0.5 h-10 rounded-md" />
+            <div v-for="index in 4" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-10 rounded-md" />
           </template>
-          <UEmpty v-else-if="!channels.length" variant="naked" size="xs" icon="i-lucide-message-square" title="No Channels yet" />
+          <ConsoleEmpty v-else-if="!channels.length" variant="naked" size="xs" icon="i-lucide-message-square" title="No Channels yet" />
           <template v-else>
             <div
               v-for="entry in channels"
@@ -472,12 +473,12 @@ onBeforeUnmount(() => {
               placeholder="Filter threads…"
               aria-label="Filter threads"
             />
-            <UEmpty v-if="!selected.conversations" variant="naked" size="xs" icon="i-lucide-messages-square" title="No threads to show" description="This Channel keeps its own history and has no conversation per thread." />
+            <ConsoleEmpty v-if="!selected.conversations" variant="naked" size="xs" icon="i-lucide-messages-square" title="No threads to show" description="This Channel keeps its own history and has no conversation per thread." />
             <template v-else-if="threadsLoading && !threads.length">
-              <USkeleton v-for="index in 4" :key="index" class="my-0.5 h-10 rounded-md" />
+              <div v-for="index in 4" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-10 rounded-md" />
             </template>
             <template v-else-if="threads.length">
-              <UEmpty
+              <ConsoleEmpty
                 v-if="!visibleThreads.length"
                 variant="naked"
                 size="xs"
@@ -485,7 +486,7 @@ onBeforeUnmount(() => {
                 :title="`No loaded thread matches “${threadSearch.trim()}”`"
                 description="The search checks only the threads that loaded."
                 :actions="[{ label: 'Clear search', variant: 'ghost', onClick: clearThreadSearch }]"
-              />
+               />
               <button
                 v-for="thread in visibleThreads"
                 :key="thread.thread"
@@ -504,7 +505,7 @@ onBeforeUnmount(() => {
               </button>
               <Button v-if="threadsCursor" class="mt-1 self-start" data-variant="ghost" data-size="sm" :disabled="threadsLoading" :aria-busy="threadsLoading || undefined" @click="loadThreads('append')"><Icon v-if="threadsLoading" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Load more</span></Button>
             </template>
-            <UEmpty v-else variant="naked" size="xs" icon="i-lucide-messages-square" title="No conversations yet" description="A thread shows here after an Agent answers in it." />
+            <ConsoleEmpty v-else variant="naked" size="xs" icon="i-lucide-messages-square" title="No conversations yet" description="A thread shows here after an Agent answers in it." />
           </template>
         </nav>
 
@@ -530,10 +531,10 @@ onBeforeUnmount(() => {
             :title="`Chat with ${channelLabel(selected)}`"
           />
           <div v-if="messagesLoading && !messages.length" class="grid gap-3 p-4" aria-busy="true">
-            <USkeleton v-for="index in 5" :key="index" class="h-12" :class="index % 2 ? 'w-2/3' : 'ms-auto w-1/2'" />
+            <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="h-12" :class="index % 2 ? 'w-2/3' : 'ms-auto w-1/2'" />
           </div>
           <div v-else-if="selected && !selectedThread && !selected.simulator && deliveriesLoading && !deliveries.length" class="grid gap-2 p-4" aria-busy="true">
-            <USkeleton v-for="index in 5" :key="index" class="h-10" />
+            <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="h-10" />
           </div>
           <section v-else-if="selected && !selectedThread && !selected.simulator && deliveries.length" class="flex min-h-0 flex-1 flex-col overflow-y-auto p-4" aria-label="Received messages">
             <h2 class="mb-2 text-sm font-medium">Received messages</h2>
@@ -555,15 +556,15 @@ onBeforeUnmount(() => {
             fix="Define a Channel in `server/channels` with an adapter from `vite-hub/channels/adapters`, and list its name in the Agent."
             :docs="consoleEmptyDocs('channels')"
           />
-          <UEmpty
+          <ConsoleEmpty
             v-else-if="sendOnly || (!selectedThread && !selected?.simulator)"
             variant="naked"
             class="flex-1 py-16"
             icon="i-vitehub-channels"
             :title="sendOnly ? 'Send-only Channel' : selected ? 'Choose a thread' : 'Choose a Channel'"
             :description="sendOnly ? 'This Channel does not receive messages.' : `Read a whole conversation from the provider history, the transcripts, and the Agent's runs, then download it.`"
-          />
-          <UEmpty v-else-if="selectedThread && !messages.length" variant="naked" class="flex-1 py-16" icon="i-lucide-message-square-off" title="No messages found" description="The provider and the transcripts have nothing for this thread." />
+           />
+          <ConsoleEmpty v-else-if="selectedThread && !messages.length" variant="naked" class="flex-1 py-16" icon="i-lucide-message-square-off" title="No messages found" description="The provider and the transcripts have nothing for this thread." />
           <ol v-else-if="selectedThread" class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
             <li v-for="message in messages" :key="message.id">
               <ChatMessage :message="view(message)">

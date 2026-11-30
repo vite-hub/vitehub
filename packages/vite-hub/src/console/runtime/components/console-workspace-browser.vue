@@ -298,7 +298,7 @@ onBeforeUnmount(() => {
     <aside class="workspace-browser__tree" aria-label="Files">
       <ConsoleFileTree v-if="descriptor" :key="`${descriptor.revision}`" class="session-inspector__tree" :paths="descriptor.paths" :options="treeOptions" />
       <div v-else-if="loading" class="grid gap-1.5 p-3">
-        <USkeleton v-for="index in 6" :key="index" class="h-5 w-full" />
+        <div v-for="index in 6" :key="index" data-slot="skeleton" aria-hidden="true" class="h-5 w-full" />
       </div>
     </aside>
 

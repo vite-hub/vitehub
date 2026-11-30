@@ -69,6 +69,7 @@ import type { ConsoleDocumentSetup } from "../definitions";
 import type { ConsoleLivePerson, ConsoleLiveReset } from "../client/live";
 import type { ConsoleLocalVersion, ConsolePreviewView, ConsolePreviewViewport } from "../client/preview";
 import ConsoleConfirm from "./console-confirm.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
@@ -2239,7 +2240,7 @@ const menuItems = computed(() => [[
         :retry="load"
       />
       <ConsoleLoading v-else-if="loading" label="Loading document…" />
-      <UEmpty
+      <ConsoleEmpty
         v-else-if="missing"
         class="flex-1 py-16"
         variant="naked"
@@ -2247,8 +2248,8 @@ const menuItems = computed(() => [[
         :title="`This ${noun.toLowerCase()} does not exist`"
         description="It may have been deleted and published, or the id is wrong."
         :actions="[{ label: `Back to ${collection.label}`, to: listRoute() }]"
-      />
-      <UEmpty
+       />
+      <ConsoleEmpty
         v-else-if="deleted"
         class="flex-1 py-16"
         variant="naked"
@@ -2256,7 +2257,7 @@ const menuItems = computed(() => [[
         title="Deleted from the draft"
         description="It stays on the published site until you publish the deletion. Open History to restore an earlier version."
         :actions="[{ label: 'History', icon: 'i-lucide-history', variant: 'outline', onClick: () => (historyOpen = true) }]"
-      />
+       />
       <article v-else class="mx-auto w-full max-w-[52rem] px-6 pt-10 pb-8 sm:px-16 sm:pt-14">
         <UAlert
           v-if="local"
@@ -2474,7 +2475,7 @@ const menuItems = computed(() => [[
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto p-2">
         <nav v-if="panel === 'outline'" aria-label="Outline">
-          <UEmpty v-if="!outline.length" variant="naked" size="sm" icon="i-lucide-list-tree" title="No headings yet" description="Headings in the body show here." />
+          <ConsoleEmpty v-if="!outline.length" variant="naked" size="sm" icon="i-lucide-list-tree" title="No headings yet" description="Headings in the body show here." />
           <ol v-else class="grid">
             <li v-for="heading in outline" :key="`${heading.pos}`">
               <Button

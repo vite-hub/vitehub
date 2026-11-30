@@ -259,8 +259,8 @@ onBeforeUnmount(() => {
       </div>
       <ConsoleState v-if="error" :error="error" title="Couldn't load site access" :retry="load" />
       <div v-else-if="loading" class="vitehub-console-page grid gap-3" aria-busy="true">
-        <USkeleton class="h-5 w-40" />
-        <USkeleton v-for="index in 3" :key="index" class="h-14 w-full" />
+        <div data-slot="skeleton" aria-hidden="true" class="h-5 w-40" />
+        <div v-for="index in 3" :key="index" data-slot="skeleton" aria-hidden="true" class="h-14 w-full" />
       </div>
       <div v-else class="vitehub-console-page grid gap-8">
         <p class="text-pretty text-[13px] text-muted">
@@ -365,7 +365,7 @@ onBeforeUnmount(() => {
   <UModal v-model:open="phoneOpen" title="Link a phone" description="Scan the code with the phone's camera. The phone gets the page tools as you.">
     <template #body>
       <div class="grid justify-items-center gap-3">
-        <USkeleton v-if="phoneLoading || !phone" class="size-52" />
+        <div v-if="phoneLoading || !phone" data-slot="skeleton" aria-hidden="true" class="size-52" />
         <template v-else-if="phoneLeft > 0">
           <!-- eslint-disable-next-line vue/no-v-html -->
           <div class="size-52 rounded-lg bg-white p-2 text-black [&>svg]:size-full" role="img" aria-label="QR code of the link for your phone" v-html="qrCode(phone.url)" />

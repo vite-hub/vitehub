@@ -19,6 +19,7 @@ import ConsoleAccountSnippet from "./console-account-snippet.vue";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleAppLogo from "./console-app-logo.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import Icon from "./console-icon.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
@@ -260,7 +261,7 @@ async function link(): Promise<void> {
           </tbody>
         </table>
       </div>
-      <UEmpty
+      <ConsoleEmpty
         v-else
         variant="naked"
         class="py-16"
@@ -268,7 +269,7 @@ async function link(): Promise<void> {
         title="No matching apps"
         :description="`No app name or address contains “${filter.trim()}”.`"
         :actions="[{ label: 'Clear filter', color: 'neutral', variant: 'outline', onClick: () => { filter = ''; } }]"
-      />
+       />
       <ConsoleAccountUnlink v-if="unlinking" v-model:open="unlinkOpen" :project-id="unlinking.id" :name="name(unlinking)" />
       <ConsoleAccountRename v-if="renaming" v-model:open="renameOpen" :project-id="renaming.id" :label="renaming.label" :reported="reportedName(renaming)" />
     </section>

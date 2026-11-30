@@ -10,11 +10,6 @@ import ConsoleState from "../src/console/runtime/components/console-state.vue"
 import { consoleDiagnostic, type ConsoleDiagnosticCode } from "../src/console/runtime/diagnostics"
 import { buttonLabel } from "./console-button"
 
-// UEmpty as ConsoleState uses it: the title, the description, and the body.
-const UEmpty = defineComponent({
-  props: { description: String, title: String },
-  setup: (props, { attrs, slots }) => () => h("div", attrs, [h("h2", props.title), slots.description?.() ?? props.description, slots.body?.(), slots.actions?.()]),
-})
 // UAlert as the compact state uses it: the title, the description, and the actions.
 const UAlert = defineComponent({
   props: { description: String, title: String },
@@ -26,7 +21,7 @@ const UTooltip = defineComponent({ setup: (_props, { slots }) => () => slots.def
 function render(props: Record<string, unknown>, component: Component = ConsoleState as Component) {
   const root = new Window().document.createElement("div")
   const app = createApp(component, props)
-  app.component("UAlert", UAlert).component("UEmpty", UEmpty).component("UIcon", UIcon).component("UTooltip", UTooltip)
+  app.component("UAlert", UAlert).component("UIcon", UIcon).component("UTooltip", UTooltip)
   app.mount(root)
   const buttons = [...root.querySelectorAll("[data-slot=button]")].map(buttonLabel).filter(label => label !== null)
   return { app, buttons, root }

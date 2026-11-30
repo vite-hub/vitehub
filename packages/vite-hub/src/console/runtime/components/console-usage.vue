@@ -8,6 +8,7 @@ import * as v from "valibot";
 import { useRoute, useRouter } from "vue-router";
 import { encodeAgentRouteParam, resolveConsoleRouteName } from "../console-route";
 import { requestConsole, requestConsoleUsage } from "../client/request";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleUsageChart from "./console-usage-chart.vue";
@@ -547,14 +548,14 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
           <!-- The skeleton has the height of the numbers, so they do not push the page down when they arrive. -->
           <div v-if="loading && (!summary || (keptSummary && (section === 'sessions' || !summary.available)))" class="usage-headline" role="status" aria-label="Loading usage">
             <div v-for="index in 3" :key="index" class="grid gap-1.5">
-              <USkeleton class="h-3.5 w-16" />
-              <USkeleton class="h-10 w-28" />
-              <USkeleton class="h-3 w-20" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-3.5 w-16" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-10 w-28" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-3 w-20" />
             </div>
           </div>
 
           <template v-if="section === 'overview'">
-            <UEmpty v-if="summary && !keptSummary && !summary.available && summary.totals.invocationsAvailable" v-bind="emptyState" variant="naked" />
+            <ConsoleEmpty v-if="summary && !keptSummary && !summary.available && summary.totals.invocationsAvailable" v-bind="emptyState" variant="naked" />
             <template v-if="summary?.available">
               <!-- Big numbers with small labels. Each one picks the metric of the chart and the ranking below. -->
               <div class="usage-headline" role="group" aria-label="Usage metric">
@@ -709,7 +710,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                 </table>
               </div>
               <p v-if="!summary.sessions.length && !summary.totals.invocationsAvailable" class="py-6 text-sm text-muted" role="status">Session history is still loading…</p>
-              <UEmpty v-else-if="!summary.sessions.length" v-bind="emptyState" variant="naked" />
+              <ConsoleEmpty v-else-if="!summary.sessions.length" v-bind="emptyState" variant="naked" />
               <div v-if="summary.sessions.length || previousCursors.length" class="mt-3 flex items-center justify-between gap-3 text-xs text-muted">
                 <span>{{ summary.sessions.length ? `${previousCursors.length * 50 + 1}–${previousCursors.length * 50 + summary.sessions.length} of ${summary.sessionCount}` : `${summary.sessionCount} sessions` }}{{ summary.totals.invocationsAvailable ? '' : ' recorded' }}</span>
                 <div class="flex gap-1">

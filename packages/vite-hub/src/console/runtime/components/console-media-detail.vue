@@ -10,6 +10,7 @@ import { consoleBytes } from "../client/format";
 import { useConsoleToast } from "../client/toast";
 import { resolveConsoleRouteName } from "../console-route";
 import { consoleSectionRouteName } from "../sections";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsoleMediaCrops from "./console-media-crops.vue";
 import ConsoleMediaFocal from "./console-media-focal.vue";
 
@@ -259,8 +260,8 @@ const facts = computed(() => [
           <span class="min-w-0 flex-1">Couldn't find the documents that use this file.</span>
           <Button data-variant="ghost" data-size="xs" @click="loadUsage"><span data-slot="label">Try again</span></Button>
         </div>
-        <USkeleton v-else-if="!usage" class="h-7 w-2/3" />
-        <UEmpty v-else-if="!usage.length" variant="naked" size="xs" icon="i-lucide-file-text" title="Not used yet" description="A document that links or embeds this file shows here." />
+        <div v-else-if="!usage" data-slot="skeleton" aria-hidden="true" class="h-7 w-2/3" />
+        <ConsoleEmpty v-else-if="!usage.length" variant="naked" size="xs" icon="i-lucide-file-text" title="Not used yet" description="A document that links or embeds this file shows here." />
         <ul v-else class="grid gap-px">
           <li v-for="reference in usage" :key="`${reference.collection}/${reference.id}`">
             <RouterLink

@@ -11,6 +11,7 @@ import { queryChoice, queryInteger, queryText, useConsoleQuery } from "../client
 import { resolveConsoleRouteName } from "../console-route";
 import { rememberConsoleSection } from "../sections";
 import { consoleDatabaseNumericColumns, consoleDatabaseRequestQuery, consoleDatabaseRowFields, parseConsoleDatabase } from "./console-database-model";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
@@ -388,7 +389,7 @@ onBeforeUnmount(() => {
         </div>
         <nav class="vitehub-console__section-nav" :class="{ 'is-collapsed': collapsed }" aria-label="Database tables">
           <template v-if="loading && !database">
-            <USkeleton v-for="index in 5" :key="index" class="my-0.5 h-8 rounded-md" />
+            <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-8 rounded-md" />
           </template>
           <template v-else-if="database">
             <p v-if="!collapsed" class="vitehub-console__section-heading">Tables</p>
@@ -404,7 +405,7 @@ onBeforeUnmount(() => {
                 <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-start font-mono text-xs">{{ table.name }}</span>
               </button>
             </ConsoleTooltip>
-            <UEmpty v-if="!collapsed && !database.tables.length" variant="naked" size="xs" icon="i-lucide-table" title="No tables yet" description="Tables show here after a migration creates them." />
+            <ConsoleEmpty v-if="!collapsed && !database.tables.length" variant="naked" size="xs" icon="i-lucide-table" title="No tables yet" description="Tables show here after a migration creates them." />
           </template>
         </nav>
       </template>
@@ -433,8 +434,8 @@ onBeforeUnmount(() => {
 
       <ConsoleState v-if="error" :error="error" title="Couldn't load the database" :retry="loadDatabase" />
       <div v-else-if="loading && !database" class="grid content-start gap-2 p-4" aria-busy="true">
-        <USkeleton class="h-8 w-64" />
-        <USkeleton v-for="index in 8" :key="index" class="h-9 w-full" />
+        <div data-slot="skeleton" aria-hidden="true" class="h-8 w-64" />
+        <div v-for="index in 8" :key="index" data-slot="skeleton" aria-hidden="true" class="h-9 w-full" />
       </div>
 
       <main

@@ -134,10 +134,10 @@ function added(value: string | undefined): string {
         <!-- Two rows, GitHub and a passkey, the list of most accounts. -->
         <template v-if="!passkeys && !loadProblem">
           <li v-for="index in 2" :key="index" class="vitehub-account-list__row" aria-hidden="true">
-            <USkeleton class="vitehub-account-icon shrink-0" />
+            <div data-slot="skeleton" aria-hidden="true" class="vitehub-account-icon shrink-0" />
             <span class="grid flex-1 gap-1.5 py-0.5">
-              <USkeleton class="h-3.5 w-24" />
-              <USkeleton class="h-3 w-40" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-3.5 w-24" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-3 w-40" />
             </span>
           </li>
         </template>

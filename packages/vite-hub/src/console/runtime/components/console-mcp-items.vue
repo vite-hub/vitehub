@@ -4,6 +4,7 @@ import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 import { consoleMcpAccount, consoleMcpPromptSchema, consoleMcpToolHints, requestConsoleMcp } from "../client/mcp-client";
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import ConsoleMcpContent from "./console-mcp-content.vue";
 import ConsoleSchemaForm from "./console-schema-form.vue";
@@ -198,11 +199,11 @@ onBeforeUnmount(() => request?.abort());
       <div class="min-h-0 flex-1 overflow-y-auto p-2" :aria-busy="loading">
         <ConsoleState v-if="error" compact :error="error" :title="`Couldn't load the ${nouns[kind]}`" :retry="load" />
         <template v-else-if="loading && !items.length && !templates.length">
-          <USkeleton v-for="index in 6" :key="index" class="mb-1 h-11 w-full rounded-md" />
+          <div v-for="index in 6" :key="index" data-slot="skeleton" aria-hidden="true" class="mb-1 h-11 w-full rounded-md" />
         </template>
-        <UEmpty v-else-if="!items.length && !templates.length" variant="naked" size="xs" icon="i-lucide-inbox" :title="`No ${nouns[kind]}`" :description="`This server lists no ${nouns[kind]}.`" />
+        <ConsoleEmpty v-else-if="!items.length && !templates.length" variant="naked" size="xs" icon="i-lucide-inbox" :title="`No ${nouns[kind]}`" :description="`This server lists no ${nouns[kind]}.`" />
         <template v-else>
-          <UEmpty
+          <ConsoleEmpty
             v-if="!visibleItems.length && !visibleTemplates.length"
             variant="naked"
             size="xs"
@@ -210,7 +211,7 @@ onBeforeUnmount(() => request?.abort());
             :title="`No ${nouns[kind]} match “${filter}”`"
             description="Try another name."
             :actions="[{ label: 'Clear filter', variant: 'ghost', onClick: clearFilter }]"
-          />
+           />
           <ul class="grid gap-px">
             <li v-for="item in visibleItems" :key="keyOf(item)">
               <button
@@ -297,8 +298,8 @@ onBeforeUnmount(() => request?.abort());
               <span v-if="consoleMcpAccount(peer).secondary" class="truncate text-xs text-dimmed">{{ consoleMcpAccount(peer).secondary }}</span>
             </header>
             <div v-if="result.pending" class="grid gap-2" role="status" aria-label="Waiting for the server">
-              <USkeleton class="h-5 w-24" />
-              <USkeleton class="h-20 w-full" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-5 w-24" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-20 w-full" />
             </div>
             <ConsoleState v-else-if="result.error" compact :error="result.error" title="The request failed" />
             <ConsoleMcpContent v-else-if="result.outcome" :outcome="result.outcome" />

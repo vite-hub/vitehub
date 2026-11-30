@@ -10,6 +10,7 @@ import ConsoleActionButton from "./console-action-button.vue";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleDocsButton from "./console-docs-button.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
@@ -136,7 +137,7 @@ const fix = computed(() => {
       </ConsoleTooltip>
     </template>
   </UAlert>
-  <UEmpty
+  <ConsoleEmpty
     v-else
     :role="problem ? 'alert' : 'status'"
     :icon="stateIcon"
@@ -164,5 +165,5 @@ const fix = computed(() => {
         </ConsoleTooltip>
       </div>
     </template>
-  </UEmpty>
+  </ConsoleEmpty>
 </template>

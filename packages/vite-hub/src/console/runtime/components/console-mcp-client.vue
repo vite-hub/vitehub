@@ -7,6 +7,7 @@ import { useRoute, useRouter } from "vue-router";
 import { consoleMcpAccount, consoleMcpEndpoint, consoleMcpStatus, groupConsoleMcpConnections, requestConsoleMcp } from "../client/mcp-client";
 import { projectAppUrl } from "../client/project";
 import { rememberConsoleSection } from "../sections";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsoleMcpConnect from "./console-mcp-connect.vue";
 import ConsoleMcpConnectionView from "./console-mcp-connection.vue";
 import ConsolePageHeader from "./console-page-header.vue";
@@ -146,7 +147,7 @@ onBeforeUnmount(() => request?.abort());
     <template #default="{ collapsed }">
       <nav class="vitehub-console__section-nav" :class="{ 'is-collapsed': collapsed }" aria-label="MCP connections">
         <template v-if="loading && !overview">
-          <USkeleton v-for="index in 4" :key="index" class="my-0.5 h-11 rounded-md" />
+          <div v-for="index in 4" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-11 rounded-md" />
         </template>
         <template v-for="(group, index) in groups" v-else :key="group.url">
           <div v-if="collapsed && index > 0" class="vitehub-console__section-rule" />
@@ -187,7 +188,7 @@ onBeforeUnmount(() => request?.abort());
             </button>
           </ConsoleTooltip>
         </template>
-        <UEmpty v-if="!collapsed && overview && !groups.length" variant="naked" size="xs" icon="i-lucide-server" title="No servers yet" description="Connect to an MCP server to see its tools here." />
+        <ConsoleEmpty v-if="!collapsed && overview && !groups.length" variant="naked" size="xs" icon="i-lucide-server" title="No servers yet" description="Connect to an MCP server to see its tools here." />
       </nav>
     </template>
   </UDashboardSidebar>
@@ -221,8 +222,8 @@ onBeforeUnmount(() => request?.abort());
       <main class="min-h-0 flex-1 overflow-auto">
         <ConsoleState v-if="error" :error="error" title="Couldn't load MCP connections" :retry="load" />
         <div v-else-if="loading && !overview" class="mx-auto grid w-full max-w-xl gap-3 p-6" aria-busy="true">
-          <USkeleton class="h-6 w-56" />
-          <USkeleton class="h-16 w-full" />
+          <div data-slot="skeleton" aria-hidden="true" class="h-6 w-56" />
+          <div data-slot="skeleton" aria-hidden="true" class="h-16 w-full" />
         </div>
         <ConsoleState
           v-else

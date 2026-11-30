@@ -74,7 +74,7 @@ function editorRoute(name: string) {
         :actions="[{ label: 'Try again', icon: 'i-lucide-refresh-cw', variant: 'outline', onClick: () => emit('reload') }]"
       />
       <div v-else-if="firstLoad" class="grid gap-px">
-        <USkeleton v-for="index in 2" :key="index" class="h-14" />
+        <div v-for="index in 2" :key="index" data-slot="skeleton" aria-hidden="true" class="h-14" />
       </div>
       <ConsoleSection v-else title="Singletons" :count="singletons.length" description="Each is one document at a fixed path. It saves as a draft and publishes like any other document.">
         <!-- The list does not clip its rows, so the focus ring around a row stays visible. The end rows take its corners. -->

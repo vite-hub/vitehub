@@ -9,6 +9,7 @@ import { useConsoleToast } from "../client/toast";
 
 import type { ConsoleMediaClient, ConsoleMediaFile } from "../client/media-library";
 import ConsoleCodeText from "./console-code-text.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 
 /**
@@ -96,9 +97,9 @@ async function remove(name: string): Promise<void> {
 
 <template>
   <div class="grid gap-2">
-    <UEmpty v-if="!crops.length && !adding" variant="naked" size="xs" icon="i-lucide-crop" title="No crops yet">
+    <ConsoleEmpty v-if="!crops.length && !adding" variant="naked" size="xs" icon="i-lucide-crop" title="No crops yet">
       <template #description><ConsoleCodeText text="Add one for each layout that needs its own framing, such as `mobile` at 4:5." /></template>
-    </UEmpty>
+    </ConsoleEmpty>
     <MotionList v-if="crops.length" class="divide-y divide-default rounded-lg border border-default">
       <template #render="{ props, children }">
         <ul v-bind="props"><component :is="children" /></ul>

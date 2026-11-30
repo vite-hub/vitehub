@@ -29,6 +29,7 @@ import ConsoleAuthAction from "./console-auth-action.vue";
 import ConsoleAuthDetail from "./console-auth-detail.vue";
 import ConsoleAuthOverview from "./console-auth-overview.vue";
 import ConsoleAuthActivity from "./console-auth-activity.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
@@ -616,7 +617,7 @@ onBeforeUnmount(() => {
             </ul>
           </ConsoleSection>
           <ConsoleSection :level="3" title="Pending invitations" :count="selectedOrg.invitationsTotal">
-            <UEmpty v-if="!selectedOrg.invitationsTotal" variant="naked" size="sm" icon="i-lucide-mail" title="No pending invitations" description="An invitation shows here until the person accepts it or it expires." />
+            <ConsoleEmpty v-if="!selectedOrg.invitationsTotal" variant="naked" size="sm" icon="i-lucide-mail" title="No pending invitations" description="An invitation shows here until the person accepts it or it expires." />
             <ul class="space-y-3">
               <li v-for="invitation in selectedOrg.invitations" :key="invitation.id" class="text-sm">
                 <p>

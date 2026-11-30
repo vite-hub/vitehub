@@ -11,6 +11,7 @@ import { requestConsole } from "../client/request";
 import { queryChoice, querySelection, queryText, useConsoleQuery } from "../client/route-query";
 import { consoleClockTime, exactTimestamps } from "../client/format";
 import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
@@ -282,7 +283,7 @@ onBeforeUnmount(() => {
           <p v-if="loading && !entries.length" role="status" class="p-6 text-sm text-muted">
             Loading events…
           </p>
-          <UEmpty
+          <ConsoleEmpty
             v-else-if="!entries.length"
             role="status"
             variant="naked"
@@ -291,7 +292,7 @@ onBeforeUnmount(() => {
             :title="text || level !== 'all' ? 'No events match these filters' : 'No events yet'"
             :description="text || level !== 'all' ? 'Change the search or the level.' : 'Events show here when the application logs them.'"
             :actions="text || level !== 'all' ? [{ label: 'Clear filters', variant: 'ghost', onClick: clearFilters }] : undefined"
-          />
+           />
           <div v-bind="containerProps" class="min-h-0 flex-1 overflow-auto">
             <!-- The inset keeps the hover fill off the edges; data-focus-inset keeps the focus ring inside the scroller. -->
             <div v-bind="wrapperProps" class="px-1">
@@ -373,7 +374,7 @@ onBeforeUnmount(() => {
               <pre class="whitespace-pre-wrap break-all font-mono text-xs leading-4.5">{{ structuredData }}</pre>
             </ConsoleSection>
           </div>
-          <UEmpty v-else variant="naked" size="sm" icon="i-lucide-mouse-pointer-click" title="No event selected" description="Select an event to inspect its data." />
+          <ConsoleEmpty v-else variant="naked" size="sm" icon="i-lucide-mouse-pointer-click" title="No event selected" description="Select an event to inspect its data." />
         </DefineDetails>
         <aside
           aria-label="Event details"

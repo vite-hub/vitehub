@@ -195,10 +195,10 @@ async function copyRevealed(): Promise<void> {
         <p v-if="state && !state.off && !state.canReveal" class="text-xs text-muted">You see the names. Owners and admins of the team set and reveal values.</p>
         <ul class="vitehub-account-list">
           <li v-if="!state && !loadProblem" class="vitehub-account-list__row" aria-hidden="true">
-            <USkeleton class="vitehub-account-icon shrink-0" />
+            <div data-slot="skeleton" aria-hidden="true" class="vitehub-account-icon shrink-0" />
             <span class="grid flex-1 gap-1.5 py-0.5">
-              <USkeleton class="h-3.5 w-28" />
-              <USkeleton class="h-3 w-40" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-3.5 w-28" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-3 w-40" />
             </span>
           </li>
           <li v-if="state && !variables.length" class="vitehub-account-list__row text-sm text-muted">No values in {{ stage }} yet.</li>

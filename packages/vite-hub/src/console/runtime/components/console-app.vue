@@ -51,6 +51,7 @@ import ConsoleSessionActions from "./console-session-actions.vue";
 import type { ConsoleSessionRerun } from "./console-session-actions.vue";
 import ConsoleSessionInspector from "./console-session-inspector.vue";
 import ConsoleAgentSession from "./console-agent-session.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleUsage from "./console-usage.vue";
 import Icon from "./console-icon.vue";
@@ -1124,19 +1125,19 @@ onBeforeUnmount(() => {
                 aria-label="Loading session filters"
                 role="status"
               >
-                <USkeleton v-for="index in 4" :key="index" class="h-7" />
+                <div v-for="index in 4" :key="index" data-slot="skeleton" aria-hidden="true" class="h-7" />
               </div>
               <div v-else-if="capabilitiesError" class="p-2">
                 <ConsoleState compact :error="capabilitiesError" title="Could not load session filters" :retry="loadCapabilityIds" />
               </div>
-              <UEmpty
+              <ConsoleEmpty
                 v-else-if="!sessionFilterGroups.length"
                 variant="naked"
                 size="xs"
                 icon="i-lucide-list-filter"
                 title="No filter values yet"
                 description="Sessions record their Capabilities and who triggered them."
-              />
+               />
               <UCommandPalette
                 v-else
                 by="id"
@@ -1259,14 +1260,14 @@ onBeforeUnmount(() => {
           <div
             class="grid grid-cols-[1rem_minmax(0,1fr)] gap-x-2 gap-y-2 rounded-md px-2 py-2.5"
           >
-            <USkeleton class="mt-0.5 size-4" />
+            <div data-slot="skeleton" aria-hidden="true" class="mt-0.5 size-4" />
             <div class="grid min-w-0 gap-2">
               <div class="flex items-center justify-between gap-3">
-                <USkeleton class="h-3 w-16" />
-                <USkeleton class="h-3 w-14" />
+                <div data-slot="skeleton" aria-hidden="true" class="h-3 w-16" />
+                <div data-slot="skeleton" aria-hidden="true" class="h-3 w-14" />
               </div>
-              <USkeleton class="h-4 w-full" />
-              <USkeleton class="h-3 w-2/3" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-4 w-full" />
+              <div data-slot="skeleton" aria-hidden="true" class="h-3 w-2/3" />
             </div>
           </div>
         </div>
@@ -1303,12 +1304,13 @@ onBeforeUnmount(() => {
             </div>
           </template>
           <template #empty
-            ><UEmpty
+            ><ConsoleEmpty
               v-if="activeFilterCount || sessionSearch.trim()"
               class="px-4"
               icon="i-lucide-message-square-more"
               title="No matching sessions"
-              :actions="[{ label: 'Clear filters', onClick: clearSessionSearchAndFilters }]" /><ConsoleState
+              :actions="[{ label: 'Clear filters', onClick: clearSessionSearchAndFilters }]"
+             /><ConsoleState
               v-else
               section="agents"
               icon="i-lucide-message-square-more"

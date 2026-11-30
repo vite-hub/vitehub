@@ -202,7 +202,7 @@ onBeforeUnmount(() => {
     </ConsoleSidebarItem>
 
     <template v-if="!navigation && !navigationFailed">
-      <USkeleton v-for="index in 5" :key="index" class="mx-[0.5625rem] my-2 size-[1.125rem] shrink-0 rounded-sm" />
+      <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="mx-[0.5625rem] my-2 size-[1.125rem] shrink-0 rounded-sm" />
     </template>
     <ConsoleSidebarItem v-if="navigationFailed && !navigation && !signedOut" label="Retry loading primitives" icon="i-lucide-refresh-cw" @click="loadNavigation" />
 

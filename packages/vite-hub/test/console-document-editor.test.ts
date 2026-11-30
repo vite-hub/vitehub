@@ -96,7 +96,7 @@ const stubs = {
   UModal,
   ConsoleTooltip: { template: "<slot />" },
   UFieldGroup: { template: "<slot />" },
-  UDropdownMenu: true, UEmpty: true, UFormField: true, UInputDate: true, UInputTime: true,
+  UDropdownMenu: true, UFormField: true, UInputDate: true, UInputTime: true,
 }
 
 async function mountEditor(published: () => Promise<ConsoleDocument | null>, initial = draft) {
@@ -802,7 +802,7 @@ describe("Local only edits on the third review", () => {
       await flushPromises()
 
       // The editor, its banner, and the editing menu stay, instead of the empty state that hid them.
-      expect(wrapper.findComponent({ name: "UEmpty" }).exists()).toBe(false)
+      expect(wrapper.find("[data-slot=empty]").exists()).toBe(false)
       expect(wrapper.getComponent({ name: "ConsoleSchemaForm" }).props("modelValue")).toEqual(privateEdit)
       expect(wrapper.getComponent({ name: "ConsoleMarkdownEditor" }).props("modelValue")).toBe("PRIVATE body")
       expect(wrapper.text()).toContain("The shared draft was deleted after your local edits started")
