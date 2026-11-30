@@ -165,9 +165,9 @@ Read the defaults in your components with `useViteHubUI()`.
 
 The parts render a few components by Nuxt UI's names, such as `UButton`, `UModal`, and `UTooltip`. By default these are ui-sdk components, which load on the first render of a part. A Nuxt UI app keeps Nuxt UI's look when it passes the Nuxt UI components. `@nuxt/ui/vue-plugin` registers no components, so pass them by name:
 
-Register overrides in a Nuxt app plugin instead of installing ViteHub's Vue plugin a second time. This preserves the runtime defaults, icons, and motion settings.
+Register overrides in `app/plugins/vitehub-ui.ts` instead of installing ViteHub's Vue plugin a second time. This preserves the runtime defaults, icons, and motion settings.
 
-```ts [nuxt/components/plugins/vitehub-ui.ts]
+```ts [nuxt/app/plugins/vitehub-ui.ts]
 import { defineNuxtPlugin } from "nuxt/app";
 import { defineAsyncComponent } from "vue";
 
