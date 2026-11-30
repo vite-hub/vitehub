@@ -26,7 +26,7 @@ A production build with `auth: false` fails with `VITE_HUB_B0022`, even when `au
 ## Write authorize
 
 ::copy-prompt
-Add a `console.authorize` file to this app that gives Console owners and admins every section and other callers only the sections they need. Follow https://vitehub.dev/docs/console/access#write-authorize
+Set `console.authorize` to grant signed callers only the sections they need, including full access for owners and admins only if the app policy allows it, and keep other access settings. Follow https://vitehub.dev/docs/console/access#write-authorize
 ::
 
 A signed caller gets every section until you set `console.authorize`:

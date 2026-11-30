@@ -6,9 +6,24 @@ description: "Pass Evlog options through the ViteHub logs option, log browser er
 icon: i-lucide-logs
 ---
 
+## Turn on Logs
+
+Logs has two modes. Pick one in the ViteHub options of the app:
+
+- `logs: true` captures the events of the dev server in memory. Use it in development. See [Get started](/docs/logs/get-started).
+- `logs: { source: './server/logs.ts' }` reads the events of the log backend that you already use. Use it in production. See [Read an existing backend](#read-an-existing-backend).
+
+The Logs section of the Console shows the events of either mode. Without `logs`, it asks you to connect a log source.
+
 ## Evlog options
 
-Logs reads Evlog events. Pass native Evlog options under `observability.evlog`:
+::copy-prompt
+Enable ViteHub Logs in this app with `logs: true` and Evlog for local capture in development, or set `logs.source` to a `LogSource` module to read a backend the app already uses. Follow https://vitehub.dev/docs/logs/configure#evlog-options
+::
+
+Use `logs: true` to [capture local events in development](/docs/logs/get-started) without a log backend. To read logs from a backend you already use, [set `logs.source`](#read-an-existing-backend) instead.
+
+Pass native Evlog options under `observability.evlog`:
 
 ```ts fragment
 logs: true,

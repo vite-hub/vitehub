@@ -107,7 +107,7 @@ function describeRealtimeDefinitionSource(parse: typeof parseSync, file: string,
   let object: ESTree.ObjectExpression | undefined
   let builder: string | undefined
   try {
-    const program = parse(file, source).program
+    const program = parse(file, source, { preserveParens: false }).program
     object = findDefinitionObject(program)
     const exported = program.body.find(statement => statement.type === "ExportDefaultDeclaration")
     builder = exported?.type === "ExportDefaultDeclaration" ? calleeName(exported.declaration) : undefined

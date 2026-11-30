@@ -2920,12 +2920,13 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     if (config.command !== "serve" || cliDiscovery || !normalizeAgentOptions(agent)) return
     const server = {}
     const emulate = agent?.models?.emulate
+    const fallback = emulate === undefined && !process.env.AI_GATEWAY_API_KEY
     let acquiring: Promise<string | undefined> | undefined
     let released: Promise<void> | undefined
     const release = () => released ??= import("./internal/model-emulation-dev.ts").then(({ releaseDevModelEmulator }) => releaseDevModelEmulator(server, config.root))
     const acquire = async () => {
       const { acquireDevModelEmulator } = await import("./internal/model-emulation-dev.ts")
-      const url = await acquireDevModelEmulator(server, config.root, emulate, config.logger)
+      const url = await acquireDevModelEmulator(server, config.root, emulate, config.logger, fallback)
       // The miniflare dev runner gives the Worker its Wrangler vars, not process.env.
       const nitro = nitroInstance
       if (url && nitro?.options.dev && (nitro.options.devServer?.runner || process.env.NITRO_DEV_RUNNER) === "miniflare") {
@@ -2935,7 +2936,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         // inherit the top-level vars. When the inline config does not define that environment, the runner reads its top level.
         const environment = cloudflare.wranglerEnv ?? process.env.CLOUDFLARE_ENV
         const scope = (environment && wrangler.env?.[environment]) || wrangler
-        scope.vars = { ...scope.vars, VITEHUB_MODELS: "emulate", VITEHUB_EMULATE_URL: url }
+        scope.vars = { ...scope.vars, ...(fallback ? { VITEHUB_DEV_MODEL_FALLBACK_URL: url } : { VITEHUB_MODELS: "emulate", VITEHUB_EMULATE_URL: url }) }
       }
       return url
     }
@@ -3973,7 +3974,7 @@ export async function contributeAgentPageRealtime(context: { directory: string }
   await writeFileIfChanged(handler, [
     "// A room for each page that `connectPage()` joins, kept per person: the Agent's `page()` Capability asks the one",
     "// browser in the room of the run's own person. Pages need no sign-in, so the definition is public.",
-    "export default { access: \"public\", document: false, requests: true, scope: \"user\" }",
+    "export default /** @type {const} */ ({ access: \"public\", document: false, requests: true, scope: \"user\" })",
     "",
   ].join("\n"))
   return { definitions: [{ handler, name: pageRealtimeDefinition }] }

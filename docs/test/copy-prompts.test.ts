@@ -3,8 +3,14 @@ import { resolve } from "node:path";
 import { createDocsParser, toRawMarkdown } from "@vite-hub/docs/server";
 import { agentPromptProblems } from "@vite-hub/ui";
 import { describe, expect, it } from "vitest";
+import { consolePrimitives } from "../../packages/vite-hub/src/console/runtime/sections";
 
 type Node = Awaited<ReturnType<ReturnType<typeof createDocsParser>>>["nodes"][number];
+
+interface PromptModule {
+  promptSamples: Record<string, readonly (readonly unknown[])[]>;
+  [name: string]: unknown;
+}
 
 const docsRoot = resolve(import.meta.dirname, "../content/docs");
 const consoleSource = resolve(import.meta.dirname, "../../packages/vite-hub/src/console");
@@ -68,11 +74,18 @@ function consoleSourceLinks(): string[] {
   });
 }
 
-function consoleSetupPages(): string[] {
-  const sections = readFileSync(resolve(consoleRuntime, "sections.ts"), "utf8");
-  const setups = [...sections.matchAll(/primitive\("[^"]+", "[^"]+", [^,]+, "([^"]+)", "[^"]*"(?:, \{([^}]*)\})?\)/g)]
-    .map(([, slug, options]) => `https://vitehub.dev/docs/${options?.match(/setup: "([^"]+)"/)?.[1] ?? `${slug}/get-started`}`);
-  return [...new Set([...setups, ...consoleSourceLinks()].map(url => new URL(url).pathname.replace(/\/$/, "")))]
+async function consoleSetupPages(): Promise<string[]> {
+  const modules = globSync("client/prompts/*.ts", { cwd: consoleRuntime });
+  const prompts = await Promise.all(modules.map(async (file) => {
+    const module = await import(new URL(`../../packages/vite-hub/src/console/runtime/${file}`, import.meta.url).href) as PromptModule;
+    return Object.entries(module.promptSamples).flatMap(([name, samples]) => {
+      const build = module[name];
+      if (typeof build !== "function") throw new TypeError(`${file} has samples for ${name}, which it does not export as a function.`);
+      return samples.map(input => String(build(...input)).split(" ").at(-1)!);
+    });
+  }));
+  const links = [...consolePrimitives.map(({ setup }) => setup), ...prompts.flat(), ...consoleSourceLinks()];
+  return [...new Set(links.map(link => new URL(link).pathname.replace(/\/$/, "")))]
     .filter(page => page !== "/docs")
     .sort();
 }
@@ -92,14 +105,15 @@ describe("docs Copy prompt blocks", () => {
       "cli/project.md",
       "comments/configure.md",
       "console/get-started.md",
+      "queue/get-started.md",
     ]));
     expect(blocks.length).toBeGreaterThanOrEqual(5);
   });
 
-  it("has a block on each page that Console source links, except reference pages without app steps", () => {
-    const pages = consoleSetupPages();
+  it("has a block on each page that Console links, except reference pages without app steps", async () => {
+    const pages = await consoleSetupPages();
     expect(pages.length).toBeGreaterThanOrEqual(20);
-    const withPrompt = new Set(files.map(pagePath));
+    const withPrompt = new Set(blocks.map(({ file }) => pagePath(file)));
     const missing = pages.filter(page => !referencePagesWithoutAppSteps.has(page) && !withPrompt.has(page));
     expect(missing).toEqual([]);
     for (const page of pages) expect(docsFile(page), `${page} is not a file in docs/content/docs`).toBeDefined();

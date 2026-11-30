@@ -9,7 +9,7 @@ navigation.kind: Guides
 
 `gitlab()` and `forgejo()` start an Agent from pull request events. A GitLab merge request counts as a pull request, and its `iid` is the number, also in nested groups.
 
-These Channels work like [`github()`](/docs/agents/channels#reconcile-github-pull-requests) for filters, mentions, reconcile triggers, replies, commit statuses, and activity comments. `pullRequest.read(invocation)` returns the request. Its `provider` is `gitlab` or `forgejo`, and `instance` names the Forge instance.
+These Channels work like [`github()`](/docs/agents/github-pull-requests#reconcile-github-pull-requests) for filters, mentions, reconcile triggers, replies, commit statuses, and activity comments. `pullRequest.read(invocation)` returns the request. Its `provider` is `gitlab` or `forgejo`, and `instance` names the Forge instance.
 
 ## Add a Channel
 
@@ -41,9 +41,9 @@ Choose what starts a run:
 
 Only GitLab sends `ready_for_review`. Forgejo has no draft-to-ready event, so `forgejo()` rejects it in `reconcile.events`.
 
-`github()` also acts on reconcile runs when a person pushes to the branch or closes the pull request, with `reconcile.headMoves`. `gitlab()` and `forgejo()` do not: they do not pass `closed` events to the trigger, and they cannot always tell a bot push from a person's push. See [When the branch moves or the pull request closes](/docs/agents/channels#when-the-branch-moves-or-the-pull-request-closes).
+`github()` also acts on reconcile runs when a person pushes to the branch or closes the pull request, with `reconcile.headMoves`. `gitlab()` and `forgejo()` do not: they do not pass `closed` events to the trigger, and they cannot always tell a bot push from a person's push. See [When the branch moves or the pull request closes](/docs/agents/github-pull-requests#when-the-branch-moves-or-the-pull-request-closes).
 
-`pullRequest.ci` is `'report'` (default) or `'wait'`, as on GitHub. See [Hosted CI](/docs/agents/channels#hosted-ci).
+`pullRequest.ci` is `'report'` (default) or `'wait'`, as on GitHub. See [Hosted CI](/docs/agents/github-pull-requests#hosted-ci).
 
 The final reply is a pull request comment. `pullRequest.reply: false` turns it off. Delivery effects can add reactions, edit the triggering comment, or report commit statuses. `statusContext` defaults to `ViteHub Agent`. `activity: true` keeps one comment with session links and status, owned by the authenticated account.
 

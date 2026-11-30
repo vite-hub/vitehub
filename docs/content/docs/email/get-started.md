@@ -19,7 +19,7 @@ In this tutorial, you send a real welcome email from an API route through Resend
 ## Install the email dependencies
 
 :::copy-prompt
-Add ViteHub Email to this app with the Resend driver, and ask me for the Resend API key when you need it. Follow https://vitehub.dev/docs/email/get-started#install-the-email-dependencies
+Add ViteHub Email to this app with the Resend driver, and ask me to set `RESEND_API_KEY` in the server terminal without sharing its value in chat or tool logs. Follow https://vitehub.dev/docs/email/get-started#install-the-email-dependencies
 :::
 
 Install the Email package, which includes the Resend driver.

@@ -38,7 +38,7 @@ While the endpoint takes unsigned calls, a request gets `403` with `CONSOLE_LOOP
 ## Share a development server
 
 ::copy-prompt
-Remove `console.auth` from this app and set a `VITEHUB_CONSOLE_KEY_<NAME>` on its dev server before I share it through a tunnel or proxy. Follow https://vitehub.dev/docs/console/development#share-a-development-server
+Make this dev server take only signed Console calls before I share it through a tunnel or proxy: remove `console.auth` and set a `VITEHUB_CONSOLE_KEY_<NAME>` in its environment. Follow https://vitehub.dev/docs/console/development#share-a-development-server
 ::
 
 A tunnel or reverse proxy on this machine, such as `cloudflared`, `ngrok`, `tailscale serve`, `ssh -R` or Caddy, also connects from `127.0.0.1`, and an unsigned dev server trusts whoever reaches it. To share one, remove `console.auth` and set a `VITEHUB_CONSOLE_KEY_<NAME>` on it so it takes only [signed calls](/docs/console/signed-requests#sign-calls-to-a-development-server).

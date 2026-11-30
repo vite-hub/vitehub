@@ -10,11 +10,14 @@ import { consoleAppIdentity } from "../client/app-identity";
 import { consoleAuthorAvatarUrl, consoleCommentsSiteUrl } from "../client/project-link";
 import { accountProjectPath, canManageConsoleProjects, consoleProjectDisplayName, linkAccountProject, openAccountProject, showConsoleAccountPage, useConsoleProjects } from "../client/project-session";
 import { consoleProjectHost, consoleProjectTarget } from "../client/projects";
+import { consoleLinkPrompt } from "../client/prompts/link";
 import ConsoleAccountRename from "./console-account-rename.vue";
 import { useConsoleToast } from "../client/toast";
+import ConsoleAccountLinkKind from "./console-account-link-kind.vue";
 import ConsoleAccountSnippet from "./console-account-snippet.vue";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleAppLogo from "./console-app-logo.vue";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import Icon from "./console-icon.vue";
 
@@ -93,7 +96,8 @@ function appActions(app: ConsoleAccountProject): DropdownMenuItem[][] {
 }
 
 const url = ref("");
-const commentsOnly = shallowRef(false);
+const kind = ref<"app" | "site">("app");
+const linkPrompt = consoleLinkPrompt();
 const busy = ref(false);
 const problem = ref<string>();
 
@@ -154,7 +158,7 @@ async function link(): Promise<void> {
   busy.value = true;
   problem.value = undefined;
   try {
-    await linkAccountProject(url.value, undefined, commentsOnly.value ? "site" : undefined);
+    await linkAccountProject(url.value, undefined, kind.value === "site" ? "site" : undefined);
   }
   catch (error) {
     problem.value = error instanceof Error ? error.message : "Try again.";
@@ -287,17 +291,19 @@ async function link(): Promise<void> {
           <div class="vitehub-account-step__body">
             <h3 class="vitehub-account-step__title"><span class="sr-only">{{ stepLabel(1, steps[1].done) }} </span>Link an app</h3>
             <p v-if="!steps[1].done" class="vitehub-account-step__text">
-              <template v-if="manage">{{ commentsOnly ? "Enter the URL of the site you want to review." : "Enable Console access, deploy your app, then enter its URL." }}</template>
+              <template v-if="manage">{{ kind === "site" ? "Enter the URL of the site you want to review. The Console then shows the script for its pages." : "Turn on the Console in your app and deploy it, then enter its URL." }}</template>
               <template v-else>Only owners and admins of {{ teamName }} link apps. Ask one of them to link yours.</template>
             </p>
             <template v-if="active === 'link' && manage">
-              <ConsoleAccountSnippet v-if="!commentsOnly" class="vitehub-account-step__wide" />
+              <ConsoleAccountLinkKind v-model="kind" class="vitehub-account-step__wide sm:max-w-sm" />
+              <ConsoleCopyPrompt v-if="kind === 'app'" :prompt="linkPrompt" class="vitehub-account-step__wide">
+                <ConsoleAccountSnippet />
+              </ConsoleCopyPrompt>
               <form class="vitehub-account-step__wide grid gap-1.5" @submit.prevent="link">
                 <div class="flex flex-wrap gap-2">
-                  <UInput v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" aria-label="App URL" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="min-w-0 flex-1 basis-56" />
-                  <UButton type="submit" icon="i-lucide-link" :label="commentsOnly ? 'Register site' : 'Link app'" class="justify-center max-sm:w-full" :loading="busy" />
+                  <UInput v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" :aria-label="kind === 'site' ? 'Site URL' : 'App URL'" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="min-w-0 flex-1 basis-56" />
+                  <UButton type="submit" icon="i-lucide-link" :label="kind === 'site' ? 'Register site' : 'Link app'" class="justify-center max-sm:w-full" :loading="busy" />
                 </div>
-                <UCheckbox v-model="commentsOnly" label="Hosted Comments only" />
                 <p v-if="problem" id="vitehub-home-link-problem" role="alert" class="text-[13px] text-error">{{ problem }}</p>
               </form>
             </template>
@@ -400,12 +406,10 @@ async function link(): Promise<void> {
 
 .vitehub-account-invite {
   align-items: center;
-  border-top: 1px solid var(--border);
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
   margin-top: 2rem;
-  padding-top: 1.25rem;
 }
 
 /* On a phone, the code and the form use the width under the step number too, so the open step has no rail. */
