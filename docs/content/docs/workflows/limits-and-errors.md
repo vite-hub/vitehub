@@ -191,6 +191,6 @@ ViteHub makes the token from the Workflow name, the run id, and the call order (
 
 ## Production checks
 
-Use Queue when background delivery is enough. Use Workflow when you must inspect run state, resume work, or run several steps over time.
+Use Queue when background delivery is enough. Use Workflow when you must inspect run state, resume work, or run several steps over time. To limit how many runs of a Workflow execute at the same time, set [`concurrency`](/docs/workflows/configure#limit-runs-at-once) on the Workflow, not on the Queue that starts it.
 
 Keep credentials and database URLs in Server Env. Hosted providers may need their own state storage or deploy setup.
