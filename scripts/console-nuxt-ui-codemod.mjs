@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 
-import { parse } from "vue/compiler-sfc"
+import { babelParse, parse } from "vue/compiler-sfc"
 
 const root = join(import.meta.dirname, "..")
 const consoleDir = join(root, "packages/vite-hub/src/console/runtime")
@@ -58,6 +58,33 @@ function codeAttribute(name, code) {
   if (literal) return `${name}="${escapeAttribute(literal[1])}"`
   if (code === "true") return name
   return `:${name}="${escapeAttribute(code)}"`
+}
+
+function linkTag(to, href, external) {
+  if (href) return "a"
+  const forceExternal = external && (!external.bound || external.code === "true")
+  if (external?.bound && !forceExternal && external.code !== "false") throw new Skip("cannot classify bound `external`")
+
+  let destination = to.value
+  if (to.bound) {
+    let expression
+    try {
+      expression = babelParse(`(${to.code})`, { plugins: ["typescript"] }).program.body[0].expression
+    }
+    catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      throw new Skip("cannot classify bound `to`")
+    }
+    if (expression?.type === "ObjectExpression") {
+      if (forceExternal) throw new Skip("route object with `external`")
+      return "RouterLink"
+    }
+    if (expression?.type === "StringLiteral") destination = expression.value
+    else if (!forceExternal) throw new Skip("cannot classify bound `to`")
+  }
+  if (forceExternal || /^(?:[a-z][\w+.-]*:|\/\/)/i.test(destination ?? "")) return "a"
+  if (!destination) throw new Skip("empty `to`")
+  return "RouterLink"
 }
 
 function slotsOf(node, source) {
@@ -134,7 +161,7 @@ function buttonMapper(node, context) {
   const disabledProp = take("disabled")
   const squareProp = take("square")
   const blockProp = take("block")
-  const toProp = take("to") ?? take("href")
+  const toProp = take("to")
   const hrefProp = take("href")
   const externalProp = take("external")
   const targetProp = take("target")
@@ -146,7 +173,7 @@ function buttonMapper(node, context) {
   const classProp = take("class")
   const boundClassProp = take(":class")
   const slotProp = take("dataSlot")
-  if (hrefProp) throw new Skip("both `to` and `href`")
+  if (toProp && hrefProp) throw new Skip("both `to` and `href`")
 
   let labelClass
   if (uiProp) {
@@ -165,11 +192,13 @@ function buttonMapper(node, context) {
     if (name !== "trailing") throw new Skip(`#${name} slot has no mapping`)
   }
 
-  const isLink = Boolean(toProp)
+  const destination = toProp ?? hrefProp
+  const isLink = Boolean(destination)
   if (isLink && (loadingProp || disabledProp)) throw new Skip("a link with `loading` or `disabled`")
+  const tag = isLink ? linkTag(toProp, hrefProp, externalProp) : undefined
   const loading = loadingProp?.code
   const icon = context.icon()
-  const leadingIcon = iconProp && !trailingIconProp ? iconProp : undefined
+  const leadingIcon = iconProp
   const iconName = prop => prop.bound ? `:name="${escapeAttribute(prop.code)}"` : `name="${escapeAttribute(prop.value)}"`
   const mayBeEmpty = prop => prop.bound && !hasLiteral(prop.code)
   const children = []
@@ -222,18 +251,13 @@ function buttonMapper(node, context) {
   attributes.push(sizeProp ? attribute("data-size", sizeProp) : "data-size=\"sm\"")
   if (square) attributes.push(codeAttribute("data-square", square))
 
-  if (isLink) {
-    const external = Boolean(externalProp) || Boolean(targetProp) || !toProp.bound || props.has("href") || toProp.raw === "href"
-    if (external) {
-      attributes.push(attribute("href", toProp))
-      if (targetProp) attributes.push(attribute("target", targetProp))
-      if (relProp) attributes.push(attribute("rel", relProp))
-      else if (externalProp || targetProp || (!toProp.bound && /^[a-z][\w+.-]*:|^\/\//i.test(toProp.value))) attributes.push("rel=\"noopener noreferrer\"")
-    }
-    else attributes.push(attribute("to", toProp))
+  if (tag) {
+    attributes.push(attribute(tag === "a" ? "href" : "to", destination))
+    if (targetProp) attributes.push(attribute("target", targetProp))
+    if (relProp) attributes.push(attribute("rel", relProp))
+    else if (targetProp || (tag === "a" && toProp)) attributes.push("rel=\"noopener noreferrer\"")
     attributes.push(...events)
-    context.uses(external ? "a" : "RouterLink")
-    return { tag: external ? "a" : "RouterLink", attributes, children }
+    return { tag, attributes, children }
   }
 
   if (targetProp || relProp || externalProp) throw new Skip("`target`, `rel` or `external` without a link")
@@ -312,7 +336,6 @@ function transformFile(file, tags, report) {
     source: code,
     button: () => (wanted.button ??= (/import\s*\{[^}]*\bButton\b[^}]*\}\s*from\s*["']@ui-sdk\/vue\/button["']/.test(names) || !/\bButton\b/.test(names) ? "Button" : "UiButton")),
     icon: () => (wanted.icon ??= existingIcon?.[1] ?? (/\bIcon\b/.test(names) ? "ConsoleIcon" : "Icon")),
-    uses: () => {},
   }
   if (!descriptor.scriptSetup) {
     for (const node of targets) report.skipped.push({ file, line: node.loc.start.line, tag: pascal(node.tag), reason: "the file has no <script setup>" })
