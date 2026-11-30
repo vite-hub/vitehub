@@ -127,7 +127,7 @@ it.each([false, true].flatMap(dev => [undefined, false, true].map(noExternals =>
 
 it.each([
   [{ invocations: "memory" as const }, `installAgentInvocations({ default: "memory" })`],
-  [{}, "installAgentInvocations({ journal: { libsql: "],
+  [{}, "installAgentInvocations({ journal: { projectRoot: "],
 ])("installs the app-wide Agent Invocation journal first in the Nuxt Nitro config: %j", async (agent, installation) => {
   const rootDir = await mkdtemp(join(tmpdir(), "vitehub-nuxt-agent-invocations-"))
   roots.push(rootDir)
@@ -166,7 +166,7 @@ it.each([
   expect((nitroConfig.plugins as string[]).filter(plugin => plugin === generated)).toHaveLength(1)
   const source = await readFile(generated, "utf8")
   expect(source).toContain(installation)
-  expect(source).not.toContain("projectRoot")
+  if (!("invocations" in agent)) expect(source).toContain("defaultFileInCwd: true")
 })
 
 it("leaves the serve-only Console out of the workflow registry of a Nuxt build", async () => {

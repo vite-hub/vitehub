@@ -47,7 +47,7 @@ describe("default Agent Invocation journal", () => {
     await expect(resolveDefaultAgentInvocationsLocation({ d1, databaseUrl: "file:other.sqlite", env, projectRoot })).resolves.toEqual({ authToken: "token", url: "libsql://journal.example.com" })
   })
 
-  it("resolves the default file and a relative file URL from the working directory when a build names no project root", async () => {
+  it("resolves the default file and a relative file URL from the working directory when no project root is supplied", async () => {
     const runtimeRoot = join(tmpdir(), "vitehub-moved-build")
     vi.spyOn(process, "cwd").mockReturnValue(runtimeRoot)
     await expect(resolveDefaultAgentInvocationsLocation({ env: {} })).resolves.toEqual({ url: pathToFileURL(join(runtimeRoot, ".vitehub/data/agent-invocations.sqlite")).href })

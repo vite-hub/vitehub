@@ -52,7 +52,7 @@ When an app has Agents and sets no journal, ViteHub installs the default journal
 
 | Host | Default journal |
 | --- | --- |
-| Development and Node | Local SQLite at `.vitehub/data/agent-invocations.sqlite`. Development resolves it from the project root. A Node production build resolves it from the working directory of the server, so you can move the build output and run it as an unprivileged user with one writable `.vitehub/data` volume. On the Node host, when `agent.providers.state.url` is a `file:` URL, the journal is `agent-invocations.sqlite` in the same directory |
+| Development and Node | Local SQLite at `.vitehub/data/agent-invocations.sqlite`. Development resolves it from the project root. A Node production build resolves it from the server's working directory, so you can move the output and run it as an unprivileged user with one writable `.vitehub/data` volume. On the Node host, when `agent.providers.state.url` is a `file:` URL, the journal is `agent-invocations.sqlite` in the same directory |
 | Node production build with a Postgres `default` Database | That Database, tables `vitehub_default_agent_invocations` and `vitehub_default_agent_invocations_observations`. Every Node process that uses the Database shares the journal |
 | Cloudflare production build | The D1 binding of the default or only Database, table `vitehub_agent_invocations`. Without a Database Definition, this is the default Database of the `database` option |
 | Cloudflare production build without a selected D1 binding or remote libSQL URL | Memory of the Worker isolate |
@@ -146,7 +146,7 @@ Earlier releases kept this journal in the Console, at `.vitehub/data/console.sql
 
 In 0.4, a Node production build kept the default journal in a local SQLite file: `.vitehub/data/agent-invocations.sqlite` in the project root, or `agent-invocations.sqlite` next to a `file:` Agent State database. From 0.5, when the `default` Database uses Postgres, the build keeps it in the Postgres tables `vitehub_default_agent_invocations` and `vitehub_default_agent_invocations_observations`. ViteHub does not copy the old records to Postgres, and it does not change or delete the file. The Console and `vitehub agent invocations` read from the selected journal. Choose one of these paths before you deploy.
 
-To keep the SQLite file, follow the [configuration examples above](#use-the-default-journal) and set `agent.invocations.databaseUrl` to an absolute `file:` URL for the existing journal on the production volume, such as `file:/app/.vitehub/data/agent-invocations.sqlite`. In a production build, a relative `file:` path resolves from the directory where Node starts, not from the build directory. This config selects SQLite at build time and keeps support for `retention.maxSize`.
+To keep the SQLite file, follow the [configuration examples above](#use-the-default-journal) and set `agent.invocations.databaseUrl` to an absolute `file:` URL for the existing journal on the production volume, such as `file:/app/.vitehub/data/agent-invocations.sqlite`. Unlike the implicit fallback, a relative `file:` URL still resolves from the project root in a production build. This config selects SQLite at build time and keeps support for `retention.maxSize`.
 
 To select the file at runtime, set the same URL in your service environment. For example, save this variable in `.env` and start the server with `node --env-file=.env .output/server/index.mjs`.
 

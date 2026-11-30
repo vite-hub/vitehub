@@ -39,7 +39,10 @@ export interface AgentJournalHostStore {
 }
 
 export interface AgentInvocationsRenderOptions {
-  /** A build leaves out the project root, so the server resolves the default journal file from its working directory. */
+  /**
+   * A production build. Its default journal file resolves from the working directory of the server, as the Database
+   * file does, because the build folder does not exist where the output runs, such as in a Docker image.
+   */
   build?: boolean
   /** Load the Database store, so `invocations: "database"` works in Agent Definitions. */
   database: boolean
@@ -53,7 +56,7 @@ export interface AgentInvocationsRenderOptions {
    * `databaseUrl` sets false, because its journal is D1 or memory: see `defaultJournalNeedsLibsql()`.
    */
   libsql?: boolean
-  /** The ViteHub project root of the default journal. Without it, the plugin installs no default journal. Development bakes it into the plugin. */
+  /** The ViteHub project root of the default journal. Without it, the plugin installs no default journal. */
   projectRoot?: string
   /** The `file:` Agent State URL that the default journal goes next to. See `agentJournalStateUrl()`. */
   stateUrl?: string
@@ -128,17 +131,18 @@ export function defaultJournalNeedsLibsql(options: { build: boolean, databaseUrl
 export function renderAgentInvocationsNitroPlugin(options: AgentInvocationsRenderOptions): string {
   const journal = options.projectRoot !== undefined && isDefaultAgentJournal(options.default)
     ? [
-        ...(options.build ? [] : [`projectRoot: ${JSON.stringify(options.projectRoot)}`]),
+        `projectRoot: ${JSON.stringify(options.projectRoot)}`,
+        ...(options.build ? ["defaultFileInCwd: true"] : []),
         ...(options.d1Binding ? [`d1: { binding: ${JSON.stringify(options.d1Binding)}, env: async () => (await import("cloudflare:workers")).env }`] : []),
         ...(options.journalDatabase ? [`database: ${JSON.stringify(options.journalDatabase)}`] : []),
         ...(options.libsql === false ? [] : [`libsql: () => import(${JSON.stringify(agentInvocationsLibsqlModule)})`]),
         ...(options.stateUrl ? [`stateUrl: ${JSON.stringify(options.stateUrl)}`] : []),
       ]
-    : undefined
+    : []
   const settings = [
     ...(options.database ? [`database: () => import("vite-hub/agent/invocations/database")`] : []),
     ...(options.default !== undefined && options.default !== false ? [`default: ${JSON.stringify(options.default)}`] : []),
-    ...(journal ? [`journal: ${journal.length ? `{ ${journal.join(", ")} }` : "{}"}`] : []),
+    ...(journal.length ? [`journal: { ${journal.join(", ")} }`] : []),
   ]
   return [
     `import { installAgentInvocations } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/agent/invocations/app")))}`,

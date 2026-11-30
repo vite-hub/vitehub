@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { runInNewContext } from "node:vm"
 
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -274,7 +275,7 @@ describe("vitehub({ agent: { invocations } })", () => {
     expect(renderAgentInvocationsNitroPlugin({ database: false, d1Binding: "DB", default: { retention: { maxAge: "14d" } }, projectRoot: "/app" }))
       .toContain(`installAgentInvocations({ default: {"retention":{"maxAge":"14d"}}, journal: { projectRoot: "/app", d1: { binding: "DB", env: async () => (await import("cloudflare:workers")).env }, libsql: () => import(${JSON.stringify(libsqlModule)}) } })`)
     expect(renderAgentInvocationsNitroPlugin({ database: false, default: "memory", projectRoot: "/app" })).toContain(`installAgentInvocations({ default: "memory" })`)
-    expect(renderAgentInvocationsNitroPlugin({ build: true, database: false, libsql: false, projectRoot: "/app" })).toContain(`installAgentInvocations({ journal: {} })`)
+    expect(renderAgentInvocationsNitroPlugin({ build: true, database: false, libsql: false, projectRoot: "/app" })).toContain(`installAgentInvocations({ journal: { projectRoot: "/app", defaultFileInCwd: true } })`)
   })
 
   it.each([false, true])("generates the same journal plugin with the Console on: %s", async (consoleOn) => {
@@ -295,15 +296,14 @@ describe("vitehub({ agent: { invocations } })", () => {
   it("writes the journal of a moved Node build under the working directory of the server, not the build directory", { timeout: 30_000 }, async () => {
     const buildRoot = await mkdtemp(join(tmpdir(), "vitehub-journal-build-"))
     const runtimeRoot = await mkdtemp(join(tmpdir(), "vitehub-journal-runtime-"))
-    vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", "")
+    vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", undefined)
+    vi.stubEnv("VITEHUB_AGENT_STATE_URL", undefined)
     try {
       const plugin = agentInvocationsPlugin({ agent: true, host: "node" })
       if (!plugin) throw new Error("Missing Agent Invocations plugin.")
-      // SAFETY: The plugin reads only the root and the Nitro config, which this fixture supplies.
       const hook = plugin.config as (config: object, environment: object) => Promise<void>
       await hook({ root: buildRoot }, { command: "build", mode: "production" })
       const generated = await readFile(join(buildRoot, ".vitehub/nitro/agent/invocations.mjs"), "utf8")
-      expect(generated).not.toContain(buildRoot)
       const moved = join(runtimeRoot, "server/invocations.mjs")
       await mkdir(dirname(moved), { recursive: true })
       await writeFile(moved, generated)
@@ -317,12 +317,48 @@ describe("vitehub({ agent: { invocations } })", () => {
         await expect(agent.invocations!.getByRunId("moved-build", "support")).resolves.toMatchObject({ status: "completed" })
       })
       await expect(readFile(join(runtimeRoot, ".vitehub/data/agent-invocations.sqlite"))).resolves.toBeInstanceOf(Buffer)
+      await expect(readFile(join(buildRoot, ".vitehub/data/agent-invocations.sqlite"))).rejects.toMatchObject({ code: "ENOENT" })
     }
     finally {
       vi.unstubAllEnvs()
       vi.restoreAllMocks()
       await rm(buildRoot, { force: true, recursive: true })
       await rm(runtimeRoot, { force: true, recursive: true })
+    }
+  })
+
+  it.each(["implicit", "config", "env"] as const)("resolves the %s journal file of a production build", async (source) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-build-root-"))
+    const databaseUrl = "file:var/journal.sqlite"
+    vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", source === "env" ? databaseUrl : undefined)
+    vi.stubEnv("VITEHUB_AGENT_STATE_URL", undefined)
+    try {
+      const plugin = agentInvocationsPlugin({ agent: source === "config" ? { invocations: { databaseUrl } } : true, host: "node" })
+      if (!plugin) throw new Error("Missing Agent Invocations plugin.")
+      // SAFETY: The plugin reads only the root and the Nitro config, which this fixture supplies.
+      const hook = plugin.config as (config: object, environment: object) => Promise<void>
+      const generated = join(root, ".vitehub/nitro/agent/invocations.mjs")
+      await hook({ root }, { command: "serve", mode: "development" })
+      await expect(readFile(generated, "utf8")).resolves.toContain(`projectRoot: ${JSON.stringify(root)}`)
+      await hook({ root }, { command: "build", mode: "production" })
+      const built = source === "env"
+        ? renderAgentInvocationsNitroPlugin({ build: true, database: true, journalDatabase: "default", projectRoot: root })
+        : await readFile(generated, "utf8")
+      const stop = new Error("Stop before opening the journal.")
+      const openDefaultLibsqlJournal = vi.fn(() => { throw stop })
+      const install = built.split("\n").find(line => line.startsWith("installAgentInvocations("))!
+      runInNewContext(install, {
+        installAgentInvocations: (options: Parameters<typeof installAgentInvocations>[0]) => {
+          installAgentInvocations({ ...options, journal: { ...options.journal!, libsql: async () => ({ openDefaultLibsqlJournal }) } })
+        },
+      })
+      await expect(resolveDefaultAgentInvocations()!.list({ limit: 1 })).rejects.toBe(stop)
+      const file = source === "implicit" ? join(process.cwd(), ".vitehub/data/agent-invocations.sqlite") : join(root, "var/journal.sqlite")
+      expect(openDefaultLibsqlJournal).toHaveBeenCalledWith({ file, url: pathToFileURL(file).href }, undefined)
+    }
+    finally {
+      vi.unstubAllEnvs()
+      await rm(root, { force: true, recursive: true })
     }
   })
 
