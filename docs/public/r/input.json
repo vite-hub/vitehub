@@ -5,7 +5,7 @@
   "title": "Input",
   "description": "A one-line text field with a blue focus frame and an invalid state.",
   "dependencies": [
-    "@ui-sdk/vue@0.1.0-beta.19"
+    "@ui-sdk/vue@0.1.0-beta.20"
   ],
   "registryDependencies": [
     "@vitehub/core"
