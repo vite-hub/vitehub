@@ -20,6 +20,7 @@ import {
 import { VITEHUB_NITRO_CONFIG_CONTEXT, createNoExternalAddition, hasNitroConfigContext, isServerEnvironment, markViteConfigPlugin, resolveViteHubProjectRoot, shouldSkipViteProviderBuild } from "@vite-hub/internal/build/vite"
 import { reportViteHubHint, startViteHubHints, VITEHUB_NUXT_HINTS, type ViteHubHintsConfig } from "@vite-hub/internal/hints"
 import { isPlainObject } from "@vite-hub/internal/object"
+import { resolveHostPreset } from "@vite-hub/internal/hosting"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
 import { loadAllEnv } from "@vite-hub/internal/vite-stage"
@@ -211,7 +212,7 @@ function createCloudflareKVWranglerConfig(kv: KVViteRuntimeConfig["kv"], provisi
 function serializeCloudflareRuntime(config: ResolvedKVModuleOptions): string {
   return [
     `import { createCloudflareKVStorage } from ${JSON.stringify(CLOUDFLARE_KV_RUNTIME_IMPORT_ID)};`,
-    `import { kvClearOptionsError, kvInvalidLimitError, kvKeyLimitCodes, kvListLimitInvalid, kvResult, kvSetCodes, kvSetTTL, kvStoreNotFoundError, kvStoreWithMode, kvUnsupportedOperationError, listKVKeys } from ${JSON.stringify(KV_ERRORS_IMPORT_ID)};`,
+    `import { kvClearOptionsError, kvInvalidKeyError, kvInvalidLimitError, kvKeyLimitCodes, kvListLimitInvalid, kvResult, kvSetCodes, kvSetTTL, kvStoreNotFoundError, kvStoreWithMode, kvUnsupportedOperationError, listKVKeys } from ${JSON.stringify(KV_ERRORS_IMPORT_ID)};`,
     "",
     `const kvConfig = ${JSON.stringify(config, null, 2)}`,
     "const storages = new Map();",
@@ -237,6 +238,12 @@ function serializeCloudflareRuntime(config: ResolvedKVModuleOptions): string {
     "  return storage;",
     "}",
     "",
+    "async function keyedKVResult(operation, name, keys, run, codes) {",
+    "  const error = kvInvalidKeyError(keys);",
+    "  if (error) return [error, undefined];",
+    "  return kvResult(operation, name, run, codes);",
+    "}",
+    "",
     "function unsupported(operation, name) {",
     "  resolveStoreConfig(name);",
     "  return [kvUnsupportedOperationError(operation, name), undefined];",
@@ -250,17 +257,17 @@ function serializeCloudflareRuntime(config: ResolvedKVModuleOptions): string {
     "      if (error) return [error, undefined];",
     "      return kvResult(\"clear\", name, async () => { await resolveStorage(name).clear(options?.prefix); });",
     "    },",
-    "    async delete(key, options) { return kvResult(\"delete\", name, async () => { await resolveStorage(name).removeItem(key, options); }, kvKeyLimitCodes); },",
+    "    async delete(key, options) { return keyedKVResult(\"delete\", name, [key], async () => { await resolveStorage(name).removeItem(key, options); }, kvKeyLimitCodes); },",
     "    async deleteIfEquals() { return unsupported(\"deleteIfEquals\", name); },",
-    "    async get(key, options) { return kvResult(\"get\", name, () => resolveStorage(name).getItem(key, options), kvKeyLimitCodes); },",
+    "    async get(key, options) { return keyedKVResult(\"get\", name, [key], () => resolveStorage(name).getItem(key, options), kvKeyLimitCodes); },",
     "    async getAndDelete() { return unsupported(\"getAndDelete\", name); },",
-    "    async getMany(keys, options) { return kvResult(\"getMany\", name, () => resolveStorage(name).getMany(keys, options), kvKeyLimitCodes); },",
-    "    async has(key, options) { return kvResult(\"has\", name, () => resolveStorage(name).hasItem(key, options), kvKeyLimitCodes); },",
+    "    async getMany(keys, options) { return keyedKVResult(\"getMany\", name, keys, () => resolveStorage(name).getMany(keys, options), kvKeyLimitCodes); },",
+    "    async has(key, options) { return keyedKVResult(\"has\", name, [key], () => resolveStorage(name).hasItem(key, options), kvKeyLimitCodes); },",
     "    async increment() { return unsupported(\"increment\", name); },",
     "    lock() { return { async acquire() { return unsupported(\"lock\", name); }, async run() { return unsupported(\"lock\", name); } }; },",
     "    async list(options = {}) { if (kvListLimitInvalid(options)) return [kvInvalidLimitError(), undefined]; return kvResult(\"list\", name, () => listKVKeys(page => resolveStorage(name).listKeys(page), options), [\"KV_INVALID_CURSOR\"]); },",
-    "    async set(key, value, options) { return kvResult(\"set\", name, async () => { const storage = resolveStorage(name); const ttl = kvSetTTL(\"set\", options); await storage.setItem(key, value, ttl === undefined ? undefined : { ttl }); }, kvSetCodes); },",
-    "    async setMany(entries, options) { return kvResult(\"setMany\", name, async () => { const storage = resolveStorage(name); const ttl = kvSetTTL(\"setMany\", options); await storage.setMany(entries, ttl === undefined ? undefined : { ttl }); }, kvSetCodes); },",
+    "    async set(key, value, options) { return keyedKVResult(\"set\", name, [key], async () => { const storage = resolveStorage(name); const ttl = kvSetTTL(\"set\", options); await storage.setItem(key, value, ttl === undefined ? undefined : { ttl }); }, kvSetCodes); },",
+    "    async setMany(entries, options) { return keyedKVResult(\"setMany\", name, Array.isArray(entries) ? entries.map(entry => Reflect.get(Object(entry), \"key\")) : entries, async () => { const storage = resolveStorage(name); const ttl = kvSetTTL(\"setMany\", options); await storage.setMany(entries, ttl === undefined ? undefined : { ttl }); }, kvSetCodes); },",
     "    async setIfAbsent() { return unsupported(\"setIfAbsent\", name); },",
     "    store(storeName, options) { return kvStoreWithMode(createKVStorage(storeName), options); },",
     "  };",
@@ -277,7 +284,7 @@ interface KVPrerenderConfig {
 
 interface KVNitroBuild {
   hooks?: { hook: (name: "prerender:config", callback: (config: KVPrerenderConfig) => void) => unknown }
-  options: NitroCloudflareKVTarget
+  options: NitroCloudflareKVTarget & { dev?: boolean, preset?: string }
 }
 
 interface NitroCloudflareKVTarget {
@@ -384,7 +391,7 @@ export interface KVViteInput extends Pick<KVResolutionInput, "hosting"> {
   databaseImport?: string
 }
 
-/** `input.hosting` names the host preset for driver inference, as `vitehub()` passes it. Without it, KV reads the host from env. */
+/** KV infers its driver from Nitro's preset, the supplied host, or the host environment. */
 export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugin {
   let command: "build" | "serve" = "build"
   let mode = "development"
@@ -392,8 +399,11 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
   let databasePlugin: DatabaseVitePlugin | undefined
   const databaseImport = input.databaseImport ?? "@vite-hub/database/runtime/registry"
   const postgresDatabase = () => databasePlugin?.api?.getConfig?.()?.databases.default?.dialect === "postgresql"
-  const resolutionInput = (): KVResolutionInput => ({ dev: command === "serve", env: command === "serve" ? viteEnv : undefined, hosting: input.hosting, postgresDatabase: postgresDatabase() })
+  let configuredHosting = input.hosting
+  const hosting = () => resolvedNitroPreset ?? configuredHosting
+  const resolutionInput = (): KVResolutionInput => ({ dev: command === "serve", env: command === "serve" ? viteEnv : undefined, hosting: hosting(), postgresDatabase: postgresDatabase() })
   let nitroOwned = false
+  let resolvedNitroPreset: string | undefined
   let nitroOptions: NitroCloudflareKVTarget | undefined
   const ownedNitroNamespaces = new Set<{ binding: string, id?: string }>()
   let resolved: ResolvedConfig | undefined
@@ -412,17 +422,25 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
     enforce: "post",
     api: {
       deploymentEnv: () => kvDeploymentEnv(getConfig().kv),
-      getBuildConfig: () => resolveKVViteConfig(options, { hosting: input.hosting, postgresDatabase: postgresDatabase() }),
+      getBuildConfig: () => resolveKVViteConfig(options, { hosting: hosting(), postgresDatabase: postgresDatabase() }),
       getConfig,
     },
     nitro: {
       name: "@vite-hub/kv/cloudflare-bindings",
       setup(nitro) {
+        if (nitro.options.preset === "nitro-prerender") {
+          configureNitroStorage(nitro.options, resolveKVViteConfig(options, { hosting: hosting(), prerender: true }).kv)
+          return
+        }
         nitroOptions = nitro.options
+        if (!nitro.options.dev && nitro.options.preset !== resolvedNitroPreset) {
+          resolvedNitroPreset = nitro.options.preset
+          runtimeConfig = undefined
+        }
         if (runtimeConfig) reconcileNitroCloudflareKV(nitroOptions, runtimeConfig.kv, ownedNitroNamespaces, readProvisionStateSync(projectRoot))
         else configureNitroStorage(nitroOptions, resolveKVViteConfig(options, resolutionInput()).kv)
         nitro.hooks?.hook("prerender:config", (config: KVPrerenderConfig) => {
-          const prerender = resolveKVViteConfig(options, { hosting: input.hosting, prerender: true })
+          const prerender = resolveKVViteConfig(options, { hosting: hosting(), prerender: true })
           if (prerender.kv && Object.values({ ...prerender.kv.stores, default: prerender.kv.store }).some(store => store.driver === "deno-kv")) return
           config.virtual = { ...config.virtual, [KV_VIRTUAL_CONFIG_ID]: () => serializeVirtualConfig(prerender, databaseImport, true) }
         })
@@ -443,13 +461,12 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
         return [{ export: "kvDurability", input: { stores }, module: durabilityModuleFile(import.meta.url), primitive: "kv" }]
       },
       inspect: () => {
-        const build = resolveKVViteConfig(options, { hosting: input.hosting, postgresDatabase: postgresDatabase() }).kv
-        const dev = resolveKVViteConfig(options, { dev: true, env: viteEnv, hosting: input.hosting }).kv
+        const build = resolveKVViteConfig(options, { hosting: hosting(), postgresDatabase: postgresDatabase() }).kv
+        const dev = resolveKVViteConfig(options, { dev: true, env: viteEnv, hosting: hosting() }).kv
         if (!build || !dev) return
         const file = resolved?.configFile ? relativeDefinitionFile(projectRoot, resolved.configFile) : "vite.config.ts"
         return {
           definitions: [{ kind: "kv", label: "KV stores", list: () => inspectKVStores(build, dev, file) }],
-          // The build's host decides the driver of a store without one, so use it here too.
           resources: () => inspectKVResources(options, projectRoot, process.env, input.hosting),
         }
       },
@@ -467,6 +484,8 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
       async handler(config, env) {
         if (env) markViteConfigPlugin(env, KV_VITE_PLUGIN_NAME)
         command = env?.command ?? "build"
+        configuredHosting = resolveHostPreset({ hosting: input.hosting, nitro: Reflect.get(config, "nitro"), env: {} })
+        resolvedNitroPreset = undefined
         mode = env?.mode ?? config.mode ?? (command === "serve" ? "development" : "production")
         runtimeConfig = undefined
         projectRoot = resolveViteHubProjectRoot(config.root || process.cwd())

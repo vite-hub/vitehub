@@ -310,7 +310,7 @@ onBeforeUnmount(() => {
                 <UButton aria-label="Invalidate entry" color="error" icon="i-lucide-trash-2" variant="ghost" :disabled="readOnly" @click="removeTarget = { key: selected.key }" />
               </UTooltip>
             </header>
-            <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 border-b border-default px-4 py-3 text-xs">
+            <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 px-4 py-3 text-xs">
               <dt class="text-muted">Group</dt>
               <dd class="text-highlighted">{{ selected.entry.group || "Unknown" }}</dd>
               <dt class="text-muted">Name</dt>
