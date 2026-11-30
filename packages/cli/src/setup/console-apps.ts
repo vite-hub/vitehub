@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
-import { consoleOrigin, defaultConsoleUrl, namedConsole, readConsoleCredential } from "./console-auth.ts"
+import { selectConsole } from "./console-auth.ts"
 import { setupExitCodes, table, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { shellQuote } from "./status.ts"
 
@@ -31,10 +31,9 @@ export interface ConsoleClient {
  * The Console of `--console`, else `VITEHUB_CONSOLE_URL`, else `console.url` in the app config, else the only saved
  * Console, else console.vitehub.dev.
  */
-export async function openConsole(context: Pick<ViteHubCliContext, "env" | "fetch" | "rootDir">, console?: string): Promise<ConsoleClient> {
-  const named = await namedConsole(context, console)
-  const credential = await readConsoleCredential(context.env, named)
-  if (!credential) throw cliErrorDiagnostics.CLI_CONSOLE_SIGNED_OUT({ console: consoleOrigin(named ?? defaultConsoleUrl) })
+export async function openConsole(context: Pick<ViteHubCliContext, "cwd" | "env" | "fetch">, console?: string): Promise<ConsoleClient> {
+  const { origin, credential } = await selectConsole(context, console)
+  if (!credential) throw cliErrorDiagnostics.CLI_CONSOLE_SIGNED_OUT({ console: origin })
   return consoleClient(context, credential)
 }
 

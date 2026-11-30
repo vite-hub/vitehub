@@ -673,11 +673,11 @@ The API key expires on 13 Feb 2027. Saved in /home/ada/.config/vitehub/credentia
 2. In the browser, you sign in, check the machine name and the code, choose a team, and click **Approve** or **Deny**.
 3. The CLI gets an API key for that team, valid for 90 days. The Console keeps only a SHA-256 hash of the key, and the CLI never prints it.
 
-The CLI saves the key in `$XDG_CONFIG_HOME/vitehub/credentials.json`, else `~/.config/vitehub/credentials.json`, with mode `600`, one entry for each Console origin. The CLI uses the Console of `--console`, else `VITEHUB_CONSOLE_URL`, else `console.url` in the `vitehub()` options of the app in the current folder, else the only saved Console, else `https://console.vitehub.dev`. `vitehub deploy` and the other Console commands follow the same order, so an app that sets `console.url` links in that Console. Plain `http://` works only for `localhost`.
+The CLI saves the key in `$XDG_CONFIG_HOME/vitehub/credentials.json`, else `~/.config/vitehub/credentials.json`, with mode `600`, one entry for each Console origin. Console commands use `--console` where supported, else `VITEHUB_CONSOLE_URL`, else a literal `console.url` in the ViteHub options of the app in the current folder. If none is set, `vitehub login` uses `https://console.vitehub.dev`. Other commands use the only saved Console if there is one, else `https://console.vitehub.dev`. `vitehub deploy` does not accept `--console`; use `--no-console` to skip linking. Plain `http://` works only for `localhost`.
 
 - `vitehub whoami` shows the person, the team, the role, and the projects of the key.
 - `vitehub logout` revokes the key on the Console and removes it from the file.
-- In CI, set `VITEHUB_CONSOLE_TOKEN` to an API key from **Account settings** > **API keys** in the Console. It wins over the saved key.
+- In CI, set `VITEHUB_CONSOLE_TOKEN` to an API key from **Account settings** > **API keys** in the Console. The token wins over a saved key only for its Console: `--console` where supported, else `VITEHUB_CONSOLE_URL`, else `https://console.vitehub.dev`. App config can select a saved login, but cannot change where the CLI sends the token.
 
 A key acts as you in one team. A key made in the Console can name some projects of the team: it then opens only those and cannot link or unlink projects. Revoke a key in **Account settings** > **API keys**.
 
@@ -687,7 +687,7 @@ The device flow did not finish: the Console did not answer, the person denied th
 
 ### `CLI_CONSOLE_SIGNED_OUT`
 
-The CLI has no valid key for the Console: there is no saved key, or the Console answered `401` because the key expired or was revoked. Run `vitehub login`, or set `VITEHUB_CONSOLE_TOKEN`.
+The CLI has no valid key for the Console: there is no saved key, or the Console answered `401` because the key expired or was revoked. Run `vitehub login` for that Console, or set `VITEHUB_CONSOLE_TOKEN` and name its Console with `VITEHUB_CONSOLE_URL` if it is self-hosted.
 
 ## Link an app to a Console
 

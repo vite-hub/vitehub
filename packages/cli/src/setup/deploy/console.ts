@@ -2,8 +2,8 @@ import { setTimeout as sleep } from "node:timers/promises"
 
 import { normalizeConsoleProjectUrl } from "@vite-hub/runtime/internal/console"
 
-import { checkConsoleApp, checkProblem, consoleAppUrl, linkConsoleApp, listConsoleApps, openConsole } from "../console-apps.ts"
-import { namedConsole, readConsoleCredential } from "../console-auth.ts"
+import { checkConsoleApp, checkProblem, consoleAppUrl, consoleClient, linkConsoleApp, listConsoleApps } from "../console-apps.ts"
+import { selectConsole } from "../console-auth.ts"
 
 import type { DeploymentEnvEntry } from "@vite-hub/internal/build/deployment-plan-output"
 import type { ViteHubCliContext } from "@vite-hub/internal/cli"
@@ -43,9 +43,10 @@ export function readsConsoleKey(entries: readonly DeploymentEnvEntry[]): boolean
 }
 
 export async function openDeployConsole(context: ViteHubCliContext): Promise<DeployConsole | "unavailable" | undefined> {
-  if (!await readConsoleCredential(context.env, await namedConsole(context))) return
+  const { credential } = await selectConsole(context)
+  if (!credential) return
   try {
-    const client = await openConsole(context)
+    const client = consoleClient(context, credential)
     const apps = await listConsoleApps(client)
     const keys = Object.fromEntries(apps.flatMap(app => app.keyVariable && app.publicKey ? [[app.keyVariable, app.publicKey]] : []))
     return { apps, client, keys }

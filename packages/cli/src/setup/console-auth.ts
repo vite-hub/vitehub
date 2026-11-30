@@ -12,7 +12,7 @@ import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cl
 /** The hosted Console. `--console`, `VITEHUB_CONSOLE_URL`, and `vitehub({ console: { url } })` name a self-hosted one. */
 export const defaultConsoleUrl = "https://console.vitehub.dev"
 
-/** An API key for CI. It wins over the saved key, and `vitehub logout` does not remove it. */
+/** An API key for CI. It wins over the saved key for its origin, and `vitehub logout` does not remove it. */
 export const consoleTokenVariable = "VITEHUB_CONSOLE_TOKEN"
 export const consoleUrlVariable = "VITEHUB_CONSOLE_URL"
 
@@ -75,33 +75,33 @@ export function consoleOrigin(value: string): string {
   return url.origin
 }
 
-/**
- * The Console that a command names: `--console`, else `VITEHUB_CONSOLE_URL`, else the literal `console.url` of
- * `vitehub()` in the app config in `rootDir`. `undefined` when none names one.
- */
-export async function namedConsole(context: Pick<ViteHubCliContext, "env" | "rootDir">, flag?: string): Promise<string | undefined> {
-  const named = flag ?? context.env[consoleUrlVariable]
-  if (named) return named
-  const project = await readSetupProject(context.rootDir, context.env).catch(() => undefined)
-  const options = project?.config?.ok ? project.config.site.keys.console : undefined
-  const url = options?.kind === "literal" && options.value && typeof options.value === "object" && "url" in options.value ? options.value.url : undefined
-  return typeof url === "string" ? url : undefined
+type ConsoleContext = Pick<ViteHubCliContext, "cwd" | "env">
+
+async function appConsole(context: ConsoleContext): Promise<string | undefined> {
+  const project = await readSetupProject(context.cwd, context.env).catch(() => undefined)
+  return project?.config?.ok ? project.config.site.consoleUrl : undefined
 }
 
-/**
- * The key that a command sends to a Console, and where it came from: `VITEHUB_CONSOLE_TOKEN`, else the key that
- * `vitehub login` saved for the Console. Without `console`, the Console is `VITEHUB_CONSOLE_URL`, else the only saved
- * Console, else console.vitehub.dev. Commands pass `console` from `namedConsole()`. `undefined` when there is no key.
- */
-export async function readConsoleCredential(env: NodeJS.ProcessEnv, console?: string, signal?: AbortSignal): Promise<{ origin: string, token: string, source: "env" | "file", saved?: ConsoleCredential } | undefined> {
+export async function selectConsole(context: ConsoleContext, flag?: string, signal?: AbortSignal) {
+  const explicit = flag ?? context.env[consoleUrlVariable]
+  return resolveConsole(context.env, explicit, explicit === undefined ? await appConsole(context) : undefined, signal)
+}
+
+/** Reads the key for an explicit Console or the saved-login fallback, without consulting app config. */
+export async function readConsoleCredential(env: NodeJS.ProcessEnv, console?: string, signal?: AbortSignal) {
+  return (await resolveConsole(env, console ?? env[consoleUrlVariable], undefined, signal)).credential
+}
+
+type ResolvedCredential = { origin: string, token: string, source: "env" | "file", saved?: ConsoleCredential }
+
+async function resolveConsole(env: NodeJS.ProcessEnv, explicit: string | undefined, app: string | undefined, signal?: AbortSignal): Promise<{ origin: string, credential?: ResolvedCredential }> {
   const file = await readCredentials(consoleCredentialsFile(env), signal)
-  const named = console ?? env[consoleUrlVariable]
   const saved = Object.keys(file.consoles)
-  const origin = consoleOrigin(named ?? (saved.length === 1 ? saved[0]! : defaultConsoleUrl))
+  const origin = consoleOrigin(explicit ?? app ?? (saved.length === 1 ? saved[0]! : defaultConsoleUrl))
   const token = env[consoleTokenVariable]
-  if (token) return { origin, source: "env", token }
+  if (token && (explicit !== undefined || origin === defaultConsoleUrl)) return { origin, credential: { origin, source: "env", token } }
   const credential = file.consoles[origin]
-  return credential ? { origin, saved: credential, source: "file", token: credential.token } : undefined
+  return credential ? { origin, credential: { origin, saved: credential, source: "file", token: credential.token } } : { origin }
 }
 
 function readArgs(args: string[], usage: string, extra: { console?: true } = {}) {
@@ -208,7 +208,7 @@ export const loginCommand: ViteHubCliCommand = {
         context.stdout.write(`Usage: ${loginUsage}\n\n${loginCommand.description}\n`)
         return setupExitCodes.done
       }
-      const origin = consoleOrigin(await namedConsole(context, values.console) ?? defaultConsoleUrl)
+      const origin = consoleOrigin(values.console ?? context.env[consoleUrlVariable] ?? await appConsole(context) ?? defaultConsoleUrl)
       const answer = await deviceLogin(origin, context, json ? context.stderr : context.stdout)
       const file = consoleCredentialsFile(context.env)
       const saved = await readCredentials(file)
@@ -240,9 +240,8 @@ export const whoamiCommand: ViteHubCliCommand = {
         context.stdout.write(`Usage: ${whoamiUsage}\n\n${whoamiCommand.description}\n`)
         return setupExitCodes.done
       }
-      const named = await namedConsole(context, values.console)
-      const credential = await readConsoleCredential(context.env, named)
-      if (!credential) throw cliErrorDiagnostics.CLI_CONSOLE_SIGNED_OUT({ console: consoleOrigin(named ?? defaultConsoleUrl) })
+      const { origin, credential } = await selectConsole(context, values.console)
+      if (!credential) throw cliErrorDiagnostics.CLI_CONSOLE_SIGNED_OUT({ console: origin })
       const response = await (context.fetch ?? fetch)(`${credential.origin}/api/whoami`, { headers: { accept: "application/json", authorization: `Bearer ${credential.token}` } })
       if (response.status === 401) throw cliErrorDiagnostics.CLI_CONSOLE_SIGNED_OUT({ console: credential.origin })
       if (!response.ok) throw cliErrorDiagnostics.CLI_R0001({ message: `[vitehub] ${credential.origin} answered ${response.status} to /api/whoami.` })
@@ -280,7 +279,7 @@ export const logoutCommand: ViteHubCliCommand = {
       }
       const file = consoleCredentialsFile(context.env)
       const saved = await readCredentials(file)
-      const credential = await readConsoleCredential({ ...context.env, [consoleTokenVariable]: undefined }, await namedConsole(context, values.console))
+      const { credential } = await selectConsole({ ...context, env: { ...context.env, [consoleTokenVariable]: undefined } }, values.console)
       if (!credential) {
         if (json) writeSetupJson(context, { removed: false })
         else context.stdout.write("Not signed in.\n")
