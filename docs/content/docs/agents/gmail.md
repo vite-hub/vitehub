@@ -138,7 +138,7 @@ The default prompt lists the headers, then the body. Pass `prompt: message => st
 
 Methods take label names and map them to IDs with a cached label list. System labels such as `INBOX`, `UNREAD`, and `STARRED` use their IDs as names. The first call creates a declared label that does not exist yet, with its color. A name that is neither declared nor in Gmail fails.
 
-`get()` and `thread()` read; the others write. In a [dry run](/docs/agents/channels#dry-run), writes go to the Invocation trace, not Gmail. Set `gmail({ dryRun: true })` to dry-run every pushed message and check the Agent's decisions in the Console first.
+`get()` and `thread()` read; the others write. In a [dry run](/docs/agents/channel-hooks#dry-run), writes go to the Invocation trace, not Gmail. Set `gmail({ dryRun: true })` to dry-run every pushed message and check the Agent's decisions in the Console first.
 
 ## Set up Google Cloud
 
@@ -441,7 +441,7 @@ pnpm vitehub channels status labeller gmail --url https://mail.example.com
 | `retrying` | Messages that the next sync retries, with `id`, `attempts`, and the last `error`. |
 | `skipped` | The last 100 skipped messages, newest first, with `id`, `attempts`, the last `error`, and `skippedAt`. |
 
-Errors never contain a message body; they are redacted and cut to 500 characters. Invocation failures show a generic error, because Driver (model) errors can include email content. The `channels.status` [operation](/docs/agents/channels#operations-and-commands) returns the same data through Console RPC and MCP.
+Errors never contain a message body; they are redacted and cut to 500 characters. Invocation failures show a generic error, because Driver (model) errors can include email content. The `channels.status` [operation](/docs/agents/channel-conversations#operations-and-commands) returns the same data through Console RPC and MCP.
 
 Server code reads the same status with `gmailChannelStatus()`, for example for a health route that an uptime check calls:
 
@@ -480,7 +480,7 @@ pnpm vitehub channels replay --agent labeller --channel gmail --query "in:inbox 
 | `labelIds` | Label IDs that every message must have. Repeatable. |
 | `ids` | Message IDs to read instead of a search, such as skipped messages. Repeatable. |
 
-See [Replay Channel history](/docs/agents/channels#replay-channel-history) for `replayChannel()`, cursors, and `--force`.
+See [Replay Channel history](/docs/agents/channel-replay#replay-channel-history) for `replayChannel()`, cursors, and `--force`.
 
 ## Call the Gmail API
 

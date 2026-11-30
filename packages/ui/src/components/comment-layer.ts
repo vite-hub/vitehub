@@ -78,9 +78,9 @@ export const CommentLayer = defineComponent({
   },
   setup(props, { slots }) {
     const { client, subject } = props;
-    if (!props.comments && (!client || !subject)) {
+    if (!props.comments && !subject) {
       throw uiErrorDiagnostics.UI_R0002({
-        message: "CommentLayer needs a `client` and a `subject`, or the `comments` state from useComments().",
+        message: "CommentLayer needs a `subject`, or the `comments` state from useComments().",
       });
     }
     const layer = ref<HTMLElement | null>(null);
@@ -88,9 +88,9 @@ export const CommentLayer = defineComponent({
       const node = layer.value?.getRootNode();
       return node instanceof ShadowRoot ? node : document;
     };
-    // SAFETY: the check above leaves `client` and `subject` defined whenever `props.comments` is missing.
+    // SAFETY: the check above leaves `subject` defined whenever `props.comments` is missing.
     const state = props.comments ?? useComments({
-      client: client!,
+      client,
       hotkey: props.hotkey,
       subject: () => props.subject!,
       subjectUrl: props.subjectUrl,

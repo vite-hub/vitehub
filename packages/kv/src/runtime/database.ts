@@ -12,10 +12,11 @@ export type KVSqlParam = string | number | null
 
 /**
  * Runs one statement and resolves its rows as objects keyed by column name. `postgresql` SQL uses `$1`, `$2`, ... and
- * `sqlite` SQL uses `?`.
+ * `sqlite` SQL uses `?`. `maxParams` is the most values that one statement can bind, for example 100 on D1.
  */
 export interface KVSqlClient {
   dialect: "postgresql" | "sqlite"
+  maxParams?: number
   query(sql: string, params: KVSqlParam[]): Promise<readonly Record<string, unknown>[]>
 }
 
@@ -30,28 +31,51 @@ interface LibsqlClient {
   execute(statement: { sql: string, args: KVSqlParam[] }): Promise<{ rows: readonly Record<string, unknown>[] }>
 }
 
+interface D1Client {
+  batch(statements: unknown[]): Promise<unknown>
+  prepare(sql: string): { bind(...params: KVSqlParam[]): { all(): Promise<{ results?: Record<string, unknown>[] }> } }
+}
+
+const d1MaxParams = 100
+
 function hasMethod(value: unknown, name: string): boolean {
   if ((typeof value !== "object" || value === null) && typeof value !== "function") return false
   return typeof Reflect.get(value, name) === "function"
 }
 
+function isPostgresClient(value: unknown): value is PostgresClient {
+  return hasMethod(value, "unsafe")
+}
+
+function isD1Client(value: unknown): value is D1Client {
+  return hasMethod(value, "prepare") && hasMethod(value, "batch")
+}
+
+function isLibsqlClient(value: unknown): value is LibsqlClient {
+  return hasMethod(value, "execute")
+}
+
+async function runStatement(client: unknown, database: string, sql: string, params: KVSqlParam[]): Promise<readonly Record<string, unknown>[]> {
+  if (isPostgresClient(client)) return await client.unsafe(sql, params)
+  if (isD1Client(client)) return (await client.prepare(sql).bind(...params).all()).results ?? []
+  if (isLibsqlClient(client)) return (await client.execute({ sql, args: params })).rows
+  throw kvErrorDiagnostics.KV_DATABASE_UNAVAILABLE({ database, problem: "unsupported" })
+}
+
 /**
- * A SQL client over the Drizzle database of the app. It reads `$client` on each query, because a Postgres Database on
- * Cloudflare has a client per request.
+ * A SQL client over the Drizzle database of the app: Postgres, libSQL, or a D1 binding. It reads `$client` on each
+ * query, because a Postgres Database on Cloudflare has a client per request.
  */
 export function kvSqlClientFromDatabase(db: object, database: string): KVSqlClient {
   const client = (): unknown => Reflect.get(db, "$client")
   const first = client()
-  const dialect = hasMethod(first, "unsafe") ? "postgresql" : hasMethod(first, "execute") ? "sqlite" : undefined
-  if (!dialect) throw kvErrorDiagnostics.KV_DATABASE_UNAVAILABLE({ database, problem: "unsupported" })
+  if (!isPostgresClient(first) && !isD1Client(first) && !isLibsqlClient(first)) {
+    throw kvErrorDiagnostics.KV_DATABASE_UNAVAILABLE({ database, problem: "unsupported" })
+  }
   return {
-    dialect,
-    async query(sql, params) {
-      // SAFETY: The dialect check above found the method that each branch calls.
-      if (dialect === "postgresql") return await (client() as PostgresClient).unsafe(sql, params)
-      // SAFETY: As above, a libSQL client has `execute()`.
-      return (await (client() as LibsqlClient).execute({ sql, args: params })).rows
-    },
+    dialect: isPostgresClient(first) ? "postgresql" : "sqlite",
+    ...(isD1Client(first) ? { maxParams: d1MaxParams } : {}),
+    query: (sql, params) => runStatement(client(), database, sql, params),
   }
 }
 
@@ -170,7 +194,9 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     if (ttl !== undefined && ttl !== null && ttl !== 0 && typeof ttl !== "number") throw kvErrorDiagnostics.KV_INVALID_TTL()
     const ms = typeof ttl === "number" && ttl !== 0 ? ttlMilliseconds(ttl) : undefined
     const row = `(?, ?, ?, ${ms === undefined ? "null" : "{now} + cast(? as bigint)"})`
-    for (const batch of chunks(items, batchRows)) {
+    const { maxParams } = await ready()
+    const perRow = ms === undefined ? 3 : 4
+    for (const batch of chunks(items, maxParams === undefined ? batchRows : Math.floor(maxParams / perRow))) {
       await query(
         `insert into ${table} (namespace, "key", value, expires_at) values ${batch.map(() => row).join(", ")}
          on conflict (namespace, "key") do update set value = excluded.value, expires_at = excluded.expires_at`,
@@ -191,7 +217,8 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     },
     async getItems(items) {
       const values = new Map<string, string>()
-      for (const batch of chunks([...new Set(items.map(item => item.key))], batchRows)) {
+      const { maxParams } = await ready()
+      for (const batch of chunks([...new Set(items.map(item => item.key))], maxParams === undefined ? batchRows : maxParams - 1)) {
         const rows = await query(
           `select "key", value from ${table} where namespace = ? and "key" in (${batch.map(() => "?").join(", ")}) and ${live}`,
           [namespace, ...batch],
