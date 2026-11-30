@@ -218,7 +218,8 @@ test("CommentToolbar and CommentList toggle their buttons", async () => {
 
 test("the Chat scroll button shows above the end and scrolls back with Enter", async () => {
   const button = part("Chat").locator(".vh-chat__scroll-button")
-  await part("Chat").locator("[data-slot=message-scroller-viewport], .vh-chat [data-slot*=scroller]").first().evaluate(element => element.scrollTo({ top: 0 }))
+  await part("Chat").locator("[data-slot=message-scroller-viewport]").hover()
+  await page.mouse.wheel(0, -4000)
   await page.waitForFunction(() => !document.querySelector("[data-part-name=Chat] .vh-chat__scroll-button")?.hidden)
   await button.focus()
   await page.keyboard.press("Enter")

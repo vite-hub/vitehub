@@ -151,6 +151,10 @@ export function useViteHubUIIcons(): ComputedRef<Required<ViteHubUIIconOptions>>
   }));
 }
 
+export function useViteHubUIIconComponent(): Component | undefined {
+  return inject(iconComponentKey, undefined);
+}
+
 export function createViteHubUI(options: ViteHubUIOptions = {}): Plugin {
   return {
     install(app: App) {

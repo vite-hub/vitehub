@@ -46,7 +46,6 @@ export function consoleIcons(): Plugin {
         const icons: IconSet["icons"] = {};
         const aliases: Record<string, { parent: string }> = {};
         for (const name of consoleLucideNames()) {
-          // A match can be the prefix of a name built at runtime, such as `i-lucide-${name}`. Only real icons go in.
           if (set.icons[name]) icons[name] = set.icons[name];
           const parent = set.aliases?.[name]?.parent;
           if (parent && set.icons[parent]) {

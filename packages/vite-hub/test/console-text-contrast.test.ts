@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { describe, expect, it } from "vitest"
 
-// The Console tokens. Status fills read the Tailwind palette, such as `var(--color-red-600)`.
 const styles = readFileSync(new URL("../src/console/runtime/client/theme.css", import.meta.url), "utf8")
 const tailwindCss = readFileSync(createRequire(import.meta.url).resolve("tailwindcss/theme.css"), "utf8")
 

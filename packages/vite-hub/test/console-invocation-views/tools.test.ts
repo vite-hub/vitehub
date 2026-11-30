@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { mount } from "@vue/test-utils";
+import { createViteHubUI } from "@vite-hub/ui";
 import { defineComponent, h, nextTick } from "vue";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { AgentInvocation, AgentInvocationInspector } from "../../src/console/runtime/components/invocation/agent-invocation.ts";
@@ -99,12 +100,13 @@ describe("Agent Invocation tool steps", () => {
         ["Db schema", undefined],
       ]);
 
-      const UIcon = defineComponent({ props: { name: { required: true, type: String } }, setup: props => () => h("svg", { "data-name": props.name }) });
-      const withIcons = mount(AgentInvocation, { global: { components: { UIcon } }, props: { invocation: value } });
+      const iconComponent = defineComponent({ props: { name: { required: true, type: String } }, setup: props => () => h("svg", { "data-name": props.name }) });
+      const icons = { plugins: [createViteHubUI({ iconComponent })] };
+      const withIcons = mount(AgentInvocation, { global: icons, props: { invocation: value } });
       expect(withIcons.findAll('.vh-invocation-event__icon[data-icon="i-lucide-utensils"] svg[data-name="i-lucide-utensils"]')).toHaveLength(2);
       expect(show(value).find('.vh-invocation-event__icon[data-icon="i-lucide-utensils"]').exists()).toBe(false);
 
-      const row = mount(AgentInvocationInspector, { global: { components: { UIcon } }, props: { invocation: value } }).get('.vh-agent-tool-list [data-used="true"]');
+      const row = mount(AgentInvocationInspector, { global: icons, props: { invocation: value } }).get('.vh-agent-tool-list [data-used="true"]');
       expect(row.get("small").text()).toBe("Searched meals");
       expect(row.get(".vh-agent-tool-list__icon svg").attributes("data-name")).toBe("i-lucide-utensils");
     });

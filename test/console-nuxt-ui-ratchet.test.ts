@@ -7,7 +7,6 @@ import { parse } from "vue/compiler-sfc"
 
 const repoRoot = resolve(import.meta.dirname, "..")
 const consoleSources = [join(repoRoot, "packages/vite-hub/src/console/runtime")]
-// Every place that builds or runs the Console. None of them may name Nuxt UI as a module, so the Console builds without it.
 const consoleRoots = [
   "packages/vite-hub/src/console",
   "packages/vite-hub/console.account.vite.config.ts",

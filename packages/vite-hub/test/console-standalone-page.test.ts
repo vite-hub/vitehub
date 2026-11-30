@@ -5,9 +5,8 @@ import { describe, expect, it } from "vitest"
 
 import { consolePageToolColors, consoleStandaloneStyles, consoleThemeColors } from "../src/console/standalone-page.ts"
 
-// The server pages cannot read the Console tokens (runtime/client/theme.css), so standalone-page.ts keeps a copy of them.
-// These checks fail when the copy drifts from the theme or from the Tailwind shades that the theme takes its status
-// colors from.
+// The server pages cannot read the Console tokens (runtime/client/theme.css), so standalone-page.ts keeps a copy. These
+// checks fail when the copy drifts from the tokens or from the Tailwind shades that the status colors come from.
 const themeCss = readFileSync(resolve(import.meta.dirname, "../src/console/runtime/client/theme.css"), "utf8")
 const tailwindCss = readFileSync(createRequire(import.meta.url).resolve("tailwindcss/theme.css"), "utf8")
 
