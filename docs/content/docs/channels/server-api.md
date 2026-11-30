@@ -211,7 +211,7 @@ if (error) throw error
 
 Post from a Schedule to a Slack thread, and send a direct message by user ID, through the `slack()` Channel of an Agent:
 
-```ts [server/schedules/daily-report.ts]
+```ts [server/schedules/daily-report.ts] fragment
 import { useChannel } from 'vite-hub/channels/server'
 import { defineSchedule } from 'vite-hub/schedule'
 
