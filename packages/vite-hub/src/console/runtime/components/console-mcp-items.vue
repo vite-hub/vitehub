@@ -8,6 +8,7 @@ import Icon from "./console-icon.vue";
 import ConsoleMcpContent from "./console-mcp-content.vue";
 import ConsoleSchemaForm from "./console-schema-form.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleMcpConnection, ConsoleMcpListKind, ConsoleMcpOutcome } from "../mcp-client";
 
@@ -190,9 +191,9 @@ onBeforeUnmount(() => request?.abort());
           :placeholder="`Filter ${nouns[kind]}…`"
           :aria-label="`Filter ${nouns[kind]}`"
         />
-        <UTooltip :text="`Reload ${nouns[kind]}`">
+        <ConsoleTooltip :text="`Reload ${nouns[kind]}`">
           <Button :aria-label="`Reload ${nouns[kind]}`" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-        </UTooltip>
+        </ConsoleTooltip>
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto p-2" :aria-busy="loading">
         <ConsoleState v-if="error" compact :error="error" :title="`Couldn't load the ${nouns[kind]}`" :retry="load" />

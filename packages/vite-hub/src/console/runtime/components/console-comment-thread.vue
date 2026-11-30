@@ -22,6 +22,7 @@ import { consoleQueryText } from "../client/route-query";
 import { useConsoleToast } from "../client/toast";
 import Icon from "./console-icon.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
  * One comment thread in a side panel, opened from the Comments page. It uses the comment parts of `@vite-hub/ui`, and
@@ -278,9 +279,9 @@ async function reopen(): Promise<void> {
           @close="close"
         >
           <template #actions>
-            <UTooltip v-if="link" :text="view.link?.label ?? 'Open page'">
+            <ConsoleTooltip v-if="link" :text="view.link?.label ?? 'Open page'">
               <a data-slot="button" :aria-label="view.link?.label ?? 'Open page'" data-variant="ghost" data-size="xs" data-square :href="link" target="_blank" rel="noreferrer"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /></a>
-            </UTooltip>
+            </ConsoleTooltip>
           </template>
           <template #anchor="{ thread: current }">
             <p class="mx-3 mt-3 text-xs text-muted">

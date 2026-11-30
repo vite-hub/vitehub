@@ -10,6 +10,7 @@ import { canManageConsoleProjects, checkConsoleProjects, showConsoleAccountPage,
 import { consoleSidebarOpen } from "../client/sidebar";
 import ConsoleAppLogo from "./console-app-logo.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 // Only an `account` Console shows it, so it loads with the Better Auth client.
 const ConsoleAccountLink = defineAsyncComponent(() => import("./console-account-link.vue"));
@@ -86,7 +87,7 @@ const label = computed(() => `Switch app. Current: ${props.app.name}${props.app.
     :ui="{ content: consoleSidebarOpen ? 'vitehub-app-menu w-(--reka-dropdown-menu-trigger-width)' : 'vitehub-app-menu w-62', itemDescription: 'truncate' }"
     @update:open="onOpen"
   >
-    <UTooltip text="Switch app" :content="{ side: 'right', sideOffset: 10 }" :disabled="consoleSidebarOpen">
+    <ConsoleTooltip text="Switch app" side="right" :side-offset="10" :disabled="consoleSidebarOpen">
       <button type="button" class="vitehub-app-tile" :aria-label="label">
         <ConsoleAppLogo :app="app" class="vitehub-app-tile__logo" />
         <span class="vitehub-app-tile__text">
@@ -95,15 +96,15 @@ const label = computed(() => `Switch app. Current: ${props.app.name}${props.app.
         </span>
         <Icon name="i-lucide-chevrons-up-down" class="vitehub-app-tile__chevron" aria-hidden="true" />
       </button>
-    </UTooltip>
+    </ConsoleTooltip>
 
     <template #app-leading="{ item }">
       <ConsoleAppLogo :app="identityOf(item)" />
     </template>
     <template #app-trailing="{ item }">
-      <UTooltip v-if="attention(item)" :text="attention(item)">
+      <ConsoleTooltip v-if="attention(item)" :text="attention(item)">
         <span class="vitehub-app-menu__dot" aria-hidden="true" />
-      </UTooltip>
+      </ConsoleTooltip>
       <span v-if="attention(item)" class="sr-only">{{ attention(item) }}</span>
       <span class="vitehub-app-menu__check">
         <template v-if="projectOf(item)?.id === current?.id">
@@ -114,7 +115,7 @@ const label = computed(() => `Switch app. Current: ${props.app.name}${props.app.
     </template>
   </UDropdownMenu>
 
-  <UTooltip v-else :text="app.name" :content="{ side: 'right', sideOffset: 10 }" :disabled="consoleSidebarOpen">
+  <ConsoleTooltip v-else :text="app.name" side="right" :side-offset="10" :disabled="consoleSidebarOpen">
     <div class="vitehub-app-tile is-static">
       <ConsoleAppLogo :app="app" class="vitehub-app-tile__logo" />
       <span class="vitehub-app-tile__text">
@@ -122,7 +123,7 @@ const label = computed(() => `Switch app. Current: ${props.app.name}${props.app.
         <span v-if="app.host && app.host !== app.name" class="vitehub-app-tile__host">{{ app.host }}</span>
       </span>
     </div>
-  </UTooltip>
+  </ConsoleTooltip>
 
   <ConsoleAccountLink v-if="switcher" v-model:open="projects.linkOpen.value" />
 </template>

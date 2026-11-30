@@ -41,6 +41,7 @@ import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleSection from "./console-section.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
  * The Webhooks section: the member endpoints, each webhook of `server/webhooks/`, the debounce timers that wait now, and
@@ -279,9 +280,9 @@ onBeforeUnmount(() => {
     <template #header>
       <ConsolePageHeader :title="details.label" :toggle="false">
         <template #right>
-          <UTooltip text="Refresh">
+          <ConsoleTooltip text="Refresh">
             <Button aria-label="Refresh" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </template>
       </ConsolePageHeader>
     </template>
@@ -373,7 +374,7 @@ onBeforeUnmount(() => {
                     </span>
                   </span>
                 </span>
-                <UTooltip v-if="!readOnly" :text="webhook.urlSet && webhook.secretSet ? 'Send a test delivery now, without the debounce' : 'Set the URL and secret in Env first'">
+                <ConsoleTooltip v-if="!readOnly" :text="webhook.urlSet && webhook.secretSet ? 'Send a test delivery now, without the debounce' : 'Set the URL and secret in Env first'">
                   <Button
                     :aria-label="`Send a test to ${webhook.name}`"
                     data-variant="ghost"
@@ -386,7 +387,7 @@ onBeforeUnmount(() => {
                     <Icon v-else name="i-lucide-send" data-slot="leadingIcon" />
                     <span data-slot="label">Send test</span>
                   </Button>
-                </UTooltip>
+                </ConsoleTooltip>
               </li>
             </ul>
           </ConsoleSection>

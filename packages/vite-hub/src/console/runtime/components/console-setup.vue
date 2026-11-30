@@ -11,6 +11,7 @@ import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { SetupCatalogFeature, SetupClient, SetupFeatureState, SetupLevel, SetupMissing, SetupPlanDocument, SetupPlanRequest, SetupStatusDocument } from "../client/setup";
 
@@ -272,9 +273,9 @@ onBeforeUnmount(() => events?.abort());
   <UDashboardPanel id="setup" :ui="{ body: 'min-h-0 overflow-hidden p-0 gap-0' }">
     <ConsolePageHeader title="Setup" description="development only" :toggle="false">
       <template #right>
-        <UTooltip text="Read the project again">
+        <ConsoleTooltip text="Read the project again">
           <Button aria-label="Read the project again" data-variant="ghost" data-size="sm" data-square :disabled="(step === 'apply' || step === 'restart') || loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-        </UTooltip>
+        </ConsoleTooltip>
       </template>
     </ConsolePageHeader>
 
@@ -419,9 +420,9 @@ onBeforeUnmount(() => events?.abort());
         <footer class="flex min-h-11 items-center gap-2 border-t border-default px-4 py-2">
           <span class="shrink-0 text-xs text-muted">CLI</span>
           <code class="min-w-0 flex-1 truncate font-mono text-xs text-highlighted" :title="command">{{ command }}</code>
-          <UTooltip text="Copy the command">
+          <ConsoleTooltip text="Copy the command">
             <Button aria-label="Copy the command" data-variant="ghost" data-size="xs" data-square @click="copyCommand"><Icon name="i-lucide-copy" data-slot="leadingIcon" /></Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </footer>
       </section>
     </div>

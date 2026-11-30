@@ -11,6 +11,7 @@ import { useConsoleToast } from "../client/toast";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
  * The API keys of the signed-in person, in Account settings. A key acts as the person in one team, on every project of
@@ -132,9 +133,9 @@ function detail(key: ConsoleApiKey): string {
           </span>
           <span class="truncate text-xs text-muted">{{ detail(key) }}</span>
         </span>
-        <UTooltip text="Revoke key">
+        <ConsoleTooltip text="Revoke key">
           <Button :aria-label="`Revoke the API key ${key.name}`" data-variant="ghost" data-size="xs" data-square @click="revoking = key"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /></Button>
-        </UTooltip>
+        </ConsoleTooltip>
       </li>
     </ul>
     <div v-if="loadProblem" role="alert" class="flex items-center gap-2 text-[13px] text-error">

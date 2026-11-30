@@ -16,6 +16,7 @@ import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 interface SchemaLine {
   id: string;
@@ -369,9 +370,9 @@ onBeforeUnmount(() => {
       <template #header="{ collapsed }">
         <div v-if="!collapsed" class="vitehub-console__panel-title">
           <span class="min-w-0 flex-1 truncate">Database</span>
-          <UTooltip text="Refresh">
+          <ConsoleTooltip text="Refresh">
             <Button aria-label="Refresh database" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="loadDatabase"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </div>
       </template>
 
@@ -391,7 +392,7 @@ onBeforeUnmount(() => {
           </template>
           <template v-else-if="database">
             <p v-if="!collapsed" class="vitehub-console__section-heading">Tables</p>
-            <UTooltip v-for="table in database.tables" :key="table.name" :text="table.name" :disabled="!collapsed" :content="{ side: 'right' }">
+            <ConsoleTooltip v-for="table in database.tables" :key="table.name" :text="table.name" :disabled="!collapsed" side="right">
               <button
                 type="button"
                 class="vitehub-console__section-link"
@@ -402,7 +403,7 @@ onBeforeUnmount(() => {
                 <Icon name="i-lucide-table" class="vitehub-console__section-icon" aria-hidden="true" />
                 <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-start font-mono text-xs">{{ table.name }}</span>
               </button>
-            </UTooltip>
+            </ConsoleTooltip>
             <UEmpty v-if="!collapsed && !database.tables.length" variant="naked" size="xs" icon="i-lucide-table" title="No tables yet" description="Tables show here after a migration creates them." />
           </template>
         </nav>
@@ -457,7 +458,7 @@ onBeforeUnmount(() => {
               aria-label="Sort column"
               @update:model-value="setSort"
             />
-            <UTooltip :text="direction === 'asc' ? 'Ascending' : 'Descending'">
+            <ConsoleTooltip :text="direction === 'asc' ? 'Ascending' : 'Descending'">
               <Button
                 :aria-label="direction === 'asc' ? 'Sort ascending' : 'Sort descending'"
                 data-variant="ghost"
@@ -467,7 +468,7 @@ onBeforeUnmount(() => {
               >
                 <Icon :name="direction === 'asc' ? 'i-lucide-arrow-up-narrow-wide' : 'i-lucide-arrow-down-wide-narrow'" data-slot="leadingIcon" />
               </Button>
-            </UTooltip>
+            </ConsoleTooltip>
           </div>
         </ConsolePageToolbar>
 
@@ -499,12 +500,12 @@ onBeforeUnmount(() => {
           <span v-else>0 rows</span>
           <span class="hidden text-dimmed sm:inline">{{ selectedTable.columns.length }} {{ selectedTable.columns.length === 1 ? "column" : "columns" }}</span>
           <div class="ml-auto flex items-center gap-0.5">
-            <UTooltip text="Previous page">
+            <ConsoleTooltip text="Previous page">
               <Button aria-label="Previous page" data-variant="ghost" data-size="xs" data-square :disabled="!canGoBack || loading" @click="movePage(-1)"><Icon name="i-lucide-chevron-left" data-slot="leadingIcon" /></Button>
-            </UTooltip>
-            <UTooltip text="Next page">
+            </ConsoleTooltip>
+            <ConsoleTooltip text="Next page">
               <Button aria-label="Next page" data-variant="ghost" data-size="xs" data-square :disabled="!canGoForward || loading" @click="movePage(1)"><Icon name="i-lucide-chevron-right" data-slot="leadingIcon" /></Button>
-            </UTooltip>
+            </ConsoleTooltip>
           </div>
         </footer>
       </main>
@@ -589,14 +590,14 @@ onBeforeUnmount(() => {
                 <pre class="whitespace-pre-wrap break-words font-mono text-xs leading-5 text-highlighted">{{ field.text }}</pre>
                 <p v-if="field.truncated" class="text-xs text-muted">The Console shows only the start of this value.</p>
               </div>
-              <UTooltip v-if="!field.null" text="Copy">
+              <ConsoleTooltip v-if="!field.null" text="Copy">
                 <CopyButton
                   class="-my-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
                   :value="field.text"
                   :aria-label="`Copy ${field.column.name}`"
                   size="xs"
                 />
-              </UTooltip>
+              </ConsoleTooltip>
             </dd>
           </div>
         </dl>

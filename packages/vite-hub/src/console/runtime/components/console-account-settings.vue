@@ -9,6 +9,7 @@ import { useConsoleToast } from "../client/toast";
 import ConsoleAccountApiKeys from "./console-account-api-keys.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 /** The account settings of an `account` Console: the name, GitHub sign-in, passkeys, and API keys. */
 const projects = useConsoleProjects();
@@ -146,9 +147,9 @@ function added(value: string | undefined): string {
             <span class="truncate text-sm font-medium text-highlighted">Passkey</span>
             <span class="text-xs text-muted">{{ added(passkey.createdAt) }}{{ methodCount === 1 ? " · Only sign-in method" : "" }}</span>
           </span>
-          <UTooltip v-if="methodCount > 1" text="Remove passkey">
+          <ConsoleTooltip v-if="methodCount > 1" text="Remove passkey">
             <Button :aria-label="`Remove the passkey ${added(passkey.createdAt).toLowerCase()}`" data-variant="ghost" data-size="xs" data-square :disabled="busy === passkey.id" :aria-busy="(busy === passkey.id) || undefined" @click="removing = passkey"><Icon v-if="busy === passkey.id" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-trash-2" data-slot="leadingIcon" /></Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </li>
       </ul>
       <UModal

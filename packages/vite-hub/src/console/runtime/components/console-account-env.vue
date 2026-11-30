@@ -10,6 +10,7 @@ import { consoleEnvPullCommand, consoleEnvPullPrompt } from "../client/prompts/e
 import { useConsoleToast } from "../client/toast";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
  * The env values of the team's apps, by stage. Only a Console whose operator turned values on stores them. Otherwise
@@ -208,15 +209,15 @@ async function copyRevealed(): Promise<void> {
               <span class="truncate text-xs text-muted">Updated {{ dateFormat.format(new Date(variable.updatedAt)) }}</span>
             </span>
             <template v-if="canWrite">
-              <UTooltip text="Reveal">
+              <ConsoleTooltip text="Reveal">
                 <Button :aria-label="`Reveal ${variable.name}`" data-variant="ghost" data-size="xs" data-square @click="revealing = variable"><Icon name="i-lucide-eye" data-slot="leadingIcon" /></Button>
-              </UTooltip>
-              <UTooltip text="Replace">
+              </ConsoleTooltip>
+              <ConsoleTooltip text="Replace">
                 <Button :aria-label="`Replace ${variable.name}`" data-variant="ghost" data-size="xs" data-square @click="openEditor(variable.name)"><Icon name="i-lucide-pencil" data-slot="leadingIcon" /></Button>
-              </UTooltip>
-              <UTooltip text="Delete">
+              </ConsoleTooltip>
+              <ConsoleTooltip text="Delete">
                 <Button :aria-label="`Delete ${variable.name}`" data-variant="ghost" data-size="xs" data-square @click="removing = variable"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /></Button>
-              </UTooltip>
+              </ConsoleTooltip>
             </template>
           </li>
         </ul>

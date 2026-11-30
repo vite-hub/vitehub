@@ -21,6 +21,7 @@ import ConsoleAppLogo from "./console-app-logo.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
   status: Record<string, ConsoleAccountAppStatus>;
@@ -232,9 +233,9 @@ async function link(): Promise<void> {
               <td>
                 <span class="vitehub-apps__actions">
                   <span class="vitehub-apps__hover">
-                    <UTooltip :text="`Open ${row.identity.host} with your tools`">
+                    <ConsoleTooltip :text="`Open ${row.identity.host} with your tools`">
                       <a data-slot="button" :aria-label="`Open ${row.identity.host} with your tools`" data-variant="ghost" data-size="sm" :href="siteEntry(row.app)" target="_blank" rel="noopener"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit</span></a>
-                    </UTooltip>
+                    </ConsoleTooltip>
                     <UDropdownMenu :items="appActions(row.app)" :content="{ align: 'end' }">
                       <Button :aria-label="`More actions for ${row.identity.name}`" data-variant="ghost" data-size="sm" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
                     </UDropdownMenu>

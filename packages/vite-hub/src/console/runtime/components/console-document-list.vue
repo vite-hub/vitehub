@@ -32,6 +32,7 @@ import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsolePresenceAvatars from "./console-presence-avatars.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleDocumentCollection, ConsoleDocumentPage, ConsoleDocumentPublishExpectation, ConsoleDocumentsClient, ConsoleDocumentSummary, ConsoleListState } from "../client/documents";
 import type { ConsoleDocumentSetup } from "../definitions";
@@ -551,15 +552,15 @@ onBeforeUnmount(() => {
           <td class="hidden px-2 sm:table-cell">
             <span class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
               <Status :tone="consoleDocumentStateColor(item.state)" :label="consoleDocumentStateLabel(item.state)" class="text-[13px]" />
-              <UTooltip v-if="item.issues" :text="consoleFixFieldsLabel(item.issues)" :content="{ side: 'top' }">
+              <ConsoleTooltip v-if="item.issues" :text="consoleFixFieldsLabel(item.issues)" side="top">
                 <Status tone="error" :label="item.issues === 1 ? '1 issue' : `${item.issues} issues`" class="text-[13px]" />
-              </UTooltip>
-              <UTooltip v-if="item.conflict" text="Open it to compare with the site before you publish" :content="{ side: 'top' }">
+              </ConsoleTooltip>
+              <ConsoleTooltip v-if="item.conflict" text="Open it to compare with the site before you publish" side="top">
                 <Status tone="warning" label="Changed on the site too" class="text-[13px]" />
-              </UTooltip>
-              <UTooltip v-if="item.schedule" :text="consoleDocumentScheduleHint(item.schedule, setup)" :content="{ side: 'top' }">
+              </ConsoleTooltip>
+              <ConsoleTooltip v-if="item.schedule" :text="consoleDocumentScheduleHint(item.schedule, setup)" side="top">
                 <Status :tone="consoleDocumentScheduleTone(item.schedule)" :label="consoleDocumentScheduleLabel(item.schedule)" class="text-[13px]" />
-              </UTooltip>
+              </ConsoleTooltip>
               <Status v-for="entry in consoleTranslationsToDo(item.translations)" :key="entry.locale" :tone="entry.tone" :label="entry.label" class="text-[13px]" />
             </span>
           </td>

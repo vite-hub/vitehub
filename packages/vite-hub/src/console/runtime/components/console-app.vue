@@ -57,6 +57,7 @@ import Icon from "./console-icon.vue";
 import { formatConsoleUsageCost } from "./console-usage-model";
 import { refreshCapabilityFilteredInvocations, useConsoleSessionBootstrap } from "./console-session-bootstrap";
 import "./console-session.css";
+import ConsoleTooltip from "./console-tooltip.vue";
 import "./invocation/invocation.css";
 
 const route = useRoute();
@@ -1076,7 +1077,7 @@ onBeforeUnmount(() => {
       <template #header>
         <div class="vitehub-console__panel-title mx-2 min-w-0 flex-1">
           <span class="min-w-0 flex-1 truncate">Agents</span>
-          <UTooltip v-if="newChatTargetName" text="New chat">
+          <ConsoleTooltip v-if="newChatTargetName" text="New chat">
             <Button
               aria-label="New chat"
               data-variant="ghost"
@@ -1086,7 +1087,7 @@ onBeforeUnmount(() => {
             >
               <Icon name="i-lucide-square-pen" data-slot="leadingIcon" />
             </Button>
-          </UTooltip>
+          </ConsoleTooltip>
           <UPopover
             v-if="!sessionsPanelError"
             v-model:open="filterOpen"
@@ -1401,9 +1402,9 @@ onBeforeUnmount(() => {
             @refresh="refresh"
           >
             <template #actions>
-              <UTooltip v-if="selectedExternalUrl" text="Open related page">
+              <ConsoleTooltip v-if="selectedExternalUrl" text="Open related page">
                 <a data-slot="button" aria-label="Open related page" data-variant="ghost" data-size="xs" data-square :href="selectedExternalUrl" target="_blank" rel="noopener noreferrer"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /></a>
-              </UTooltip>
+              </ConsoleTooltip>
               <ConsoleSessionActions
                 v-if="selectedActions"
                 v-bind="selectedActions"
@@ -1418,9 +1419,9 @@ onBeforeUnmount(() => {
                 :api-base="apiBase"
                 @cancelled="refresh"
               />
-              <UTooltip v-if="selectedRefreshable" text="Refresh session">
+              <ConsoleTooltip v-if="selectedRefreshable" text="Refresh session">
                 <Button aria-label="Refresh session" data-variant="ghost" data-size="xs" data-square :disabled="refreshing" :aria-busy="refreshing || undefined" @click="refresh"><Icon v-if="refreshing" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-              </UTooltip>
+              </ConsoleTooltip>
             </template>
           </ConsoleAgentSession>
           <div v-else class="flex min-h-0 flex-1 flex-col overflow-hidden">

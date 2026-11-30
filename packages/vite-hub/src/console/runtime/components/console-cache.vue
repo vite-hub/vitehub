@@ -16,6 +16,7 @@ import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 interface CacheEntry {
   expired: boolean;
@@ -230,9 +231,9 @@ onBeforeUnmount(() => {
     <UDashboardPanel id="cache-entry">
       <ConsolePageHeader title="Cache" :toggle="false">
         <template #right>
-          <UTooltip text="Refresh entries">
+          <ConsoleTooltip text="Refresh entries">
             <Button aria-label="Refresh entries" data-variant="ghost" data-size="sm" data-square :disabled="listLoading || valueLoading" :aria-busy="(listLoading || valueLoading) || undefined" @click="loadEntries()"><Icon v-if="listLoading || valueLoading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </template>
       </ConsolePageHeader>
       <ConsolePageToolbar>
@@ -310,9 +311,9 @@ onBeforeUnmount(() => {
               <h2 class="min-w-0 flex-1 truncate font-mono text-xs font-medium text-highlighted" :title="selected.key">{{ selected.key }}</h2>
               <Status v-if="selected.entry.expired" tone="warning" label="Expired" />
               <Status v-if="selected.truncated" tone="warning" label="Truncated at 256 KB" />
-              <UTooltip :text="readOnly ? 'This access can only read the cache' : 'Invalidate entry'">
+              <ConsoleTooltip :text="readOnly ? 'This access can only read the cache' : 'Invalidate entry'">
                 <Button aria-label="Invalidate entry" data-variant="ghost" data-color="error" data-size="sm" data-square :disabled="readOnly" @click="removeTarget = { key: selected.key }"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /></Button>
-              </UTooltip>
+              </ConsoleTooltip>
             </header>
             <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 px-4 py-3 text-xs">
               <dt class="text-muted">Group</dt>

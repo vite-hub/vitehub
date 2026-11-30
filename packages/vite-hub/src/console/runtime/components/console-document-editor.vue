@@ -70,6 +70,7 @@ import type { ConsoleLivePerson, ConsoleLiveReset } from "../client/live";
 import type { ConsoleLocalVersion, ConsolePreviewView, ConsolePreviewViewport } from "../client/preview";
 import ConsoleConfirm from "./console-confirm.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
  * Edits one document as a page: a large title, the fields as property rows, then the body. Drafts save on their own
@@ -2064,7 +2065,7 @@ const menuItems = computed(() => [[
   <ConsolePageHeader :title="title" :back="back" :trail="back && back.label !== title ? [back] : []">
     <template v-if="schedule || localeOptions.length" #title-trailing>
       <nav v-if="localeOptions.length" class="flex shrink-0 items-center rounded-md p-0.5 ring-1 ring-default ring-inset" aria-label="Locales">
-        <UTooltip v-for="option in localeOptions" :key="option.locale" :text="option.hint" :content="{ side: 'bottom' }">
+        <ConsoleTooltip v-for="option in localeOptions" :key="option.locale" :text="option.hint">
           <RouterLink
             :to="localeRoute(option.locale)"
             class="flex h-6 items-center gap-1.5 rounded-[4px] px-2 text-xs font-normal uppercase"
@@ -2080,29 +2081,29 @@ const menuItems = computed(() => [[
               aria-hidden="true"
             />
           </RouterLink>
-        </UTooltip>
+        </ConsoleTooltip>
       </nav>
-      <UTooltip v-if="schedule" :text="scheduleHint" :content="{ side: 'bottom' }">
+      <ConsoleTooltip v-if="schedule" :text="scheduleHint">
         <Status class="shrink-0" :tone="consoleDocumentScheduleTone(schedule)" :label="consoleDocumentScheduleLabel(schedule)" />
-      </UTooltip>
+      </ConsoleTooltip>
     </template>
     <template #right>
       <template v-if="liveActive">
         <AvatarStack v-if="liveOthers.length" class="me-1" :people="liveOthers" :max="4" size="sm" variant="outline" />
-        <UTooltip text="Everyone here edits together. The draft saves a few seconds after typing stops." :content="{ side: 'bottom' }">
+        <ConsoleTooltip text="Everyone here edits together. The draft saves a few seconds after typing stops.">
           <ConnectionStatus class="me-1 hidden sm:inline-flex" :status="liveStatus">
             <ConnectionStatusIndicator />
             <ConnectionStatusLabel v-slot="{ state }">{{ state === "connected" ? "Live" : state === "reconnecting" ? "Reconnecting…" : "Connecting…" }}</ConnectionStatusLabel>
           </ConnectionStatus>
-        </UTooltip>
+        </ConsoleTooltip>
       </template>
       <ConsolePresenceAvatars v-else-if="sessionOthers.length" class="me-1" :sessions="sessionOthers" :user="sessionPresence?.user" />
-      <UTooltip v-if="!liveActive && liveUnavailableReason && sessionOthers.length" :text="liveUnavailableReason" :content="{ side: 'bottom' }">
+      <ConsoleTooltip v-if="!liveActive && liveUnavailableReason && sessionOthers.length" :text="liveUnavailableReason">
         <span class="me-1 hidden lg:inline-flex"><Status :label="consoleLiveUnavailable" /></span>
-      </UTooltip>
-      <UTooltip v-if="sessionsUnchecked" :text="sessionPresence?.reason ?? 'The Console could not reach the server. Saves still refuse to overwrite a newer version.'" :content="{ side: 'bottom' }">
+      </ConsoleTooltip>
+      <ConsoleTooltip v-if="sessionsUnchecked" :text="sessionPresence?.reason ?? 'The Console could not reach the server. Saves still refuse to overwrite a newer version.'">
         <span class="me-1 hidden lg:inline-flex"><Status label="Can't check who else is editing" /></span>
-      </UTooltip>
+      </ConsoleTooltip>
       <span class="me-1 inline-flex" role="status" aria-live="polite">
         <Button
           v-if="headerStatus?.action && !savingVisible"
@@ -2112,7 +2113,7 @@ const menuItems = computed(() => [[
         >
           <Status :label="headerStatus.label" :tone="headerStatus.tone" class="underline decoration-dotted underline-offset-4" />
         </Button>
-        <UTooltip v-else-if="headerStatus" :text="creating ? 'Create saves the first draft' : 'Drafts save as you type. ⌘S saves now.'" :content="{ side: 'bottom' }">
+        <ConsoleTooltip v-else-if="headerStatus" :text="creating ? 'Create saves the first draft' : 'Drafts save as you type. ⌘S saves now.'">
           <!-- On a phone only the dot shows, so the title keeps its place. Screen readers still hear the label. -->
           <Status :tone="headerStatus.tone" :pulse="headerStatus.pending">
             <StatusIndicator />
@@ -2120,7 +2121,7 @@ const menuItems = computed(() => [[
               · <ConsoleRelativeTime :value="headerStatus.savedAt" prefix="Saved" seconds />
             </template></span></StatusLabel>
           </Status>
-        </UTooltip>
+        </ConsoleTooltip>
       </span>
       <UDropdownMenu
         v-if="canWrite && (base || local) && !creating && !missing && !deleted && !loadError && !locale"
@@ -2141,7 +2142,7 @@ const menuItems = computed(() => [[
         </Button>
       </UDropdownMenu>
       <!-- The preview frame shows pages of the Console origin. A Console on another origin opens the page in a new tab. -->
-      <UTooltip v-if="remote && base && !creating && !missing && !locale" :text="base.url ? 'Open the page with the saved draft in a new tab' : 'Set url on the collection to preview its pages'" :content="{ side: 'bottom' }">
+      <ConsoleTooltip v-if="remote && base && !creating && !missing && !locale" :text="base.url ? 'Open the page with the saved draft in a new tab' : 'Set url on the collection to preview its pages'">
         <Button
           aria-label="Open the preview in a new tab"
           data-variant="ghost"
@@ -2154,8 +2155,8 @@ const menuItems = computed(() => [[
           <Icon v-if="openingPreview" name="i-lucide-loader-circle" data-slot="spinner" />
           <Icon v-else name="i-lucide-external-link" data-slot="leadingIcon" />
         </Button>
-      </UTooltip>
-      <UTooltip v-if="!remote && base && !creating && !missing && !locale" :text="previewUrl ? 'Preview the page' : 'Set url on the collection to preview its pages'" :content="{ side: 'bottom' }">
+      </ConsoleTooltip>
+      <ConsoleTooltip v-if="!remote && base && !creating && !missing && !locale" :text="previewUrl ? 'Preview the page' : 'Set url on the collection to preview its pages'">
         <Button
           aria-label="Preview the page"
           :aria-pressed="previewOpen"
@@ -2167,12 +2168,11 @@ const menuItems = computed(() => [[
         >
           <Icon name="i-lucide-app-window" data-slot="leadingIcon" />
         </Button>
-      </UTooltip>
-      <UTooltip
+      </ConsoleTooltip>
+      <ConsoleTooltip
         v-if="hasBody && !creating && !loading && !missing && !deleted && !loadError"
         text="Rich edits the page. Source shows the stored Markdown file."
         :kbds="['meta', '/']"
-        :content="{ side: 'bottom' }"
       >
         <UTabs
           v-model="modeTab"
@@ -2182,11 +2182,11 @@ const menuItems = computed(() => [[
           :class="previewOpen ? '' : 'md:flex'"
           aria-label="Editing mode"
         />
-      </UTooltip>
+      </ConsoleTooltip>
       <Button v-if="creating && canWrite" data-variant="solid" data-size="sm" :disabled="saving" :aria-busy="saving || undefined" @click="save()"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create</span></Button>
       <!-- A split button: Publish now, or Schedule… from the arrow. A deleted document publishes its deletion now only. -->
       <UFieldGroup v-else-if="publishable">
-        <UTooltip :text="errorCount ? consoleFixFieldsLabel(errorCount) : undefined" :disabled="!errorCount" :content="{ side: 'bottom' }">
+        <ConsoleTooltip :text="errorCount ? consoleFixFieldsLabel(errorCount) : undefined" :disabled="!errorCount">
           <Button
             class="not-only:first:rounded-e-none not-only:last:rounded-s-none not-last:not-first:rounded-none focus-visible:z-[1]"
             :aria-description="errorCount ? consoleFixFieldsLabel(errorCount) : undefined"
@@ -2199,7 +2199,7 @@ const menuItems = computed(() => [[
             <Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" />
             <span data-slot="label">{{ state === 'deleted' ? 'Publish deletion' : local ? 'Publish shared draft' : 'Publish' }}</span>
           </Button>
-        </UTooltip>
+        </ConsoleTooltip>
         <UDropdownMenu
           v-if="state !== 'deleted' && !local && !locale"
           :items="publishMenu"
@@ -2209,7 +2209,7 @@ const menuItems = computed(() => [[
           <Button class="border-s border-(--ui-bg)/25 not-only:first:rounded-e-none not-only:last:rounded-s-none not-last:not-first:rounded-none focus-visible:z-[1]" aria-label="More publish options" data-variant="solid" data-size="sm" data-square :disabled="(Boolean(conflict) || publishing || Boolean(errorCount)) || scheduling" :aria-busy="scheduling || undefined"><Icon v-if="scheduling" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-chevron-down" data-slot="leadingIcon" /></Button>
         </UDropdownMenu>
       </UFieldGroup>
-      <UTooltip v-if="!creating && !missing" text="Outline and history" :content="{ side: 'bottom' }">
+      <ConsoleTooltip v-if="!creating && !missing" text="Outline and history">
         <Button
           class="hidden lg:inline-flex"
           aria-label="Toggle the side panel"
@@ -2221,7 +2221,7 @@ const menuItems = computed(() => [[
         >
           <Icon name="i-lucide-panel-right" data-slot="leadingIcon" />
         </Button>
-      </UTooltip>
+      </ConsoleTooltip>
       <UDropdownMenu v-if="!missing" :items="menuItems" :content="{ align: 'end' }">
         <Button aria-label="More actions" data-variant="ghost" data-size="sm" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
       </UDropdownMenu>

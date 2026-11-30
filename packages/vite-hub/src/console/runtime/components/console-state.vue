@@ -10,6 +10,7 @@ import ConsoleActionButton from "./console-action-button.vue";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleDocsButton from "./console-docs-button.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
  * One Console state: an error, an empty list, or a primitive that is not configured.
@@ -123,7 +124,7 @@ const fix = computed(() => {
     </template>
     <template v-if="stateActions.length || problem" #actions>
       <ConsoleActionButton v-for="(button, index) in stateActions" :key="index" :action="button" />
-      <UTooltip v-if="problem" text="Copy error code">
+      <ConsoleTooltip v-if="problem" text="Copy error code">
         <CopyButton
           :value="problem.code"
           size="xs"
@@ -132,7 +133,7 @@ const fix = computed(() => {
         >
           {{ problem.code }} <span v-if="problem.status" class="whitespace-nowrap">· {{ problem.status }}</span>
         </CopyButton>
-      </UTooltip>
+      </ConsoleTooltip>
     </template>
   </UAlert>
   <UEmpty
@@ -156,11 +157,11 @@ const fix = computed(() => {
       <slot />
       <div v-if="stateActions.length || problem" class="flex flex-wrap items-center justify-center gap-1">
         <ConsoleActionButton v-for="(button, index) in stateActions" :key="index" :action="button" />
-        <UTooltip v-if="problem" text="Copy error code">
+        <ConsoleTooltip v-if="problem" text="Copy error code">
           <CopyButton :value="problem.code" class="font-mono text-dimmed" :aria-label="`Copy error code ${problem.code}`">
             {{ problem.code }}<span v-if="problem.status"> · {{ problem.status }}</span>
           </CopyButton>
-        </UTooltip>
+        </ConsoleTooltip>
       </div>
     </template>
   </UEmpty>

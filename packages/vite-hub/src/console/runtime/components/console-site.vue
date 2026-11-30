@@ -11,6 +11,7 @@ import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleRequestError } from "../client/request";
 import type { SiteGrant, SiteInvite, SiteSession } from "../client/site-access";
@@ -278,9 +279,9 @@ onBeforeUnmount(() => {
                 <span class="truncate text-[13px] font-medium text-highlighted">{{ pass.person.name }}</span>
                 <span class="truncate text-xs text-dimmed">{{ pass.device }} · {{ grantSummary(pass.kind, pass.grants, grants) }}</span>
               </span>
-              <UTooltip :text="`Signed in ${consoleDateTime(pass.createdAt)}`">
+              <ConsoleTooltip :text="`Signed in ${consoleDateTime(pass.createdAt)}`">
                 <span class="shrink-0 text-xs tabular-nums text-dimmed max-sm:hidden">Used {{ lastUsed(pass) }}</span>
-              </UTooltip>
+              </ConsoleTooltip>
               <Button :aria-label="`Revoke ${pass.person.name} on ${pass.device}`" data-variant="ghost" data-size="xs" @click="askRevoke({ kind: 'session', session: pass })"><span data-slot="label">Revoke</span></Button>
             </li>
           </ul>

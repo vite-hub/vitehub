@@ -17,6 +17,7 @@ import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 import { isSafeExternalUrl } from "./invocation/internal/url";
 
 interface Retention {
@@ -426,9 +427,9 @@ onBeforeUnmount(() => {
             <Button data-variant="outline" data-size="sm" :disabled="(Boolean(downloading)) || (downloading === 'markdown')" :aria-busy="(downloading === 'markdown') || undefined" @click="download('markdown')"><Icon v-if="downloading === 'markdown'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-download" data-slot="leadingIcon" /><span data-slot="label">Markdown</span></Button>
             <Button data-variant="outline" data-size="sm" :disabled="(Boolean(downloading)) || (downloading === 'json')" :aria-busy="(downloading === 'json') || undefined" @click="download('json')"><Icon v-if="downloading === 'json'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-download" data-slot="leadingIcon" /><span data-slot="label">JSON</span></Button>
           </template>
-          <UTooltip text="Refresh">
+          <ConsoleTooltip text="Refresh">
             <Button aria-label="Refresh" data-variant="ghost" data-size="sm" data-square :disabled="channelsLoading || threadsLoading || messagesLoading || deliveriesLoading" :aria-busy="(channelsLoading || threadsLoading || messagesLoading || deliveriesLoading) || undefined" @click="loadChannels"><Icon v-if="channelsLoading || threadsLoading || messagesLoading || deliveriesLoading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </template>
       </ConsolePageHeader>
 

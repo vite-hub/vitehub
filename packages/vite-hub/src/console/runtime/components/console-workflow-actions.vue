@@ -10,6 +10,7 @@ import { CopyButton, Status } from "@vite-hub/ui";
 import ConsoleConfirm from "./console-confirm.vue";
 import Icon from "./console-icon.vue";
 import ConsoleSection from "./console-section.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
   /** Console route that runs the `workflow.*` operations. */
@@ -127,23 +128,23 @@ async function resume(): Promise<void> {
         <li v-for="run in workflowRuns" :key="run.id" class="grid gap-2 py-2.5">
           <div class="flex min-w-0 items-center gap-2">
             <span class="min-w-0 truncate font-mono text-xs text-highlighted" :title="run.id">{{ run.id }}</span>
-            <UTooltip text="Copy run ID">
+            <ConsoleTooltip text="Copy run ID">
               <CopyButton class="-ms-1 me-auto" :value="run.id" aria-label="Copy run ID" size="xs" />
-            </UTooltip>
+            </ConsoleTooltip>
             <Status :label="statusOf(run).label" :tone="statusOf(run).tone" :pulse="statusOf(run).pending" />
-            <UTooltip text="Refresh">
+            <ConsoleTooltip text="Refresh">
               <Button aria-label="Refresh run" data-variant="ghost" data-size="xs" data-square :disabled="busyRun === run.id" :aria-busy="(busyRun === run.id) || undefined" @click="refresh(run)"><Icon v-if="busyRun === run.id" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-            </UTooltip>
-            <UTooltip v-if="isConsoleWorkflowRunActive(run.status)" text="Cancel run">
+            </ConsoleTooltip>
+            <ConsoleTooltip v-if="isConsoleWorkflowRunActive(run.status)" text="Cancel run">
               <Button aria-label="Cancel run" data-variant="ghost" data-color="error" data-size="xs" data-square :disabled="Boolean(busyRun)" @click="cancelTarget = run"><Icon name="i-lucide-square" data-slot="leadingIcon" /></Button>
-            </UTooltip>
+            </ConsoleTooltip>
           </div>
           <p v-if="run.error" class="text-xs text-error">{{ run.error }}</p>
           <div v-if="run.result" class="relative">
             <pre class="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-elevated p-3 pe-10 font-mono text-xs leading-5 text-toned"><code>{{ run.result }}</code></pre>
-            <UTooltip text="Copy result">
+            <ConsoleTooltip text="Copy result">
               <CopyButton class="absolute end-1.5 top-1.5" :value="run.result" aria-label="Copy result" size="xs" />
-            </UTooltip>
+            </ConsoleTooltip>
           </div>
         </li>
       </ul>

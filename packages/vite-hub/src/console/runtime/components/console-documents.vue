@@ -24,6 +24,7 @@ import ConsoleSetupHint from "./console-setup-hint.vue";
 import ConsoleLoading from "./console-loading.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 // The editor brings Tiptap, the Comark kit, and the code highlighter, most of this page's code. The dashboard and the
 // lists show without it, and the page loads it in the background so a document opens without a wait.
@@ -318,21 +319,21 @@ onBeforeUnmount(() => {
       <template #header="{ collapsed }">
         <div v-if="!collapsed" class="vitehub-console__panel-title">
           <span class="min-w-0 flex-1 truncate">{{ details.label }}</span>
-          <UTooltip text="Reload">
+          <ConsoleTooltip text="Reload">
             <Button aria-label="Reload collections and counts" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="reload"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-          </UTooltip>
-          <UTooltip text="Collapse sidebar">
+          </ConsoleTooltip>
+          <ConsoleTooltip text="Collapse sidebar">
             <UDashboardSidebarCollapse class="hidden lg:inline-flex" size="xs" aria-label="Collapse sidebar" />
-          </UTooltip>
+          </ConsoleTooltip>
         </div>
-        <UTooltip v-else text="Expand sidebar" :content="{ side: 'right' }">
+        <ConsoleTooltip v-else text="Expand sidebar" side="right">
           <UDashboardSidebarCollapse class="mx-auto" size="sm" aria-label="Expand sidebar" />
-        </UTooltip>
+        </ConsoleTooltip>
       </template>
 
       <template #default="{ collapsed }">
         <nav class="vitehub-console__section-nav" :class="{ 'is-collapsed': collapsed }" :aria-label="details.label">
-          <UTooltip v-for="entry in leadingPages" :key="entry.id" :text="entry.label" :content="{ side: 'right' }" :disabled="!collapsed">
+          <ConsoleTooltip v-for="entry in leadingPages" :key="entry.id" :text="entry.label" side="right" :disabled="!collapsed">
             <RouterLink
               :to="pageRoute(entry)"
               class="vitehub-console__section-link"
@@ -343,7 +344,7 @@ onBeforeUnmount(() => {
               <Icon :name="entry.icon" class="vitehub-console__section-icon" aria-hidden="true" />
               <span v-if="!collapsed" class="truncate">{{ entry.label }}</span>
             </RouterLink>
-          </UTooltip>
+          </ConsoleTooltip>
 
           <p v-if="!collapsed && pages.length && showCollections" class="vitehub-console__section-heading">Collections</p>
           <div v-else-if="pages.length && showCollections" class="vitehub-console__section-rule" aria-hidden="true" />
@@ -370,11 +371,11 @@ onBeforeUnmount(() => {
             <USkeleton v-for="index in 2" :key="index" class="h-8" />
           </template>
           <template v-else-if="listCollections.length">
-            <UTooltip
+            <ConsoleTooltip
               v-for="entry in listCollections"
               :key="entry.name"
               :text="collapsed ? [entry.label, pendingLabel(counts.get(entry.name))].filter(Boolean).join(' · ') : pendingLabel(counts.get(entry.name)) ?? ''"
-              :content="{ side: 'right' }"
+              side="right"
               :disabled="!collapsed && !pendingLabel(counts.get(entry.name))"
             >
               <RouterLink
@@ -402,7 +403,7 @@ onBeforeUnmount(() => {
                 </template>
                 <span v-else-if="pendingLabel(counts.get(entry.name))" class="vitehub-console__collapsed-dot" aria-hidden="true" />
               </RouterLink>
-            </UTooltip>
+            </ConsoleTooltip>
           </template>
           <UEmpty v-else-if="!collapsed && !singletons.length && setup?.access" variant="naked" size="xs" title="No one can read documents yet">
             <template #description><ConsoleSetupHint :hint="setup.access" inline /></template>
@@ -418,7 +419,7 @@ onBeforeUnmount(() => {
           <template v-for="group in pageGroups" :key="group.label">
             <p v-if="!collapsed" class="vitehub-console__section-heading">{{ group.label }}</p>
             <div v-else class="vitehub-console__section-rule" aria-hidden="true" />
-            <UTooltip v-for="entry in group.items" :key="entry.id" :text="entry.label" :content="{ side: 'right' }" :disabled="!collapsed">
+            <ConsoleTooltip v-for="entry in group.items" :key="entry.id" :text="entry.label" side="right" :disabled="!collapsed">
               <RouterLink
                 :to="pageRoute(entry)"
                 class="vitehub-console__section-link"
@@ -429,7 +430,7 @@ onBeforeUnmount(() => {
                 <Icon :name="entry.icon" class="vitehub-console__section-icon" aria-hidden="true" />
                 <span v-if="!collapsed" class="truncate">{{ entry.label }}</span>
               </RouterLink>
-            </UTooltip>
+            </ConsoleTooltip>
           </template>
         </nav>
       </template>

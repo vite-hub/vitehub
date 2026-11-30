@@ -3,6 +3,7 @@ import { Button } from "@ui-sdk/vue/button";
 
 import Icon from "./console-icon.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -31,7 +32,7 @@ const emit = defineEmits<{
       <header class="session-inspector__header">
         <div class="session-inspector__tabstrip">
           <USkeleton class="h-6 w-28 rounded-md" />
-          <UTooltip text="Open inspector view">
+          <ConsoleTooltip text="Open inspector view">
             <Button
               class="session-inspector__icon-button"
               aria-label="Open inspector view"
@@ -42,10 +43,10 @@ const emit = defineEmits<{
             >
               <Icon name="i-lucide-plus" data-slot="leadingIcon" />
             </Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </div>
         <div class="session-inspector__actions">
-          <UTooltip :text="props.maximized ? 'Restore split view' : 'Maximize details'">
+          <ConsoleTooltip :text="props.maximized ? 'Restore split view' : 'Maximize details'">
             <Button
               class="session-inspector__icon-button"
               :aria-label="props.maximized ? 'Restore split view' : 'Maximize details'"
@@ -57,8 +58,8 @@ const emit = defineEmits<{
             >
               <Icon :name="props.maximized ? 'i-lucide-minimize-2' : 'i-lucide-maximize-2'" data-slot="leadingIcon" />
             </Button>
-          </UTooltip>
-          <UTooltip v-if="props.maximized" text="Close details">
+          </ConsoleTooltip>
+          <ConsoleTooltip v-if="props.maximized" text="Close details">
             <Button
               class="session-inspector__icon-button"
               aria-label="Close details"
@@ -69,7 +70,7 @@ const emit = defineEmits<{
             >
               <Icon name="i-lucide-panel-right-close" data-slot="leadingIcon" />
             </Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </div>
       </header>
       <ConsoleState

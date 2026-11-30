@@ -13,6 +13,7 @@ import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { ConsoleMcpConnection, ConsoleMcpOverview } from "../mcp-client";
 
@@ -136,9 +137,9 @@ onBeforeUnmount(() => request?.abort());
     <template #header="{ collapsed }">
       <div v-if="!collapsed" class="vitehub-console__panel-title">
         <span class="min-w-0 flex-1 truncate">MCP client</span>
-        <UTooltip text="Connect to a server">
+        <ConsoleTooltip text="Connect to a server">
           <Button aria-label="Connect to a server" data-variant="ghost" data-size="xs" data-square @click="connect()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /></Button>
-        </UTooltip>
+        </ConsoleTooltip>
       </div>
     </template>
 
@@ -153,7 +154,7 @@ onBeforeUnmount(() => request?.abort());
             <span class="min-w-0 truncate">{{ group.title }}</span>
             <span v-if="group.sameOrigin" class="vitehub-console__section-hint shrink-0">This app</span>
           </p>
-          <UTooltip v-for="connection in group.connections" :key="connection.id" :text="`${consoleMcpAccount(connection).primary} · ${consoleMcpStatus[connection.status].label}`" :disabled="!collapsed" :content="{ side: 'right' }">
+          <ConsoleTooltip v-for="connection in group.connections" :key="connection.id" :text="`${consoleMcpAccount(connection).primary} · ${consoleMcpStatus[connection.status].label}`" :disabled="!collapsed" side="right">
             <button
               type="button"
               class="vitehub-console__section-link is-detailed"
@@ -172,9 +173,9 @@ onBeforeUnmount(() => request?.abort());
                 <span class="sr-only">{{ consoleMcpStatus[connection.status].label }}</span>
               </template>
             </button>
-          </UTooltip>
+          </ConsoleTooltip>
           <!-- ViteHub MCP has one account: the Console session. -->
-          <UTooltip v-if="!(group.candidate?.auth === 'console' && group.connections.length)" :text="group.connections.length ? 'Add an account' : 'Connect'" :disabled="!collapsed" :content="{ side: 'right' }">
+          <ConsoleTooltip v-if="!(group.candidate?.auth === 'console' && group.connections.length)" :text="group.connections.length ? 'Add an account' : 'Connect'" :disabled="!collapsed" side="right">
             <button
               type="button"
               class="vitehub-console__section-link text-dimmed"
@@ -184,7 +185,7 @@ onBeforeUnmount(() => request?.abort());
               <Icon :name="group.connections.length ? 'i-lucide-user-plus' : 'i-lucide-plug'" class="vitehub-console__section-icon" aria-hidden="true" />
               <span v-if="!collapsed" class="truncate font-normal">{{ group.connections.length ? "Add an account" : "Connect" }}</span>
             </button>
-          </UTooltip>
+          </ConsoleTooltip>
         </template>
         <UEmpty v-if="!collapsed && overview && !groups.length" variant="naked" size="xs" icon="i-lucide-server" title="No servers yet" description="Connect to an MCP server to see its tools here." />
       </nav>

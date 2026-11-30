@@ -12,6 +12,7 @@ import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
 import { useConsoleWordWrap } from "./console-wrap";
 import "./console-session.css";
+import ConsoleTooltip from "./console-tooltip.vue";
 
 const ConsoleFileTree = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.FileTree));
 const ConsoleFileDiff = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.FileDiff));
@@ -311,7 +312,7 @@ onBeforeUnmount(() => {
           </template>
         </template>
         <div class="session-inspector__workspace-actions">
-          <UTooltip v-if="selectedChange && descriptor?.base" :text="diffOpen ? 'Show the whole file' : `Show changes since ${descriptor.base.ref}`">
+          <ConsoleTooltip v-if="selectedChange && descriptor?.base" :text="diffOpen ? 'Show the whole file' : `Show changes since ${descriptor.base.ref}`">
             <Button
               :aria-label="diffOpen ? 'Show the whole file' : `Show changes since ${descriptor.base.ref}`"
               :aria-pressed="diffOpen"
@@ -322,8 +323,8 @@ onBeforeUnmount(() => {
             >
               <Icon name="i-lucide-git-compare-arrows" data-slot="leadingIcon" />
             </Button>
-          </UTooltip>
-          <UTooltip :text="wrapLines ? 'Disable line wrap' : 'Enable line wrap'">
+          </ConsoleTooltip>
+          <ConsoleTooltip :text="wrapLines ? 'Disable line wrap' : 'Enable line wrap'">
             <Button
               :aria-label="wrapLines ? 'Disable line wrap' : 'Enable line wrap'"
               :aria-pressed="wrapLines"
@@ -334,10 +335,10 @@ onBeforeUnmount(() => {
             >
               <Icon name="i-lucide-wrap-text" data-slot="leadingIcon" />
             </Button>
-          </UTooltip>
-          <UTooltip text="Reload">
+          </ConsoleTooltip>
+          <ConsoleTooltip text="Reload">
             <Button aria-label="Reload Workspace" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-rotate-cw" data-slot="leadingIcon" /></Button>
-          </UTooltip>
+          </ConsoleTooltip>
         </div>
       </header>
       <div class="workspace-browser__body">
