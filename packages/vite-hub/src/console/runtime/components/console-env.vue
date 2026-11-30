@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Status } from "@vite-hub/ui";
+import { CopyButton, Status } from "@vite-hub/ui";
 import type { ServerEnvDescriptionEntry } from "@vite-hub/env";
 import * as v from "valibot";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
@@ -66,7 +66,6 @@ const statuses = computed<ReadonlyMap<ServerEnvDescriptionEntry, ConsoleEnvStatu
   inspection.value ? indexEnvStatuses(entries.value, inspection.value.entries) : undefined,
 );
 const fix = computed(() => (inspection.value ? envStatusFix(inspection.value) : undefined));
-const pushPrompt = computed(() => (fix.value?.pushCommand ? consoleEnvPushPrompt(fix.value.pushCommand) : undefined));
 const statusFailed = ref(false);
 const checking = ref(false);
 const checkedAt = ref<Date>();
@@ -211,20 +210,19 @@ onBeforeUnmount(() => request?.abort());
         <div class="ms-auto flex items-center gap-3 text-xs text-muted tabular-nums" aria-live="polite">
           <span v-if="statusFailed" role="alert" class="text-error">Could not check status. Try again.</span>
           <span v-else-if="statusUnavailable">This app cannot check status. Update vite-hub.</span>
-          <!-- An on and off filter, not a view switch, so it stays a pressed button. -->
           <UButton
             v-else-if="statuses && blockingCount"
-            variant="ghost"
-            size="xs"
+            color="neutral"
+            variant="outline"
             :class="attentionOnly ? 'bg-elevated' : undefined"
             :aria-pressed="attentionOnly"
             @click="attentionOnly = !attentionOnly"
           >
-            <Status :label="`${plural(blockingCount, 'value')} ${blockingCount === 1 ? 'needs' : 'need'} attention`" tone="error" />
+            <Status :label="`${blockingCount} blocked`" tone="error" />
           </UButton>
           <Status v-else-if="statuses" label="All values resolve" tone="success" />
-          <span v-if="checkedTime && !checking && !statusFailed" class="text-dimmed">Checked at {{ checkedTime }}</span>
-          <span>{{ summary }}</span>
+          <span v-if="checkedTime && !checking && !statusFailed" class="text-dimmed max-sm:hidden">Checked at {{ checkedTime }}</span>
+          <span class="max-sm:hidden">{{ summary }}</span>
         </div>
       </ConsolePageToolbar>
 
@@ -252,12 +250,18 @@ onBeforeUnmount(() => request?.abort());
           :description="attentionOnly && !search.trim() ? 'No values match the filters.' : `No variables match “${search.trim() || source}”.`"
         />
         <main v-else class="vitehub-console-page grid gap-6">
-          <UAlert v-if="fix" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="fix.title">
+          <UAlert v-if="fix" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="fix.title" :ui="{ description: 'mt-2 grid gap-2 text-default' }">
             <template #description>
-              <ConsoleCopyPrompt v-if="pushPrompt" :prompt="pushPrompt" class="mt-1">
-                <p class="text-pretty"><ConsoleCodeText :text="fix.description" /></p>
-              </ConsoleCopyPrompt>
-              <p v-else class="text-pretty"><ConsoleCodeText :text="fix.description" /></p>
+              <template v-for="step in fix.steps" :key="step.text">
+                <ConsoleCopyPrompt v-if="step.command" :prompt="consoleEnvPushPrompt(step.command)">
+                  <p class="text-pretty"><ConsoleCodeText :text="step.text" /></p>
+                  <div class="flex min-w-0 items-center gap-2 rounded-md border border-default bg-default py-1 ps-3 pe-1">
+                    <code class="min-w-0 flex-1 font-mono text-xs text-highlighted max-sm:wrap-anywhere sm:overflow-x-auto sm:whitespace-nowrap sm:pe-4 sm:mask-r-from-[calc(100%-1rem)]">{{ step.command }}</code>
+                    <CopyButton :value="step.command" size="xs" color="neutral" aria-label="Copy command" />
+                  </div>
+                </ConsoleCopyPrompt>
+                <p v-else class="text-pretty"><ConsoleCodeText :text="step.text" /></p>
+              </template>
             </template>
           </UAlert>
           <section
@@ -287,19 +291,19 @@ onBeforeUnmount(() => request?.abort());
                       ><span class="text-dimmed">{{ row.parent }}</span><span class="text-highlighted">{{ row.name }}</span></span
                     >
                     <span v-else class="truncate text-[13px] text-muted">Undisclosed name</span>
-                    <span v-if="row.entry.required" class="hidden shrink-0 text-xs text-muted sm:inline">Required</span>
+                    <span v-if="!row.entry.required" class="hidden shrink-0 text-xs text-muted sm:inline">Optional</span>
                     <span v-if="row.entry.secret" class="inline-flex shrink-0 items-center gap-1 text-xs text-muted">
-                      <Icon name="i-lucide-lock" class="size-3" aria-hidden="true" />Secret
+                      <Icon name="i-lucide-lock" class="size-3" aria-hidden="true" /><span class="max-sm:sr-only">Secret</span>
                     </span>
                   </span>
                   <span class="flex items-center gap-4 text-xs">
-                    <Status v-if="status(row.entry)" class="w-28" v-bind="status(row.entry)" />
-                    <span class="hidden w-24 truncate text-end font-mono text-dimmed md:block" :title="row.entry.type">{{ row.entry.type }}</span>
+                    <Status v-if="status(row.entry)" class="w-28 max-sm:hidden" v-bind="status(row.entry)" />
                     <span class="hidden w-36 truncate text-muted sm:block">{{ sourceLabel(row.entry) }}</span>
                     <Icon name="i-lucide-chevron-right" class="size-3.5 text-dimmed group-hover:text-muted" aria-hidden="true" />
                   </span>
+                  <Status v-if="status(row.entry)" class="col-span-2 text-xs sm:hidden" v-bind="status(row.entry)" />
                   <!-- The host variable names in read order. The name that supplied the value is highlighted. -->
-                  <span v-if="row.entry.names?.length" class="col-span-2 flex min-w-0 flex-wrap gap-x-2 font-mono text-xs text-dimmed">
+                  <span v-if="row.entry.names?.length" class="col-span-2 flex min-w-0 flex-wrap gap-x-3 font-mono text-xs text-dimmed">
                     <span
                       v-for="name in row.entry.names"
                       :key="name"
