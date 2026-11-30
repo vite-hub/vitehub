@@ -11,9 +11,9 @@ The [AI components](/docs/ui/ai-components) render ui-sdk components by default,
 
 ## Works today
 
-- **AI components with Nuxt UI's look.** Pass the Nuxt UI components by name, and the parts render them instead of the ui-sdk ones:
+- **AI components with Nuxt UI's look.** Register the Nuxt UI components by name in `app/plugins/vitehub-ui.ts`, and the parts render them instead of the ui-sdk ones:
 
-  ```ts [nuxt/plugins/vitehub-ui.ts]
+  ```ts [nuxt/app/plugins/vitehub-ui.ts]
   import { defineNuxtPlugin } from "nuxt/app";
   import { defineAsyncComponent } from "vue";
 
