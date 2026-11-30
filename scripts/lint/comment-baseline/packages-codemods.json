@@ -46,7 +46,6 @@
   "packages/codemods/src/shared/result-calls.ts": 9,
   "packages/codemods/src/shell-driver/index.ts": 15,
   "packages/codemods/src/t3-env/call-sites.ts": 2,
-  "packages/codemods/src/t3-env/index.ts": 4,
   "packages/codemods/src/t3-env/plan.ts": 4,
   "packages/codemods/src/tsconfig-paths/index.ts": 4,
   "packages/codemods/src/workspace-repo/index.ts": 1,

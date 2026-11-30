@@ -152,12 +152,12 @@ describe("schedule operations", () => {
     expect(JSON.stringify(result)).not.toContain("private-password")
   })
 
-  it("run a manual Static Schedule Definition from the installed registry and record the run", async () => {
+  it("run a Static Schedule Definition from the installed registry and record the run", async () => {
     const effect = vi.fn()
     installRegistry({
-      fail: async () => defineSchedule({ cron: "0 9 * * *", manual: true, handler: () => { throw new Error("Bearer abc.def.ghi rejected") } }),
-      locked: async () => defineSchedule({ cron: "0 9 * * *", handler: effect }),
-      sync: async () => ({ default: defineSchedule({ cron: "0 9 * * *", manual: true, handler: effect }) }),
+      fail: async () => defineSchedule({ cron: "0 9 * * *", handler: () => { throw new Error("Bearer abc.def.ghi rejected") } }),
+      locked: async () => defineSchedule({ cron: "0 9 * * *", manual: false, handler: effect }),
+      sync: async () => ({ default: defineSchedule({ cron: "0 9 * * *", handler: effect }) }),
     })
 
     const succeeded = await call("run", { name: "sync" })
@@ -196,7 +196,7 @@ describe("schedule operations", () => {
   it("do not run anything when Console invocation installed no registry", async () => {
     expect(await call("run", { name: "sync" })).toMatchObject({
       code: "SCHEDULE_DEFINITION_NOT_FOUND",
-      fix: expect.stringContaining("console.invoke"),
+      fix: expect.stringContaining("console: { invoke: true }"),
       ok: false,
       status: 404,
     })

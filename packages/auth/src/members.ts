@@ -7,7 +7,7 @@ import { authCloudflareEnv } from "./request.ts"
 
 import type { Result, ResultError, ViteHubContext } from "@vite-hub/runtime"
 import type { Account, AuthContext, BetterAuthOptions, BetterAuthPlugin, User } from "better-auth"
-import type { AdminAccount } from "./admins.ts"
+import type { AdminEntry } from "./admins.ts"
 import type { GitHubOrgMemberErrorCode } from "./github.ts"
 
 /** Why `checkAuthMember()` did not let a user in. */
@@ -147,22 +147,23 @@ export interface MembersGate {
 }
 
 /**
- * Builds the check of `VITEHUB_MEMBERS`. The accounts in `VITEHUB_ADMINS` and users with the admin role of `admin()`
- * are always members.
+ * Builds the check of `VITEHUB_MEMBERS`. The accounts and verified emails in `VITEHUB_ADMINS` and users with the admin
+ * role of `admin()` are always members.
  */
-export function createMembersGate(members: readonly MemberEntry[], admins: readonly AdminAccount[], plugins: readonly BetterAuthPlugin[]): MembersGate {
+export function createMembersGate(members: readonly MemberEntry[], admins: readonly AdminEntry[], plugins: readonly BetterAuthPlugin[]): MembersGate {
   const createdUsers = new WeakMap<object, Set<string>>()
   const cleanup = async (context: AuthContext, userId: string, endpoint: object | null | undefined) => {
     if (!endpoint || !createdUsers.get(endpoint)?.delete(userId)) return
     await context.internalAdapter.deleteUser(userId)
   }
-  const accounts = [...members.flatMap(entry => entry.kind === "account" ? [entry] : []), ...admins]
+  const accounts = [...members.flatMap(entry => entry.kind === "account" ? [entry] : []), ...admins.flatMap(entry => "email" in entry ? [] : [entry])]
+  const adminEmails = admins.flatMap(entry => "email" in entry ? [entry.email] : [])
   const orgs = members.flatMap(entry => entry.kind === "github-org" ? [entry.org] : [])
   const adminRole = plugins.some(plugin => plugin.id === "admin") ? adminRoleGrant(plugins, membersVariable).role : undefined
 
   const emailListed = (email: string) => {
     const address = email.toLowerCase()
-    return members.some(entry => (entry.kind === "email" && entry.email === address) || (entry.kind === "domain" && address.endsWith(`@${entry.domain}`)))
+    return adminEmails.includes(address) || members.some(entry => (entry.kind === "email" && entry.email === address) || (entry.kind === "domain" && address.endsWith(`@${entry.domain}`)))
   }
   const accountListed = (account: MemberAccount) => accounts.some(entry => entry.providerId === account.providerId && entry.accountId === account.accountId)
 

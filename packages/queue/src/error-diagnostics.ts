@@ -54,7 +54,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_JOBS_UNAVAILABLE: {
       why: ({ driver }: { driver: string }) => `The ${driver} queue driver does not let the app read its jobs. Only the local and postgres drivers store jobs that ViteHub can list.`,
-      fix: "Run the app with `vite dev`, which runs every job in the dev server, or on a Node server with the local or postgres driver. Read hosted jobs in the Cloudflare or Vercel dashboard.",
+      fix: "Run the app with its dev server (`nuxt dev` or `vite dev`), which runs every job in the dev server, or on a Node server with the local or postgres driver. Read hosted jobs in the Cloudflare or Vercel dashboard.",
     },
     QUEUE_JOB_DUPLICATE: {
       why: "A newer pending or running job has the idempotency key of this dead job, so the dead job cannot run again.",
@@ -129,8 +129,12 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
         : "Add a Default Database with `dialect: 'postgresql'` and build again, or set `QUEUE_POSTGRES_URL` on the server to the Postgres URL of the jobs.",
     },
     QUEUE_RUNTIME_NOT_INSTALLED: {
-      why: "The Queue runtime has no client factory. The generated server output installs it.",
-      fix: "Set `queue` in `vitehub()`, or add `hubQueue()` to the Vite plugins when you use `@vite-hub/queue` alone. Then build the app and run the built server.",
+      why: "The Queue runtime is not installed yet. The generated server plugin installs it when the server starts, so code that runs before that plugin cannot send or read `provider`.",
+      fix: "Read `provider` and send inside a request handler or a hook, not at the top level of a module or a Nitro plugin. If the error stays, set `queue` in `vitehub()`, or add `hubQueue()` to the Vite plugins when you use `@vite-hub/queue` alone. Then build the app and run the built server.",
+    },
+    QUEUE_VERCEL_LOCAL_BROKER_INVALID: {
+      why: "`VERCEL_QUEUE_BASE_URL` selects a local Vercel Queue broker, but the value is not an absolute HTTP or HTTPS URL, or `VERCEL_QUEUE_TOKEN` is not set.",
+      fix: "Set both variables to the values of the local broker, as the Vercel CLI does. To send to Vercel Queues, remove `VERCEL_QUEUE_BASE_URL`.",
     },
     QUEUE_VERCEL_SDK_INVALID: {
       why: "`@vercel/queue` does not have the client API that ViteHub uses.",
@@ -163,8 +167,8 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Rename or remove one of the two Queue Definitions that the message lists. Each Queue name must have one file or one plugin contribution.",
     },
     QUEUE_INVALID_CONFIG: {
-      why: "`queue` must be a plain object or `false`.",
-      fix: "Pass an object, for example `queue: { driver: 'cloudflare' }`.",
+      why: "Queue options must be a plain object or `false`. Only `vitehub()` accepts `queue: true`.",
+      fix: "In `vitehub()`, set `queue: true` for the default driver, `queue: { driver: 'cloudflare' }` to choose a driver, or `queue: false` to turn Queue off. Call `hubQueue()` for the default driver in a standalone app, pass a plain object to choose a driver, or pass `false` to turn Queue off.",
     },
     QUEUE_INVALID_DEFINITION: {
       why: ({ reason }: { reason: string }) => reason,
