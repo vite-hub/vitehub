@@ -71,7 +71,7 @@ function selectRow(event: KeyboardEvent | MouseEvent, index: number): void {
 
 <template>
   <!-- The grid root scrolls, so its sticky header stays in view. A scrolling ancestor would scroll the header away. -->
-  <div class="database-grid relative min-h-0 flex-1 overflow-auto" data-slot="database-grid">
+  <div class="database-grid relative min-h-0 flex-1 overflow-auto" data-slot="database-grid" data-focus-inset>
     <table class="w-max min-w-full border-separate border-spacing-0 font-mono" :aria-busy="loading ? 'true' : undefined">
       <thead class="database-grid__head sticky top-0 z-1 bg-default" :class="{ 'is-loading': loading }">
         <tr v-for="headerGroup in table.getHeaderGroups()" :key="headerGroup.id">
@@ -85,6 +85,7 @@ function selectRow(event: KeyboardEvent | MouseEvent, index: number): void {
           >
             <button
               type="button"
+              data-focus-inset
               class="database-grid__sort flex h-9 w-full items-center gap-1 px-2.5 py-2 hover:text-highlighted"
               :class="{ 'flex-row-reverse': numericColumns.has(header.column.id) }"
               @click="header.column.toggleSorting(undefined, false)"
@@ -131,13 +132,6 @@ function selectRow(event: KeyboardEvent | MouseEvent, index: number): void {
 </template>
 
 <style scoped>
-.database-grid:focus-visible,
-.database-grid__row:focus-visible,
-.database-grid__sort:focus-visible {
-  outline: 3px solid color-mix(in oklab, var(--primary) 25%, transparent);
-  outline-offset: -3px;
-}
-
 .database-grid__head th {
   border-bottom-color: var(--ui-border-accented);
 }
@@ -146,31 +140,20 @@ function selectRow(event: KeyboardEvent | MouseEvent, index: number): void {
   background: color-mix(in oklab, var(--muted) 50%, transparent);
 }
 
-/* A 1px bar under the header runs while rows load. */
+/* A 1px bar under the header pulses while rows load. */
 .database-grid__head.is-loading::after {
-  animation: database-grid-loading 2s linear infinite;
+  animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
   background: var(--primary);
   bottom: 0;
   content: "";
   height: 1px;
+  inset-inline: 0;
   position: absolute;
-  width: 50%;
-}
-
-@keyframes database-grid-loading {
-  from {
-    transform: translateX(-100%);
-  }
-
-  to {
-    transform: translateX(200%);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .database-grid__head.is-loading::after {
     animation: none;
-    width: 100%;
   }
 }
 </style>
