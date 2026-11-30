@@ -3,7 +3,7 @@ import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { applyD1MigrationFiles, readD1LedgerOf } from "../internal/d1-ledger.ts"
 import { hubMigrationsTable, ledgerUpgradeProblem, ledgerUpgradeStatements, matchHubMigrations, matchLedger, matchRenamedRows, numberMigrationFolders, toLedgerRow } from "../internal/migration-ledger.ts"
-import { withoutNewTableDataLoss } from "../internal/migration-sql.ts"
+import { splitSqlStatements, withoutNewTableDataLoss } from "../internal/migration-sql.ts"
 import { createPostgresLedger, defaultLedgerSchema, postgresLedgerTable, quotePostgresName, sqlString } from "../internal/postgres-ledger.ts"
 import { matchSqliteRecordedHistory, quoteSqliteIdentifier, recordedLedgerTables, sqliteMigrationsTable as migrationsTable } from "../internal/sqlite-ledger.ts"
 import { isFileBackedWasmSqliteClient } from "./wasm-sqlite-files.ts"
@@ -630,11 +630,25 @@ function isDrizzlePostgresPool(value: unknown): value is DrizzlePostgresPool {
     && typeof Reflect.get(value, "query") === "function"
 }
 
+/**
+ * Drizzle's driver sends each query as a prepared statement, which holds one SQL statement. A migration part without
+ * `--> statement-breakpoint` can hold several, like with postgres.js, so a query without parameters runs its
+ * statements one by one, on the same connection and in the same transaction. It returns the rows of the last one.
+ */
 function drizzlePostgresSql(queryable: DrizzlePostgresQueryable): PostgresMigrationSql {
-  return { unsafe: async (query, parameters = []) => (await queryable.query(query, parameters, { mode: "object" })).rows }
+  const run = async (query: string, parameters: Array<number | string>) => (await queryable.query(query, parameters, { mode: "object" })).rows
+  return {
+    unsafe: async (query, parameters = []) => {
+      const statements = parameters.length ? [] : splitSqlStatements(query, "postgresql")
+      if (statements.length < 2) return run(query, parameters)
+      let rows: Array<Record<string, unknown>> = []
+      for (const statement of statements) rows = await run(statement, [])
+      return rows
+    },
+  }
 }
 
-/** Runs migrations on a Pool of Drizzle's Postgres driver. Each migration statement is one query. */
+/** Runs migrations on a Pool of Drizzle's Postgres driver. */
 export function toDrizzlePostgresMigrationClient(pool: DrizzlePostgresPool): PostgresMigrationClient {
   return {
     ...drizzlePostgresSql(pool),

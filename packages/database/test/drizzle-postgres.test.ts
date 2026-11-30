@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -134,5 +134,33 @@ describe.skipIf(!adminUrl)("driver: \"drizzle-postgres\" on Postgres", () => {
     })).rejects.toThrow("rollback")
     await db.insert(notes).values({ id: 3, title: "Grace" })
     expect(await db.select().from(notes).orderBy(notes.id)).toEqual([{ id: 1, title: "Ada" }, { id: 3, title: "Grace" }])
+  }, 30_000)
+
+  it("applies a migration file with several statements in one part, in a transaction and outside one", async () => {
+    const { readStartMigrations } = await import("../src/internal/migrate-on-start.ts")
+    const { migratePostgres, toDrizzlePostgresMigrationClient } = await import("../src/runtime/migrate-on-start.ts")
+    const root = await mkdtemp(join(packageRoot, ".vitest-drizzle-postgres-"))
+    const pool = createPool({ url: adminUrl })
+    cleanups.push(async () => {
+      await pool.query("drop table if exists drizzle_driver_parts")
+      await pool.query("drop schema if exists drizzle_driver_parts_ledger cascade")
+      await pool.end()
+      await rm(root, { force: true, recursive: true })
+    })
+    await pool.query("drop table if exists drizzle_driver_parts")
+    await pool.query("create schema if not exists drizzle_driver_parts_ledger")
+    const files = {
+      "20260101000000_init": "CREATE TABLE drizzle_driver_parts (id integer PRIMARY KEY, title text NOT NULL);\nINSERT INTO drizzle_driver_parts VALUES (1, 'semi;colon');\n",
+      "20260102000000_index": "-- vitehub:no-transaction\nCREATE INDEX CONCURRENTLY drizzle_driver_parts_title ON drizzle_driver_parts (title);\nINSERT INTO drizzle_driver_parts VALUES (2, $$Grace;$$);\n",
+    }
+    for (const [tag, sql] of Object.entries(files)) {
+      await mkdir(join(root, tag), { recursive: true })
+      await writeFile(join(root, tag, "migration.sql"), sql)
+    }
+    const migrations = readStartMigrations(root, "postgresql", "default")
+    expect(migrations[0]!.statements).toHaveLength(1)
+    await expect(migratePostgres([{ client: toDrizzlePostgresMigrationClient(pool), database: { migrations, migrationsSchema: "drizzle_driver_parts_ledger", name: "default" } }], { log: () => {} }))
+      .resolves.toEqual(Object.keys(files))
+    expect((await pool.query("select id, title from drizzle_driver_parts order by id", [], { mode: "object" })).rows).toEqual([{ id: 1, title: "semi;colon" }, { id: 2, title: "Grace;" }])
   }, 30_000)
 })
