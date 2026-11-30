@@ -16,7 +16,7 @@
     {
       "path": "components/vitehub/bubble/BubbleContent.vue",
       "type": "registry:component",
-      "content": "<script setup lang=\"ts\">\nimport { useAttrs, useSlots } from \"vue\";\nimport type { BubbleContentSlots } from \"./types.ts\";\n\ndefineOptions({ inheritAttrs: false });\ndefineSlots<BubbleContentSlots>();\nconst attrs = useAttrs();\nconst slots = useSlots();\nconst part = () => ({ ...attrs, \"data-slot\": \"bubble-content\" });\nconst children = () => slots.default?.();\n</script>\n\n<template>\n  <slot name=\"render\" :props=\"part()\" :children=\"children\">\n    <div v-bind=\"part()\"><slot /></div>\n  </slot>\n</template>\n"
+      "content": "<script setup lang=\"ts\">\nimport { useSlots } from \"vue\";\nimport type { BubbleContentSlots } from \"./types.ts\";\n\ndefineOptions({ inheritAttrs: false });\ndefineSlots<BubbleContentSlots>();\nconst slots = useSlots();\nconst children = () => slots.default?.();\n</script>\n\n<template>\n  <slot name=\"render\" :props=\"{ ...$attrs, 'data-slot': 'bubble-content' }\" :children=\"children\">\n    <div v-bind=\"$attrs\" data-slot=\"bubble-content\"><slot /></div>\n  </slot>\n</template>\n"
     },
     {
       "path": "components/vitehub/bubble/BubbleGroup.vue",
