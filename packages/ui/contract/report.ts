@@ -7,7 +7,10 @@ import type { PropertyMeta } from "vue-component-meta"
 
 export const entrySources: Readonly<Record<string, string>> = {
   ".": "src/index.ts",
+  "./diffs": "src/diffs.ts",
+  "./file-tree": "src/file-tree.ts",
   "./headless": "src/headless.ts",
+  "./highlight": "src/highlight.ts",
   "./markdown-editor": "src/markdown-editor.ts",
   "./motion": "src/motion.ts",
   "./motion/core": "src/motion-core.ts",

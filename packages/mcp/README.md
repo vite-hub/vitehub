@@ -51,7 +51,7 @@ Turn it on with `vitehub({ auth: true, mcp: true })` and `mcpOAuth()` from `vite
 
 ## Agents
 
-`appMcp()` of `vite-hub/mcp/agent` gives an Agent the tools of the app MCP server: `mcp({ servers: { app: appMcp() } })`. The Agent calls the generated handler in the same process through `McpHandler.serveInProcess()`. There is no HTTP request and no access token. The caller is the Auth user of the Invoker (`invoker.meta.authUserId`, which `authenticated()` records), with every scope that the tools declare and `caller.agent` set. `resolveCaller` still maps it. An Invoker without an Auth user is anonymous: when the server checks tokens, it sees only the definitions with `access: "public"`. A network request still needs its token, because only a direct call of `serveInProcess()` skips the check.
+`appMcp()` of `vite-hub/mcp/agent` gives an Agent the tools of the app MCP server: `mcp({ servers: { app: appMcp() } })`. The Agent calls the generated handler in the same process through `McpHandler.serveInProcess()`. There is no HTTP request and no access token. The caller is the Auth user of the Invoker (`invoker.meta.authUserId`, which `authenticated()` records), with every scope that the tools declare and `caller.agent` set. `resolveCaller` still maps it. A Schedule or Queue run has no session, so it names the user in `context.invoker` of the input (`{ id: user.id, kind: "authUser" }`), which `authenticated()` accepts only for a run without a request. An Invoker without an Auth user is anonymous: when the server checks tokens, it sees only the definitions with `access: "public"`. A network request still needs its token, because only a direct call of `serveInProcess()` skips the check.
 
 ## Tool-use evals
 
