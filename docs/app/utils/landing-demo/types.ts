@@ -59,16 +59,20 @@ export interface ResultRow {
   note?: string;
 }
 
+/** What a step can change in a row. A row starts as written and each patch moves it on, so it can go from an error to ok. */
+export type RowPatch = Partial<Pick<ResultRow, "req" | "status" | "tone" | "body" | "note">>;
+
 export interface CodeResultSpec extends DemoBase {
   type: "code-result";
+  /** Each row as it is before any step patches it. The final frame applies every patch. */
   rows: ResultRow[];
-  steps: DemoStep[];
+  steps: DemoStep<RowPatch>[];
 }
 
 export interface RuleSpec extends DemoBase {
   type: "rule";
   rows: ResultRow[];
-  steps: DemoStep[];
+  steps: DemoStep<RowPatch>[];
 }
 
 export interface ChatMessage {

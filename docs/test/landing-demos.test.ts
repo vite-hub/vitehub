@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MAX_DEMO_MS, MAX_DEMO_TABS, demoTabs, landingDemos, lastStepAt } from "../app/utils/landing-demo";
+import { MAX_DEMO_MS, MAX_DEMO_TABS, demoState, demoTabs, landingDemos, lastStepAt, rowAt, rowStates } from "../app/utils/landing-demo";
+import type { DemoStep, ResultRow, RowPatch } from "../app/utils/landing-demo";
 import { queuePlan } from "../app/utils/landing-demo/queue";
 
 const docsRoot = resolve(import.meta.dirname, "../content/docs");
@@ -53,5 +54,39 @@ describe("landing demos", () => {
     const spec = landingDemos[key];
     expect(spec.type === "queue" ? queuePlan(spec).end : lastStepAt(spec)).toBeLessThanOrEqual(MAX_DEMO_MS);
     expect(JSON.stringify(spec)).not.toMatch(/\u2014/);
+  });
+
+  // A patch for an id that the result does not have would do nothing, and the demo would not play the state it names.
+  it.each(keys)("%s: patches only items of its result", (key) => {
+    const spec = landingDemos[key];
+    if (spec.type === "queue") return;
+    const ids = new Set(spec.type === "chat" ? spec.messages.map((item) => item.id) : spec.type === "pins" ? spec.surfaces.flatMap((surface) => surface.lines.map((line) => line.id)) : spec.rows.map((row) => row.id));
+    for (const step of spec.steps) for (const id of Object.keys(step.set ?? {})) expect(ids.has(id), `${key}: step at ${step.at} patches ${id}`).toBe(true);
+  });
+});
+
+describe("landing demo row patches", () => {
+  const row: ResultRow = { id: "s2", req: "02.send-welcome", status: "wait" };
+  const steps: DemoStep<RowPatch>[] = [
+    { at: 1000, show: "s2", set: { s2: { status: "failed", tone: "err", body: "attempt 1" } } },
+    { at: 2000, set: { s2: { status: "ok", tone: "ok", body: "attempt 2 · { welcomeSent: true }", note: "The host ran the step again." } } },
+  ];
+
+  it("plays a row from an error to ok", () => {
+    expect(rowAt(row, demoState(steps, 0))).toEqual(row);
+    expect(rowAt(row, demoState(steps, 1500))).toMatchObject({ status: "failed", tone: "err", body: "attempt 1" });
+    expect(rowAt(row, demoState(steps, 1500)).note).toBeUndefined();
+    expect(rowAt(row, demoState(steps, 2000))).toMatchObject({ status: "ok", tone: "ok", note: "The host ran the step again." });
+  });
+
+  it("shows the last state on the final frame", () => {
+    expect(rowAt(row, demoState(steps, Number.POSITIVE_INFINITY))).toEqual({ ...row, status: "ok", tone: "ok", body: "attempt 2 · { welcomeSent: true }", note: "The host ran the step again." });
+  });
+
+  it("lists every state of the row, so the frame can keep the size of the largest", () => {
+    const states = rowStates(row, steps);
+    expect(states.map((state) => state.status)).toEqual(["wait", "failed", "ok"]);
+    expect(states.at(-1)).toEqual(rowAt(row, demoState(steps, Number.POSITIVE_INFINITY)));
+    expect(rowStates({ id: "other", req: "x" }, steps)).toHaveLength(1);
   });
 });

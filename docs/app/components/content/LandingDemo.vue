@@ -5,7 +5,7 @@
 // plays or when a tab changes. Specs live in `app/utils/landing-demo/specs`.
 import QueueStage from "~/components/landing-demo/QueueStage.vue";
 import { highlightLines, highlightedPreClass, langOfPath, plainLines } from "~/utils/highlight";
-import { demoState, demoTabs, isLandingDemoName, landingDemos, lastStepAt } from "~/utils/landing-demo";
+import { demoState, demoTabs, isLandingDemoName, landingDemos, lastStepAt, rowAt, rowStates } from "~/utils/landing-demo";
 import type { ChatMessage, DemoTab, ResultRow, SurfaceLine } from "~/utils/landing-demo";
 import { useDemoPlayer } from "~/utils/landing-demo/player";
 import { queueFrame, queuePlan } from "~/utils/landing-demo/queue";
@@ -42,7 +42,8 @@ const queue = computed(() => (spec.type === "queue" && plan ? queueFrame(spec, p
 const steps = computed(() => {
   if (spec.type === "queue") return undefined;
   if (spec.type === "pins") return demoState(spec.steps, player.time.value);
-  return demoState<object>(spec.steps, player.time.value);
+  if (spec.type === "chat") return demoState(spec.steps, player.time.value);
+  return demoState(spec.steps, player.time.value);
 });
 const final = spec.type === "pins" ? demoState(spec.steps, Number.POSITIVE_INFINITY) : undefined;
 const litLines = computed(() => queue.value?.lines ?? steps.value?.lines ?? []);
@@ -88,6 +89,18 @@ const isShown = (id: string) => steps.value?.shown.has(id) ?? true;
 const isHot = (id: string) => steps.value?.hot.has(id) ?? false;
 const rowTone = (row: ResultRow) => (row.verdict === "allow" ? "ok" : row.verdict === "deny" ? "err" : row.tone);
 const surfaceLine = (line: SurfaceLine, state = steps.value) => ({ ...line, ...(state?.patches.get(line.id) ?? {}) });
+
+// A row that steps patch, for example from an error to ok, also draws each of its states hidden in its own cell, so
+// it has the size of its largest state from the first frame.
+const rowSizes = spec.type === "code-result" || spec.type === "rule" ? spec.rows.map((row) => rowStates(row, spec.steps)) : [];
+const rows = computed(() => {
+  if (spec.type !== "code-result" && spec.type !== "rule") return [];
+  const state = demoState(spec.steps, player.time.value);
+  return spec.rows.map((row, index) => {
+    const sizes = rowSizes[index]!;
+    return { id: row.id, layers: [rowAt(row, state), ...(sizes.length > 1 ? sizes : [])] };
+  });
+});
 const messageKey = (message: ChatMessage) => message.id;
 
 // The host strip: hosts that share one provider take one row.
@@ -151,14 +164,16 @@ const hostRows = computed(() => {
           <QueueStage v-if="spec.type === 'queue' && queue" :spec="spec" :frame="queue" />
 
           <ol v-else-if="spec.type === 'code-result' || spec.type === 'rule'" class="vh-demo-rows">
-            <li v-for="row in spec.rows" :key="row.id" class="vh-demo-row vh-demo-it" :class="{ 'is-in': isShown(row.id), 'is-hot': isHot(row.id) }">
-              <div class="vh-demo-row-top">
-                <span v-if="row.who" class="vh-demo-row-who">{{ row.who }}</span>
-                <span class="vh-demo-row-req">{{ row.req }}</span>
-                <span v-if="row.status" class="vh-demo-row-status" :class="[rowTone(row) && `is-${rowTone(row)}`, { 'is-verdict': row.verdict }]">{{ row.status }}</span>
+            <li v-for="row in rows" :key="row.id" class="vh-demo-row vh-demo-it" :class="{ 'is-in': isShown(row.id), 'is-hot': isHot(row.id) }">
+              <div v-for="(item, layer) in row.layers" :key="layer" class="vh-demo-row-state" :class="{ 'is-size': layer > 0 }" :aria-hidden="layer > 0 || undefined">
+                <div class="vh-demo-row-top">
+                  <span v-if="item.who" class="vh-demo-row-who">{{ item.who }}</span>
+                  <span class="vh-demo-row-req">{{ item.req }}</span>
+                  <span v-if="item.status" class="vh-demo-row-status" :class="[rowTone(item) && `is-${rowTone(item)}`, { 'is-verdict': item.verdict }]">{{ item.status }}</span>
+                </div>
+                <div v-if="item.body" class="vh-demo-row-body">{{ item.body }}</div>
+                <div v-if="item.note" class="vh-demo-row-note">{{ item.note }}</div>
               </div>
-              <div v-if="row.body" class="vh-demo-row-body">{{ row.body }}</div>
-              <div v-if="row.note" class="vh-demo-row-note">{{ row.note }}</div>
             </li>
           </ol>
 
@@ -395,12 +410,24 @@ const hostRows = computed(() => {
 }
 
 .vh-demo-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius);
   padding: 0.5rem 0.625rem;
   font-family: var(--font-mono);
   font-size: 0.8125rem;
   line-height: 1.55;
+}
+
+.vh-demo-row-state {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.vh-demo-row-state.is-size {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .vh-demo-row.is-hot,

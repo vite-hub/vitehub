@@ -1,4 +1,4 @@
-import type { DemoConfig, DemoSpec, DemoStep, StepSpec } from "./types";
+import type { DemoConfig, DemoSpec, DemoStep, ResultRow, RowPatch, StepSpec } from "./types";
 import agents from "./specs/agents";
 import auth from "./specs/auth";
 import kv from "./specs/kv";
@@ -73,6 +73,25 @@ export function demoState<Patch extends object>(steps: DemoStep<Patch>[], time: 
     for (const [id, patch] of Object.entries(step.set ?? {})) state.patches.set(id, { ...state.patches.get(id), ...patch });
   }
   return state;
+}
+
+/** A result row with the patches of `state` applied. */
+export function rowAt(row: ResultRow, state: DemoState<RowPatch> | undefined): ResultRow {
+  return { ...row, ...state?.patches.get(row.id) };
+}
+
+/**
+ * Every state that a row goes through: as written, then after each step that patches it. The frame draws them all,
+ * hidden, in the cell of the row, so the row has the size of its largest state from the first frame and nothing moves
+ * when a step rewrites it.
+ */
+export function rowStates(row: ResultRow, steps: DemoStep<RowPatch>[]): ResultRow[] {
+  const states = [row];
+  for (const step of steps) {
+    const patch = step.set?.[row.id];
+    if (patch) states.push({ ...states.at(-1)!, ...patch });
+  }
+  return states;
 }
 
 /** The time of the last step, or of the end of the queue scene. */
