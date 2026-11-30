@@ -1,4 +1,5 @@
-import { and, asc, eq, inArray } from "drizzle-orm"
+import { and, asc, eq, ne, sql } from "drizzle-orm"
+import { alias } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
 import { listConsoleProjects } from "./projects.ts"
@@ -7,6 +8,7 @@ import type { GenericEndpointContext } from "better-auth"
 import type { ConsoleDatabase, ConsoleProject } from "./projects.ts"
 
 const { member, organization, user: authUser } = authSqliteSchema
+const personalTeamSlugPrefix = "personal-"
 
 /**
  * People who sign up with only a passkey have no email address. Better Auth needs one, so the Console gives them an
@@ -46,35 +48,34 @@ export async function readConsoleAccount(
   user: { id: string, name?: unknown, email?: unknown, image?: unknown },
   sessionTeam: string | undefined,
 ): Promise<ConsoleAccountAnswer> {
+  const personalMember = alias(member, "personal_member")
+  const ownerName = db.select({ name: authUser.name })
+    .from(personalMember)
+    .innerJoin(authUser, eq(authUser.id, personalMember.userId))
+    .where(and(
+      eq(personalMember.organizationId, organization.id),
+      eq(organization.slug, sql`${personalTeamSlugPrefix} || lower(${authUser.id})`),
+      ne(organization.slug, personalTeam(user.id).slug),
+    ))
+    .limit(1)
   const [memberships, projects] = await Promise.all([
-    db.select({ id: organization.id, name: organization.name, slug: organization.slug, role: member.role })
+    db.select({ id: organization.id, name: organization.name, slug: organization.slug, role: member.role, owner: sql<string | null>`(${ownerName})` })
       .from(member)
       .innerJoin(organization, eq(organization.id, member.organizationId))
       .where(eq(member.userId, user.id))
       .orderBy(asc(member.createdAt), asc(organization.id)),
     sessionTeam ? listConsoleProjects(db, sessionTeam) : [],
   ])
-  const teams = memberships.map(team => ({ id: String(team.id), name: String(team.name), slug: String(team.slug), role: String(team.role) }))
-  const active = teams.find(team => team.id === sessionTeam)
-  const owners = await personalTeamOwners(db, teams.filter(team => team.slug.startsWith("personal-") && team.slug !== personalTeam(user.id).slug).map(team => team.id))
+  const active = memberships.find(team => team.id === sessionTeam)
   const email = String(user.email ?? "")
   return {
     user: { id: user.id, name: String(user.name ?? ""), email, image: typeof user.image === "string" ? user.image : null },
     hasEmail: !isPasskeyEmail(email),
-    teams: teams.map(({ id, name, slug }) => ({ id, name, slug, ...(owners.has(id) ? { owner: owners.get(id) } : {}) })),
+    teams: memberships.map(({ id, name, slug, owner }) => ({ id, name, slug, ...(owner !== null ? { owner } : {}) })),
     ...(active ? { teamId: active.id } : {}),
     roles: active ? active.role.split(",").map(role => role.trim()).filter(Boolean) : [],
     projects: active ? projects : [],
   }
-}
-
-async function personalTeamOwners(db: ConsoleDatabase, teamIds: string[]): Promise<Map<string, string>> {
-  if (!teamIds.length) return new Map()
-  const owners = await db.select({ team: member.organizationId, name: authUser.name })
-    .from(member)
-    .innerJoin(authUser, eq(authUser.id, member.userId))
-    .where(and(inArray(member.organizationId, teamIds), eq(member.role, "owner")))
-  return new Map(owners.map(owner => [String(owner.team), String(owner.name)]))
 }
 
 /** The name of a new account, from the `context` that the sign-up page sends. Empty names get a default. */
@@ -85,7 +86,7 @@ export function accountName(context: string | null | undefined): string {
 
 /** Every account has a personal team, like Executor. The slug is the user id, so it cannot collide. */
 export function personalTeam(userId: string): { name: string, slug: string } {
-  return { name: "Personal", slug: `personal-${userId.toLowerCase()}` }
+  return { name: "Personal", slug: `${personalTeamSlugPrefix}${userId.toLowerCase()}` }
 }
 
 interface Row { id: string, organizationId?: string }

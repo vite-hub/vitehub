@@ -80,7 +80,9 @@ describe("readConsoleAccount", () => {
 
   async function consoleDatabase() {
     const client = createClient({ url: ":memory:" })
-    const db = drizzle({ client })
+    const db = drizzle({ client, logger: { logQuery(_query, params) {
+      if (params.length > 100) throw new Error("The query exceeds D1's 100-parameter limit.")
+    } } })
     await migrate(db, { migrationsFolder: resolve(import.meta.dirname, "../server/databases/default/migrations") })
     await client.executeMultiple(`
       INSERT INTO user (id, name, email) VALUES ('u1', 'Ada', 'ada@example.com'), ('u2', 'Bob', 'u2@passkey.invalid');
@@ -119,13 +121,27 @@ describe("readConsoleAccount", () => {
 
   it("names the owner of a personal team of another person, so two Personal teams differ", async () => {
     const db = await consoleDatabase()
-    await db.run(sql`INSERT INTO organization (id, name, slug, created_at) VALUES ('t3', 'Personal', 'personal-u2', 3)`)
-    await db.run(sql`INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES ('m4', 't3', 'u2', 'owner', 4), ('m5', 't3', 'u1', 'member', 5)`)
+    await db.run(sql`INSERT INTO user (id, name, email) VALUES ('U3', 'Chris', 'chris@example.com')`)
+    await db.run(sql`INSERT INTO organization (id, name, slug, created_at) VALUES ('t3', 'Personal', 'personal-u3', 3), ('t4', 'Personal Studio', 'personal-studio-123abc', 4)`)
+    await db.run(sql`INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES ('m4', 't3', 'U3', 'admin,owner', 4), ('m5', 't3', 'u1', 'owner', 5), ('m6', 't4', 'U3', 'owner', 6), ('m7', 't4', 'u1', 'member', 7)`)
     const { teams } = await readConsoleAccount(db, { id: "u1", name: "Ada", email: "ada@example.com" }, "t1")
     expect(teams).toEqual([
       { id: "t1", name: "Personal", slug: "personal-u1" },
       { id: "t2", name: "Shop", slug: "shop" },
-      { id: "t3", name: "Personal", slug: "personal-u2", owner: "Bob" },
+      { id: "t3", name: "Personal", slug: "personal-u3", owner: "Chris" },
+      { id: "t4", name: "Personal Studio", slug: "personal-studio-123abc" },
     ])
+  })
+
+  it("answers teams without exceeding D1's bind limit", async () => {
+    const db = await consoleDatabase()
+    const numbers = sql`WITH RECURSIVE numbers(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM numbers WHERE n < 100)`
+    await db.run(sql`${numbers} INSERT INTO user (id, name, email) SELECT 'owner-' || n, 'Owner ' || n, n || '@example.com' FROM numbers`)
+    await db.run(sql`${numbers} INSERT INTO organization (id, name, slug, created_at) SELECT 'team-' || n, 'Personal', 'personal-owner-' || n, 10 + n FROM numbers`)
+    await db.run(sql`${numbers} INSERT INTO member (id, organization_id, user_id, role, created_at)
+      SELECT 'owner-' || n, 'team-' || n, 'owner-' || n, 'owner', 10 + n FROM numbers
+      UNION ALL SELECT 'viewer-' || n, 'team-' || n, 'u1', 'member', 10 + n FROM numbers`)
+    const { teams } = await readConsoleAccount(db, { id: "u1" }, undefined)
+    expect(teams.slice(2).map(team => team.owner)).toEqual(Array.from({ length: 100 }, (_, index) => `Owner ${index + 1}`))
   })
 })
