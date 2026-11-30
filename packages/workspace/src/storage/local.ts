@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { readFileSync, readlinkSync } from "node:fs"
 import { constants, createReadStream, createWriteStream } from "node:fs"
-import { chmod, chown, copyFile, link, lstat, mkdir, open, readFile, readdir, rename, rm, rmdir, stat, utimes, writeFile } from "node:fs/promises"
+import { chmod, chown, copyFile, link, lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, rmdir, stat, utimes, writeFile } from "node:fs/promises"
 import { Readable, Transform } from "node:stream"
 import { hostname } from "node:os"
 import { basename, dirname, join, relative, resolve, sep } from "node:path"
@@ -15,6 +15,7 @@ import { copyJsonFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { contentStreamChunks, contentToBytes, isExcludedWorkspacePath, normalizeWorkspacePath, resolveInside, sha256 } from "../core/path.ts"
 import { provideWorkspaceStoreTarget } from "./target.ts"
+import { replaceStorePath, replacementRecoveryError, type WorkspaceReplacement } from "./replacement.ts"
 
 import type {
   DiffOptions,
@@ -1202,7 +1203,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     for (const part of parts) {
       current = join(current, part)
       const info = await lstat(current).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return undefined
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined
         throw error
       })
       if (!info) return
@@ -1368,7 +1369,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     const absolute = resolveInside(this.root, normalized)
     await this.#assertPathComponents(normalized)
     const info = await stat(absolute, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined
       throw error
     })
     if (!info) return undefined
@@ -1411,6 +1412,43 @@ class LocalWorkspaceStore implements WorkspaceStore {
 
   async rm(path: string, options: RmOptions = {}): Promise<void> {
     await this.#pathLock(this.root, path, () => this.#rm(path, options))
+  }
+
+  async [replaceStorePath]({ path, directories, files, removeTree }: WorkspaceReplacement): Promise<void> {
+    await this.#pathLock(this.root, path, async () => {
+      if (!removeTree) return await this.#writeFile(path, files[0]!)
+      await this.#assertPathComponents(path)
+      await this.#prepareMetadataDirectories(path, true, false)
+      const backup = await mkdtemp(join(this.root, ".vitehub", "replace-"))
+      const original = resolveInside(this.root, path)
+      const attributes = resolveInside(this.#fileMetadataRoot, path)
+      const saved: { from: string, to: string }[] = []
+      let writing = false
+      try {
+        for (const [from, to] of [[original, join(backup, "tree")], [attributes, join(backup, "metadata")]] as const) {
+          await rename(from, to)
+          saved.push({ from, to })
+        }
+        writing = true
+        for (const directory of directories) await mkdir(resolveInside(this.root, directory), { recursive: true })
+        for (const file of files) await this.#writeFile(file.path, file)
+      }
+      catch (error) {
+        const failures: unknown[] = []
+        if (writing) {
+          for (const target of [original, attributes]) {
+            await rm(target, { force: true, recursive: true }).catch(failure => failures.push(failure))
+          }
+        }
+        for (const { from, to } of saved.reverse()) {
+          await rename(to, from).catch(failure => failures.push(failure))
+        }
+        if (failures.length) throw replacementRecoveryError(path, error, failures)
+        await rm(backup, { force: true, recursive: true }).catch(() => undefined)
+        throw error
+      }
+      await rm(backup, { force: true, recursive: true }).catch(() => undefined)
+    })
   }
 
   async #rm(path: string, options: RmOptions = {}): Promise<void> {

@@ -80,13 +80,15 @@ When the model turn is cancelled, AI SDK tool cancellation reaches the Shell dri
 | `search(query)` | `pattern`, `cwd?`, `paths?`, `regex?`, `caseSensitive?`, `limit?` | Searches text. Default: case-insensitive literal pattern, limit `100`. |
 | `mkdir(path, options?)` | `recursive?: boolean` | Creates a directory. |
 | `rm(path, options?)` | `recursive?: boolean`, `force?: boolean` | Removes a file or directory if the write rules allow it. |
-| `movePath(from, to, options?)` | `overwrite?: boolean` | Moves a path. An existing destination fails without `overwrite`. If a rule or Store refuses a write, the old destination stays. |
-| `copyPath(from, to, options?)` | `overwrite?: boolean` | Copies a path. An existing destination fails without `overwrite`. If a rule or Store refuses a write, the old destination stays. |
+| `movePath(from, to, options?)` | `overwrite?: boolean` | Copies a path, then removes the source. An existing destination fails without `overwrite`. |
+| `copyPath(from, to, options?)` | `overwrite?: boolean` | Copies a path. An existing destination fails without `overwrite`. |
 | `snapshot(options?)` | `name?: string`, `author?: { name, email }` | Saves the current tree, with an optional name. The GitHub and Cloudflare Artifacts Stores write `author` as the Git author of the commit. Stores with retained history keep it as `metadata.author`. `history.checkpoint({ message, author })` takes the same `author`. On the GitHub and Cloudflare Artifacts Stores, when another writer moved the branch, it moves your changes onto the new head and tries once more. A path that both sides changed fails with `WORKSPACE_CONFLICT` and `details.paths`. |
 | `history.rebase(options?)` | `takeRemote?: string[]` | Reloads a remote Store and keeps staged paths. A listed path takes the remote version only when both sides changed. Other overlapping changes stay conflicts, listed in `details.paths`. Listed paths must be writable, so a Source path fails. |
 | `diff(options?)` | `from?: WorkspaceSnapshot` | Compares the current tree with the given snapshot or the Store baseline. |
 | `materializeSources(options?)` | `abortSignal?`, `details?: 'paths'`, `onProgress?`, `sources?`, `path?` | Copies in every Source, or selected Sources or paths, with cancellation and progress. |
 | `getMeta(key)` / `setMeta(key, value)` | Store-defined | Reads or writes Store metadata, if the Store supports it. Workspace reserves keys that start with `source:`, `workspace:`, `workspace-file-`, or `loader:`, and `setMeta` rejects them. |
+
+For `copyPath()` and `movePath()` overwrites, the Workspace checks write rules and Source ownership before replacing the destination. A Store that cannot safely replace a tree refuses before removing it. If the Store refuses the replacement, the old destination stays; if recovery also fails, the error includes both failures. Recovery does not cover a process crash or uncoordinated writes from another host.
 
 If you wrap a writable facade with your own `fs`, call `forwardWorkspaceFacade(base, wrapped)` from `vite-hub/workspace/runtime` to keep Source Sync working. It forwards Source guards and saved sync metadata without exposing privileged setters. Send public writes to the original facade.
 

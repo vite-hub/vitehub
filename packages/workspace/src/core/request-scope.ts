@@ -3,6 +3,7 @@ import type { AsyncLocalStorage } from "node:async_hooks"
 import { registerRunScope } from "@vite-hub/runtime/internal/run-scope"
 
 import { workspaceStoreDiscard } from "../storage/discard.ts"
+import { replaceStorePath } from "../storage/replacement.ts"
 import type { WorkspaceStoreDiscardCarrier } from "../storage/discard.ts"
 import type { WorkspaceStore } from "./types.ts"
 
@@ -42,7 +43,7 @@ function isDiscardable(store: WorkspaceStore): store is DiscardableStore {
   return typeof (store as WorkspaceStoreDiscardCarrier)[workspaceStoreDiscard] === "function"
 }
 
-const stagingMethods = ["mkdir", "rebase", "removeEmptyDirectory", "rm", "setMeta", "writeFile", "writeFileConditional", "writeFileStream", "writeFiles"] as const
+const stagingMethods = ["mkdir", "rebase", "removeEmptyDirectory", "rm", "setMeta", "writeFile", "writeFileConditional", "writeFileStream", "writeFiles", replaceStorePath] as const
 
 /**
  * Records which request stages writes in a Store that keeps them until `snapshot()`, for every caller of the Store:

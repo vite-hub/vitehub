@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readlink, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { createWorkspaceTools } from "../src/ai.ts"
 import { defineWorkspace } from "../src/core/define.ts"
+import { registerWorkspacePlugin } from "../src/core/plugins.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
 import { useWorkspace } from "../src/core/use-tools.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
@@ -88,6 +89,16 @@ describe.each(["memory", "local"] as const)("%s Workspace refused overwrite", (d
     await expect(fs.readFile("published/site/a.md")).resolves.toBe("new a")
   })
 
+  it("replaces a file with a directory", async () => {
+    const fs = await createFs(driver)
+    await fs.writeFile("published/site", old)
+    await fs.writeFile("drafts/site/nested/a.md", "new a")
+
+    await fs.copyPath("drafts/site", "published/site", { overwrite: true })
+
+    await expect(fs.readFile("published/site/nested/a.md")).resolves.toBe("new a")
+  })
+
   it("movePath tool keeps the old destination file", async () => {
     const workspace = createWorkspace(registerWorkspace("copy-refused-tool", await definition(driver)))
     await workspace.writeFile("published/post.md", old)
@@ -99,4 +110,70 @@ describe.each(["memory", "local"] as const)("%s Workspace refused overwrite", (d
     await expect(workspace.readFile("published/post.md")).resolves.toBe(old)
     await expect(workspace.readFile("drafts/post.md")).resolves.toBe(draft)
   })
+})
+
+it("keeps metadata and unlisted symlinks after a refused Local replacement", async () => {
+  const fs = await createFs("local")
+  const link = join(roots.at(-1)!, "published/site/link")
+  await fs.writeFile("published/site/a.md", old, { metadata: { title: "Original" } })
+  await symlink("a.md", link)
+  await fs.writeFile("drafts/site/b.md", draft)
+
+  await expect(fs.copyPath("drafts/site", "published/site", { overwrite: true })).rejects.toThrow()
+
+  expect((await fs.stat("published/site/a.md")).metadata).toEqual({ title: "Original" })
+  await expect(readlink(link)).resolves.toBe("a.md")
+})
+
+it("restores the original Local tree when the Store refuses the prepared write", async () => {
+  const fs = await createFs("local")
+  const root = roots.at(-1)!
+  const link = join(root, "published/site/link")
+  const temp = join(root, ".vitehub/tmp")
+  await fs.writeFile("published/site/a.md", old, { metadata: { title: "Original" } })
+  await symlink("a.md", link)
+  await fs.writeFile("drafts/site/b.md", "replacement")
+  await rm(temp, { recursive: true })
+  await writeFile(temp, "obstruct the Store's temporary directory")
+
+  await expect(fs.copyPath("drafts/site", "published/site", { overwrite: true })).rejects.toThrow()
+
+  await expect(fs.readFile("published/site/a.md")).resolves.toBe(old)
+  expect((await fs.stat("published/site/a.md")).metadata).toEqual({ title: "Original" })
+  await expect(readlink(link)).resolves.toBe("a.md")
+  await expect(fs.exists("published/site/b.md")).resolves.toBe(false)
+})
+
+it("does not replay the destination through write policy or leave a pending write", async () => {
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let copying = false
+  registerWorkspace("copy-refused", defineWorkspace({
+    hooks: { "write:before": async ({ path }) => {
+      if (copying && path === "published/site/a.md") {
+        entered.resolve()
+        await release.promise
+      }
+    } },
+    rules: { "published/**": { maxBytes: 20 } },
+    store: { driver: "memory" },
+  }))
+  const fs = useWorkspace("copy-refused", { mode: "write" }).fs
+  await fs.writeFile("published/site/a.md", old)
+  const unregister = registerWorkspacePlugin("copy-refused", { id: "update-only", rules: { "published/site/a.md": { write: "update" } } })
+  await fs.writeFile("drafts/site/a.md", "new a")
+  await fs.writeFile("drafts/site/b.md", draft)
+  copying = true
+
+  const rejected = expect(fs.copyPath("drafts/site", "published/site", { overwrite: true })).rejects.toThrow()
+  await entered.promise
+  try {
+    await expect(fs.readFile("published/site/a.md")).resolves.toBe(old)
+  }
+  finally {
+    release.resolve()
+    try { await rejected }
+    finally { unregister() }
+  }
+  await expect(fs.readFile("published/site/a.md")).resolves.toBe(old)
 })

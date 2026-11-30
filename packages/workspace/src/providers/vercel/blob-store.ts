@@ -6,6 +6,8 @@ import { resolveRuntimeVercelBlobWorkspaceStore } from "../../storage/provider.t
 import { createCurrentSnapshotFromStore, diffSnapshots } from "../../storage/utils.ts"
 
 import type { VercelBlobSdk } from "@vite-hub/blob/internal/vercel-blob"
+import { provideWorkspaceStoreTarget } from "../../storage/target.ts"
+import { replaceStorePath, replacementRecoveryError, type WorkspaceReplacement } from "../../storage/replacement.ts"
 import type {
   DiffOptions,
   GlobOptions,
@@ -186,6 +188,14 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
     this.#root = joinBlobPath(ownedBlobPrefix("workspaces", this.#options.prefix, "Workspace"), workspaceName)
     const legacyPrefix = this.#options.prefix ?? ".vitehub/workspaces"
     this.#legacyRoot = joinBlobPath(legacyPrefix, workspaceName)
+    provideWorkspaceStoreTarget(this, () => ({
+      provider: "vercel",
+      hasFileDescendants: async path => {
+        const normalized = normalizeSafeWorkspacePath(path)
+        const targets = await this.#removalTargets(normalized, true)
+        return [...targets.keys()].some(key => key !== this.#fileKey(normalized) && key !== this.#legacyFileKey(normalized))
+      },
+    }))
   }
 
   #fileKey(path: string, options: { allowEmpty?: boolean } = {}) {
@@ -388,6 +398,62 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
     if (options.ifDigest !== undefined) {
       throw workspaceConflict(`[vitehub] Vercel Blob does not support atomic conditional removal for: ${path}.`, { conditionalRemovalUnsupported: true })
     }
+    const targets = await this.#removalTargets(normalized, options.recursive ?? false)
+    if (!targets.size) {
+      if (options.force) return
+      throw workspaceError(`[vitehub] Workspace path does not exist: ${path}.`)
+    }
+    const client = await this.#client()
+    await Promise.all([...targets].map(([fileKey, attributesKey]) => serializeFileMutation(fileKey, async () => {
+      await client.delete(fileKey)
+      await client.delete(attributesKey)
+    })))
+  }
+
+  async [replaceStorePath]({ path, files, removeTree }: WorkspaceReplacement): Promise<void> {
+    if (!removeTree) return await this.writeFile(path, files[0]!)
+    const client = await this.#client()
+    const targets = await this.#removalTargets(normalizeSafeWorkspacePath(path), true)
+    const incoming = new Set(files.map(file => this.#fileKey(file.path)))
+    for (const file of files) targets.set(this.#fileKey(file.path), this.#fileAttributesKey(file.path))
+    const previous = new Map<string, Blob | undefined>()
+    for (const [fileKey, attributesKey] of targets) {
+      previous.set(fileKey, await client.download(fileKey))
+      previous.set(attributesKey, await client.download(attributesKey))
+    }
+    const touched = new Set<string>()
+    try {
+      for (const file of files) {
+        touched.add(this.#fileKey(file.path))
+        touched.add(this.#fileAttributesKey(file.path))
+        await this.writeFile(file.path, file)
+      }
+      for (const [fileKey, attributesKey] of targets) {
+        if (incoming.has(fileKey)) continue
+        await serializeFileMutation(fileKey, async () => {
+          touched.add(fileKey)
+          await client.delete(fileKey)
+          touched.add(attributesKey)
+          await client.delete(attributesKey)
+        })
+      }
+    }
+    catch (error) {
+      const failures: unknown[] = []
+      for (const key of touched) {
+        const blob = previous.get(key)
+        try {
+          if (blob) await client.upload(key, blob, { contentType: blob.type })
+          else await client.delete(key)
+        }
+        catch (failure) { failures.push(failure) }
+      }
+      if (failures.length) throw replacementRecoveryError(path, error, failures)
+      throw error
+    }
+  }
+
+  async #removalTargets(normalized: string, recursive: boolean): Promise<Map<string, string>> {
     const client = await this.#client()
     const targets = new Map<string, string>()
     const fileKeys = [this.#fileKey(normalized)]
@@ -396,7 +462,7 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
       const attributesKey = key === this.#fileKey(normalized) ? this.#fileAttributesKey(normalized) : this.#legacyFileAttributesKey(normalized)
       if (await client.head(key) || await client.head(attributesKey)) targets.set(key, attributesKey)
     }
-    if (options.recursive) {
+    if (recursive) {
       const prefixes = [`${this.#fileKey(normalized)}/`]
       if (this.#legacyRoot !== this.#root) prefixes.push(`${this.#legacyFileKey(normalized)}/`)
       for (const prefix of prefixes) {
@@ -412,7 +478,7 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
       }
     }
 
-    if (options.recursive) {
+    if (recursive) {
       for (const root of new Set([this.#root, this.#legacyRoot])) {
         const prefix = `${joinBlobPath(root, ".vitehub/file-attributes", normalized)}/`
         for (const blob of await this.#listBlobs(prefix)) {
@@ -423,15 +489,7 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
       }
     }
 
-    if (!targets.size) {
-      if (options.force) return
-      throw workspaceError(`[vitehub] Workspace path does not exist: ${path}.`)
-    }
-
-    await Promise.all([...targets].map(([fileKey, attributesKey]) => serializeFileMutation(fileKey, async () => {
-      await client.delete(fileKey)
-      await client.delete(attributesKey)
-    })))
+    return targets
   }
 
   async snapshot(options: SnapshotOptions = {}): Promise<WorkspaceSnapshot> {

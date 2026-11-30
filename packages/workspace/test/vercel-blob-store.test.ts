@@ -83,6 +83,28 @@ afterEach(() => {
 })
 
 describe("Vercel Blob workspace store", () => {
+  it("keeps the file and its descendants on a refused write, then clears stale descendants on success", async () => {
+    process.env.BLOB_READ_WRITE_TOKEN = "token"
+    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
+    const { createWorkspace } = await import("../src/core/workspace.ts")
+    const { copyWorkspacePath } = await import("../src/fs-ops.ts")
+    const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "docs")
+    const workspace = createWorkspace({ name: "docs", store })
+    await workspace.writeFile("docs", "old root", { metadata: { tag: "keep" } })
+    await workspace.writeFile("docs/old.md", "old child")
+    await workspace.writeFile("draft", "new root")
+
+    blobMock.put.mockRejectedValueOnce(new BlobServiceNotAvailable())
+    await expect(copyWorkspacePath(workspace, "draft", "docs", true)).rejects.toThrow()
+    await expect(workspace.readFile("docs")).resolves.toBe("old root")
+    await expect(workspace.readFile("docs/old.md")).resolves.toBe("old child")
+    await expect(workspace.stat("docs")).resolves.toMatchObject({ metadata: { tag: "keep" } })
+
+    await copyWorkspacePath(workspace, "draft", "docs", true)
+    await expect(workspace.readFile("docs")).resolves.toBe("new root")
+    await expect(workspace.exists("docs/old.md")).resolves.toBe(false)
+  })
+
   it("calls the Vercel SDK without a token when the project has BLOB_STORE_ID", async () => {
     process.env.BLOB_STORE_ID = "store_1"
     const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")

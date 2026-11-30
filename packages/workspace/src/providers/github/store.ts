@@ -13,6 +13,7 @@ import {
 import { createSnapshotFromEntries, diffSnapshots } from "../../storage/utils.ts";
 import { workspaceStoreDiscard } from "../../storage/discard.ts";
 import { provideWorkspaceStoreTarget } from "../../storage/target.ts";
+import { replaceStorePath, type WorkspaceReplacement } from "../../storage/replacement.ts";
 import { provideWorkspaceRevisionMaterializer, type WorkspaceRevisionMaterializer } from "../../storage/materialization.ts";
 import {
   assertNoGitHubRepositoryKey,
@@ -347,9 +348,9 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     });
   }
 
-  async #writeFile(normalized: string, file: WorkspaceFile): Promise<void> {
+  async #writeFile(normalized: string, file: WorkspaceFile, inheritMetadata = true): Promise<void> {
     const current = this.#files.get(normalized);
-    const metadata = inheritedGitHubFileMetadata(file, current);
+    const metadata = inheritMetadata ? inheritedGitHubFileMetadata(file, current) : file.metadata;
     const symlinkTarget = readStringMetadata(metadata, "symlinkTarget");
     const content = gitHubFileMode(metadata) === "120000" && symlinkTarget !== undefined
       ? symlinkTarget
@@ -430,6 +431,29 @@ class GitHubWorkspaceStore implements WorkspaceStore {
 
   async mkdir(path: string, _options: MkdirOptions = {}): Promise<void> {
     normalizeSafeWorkspacePath(path);
+  }
+
+  async [replaceStorePath]({ path, files, removeTree }: WorkspaceReplacement): Promise<void> {
+    await this.#mutate(async () => {
+      const normalized = normalizeSafeWorkspacePath(path);
+      await this.#ensure({ refresh: "expired" });
+      if (!removeTree) return await this.#writeFile(normalized, files[0]!, false);
+      const previous = this.#files;
+      const dirty = this.#dirty;
+      this.#files = new Map(previous);
+      try {
+        if (this.#files.delete(normalized)) this.#dirty = true;
+        for (const child of this.#publicDescendants(normalized)) {
+          this.#files.delete(child);
+          this.#dirty = true;
+        }
+        for (const file of files) await this.#writeFile(normalizeSafeWorkspacePath(file.path), file, false);
+      } catch (error) {
+        this.#files = previous;
+        this.#dirty = dirty;
+        throw error;
+      }
+    });
   }
 
   async rm(path: string, options: RmOptions = {}): Promise<void> {

@@ -1,6 +1,6 @@
 import { workspaceError, workspaceSourceReadOnlyError } from "../core/errors.ts"
 import { defaultWorkspaceHistoryRef, historyConflict, normalizeHistoryRef, rejectHistoryHead } from "../core/history.ts"
-import { copyJsonFileMetadata } from "../core/file-metadata.ts"
+import { assertPublicFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { contentStreamToBytes, contentToBytes, decodeFile, isExcludedWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { createWorkspaceWritePolicy } from "../core/rules.ts"
@@ -24,6 +24,7 @@ import {
 import { resolveWorkspacePath } from "./resolver.ts"
 import { readWorkspaceSourceSyncState, sourceSyncMetaKey } from "./sync-state.ts"
 import { withWorkspaceStoreMutation } from "../storage/mutation.ts"
+import { prepareWorkspaceReplacement, replaceStorePath, type ReplaceWorkspacePath } from "../storage/replacement.ts"
 
 import type {
   GlobOptions,
@@ -47,14 +48,6 @@ import type {
   WriteFileOptions,
 } from "../core/types.ts"
 
-function assertPublicFileMetadata(path: string, metadata: Record<string, unknown> | undefined) {
-  metadata = copyJsonFileMetadata(path, metadata)
-  if (metadata && Object.hasOwn(metadata, "source")) {
-    throw workspaceError(`[vitehub] Invalid Workspace metadata for ${path}. metadata.source is reserved for Source materialization.`)
-  }
-  return metadata
-}
-
 /**
  * Proof that one Source view checked one normalized Workspace path for writes.
  * Only `assertWritable` creates a grant. A grant is request-scoped. Do not persist it.
@@ -75,6 +68,7 @@ class WorkspaceSourceWriteGrant {
 export type { WorkspaceSourceWriteGrant }
 
 export interface WorkspaceSourceView {
+  replacePath: ReplaceWorkspacePath
   requireHistoryGrants(history: WorkspaceStoreHistory, apply?: WorkspaceStoreHistory["commit"]): (grants: readonly WorkspaceSourceWriteGrant[], options: Parameters<WorkspaceStoreHistory["commit"]>[0]) => ReturnType<WorkspaceStoreHistory["commit"]>
   readFile<TOptions extends ReadFileOptions | undefined = undefined>(path: string, options?: TOptions): Promise<ReadFileResult<TOptions>>
   writeFile(path: string, content: WorkspaceContent, options?: WriteFileOptions): Promise<string>
@@ -730,6 +724,21 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
   }
 
   return {
+    replacePath: prepareWorkspaceReplacement({
+      name: definition.name,
+      policy: writePolicy,
+      stat: previousStat,
+      grant: grantWritablePath,
+      check: assertWritableCurrentPath,
+    }, async (replacement, check) => {
+      const replace = store[replaceStorePath]
+      if (!replace && replacement.removeTree) throw workspaceError("[vitehub] This Workspace Store does not support safe tree replacement.")
+      await withWorkspaceStoreMutation(store, async () => {
+        await check?.()
+        if (replace) await replace.call(store, replacement)
+        else await store.writeFile(replacement.path, replacement.files[0]!)
+      })
+    }),
     requireHistoryGrants(history, apply = options => history.commit(options)) {
       return async (grants, options) => {
         return await withWorkspaceStoreMutation(store, async () => {

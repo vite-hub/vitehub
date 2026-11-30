@@ -1,19 +1,15 @@
 import { posix } from "node:path"
 
 import { resolveWorkspaceStoreTarget } from "./storage/target.ts"
+import { getWorkspaceReplacement, requireWorkspaceReplacement } from "./storage/replacement.ts"
 import { isWorkspaceError, workspaceError } from "./core/errors.ts"
+import { normalizeSafeWorkspacePath } from "./core/path.ts"
 
 import type { Workspace } from "./core/types.ts"
 
-interface CopiedFile {
-  content: Uint8Array
-  mediaType?: string
-  path: string
-}
-
 interface CopiedTree {
   directories: string[]
-  files: CopiedFile[]
+  files: { content: Uint8Array, mediaType?: string, path: string }[]
 }
 
 async function readTree(workspace: Workspace, from: string, to: string, type: "file" | "directory", mediaType?: string): Promise<CopiedTree> {
@@ -34,15 +30,12 @@ async function readTree(workspace: Workspace, from: string, to: string, type: "f
 
 async function writeTree(workspace: Workspace, tree: CopiedTree): Promise<void> {
   for (const directory of tree.directories) await workspace.mkdir(directory, { recursive: true })
-  await Promise.all(tree.files.map(async file => await workspace.writeFile(file.path, file.content, { mediaType: file.mediaType })))
-}
-
-async function replaceTree(workspace: Workspace, to: string, tree: CopiedTree): Promise<void> {
-  await workspace.rm(to, { recursive: true, force: true })
-  await writeTree(workspace, tree)
+  for (const file of tree.files) await workspace.writeFile(file.path, file.content, { mediaType: file.mediaType })
 }
 
 export async function copyWorkspacePath(workspace: Workspace, from: string, to: string, overwrite = false): Promise<void> {
+  from = normalizeSafeWorkspacePath(from, { allowReserved: true })
+  to = normalizeSafeWorkspacePath(to, { allowReserved: true })
   if (from === to) throw workspaceError("[vitehub] Source and destination must be different.")
 
   const source = await workspace.stat(from)
@@ -53,7 +46,8 @@ export async function copyWorkspacePath(workspace: Workspace, from: string, to: 
     throw workspaceError("[vitehub] Destination cannot contain the source.")
   }
 
-  if (overwrite && await (await resolveWorkspaceStoreTarget(workspace))?.containsPath?.(to, from)) {
+  const storeTarget = overwrite ? await resolveWorkspaceStoreTarget(workspace) : undefined
+  if (await storeTarget?.containsPath?.(to, from)) {
     throw workspaceError("[vitehub] Destination cannot contain the source.")
   }
 
@@ -61,21 +55,13 @@ export async function copyWorkspacePath(workspace: Workspace, from: string, to: 
   if (destination && !overwrite) throw workspaceError(`[vitehub] Workspace path already exists: ${to}.`)
 
   const copied = await readTree(workspace, from, to, source.type, source.mediaType)
-  if (!destination || (source.type === "file" && destination.type === "file")) return await writeTree(workspace, copied)
+  if (!destination) return await writeTree(workspace, copied)
 
-  const previous = await readTree(workspace, to, to, destination.type, destination.mediaType)
-  try {
-    await replaceTree(workspace, to, copied)
-  }
-  catch (error) {
-    try {
-      await replaceTree(workspace, to, previous)
-    }
-    catch (restoreError) {
-      throw workspaceError(`[vitehub] Workspace copy failed and could not restore the destination: ${to}.`, { cause: new AggregateError([error, restoreError]) })
-    }
-    throw error
-  }
+  const removeTree = source.type === "directory" || destination.type === "directory"
+    || Boolean(await storeTarget?.hasFileDescendants?.(to))
+  const replace = getWorkspaceReplacement(workspace)
+  if (!removeTree && !replace) return await writeTree(workspace, copied)
+  await (replace ?? requireWorkspaceReplacement(workspace))({ ...copied, path: to, removeTree })
 }
 
 export async function appendWorkspaceFile(workspace: Workspace, path: string, content: string): Promise<void> {

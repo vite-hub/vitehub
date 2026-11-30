@@ -67,6 +67,14 @@ export class MemoryFS {
     writeFile: this.writeFile.bind(this),
   }
 
+  fork(): MemoryFS {
+    const fork = new MemoryFS()
+    for (const [path, entry] of this.entries) {
+      fork.entries.set(path, entry.kind === "dir" ? { ...entry, children: new Set(entry.children) } : entry)
+    }
+    return fork
+  }
+
   normalize(input: string) {
     const segments: string[] = []
     for (const part of input.split("/")) {

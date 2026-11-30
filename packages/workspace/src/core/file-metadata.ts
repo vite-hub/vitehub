@@ -1,5 +1,13 @@
 import { workspaceError } from "./errors.ts"
 
+export function assertPublicFileMetadata(path: string, metadata: Record<string, unknown> | undefined) {
+  metadata = copyJsonFileMetadata(path, metadata)
+  if (metadata && Object.hasOwn(metadata, "source")) {
+    throw workspaceError(`[vitehub] Invalid Workspace metadata for ${path}. metadata.source is reserved for Source materialization.`)
+  }
+  return metadata
+}
+
 function invalidMetadata(path: string) {
   return workspaceError(`[vitehub] Invalid Workspace metadata for ${path}. Metadata must contain only JSON-safe plain objects, dense arrays, strings, booleans, null, and finite numbers other than negative zero.`)
 }

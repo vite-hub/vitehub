@@ -18,6 +18,7 @@ import { useRegisteredWorkspace } from "./registry.ts"
 import { createWorkspace } from "./workspace.ts"
 import { attachWorkspaceSourceRequestExecution, getWorkspaceSourceRequestExecution } from "../sources/request-execution.ts"
 import { forwardWorkspaceStoreTarget, provideWorkspaceStoreTarget, resolveWorkspaceStoreTarget } from "../storage/target.ts"
+import { attachWorkspaceReplacement, requireWorkspaceReplacement } from "../storage/replacement.ts"
 import { assertPublicWorkspaceMetaKey } from "../storage/metadata-keys.ts"
 import { forwardWorkspaceMetadataTarget, resolveWorkspaceMetadataTarget, workspaceInternalMetadataCapability, attachWorkspaceMetadataTarget } from "../storage/metadata-target.ts"
 import { createHostedWorkspaceSession } from "../session/host.ts"
@@ -416,6 +417,8 @@ function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDe
       return await (await resolveSyncedWorkspace()).startSession(options)
     },
   } as Workspace
+  attachWorkspaceReplacement(workspace, async (replacement, check) =>
+    await requireWorkspaceReplacement(await resolveSyncedWorkspace())(replacement, check))
   provideWorkspaceStoreTarget(workspace, async () => await resolveWorkspaceStoreTarget(await resolveWorkspace()))
   attachWorkspaceMetadataTarget(workspace, async () => await resolveWorkspaceMetadataTarget(await resolveWorkspace()))
 
@@ -430,7 +433,7 @@ function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDe
 }
 
 function createWritableFs<Name extends WorkspaceLookupName>(name: Name, workspace: Workspace): WritableWorkspaceFs<Name> {
-  return attachWorkspaceSourceRequestExecution({
+  const fs = attachWorkspaceSourceRequestExecution<WritableWorkspaceFs<Name>>({
     readFile: async (path, options) => await workspace.readFile(normalizePath(path), options as never),
     writeFile: async (path, content, options) => await workspace.writeFile(normalizePath(path), content, options),
     appendFile: async (path, content) => await appendWorkspaceFile(workspace, normalizePath(path), content),
@@ -452,6 +455,8 @@ function createWritableFs<Name extends WorkspaceLookupName>(name: Name, workspac
     },
     copyPath: async (from, to, options) => await copyWorkspacePath(workspace, normalizePath(from), normalizePath(to), options?.overwrite),
   }, getWorkspaceSourceRequestExecution(workspace))
+  attachWorkspaceReplacement(fs, requireWorkspaceReplacement(workspace))
+  return fs
 }
 
 function useOptionalWorkspaceAssets<Name extends WorkspaceLookupName>(name: Name): WorkspaceAssets<WorkspaceAssetPath<Name>> | undefined {

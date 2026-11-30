@@ -10,6 +10,7 @@ import { createBasicWorkspaceSession } from "../session/basic.ts"
 import { createMemoryWorkspaceStore } from "../storage/memory.ts"
 import { registerWorkspaceStoreAlias } from "../storage/identity.ts"
 import { forwardWorkspaceStoreTarget, provideWorkspaceStoreTarget, resolveWorkspaceStoreTarget } from "../storage/target.ts"
+import { attachWorkspaceReplacement, getWorkspaceReplacement, prepareWorkspaceReplacement } from "../storage/replacement.ts"
 import { createWorkspaceMetadataTarget, forwardWorkspaceMetadataTarget, resolveWorkspaceMetadataMutationTarget, resolveWorkspaceMetadataTarget, setWorkspaceMetadata, attachWorkspaceMetadataTarget, type WorkspaceMetadataTarget } from "../storage/metadata-target.ts"
 import { copyWorkspaceSourceMetadata, normalizeWorkspaceSource, normalizeWorkspaceSources, workspaceSourceRequestDescriptorPath } from "./config.ts"
 import { isInternalWorkspaceMetaKey } from "../storage/metadata-keys.ts"
@@ -742,6 +743,19 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
       },
       writeFile: writeFs.writeFile,
     }, sourceRequestExecution)
+    const replaceBase = getWorkspaceReplacement(workspace.fs)
+    if (replaceBase) {
+      const replace = prepareWorkspaceReplacement({
+        name: resolvedDefinition.name,
+        policy: writePolicy,
+        stat: previousStat,
+        grant: sourceView.assertWritable,
+        check: sourceView.assertWritableCurrentPath,
+      }, replaceBase)
+      attachWorkspaceReplacement(writeWorkspace, replace)
+      attachWorkspaceReplacement(writeFs, replace)
+    }
+    forwardWorkspaceStoreTarget(workspace, writeWorkspace)
     const createWriteTools = (options?: WritableWorkspaceFacadeToolOptions) => createWorkspaceTools(writeWorkspace as never, {
       broadSearchPaths: options?.broadSearchPaths,
       cwd: options?.cwd,
