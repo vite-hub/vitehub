@@ -4778,11 +4778,15 @@ async function createAgentInvocationContext<
           run: context.run,
         })
       : []
+    const agentCapabilities = definition?.capabilities || []
+    const accessSource = agentCapabilities[0]?.id === "access" ? agentCapabilities : channelCapabilities
+    const leadingAccess = accessSource[0]?.id === "access" ? accessSource.slice(0, 1) : []
     // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
     const resolvedCapabilityDefinitions = normalizeCapabilities([
+      ...leadingAccess,
       ...invocationResolvedCapabilities,
-      ...(definition?.capabilities || []),
-      ...channelCapabilities,
+      ...(accessSource === agentCapabilities && leadingAccess.length ? agentCapabilities.slice(1) : agentCapabilities),
+      ...(accessSource === channelCapabilities && leadingAccess.length ? channelCapabilities.slice(1) : channelCapabilities),
       ...normalizedInvocationCapabilities,
     ]) as AgentCapabilityDefinition<TRuntimeConfig>[]
     failureTelemetry = agentCapabilityTelemetry(resolvedCapabilityDefinitions)

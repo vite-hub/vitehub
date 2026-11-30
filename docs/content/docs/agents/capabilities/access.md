@@ -110,6 +110,8 @@ ViteHub sets `simulated` from the adapter that delivered the message, not from t
 
 Chat Channels refuse authors until `access({ chat })` admits them if the Agent or the active Channel has a Capability that writes (`mode: "write"`, such as `email()`, `operations()`, or `forge({ mode: "write" })`), uses Connections (such as `gmail()`, or `mcp()` and `openapi()` with a `connection`), or writes to the Workspace (such as `browser()`, `git()`, or `workspaceShell({ commands })`). A per-Invocation Capability resolver, an MCP server resolver, or a transcription options resolver also requires explicit chat admission: any of those resolvers could select owner authority after admission. ViteHub records refused messages as rejected deliveries with the reason `unauthorized`. The build warns with `AGENT_CHANNELS_REFUSE_ALL_AUTHORS` for statically recognized configurations. Web chat routes use their own admission, and trigger Channels such as `gmail()` and `github()` have no chat authors, so the rule does not apply to them.
 
+If the Agent uses a per-Invocation `capabilities` resolver, put `access({ chat })` first in each Chat Channel's `capabilities` list. ViteHub checks admission before it calls the Agent's Capability resolver.
+
 ```ts [server/agents/assistant.ts]
 import { access, gmail } from 'vite-hub/agent/capabilities'
 import { defineAgent } from 'vite-hub/agent'

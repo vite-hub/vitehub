@@ -795,7 +795,7 @@ async function postgresAgentStateDatabase(options: false | ResolvedAgentModuleOp
   return owner.api.getConfig()?.databases.default?.dialect === "postgresql" ? "default" : undefined
 }
 
-function warnOpenChannelAuthority(config: ViteHubHintsConfig, serverDirs: string[]): void {
+function warnOpenChannelAuthority(config: ViteHubHintsConfig, serverDirs = [join(config.root, "server")]): void {
   const definitions = discoverProjectAgentDefinitions(config.root, serverDirs)
   const channels = new Map(discoverAgentChannelModules(serverDirs).map(({ name, handler }) => [name, handler]))
   for (const definition of definitions) {

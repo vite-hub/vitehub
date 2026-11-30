@@ -392,9 +392,20 @@ describe("Channel conversation operations", () => {
     expect(run).not.toHaveBeenCalled()
   })
 
+  it("runs the Capability resolver once after explicit Channel admission", async () => {
+    const resolveCapabilities = vi.fn(() => [defineCapability({ id: "files", mode: "write" })])
+    const resolve = vi.fn(() => true)
+    const run = vi.fn(async () => ({ text: "ok" }))
+    const chat = await fixture({ webhookIds: ["telegram"], channelCapabilities: [access({ chat: { resolve } })], resolveCapabilities, run })
+    await chat.say(1, "hello")
+    expect(resolve).toHaveBeenCalledBefore(resolveCapabilities)
+    expect(resolveCapabilities).toHaveBeenCalledOnce()
+    expect(run).toHaveBeenCalledOnce()
+  })
+
   it.each([
     mcp({ servers: { mail: () => ({ connection: "mail" }) } }),
-    transcribe(() => ({ execute: () => ({ text: "transcript" }), artifacts: { audio: true } })),
+    transcribe(() => ({ execute: () => "transcript", artifacts: { audio: true } })),
   ])("requires admission for $id when its resolver could select authority", async (capability) => {
     expect(capability.requires).toBeUndefined()
     const run = vi.fn(async () => ({ text: "ok" }))

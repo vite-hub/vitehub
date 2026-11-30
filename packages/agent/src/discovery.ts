@@ -471,8 +471,8 @@ const chatAdapterCalls = new Set(["discord", "slack", "teams", "telegram"])
 const writeModeCalls = new Set(["blob", "db", "defineCapability", "forge", "kv", "workspaceShell"])
 
 function resolveProperty(options: ObjectExpression, name: string, scope: Scope): Expression | undefined {
-  const property = findProperty(options, name)
-  return property && resolveValue(property.value, scope).node
+  const value = findProperty(options, name)?.value
+  return value && resolveValue(value, scope).node
 }
 
 function literalOption(options: ObjectExpression, name: string, scope: Scope) {
