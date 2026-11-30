@@ -18,7 +18,7 @@ import { createDeployRun, readDeployCommit } from "./deploy/host.ts"
 import { readLiveDeployment } from "./deployments.ts"
 import { netlifyAdapter } from "./deploy/netlify.ts"
 import { provisionForDeploy } from "./deploy/provision.ts"
-import { hasVercelLogin, vercelAdapter } from "./deploy/vercel.ts"
+import { hasVercelLogin, resolveVercelTarget, vercelAdapter } from "./deploy/vercel.ts"
 import { setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { checkDeployEnv, hostEnvs } from "./env.ts"
 import { addSetupLink, ensureViteHubGitignore, hostRequired, readSetupLinks, selectSetupLink, writeSeparateResourcesNote } from "./link.ts"
@@ -271,13 +271,14 @@ async function pushCheckouts(checkouts: DeployCheckouts, deployed: SetupDeployOu
 async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Promise<number> {
   const project = await readSetupProject(context.rootDir, context.env)
   const links = await readSetupLinks(project.root)
-  const { host, link } = deployTarget(project, links, args.host, context.env)
+  const { host, link: savedLink } = deployTarget(project, links, args.host, context.env)
   if (args.preview && host === "deno") throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_PREVIEW_UNSUPPORTED({ host }), setupExitCodes.conflict)
   const credentials = await resolveHostCredentials(host, { cwd: project.root, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
   const vercelLogin = host === "vercel" && !credentials.ok && await hasVercelLogin(project.root, context)
   if (args.temporary && vercelLogin) throw temporaryUnsupported("It is for a machine without a vercel login, and a saved CLI login was found.")
   if (args.temporary) assertTemporary(host, args, credentials, project, context.env)
   else if (!credentials.ok && !vercelLogin) throw credentialsMissing(host, credentials, args)
+  const link = host === "vercel" && !args.temporary ? await resolveVercelTarget(project.root, context.env, savedLink) : savedLink
 
   const interactive = !args.json && !!process.stdin.isTTY && !!process.stderr.isTTY
   if (!args.yes) {
@@ -340,7 +341,7 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
   const checkPaths = args.check ? output.deploy.check : []
   const previous = checkPaths.length && !args.preview && !args.temporary ? await previousDeployment(project.root, link, credentials, context, run) : undefined
   let result = await adapter.deploy()
-  if (!link && !args.temporary) await recordLink(project.root, host, result, projectName)
+  if (!savedLink && !args.temporary) await recordLink(project.root, host, result, projectName)
   const consoleDeploy = availableConsole && !args.preview ? await deployConsole(availableConsole, result, { context, deployContext, host, onHost: env.onHost, projectName }) : undefined
   if (consoleDeploy) result = consoleDeploy.result
   const linkedConsole = consoleDeploy?.output

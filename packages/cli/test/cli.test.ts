@@ -961,11 +961,15 @@ export default {
     })
   })
 
-  it("gives a Vercel dry-run the project and team of `vercel link`", async () => {
+  it.each([false, true])("uses the Vercel target in run and status (ViteHub link: %s)", async (linked) => {
     const rootDir = await createTempDir()
     await writeFile(join(rootDir, "package.json"), "{}\n")
     await mkdir(join(rootDir, ".vercel"))
     await writeFile(join(rootDir, ".vercel/project.json"), JSON.stringify({ orgId: "team_folder", projectId: "prj_folder" }))
+    if (linked) {
+      await mkdir(join(rootDir, ".vitehub"))
+      await writeFile(join(rootDir, ".vitehub/link.json"), JSON.stringify({ schemaVersion: 1, host: "vercel", account: { id: "team_link" }, project: { id: "prj_link", name: "shop" }, verified: true, linkedAt: "" }))
+    }
     const seen: Array<[string | undefined, string | undefined]> = []
     const plugin = {
       vitehub: {
@@ -983,15 +987,18 @@ export default {
       },
     }
 
-    await expect(runViteHubCli({
-      runHostCli: noHostCli, args: ["provision", "run", "--host", "vercel", "--dry-run"],
-      cwd: rootDir,
-      env: { VERCEL_TOKEN: "test-token" },
-      loadConfig: async () => ({ plugins: [plugin], root: rootDir }),
-      stderr: stream(),
-      stdout: stream(),
-    })).resolves.toBe(0)
-    expect(seen).toEqual([["prj_folder", "team_folder"]])
+    for (const args of [["run", "--dry-run"], ["status"]]) {
+      await expect(runViteHubCli({
+        runHostCli: noHostCli, args: ["provision", ...args, "--host", "vercel"],
+        cwd: rootDir,
+        env: { VERCEL_TOKEN: "test-token" },
+        loadConfig: async () => ({ plugins: [plugin], root: join(rootDir, "client") }),
+        stderr: stream(),
+        stdout: stream(),
+      })).resolves.toBe(0)
+    }
+    const target = linked ? ["prj_link", "team_link"] : ["prj_folder", "team_folder"]
+    expect(seen).toEqual([target, target])
   })
 
   it.each([

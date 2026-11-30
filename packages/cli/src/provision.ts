@@ -1,11 +1,11 @@
-import { readFile } from "node:fs/promises"
-
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { resolveHostCredentials } from "@vite-hub/internal/host-credentials"
 import { mergeProvisionState, PROVISION_STATE_FILE, readProvisionState, writeProvisionState } from "@vite-hub/internal/provision-state"
 import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 import { planProvisionSteps, resolveCloudflareProvisionConfig, resolveVercelProvisionConfig } from "@vite-hub/internal/provision"
-import { join } from "pathe"
+
+import { readSetupLinks } from "./setup/link.ts"
+import { resolveVercelTarget } from "./setup/deploy/vercel.ts"
 
 import type { ViteHubCliCommandNamespace, ViteHubCliContext, ViteHubCliProvision } from "@vite-hub/internal/cli"
 import type { HostCredentials } from "@vite-hub/internal/host-credentials"
@@ -87,21 +87,9 @@ export function provisionEnv(env: NodeJS.ProcessEnv, credentials: HostCredential
   return env
 }
 
-async function vercelFolderEnv(env: NodeJS.ProcessEnv, root: string): Promise<NodeJS.ProcessEnv> {
-  if (env.VERCEL_PROJECT_ID?.trim()) return env
-  const folder: unknown = await readFile(join(root, ".vercel", "project.json"), "utf8").then(text => JSON.parse(text)).catch(() => undefined)
-  if (!folder || typeof folder !== "object" || !("projectId" in folder) || typeof folder.projectId !== "string") return env
-  const orgId = "orgId" in folder && typeof folder.orgId === "string" ? folder.orgId : undefined
-  const team = env.VERCEL_TEAM_ID?.trim() || env.VERCEL_ORG_ID?.trim() || !orgId?.startsWith("team_") ? undefined : orgId
-  return { ...env, VERCEL_PROJECT_ID: folder.projectId, ...(team ? { VERCEL_TEAM_ID: team } : {}) }
-}
-
-/**
- * The environment of the Provision Steps in `root`: `provisionEnv` with the ids of `link`. On Vercel, a project that
- * neither the link nor `VERCEL_PROJECT_ID` names comes from `.vercel/project.json`, which `vercel link` writes.
- */
-export async function provisionHostEnv(root: string, env: NodeJS.ProcessEnv, credentials: HostCredentials, link?: SetupLink): Promise<NodeJS.ProcessEnv> {
-  return provisionEnv(credentials.ok && credentials.host === "vercel" && !link?.project.id ? await vercelFolderEnv(env, root) : env, credentials, {
+export function provisionHostEnv(env: NodeJS.ProcessEnv, credentials: HostCredentials, link?: SetupLink): NodeJS.ProcessEnv {
+  const targetEnv = link?.host === "vercel" && !link.project.id ? { ...env, VERCEL_PROJECT_ID: undefined } : env
+  return provisionEnv(targetEnv, credentials, {
     ...(link?.account?.id ? { accountId: link.account.id } : {}),
     ...(link?.project.id ? { projectId: link.project.id } : {}),
   })
@@ -201,6 +189,7 @@ async function resolveHost(command: ProvisionCommand, parsed: ParsedProvisionArg
     writeUsage(command, context.stderr)
     return { exitCode: 1 }
   }
+  if (parsed.host === "vercel") link = (await readSetupLinks(context.rootDir)).targets.find(target => target.host === "vercel")
   return { host, ...(link ? { link } : {}) }
 }
 
@@ -208,9 +197,10 @@ function hasHostCredentials(host: ProvisionProvider, env: ProvisionFeatureContex
   return Boolean(host === "cloudflare" ? resolveCloudflareProvisionConfig(env) : resolveVercelProvisionConfig(env))
 }
 
-async function withHostCredentials(host: ProvisionProvider, context: ProvisionFeatureContext, link?: SetupLink): Promise<ProvisionFeatureContext> {
-  const credentials = await resolveHostCredentials(host, { cwd: context.rootDir, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
-  return { ...context, env: await provisionHostEnv(resolveViteHubProjectRoot(context.rootDir), context.env, credentials, link) }
+async function withHostCredentials(host: ProvisionProvider, context: ProvisionFeatureContext, projectRoot: string, link?: SetupLink): Promise<ProvisionFeatureContext> {
+  const credentials = await resolveHostCredentials(host, { cwd: host === "vercel" ? projectRoot : context.rootDir, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
+  const target = host === "vercel" ? await resolveVercelTarget(projectRoot, context.env, link) : link
+  return { ...context, env: provisionHostEnv(context.env, credentials, target) }
 }
 
 async function planProvision(provider: ProvisionProvider, context: ProvisionFeatureContext, steps: readonly ProvisionStep[], json: boolean): Promise<ProvisionPlan> {
@@ -327,7 +317,7 @@ async function runProvision(args: string[], cliContext: ProvisionFeatureContext,
   if ("exitCode" in resolved) return resolved.exitCode
   const { host: provider } = resolved
   const { env = cliContext.env, rootDir, steps } = await load(provider)
-  const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, resolved.link)
+  const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, cliContext.rootDir, resolved.link)
 
   if (!parsed.dryRun && !hasHostCredentials(provider, context.env)) {
     context.stderr.write(`Provision requires ${HOST_CREDENTIALS[provider]}. Dry-run preview does not require credentials (--dry-run).\n`)
@@ -386,7 +376,7 @@ async function runProvisionStatus(args: string[], cliContext: ProvisionFeatureCo
   if ("exitCode" in resolved) return resolved.exitCode
   const { host: provider } = resolved
   const { env = cliContext.env, rootDir, steps } = await load(provider)
-  const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, resolved.link)
+  const context = await withHostCredentials(provider, { ...cliContext, env, rootDir }, cliContext.rootDir, resolved.link)
 
   const recorded = (await readProvisionState(context.rootDir))[provider] ?? {}
   const undeclared = findUndeclaredEntries(provider, recorded, steps, context.env)

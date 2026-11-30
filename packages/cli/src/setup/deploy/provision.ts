@@ -39,7 +39,7 @@ function declaresResources(step: ProvisionStep, env: NodeJS.ProcessEnv): boolean
   return described === undefined || described.some(category => category.declared.length > 0)
 }
 
-function missingCredential(host: ProvisionProvider, env: NodeJS.ProcessEnv): string {
+function missingCredential(host: ProvisionProvider, env: NodeJS.ProcessEnv, link: SetupLink | undefined): string {
   if (host === "cloudflare" && !env.CLOUDFLARE_ACCOUNT_ID?.trim()) {
     return "Set CLOUDFLARE_ACCOUNT_ID, or run `vitehub link --host cloudflare --account <id>`. A `wrangler login` with several accounts does not say which one to use."
   }
@@ -47,6 +47,7 @@ function missingCredential(host: ProvisionProvider, env: NodeJS.ProcessEnv): str
     return "A saved `vercel login` cannot create Vercel resources. Set VERCEL_TOKEN to a token from https://vercel.com/account/tokens."
   }
   if (host === "vercel" && !env.VERCEL_PROJECT_ID?.trim()) {
+    if (link) return "Run `vitehub link --host vercel` with VERCEL_TOKEN to verify the project and store its id."
     return "Run `vitehub link --host vercel` or `vercel link` to store the project id, or set VERCEL_PROJECT_ID."
   }
   return "Fix the cause of the warnings."
@@ -71,7 +72,7 @@ export async function provisionForDeploy(input: DeployProvisionInput, context: V
   const { host } = input
   if (!isProvisionHost(host) || !context.loadProvision) return
   const loaded = await context.loadProvision(host)
-  const env = await provisionHostEnv(loaded.rootDir, context.env, input.credentials, input.link)
+  const env = provisionHostEnv(context.env, input.credentials, input.link)
   const steps = loaded.steps.filter(step => step.provider === host && declaresResources(step, env))
   if (!steps.length) return
   const root = loaded.rootDir
@@ -86,7 +87,7 @@ export async function provisionForDeploy(input: DeployProvisionInput, context: V
     },
   })
   if (!plan.checked) {
-    throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_PROVISION_UNCHECKED({ host, missing: missingCredential(host, env), warnings: plan.warnings.join(" ") }), setupExitCodes.inputNeeded, { rerun: input.rerun })
+    throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_PROVISION_UNCHECKED({ host, missing: missingCredential(host, env, input.link), warnings: plan.warnings.join(" ") }), setupExitCodes.inputNeeded, { rerun: input.rerun })
   }
 
   const changes = plan.actions.flatMap((planned) => {

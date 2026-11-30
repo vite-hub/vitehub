@@ -123,7 +123,6 @@ describe("vitehub deploy on Cloudflare", () => {
     expect((await hosts.calls()).map(call => call.argv)).toEqual([["versions", "upload", "--config", "./server/wrangler.json", "--keep-vars"]])
   })
 
-  // The output of a build without `migrateOnDeploy`: the D1 migrations are in the server output, and nothing applies them.
   const d1Output = (migrations: Record<string, string[]>, deployCommand?: string) => ({
     ...buildOutput("cloudflare", deployCommand),
     ".output/server/wrangler.json": JSON.stringify({
@@ -339,7 +338,7 @@ describe("vitehub deploy on Vercel", () => {
     expect(result.exitCode, result.stderr).toBe(0)
     const calls = await hosts.calls()
     expect(calls.map(call => call.argv.slice(0, 2))).toEqual([["deploy", "--prebuilt"]])
-    expect(calls[0]!.argv).toEqual(["deploy", "--prebuilt", "--yes", "--json", "--prod", "--project", "prj_1", "--scope", "team_1", "--create-if-missing", "--meta", `vitehubCommit=${sha}`, "--meta", "vitehubDirty=false"])
+    expect(calls[0]!.argv).toEqual(["deploy", "--prebuilt", "--yes", "--json", "--prod", "--project", "prj_1", "--scope", "team_1", "--meta", `vitehubCommit=${sha}`, "--meta", "vitehubDirty=false"])
     expectNoLeak(calls, result.stdout + result.stderr, tokens)
   })
 
