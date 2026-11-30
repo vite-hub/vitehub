@@ -913,8 +913,11 @@ export interface TelegramConnectorOptions {
 
 /** The send options of `useChannel(name).send()` for every chat Channel, such as `teams()` or `slack()`. */
 export interface ChatSendOptions {
-  /** A Chat SDK thread ID, such as a channel or chat that the bot received a message in, or `user:<id>` for a direct message. */
-  recipient: string
+  /**
+   * Where to post: a Chat SDK thread ID, such as a channel, chat, or thread that the bot received a message in, or
+   * `{ user: '<platform user id>' }` for a direct message. `user:<id>` is the same as `{ user: '<id>' }`.
+   */
+  recipient: string | { user: string }
   /**
    * Keeps every send with the same `key` under one root message in a channel. The recipient must be a channel
    * without a message ID. ViteHub posts the root once, from `root` or else from the first message.
@@ -3245,7 +3248,8 @@ function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => May
     return adapter
   }
   return {
-    async send(message, { recipient, thread, idempotencyKey, update, replace }) {
+    async send(message, { recipient: to, thread, idempotencyKey, update, replace }) {
+      const recipient = isRecord(to) && typeof to.user === "string" && to.user ? `user:${to.user}` : to
       if (typeof recipient !== "string" || !recipient) throw agentDiagnostics.AGENT_CONNECTOR_RECIPIENT_MISSING({ label })
       if (thread !== undefined && (!isRecord(thread) || typeof thread.key !== "string" || !thread.key)) throw agentDiagnostics.AGENT_CONNECTOR_THREAD_KEY_MISSING({ label })
       if (replace !== undefined && (typeof replace !== "string" || !replace || !idempotencyKey || replace === idempotencyKey)) {
@@ -4595,6 +4599,7 @@ export function agentChannelFromDefinition<TRuntimeConfig extends AgentRuntimeCo
     : isAgentChannelAdapter(adapter)
       ? adapter as AgentChannelDefinition<TRuntimeConfig>
       : channelAdapter(adapter.kind, { messages: false, webhooks: false })
+  if (base !== adapter && adapter.send) Object.assign(base, { send: adapter.send.bind(adapter) })
   if (Object.keys(handlers).length) {
     if (!isWebhookAdapter(adapter)) {
       throw agentDiagnostics.AGENT_CHANNEL_ON_ADAPTER_UNSUPPORTED({ kind: adapter.kind })
