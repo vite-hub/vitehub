@@ -382,13 +382,17 @@ export function consoleProjectDisplayName(project: { id: string, label?: string 
   return project.label || useState().names.value[project.id] || consoleProjectHost(project)
 }
 
-/**
- * The name of the open project. An `account` Console shows the label of the link first, like
- * `consoleProjectDisplayName()`. Otherwise it is `reported`, the name that the app reports, else the name in `project.get`.
- */
-export function consoleOpenProjectName(reported?: string): string | undefined {
+export function consoleOpenProjectName(reported?: string): { name: string, nameSource?: "label" | "app" } {
   const projects = useState()
-  return (projects.mode === "account" ? projects.current.value?.label : undefined) || reported || projects.info.value?.name
+  const current = projects.current.value
+  const label = current?.label
+  if (projects.mode === "account" && label) return { name: label, nameSource: "label" }
+  const appName = projects.info.value?.name || reported
+  if (appName) return { name: appName, nameSource: "app" }
+  if (label) return { name: label, nameSource: "label" }
+  const cachedName = current && projects.names.value[current.id]
+  if (cachedName) return { name: cachedName, nameSource: "app" }
+  return { name: current ? consoleProjectHost(current) : "App" }
 }
 
 /** Only owners and admins of a team link and unlink its apps. */
