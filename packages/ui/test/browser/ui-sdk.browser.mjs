@@ -91,14 +91,12 @@ test("every seam icon draws its shapes", async () => {
   assert.deepEqual(empty, [])
 })
 
-test("buttons carry the kit button slot, and a part's own name in data-part", async () => {
+test("CopyButton keeps its own data-slot over the ui-sdk Button slot and draws a ghost button", async () => {
   const copy = part("CopyButton").getByRole("button", { name: "Copy" })
-  assert.equal(await copy.getAttribute("data-slot"), "button")
-  assert.equal(await copy.getAttribute("data-part"), "copy-button")
+  assert.equal(await copy.getAttribute("data-slot"), "copy-button")
   assert.equal(await copy.getAttribute("data-variant"), "ghost")
-  // The kit draws a ghost button without a border or a fill.
   const style = await copy.evaluate(element => getComputedStyle(element))
-  assert.equal(style.borderTopColor, "rgba(0, 0, 0, 0)")
+  assert.equal(style.borderTopWidth, "0px")
   assert.equal(style.backgroundColor, "rgba(0, 0, 0, 0)")
 })
 
@@ -134,7 +132,8 @@ test("PromptInput sends with Enter and offers its attachment button", async () =
   await page.keyboard.press("Enter")
   assert.ok((await events()).includes("prompt:submit:Hello"))
   const attach = part("PromptInput").locator("button[aria-label='Add attachment']")
-  assert.equal(await attach.getAttribute("data-size"), "sm")
+  assert.equal(await attach.getAttribute("data-slot"), "prompt-input-attach")
+  assert.equal(await attach.getAttribute("data-variant"), "outline")
   assert.ok(await attach.locator("svg path").count())
 })
 

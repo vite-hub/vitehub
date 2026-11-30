@@ -1132,27 +1132,27 @@
       "entries": [
         "."
       ],
-      "source": "src/components/code-block.ts",
+      "source": "registry/code-block/CodeBlock.vue",
       "props": [
         {
           "name": "size",
           "type": "CodeBlockSize | undefined",
           "required": false,
           "values": [
-            "default",
+            "md",
             "sm"
           ],
-          "default": "\"default\""
+          "default": "\"md\""
         },
         {
-          "name": "variant",
-          "type": "CodeBlockVariant | undefined",
+          "name": "tone",
+          "type": "CodeBlockTone | undefined",
           "required": false,
           "values": [
-            "default",
-            "destructive"
+            "error",
+            "neutral"
           ],
-          "default": "\"default\""
+          "default": "\"neutral\""
         }
       ],
       "events": [],
@@ -1167,16 +1167,19 @@
       ],
       "dataAttributes": [
         "data-size",
-        "data-variant"
+        "data-tone"
       ],
-      "types": []
+      "types": [
+        "CodeBlockProps",
+        "CodeBlockSlots"
+      ]
     },
     {
       "name": "CodeBlockActions",
       "entries": [
         "."
       ],
-      "source": "src/components/code-block.ts",
+      "source": "registry/code-block/CodeBlockActions.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -1196,7 +1199,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/code-block.ts",
+      "source": "registry/code-block/CodeBlockContent.vue",
       "props": [
         {
           "name": "lineNumbers",
@@ -1233,34 +1236,105 @@
         "data-numbered",
         "data-wrap"
       ],
-      "types": []
+      "types": [
+        "CodeBlockContentProps",
+        "CodeBlockContentSlots"
+      ]
     },
     {
       "name": "CodeBlockCopyButton",
       "entries": [
         "."
       ],
-      "source": "src/components/code-block.ts",
+      "source": "registry/code-block/CodeBlockCopyButton.vue",
       "props": [
         {
+          "name": "copiedLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Copied\""
+        },
+        {
+          "name": "copyLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Copy\""
+        },
+        {
+          "name": "disabled",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "duration",
+          "type": "number | undefined",
+          "required": false,
+          "default": "2000"
+        },
+        {
+          "name": "failedLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Copy failed\""
+        },
+        {
+          "name": "label",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "preload",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "CopyButtonSize | undefined",
+          "required": false,
+          "values": [
+            "md",
+            "sm",
+            "xs"
+          ],
+          "default": "\"xs\""
+        },
+        {
           "name": "value",
-          "type": "string",
+          "type": "CopyValue",
           "required": true
+        },
+        {
+          "name": "variant",
+          "type": "CopyButtonVariant | undefined",
+          "required": false,
+          "values": [
+            "ghost",
+            "outline",
+            "solid"
+          ],
+          "default": "\"ghost\""
         }
       ],
       "events": [],
-      "slots": [],
+      "slots": [
+        "copied-icon",
+        "default",
+        "icon"
+      ],
       "dataSlots": [],
       "rootDataSlots": [],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "CodeBlockCopyButtonProps",
+        "CodeBlockCopyButtonSlots"
+      ]
     },
     {
       "name": "CodeBlockFooter",
       "entries": [
         "."
       ],
-      "source": "src/components/code-block.ts",
+      "source": "registry/code-block/CodeBlockFooter.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -1280,7 +1354,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/code-block.ts",
+      "source": "registry/code-block/CodeBlockHeader.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -1300,19 +1374,17 @@
       "entries": [
         "."
       ],
-      "source": "src/components/code-block.ts",
+      "source": "registry/code-block/CodeBlockLine.vue",
       "props": [
         {
-          "name": "variant",
-          "type": "CodeBlockLineVariant | undefined",
+          "name": "kind",
+          "type": "CodeBlockLineKind | undefined",
           "required": false,
           "values": [
             "added",
-            "default",
             "highlighted",
             "removed"
-          ],
-          "default": "\"default\""
+          ]
         }
       ],
       "events": [],
@@ -1327,16 +1399,19 @@
         "code-block-line"
       ],
       "dataAttributes": [
-        "data-variant"
+        "data-kind"
       ],
-      "types": []
+      "types": [
+        "CodeBlockLineProps",
+        "CodeBlockLineSlots"
+      ]
     },
     {
       "name": "CodeBlockTitle",
       "entries": [
         "."
       ],
-      "source": "src/components/code-block.ts",
+      "source": "registry/code-block/CodeBlockTitle.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -1356,7 +1431,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/code-view.ts",
+      "source": "registry/code-view/CodeView.vue",
       "props": [
         {
           "name": "items",
@@ -1371,8 +1446,7 @@
         {
           "name": "scrollToSelectedLines",
           "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "required": false
         },
         {
           "name": "selectedLines",
@@ -1382,10 +1456,16 @@
       ],
       "events": [],
       "slots": [],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "code-view"
+      ],
+      "rootDataSlots": [
+        "code-view"
+      ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "CodeViewProps"
+      ]
     },
     {
       "name": "CommentComposer",
@@ -2971,11 +3051,217 @@
       ]
     },
     {
+      "name": "EditorDragHandle",
+      "entries": [
+        "./editor"
+      ],
+      "source": "src/ui-sdk/editor.ts",
+      "props": [
+        {
+          "name": "editor",
+          "type": "Editor",
+          "required": true
+        },
+        {
+          "name": "icon",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "nested",
+          "type": "boolean | Record<string, unknown> | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "pluginKey",
+          "type": "string | PluginKey<any> | undefined",
+          "required": false
+        },
+        {
+          "name": "ui",
+          "type": "{ root?: string; handle?: string; } | undefined",
+          "required": false,
+          "default": "{}"
+        }
+      ],
+      "events": [
+        {
+          "name": "hover",
+          "type": "[_node: EditorDragHandleNode]"
+        },
+        {
+          "name": "nodeChange",
+          "type": "[_node: EditorDragHandleNode]"
+        }
+      ],
+      "slots": [
+        "default"
+      ],
+      "dataSlots": [
+        "editor-drag-handle",
+        "editor-drag-handle-button"
+      ],
+      "rootDataSlots": [
+        "editor-drag-handle"
+      ],
+      "dataAttributes": [],
+      "types": []
+    },
+    {
+      "name": "EditorSuggestionMenu",
+      "entries": [
+        "./editor"
+      ],
+      "source": "src/ui-sdk/editor.ts",
+      "props": [
+        {
+          "name": "char",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"/\""
+        },
+        {
+          "name": "editor",
+          "type": "Editor",
+          "required": true
+        },
+        {
+          "name": "filterFields",
+          "type": "string[] | undefined",
+          "required": false,
+          "default": "[\"label\"]"
+        },
+        {
+          "name": "items",
+          "type": "EditorSuggestionMenuItem[] | EditorSuggestionMenuItem[][] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "limit",
+          "type": "number | undefined",
+          "required": false,
+          "default": "42"
+        },
+        {
+          "name": "ui",
+          "type": "{ content?: string; } | undefined",
+          "required": false,
+          "default": "{}"
+        }
+      ],
+      "events": [],
+      "slots": [],
+      "dataSlots": [
+        "editor-suggestion-description",
+        "editor-suggestion-label",
+        "editor-suggestion-text"
+      ],
+      "rootDataSlots": [],
+      "dataAttributes": [],
+      "types": []
+    },
+    {
+      "name": "EditorToolbar",
+      "entries": [
+        "./editor"
+      ],
+      "source": "src/ui-sdk/editor.ts",
+      "props": [
+        {
+          "name": "appendTo",
+          "type": "HTMLElement | (() => HTMLElement) | undefined",
+          "required": false
+        },
+        {
+          "name": "editor",
+          "type": "Editor",
+          "required": true
+        },
+        {
+          "name": "getReferencedVirtualElement",
+          "type": "(() => { getBoundingClientRect: () => DOMRect; } | null) | undefined",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "EditorToolbarItem[] | EditorToolbarItem[][] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "layout",
+          "type": "\"fixed\" | \"bubble\" | undefined",
+          "required": false,
+          "values": [
+            "bubble",
+            "fixed"
+          ],
+          "default": "\"fixed\""
+        },
+        {
+          "name": "options",
+          "type": "Record<string, unknown> | undefined",
+          "required": false
+        },
+        {
+          "name": "pluginKey",
+          "type": "string | PluginKey<any> | undefined",
+          "required": false
+        },
+        {
+          "name": "resizeDelay",
+          "type": "number | undefined",
+          "required": false
+        },
+        {
+          "name": "shouldShow",
+          "type": "((props: { editor: Editor; state: Editor[\"state\"]; view: Editor[\"view\"]; from: number; to: number; }) => boolean) | undefined",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"sm\""
+        },
+        {
+          "name": "ui",
+          "type": "{ root?: string; base?: string; group?: string; separator?: string; } | undefined",
+          "required": false,
+          "default": "{}"
+        },
+        {
+          "name": "updateDelay",
+          "type": "number | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [
+        "item"
+      ],
+      "dataSlots": [
+        "editor-toolbar-check",
+        "editor-toolbar-label",
+        "editor-toolbar-trailing-icon",
+        "toggle"
+      ],
+      "rootDataSlots": [],
+      "dataAttributes": [
+        "data-active",
+        "data-layout",
+        "data-size"
+      ],
+      "types": []
+    },
+    {
       "name": "FileDiff",
       "entries": [
         "."
       ],
-      "source": "src/components/code-view.ts",
+      "source": "registry/code-view/FileDiff.vue",
       "props": [
         {
           "name": "fileDiff",
@@ -2995,8 +3281,7 @@
         {
           "name": "scrollToSelectedLines",
           "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "required": false
         },
         {
           "name": "selectedLines",
@@ -3006,26 +3291,37 @@
       ],
       "events": [],
       "slots": [],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "file-diff"
+      ],
+      "rootDataSlots": [
+        "file-diff"
+      ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "FileDiffProps"
+      ]
     },
     {
       "name": "FileTree",
       "entries": [
         "."
       ],
-      "source": "src/components/file-tree.ts",
+      "source": "registry/file-tree/FileTree.vue",
       "props": [
         {
+          "name": "defaultSelectedPath",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
           "name": "model",
-          "type": "PierreFileTree | undefined",
+          "type": "FileTree | undefined",
           "required": false
         },
         {
           "name": "options",
-          "type": "Omit<PierreFileTreeOptions, \"paths\"> | undefined",
+          "type": "Omit<FileTreeOptions, \"paths\"> | undefined",
           "required": false
         },
         {
@@ -3049,21 +3345,28 @@
       "events": [
         {
           "name": "update:selectedPath",
-          "type": "[_path: string]"
+          "type": "[path: string]"
         }
       ],
       "slots": [],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "file-tree"
+      ],
+      "rootDataSlots": [
+        "file-tree"
+      ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "FileTreeProps",
+        "FileTreeEmits"
+      ]
     },
     {
       "name": "FileView",
       "entries": [
         "."
       ],
-      "source": "src/components/code-view.ts",
+      "source": "registry/code-view/FileView.vue",
       "props": [
         {
           "name": "file",
@@ -3083,8 +3386,7 @@
         {
           "name": "scrollToSelectedLines",
           "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "required": false
         },
         {
           "name": "selectedLines",
@@ -3094,10 +3396,16 @@
       ],
       "events": [],
       "slots": [],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "file-view"
+      ],
+      "rootDataSlots": [
+        "file-view"
+      ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "FileViewProps"
+      ]
     },
     {
       "name": "FilterSearch",
@@ -3254,7 +3562,126 @@
       "entries": [
         "."
       ],
-      "source": "src/components/markdown.ts",
+      "source": "registry/markdown/Markdown.vue",
+      "props": [
+        {
+          "name": "components",
+          "type": "Record<string, Component> | undefined",
+          "required": false
+        },
+        {
+          "name": "options",
+          "type": "Omit<ParserOptions<readonly ComarkPlugin<any, any>[]>, \"plugins\"> | undefined",
+          "required": false
+        },
+        {
+          "name": "plugins",
+          "type": "readonly ComarkPlugin<any, any>[] | undefined",
+          "required": false
+        },
+        {
+          "name": "streaming",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "MarkdownValue | undefined",
+          "required": false,
+          "default": "\"\""
+        }
+      ],
+      "events": [],
+      "slots": [],
+      "dataSlots": [
+        "markdown"
+      ],
+      "rootDataSlots": [
+        "markdown"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "MarkdownProps"
+      ]
+    },
+    {
+      "name": "MarkdownEditor",
+      "entries": [
+        "./markdown-editor"
+      ],
+      "source": "registry/markdown-editor/MarkdownEditor.vue",
+      "props": [
+        {
+          "name": "accept",
+          "type": "((file: File) => boolean) | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "editor",
+          "type": "Editor | undefined",
+          "required": false
+        },
+        {
+          "name": "extensions",
+          "type": "AnyExtension[] | undefined",
+          "required": false
+        },
+        {
+          "name": "modelValue",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "plugins",
+          "type": "readonly ComarkPlugin<any, any>[] | undefined",
+          "required": false
+        },
+        {
+          "name": "upload",
+          "type": "string | MarkdownEditorUpload | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "error",
+          "type": "[event: MarkdownEditorError]"
+        },
+        {
+          "name": "update:modelValue",
+          "type": "unknown[]"
+        }
+      ],
+      "slots": [
+        "default"
+      ],
+      "dataSlots": [
+        "markdown-editor",
+        "markdown-editor-content"
+      ],
+      "rootDataSlots": [
+        "markdown-editor"
+      ],
+      "dataAttributes": [
+        "data-comark-typeset"
+      ],
+      "types": [
+        "MarkdownEditorProps",
+        "MarkdownEditorEmits",
+        "MarkdownEditorSlots"
+      ]
+    },
+    {
+      "name": "MarkdownRenderer",
+      "entries": [
+        "./markdown"
+      ],
+      "source": "src/internal/markdown-renderer.ts",
       "props": [
         {
           "name": "components",
@@ -3289,64 +3716,6 @@
       "dataSlots": [],
       "rootDataSlots": [],
       "dataAttributes": [],
-      "types": []
-    },
-    {
-      "name": "MarkdownEditor",
-      "entries": [
-        "./markdown-editor"
-      ],
-      "source": "src/components/markdown-editor.ts",
-      "props": [
-        {
-          "name": "accept",
-          "type": "((file: File) => boolean) | undefined",
-          "required": false
-        },
-        {
-          "name": "editor",
-          "type": "Editor | undefined",
-          "required": false
-        },
-        {
-          "name": "extensions",
-          "type": "AnyExtension[] | undefined",
-          "required": false
-        },
-        {
-          "name": "modelValue",
-          "type": "string | undefined",
-          "required": false
-        },
-        {
-          "name": "plugins",
-          "type": "readonly ComarkPlugin<any, any>[] | undefined",
-          "required": false
-        },
-        {
-          "name": "upload",
-          "type": "string | MarkdownEditorUpload | undefined",
-          "required": false
-        }
-      ],
-      "events": [
-        {
-          "name": "update:modelValue",
-          "type": "[_value: string]"
-        },
-        {
-          "name": "uploadError",
-          "type": "[_error: unknown, _file: File]"
-        }
-      ],
-      "slots": [
-        "default"
-      ],
-      "dataSlots": [],
-      "rootDataSlots": [],
-      "dataAttributes": [
-        "data-comark-typeset"
-      ],
       "types": []
     },
     {
@@ -3906,7 +4275,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/code-view.ts",
+      "source": "registry/code-view/MultiFileDiff.vue",
       "props": [
         {
           "name": "lineAnnotations",
@@ -3931,8 +4300,7 @@
         {
           "name": "scrollToSelectedLines",
           "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "required": false
         },
         {
           "name": "selectedLines",
@@ -3942,17 +4310,23 @@
       ],
       "events": [],
       "slots": [],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "multi-file-diff"
+      ],
+      "rootDataSlots": [
+        "multi-file-diff"
+      ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "MultiFileDiffProps"
+      ]
     },
     {
       "name": "PatchDiff",
       "entries": [
         "."
       ],
-      "source": "src/components/code-view.ts",
+      "source": "registry/code-view/PatchDiff.vue",
       "props": [
         {
           "name": "lineAnnotations",
@@ -3972,8 +4346,7 @@
         {
           "name": "scrollToSelectedLines",
           "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "required": false
         },
         {
           "name": "selectedLines",
@@ -3983,10 +4356,269 @@
       ],
       "events": [],
       "slots": [],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "patch-diff"
+      ],
+      "rootDataSlots": [
+        "patch-diff"
+      ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "PatchDiffProps"
+      ]
+    },
+    {
+      "name": "PierreCodeView",
+      "entries": [
+        "./diffs"
+      ],
+      "source": "src/internal/pierre-code-view.ts",
+      "props": [
+        {
+          "name": "items",
+          "type": "readonly CodeViewItem<unknown>[]",
+          "required": true
+        },
+        {
+          "name": "options",
+          "type": "CodeViewOptions<unknown, unknown> | undefined",
+          "required": false
+        },
+        {
+          "name": "scrollToSelectedLines",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "selectedLines",
+          "type": "CodeViewLineSelection | null | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [],
+      "dataSlots": [
+        "pierre-code-view"
+      ],
+      "rootDataSlots": [
+        "pierre-code-view"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PierreCodeViewProps"
+      ]
+    },
+    {
+      "name": "PierreDiff",
+      "entries": [
+        "./diffs"
+      ],
+      "source": "src/internal/pierre-code-view.ts",
+      "props": [
+        {
+          "name": "fileDiff",
+          "type": "FileDiffMetadata | undefined",
+          "required": false
+        },
+        {
+          "name": "lineAnnotations",
+          "type": "DiffLineAnnotation<unknown>[] | undefined",
+          "required": false
+        },
+        {
+          "name": "newFile",
+          "type": "FileContents | null | undefined",
+          "required": false
+        },
+        {
+          "name": "oldFile",
+          "type": "FileContents | null | undefined",
+          "required": false
+        },
+        {
+          "name": "options",
+          "type": "FileDiffOptions<unknown, unknown> | undefined",
+          "required": false
+        },
+        {
+          "name": "patch",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "scrollToSelectedLines",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "selectedLines",
+          "type": "SelectedLineRange | null | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [],
+      "dataSlots": [
+        "pierre-diff"
+      ],
+      "rootDataSlots": [
+        "pierre-diff"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PierreDiffProps"
+      ]
+    },
+    {
+      "name": "PierreFile",
+      "entries": [
+        "./diffs"
+      ],
+      "source": "src/internal/pierre-code-view.ts",
+      "props": [
+        {
+          "name": "file",
+          "type": "FileContents | undefined",
+          "required": false
+        },
+        {
+          "name": "lineAnnotations",
+          "type": "LineAnnotation<unknown>[] | undefined",
+          "required": false
+        },
+        {
+          "name": "options",
+          "type": "FileOptions<unknown, unknown> | undefined",
+          "required": false
+        },
+        {
+          "name": "scrollToSelectedLines",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "selectedLines",
+          "type": "SelectedLineRange | null | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [],
+      "dataSlots": [
+        "pierre-file"
+      ],
+      "rootDataSlots": [
+        "pierre-file"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PierreFileProps"
+      ]
+    },
+    {
+      "name": "PierreFileTree",
+      "entries": [
+        "./file-tree"
+      ],
+      "source": "src/internal/pierre-file-tree.ts",
+      "props": [
+        {
+          "name": "defaultSelectedPath",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "model",
+          "type": "PierreTreeModel | undefined",
+          "required": false
+        },
+        {
+          "name": "options",
+          "type": "Omit<PierreFileTreeOptions, \"paths\"> | undefined",
+          "required": false
+        },
+        {
+          "name": "paths",
+          "type": "readonly string[] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "searchLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Search files\""
+        },
+        {
+          "name": "selectedPath",
+          "type": "string | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "update:selectedPath",
+          "type": "[path: string]"
+        }
+      ],
+      "slots": [],
+      "dataSlots": [
+        "pierre-file-tree"
+      ],
+      "rootDataSlots": [
+        "pierre-file-tree"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PierreFileTreeProps",
+        "PierreFileTreeEmits"
+      ]
+    },
+    {
+      "name": "PierreUnresolvedFile",
+      "entries": [
+        "./diffs"
+      ],
+      "source": "src/internal/pierre-code-view.ts",
+      "props": [
+        {
+          "name": "file",
+          "type": "FileContents | undefined",
+          "required": false
+        },
+        {
+          "name": "lineAnnotations",
+          "type": "DiffLineAnnotation<unknown>[] | undefined",
+          "required": false
+        },
+        {
+          "name": "options",
+          "type": "UnresolvedFileOptions<unknown> | undefined",
+          "required": false
+        },
+        {
+          "name": "scrollToSelectedLines",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "selectedLines",
+          "type": "SelectedLineRange | null | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [],
+      "dataSlots": [
+        "pierre-unresolved-file"
+      ],
+      "rootDataSlots": [
+        "pierre-unresolved-file"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PierreUnresolvedFileProps"
+      ]
     },
     {
       "name": "Progress",
@@ -4910,7 +5542,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/code-view.ts",
+      "source": "registry/code-view/UnresolvedFile.vue",
       "props": [
         {
           "name": "file",
@@ -4930,8 +5562,7 @@
         {
           "name": "scrollToSelectedLines",
           "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "required": false
         },
         {
           "name": "selectedLines",
@@ -4941,10 +5572,16 @@
       ],
       "events": [],
       "slots": [],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "unresolved-file"
+      ],
+      "rootDataSlots": [
+        "unresolved-file"
+      ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "UnresolvedFileProps"
+      ]
     },
     {
       "name": "Workspace",

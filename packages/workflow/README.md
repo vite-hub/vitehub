@@ -228,6 +228,30 @@ const [error, run] = await startWorkflow("send-reminder", { email }, { delay: "3
 
 For a recurring run, call `startWorkflow()` from a [Schedule](https://vitehub.dev/docs/schedule) handler.
 
+## Limit runs at once
+
+Set `concurrency` on the Workflow to let at most that number of its runs execute at the same time, on all servers. A Queue `concurrency` only limits starts.
+
+```ts
+import { defineWorkflow } from "@vite-hub/workflow";
+
+export default defineWorkflow<{ pullRequest: number }>({
+  concurrency: 3,
+  handler: async ({ payload }) => ({ reviewed: payload.pullRequest }),
+});
+```
+
+A run that finds no free place sleeps before its handler and tries again, after 1 second and then after up to 60 seconds. A run that ends without freeing its place loses it at the next try.
+
+| Driver | Count kept in |
+| --- | --- |
+| Cloudflare | The `ViteHubWorkflowConcurrency` Durable Object, one per Workflow. The build exports it and binds it as `VITEHUB_WORKFLOW_CONCURRENCY`. A missing binding fails the run with `WORKFLOW_CONCURRENCY_BINDING_MISSING`. |
+| OpenWorkflow | The `vitehub_workflow_slots` table of the OpenWorkflow database. |
+| Inline | The process. |
+| Vercel | Not supported. The build fails with `WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED`. |
+
+The build reads `concurrency` from the default export of the Workflow file, so set it in the object literal. A value that is not a whole number of 1 or more throws `WORKFLOW_CONCURRENCY_INVALID`.
+
 ## Make a Vercel workflow durable
 
 A Vercel build never runs a discovered Workflow file inline. It generates a Workflow DevKit entry for a single file, which runs the handler as one step, and for a folder of numbered steps without an index file. A folder with an index handler needs a native entry that you write, or the build fails with `WORKFLOW_VERCEL_INDEX_NOT_NATIVE`. Install `@vercel/functions` and the Workflow DevKit packages, keep the same handler, and register the native entry:

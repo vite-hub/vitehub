@@ -29,8 +29,12 @@ The registry ships the base items (button, icon, input, field, tooltip, skeleton
 | `CodeBlock`, `CodeBlockActions`, `CodeBlockContent`, `CodeBlockCopyButton`, `CodeBlockFooter`, `CodeBlockHeader`, `CodeBlockLine`, `CodeBlockTitle` | `CodeBlock`: `size: "default" \| "sm"`, `variant: "default" \| "destructive"`; `CodeBlockLine`: `variant: "default" \| "added" \| "removed" \| "highlighted"`; `CodeBlockContent`: `lineNumbers`, `startLine`, `wrap` | `CodeBlock`: `size: "sm" \| "md"`, `tone: "neutral" \| "error"`; `CodeBlockLine`: `kind: "added" \| "removed" \| "highlighted"` (no value = plain); `CodeBlockCopyButton` takes the `CopyButton` props | `size="default"` to `"md"`, `CodeBlock` `variant` to `tone`, `CodeBlockLine` `variant` to `kind` | U5 |
 | `CodeView`, `FileDiff`, `FileView`, `MultiFileDiff`, `PatchDiff`, `UnresolvedFile` | Wrappers of `@pierre/diffs` with `options`, `selectedLines`, `scrollToSelectedLines`, `lineAnnotations`; no `data-slot`, no exported types | Same props; root `data-slot` (`code-view`, `file-diff`, ...); exported `<Name>Props` | none | U5 |
 | `FileTree` | `paths`, `model`, `options`, `searchLabel`, `selectedPath` with `update:selectedPath`; no `data-slot` | `v-model:selected-path` with `defaultSelectedPath`; root `data-slot="file-tree"` | none, adds `defaultSelectedPath` | U5 |
+| `PierreCodeView`, `PierreDiff`, `PierreFile`, `PierreUnresolvedFile` | Diff engine adapters for the registry parts | Exported `<Name>Props` and root `data-slot` defaults | none | U5 |
+| `PierreFileTree` | Tree engine adapter for the registry part | Exported props and emits types, root `data-slot="pierre-file-tree"`, and `defaultSelectedPath` for a tree that owns its model | none | U5 |
 | `Markdown` | `value`, `components`, `plugins`, `options`, `streaming`; `components` is `Record<string, any>` | Same props with `Record<string, Component>`; root `data-slot="markdown"` | none | U5 |
-| `MarkdownEditor` | `v-model`, `editor`, `extensions`, `plugins`, `upload`, `accept`; emits `uploadError` with two arguments | `v-model` with `defaultValue`; emits `error: [{ error, file }]` | event `uploadError` to `error` | U5 |
+| `MarkdownEditor` | `v-model`, `editor`, `extensions`, `plugins`, `upload`, `accept`; emits `uploadError` with two arguments | Same props with `v-model` and `defaultValue`; emits `error: [{ error, file }]` | event `uploadError` to `error` | U5 |
+| `MarkdownRenderer` | Comark renderer on `./markdown`, without the Markdown item's wrapper | Engine for the `markdown` item | none | U5 |
+| `EditorDragHandle`, `EditorSuggestionMenu`, `EditorToolbar` | Nuxt UI-compatible adapters on `./editor` | Engines for the `markdown-editor` item | none | U5 |
 
 ## U6: chat
 

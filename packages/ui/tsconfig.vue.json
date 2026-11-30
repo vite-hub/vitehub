@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "vite/client"]
+  },
+  "include": [
+    "src/components/code-block.ts",
+    "src/components/code-view.ts",
+    "src/components/file-tree.ts",
+    "src/components/markdown.ts",
+    "src/markdown-editor.ts",
+    "test/file-tree.test.ts",
+    "test/imperative-adapters.test.ts",
+    "test/lazy-code-view-real.test.ts"
+  ],
+  "exclude": ["dist", "node_modules"]
+}

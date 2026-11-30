@@ -1,17 +1,24 @@
 import { defineAgent, runAgent } from "@vite-hub/agent"
 import { mcp } from "@vite-hub/agent/capabilities"
 import { MockLanguageModelV3 } from "ai/test"
-import { H3Event } from "h3"
+import { H3Event, HTTPError } from "h3"
 import { describe, expect, it, vi } from "vitest"
 
+import { agentAuth, authenticated } from "../../auth/src/agent.ts"
 import { appMcp } from "../src/agent.ts"
 import { defineMcpTool } from "../src/index.ts"
 import { createMcpHandler } from "../src/runtime.ts"
 
+import type { McpToolCaller } from "../src/index.ts"
 import type { McpHandler } from "../src/runtime.ts"
 
 const app = vi.hoisted(() => ({ handler: undefined as McpHandler | undefined }))
 vi.mock("#vitehub/mcp/handler", () => ({ get default() { return app.handler } }))
+const users = vi.hoisted(() => new Map<string, Record<string, unknown>>())
+vi.mock("../../auth/src/internal/server.ts", () => ({
+  getAuth: () => ({ $context: Promise.resolve({ internalAdapter: { findUserById: async (id: string) => users.get(id) ?? null } }) }),
+  useAuth: () => { throw new Error("A Schedule run has no request to read a session from.") },
+}))
 
 const seen: unknown[] = []
 const whoami = defineMcpTool({
@@ -113,6 +120,36 @@ describe("appMcp()", () => {
 
     expect(error).toBeUndefined()
     expect(await Promise.all(kept)).toContain("later")
+  })
+
+  it("lets a Schedule run call an auth-guarded tool as the Auth user that server code names, and refuses a run that names none", async () => {
+    const resolveCaller = ({ caller }: { caller: McpToolCaller | undefined }) => {
+      if (!caller) throw new HTTPError({ message: "Team members only.", status: 403 })
+      return caller
+    }
+    app.handler = createMcpHandler({ hooks: { resolveCaller }, name: "fixture", route: "/mcp", tools: { whoami }, verify: missing })
+    users.set("u1", { email: "ada@example.com", id: "u1", name: "Ada Lovelace", role: "admin" })
+    const scheduled = (model: MockLanguageModelV3) => defineAgent({
+      capabilities: [mcp({ servers: { app: appMcp() } })],
+      driver: { instructions: "Answer.", model },
+      invoker: authenticated(),
+      runtime: false,
+    })
+    const options = { runtimeContext: { capabilities: { auth: agentAuth } }, schedule: { id: "daily-digest", scheduledAt: new Date(0) } }
+
+    seen.length = 0
+    const { model } = callingModel("mcp_app_whoami")
+    const [error, result] = await runAgent(scheduled(model), { context: { invoker: { id: "u1", kind: "authUser" } }, prompt: "Who am I?" }, options)
+    expect(error).toBeUndefined()
+    expect(result?.text).toBe("done")
+    expect(seen).toEqual([expect.objectContaining({ user: { email: "ada@example.com", id: "u1", name: "Ada Lovelace", role: "admin" } })])
+
+    seen.length = 0
+    for (const input of [{ prompt: "Who am I?" }, { context: { invoker: { id: "slack:U1", kind: "chat" } }, prompt: "Who am I?" }]) {
+      const [refused] = await runAgent(scheduled(callingModel("mcp_app_whoami").model), input, options)
+      expect(refused).toMatchObject({ cause: { code: "AUTHENTICATION_REQUIRED" }, code: "AGENT_RUN_FAILED" })
+    }
+    expect(seen).toEqual([])
   })
 
   it("calls as anonymous when the Invoker has no Auth user, so only public tools reach the Agent", async () => {

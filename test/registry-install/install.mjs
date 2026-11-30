@@ -27,7 +27,12 @@ const versions = {
 };
 
 const index = JSON.parse(readFileSync(join(published, "registry.json"), "utf8"));
-const items = index.items.map((item) => item.name);
+const publishedOnly = process.env.REGISTRY_PUBLISHED === "1";
+const stableOnly = process.env.REGISTRY_PUBLISHED === "stable";
+const npmOnly = publishedOnly || stableOnly;
+const engineExamples = ["example-code-block", "example-code-view", "example-file-tree", "example-markdown", "example-markdown-editor"];
+const engineItems = new Set([...engineExamples, "code-view", "file-tree", "markdown", "markdown-editor"]);
+const items = publishedOnly ? engineExamples : index.items.map((item) => item.name).filter((name) => !stableOnly || !engineItems.has(name));
 const examples = items.filter((name) => name.startsWith("example-"));
 
 function exampleImports() {
@@ -193,7 +198,7 @@ const apps = {
   },
 };
 
-const selected = process.env.REGISTRY_APPS ? process.env.REGISTRY_APPS.split(",") : Object.keys(apps);
+const selected = npmOnly ? ["vite-vue"] : process.env.REGISTRY_APPS ? process.env.REGISTRY_APPS.split(",") : Object.keys(apps);
 const screenshots = process.env.REGISTRY_SCREENSHOTS ? resolve(process.env.REGISTRY_SCREENSHOTS) : undefined;
 
 async function exec(command, args, cwd, env = {}) {
@@ -205,18 +210,41 @@ async function exec(command, args, cwd, env = {}) {
   }
 }
 
-function serveRegistry() {
+async function packUI(directory) {
+  const ui = join(root, "packages/ui");
+  assert.ok(existsSync(join(ui, "dist/diffs.js")), "build @vite-hub/ui first: the items install it from this checkout");
+  await exec("pnpm", ["pack", "--pack-destination", directory], ui);
+  const tarball = readdirSync(directory).find((file) => file.endsWith(".tgz"));
+  assert.ok(tarball, "pnpm pack wrote a tarball");
+  return join(directory, tarball);
+}
+
+function serveRegistry(tarball) {
   return new Promise((done) => {
     const server = createServer((request, response) => {
+      const { port } = server.address();
+      if (tarball && request.url === "/ui.tgz") {
+        response.writeHead(200, { "content-type": "application/gzip" });
+        createReadStream(tarball).pipe(response);
+        return;
+      }
       const name = decodeURIComponent(new URL(request.url ?? "/", "http://localhost").pathname.replace(/^\/r\//, ""));
       const file = join(published, name);
       if (!file.startsWith(published) || !existsSync(file)) {
         response.writeHead(404).end();
         return;
       }
-      const { port } = server.address();
       response.writeHead(200, { "content-type": "application/json" });
-      response.end(readFileSync(file, "utf8").replaceAll("https://vitehub.dev/r/", `http://127.0.0.1:${port}/r/`));
+      const manifest = readFileSync(file, "utf8").replaceAll("https://vitehub.dev/r/", `http://127.0.0.1:${port}/r/`);
+      if (!tarball) {
+        response.end(manifest);
+        return;
+      }
+      const item = JSON.parse(manifest);
+      if (item.dependencies) {
+        item.dependencies = item.dependencies.map((dependency) => dependency.startsWith("@vite-hub/ui@") ? `@vite-hub/ui@http://127.0.0.1:${port}/ui.tgz` : dependency);
+      }
+      response.end(JSON.stringify(item));
     });
     server.listen(0, "127.0.0.1", () => done(server));
   });
@@ -290,6 +318,12 @@ async function flows({ browser, url, app, theme, width }) {
   };
   const closed = () => page.waitForFunction(() => !document.querySelector("[role=dialog], [role=menu]"), undefined, { timeout: 5000 });
   const outline = (locator) => locator.evaluate((element) => getComputedStyle(element).outlineStyle);
+  const trapsTab = async (content, name) => {
+    for (let step = 0; step < 4; step++) {
+      await page.keyboard.press("Tab");
+      assert.ok(await content.evaluate((element) => element.contains(document.activeElement)), `${at}: Tab ${step + 1} stays in the ${name}`);
+    }
+  };
   try {
     await page.goto(url, { waitUntil: "networkidle" });
     await page.locator("[data-test=examples]").waitFor();
@@ -314,9 +348,10 @@ async function flows({ browser, url, app, theme, width }) {
     await shell.scrollIntoViewIfNeeded();
     await shell.locator("[data-slot=sidebar-trigger]").click();
     if (width < 768) {
-      const sheet = page.locator("[data-slot=drawer-content][data-sidebar]");
+      const sheet = page.locator("[data-slot=sidebar-sheet]");
       await sheet.waitFor();
       await shot("sidebar-open");
+      await trapsTab(sheet, "sidebar sheet");
       const deploys = sheet.getByRole("link", { name: "Deploys" });
       await deploys.click({ modifiers: ["ControlOrMeta"] });
       assert.ok(await sheet.isVisible(), `${at}: a modified click leaves the sheet open`);
@@ -341,13 +376,16 @@ async function flows({ browser, url, app, theme, width }) {
     await page.keyboard.press("Escape");
     await closed();
 
-    await page.locator("[data-slot=sheet-trigger]").click();
-    const sheet = page.locator("[data-slot=drawer-content][data-sheet]");
+    const sheetTrigger = page.locator("[data-slot=sheet-trigger]");
+    await sheetTrigger.click();
+    const sheet = page.locator("[data-slot=sheet-content]");
     await sheet.waitFor();
     assert.ok(await sheet.evaluate((element) => element.scrollHeight > element.clientHeight && getComputedStyle(element).overflowY === "auto"), `${at}: the long sheet scrolls`);
     await shot("sheet");
+    await trapsTab(sheet, "sheet");
     await page.keyboard.press("Escape");
     await closed();
+    assert.ok(await sheetTrigger.evaluate((element) => element.contains(document.activeElement)), `${at}: Escape gives focus back to the sheet trigger`);
 
     await page.locator("[data-slot=dropdown-menu-trigger]").click();
     await page.locator("[data-slot=dropdown-menu-content]").waitFor();
@@ -357,12 +395,13 @@ async function flows({ browser, url, app, theme, width }) {
     await closed();
 
     await page.locator("[data-slot=example-command] [data-slot=dialog-trigger]").click();
-    await page.locator("[data-slot=dialog-content][data-command-dialog]").waitFor();
+    await page.locator("[data-slot=command-dialog]").waitFor();
     await page.waitForFunction(() => document.activeElement?.getAttribute("data-slot") === "command-input");
     await page.keyboard.type("dep");
     await shot("command");
+    await trapsTab(page.locator("[data-slot=command-dialog]"), "command dialog");
     await page.keyboard.press("Escape");
-    if (await page.locator("[data-slot=dialog-content][data-command-dialog]").count()) await page.keyboard.press("Escape");
+    if (await page.locator("[data-slot=command-dialog]").count()) await page.keyboard.press("Escape");
     await closed();
 
     await page.locator("[data-slot=tabs-trigger]", { hasText: "Deploys" }).click();
@@ -435,10 +474,16 @@ describe("@vitehub registry install", { concurrency: false }, () => {
   const keep = Boolean(process.env.REGISTRY_INSTALL_DIR);
 
   before(async () => {
-    registry = await serveRegistry();
     base = process.env.REGISTRY_INSTALL_DIR ? resolve(process.env.REGISTRY_INSTALL_DIR) : await mkdtemp(join(tmpdir(), "vitehub-registry-install-"));
     await mkdir(base, { recursive: true });
-    browser = await chromium.launch();
+    if (npmOnly) registry = await serveRegistry();
+    else {
+      const pack = join(base, "pack");
+      await rm(pack, { force: true, recursive: true });
+      await mkdir(pack, { recursive: true });
+      registry = await serveRegistry(await packUI(pack));
+      browser = await chromium.launch();
+    }
   });
 
   after(async () => {
@@ -451,7 +496,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
     const app = apps[name];
     if (!app) throw new Error(`REGISTRY_APPS names an unknown app: ${name}`);
 
-    it(`${name}: installs every item, builds, and renders every example`, { timeout: 15 * 60_000 }, async () => {
+    it(npmOnly ? `${name}: builds the ${stableOnly ? "stable registry" : "code"} examples against published npm packages` : `${name}: installs every item, builds, and renders every example`, { timeout: 15 * 60_000 }, async () => {
       const url = `http://127.0.0.1:${registry.address().port}/r/{name}.json`;
       const cwd = join(base, name);
       await rm(cwd, { force: true, recursive: true });
@@ -473,7 +518,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
       for (const item of items.filter((entry) => entry !== "base" && entry !== "theme" && entry !== "vitehub-ui-skill")) {
         assert.ok(existsSync(join(installed, item)), `${item} is in ${relative(cwd, installed)}`);
       }
-      assert.ok(existsSync(join(cwd, ".agents/skills/vitehub-ui/SKILL.md")), "the skill is installed");
+      if (!publishedOnly) assert.ok(existsSync(join(cwd, ".agents/skills/vitehub-ui/SKILL.md")), "the skill is installed");
       if (!app.reka) {
         for (const file of filesUnder(installed)) assert.doesNotMatch(await readFile(file, "utf8"), /reka-ui/, relative(cwd, file));
         const manifest = JSON.parse(await readFile(join(cwd, "package.json"), "utf8"));
@@ -483,6 +528,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
       assert.doesNotMatch(await readFile(join(cwd, app.css), "utf8"), /@layer\s+ui-sdk/, `${app.css} declares no ui-sdk layer`);
 
       await exec("npm", ["run", "build"], cwd);
+      if (npmOnly) return;
       if (app.serve === "nitro") {
         const css = filesUnder(join(cwd, ".output/public/_nuxt")).filter((file) => file.endsWith(".css"));
         const sources = await Promise.all(css.map(async (file) => ({ file, content: await readFile(file, "utf8") })));
@@ -510,7 +556,7 @@ describe("@vitehub registry install", { concurrency: false }, () => {
           assert.deepEqual(roots.filter((slot) => !slot), [], `every root in ${example} has a data-slot: ${roots.join(", ")}`);
         }
         assert.equal(await page.locator("[data-slot=status]").count(), 6);
-        assert.equal(await page.locator("[data-slot=copy-button]").count(), 3);
+        assert.equal(await page.locator("[data-slot=copy-button]:not([data-slot=example-markdown] *)").count(), 4);
         assert.ok((await page.locator("[data-slot=status-indicator]").first().boundingBox())?.width > 0, "the status dot has a size");
         assert.match(await page.locator("[data-slot=copy-button]").first().evaluate((element) => getComputedStyle(element).display), /^(?:inline-)?flex$/);
         const solid = await page.locator("[data-slot=copy-button][data-variant=solid]").evaluate((element) => {
@@ -556,6 +602,53 @@ describe("@vitehub registry install", { concurrency: false }, () => {
         assert.ok((await page.locator("[data-slot=sync-status-indicator]").first().boundingBox())?.width > 0, "the sync dot has a size");
         assert.ok((await page.locator("[data-slot=avatar-stack-item]").first().boundingBox())?.width > 0, "the avatar has a size");
         assert.notEqual(await page.locator("[data-slot=hold-to-delete]").first().evaluate((element) => getComputedStyle(element).paddingLeft), "0px");
+
+        const code = page.locator("[data-slot=example-code-block]");
+        assert.equal(await code.locator("[data-slot=code-block]").count(), 2);
+        assert.equal(await code.locator("[data-slot=code-block][data-size=sm]").count(), 1);
+        assert.equal(await code.locator("[data-slot=code-block-content][data-numbered] [data-slot=code-block-line]").count(), 4);
+        assert.equal(await code.locator("[data-slot=code-block-line][data-kind=highlighted]").count(), 1);
+        assert.deepEqual(await code.locator("[data-slot=code-block][data-size=sm] [data-slot=code-block-line]").evaluateAll((lines) => lines.map((line) => line.getAttribute("data-kind"))), [null, "removed", "added", null]);
+        await page.waitForFunction(() => document.querySelector("[data-slot=example-code-block] [data-slot=code-block-content]")?.innerHTML.includes("--shiki-light"), undefined, { timeout: 15_000 });
+        assert.notEqual(await code.locator("[data-slot=code-block-line][data-kind=added]").evaluate((element) => getComputedStyle(element).backgroundColor), "rgba(0, 0, 0, 0)", "an added line has its tint");
+        await code.locator("[data-slot=copy-button]").click();
+        await code.locator("[data-slot=copy-button][data-copied]").waitFor();
+        assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^export default defineEventHandler/);
+
+        const diff = page.locator("[data-slot=example-code-view] [data-slot=patch-diff]");
+        await diff.waitFor();
+        await page.waitForFunction(() => document.querySelector("[data-slot=example-code-view] [data-slot=patch-diff]")?.shadowRoot?.textContent?.includes("Hello"), undefined, { timeout: 15_000 });
+        assert.ok((await diff.boundingBox())?.height > 40, "the patch diff has a height");
+
+        const tree = page.locator("[data-slot=example-file-tree] [data-slot=file-tree]");
+        await tree.waitFor();
+        assert.equal(await tree.evaluate((element) => getComputedStyle(element).borderTopStyle), "solid");
+        await page.waitForFunction(() => document.querySelector("[data-slot=example-file-tree] [data-slot=file-tree]")?.shadowRoot?.querySelector("[role=tree]"), undefined, { timeout: 15_000 });
+        await tree.locator("[data-item-path='package.json']").click();
+        await page.locator("[data-slot=example-file-tree-selection]", { hasText: "package.json" }).waitFor();
+
+        const markdown = page.locator("[data-slot=example-markdown] [data-slot=markdown]");
+        await markdown.locator("h2", { hasText: "Deploy notes" }).waitFor();
+        await markdown.locator(".katex").first().waitFor({ timeout: 15_000 });
+        const fence = markdown.locator("[data-slot=code-block]");
+        assert.equal(await fence.locator("[data-slot=code-block-title]").textContent(), "server/api/chat.post.ts");
+        assert.equal(await fence.locator("[data-slot=code-block-line]").count(), 4);
+        await fence.locator("[data-slot=copy-button]").click();
+        assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^export default defineEventHandler/);
+        await markdown.getByRole("button", { name: "Preview Preview of the deploy" }).click();
+        const preview = page.locator("[data-slot=dialog-content][data-markdown-image]");
+        await preview.waitFor();
+        assert.equal(await preview.evaluate((element) => getComputedStyle(element).position), "fixed");
+        await preview.getByRole("button", { name: "Close image preview" }).click();
+        await preview.waitFor({ state: "detached" });
+
+        const editor = page.locator("[data-slot=example-markdown-editor]");
+        const prose = editor.locator("[data-slot=markdown-editor-content] .ProseMirror");
+        await prose.waitFor();
+        await prose.click();
+        await page.keyboard.press("Control+End");
+        await page.keyboard.type(" Saved.");
+        await editor.locator("[data-slot=example-markdown-editor-output]", { hasText: "Saved." }).waitFor();
 
         await page.locator("[data-slot=example-motion-toggle]").click();
         await page.locator("[data-slot=motion-list] li", { hasText: "saved.md" }).waitFor();
