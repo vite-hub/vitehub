@@ -62,7 +62,7 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CONTENT_R0015: {
-      fix: "Start `vite dev` in this project, or pass `--url <origin>` of a running or deployed app. `VITEHUB_DEV_SERVER_URL` also names a server.",
+      fix: "Start the dev server in this project (`nuxt dev` or `vite dev`), or pass `--url <origin>` of a running or deployed app. `VITEHUB_DEV_SERVER_URL` also names a server.",
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CONTENT_R0016: {
@@ -425,6 +425,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CONTENT_REF_INVALID: {
       fix: "Pass `ref: \"draft\"` or `ref: \"published\"`, or omit `ref`.",
       why: ({ ref }: { ref: unknown }) => `[vitehub] Content ref must be "draft" or "published", received ${JSON.stringify(ref)}.`,
+    },
+    CONTENT_RENDER_NODES_MISSING: {
+      fix: "Pass a document from `get()`: `renderContentHtml(await content.get(path))` or `renderContentHtml(await content.collection(name).get(id))`. `list()` items and JSON or YAML documents have no Markdown to render.",
+      why: "[vitehub] renderContentHtml() got a document without `nodes`.",
     },
     CONTENT_RESOLVE_PATH_INVALID: {
       fix: "Pass an app path as a string, such as `/blog/hello`, to `content.resolve()`.",

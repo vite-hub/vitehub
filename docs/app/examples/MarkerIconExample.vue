@@ -6,12 +6,12 @@
       </MarkerIcon>
       <MarkerContent>Switched to a new branch</MarkerContent>
     </Marker>
-    <Marker variant="separator">
+    <MarkerSeparator>
       <MarkerIcon>
         <UIcon name="i-lucide-search" />
       </MarkerIcon>
       <MarkerContent>Explored 4 files</MarkerContent>
-    </Marker>
+    </MarkerSeparator>
     <Marker class="flex-col">
       <MarkerIcon>
         <UIcon name="i-lucide-book-open" />

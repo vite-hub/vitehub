@@ -1,13 +1,13 @@
 <template>
   <div class="flex w-full max-w-sm flex-col gap-8">
     <Marker>
-      <MarkerContent>A default marker for inline notes.</MarkerContent>
+      <MarkerContent>A ghost marker for inline notes.</MarkerContent>
     </Marker>
-    <Marker variant="separator">
+    <MarkerSeparator>
       <MarkerContent>A separator marker</MarkerContent>
-    </Marker>
-    <Marker variant="border">
-      <MarkerContent>A border marker for row boundaries.</MarkerContent>
+    </MarkerSeparator>
+    <Marker variant="outline">
+      <MarkerContent>An outline marker for row boundaries.</MarkerContent>
     </Marker>
   </div>
 </template>
