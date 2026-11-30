@@ -14,8 +14,8 @@ function workerEnv(): Record<string, unknown> | undefined {
   return (globalThis as { __env__?: Record<string, unknown> }).__env__
 }
 
-function inWorkers(): boolean {
-  return globalThis.navigator?.userAgent === "Cloudflare-Workers"
+export function isCloudflareBrowserHost(): boolean {
+  return runtimeConfig.host === "cloudflare" || globalThis.navigator?.userAgent === "Cloudflare-Workers"
 }
 
 function hostVariable(name: string): string | undefined {
@@ -31,7 +31,7 @@ export function selectBrowserProvider(): HostBrowserProvider | undefined {
   if (!availability.available || runtimeConfig.driver !== "cloudflare") return
   const env = workerEnv() ?? runtimeConfig.getWorkerEnv?.()
   if (env && Object.hasOwn(env, runtimeConfig.binding) && env[runtimeConfig.binding]) return { kind: "cloudflare" }
-  if (inWorkers() || runtimeConfig.host === "cloudflare") return
+  if (isCloudflareBrowserHost()) return
   const endpoint = hostVariable(browserCdpUrlVariable)
   if (endpoint) return { kind: "cdp", endpoint }
   const executablePath = hostVariable(browserExecutablePathVariable)
@@ -41,7 +41,7 @@ export function selectBrowserProvider(): HostBrowserProvider | undefined {
 /** Says why no provider is set, for `BROWSER_UNAVAILABLE`. */
 export function missingProvider(): { host?: string, reason: string, fix: string } {
   const host = runtimeConfig.host
-  if (host === "cloudflare" || inWorkers()) {
+  if (isCloudflareBrowserHost()) {
     return {
       host,
       reason: `This runtime has no Browser Run binding named ${JSON.stringify(runtimeConfig.binding)}.`,

@@ -28,6 +28,7 @@ afterEach(() => {
   delete runtime.__env__
   delete process.env.BROWSER_CDP_URL
   delete process.env.BROWSER_EXECUTABLE_PATH
+  vi.unstubAllEnvs()
   runtimeConfig.driver = "cloudflare"
   runtimeConfig.host = "node"
   runtimeConfig.getWorkerEnv.mockReset()
@@ -154,6 +155,16 @@ describe("Browser providers per host", () => {
     const response = await runBrowserAction("content", { url: "https://example.com" })
     await expect(response.json()).resolves.toMatchObject({
       error: { code: "BROWSER_UNAVAILABLE", details: { host: "node", reason: expect.stringContaining("Cloudflare Browser Run") } },
+    })
+  })
+
+  it("explains that quick actions need Cloudflare Browser Run on Node without a host preset or provider", async () => {
+    runtimeConfig.host = undefined
+    vi.stubEnv("BROWSER_CDP_URL", undefined)
+    vi.stubEnv("BROWSER_EXECUTABLE_PATH", undefined)
+    const response = await runBrowserAction("content", { url: "https://example.com" })
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: "BROWSER_UNAVAILABLE", details: { reason: expect.stringContaining("Cloudflare Browser Run") } },
     })
   })
 
