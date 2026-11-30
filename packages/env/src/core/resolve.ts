@@ -21,6 +21,7 @@ import type {
   EnvRuntimeConfigOptions,
   EnvRuntimeStaticValue,
   EnvRuntimeRegistry,
+  EnvRuntimeRegistryValue,
   EnvSource,
   EnvSourceContext,
   EnvValueSchema,
@@ -198,10 +199,14 @@ export function markPackageServerEnv(declaration: EnvVariableDeclaration, source
   return declaration
 }
 
+function isRuntimeRegistryGroup(value: EnvRuntimeRegistryValue): value is EnvRuntimeRegistry {
+  return !isRuntimeEnvEntry(value) && !isRuntimeLiteralEntry(value) && !isRuntimeProviderEntry(value)
+}
+
 export function deploymentServerEnvRegistry(registry: EnvRuntimeRegistry): EnvRuntimeRegistry {
   return Object.fromEntries(Object.entries(registry).filter(([, value]) => !packageRegistryEntries.has(value)).map(([key, value]) => [
     key,
-    isRuntimeEnvEntry(value) || isRuntimeLiteralEntry(value) || isRuntimeProviderEntry(value) ? value : deploymentServerEnvRegistry(value),
+    isRuntimeRegistryGroup(value) ? deploymentServerEnvRegistry(value) : value,
   ]))
 }
 
