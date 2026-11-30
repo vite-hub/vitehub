@@ -349,6 +349,15 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
 @media (pointer: coarse) {
   .vitehub-sidebar__item {
     height: 2.75rem;
+    overflow: visible;
+    position: relative;
+  }
+
+  .vitehub-sidebar__item::after {
+    content: "";
+    inset-block: 0;
+    inset-inline: -0.28125rem;
+    position: absolute;
   }
 }
 </style>

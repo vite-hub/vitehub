@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import type { Component } from "vue";
 import { Button } from "@ui-sdk/vue/button";
-import { computed, defineAsyncComponent, inject, nextTick, onMounted, reactive, ref, shallowReactive, watch, watchEffect } from "vue";
+import { computed, defineAsyncComponent, inject, nextTick, onMounted, onScopeDispose, reactive, ref, shallowReactive, watch, watchEffect } from "vue";
 
 import type { ConsoleAccountAppStatus, ConsoleAccountCheck, ConsoleAccountProject } from "../client/account";
 import type { ConsoleAccountPage } from "../client/project-session";
 import { consoleAccountViewsKey } from "../client/account-views";
 import { checkConsoleAccountProject, earlyConsoleSignInState, earlyConsoleTeam } from "../client/account";
 import { useConsoleApp } from "../client/app-identity";
+import { browserConsoleChunkHost, createConsoleChunkRecovery, isConsoleChunkError } from "../client/chunk-recovery";
 import { canManageConsoleProjects, consoleProjectDisplayName, openConsoleProject, rememberConsoleProjectName, showConsoleAccountPage, useConsoleProjects } from "../client/project-session";
 import { consoleProjectProblemPrompt } from "../client/prompts/problem";
 import { closeConsoleSidebarDrawer, consoleSidebarDrawer } from "../client/sidebar";
@@ -41,10 +42,30 @@ const pageCode = {
 };
 type LazyPage = keyof typeof pageCode;
 const loadedPages = shallowReactive<Partial<Record<LazyPage, Component>>>({ "team": views.team, "team-settings": views.teamSettings, "env-values": views.envValues, "settings": views.settings });
-const ConsoleAccountTeam = computed(() => loadedPages.team ?? defineAsyncComponent(pageCode.team));
-const ConsoleAccountTeamSettings = computed(() => loadedPages["team-settings"] ?? defineAsyncComponent(pageCode["team-settings"]));
-const ConsoleAccountEnv = computed(() => loadedPages["env-values"] ?? defineAsyncComponent(pageCode["env-values"]));
-const ConsoleAccountSettings = computed(() => loadedPages.settings ?? defineAsyncComponent(pageCode.settings));
+const pageCodeHost = browserConsoleChunkHost(window, path => window.location.assign(path));
+const pageCodeRecovery = createConsoleChunkRecovery(pageCodeHost);
+const currentPagePath = () => `${window.location.pathname}${window.location.search}${window.location.hash}`;
+let active = true;
+onScopeDispose(() => {
+  active = false;
+  pageCodeRecovery.cancel();
+});
+function lazyPage(target: LazyPage): Component {
+  return defineAsyncComponent({
+    loader: () => pageCode[target]().then((module) => {
+      if (active && page.value === target) pageCodeRecovery.loaded(currentPagePath());
+      return module;
+    }),
+    onError: (error, retry, fail) => {
+      if (active && page.value === target && isConsoleChunkError(error)) pageCodeRecovery.recover(currentPagePath(), retry, fail);
+      else fail();
+    },
+  });
+}
+const ConsoleAccountTeam = computed(() => loadedPages.team ?? lazyPage("team"));
+const ConsoleAccountTeamSettings = computed(() => loadedPages["team-settings"] ?? lazyPage("team-settings"));
+const ConsoleAccountEnv = computed(() => loadedPages["env-values"] ?? lazyPage("env-values"));
+const ConsoleAccountSettings = computed(() => loadedPages.settings ?? lazyPage("settings"));
 
 const projects = useConsoleProjects();
 const gate = projects.gate;
@@ -62,6 +83,11 @@ const page = computed(() => {
   if (gate.value.kind === "home") return gate.value.page;
   if (gate.value.kind === "setup" || gate.value.kind === "problem" || gate.value.kind === "opening") return "app";
   return "home";
+});
+watch(page, pageCodeRecovery.cancel, { flush: "sync" });
+watchEffect(() => {
+  const target = page.value;
+  if (target !== "home" && target !== "app" && loadedPages[target]) pageCodeRecovery.loaded(currentPagePath());
 });
 const problemPrompt = computed(() => gate.value.kind === "problem" ? consoleProjectProblemPrompt(gate.value.problem) : undefined);
 const currentApp = computed(() => page.value === "app" ? projects.current.value?.id : undefined);
@@ -296,35 +322,5 @@ async function retry(): Promise<void> {
 
 .vitehub-account-shell__dot[data-status="unreachable"] {
   background: var(--ui-error);
-}
-
-/* Touch screens get 44px rows and 16px fields, so taps land and iOS does not zoom into a field. */
-@media (pointer: coarse) {
-  /* Menus, dialogs, and the drawer of a small screen render under body, outside the shell. */
-  body:has(.vitehub-account-shell) :is([role="menuitem"], [role="menuitemcheckbox"], [role="option"]),
-  body:has(.vitehub-account-shell) [role="dialog"] :is(a, button, input, select) {
-    min-height: 2.75rem;
-  }
-
-  body:has(.vitehub-account-shell) [role="dialog"] button {
-    min-width: 2.75rem;
-  }
-
-  body:has(.vitehub-account-shell) [role="dialog"] :is(input, textarea) {
-    font-size: 1rem;
-  }
-
-  .vitehub-account-shell :is(input, select, textarea) {
-    font-size: 1rem;
-    min-height: 2.75rem;
-  }
-
-  .vitehub-account-shell :is(.vitehub-sidebar__item, button) {
-    min-height: 2.75rem;
-  }
-
-  .vitehub-account-shell button {
-    min-width: 2.75rem;
-  }
 }
 </style>

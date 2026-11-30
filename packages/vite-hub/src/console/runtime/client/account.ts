@@ -8,9 +8,10 @@ import { createAuthClient } from "better-auth/client"
 import { organizationClient } from "better-auth/client/plugins"
 
 import { consoleDiagnostic, consoleStatusDiagnosticCode } from "../diagnostics.ts"
-import { consoleProjectBuildOf, consoleProjectCommentsOf } from "./project-link.ts"
+import { consoleProjectBuildOf, consoleProjectCommentsOf, consoleProjectFailure, consoleProjectNeedsKey } from "./project-link.ts"
+import { consoleErrorFields } from "./request.ts"
 
-import type { ConsoleProjectBuild } from "./project-link.ts"
+import type { ConsoleProjectBuild, ConsoleProjectProbe } from "./project-link.ts"
 
 /** A project of the active team, as `GET /api/projects` returns it. The page never sees the private key. */
 export interface ConsoleAccountProject {
@@ -307,6 +308,7 @@ export interface ConsoleAccountCheck {
   status: ConsoleAccountAppStatus
   /** The HTTP status of the app's answer. */
   code: number
+  probe?: Exclude<ConsoleProjectProbe, { kind: "ready" }>
   /** The name that a connected app reports in `project.get`. */
   name?: string
   /** The build that the connected app runs, from its `project.get` answer. */
@@ -314,9 +316,6 @@ export interface ConsoleAccountCheck {
   /** Whether the connected app allows Comments, with its open thread count when available. */
   comments?: { open?: number }
 }
-
-// The codes of an app that has no public key for the link, or another one.
-const variableProblems = new Set(["CONSOLE_KEY_NOT_CONFIGURED", "CONSOLE_KEY_UNKNOWN", "CONSOLE_SIGNATURE_INVALID"])
 
 /** Whether the app keeps the public key of the link: the Console server calls the app with a signed request. */
 export async function checkConsoleAccountProject(id: string): Promise<ConsoleAccountCheck> {
@@ -329,11 +328,10 @@ export async function checkConsoleAccountProject(id: string): Promise<ConsoleAcc
     const comments = consoleProjectCommentsOf(Reflect.get(answer, "comments")) ?? (Array.isArray(sections) && sections.includes("comments") ? {} : undefined)
     return { status: "connected", code: result.status, ...(String(name) === name && name.trim() ? { name: name.trim() } : {}), ...(build ? { build } : {}), ...(comments ? { comments } : {}) }
   }
-  const answerCode: unknown = result.answer instanceof Object ? Reflect.get(result.answer, "code") : undefined
-  const code = String(answerCode)
-  // The Console server answers for the app when it cannot reach it, with a `CONSOLE_FORWARD_` code.
-  const status = variableProblems.has(code) ? "setup" : code.startsWith("CONSOLE_FORWARD_") ? "unreachable" : "unconfigured"
-  return { status, code: result.status }
+  const fields = consoleErrorFields(result.answer)
+  const probe = consoleProjectFailure(result.status, fields)
+  const status = consoleProjectNeedsKey(fields.code) ? "setup" : fields.code?.startsWith("CONSOLE_FORWARD_") ? "unreachable" : "unconfigured"
+  return { status, code: result.status, probe }
 }
 
 /** Link an app to the active team. The answer names the variable and the public key to set on the app. */

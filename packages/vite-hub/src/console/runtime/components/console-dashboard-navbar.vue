@@ -6,6 +6,7 @@ withDefaults(defineProps<{
   titleTag?: "h1" | "div";
   toggle?: boolean;
   toggleLabel?: string;
+  toggleClass?: string;
   bordered?: boolean;
   leftClass?: string;
   titleClass?: string;
@@ -19,7 +20,7 @@ withDefaults(defineProps<{
     :class="bordered ? 'border-b' : 'border-0'"
   >
     <div data-slot="left" class="flex min-w-0 items-center gap-1.5" :class="leftClass">
-      <ConsoleDashboardToggle v-if="toggle" v-bind="toggleLabel ? { 'aria-label': toggleLabel } : {}" />
+      <ConsoleDashboardToggle v-if="toggle" :class="toggleClass" v-bind="toggleLabel ? { 'aria-label': toggleLabel } : {}" />
       <slot name="leading" />
       <component :is="titleTag" v-if="title || $slots.title" data-slot="title" class="flex items-center gap-1.5 truncate text-sm font-medium text-highlighted" :class="titleClass">
         <slot name="title">{{ title }}</slot>
