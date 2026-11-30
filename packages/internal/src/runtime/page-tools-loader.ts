@@ -375,6 +375,10 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
   const sessionRoute = typeof options.session === "string" ? options.session : viteHubPageSessionUrl(import.meta.url)
   if (!given && !viteHubPageToolsWanted(location.search, document.cookie)) return []
   const { signal: stopped } = running
+  try {
+    CSS.registerProperty({ name: "--vitehub-page-bar", syntax: "<length>", inherits: true, initialValue: "0px" })
+  }
+  catch {}
   const controls = options.pill ?? defaultPill
   if (controls === defaultPill) {
     docked = storedViteHubPageDock(dockKey) !== undefined

@@ -13,6 +13,10 @@ A Skill for one Agent needs no Capability. See [Bundle Skills with one Agent](#b
 
 ## Configure a Skill
 
+::copy-prompt
+Bundle a Skill with an Agent in this app by using an Agent folder and putting `skills/<name>/SKILL.md` next to its `agent.ts` or `index.ts` entry, without adding `skills()`. Follow https://vitehub.dev/docs/agents/capabilities/skills#configure-a-skill
+::
+
 The default path is `skills/SKILL.md`. Pass `path` for another location.
 
 ```ts [server/agents/support.ts] fragment
