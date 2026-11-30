@@ -72,31 +72,6 @@
     "rule": "slots-type"
   },
   {
-    "component": "Attachment",
-    "rule": "data-state"
-  },
-  {
-    "component": "Attachment",
-    "rule": "props-type"
-  },
-  {
-    "component": "Attachment",
-    "rule": "size-values",
-    "prop": "size"
-  },
-  {
-    "component": "Attachment",
-    "rule": "slots-type"
-  },
-  {
-    "component": "AttachmentAction",
-    "rule": "props-type"
-  },
-  {
-    "component": "AttachmentAction",
-    "rule": "slots-type"
-  },
-  {
     "component": "AttachmentActions",
     "rule": "props-type"
   },
@@ -129,19 +104,6 @@
     "rule": "slots-type"
   },
   {
-    "component": "AttachmentMedia",
-    "rule": "props-type"
-  },
-  {
-    "component": "AttachmentMedia",
-    "rule": "slots-type"
-  },
-  {
-    "component": "AttachmentMedia",
-    "rule": "variant-values",
-    "prop": "variant"
-  },
-  {
     "component": "AttachmentTitle",
     "rule": "props-type"
   },
@@ -151,30 +113,7 @@
   },
   {
     "component": "AttachmentTrigger",
-    "rule": "as-prop",
-    "prop": "as"
-  },
-  {
-    "component": "AttachmentTrigger",
     "rule": "props-type"
-  },
-  {
-    "component": "AttachmentTrigger",
-    "rule": "slots-type"
-  },
-  {
-    "component": "AvatarStack",
-    "rule": "props-type"
-  },
-  {
-    "component": "AvatarStack",
-    "rule": "size-values",
-    "prop": "size"
-  },
-  {
-    "component": "AvatarStack",
-    "rule": "variant-values",
-    "prop": "variant"
   },
   {
     "component": "BrowserSupportNotice",
@@ -189,30 +128,8 @@
     "rule": "root-data-slot"
   },
   {
-    "component": "Bubble",
-    "rule": "props-type"
-  },
-  {
-    "component": "Bubble",
-    "rule": "slots-type"
-  },
-  {
-    "component": "Bubble",
-    "rule": "variant-values",
-    "prop": "variant"
-  },
-  {
-    "component": "BubbleContent",
-    "rule": "as-prop",
-    "prop": "as"
-  },
-  {
     "component": "BubbleContent",
     "rule": "props-type"
-  },
-  {
-    "component": "BubbleContent",
-    "rule": "slots-type"
   },
   {
     "component": "BubbleGroup",
@@ -223,14 +140,6 @@
     "rule": "slots-type"
   },
   {
-    "component": "BubbleReactions",
-    "rule": "props-type"
-  },
-  {
-    "component": "BubbleReactions",
-    "rule": "slots-type"
-  },
-  {
     "component": "Chat",
     "rule": "props-type"
   },
@@ -268,10 +177,6 @@
   },
   {
     "component": "ChoicesInput",
-    "rule": "data-state"
-  },
-  {
-    "component": "ChoicesInput",
     "rule": "props-type"
   },
   {
@@ -280,24 +185,11 @@
   },
   {
     "component": "ChoicesInputClear",
-    "rule": "as-prop",
-    "prop": "as"
-  },
-  {
-    "component": "ChoicesInputClear",
-    "rule": "data-state"
-  },
-  {
-    "component": "ChoicesInputClear",
     "rule": "props-type"
   },
   {
     "component": "ChoicesInputClear",
     "rule": "slots-type"
-  },
-  {
-    "component": "ChoicesInputError",
-    "rule": "data-state"
   },
   {
     "component": "ChoicesInputError",
@@ -309,24 +201,11 @@
   },
   {
     "component": "ChoicesInputField",
-    "rule": "as-prop",
-    "prop": "as"
-  },
-  {
-    "component": "ChoicesInputField",
-    "rule": "data-state"
-  },
-  {
-    "component": "ChoicesInputField",
     "rule": "props-type"
   },
   {
     "component": "ChoicesInputField",
     "rule": "slots-type"
-  },
-  {
-    "component": "ChoicesInputStatus",
-    "rule": "data-state"
   },
   {
     "component": "ChoicesInputStatus",
@@ -619,48 +498,11 @@
     "rule": "root-data-slot"
   },
   {
-    "component": "ConnectionStatus",
-    "rule": "props-type"
-  },
-  {
-    "component": "ConnectionStatus",
-    "rule": "slots-type"
-  },
-  {
     "component": "ConnectionStatusIndicator",
     "rule": "props-type"
   },
   {
     "component": "ConnectionStatusLabel",
-    "rule": "props-type"
-  },
-  {
-    "component": "ConnectionStatusLabel",
-    "rule": "slots-type"
-  },
-  {
-    "component": "DeviceFrame",
-    "rule": "boolean-default-true",
-    "prop": "toolbar"
-  },
-  {
-    "component": "DeviceFrame",
-    "rule": "emits-type"
-  },
-  {
-    "component": "DeviceFrame",
-    "rule": "props-type"
-  },
-  {
-    "component": "DeviceFrame",
-    "rule": "slots-type"
-  },
-  {
-    "component": "DropField",
-    "rule": "emits-type"
-  },
-  {
-    "component": "DropField",
     "rule": "props-type"
   },
   {
@@ -698,28 +540,7 @@
   },
   {
     "component": "FilterSearch",
-    "rule": "props-type"
-  },
-  {
-    "component": "FilterSearch",
     "rule": "root-data-slot"
-  },
-  {
-    "component": "FilterSearch",
-    "rule": "size-values",
-    "prop": "size"
-  },
-  {
-    "component": "FilterSearch",
-    "rule": "slots-type"
-  },
-  {
-    "component": "HoldToDelete",
-    "rule": "emits-type"
-  },
-  {
-    "component": "HoldToDelete",
-    "rule": "props-type"
   },
   {
     "component": "Markdown",
@@ -771,46 +592,12 @@
     "rule": "slots-type"
   },
   {
-    "component": "Marker",
-    "rule": "as-prop",
-    "prop": "as"
-  },
-  {
-    "component": "Marker",
-    "rule": "props-type"
-  },
-  {
-    "component": "Marker",
-    "rule": "slots-type"
-  },
-  {
-    "component": "Marker",
-    "rule": "variant-values",
-    "prop": "variant"
-  },
-  {
     "component": "MarkerContent",
     "rule": "props-type"
   },
   {
-    "component": "MarkerContent",
-    "rule": "slots-type"
-  },
-  {
     "component": "MarkerIcon",
     "rule": "props-type"
-  },
-  {
-    "component": "MarkerIcon",
-    "rule": "slots-type"
-  },
-  {
-    "component": "Message",
-    "rule": "props-type"
-  },
-  {
-    "component": "Message",
-    "rule": "slots-type"
   },
   {
     "component": "MessageAvatar",
@@ -936,27 +723,6 @@
     "rule": "slots-type"
   },
   {
-    "component": "MorphText",
-    "rule": "as-prop",
-    "prop": "as"
-  },
-  {
-    "component": "MorphText",
-    "rule": "props-type"
-  },
-  {
-    "component": "MotionList",
-    "rule": "props-type"
-  },
-  {
-    "component": "MotionList",
-    "rule": "root-data-slot"
-  },
-  {
-    "component": "MotionList",
-    "rule": "slots-type"
-  },
-  {
     "component": "MultiFileDiff",
     "rule": "props-type"
   },
@@ -971,60 +737,6 @@
   {
     "component": "PatchDiff",
     "rule": "root-data-slot"
-  },
-  {
-    "component": "Progress",
-    "rule": "props-type"
-  },
-  {
-    "component": "PromptInput",
-    "rule": "boolean-default-true",
-    "prop": "attachments"
-  },
-  {
-    "component": "PromptInput",
-    "rule": "boolean-default-true",
-    "prop": "multiple"
-  },
-  {
-    "component": "PromptInput",
-    "rule": "emits-type"
-  },
-  {
-    "component": "PromptInput",
-    "rule": "model-without-default",
-    "prop": "files"
-  },
-  {
-    "component": "PromptInput",
-    "rule": "model-without-default",
-    "prop": "modelValue"
-  },
-  {
-    "component": "PromptInput",
-    "rule": "props-type"
-  },
-  {
-    "component": "PromptInput",
-    "rule": "slots-type"
-  },
-  {
-    "component": "RelativeTime",
-    "rule": "boolean-default-true",
-    "prop": "tooltip"
-  },
-  {
-    "component": "RelativeTime",
-    "rule": "props-type"
-  },
-  {
-    "component": "RollNumber",
-    "rule": "as-prop",
-    "prop": "as"
-  },
-  {
-    "component": "RollNumber",
-    "rule": "props-type"
   },
   {
     "component": "StatusIndicator",
@@ -1039,32 +751,12 @@
     "rule": "slots-type"
   },
   {
-    "component": "SwapIcon",
-    "rule": "props-type"
-  },
-  {
-    "component": "SwapIcon",
-    "rule": "slots-type"
-  },
-  {
-    "component": "SyncStatus",
-    "rule": "props-type"
-  },
-  {
-    "component": "SyncStatus",
-    "rule": "slots-type"
-  },
-  {
     "component": "SyncStatusIndicator",
     "rule": "props-type"
   },
   {
     "component": "SyncStatusLabel",
     "rule": "props-type"
-  },
-  {
-    "component": "SyncStatusLabel",
-    "rule": "slots-type"
   },
   {
     "component": "ToolList",
