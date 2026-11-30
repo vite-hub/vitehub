@@ -37,7 +37,6 @@ function close() {
 
 function TriggerNode({ trigger }: { trigger: Record<string, unknown> }) {
   const nodes = slots.default({ open: open.value ?? false });
-  // The trigger part sets `type="button"`. A native button keeps its own type, and a component gets none.
   const { type, ...rest } = trigger;
   const node = nodes.find(node => typeof node.type !== "symbol");
   const keepType = node?.type === "button" && node.props?.type === undefined;
