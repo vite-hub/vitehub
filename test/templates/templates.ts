@@ -7,6 +7,7 @@ import { array, object, parse, picklist, string } from "valibot"
 
 import { createVercelBridge } from "../local/vercel-bridge.mjs"
 import { repoRoot, run, stopProcessGroup } from "../consumer/packed-app.ts"
+import { nuxtBuild } from "./nuxt-build.ts"
 
 export const templatesRoot = join(repoRoot, "templates/nuxt")
 export const modes = ["dev", "docker", "cloudflare", "vercel", "url"] as const
@@ -51,12 +52,8 @@ async function waitForFreePort(port: number) {
   throw new Error(`Port ${port} is in use. Stop the process that holds it, or pass --port.`)
 }
 
-export function nuxt(template: Template, args: string[], preset?: string) {
-  return run(join(template.dir, "node_modules/.bin/nuxt"), args, template.dir, {
-    ...process.env,
-    NUXT_TELEMETRY_DISABLED: "1",
-    ...(preset ? { NITRO_PRESET: preset } : {}),
-  })
+export function nuxt(template: Template, args: string[]) {
+  return run(join(template.dir, "node_modules/.bin/nuxt"), args, template.dir, { ...process.env, NUXT_TELEMETRY_DISABLED: "1" })
 }
 
 function spawnServer(command: string, args: string[], cwd: string) {
@@ -109,7 +106,7 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
   const origin = `http://127.0.0.1:${port}`
 
   if (mode === "vercel") {
-    await nuxt(template, ["build"], "vercel")
+    await nuxtBuild(template.dir, "vercel")
     const bridge = await createVercelBridge({ outputDir: join(template.dir, ".vercel/output"), port })
     return { logs: () => "", origin, stop: () => bridge.close() }
   }
@@ -119,13 +116,13 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
     server = spawnServer(join(template.dir, "node_modules/.bin/nuxt"), ["dev", "--no-fork", "--host", "127.0.0.1", "--port", String(port)], template.dir)
   }
   else if (mode === "cloudflare") {
-    await nuxt(template, ["build"], "cloudflare_module")
+    await nuxtBuild(template.dir, "cloudflare_module")
     server = spawnServer(join(repoRoot, "node_modules/.bin/wrangler"), ["dev", "--config", ".output/server/wrangler.json", "--persist-to", ".wrangler/state", "--ip", "127.0.0.1", "--port", String(port), "--local", "--show-interactive-dev-session=false"], template.dir)
   }
   else {
     const image = `vitehub-template-${template.name}:test`
     const container = `vitehub-template-${template.name}-${port}`
-    await nuxt(template, ["build"], "node-server")
+    await nuxtBuild(template.dir, "node-server")
     await run("docker", ["build", "--tag", image, template.dir], template.dir)
     const docker = spawnServer("docker", ["run", "--rm", "--name", container, "--publish", `127.0.0.1:${port}:3000`, image], template.dir)
     server = { ...docker, stop: async () => {

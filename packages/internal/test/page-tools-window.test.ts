@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createViteHubPageWindow, dockViteHubPageWindows } from "../src/runtime/page-tools-window.ts"
+import { createViteHubPageWindow, dockViteHubPageWindows, hideViteHubPageWindows, viteHubPageWindowShown, watchViteHubPageWindows } from "../src/runtime/page-tools-window.ts"
 
 afterEach(() => {
   dockViteHubPageWindows({ edge: "bottom", at: 50 })
@@ -43,6 +43,33 @@ describe("page tool window", () => {
     grip.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }))
     expect(side === "left" || side === "right" ? panel.style.width : panel.style.height).toBe(`${expected}px`)
     window.destroy()
+  })
+
+  it("tells a watcher once per change whether a window is shown, and hides them all", async () => {
+    const watching = new AbortController()
+    const seen: boolean[] = []
+    watchViteHubPageWindows(() => seen.push(viteHubPageWindowShown()), watching.signal)
+    const onHide = vi.fn()
+    const first = createViteHubPageWindow({ id: "first", title: "First", trigger: document.createElement("button"), signal: new AbortController().signal, onHide })
+    const second = createViteHubPageWindow({ id: "second", title: "Second", trigger: document.createElement("button"), signal: new AbortController().signal })
+    first.show()
+    await Promise.resolve()
+    first.hide()
+    second.show()
+    await Promise.resolve()
+    expect(seen).toEqual([true, true])
+    hideViteHubPageWindows()
+    await Promise.resolve()
+    expect([seen, viteHubPageWindowShown(), onHide.mock.calls.length]).toEqual([[true, true, false], false, 1])
+    second.show()
+    second.destroy()
+    await Promise.resolve()
+    expect(seen).toEqual([true, true, false, false])
+    watching.abort()
+    first.show()
+    await Promise.resolve()
+    expect([seen.length, viteHubPageWindowShown()]).toEqual([4, true])
+    first.destroy()
   })
 
   it("preserves layout dimensions across restores during the opening scale transition", () => {
@@ -152,6 +179,19 @@ describe("page tool window", () => {
     for (const side of ["right", "bottom", "left"]) host.style.setProperty(`--safe-${side}`, "0px")
     host.style.setProperty("--safe-top", "60px")
     expect(getComputedStyle(host).getPropertyValue(property)).toBe(value)
+    window.destroy()
+  })
+
+  it("keeps the space beside an upright corner pill free at the end the window aligns to", () => {
+    const window = createViteHubPageWindow({ id: "beside", title: "Comments", trigger: document.createElement("button"), signal: new AbortController().signal })
+    const host = document.querySelector<HTMLElement>("vitehub-window")!
+    const space = () => [host.style.getPropertyValue("--beside-start"), host.style.getPropertyValue("--beside-end"), host.style.getPropertyValue("--thickness")]
+    dockViteHubPageWindows({ edge: "bottom", at: 100, beside: 98 })
+    expect(space()).toEqual(["", "98px", ""])
+    dockViteHubPageWindows({ edge: "bottom", at: 0, beside: 46 })
+    expect(space()).toEqual(["46px", "", ""])
+    dockViteHubPageWindows({ edge: "bottom", at: 0, thickness: 40 })
+    expect(space()).toEqual(["", "", "40px"])
     window.destroy()
   })
 

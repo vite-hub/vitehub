@@ -27,7 +27,7 @@ import { removeGeneratedDatabaseTypes, writeGeneratedDatabaseArtifacts } from ".
 import { pgliteDatabases, renderDatabaseConfigExpression, renderPostgresDatabaseExpression, renderPostgresRuntimeImports, usesD1ReadReplication, usesPostgres, usesSqlite } from "./internal/runtime-config-expression.ts"
 import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, dbPackageName, supportsHostedDatabaseRuntime, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
 import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
-import { migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectMigrateOnStartDatabases } from "./internal/migrate-on-start.ts"
+import { migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy } from "./internal/migrate-on-deploy.ts"
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
 import { inspectDatabaseDefinitions, inspectDatabaseResources } from "./inspect.ts"
@@ -531,13 +531,15 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     const settings = resolveMigrateOnStart(database)
     if (!nitroOptions || !runtimeConfig || !settings || Reflect.get(resolved ?? {}, "vitehubCliDiscovery") === true || nitroOptions.preset === "nitro-prerender" || (database && "nuxtHostResource" in database)) return
     const dev = Boolean(nitroOptions.dev)
+    const host = resolveHost({ nitro: nitroOptions }) ?? resolveHostPreset({ nitro: nitroOptions })
     const databases = dev
       ? selectDevMigrateOnStartDatabases(runtimeConfig)
-      : selectMigrateOnStartDatabases(runtimeConfig, settings, resolveHost({ nitro: nitroOptions }) ?? resolveHostPreset({ nitro: nitroOptions }))
+      : selectMigrateOnStartDatabases(runtimeConfig, settings, host)
     const packageDir = computePackageDir(import.meta.url)
     const source = renderMigrateOnStartPlugin(runtimeConfig, {
       databases,
       dev,
+      localDatabases: dev ? [] : selectLocalStartDatabases(runtimeConfig, settings, host),
       registryImport: resolveRuntimeModule(packageDir, "runtime/registry"),
       migrationsImport: DB_INTERNAL_VIRTUAL_MIGRATIONS_ID,
       runtimeImport: resolveRuntimeModule(packageDir, "runtime/migrate-on-start"),
