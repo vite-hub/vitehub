@@ -1,3 +1,7 @@
+---
+title: Triage
+---
+
 # Triage
 
 Type what you want to see in the "Filter in words" box above the inbox, such as "open bugs from Acme". The box turns the words into status, topic, and customer filters. It needs `TYPESAFE_API_KEY`.

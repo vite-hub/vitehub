@@ -321,11 +321,12 @@ export const dashboard: Record<string, Flow> = {
   },
 
   async content(app) {
-    const help = await json<{ html: string }>(await app.fetch("/api/help/triage"))
+    const help = await json<{ html: string, navigation: { children?: { title: string }[] }[] }>(await app.fetch("/api/help/triage"))
     expect(help.html).toContain("Filter in words")
+    expect(help.navigation.flatMap(item => item.children ?? []).map(item => item.title)).toEqual(["Help", "Triage"])
     const page = await (await app.fetch("/help/triage")).text()
-    expect(page).toContain("href=\"/help/triage\"")
-    expect(page).toContain("href=\"/help\"")
+    expect(page).toMatch(/href="\/help\/triage"[^>]*>Triage</)
+    expect(page).toMatch(/href="\/help"[^>]*>Help</)
   },
 
   async cms(app) {

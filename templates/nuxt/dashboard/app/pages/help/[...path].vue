@@ -3,7 +3,7 @@ const route = useRoute()
 const path = computed(() => [route.params.path ?? []].flat().join("/"))
 const { data: page } = await useFetch(() => `/api/help/${path.value}`)
 if (!page.value) throw createError({ statusCode: 404, statusMessage: "Page not found", fatal: true })
-const links = computed(() => (page.value?.navigation ?? []).flatMap(item => [item, ...(item.children ?? [])]).filter(item => item.page !== false))
+const links = computed(() => (page.value?.navigation ?? []).flatMap(item => item.children ?? [item]).filter(item => item.page !== false))
 
 useSeoMeta({ title: "Help" })
 </script>

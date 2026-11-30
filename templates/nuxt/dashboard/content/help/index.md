@@ -1,3 +1,7 @@
+---
+title: Help
+---
+
 # Help
 
 The team reads every message in the inbox. Each message gets a status:
