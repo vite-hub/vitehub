@@ -219,6 +219,12 @@ export interface AccessChatContext<TRuntimeConfig extends AgentRuntimeConfig = A
   input?: unknown
   provider: string
   request: Request
+  /**
+   * True when the message comes from the dev Channel simulator (`channels: { simulate: true }`). The simulator is a
+   * Chat SDK adapter that ViteHub creates only in `vite dev`, so no request can set this, and it is always false in a
+   * production build. Admit the simulated user with `simulated || <your rule>`.
+   */
+  simulated: boolean
   webhook: AgentWebhookRegistrationDefinition
 }
 
