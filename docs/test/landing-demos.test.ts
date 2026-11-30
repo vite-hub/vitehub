@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MAX_DEMO_MS, MAX_DEMO_TABS, demoState, demoTabs, landingDemos, lastStepAt, rowAt, rowStates } from "../app/utils/landing-demo";
@@ -22,6 +22,20 @@ function treeFiles(page: string): Map<string, Set<string>> {
 }
 
 describe("landing demos", () => {
+  it("has one demo for each primitive landing page that names one, and no page names a demo of another page", () => {
+    const pages = readdirSync(docsRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+    const named = pages.filter((page) => {
+      try {
+        return pageOf(page).includes(":landing-demo{");
+      }
+      catch {
+        return false;
+      }
+    });
+    expect(named.sort()).toEqual([...keys].sort());
+    expect(keys).toHaveLength(33);
+  });
+
   it.each(keys)("%s: is the demo of its own landing page", (key) => {
     expect(landingDemos[key].key).toBe(key);
     expect(pageOf(key)).toContain(`:landing-demo{name="${key}"}`);
