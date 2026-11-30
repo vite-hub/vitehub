@@ -1,19 +1,19 @@
 ---
 title: Markdown Editor
-description: "Edit Markdown with comark-ui's editor and Nuxt UI's menus. Pasted, dropped, and picked files upload to Blob with a placeholder that shows the percentage."
+description: "Edit Markdown with comark-ui's editor and its ui-sdk menus. Pasted, dropped, and picked files upload to Blob with a placeholder that shows the percentage."
 navigation.order: 36
 navigation.group: Collaboration
 icon: i-lucide-notebook-pen
 ---
 
-`MarkdownEditor` edits Markdown with [comark-ui's editor](https://comark-ui.onmax.me/guide/editor/). Comark syntax stays intact on save. A document it can't save unchanged opens read-only. Nuxt UI adds the bubble toolbar, "/" menu, and drag handle. The text uses the [Markdown](/docs/ui/markdown) typeset, so editing looks like reading.
+`MarkdownEditor` edits Markdown with [comark-ui's editor](https://comark-ui.onmax.me/guide/editor/). Comark syntax stays intact on save. A document it can't save unchanged opens read-only. The ui-sdk set adds the bubble toolbar, "/" menu, and drag handle, or Nuxt UI's when the app passes them. The text uses the [Markdown](/docs/ui/markdown) typeset, so editing looks like reading.
 
 ::example{name="MarkdownEditorExample" reset height=8}
 ::
 
 ## Installation
 
-Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. Also install the Tiptap packages of Nuxt UI's editor, at 3.31.4 or a later 3.x: `@tiptap/core`, `@tiptap/pm`, `@tiptap/vue-3`, `@tiptap/starter-kit`, `@tiptap/extension-image`, `@tiptap/extension-list`, and `@tiptap/extension-table`.
+Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. Also install the Tiptap packages, at 3.31.4 or a later 3.x: `@tiptap/core`, `@tiptap/pm`, `@tiptap/vue-3`, `@tiptap/starter-kit`, `@tiptap/extension-image`, `@tiptap/extension-list`, and `@tiptap/extension-table`. The default drag handle also needs `@tiptap/extension-drag-handle`, `@tiptap/extension-drag-handle-vue-3`, and `@floating-ui/dom`.
 
 Import the component from its own entry. It is not in `vite-hub/ui`, so pages that only render Markdown don't load Tiptap:
 

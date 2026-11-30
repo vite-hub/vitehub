@@ -1,13 +1,8 @@
-import { injectTooltipProviderContext } from "reka-ui";
 import { type Component, defineAsyncComponent, getCurrentInstance, inject, type InjectionKey } from "vue";
 
-/** The Nuxt UI components that the styled parts render. */
+/** The names of the components that the styled parts render. They are Nuxt UI's names, so a Nuxt UI app can pass its own. */
 export type ViteHubUIComponentName =
-  | "UBadge"
   | "UButton"
-  | "UChatReasoning"
-  | "UChatTool"
-  | "UCollapsible"
   | "UDropdownMenu"
   | "UEditorDragHandle"
   | "UEditorSuggestionMenu"
@@ -18,52 +13,27 @@ export type ViteHubUIComponentName =
   | "UTabs"
   | "UTooltip";
 
-/** Components that replace the Nuxt UI ones in the parts, by name. Give them to `createViteHubUI({ components })`. */
+/** Components that replace the ui-sdk ones in the parts, by name. Give them to `createViteHubUI({ components })`. */
 export type ViteHubUIComponents = Partial<Record<ViteHubUIComponentName, Component>>;
 
 export const uiComponentsKey: InjectionKey<ViteHubUIComponents> = Symbol("ViteHubUIComponents");
 
-function lazy(loader: () => Promise<{ default: Component }>): Component {
-  return defineAsyncComponent({ loader, suspensible: false });
+// The ui-sdk set loads on first render, so an entry that never renders a part, or that passes its own components,
+// never loads it.
+function uiSdk(name: ViteHubUIComponentName): Component {
+  return defineAsyncComponent({ loader: () => import("../ui-sdk/components.ts").then(parts => parts.uiSdkComponents[name]), suspensible: false });
 }
 
-// The parts import Nuxt UI themselves, so they do not depend on how the app registers it: Nuxt imports Nuxt UI into
-// each template, and a Vue app may not register it at all. They load on first render, so an entry that never renders a
-// part never loads Nuxt UI.
-const bundled: Record<ViteHubUIComponentName, Component> = {
-  UBadge: lazy(() => import("@nuxt/ui/components/Badge.vue")),
-  UButton: lazy(() => import("@nuxt/ui/components/Button.vue")),
-  UChatReasoning: lazy(() => import("@nuxt/ui/components/ChatReasoning.vue")),
-  UChatTool: lazy(() => import("@nuxt/ui/components/ChatTool.vue")),
-  UCollapsible: lazy(() => import("@nuxt/ui/components/Collapsible.vue")),
-  UDropdownMenu: lazy(() => import("@nuxt/ui/components/DropdownMenu.vue")),
-  UEditorDragHandle: lazy(() => import("@nuxt/ui/components/EditorDragHandle.vue")),
-  UEditorSuggestionMenu: lazy(() => import("@nuxt/ui/components/EditorSuggestionMenu.vue")),
-  UEditorToolbar: lazy(() => import("@nuxt/ui/components/EditorToolbar.vue")),
-  // Nuxt UI's Vite plugin swaps in its Vue icon only for imports inside Nuxt UI, so import the Vue one here. The Nuxt
-  // plugin of this package provides Nuxt UI's Nuxt icon, which reads the @nuxt/icon bundle.
-  UIcon: lazy(() => import("@nuxt/ui/runtime/vue/components/Icon.vue")),
-  UInput: lazy(() => import("@nuxt/ui/components/Input.vue")),
-  UModal: lazy(() => import("@nuxt/ui/components/Modal.vue")),
-  UTabs: lazy(() => import("@nuxt/ui/components/Tabs.vue")),
-  UTooltip: lazy(() => import("@nuxt/ui/components/Tooltip.vue")),
-};
+const defaults = new Map<ViteHubUIComponentName, Component>();
 
 /**
  * The component that a part renders for `name`: the one given to `createViteHubUI({ components })`, else one that the
- * app registered globally under that name, such as a stand-in of a page without Nuxt UI, else Nuxt UI's own. Call it in
- * `setup()`.
+ * app registered globally under that name, else the ui-sdk one from `uiSdkComponents`. Call it in `setup()`.
  */
 export function useUIComponent(name: ViteHubUIComponentName): Component {
-  return inject(uiComponentsKey, undefined)?.[name] ?? getCurrentInstance()?.appContext.components[name] ?? bundled[name];
-}
-
-/**
- * The tooltip that a part renders: the one given to `createViteHubUI({ components })` or registered globally, else
- * Nuxt UI's own inside `UApp`, which provides what it needs and lets the tooltips of a list share their open delay.
- * Outside `UApp` there is none, and the part uses the `title` attribute. Call it in `setup()`.
- */
-export function useTooltipComponent(): Component | undefined {
-  const own = inject(uiComponentsKey, undefined)?.UTooltip ?? getCurrentInstance()?.appContext.components.UTooltip;
-  return own ?? (!injectTooltipProviderContext(null) ? undefined : bundled.UTooltip);
+  const own = inject(uiComponentsKey, undefined)?.[name] ?? getCurrentInstance()?.appContext.components[name];
+  if (own) return own;
+  const component = defaults.get(name) ?? uiSdk(name);
+  defaults.set(name, component);
+  return component;
 }

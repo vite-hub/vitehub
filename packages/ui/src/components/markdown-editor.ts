@@ -59,8 +59,8 @@ const blocks: EditorSuggestionMenuItem[] = [
 const image: EditorSuggestionMenuItem = { kind: "image", label: "Image", description: "Upload an image, video, or audio file", icon: "i-lucide-image" };
 
 /**
- * A Markdown editor on comark-ui's editor, with a bubble toolbar, a "/" menu, and a drag handle: Nuxt UI's, or the ones
- * given to `createViteHubUI({ components })`, such as `uiSdkComponents`. Bind Markdown with
+ * A Markdown editor on comark-ui's editor, with a bubble toolbar, a "/" menu, and a drag handle: the ui-sdk ones, or the
+ * ones given to `createViteHubUI({ components })`, such as Nuxt UI's. Bind Markdown with
  * `v-model`, or pass an `editor` the app made, such as a Realtime room's. With `upload`, pasted and dropped files and the
  * "/" menu's Image item upload with a placeholder that shows the percentage; a string is a Blob upload route.
  */

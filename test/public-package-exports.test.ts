@@ -144,7 +144,7 @@ describe("public package export contracts", () => {
   it("classifies MarkdownEditor's eager editor peers", () => {
     const manifest = readPackageManifest("ui")
     const contract = publicPackageExportContracts.find(contract => contract.specifier === "@vite-hub/ui/markdown-editor")
-    for (const peer of Object.keys(manifest.peerDependencies || {}).filter(name => name === "@nuxt/ui" || name.startsWith("@tiptap/"))) {
+    for (const peer of Object.keys(manifest.peerDependencies || {}).filter(name => name.startsWith("@tiptap/"))) {
       if (peer === "@tiptap/extension-drag-handle" || peer === "@tiptap/extension-drag-handle-vue-3") {
         expect(contract?.optionalRuntimePeers).not.toContain(peer)
       } else {

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TooltipProvider, TooltipRoot, TooltipTrigger } from "reka-ui";
 import { defineComponent, h } from "vue";
 import { CommentSelectionBar } from "../src/index.ts";
@@ -16,9 +16,10 @@ describe("CommentSelectionBar", () => {
     const bar = mount(CommentSelectionBar, { global: { components: { UIcon } } });
     expect(bar.attributes()).toMatchObject({ "aria-label": "Selected text", "data-side": "top", "data-slot": "comment-selection-bar", role: "group" });
     const actions = () => bar.findAll("[data-slot='comment-selection-bar-action']");
+    await vi.waitFor(() => expect(actions()).toHaveLength(1));
     expect(actions().map((action) => [action.text(), action.attributes("aria-keyshortcuts")])).toEqual([["Comment", "C"]]);
-    // Without a tooltip, the hint and the key are in the title.
-    expect(actions()[0]!.attributes("title")).toBe("Comment on the selected text (C)");
+    // The ui-sdk tooltip shows the hint and the key, so the button has no title.
+    expect(actions()[0]!.attributes("title")).toBeUndefined();
     await bar.setProps({ side: "bottom", suggest: true });
     expect(bar.attributes("data-side")).toBe("bottom");
     expect(actions().map((action) => [action.text(), action.attributes("aria-keyshortcuts"), action.attributes("data-action")])).toEqual([

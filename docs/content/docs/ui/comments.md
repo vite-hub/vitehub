@@ -601,7 +601,7 @@ Renders a `button` with `data-slot="comment-pin"`, with the author's avatar and 
 
 ### CommentSelectionBar
 
-The bar over selected text. Renders a `div` with `data-slot="comment-selection-bar"`. Each button has `data-slot="comment-selection-bar-action"` and `data-action="comment"` or `data-action="suggest"`. Inside Nuxt UI's `UApp`, each button has a tooltip with its key. Elsewhere the button has a `title`.
+The bar over selected text. Renders a `div` with `data-slot="comment-selection-bar"`. Each button has `data-slot="comment-selection-bar-action"` and `data-action="comment"` or `data-action="suggest"`. Each button has a ui-sdk tooltip with its key. When the app passes Nuxt UI's `UTooltip` and the bar is outside `UApp`, the button has a `title` instead.
 
 #### Props
 

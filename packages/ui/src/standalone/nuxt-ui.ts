@@ -2,10 +2,10 @@ import { type App, defineComponent, h, onBeforeUnmount, ref, Teleport, watch } f
 import { icons } from "virtual:vitehub-ui-icons";
 
 /**
- * Stand-ins for the three Nuxt UI components that the comment parts use, for a page without Nuxt UI, such as the
- * comments overlays in a shadow root. Register them with `registerStandaloneUI(app)`, and build with `standaloneUI()`
- * from `standalone/vite.ts`, which also turns the parts' own Nuxt UI imports into these. `standalone/styles.css` styles
- * them.
+ * Stand-ins for the three components that the comment parts use, for a page that loads neither Nuxt UI nor the
+ * ui-sdk set, such as the comments overlays in a shadow root. Register them with `registerStandaloneUI(app)`, and build
+ * with `standaloneUI()` from `standalone/vite.ts`, which also turns the parts' own defaults into these.
+ * `standalone/styles.css` styles them.
  */
 
 /** The icons of the parts, as SVG elements built from path data. Nuxt UI's `UIcon` would bring its icon runtime. */
