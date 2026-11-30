@@ -164,8 +164,10 @@ Give `role` a role name or a list of role names. A user passes with any of them.
 ```ts [server/auth.ts]
 import { admin } from 'better-auth/plugins'
 import { defineAuth } from 'vite-hub/auth'
+import { authDatabase } from 'vite-hub/auth/database'
 
 export default defineAuth({
+  database: authDatabase(),
   plugins: [admin()],
   access: {
     pages: {

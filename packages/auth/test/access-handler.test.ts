@@ -189,6 +189,30 @@ describe("Auth access handlers", () => {
     expect((await handler(new Request("https://app.example/admin/users")))?.status).toBe(401)
   })
 
+  it("passes the stored session to every authorize callback on a role-guarded request", async () => {
+    const first = vi.fn(() => true)
+    const second = vi.fn(() => true)
+    const handler = createAuthAccessHandler([
+      { route: "/api/**", authorize: true },
+      { route: "/api/team", authorize: true, role: true },
+    ], defineAuth({
+      session: { cookieCache: { enabled: true } },
+      access: { routes: [
+        { route: "/api/**", authorize: first },
+        { route: "/api/team", authorize: second, role: "team" },
+      ] },
+    }))
+    const stored = { session: { id: "session", updatedAt: new Date(1) }, user: { id: "user", name: "Current name", role: "team" } }
+    provider.getSession.mockImplementation(async (input: { query?: { disableCookieCache?: boolean } }) => input.query?.disableCookieCache
+      ? stored
+      : { ...session, user: { id: "user", name: "Previous name", role: "team" } })
+
+    const request = new Request("https://app.example/api/team")
+    await expect(handler(request)).resolves.toBeUndefined()
+    expect(first).toHaveBeenCalledWith(expect.objectContaining(stored))
+    expect(second).toHaveBeenCalledWith(expect.objectContaining(stored))
+  })
+
   it("does not resolve Auth for unmatched requests", async () => {
     const handler = createAuthAccessHandler([{ route: "/private/**" }])
     await expect(handler(new Request("https://app.example/public"))).resolves.toBeUndefined()
