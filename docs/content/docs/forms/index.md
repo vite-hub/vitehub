@@ -7,8 +7,8 @@ navigation.order: 1
 icon: i-lucide-inbox
 ---
 
-::product-hero{tagline="Write the schema of a form. ViteHub checks each message, stores it, emails you, and shows it in the Console." hosts="Node, Docker, Cloudflare, Vercel, Netlify"}
-  :hero-figure{name="forms"}
+::product-hero{headline="Validate visitor forms, block spam, and store messages." tagline="Add a Standard Schema in `server/forms` to guard, validate, store, and email messages." hosts="Node, Docker, Cloudflare, Vercel, Netlify"}
+  :landing-demo{name="forms"}
 ::
 
 ::code-tree
@@ -51,22 +51,30 @@ vitehub forms mark 3f2c... done
 ```
 ::
 
-## What you get
+## Pick it when
 
-| Part | What it does |
-| --- | --- |
-| Guard | Accepts only `POST`, rejects a present `Origin` unless it is your origin or in `origins`, blocks large bodies, answers a filled honeypot field with a fake success, and limits each address to 5 messages a minute. Requests without `Origin` may pass. |
-| Validation | Checks each message with your Standard Schema: Valibot, Zod, or ArkType. A bad message gets the error of each field. |
-| Inbox | Keeps each message in the `vitehub_form_submissions` table, with its page and the sentence the sender selected. The Console lists them. |
-| Notify | Emails each message to you through [Email](/docs/email), with reply-to set to the sender. |
-| `onSubmit` | Runs your code before Forms stores the message, for example to post it to a support tool. |
+Pick Forms for private messages sent to you. Pick Comments when readers talk with each other on a page.
 
-## Forms or Comments
+::product-features
+  :::product-feature-item{title="Guard against spam" icon="i-lucide-shield-check" to="/docs/forms/limits-and-errors#limits"}
+  Checks `POST`, 64 KB cap, honeypot, and 5/min per peer address. Counts live in memory without Rate Limit KV.
+  :::
 
-Use [Comments](/docs/comments) when readers talk with each other on the page. Use Forms when messages stay private and go straight to you.
+  :::product-feature-item{title="Share one schema everywhere" icon="i-lucide-file-check" to="/docs/forms/vue#autoform"}
+  Validate Valibot, Zod, or ArkType on the server. `<AutoForm>` draws fields from Valibot schemas.
+  :::
+
+  :::product-feature-item{title="Store and email submissions" icon="i-lucide-inbox" to="/docs/forms/server-api#the-inbox"}
+  Saves for Console and CLI triage, and emails you with `notify`. Builds need Database unless `store: false`.
+  :::
+
+  :::product-feature-item{title="Run hooks and safe retries" icon="i-lucide-repeat" to="/docs/forms/server-api#retries"}
+  Run `onSubmit` before saving. Helpers send `Idempotency-Key` to stop duplicates when `store` is on.
+  :::
+::
 
 ## Next
 
-- [Get started](/docs/forms/get-started): add a contact form to a ViteHub app.
-- [Server API](/docs/forms/server-api): every option of `defineForm()` and the inbox.
-- [Vue](/docs/forms/vue): `AutoForm`, `useFormAction()`, and `useFormSubmit()` for Formisch.
+- [Build a form](/docs/forms/get-started)
+- [Read the Forms API](/docs/forms/server-api)
+- [Use Forms in Vue](/docs/forms/vue)

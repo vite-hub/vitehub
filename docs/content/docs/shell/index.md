@@ -7,8 +7,8 @@ navigation.order: 1
 icon: i-lucide-terminal
 ---
 
-::product-hero{tagline="Run simple shell commands like ls, cat, and rg from your server, with limits you control." hosts="Node, Docker, Cloudflare"}
-  :hero-figure{name="shell"}
+::product-hero{headline="Run bounded shell commands on chosen files." tagline="Call `createShellRuntime()` with `just-bash` to run commands like `rg` in JavaScript, with no OS processes." hosts="Node, Docker, Cloudflare"}
+  :landing-demo{name="shell"}
 ::
 
 ::code-tree
@@ -92,31 +92,32 @@ export default defineEventHandler(async (event) => {
 ```
 ::
 
+## Pick it when
+
+Pick Shell for allowlisted Bash commands on Workspace files in JavaScript. Pick Sandbox for isolated machines or npm packages.
+
 ::product-features
-  :::product-feature-item{title="Choose the allowed commands" icon="i-lucide-list-checks" to="/docs/shell/configure#drivers"}
-  List the commands a shell can run. Network access stays off unless you turn it on.
+  :::product-feature-item{title="Allow only chosen commands" icon="i-lucide-list-checks" to="/docs/shell/configure#drivers"}
+  Set `commands` to allow only those programs. Network stays off without `networkGrants`. Blocked calls exit 126.
   :::
 
-  :::product-feature-item{title="Work on your files" icon="i-lucide-folder-open" to="/docs/shell/server-api#workspace-filesystem"}
-  Commands see [Workspace](/docs/workspace) files under `/workspace`, read-only or writable.
+  :::product-feature-item{title="Mount Workspace files safely" icon="i-lucide-folder-open" to="/docs/shell/server-api#workspace-filesystem"}
+  Mount a Workspace at `/workspace`, read-only or writable. `just-bash` runs in-process, not an OS isolate.
   :::
 
-  :::product-feature-item{title="Clear results" icon="i-lucide-terminal" to="/docs/shell/server-api#shell-observation-shape"}
-  Every call returns its exit code, stdout, and stderr. Blocked commands exit with `126`.
+  :::product-feature-item{title="Cap calls, time, and output" icon="i-lucide-gauge" to="/docs/shell/server-api#use-shell-sessions"}
+  Sessions cap calls. Commands get `timeout` and `maxOutputLength`. Pass `AbortSignal` to cancel. `just-bash` truncates after buffering.
   :::
 
-  :::product-feature-item{title="Limits across commands" icon="i-lucide-gauge" to="/docs/shell/server-api#use-shell-sessions"}
-  A session shares one call limit, output cap, and timeout across many commands.
-  :::
-
-  :::product-feature-item{title="Check a command first" icon="i-lucide-search" to="/docs/shell/server-api#analyze-commands"}
-  `analyzeShellCommand()` lists the programs, pipes, and redirects in a command, so you can decide what to allow.
-  :::
-
-  :::product-feature-item{title="Stop slow commands" icon="i-lucide-timer" to="/docs/shell/configure#session-and-exec-options"}
-  Set a timeout or cancel a running command with an `AbortSignal`.
+  :::product-feature-item{title="Inspect commands before running" icon="i-lucide-search" to="/docs/shell/server-api#analyze-commands"}
+  `analyzeShellCommand()` lists programs, pipes, and redirects so your policy can decide. Analysis alone enforces nothing.
   :::
 ::
+
+## Next
+
+- [Run a Shell command](/docs/shell/get-started)
+- [Read the Shell server API](/docs/shell/server-api)
 
 ::agent-only{skill="shell"}
 Use Shell to run bounded Unix-like commands with explicit filesystem, process, network, timeout, and policy access.

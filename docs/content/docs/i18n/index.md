@@ -8,8 +8,8 @@ navigation.order: 1
 icon: i-ph-translate-light
 ---
 
-::product-hero{tagline="Write the app in your language. No keys. Translators edit one file per locale, and each request gets its own locale."}
-  :hero-figure{name="i18n"}
+::product-hero{headline="Translate Vue and server text without keys." tagline="Write source text with `t` and `<Trans>`."}
+  :landing-demo{name="i18n"}
 ::
 
 ::product-files
@@ -56,31 +56,33 @@ export default defineEventHandler((event) => {
 ```
 ::
 
+## Pick it when
+
+Pick i18n for UI and API strings. Pick Content for long-form Markdown pages.
+
 ::product-features
-  :::product-feature-item{title="No keys" icon="i-lucide-text-cursor-input" to="/docs/i18n/configure#write-messages"}
-  Write ``t`Save` `` in your source language. `t` and `<Trans>` work in Vue templates without imports.
+  :::product-feature-item{title="Write text, not keys" icon="i-lucide-text-cursor-input" to="/docs/i18n/configure#write-messages"}
+  Use `t` and `<Trans>` in Vue templates without imports. Use `msg` with `translate()` at module top level.
   :::
 
-  :::product-feature-item{title="One locale for each request" icon="i-lucide-server" to="/docs/i18n/server-api#how-the-server-picks-the-locale"}
-  The `locale` cookie, then `Accept-Language`, then the source locale. Server code needs no event.
+  :::product-feature-item{title="Pick locale per request" icon="i-lucide-server" to="/docs/i18n/server-api#how-the-server-picks-the-locale"}
+  Reads `locale` cookie, `Accept-Language`, then source locale. Server routes pass no `event` via async context.
   :::
 
-  :::product-feature-item{title="IDs in production, not text" icon="i-lucide-hash" to="/docs/i18n/configure#what-the-build-does"}
-  The build compiles each message to a short ID and collects the source text. Each locale is a separate chunk that loads when the page needs it.
+  :::product-feature-item{title="Compile IDs and locale chunks" icon="i-lucide-hash" to="/docs/i18n/configure#what-the-build-does"}
+  Build on Vite with Nitro 3, Nuxt 4.7 with `nitro`, or Nuxt 5. Rebuild to show new `locales/` edits.
   :::
 
-  :::product-feature-item{title="One file for each translation" icon="i-lucide-file-text" to="/docs/i18n/configure#translate-the-messages"}
-  `locales/` is a [Diglot](https://github.com/danielroe/diglot) translations folder with one record for each message. `vitehub i18n status` shows what is missing, and PO files go in and out.
-  :::
-
-  :::product-feature-item{title="Translate an app in one tutorial" icon="i-lucide-rocket" to="/docs/i18n/get-started"}
-  Translate a Vue page and an API route from English to Spanish with no provider account.
-  :::
-
-  :::product-feature-item{title="Know the limits" icon="i-lucide-info" to="/docs/i18n/limits-and-errors#limits"}
-  Nitro 3 only: Vite with Nitro 3, Nuxt 4.7 with the `nitro` package, or Nuxt 5. Each error code has a fix.
+  :::product-feature-item{title="Manage Diglot and PO files" icon="i-lucide-file-text" to="/docs/i18n/configure#translate-the-messages"}
+  Keeps one Diglot file per message and locale. Check gaps with `vitehub i18n status`. Import and export PO files.
   :::
 ::
+
+## Next
+
+- [Get started with i18n](/docs/i18n/get-started)
+- [Configure i18n](/docs/i18n/configure)
+- [Read i18n limits and errors](/docs/i18n/limits-and-errors)
 
 ::agent-only
 Use i18n to translate the text of a Vue app and its server routes. Do not add message keys, and do not add a config file for another i18n library. Write each message in the source language, which is the first entry of `i18n.locales`.

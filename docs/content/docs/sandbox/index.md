@@ -7,8 +7,8 @@ navigation.order: 1
 icon: i-lucide-terminal-square
 ---
 
-::product-hero{tagline="Run code in an isolated cloud machine on Vercel or Cloudflare, and get the result in your route." hosts="Vercel, Cloudflare"}
-  :hero-figure{name="sandbox"}
+::product-hero{headline="Run code packages in isolated machines from routes." tagline="Put a package in `server/sandbox-tasks` and call `runSandboxTask()`." hosts="Vercel, Cloudflare"}
+  :landing-demo{name="sandbox"}
 ::
 
 ::code-tree{feature="sandboxTask"}
@@ -108,31 +108,33 @@ export default defineConfig({
 :::
 ::
 
+## Pick it when
+
+Pick Sandbox for isolated packages with npm dependencies. Pick Shell for bounded commands on Workspace files.
+
 ::product-features
-  :::product-feature-item{title="A folder is a Sandbox Task" icon="i-lucide-folder" to="/docs/sandbox/configure#package-projects"}
-  Put a `package.json` and `index.ts` in a folder under `server/sandbox-tasks`. The folder name is the task name.
+  :::product-feature-item{title="One folder per package" icon="i-lucide-folder" to="/docs/sandbox/configure#package-projects"}
+  Add `package.json` and `index.ts` under `server/sandbox-tasks`. Dependencies install inside the Sandbox.
   :::
 
-  :::product-feature-item{title="Plain code and npm packages" icon="i-lucide-package" to="/docs/sandbox/configure#package-entry-point"}
-  The entry point is a standard async function. Its dependencies install in the Sandbox, not in your app.
+  :::product-feature-item{title="Call with typed results" icon="i-lucide-code-2" to="/docs/sandbox/server-api#run-a-sandbox-task"}
+  `runSandboxTask()` infers input and output types and returns `[error, data]`. Pass `error` to `toResponse()`.
   :::
 
-  :::product-feature-item{title="Call it from a route" icon="i-lucide-code-2" to="/docs/sandbox/server-api#run-a-sandbox-task"}
-  `runSandboxTask()` sends the input and returns `[error, data]`. Your function sets the input and result types.
+  :::product-feature-item{title="Set timeouts and network rules" icon="i-lucide-timer" to="/docs/sandbox/hosts#network-policy"}
+  Timeouts return 504; Vercel and Cloudflare default to 5 minutes. Set `networkPolicy` to restrict hosts (Docker: rootful native Linux only).
   :::
 
-  :::product-feature-item{title="Time limits and clear errors" icon="i-lucide-timer" to="/docs/sandbox/limits-and-errors#limits"}
-  Set a timeout in `package.json`. Failed or timed-out runs return an error status.
-  :::
-
-  :::product-feature-item{title="Vercel or Cloudflare" icon="i-lucide-cloud-cog" to="/docs/sandbox/hosts#drivers"}
-  Choose the Driver in your config. The task code stays the same.
-  :::
-
-  :::product-feature-item{title="Know what the code can reach" icon="i-lucide-shield-alert" to="/docs/sandbox/limits-and-errors#production-checks"}
-  Task code can use the network and files the provider allows. Limit them in provider settings.
+  :::product-feature-item{title="Vercel, Cloudflare, or Docker" icon="i-lucide-cloud-cog" to="/docs/sandbox/hosts#drivers"}
+  Vercel and Cloudflare are live-tested. Node and dev run containers on your Docker. Netlify needs `driver: 'vercel'` and credentials. No Deno.
   :::
 ::
+
+## Next
+
+- [Run your first Sandbox task](/docs/sandbox/get-started)
+- [Compare Sandbox hosts](/docs/sandbox/hosts)
+- [Read Sandbox limits and errors](/docs/sandbox/limits-and-errors)
 
 ::agent-only{skill="sandbox-task" title="Sandbox Tasks"}
 Use a Sandbox Task to run a named project inside an isolated Cloudflare or Vercel Sandbox. A Sandbox Task run is an execution boundary, not a general-purpose local shell.

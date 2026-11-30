@@ -8,8 +8,8 @@ navigation.order: 1
 icon: i-lucide-folder-git-2
 ---
 
-::product-hero{tagline="A folder of files your server can read and write, with rules for each path and a record of every change." hosts="Node, Docker, Cloudflare, Vercel"}
-  :hero-figure{name="workspace"}
+::product-hero{headline="Give routes and Agents files with write rules." tagline="Define a folder (Workspace) in `server/workspaces`. Mount Sources, restrict writes by path, and read `diff()`." hosts="Node, Docker, Cloudflare, Vercel"}
+  :landing-demo{name="workspace"}
 ::
 
 ::code-tree
@@ -76,31 +76,33 @@ The Workspace shows it under docs/intro.md.
 ```
 ::
 
+## Pick it when
+
+Pick Workspace for writable file trees with rules and diffs. Pick Source for read-only files, or Blob for large uploads.
+
 ::product-features
-  :::product-feature-item{title="One file defines it" icon="i-lucide-file-code-2" to="/docs/workspace/configure#workspace-definition-options"}
-  Add a file to `server/workspaces`. The file name is the Workspace name.
+  :::product-feature-item{title="Mount read-only Sources" icon="i-lucide-folder-input" to="/docs/workspace/configure#source-binding-options"}
+  Mount project folders or GitHub repos. Original files and Source paths stay read-only.
   :::
 
-  :::product-feature-item{title="Start from files you have" icon="i-lucide-folder-input" to="/docs/workspace/configure#source-binding-options"}
-  Show files from your project or GitHub. The originals stay unchanged.
+  :::product-feature-item{title="Enforce write rules" icon="i-lucide-lock" to="/docs/workspace/configure#workspace-definition-options"}
+  `useWorkspace()` exposes `readFile()`, `glob()`, and write-mode `writeFile()`. Path rules restrict writes and media types, not reads.
   :::
 
-  :::product-feature-item{title="Read and write from a route" icon="i-lucide-code-2" to="/docs/workspace/server-api#runtime-facade"}
-  Use `readFile()`, `writeFile()`, and `glob()` from `useWorkspace()`.
+  :::product-feature-item{title="Inspect diffs and history" icon="i-lucide-history" to="/docs/workspace/server-api#retained-folder-history"}
+  `diff()` lists changes and `snapshot()` saves versions. Retained history needs Blob + Database or GitHub.
   :::
 
-  :::product-feature-item{title="Decide who can write where" icon="i-lucide-lock" to="/docs/workspace/configure#workspace-definition-options"}
-  Make a path read-only or limit its file types.
-  :::
-
-  :::product-feature-item{title="See every change" icon="i-lucide-history" to="/docs/workspace/server-api#retained-folder-history"}
-  `diff()` lists changes. A snapshot saves a version to read later.
-  :::
-
-  :::product-feature-item{title="Same code in development and production" icon="i-lucide-server" to="/docs/workspace/hosts"}
-  Files stay on disk in dev, and your routes stay the same when you deploy.
+  :::product-feature-item{title="Pick a durable Store" icon="i-lucide-server" to="/docs/workspace/configure#store-drivers"}
+  Dev uses disk. Cloudflare defaults to memory. Vercel uses memory without build-time Blob env vars. Pick a durable Store.
   :::
 ::
+
+## Next
+
+- [Create your first Workspace](/docs/workspace/get-started)
+- [Read the Workspace server API](/docs/workspace/server-api)
+- [Compare Workspace hosts](/docs/workspace/hosts)
 
 ::agent-only{skill="workspace"}
 Use Workspace for persistent file-tree state, Sources, access rules, snapshots, diffs, and sessions. A Workspace is the boundary for file authority and write-back.
