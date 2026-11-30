@@ -13,13 +13,14 @@ import { createBlobDatabaseWorkspaceStore } from "../../workspace/src/blob-datab
 import { workspaceHistorySchema } from "../../workspace/src/blob-database/postgres.ts"
 import { defineDatabase } from "../src/definition.ts"
 import { createNodePostgresDatabase } from "../src/runtime/node-postgres.ts"
-import { createDevPostgresDatabase } from "../src/runtime/pglite.ts"
+import { withDevPglite } from "../src/runtime/pglite.ts"
 import { createPostgresDatabase } from "../src/runtime/postgres.ts"
 import { db as defaultDb } from "../src/runtime/registry.ts"
 
 import type { BlobStorage } from "@vite-hub/blob"
 import type { BlobDatabaseWorkspaceStore } from "../../workspace/src/blob-database.ts"
 
+const createDevPostgresDatabase = withDevPglite(createPostgresDatabase)
 const useDatabase = vi.fn()
 vi.mock("@vite-hub/database/runtime/registry", () => ({ useDatabase }))
 const { getRuntimeDatabases } = vi.hoisted(() => ({ getRuntimeDatabases: vi.fn() }))
@@ -148,7 +149,7 @@ async function historyDatabase() {
   const dataDir = await mkdtemp(join(tmpdir(), "vitehub-workspace-pglite-"))
   cleanup.push(() => rm(dataDir, { force: true, recursive: true }))
   const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: workspaceHistorySchema })
-  const db = await createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+  const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
   const client: { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> } = Reflect.get(db, "$client")
   cleanup.push(() => client.close())
   return {
