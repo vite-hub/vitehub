@@ -266,5 +266,47 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     await panel.getByRole("radio", { name: /Open/ }).waitFor({ timeout: 5000 })
   })
 
+  await t.test("the pill receives pointer input above native modals and fullscreen", async () => {
+    await page.route(`http://127.0.0.1:${port}/?top-layer`, async (route) => {
+      const response = await route.fetch()
+      const body = (await response.text()).replace("<body>", `<body>
+        <dialog id="first-modal"><button>First</button></dialog>
+        <dialog id="second-modal"><button>Second</button></dialog>
+        <div id="component"></div>
+        <script>
+          document.querySelector('#second-modal').showModal()
+          document.querySelector('#first-modal').showModal()
+        </script>`)
+      await route.fulfill({ response, body })
+    })
+    await page.goto(`http://127.0.0.1:${port}/?top-layer`)
+    const hitPill = async (target) => {
+      const pill = page.locator(`${target} > vitehub-pill`)
+      await pill.locator("button.mark").click({ trial: true, timeout: 5000 })
+    }
+    await hitPill("#first-modal")
+    await page.evaluate(() => {
+      const second = document.querySelector("#second-modal")
+      second.close()
+      second.showModal()
+      const shadow = document.querySelector("#component").attachShadow({ mode: "open" })
+      shadow.innerHTML = '<canvas></canvas><dialog id="shadow-modal"><button>Shadow</button></dialog>'
+    })
+    await hitPill("#second-modal")
+
+    await page.locator("canvas").evaluate(canvas => canvas.requestFullscreen())
+    await hitPill("#second-modal")
+    await page.evaluate(() => {
+      document.querySelector("#first-modal").close()
+      document.querySelector("#second-modal").close()
+    })
+    await hitPill("canvas")
+    await page.evaluate(() => document.exitFullscreen())
+    await page.locator("#shadow-modal").evaluate(dialog => dialog.showModal())
+    await hitPill("#shadow-modal")
+    await page.locator("#shadow-modal").evaluate(dialog => dialog.remove())
+    await hitPill("html")
+  })
+
   assert.deepEqual(errors, [])
 })
