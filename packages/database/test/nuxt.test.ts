@@ -1695,7 +1695,7 @@ describe("Database Nuxt integration", () => {
     })(undefined, nuxt)
 
     await expect(callHook(hooks, "nitro:config", { preset: "cloudflare_module" })).rejects.toThrow(
-      "Cloudflare D1 output needs `database.databaseName`",
+      "needs `database.databaseName`",
     )
     expect(nuxt.options.nitro).toBeUndefined()
   })
@@ -2368,4 +2368,46 @@ it("builds a production named D1 resource without an id before provisioning and 
   const provisioned: { cloudflare?: { wrangler?: { d1_databases?: unknown } }, preset: string } = { preset: "cloudflare_module" }
   await callHook(build.hooks, "nitro:config", provisioned)
   expect(provisioned.cloudflare?.wrangler?.d1_databases).toEqual([{ binding: "DB", database_id: "created-id", database_name: "first-deploy", migrations_dir: ".vitehub/database/migrations/DB" }])
+})
+
+it("names the libSQL URL variable that a Cloudflare build shell does not set", async () => {
+  vi.stubEnv("VITEHUB_TEST_TURSO_DATABASE_URL", undefined)
+  const rootDir = await mkdtemp(join(tmp, "turso-url-"))
+  try {
+    await mkdir(join(rootDir, "server/databases"), { recursive: true })
+    await writeFile(join(rootDir, "server/databases/default.ts"), 'import { defineDatabase } from "@vite-hub/database"\nexport default defineDatabase({ schema: {} })\n')
+    const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: {} })
+    await hubDatabase({ driver: "cloudflare", connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_TURSO_DATABASE_URL" } } } })(undefined, nuxt)
+
+    await expect(callHook(hooks, "nitro:config", { preset: "cloudflare_module" })).rejects.toMatchObject({
+      code: "DATABASE_MISSING_D1_RESOURCE",
+      why: expect.stringContaining('For "default", set `VITEHUB_TEST_TURSO_DATABASE_URL` for `connection.url` in the shell that runs the build to use libSQL instead of D1.'),
+      fix: expect.stringContaining("a remote URL in place of a D1 resource"),
+    })
+  }
+  finally {
+    vi.unstubAllEnvs()
+    await rm(rootDir, { force: true, recursive: true })
+  }
+})
+
+it.each([undefined, "libsql://database.example"])("diagnoses a Nuxt D1 binding with no database name independently of libSQL: %s", async (urlValue) => {
+  vi.stubEnv("VITEHUB_TEST_TURSO_DATABASE_URL", urlValue)
+  const rootDir = await mkdtemp(join(tmp, "turso-binding-"))
+  try {
+    await mkdir(join(rootDir, "server/databases"), { recursive: true })
+    await writeFile(join(rootDir, "server/databases/default.ts"), 'import { defineDatabase } from "@vite-hub/database"\nexport default defineDatabase({ schema: {} })\n')
+    const url = { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_TURSO_DATABASE_URL" } } as const
+    const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: {} })
+    await hubDatabase({ driver: "cloudflare", binding: "APP_DB", connection: { url }, databaseId: "database-id" })(undefined, nuxt)
+    await expect(callHook(hooks, "nitro:config", { preset: "cloudflare_module" })).rejects.toMatchObject({
+      code: "DATABASE_MISSING_D1_RESOURCE",
+      why: 'The Nuxt D1 binding "APP_DB" needs `database.databaseName`.',
+      fix: expect.stringContaining("remove the module's D1 settings"),
+    })
+  }
+  finally {
+    vi.unstubAllEnvs()
+    await rm(rootDir, { force: true, recursive: true })
+  }
 })

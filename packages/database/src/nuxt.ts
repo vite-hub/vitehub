@@ -25,7 +25,7 @@ import { resolveSourceImport } from "./internal/source-dependencies.ts"
 import { assertDistinctLoadedSchemas, loadContributedDatabaseSchema, loadDefinitionSchemas, mergeLoadedSchemas } from "./internal/schema-tables.ts"
 import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
 import { collectDatabaseContributions, describeDatabaseContribution } from "./contributions.ts"
-import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, hasRemoteDefinitionRuntime, usesD1HttpOnly, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
+import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, hasRemoteDefinitionRuntime, unsetConnectionUrlEnv, usesD1HttpOnly, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
 import { assertMigrateOnStartSupported, migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases, type MigrateOnStartSettings } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy, type MigrateOnDeployNitro } from "./internal/migrate-on-deploy.ts"
 import { resolveConfigValue, withConfigValueFallback } from "./config-value.ts"
@@ -283,7 +283,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
         // CLI discovery also runs readiness hooks before its Provision Steps can create those resources.
         const building = !nuxtOptions.dev && !nuxtOptions._prepare && !nuxtOptions.vitehubCliDiscovery
         if (building && provider === "cloudflare" && d1?.unresolved && !findNitroConfigD1Binding(config, d1.bindingName)) {
-          throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases: [d1.unresolved.database], missing: "`database.databaseName`" })
+          throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ binding: d1.bindingName, databases: [d1.unresolved.database], missing: "`database.databaseName`" })
         }
         if (building && provider === "cloudflare" && d1?.d1Database && !d1.d1Database.database_id) {
           const hostD1Binding = findNitroConfigD1Binding(config, d1.bindingName)
@@ -372,7 +372,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
               if (hasRemoteDefinitionRuntime(runtime.databases[binding.database]!)) continue
               if (d1 && binding.binding === d1.bindingName && runtime.definitionDefaults.cloudflareProjections[binding.database]?.resource === "inherited" && findNitroConfigD1Binding(config, d1.bindingName)) continue
               if (!building) continue
-              throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases: [binding.database], missing: "`cloudflare.databaseName`" })
+              throw databaseErrorDiagnostics.DATABASE_MISSING_D1_RESOURCE({ databases: [binding.database], missing: "`cloudflare.databaseName`", unsetUrlEnv: unsetConnectionUrlEnv(runtime, [binding.database]) })
             }
             const bindings = d1Databases.filter(binding => !(d1 && binding.binding === d1.bindingName && runtime.definitionDefaults.cloudflareProjections.default?.resource === "inherited"))
             const wrangler = ensureRecord(ensureRecord(config, "cloudflare"), "wrangler")

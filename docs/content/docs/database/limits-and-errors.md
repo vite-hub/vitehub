@@ -293,7 +293,11 @@ A Database Definition still uses `config.ts`. The Database `<name>` is now `serv
 
 ### DATABASE_MISSING_D1_RESOURCE
 
-D1 output needs the database name at build time. Set `cloudflare.databaseName`, or `database.databaseName` in the Nuxt module options. The database id is optional: without `cloudflare.databaseId` or provision state, the build writes the binding without `database_id`, and `vitehub deploy` or `vitehub provision run --host cloudflare` creates the database. To create it yourself, read [Create the D1 database](/docs/guides/cloudflare-d1#create-the-d1-database). For values known only at runtime, use D1 HTTP or a remote libSQL connection.
+D1 output needs the database name at build time. To set the name explicitly, use `cloudflare.databaseName`, or `database.databaseName` in the Nuxt module options. The database ID is optional: without an ID or provision state, the build writes the binding without `database_id`, and `vitehub deploy` or `vitehub provision run --host cloudflare` creates the database. To create it yourself, read [Create the D1 database](/docs/guides/cloudflare-d1#create-the-d1-database).
+
+To use libSQL instead of a D1 resource, the Cloudflare build must see a remote `connection.url`. Set its variable, such as `TURSO_DATABASE_URL`, in the shell that runs the build. The error names the unset URL variables for each affected Database. This validation does not decide whether the build includes the libSQL client. The build does not copy the env URL into the output. For values known only at runtime, use D1 HTTP.
+
+A separate Nuxt module D1 binding still needs a database name even if a Database has a remote URL. A Nuxt app with no Database Definition defaults to `<deployment>-db` when it selects D1 without a name, ID, or existing binding. If you do not need the separate binding, remove the module's D1 settings and configure the connection in a Database Definition.
 
 ### DATABASE_MIXED_DEFINITIONS
 

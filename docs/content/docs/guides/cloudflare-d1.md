@@ -28,7 +28,7 @@ stops with `SETUP_DEPLOY_D1_DATABASE_ID_MISSING` when a D1 binding that
 ViteHub manages has no ID.
 
 Create a new database with Wrangler, and note the name and the `database_id`
-in the output:
+in the output. With pnpm 11 or later, first [set the Wrangler builds in `allowBuilds`](/docs/frameworks-hosts/cloudflare#install-wrangler).
 
 ```bash [Terminal]
 pnpm add -D wrangler
