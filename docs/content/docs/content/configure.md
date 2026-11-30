@@ -572,6 +572,8 @@ await renderContentHtml(guide, {
 })
 ```
 
+The HTML is sanitized, so you can send it in a `Response` or put it in `v-html` when authors are not trusted. `renderContentHtml()` removes `script`, `style`, `iframe`, `object`, `embed`, and other active elements, such as an author's `::script`, every `on*` event handler attribute, and `javascript:`, `vbscript:`, and non-image `data:` URLs. Raw HTML in Markdown does not render. Your `components` renderers are app code, so their output is not sanitized. Pass `sanitize: false` only for documents that you trust.
+
 An unknown component renders as an element with its tag name. Pass a document from `content.get(path)` or from a collection's `get(id)`, which returns the same `nodes` for the draft or the published version. `list()` items have no `nodes`, so `renderContentHtml()` throws `CONTENT_RENDER_NODES_MISSING` for them.
 
 Frontmatter is the document's data, not its body, so neither renderer draws it. To show the Comark UI properties box (`status`, `pr`, `author`, `date`, `tags`), write `::properties` where it goes.

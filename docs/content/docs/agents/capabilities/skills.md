@@ -14,7 +14,7 @@ A Skill for one Agent needs no Capability. See [Bundle Skills with one Agent](#b
 ## Configure a Skill
 
 ::copy-prompt
-Bundle a Skill with an Agent in this app by using an Agent folder and putting `skills/<name>/SKILL.md` next to its `agent.ts` or `index.ts` entry, without adding `skills()`. Follow https://vitehub.dev/docs/agents/capabilities/skills#configure-a-skill
+Give an Agent of this app a Skill with the `skills()` Capability, and keep its other Capabilities. Follow https://vitehub.dev/docs/agents/capabilities/skills#configure-a-skill
 ::
 
 The default path is `skills/SKILL.md`. Pass `path` for another location.
@@ -60,6 +60,10 @@ export default defineAgent({
 For more Skills, give each extra `skills()` call a unique `id` starting with `skills.`, such as `skills.browser`. Duplicate ids fail at definition time. Inspection uses the `skills` id or `skills.` prefix to check instruction coverage.
 
 ## Bundle Skills with one Agent
+
+::copy-prompt
+Bundle a Skill with an Agent in this app by using an Agent folder and putting `skills/<name>/SKILL.md` next to its `agent.ts` or `index.ts` entry, without adding `skills()`. Follow https://vitehub.dev/docs/agents/capabilities/skills#bundle-skills-with-one-agent
+::
 
 A Skill owned by one Agent does not need this Capability. Make the Agent a folder with an `agent.ts`, `agent.js`, `index.ts`, or `index.js` entry file (`c` and `m` variants work), and put `skills/` next to it. ViteHub finds and materializes those files. A flat file such as `server/agents/support.ts` does not.
 
