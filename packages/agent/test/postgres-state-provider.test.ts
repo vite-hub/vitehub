@@ -7,7 +7,8 @@ import postgres from "postgres"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { defineDatabase } from "../../database/src/definition.ts"
-import { createDevPostgresDatabase } from "../../database/src/runtime/pglite.ts"
+import { withDevPglite } from "../../database/src/runtime/pglite.ts"
+import { createPostgresDatabase } from "../../database/src/runtime/postgres.ts"
 import { POSTGRES_STATE_DATABASE_NOW } from "../src/internal/state-database-clock.ts"
 import { createPostgresAgentState } from "../src/state/postgres.ts"
 import { describeAgentStateBehavior, webhookDelivery } from "./support/agent-state-suite.ts"
@@ -15,6 +16,7 @@ import { describeAgentStateBehavior, webhookDelivery } from "./support/agent-sta
 import type { AgentStateFixture } from "./support/agent-state-suite.ts"
 import type { SqliteAgentStateRow } from "../src/state/sqlite.ts"
 
+const createDevPostgresDatabase = withDevPglite(createPostgresDatabase)
 const { useDatabase } = vi.hoisted(() => ({ useDatabase: vi.fn() }))
 vi.mock("@vite-hub/database", () => ({ useDatabase }))
 
@@ -69,7 +71,7 @@ describe("Postgres Agent State on PGlite", () => {
   beforeAll(async () => {
     dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-state-pglite-"))
     const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
-    const db = await createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+    const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
     pglite = Reflect.get(db, "$client")
   })
 
@@ -315,7 +317,7 @@ describe("Agent State in a ViteHub Database", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-state-database-"))
     try {
       const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
-      const db = await createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+      const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
       useDatabase.mockReturnValue({ db })
       const { createDatabaseAgentState } = await import("../src/state/postgres.ts")
       const state = createDatabaseAgentState()

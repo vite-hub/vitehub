@@ -23,7 +23,7 @@ import { setupExitCodes, type SetupFailure, setupFailure, writeSetupError, write
 import { checkDeployEnv, hostEnvs } from "./env.ts"
 import { addSetupLink, ensureViteHubGitignore, hostRequired, readSetupLinks, selectSetupLink, writeSeparateResourcesNote } from "./link.ts"
 import { readSetupProject } from "./project.ts"
-import { setupStatus } from "./status.ts"
+import { setupStatus, shellQuote } from "./status.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { HostCredentials } from "@vite-hub/internal/host-credentials"
@@ -299,6 +299,7 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
   if (args.build) await build(project, host, context)
   const output = await readBuildOutput(project.root, host)
   const projectName = link?.project.name ?? output.identityName
+  if (!args.temporary && link && output.identityName && output.identityName !== link.project.name) writeLinkedNameNote(context, host, link, output.identityName)
   if (!projectName) throw setupFailure(cliErrorDiagnostics.SETUP_LINK_NAME_REQUIRED(), setupExitCodes.inputNeeded, { missing: [{ field: "project" }], rerun: "vitehub link --project <name>" })
   const deployLink = host === "vercel" && !args.temporary ? await vercelDeployLink(project.root, projectName, link, context.env) : link
   const secrets = credentials.ok ? [credentials.token] : []
@@ -371,6 +372,18 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
   const final = indexNow ? { ...pushed, indexNow } : pushed
   if (args.json) writeSetupJson(context, final)
   return setupExitCodes.done
+}
+
+function writeLinkedNameNote(context: Pick<ViteHubCliContext, "stderr">, host: DeployHost, link: SetupLink, built: string): void {
+  const linked = JSON.stringify(link.project.name)
+  const buildName = JSON.stringify(built)
+  const selector = { cloudflare: "account-id", deno: "organization", netlify: "team-slug", vercel: "team-id" }[host]
+  const account = host === "netlify" ? undefined : link.account?.id
+  const placeholder = `<${selector}>`
+  const command = `vitehub link --host ${host} --project ${shellQuote(built)} --account ${account ? shellQuote(account) : placeholder}${host === "deno" ? "" : " --create"}`
+  const chooseAccount = account ? "" : ` Replace ${placeholder} with the ${host} ${selector.replaceAll("-", " ")} you want to use.`
+  const createFirst = host === "deno" ? "create the app in Deno Deploy first, then " : ""
+  context.stderr.write(`[vitehub] Deploying to the ${host} project ${linked} of .vitehub/link.json. The build names the app ${buildName}, but the link wins. To deploy to ${buildName}, ${createFirst}run \`${command}\` and deploy again.${chooseAccount} To keep ${linked}, set \`name: ${linked}\` in the ViteHub options.\n`)
 }
 
 async function deployConsole(step: DeployConsole, initial: DeployResult, options: { context: ViteHubCliContext, deployContext: DeployContext, host: DeployHost, onHost: ReadonlySet<string>, projectName: string }) {
