@@ -65,6 +65,10 @@ The app refuses a token for another app, for another browser, of another kind, a
 
 ## Link to the Console
 
+::copy-prompt
+Use `hostedConsoleUrl()` from `vite-hub/runtime` where this app links to one of its Console pages. Follow https://vitehub.dev/docs/console/site-access#link-to-the-console
+::
+
 ```ts
 import { hostedConsoleUrl } from 'vite-hub/runtime'
 
@@ -100,6 +104,10 @@ The pill shows only when the page has a hint: `?vitehub` in the URL, the `vitehu
 When you set `vitehub({ publicUrl })`, a build shows the pill only on that origin. Another hostname of the same deployment, such as a domain that serves user uploads, gets no pill, and `/_vitehub` and the page tools route answer `404` there. Other ViteHub routes, such as `/_vitehub/rpc`, Realtime, Channels, and webhooks, answer on every hostname. A `localhost` or `127.0.0.1` host and a development server always get the pill.
 
 ### Content Security Policy
+
+::copy-prompt
+Add the Console origin from `console.url` to the `script-src` of this app's Content Security Policy, unless the policy uses a nonce. Follow https://vitehub.dev/docs/console/site-access#content-security-policy
+::
 
 The configured Console serves the segment script at `/page/<version>/page-tool.js`. The app serves no Console file. If your Content Security Policy uses an origin list, add the origin from `console.url` to `script-src`. For the default Console:
 
