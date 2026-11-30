@@ -5,7 +5,7 @@ import { syncPushBytes, syncPushLimit } from "../protocol.ts"
 import { isProvisionalAccount, knownAccount } from "./account.ts"
 import { addedWrites, applyQueueChange, applyRowChange, storageLost } from "./storage.ts"
 import { SyncError } from "./types.ts"
-import { buildView, clientError, generationOf, isActive, isOwnFailure, isPull, keyColumnOf, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readError, toMutation, toWireError, whereKey } from "./view.ts"
+import { buildView, clientError, generationOf, isActive, isOwnFailure, isPull, keyColumnOf, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readAnswerError, retryAfterOf, toMutation, toWireError, whereKey } from "./view.ts"
 
 import type { SyncKey, SyncPullResponse, SyncPushRequest, SyncPushResponse, SyncRow, SyncValues } from "../protocol.ts"
 import type { SyncEnvironment } from "./environment.ts"
@@ -74,7 +74,7 @@ interface SyncStoreWithReset<TRow, TArgs = Record<string, unknown>> extends Sync
   addActions: (actions: Record<string, SyncOptimisticAction | undefined>) => void
 }
 
-type Answer = { ok: true, body: unknown, response: Response } | { ok: false, error: SyncError }
+type Answer = { ok: true, body: unknown, response: Response } | { ok: false, error: SyncError, retryAfter?: number }
 
 interface PendingWrite {
   key: SyncKey
@@ -758,7 +758,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     wantPull = true
   }
 
-  function fail(reason: SyncError): false {
+  function fail(reason: SyncError, retryAfter?: number): false {
     error = reason
     status = reason.code === "SYNC_NETWORK" ? "offline" : "error"
     wantPull = true
@@ -767,7 +767,8 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       cancelRetry = environment.schedule(() => {
         cancelRetry = undefined
         void schedule(true)
-      }, backoffDelay(attempt++, environment.random()))
+      }, retryAfter ?? backoffDelay(attempt, environment.random()))
+      attempt++
     }
     publish()
     return false
@@ -788,7 +789,10 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       return { ok: false, error: clientError(syncErrors.SYNC_NETWORK()) }
     }
     const body: unknown = await response.json().catch(() => undefined)
-    if (!response.ok) return { ok: false, error: readError(response.status, body) }
+    if (!response.ok) {
+      const retryAfter = retryAfterOf(response.headers.get("retry-after"), Date.now())
+      return { ok: false, error: readAnswerError(response.status, body), ...(retryAfter === undefined ? {} : { retryAfter }) }
+    }
     return { ok: true, body, response }
   }
 
@@ -814,7 +818,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       const sentAfter = freshSnapshot ? undefined : meta?.after
       const claim = writes.some(write => isProvisionalAccount(write.account))
       const answer = await request(`${url}${pullQuery(claim)}`, { method: "GET", headers: { accept: "application/json" } })
-      if (!answer.ok) return fail(answer.error)
+      if (!answer.ok) return fail(answer.error, answer.retryAfter)
       if (!isPull(answer.body)) return fail(clientError(syncErrors.SYNC_SERVER_ERROR({ message: "The Sync route answered without a pull." })))
       if (ignoredPage(sentAfter, answer.body)) {
         freshSnapshot = true
@@ -871,7 +875,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
         if (!(await pull())) return false
         return meta?.account === sentMeta.account ? fail(reason) : true
       }
-      if (isRetryable(reason) || reason.code === "SYNC_UNAUTHORIZED" || reason.code === "SYNC_FORBIDDEN") return fail(reason)
+      if (isRetryable(reason) || reason.code === "SYNC_UNAUTHORIZED" || reason.code === "SYNC_FORBIDDEN") return fail(reason, answer.retryAfter)
       // The server refused the request itself, so sending it again gives the same answer.
       await commit({ update: sent.map(write => ({ ...write, error: toWireError(reason) })) })
       return true

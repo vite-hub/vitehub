@@ -401,6 +401,21 @@ function readError(status: number, body: unknown): SyncError {
   return new SyncError(known, typeof message === "string" ? message : `The Sync route answered ${status}.`, { status, ...(issues ? { issues } : {}), ...(typeof fix === "string" ? { fix } : {}) })
 }
 
+function readAnswerError(status: number, body: unknown): SyncError {
+  const error = readError(status, body)
+  if (error.code !== "SYNC_BAD_REQUEST" || isWireCode(Reflect.get(Object(body), "code"))) return error
+  return new SyncError("SYNC_SERVER_ERROR", error.message, { status, fix: syncErrors.SYNC_SERVER_ERROR({ message: error.message }).fix })
+}
+
+function retryAfterOf(header: string | null, now: number): number | undefined {
+  if (!header) return undefined
+  const trimmed = header.trim()
+  const ms = /^\d+$/.test(trimmed) ? Number(trimmed) * 1000 : Date.parse(trimmed) - now
+  return Number.isNaN(ms) ? undefined : Math.min(Math.max(ms, 0), maxRetryAfter)
+}
+
+const maxRetryAfter = 3_600_000
+
 /** A `SyncError` for a code that the client makes, with the why and fix of the catalog. */
 function clientError(diagnostic: { code: SyncClientErrorCode, message: string, fix?: string | undefined }): SyncError {
   return new SyncError(diagnostic.code, diagnostic.message, diagnostic.fix ? { fix: diagnostic.fix } : {})
@@ -412,5 +427,5 @@ function toWireError(error: SyncError): SyncWireError {
   return { code, message: error.message, ...(error.issues ? { issues: error.issues } : {}) }
 }
 
-export { buildView, cleanWhere, clientError, generationOf, insertedRow, isActive, isOwnFailure, isPull, keyColumnOf, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readError, singleValues, toMutation, toWireError, whereKey }
+export { buildView, cleanWhere, clientError, generationOf, insertedRow, isActive, isOwnFailure, isPull, keyColumnOf, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readAnswerError, readError, retryAfterOf, singleValues, toMutation, toWireError, whereKey }
 export type { SyncLinkedWrite, SyncView, SyncViewContext, SyncViewPage }
