@@ -9,6 +9,11 @@ export function nitroWorkerUnavailable(mode: Mode, response: Response): boolean 
   return mode.endsWith("-dev") && response.status === 503 && response.headers.get("refresh") === "3"
 }
 
+async function nitroRebuildDroppedRequest(mode: Mode, response: Response): Promise<boolean> {
+  if (!mode.endsWith("-dev") || response.status !== 500) return false
+  return (await response.clone().text()).includes('"socket hang up"')
+}
+
 export interface ProbeContext {
   appDir: string
   mode: Mode
@@ -27,10 +32,12 @@ export function withNitroReadiness(mode: Mode, fetch: ProbeContext["fetch"], { r
 }
 
 export async function retryUnavailableNitroWorker(mode: Mode, request: () => Promise<Response>): Promise<Response> {
-  const deadline = Date.now() + 30_000
+  let retryDeadline: number | undefined
   for (;;) {
     const response = await request()
-    if (!nitroWorkerUnavailable(mode, response) || Date.now() >= deadline) return response
+    retryDeadline ??= Date.now() + 30_000
+    if (Date.now() >= retryDeadline) return response
+    if (!nitroWorkerUnavailable(mode, response) && !await nitroRebuildDroppedRequest(mode, response)) return response
     await response.body?.cancel()
     await new Promise(resolve => setTimeout(resolve, 500))
   }
