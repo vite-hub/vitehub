@@ -94,7 +94,9 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
       Binding: async (node, state, parent) => {
         if (typeof node[1][":value"] === "string") assertBindingRoot(node[1][":value"], renderDataScope(renderData(state)))
         rejectLinkDestinationBinding(node, parent, bindingPositions)
-        return state.one(resolveScalarTemplateBinding(node[1], renderData(state)), state, parent, true)
+        const value = resolveScalarTemplateBinding(node[1], renderData(state))
+        if (state.context.link !== true && !(parent?.[1].$?.html === 1 && parent[1].$?.block === 1) && isAutolinkUrl(value)) return `<${value}>`
+        return state.one(value, state, parent, true)
       },
       If: async (node, state, parent) => {
         const { branches, after } = conditionalBranches(node)
@@ -165,9 +167,9 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
         const href = Object.hasOwn(node[1], ":href")
           ? await safeLinkDestination(resolveScalarTemplateBinding({ ":value": node[1][":href"] }, renderData(state)), String(node[1][":href"]))
           : authoredHtml ? sanitized.href : undefined
-        if (href === undefined) return await state.handlers.a!(node, state, parent)
+        if (href === undefined) return await renderLink(node, state, parent)
         // SAFETY: Preserve the element tag and children, replacing only its resolved attributes.
-        return await state.handlers.a!([node[0], { ...sanitized, href }, ...node.slice(2)] as ElementNode, state, parent)
+        return await renderLink([node[0], { ...sanitized, href }, ...node.slice(2)] as ElementNode, state, parent)
       },
       Img: async (node, state, parent) => {
         rejectBoundEventHandlers(node[1])
@@ -180,6 +182,20 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
       },
     },
   })).trim())
+}
+
+function isAutolinkUrl(value: string): boolean {
+  return /^(?:(?:https?|ftp):\/\/|mailto:)[^\s<>\\|]+$/i.test(value) && URL.canParse(value)
+}
+
+async function renderLink(node: ElementNode, state: State, parent: ElementNode | undefined): Promise<string> {
+  const revert = state.applyContext({ link: true })
+  try {
+    return await state.handlers.a!(node, state, parent)
+  }
+  finally {
+    state.applyContext(revert)
+  }
 }
 
 function rejectLinkDestinationBinding(node: ElementNode, parent: ElementNode | undefined, positions: WeakMap<ElementNode, Map<ElementNode, number>>): void {

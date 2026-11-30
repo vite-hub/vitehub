@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto"
+
 import { describe, expect, it } from "vitest"
 import { renderEmailMarkdown } from "../src/markdown.ts"
 
@@ -87,6 +89,30 @@ describe("renderEmailMarkdown", () => {
     })).resolves.toEqual({
       html: "<p><a href=\"web+demo://host/folder%5Citem\">Open item</a></p>",
       text: "[Open item](web+demo://host/folder%5Citem)",
+    })
+  })
+
+  it("prints a whole URL as a link that keeps every random token", async () => {
+    const tokens = Array.from({ length: 1000 }, (_, index) => index % 2
+      ? [randomBytes(36), randomBytes(120), randomBytes(32)].map(part => part.toString("base64url")).join(".")
+      : randomBytes(32).toString("base64url"))
+    const broken: string[] = []
+    for (const token of tokens) {
+      const url = `https://app.example.com/reset?token=${token}`
+      const { html, text } = await renderEmailMarkdown("Reset your password: {{ data.url }}", { data: { url } })
+      const href = html.match(/href="([^"]*)"/)?.[1]?.replaceAll("&amp;", "&")
+      const printed = text.match(/https:\/\/[^\s<>]+/)?.[0]
+      if (!href || new URL(href).searchParams.get("token") !== token || !printed || new URL(printed).searchParams.get("token") !== token) broken.push(token)
+    }
+    expect(broken).toEqual([])
+  })
+
+  it("prints a whole URL as an autolink", async () => {
+    await expect(renderEmailMarkdown("Reset your password: {{ data.url }}", {
+      data: { url: "https://app.example.com/reset?token=abc_-def" },
+    })).resolves.toEqual({
+      html: "<p>Reset your password: <a href=\"https://app.example.com/reset?token=abc_-def\">https://app.example.com/reset?token=abc_-def</a></p>",
+      text: "Reset your password: <https://app.example.com/reset?token=abc_-def>",
     })
   })
 
