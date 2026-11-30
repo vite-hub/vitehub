@@ -6,7 +6,7 @@ navigation.order: 4
 icon: i-lucide-code
 ---
 
-`vite-hub/device` has the functions of the device. `vite-hub/device/vue` has `useStoredData()` and `useStoredFetch()`. Both run in the browser. On the server, they store nothing. In Nuxt, the [ViteHub module](#nuxt) opens the device and auto-imports them.
+The device keeps server answers in the browser so they can show while a fresh request runs. `vite-hub/device` opens it, names its account, clears it, and inspects it. `vite-hub/device/vue` has `useStoredData()` and `useStoredFetch()`. Both run in the browser. On the server, they store nothing. In Nuxt, the [ViteHub module](#nuxt) opens the device and auto-imports them.
 
 ## `openDevice()`
 

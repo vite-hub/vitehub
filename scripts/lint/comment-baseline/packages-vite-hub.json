@@ -395,7 +395,6 @@
   "packages/vite-hub/test/console-startup-graph.test.ts": 5,
   "packages/vite-hub/test/console-state.test.ts": 3,
   "packages/vite-hub/test/console-status.test.ts": 1,
-  "packages/vite-hub/test/console-stored-boot.test.ts": 29,
   "packages/vite-hub/test/console-text-contrast.test.ts": 3,
   "packages/vite-hub/test/console-time.test.ts": 3,
   "packages/vite-hub/test/console-url-filters.test.ts": 1,

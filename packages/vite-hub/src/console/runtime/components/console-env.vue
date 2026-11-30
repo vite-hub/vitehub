@@ -188,6 +188,7 @@ onBeforeUnmount(() => request?.abort());
           <Button
             data-variant="ghost"
             data-size="sm"
+            data-compact
             :disabled="loading || checking"
             :aria-busy="checking || undefined"
             @click="refresh()"
