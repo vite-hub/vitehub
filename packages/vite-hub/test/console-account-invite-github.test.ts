@@ -69,11 +69,11 @@ describe("Invitations on a Console without GitHub sign-in", () => {
     const { promise, resolve } = deferredMethods()
     state.methods = promise
     const wrapper = await render(Team)
-    expect(wrapper.get("form").text()).toContain("Create invite link")
+    expect(wrapper.get("form button[type=submit]").attributes("disabled")).toBeUndefined()
     expect(wrapper.text()).not.toContain("Use their GitHub email.")
     resolve({ github: false })
     await flushPromises()
-    expect(wrapper.get("form").text()).toContain("Create invite link")
+    expect(wrapper.get("form button[type=submit]").attributes("disabled")).toBeUndefined()
     expect(wrapper.text()).toContain("Use the email on their existing Console account.")
     wrapper.unmount()
   })
@@ -110,7 +110,7 @@ describe("Invitations on a Console without GitHub sign-in", () => {
     const wrapper = await render(SignIn, { invitation: "invite" })
     expect(wrapper.text()).toContain("Sign in with a passkey")
     expect(wrapper.text()).toContain("already has the invited email")
-    expect(wrapper.text()).not.toContain("Create an account with a passkey")
+    expect(wrapper.text()).not.toContain("Create account")
     wrapper.unmount()
   })
 
