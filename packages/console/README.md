@@ -126,7 +126,8 @@ The contract with an app's page tools loader:
 | Variable | Use |
 | --- | --- |
 | `BETTER_AUTH_SECRET` | The key that signs sessions, at least 32 characters. |
-| `VITEHUB_CONSOLE_PUBLIC_URL` | Build-time public URL of this Console, such as `https://console.example.com`. Required on Node (including Docker) to accept signed calls through a Console link. Rebuild and redeploy when it changes. `BETTER_AUTH_URL` alone does not configure this origin. |
+| `BETTER_AUTH_URL` | The supplied Compose file requires this variable. Set it to the public URL. Plain Node and Vercel do not need it for sign-in. |
+| `VITEHUB_CONSOLE_PUBLIC_URL` | Build-time public URL of this Console, such as `https://console.example.com`. Sign-in uses this URL when set and the request origin otherwise. Required on Node (including Docker) to accept signed calls through a Console link. Rebuild and redeploy when it changes. `BETTER_AUTH_URL` does not configure this origin. |
 | `VITEHUB_CONSOLE_SECRET` | The key that encrypts the private keys of the project links, at least 32 characters. Create it with `openssl rand -hex 32`. If it changes, the Console cannot open the keys, and teams must link their projects again. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Optional. GitHub sign-in. |
 | `VITEHUB_CONSOLE_ALLOW_PRIVATE` | `true` lets the Console link private addresses, such as `localhost`, `10.0.0.8`, or `*.internal`. Off by default, so a person who links a project cannot make the Console fetch an address in its own network. The check reads the host name: a public name that resolves to a private address passes it. |
@@ -135,6 +136,7 @@ The contract with an app's page tools loader:
 | `VITEHUB_CONSOLE_ENV_KEY` | The 32-byte key that encrypts env values, as base64 or 64 hex digits. Required when `VITEHUB_CONSOLE_ENV_VALUES` is `1`, unless `VITEHUB_CONSOLE_ENV_KEYS` is set. |
 | `VITEHUB_CONSOLE_ENV_KEYS` | Optional. In place of `VITEHUB_CONSOLE_ENV_KEY` during a rotation: comma-separated keys, the current key first. See [Rotate the env key](#rotate-the-env-key). |
 | `VITEHUB_CONSOLE_KEY_<NAME>` | Optional. The public key of a link to this Console from a Console, such as itself. See [Link the Console to itself](#link-the-console-to-itself). |
+| `PORT`, `HOST` | Optional, Node only. The port and the address that `node .output/server/index.mjs` listens on. The defaults are `3000` and all addresses. The Docker image sets `PORT=3000` and `HOST=0.0.0.0`. |
 
 ## Link the Console to itself
 
@@ -197,7 +199,7 @@ Other paths answer with the Console page, built by `pnpm --filter vite-hub build
 
 | Host | Database | Limits |
 | --- | --- | --- |
-| VPS (Node, Docker) | SQLite in `/data`, migrated when the server starts | You run TLS, such as Caddy. It can link apps on a private network with `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. |
+| VPS (Node, with or without Docker) | SQLite in `/data` with Docker, or under `VITEHUB_DATA_DIR` with plain Node. The server runs migrations at start. | You run TLS, such as Caddy. It can link apps on a private network with `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. |
 | Cloudflare Workers | D1 | Cannot reach private addresses. The build sets `global_fetch_strictly_public`, without which a Worker that fetches another Worker on the same zone gets error 1042. |
 | Vercel | Hosted libSQL, such as Turso from the Vercel Marketplace | Request bodies stop at 4.5 MB, so Blob and Media uploads above that fail through the Console. Cannot reach private addresses. |
 
@@ -219,7 +221,24 @@ export BETTER_AUTH_URL=https://console.example.com BETTER_AUTH_SECRET=$(openssl 
 docker compose up -d --build
 ```
 
-Keep `VITEHUB_CONSOLE_SECRET` in a password manager: without it, the Console cannot open the private keys of the project links. The `console-data` volume holds the database. Without Docker, run `node .output/server/index.mjs` with the same variables. The build writes the database path, so build with the `VITEHUB_DATA_DIR` that the server uses.
+Keep `VITEHUB_CONSOLE_SECRET` in a password manager: without it, the Console cannot open the private keys of the project links. The `console-data` volume holds the database. The build writes the database path, so build with the `VITEHUB_DATA_DIR` that the server uses.
+
+### VPS without Docker
+
+Before you build, create a persistent directory for SQLite, such as `/var/lib/vitehub-console`. The Console service user must be able to write there. Set `VITEHUB_DATA_DIR` to that path at build time. The server runs the migrations when it starts.
+
+Set `VITEHUB_CONSOLE_PUBLIC_URL` to the URL that people open. Put a TLS proxy such as Caddy in front of the Console and send traffic to `127.0.0.1:3000`.
+
+Create each secret with `openssl rand -hex 32`, save it, and set `BETTER_AUTH_SECRET` and `VITEHUB_CONSOLE_SECRET` in your shell before you run these commands. Reuse the same secrets when you restart the Console.
+
+```sh
+VITEHUB_CONSOLE_PUBLIC_URL=https://console.example.com VITEHUB_DATA_DIR=/var/lib/vitehub-console vp build &&
+BETTER_AUTH_SECRET="${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET first}" \
+VITEHUB_CONSOLE_SECRET="${VITEHUB_CONSOLE_SECRET:?Set VITEHUB_CONSOLE_SECRET first}" \
+PORT=3000 HOST=127.0.0.1 node .output/server/index.mjs
+```
+
+To try it on your computer, build with `VITEHUB_CONSOLE_PUBLIC_URL=http://localhost:4795` and omit `VITEHUB_DATA_DIR` to use the default `.data` directory in the writable Console checkout. Start with `PORT=4795`. Add `VITEHUB_CONSOLE_ALLOW_PRIVATE=true` at start to link apps that run on your computer.
 
 ### Cloudflare
 
@@ -238,7 +257,7 @@ Add a Turso database from the Vercel Marketplace to the project, so the project 
 ```sh
 VITEHUB_HOST=vercel TURSO_DATABASE_URL=... TURSO_AUTH_TOKEN=... vitehub database migrate
 VITEHUB_HOST=vercel vp build
-vercel env add VITEHUB_CONSOLE_SECRET    # and BETTER_AUTH_SECRET, BETTER_AUTH_URL, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET
+vercel env add VITEHUB_CONSOLE_SECRET    # and BETTER_AUTH_SECRET, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET
 vercel deploy --prebuilt --prod
 ```
 

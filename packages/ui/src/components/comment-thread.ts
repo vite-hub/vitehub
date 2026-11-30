@@ -21,6 +21,7 @@ import { CommentComposer, type CommentComposerSize, type CommentComposerSlots, t
 import { Markdown } from "./markdown.ts";
 import { Marker, MarkerContent } from "./marker.ts";
 import { MotionList } from "./motion-list.ts";
+import type { MotionRenderProps } from "./motion.ts";
 import { RelativeTime } from "./relative-time.ts";
 import { useUIComponent } from "../internal/nuxt-ui.ts";
 import { useViteHubUIIcons } from "../config.ts";
@@ -130,7 +131,7 @@ function attachmentList(message: CommentMessage, url: CommentAttachmentUrl | und
       ? h(AttachmentGroup, { "data-slot": "comment-reply-attachments" }, () =>
           files.map((item) =>
             h(Attachment, { key: item.key, size: "xs" }, () => [
-              h(AttachmentMedia, { variant: "icon" }, () => h(icon, { name: fileIcon })),
+              h(AttachmentMedia, { kind: "icon" }, () => h(icon, { name: fileIcon })),
               h(AttachmentContent, () =>
                 h(AttachmentTitle, () => (item.href ? h("a", { href: item.href, rel: "noreferrer", target: "_blank" }, item.name) : item.name)),
               ),
@@ -539,7 +540,8 @@ export const CommentThread = defineComponent({
             }),
             back ? null : h(UButton, { "aria-label": "Close", color: "neutral", icon: icons.value.close, onClick: close, size: "xs", variant: "ghost" }),
           ]),
-          h(MotionList, { "data-slot": "comment-thread-messages" }, () => [
+          // The list keeps the slot name of the thread, so the render slot sets the element.
+          h(MotionList, null, { render: ({ props: list, children }: MotionRenderProps) => h("div", { ...list, "data-slot": "comment-thread-messages" }, [children]), default: () => [
             anchor,
             props.detached
               ? h("p", { "data-slot": "comment-thread-detached", role: "status" }, "The place of this comment is no longer on the page.")
@@ -564,7 +566,7 @@ export const CommentThread = defineComponent({
             ]),
             resolved && later.length === 0 ? resolvedMarker(thread) : null,
             slots.after ? h("div", { "data-slot": "comment-thread-after" }, slots.after({ thread })) : null,
-          ]),
+          ] }),
           !allowed("reply") && (failure.value ?? props.error)
             ? h("p", { role: "alert" }, failure.value ?? props.error)
             : null,
