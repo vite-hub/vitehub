@@ -52,7 +52,7 @@ describe("readForgeArchive", () => {
     expect(fixture.calls).toHaveLength(1)
   })
 
-  it("rejects with FORGE_R0010 when the archive is larger than maxBytes", async () => {
+  it("rejects with FORGE_ARCHIVE_TOO_LARGE when the archive is larger than maxBytes", async () => {
     const fixture = fixtureFetch([
       {
         request: { method: "GET", url: `https://api.github.com/repos/acme/app/tarball/${sha}` },
@@ -62,7 +62,7 @@ describe("readForgeArchive", () => {
     const provider = await forgeProvider({ forge: "github", token: "secret", fetch: fixture.fetch as typeof fetch })
 
     await expect(readForgeArchive(provider, repo(provider, "acme", "app"), { ref: sha, maxBytes: 10 })).rejects.toMatchObject({
-      code: "FORGE_R0010",
+      code: "FORGE_ARCHIVE_TOO_LARGE",
       message: expect.stringContaining("acme/app"),
       fix: expect.stringContaining("maxBytes"),
     })
@@ -85,7 +85,7 @@ describe("readForgeArchive", () => {
     const provider = await forgeProvider({ forge: "github", token: "secret", fetch: stream })
 
     await expect(readForgeArchive(provider, repo(provider, "acme", "app"), { ref: sha })).rejects.toMatchObject({
-      code: "FORGE_R0010",
+      code: "FORGE_ARCHIVE_TOO_LARGE",
       message: expect.stringContaining("larger than 64 MiB"),
     })
     expect(sent).toBeLessThanOrEqual(66)

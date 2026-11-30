@@ -31,7 +31,7 @@ export async function forgeArchive(provider: ForgeProvider, repo: RepoRef, optio
 export interface ReadForgeArchiveOptions {
   /** Branch, tag or commit sha. A branch or tag resolves to its commit first, so `commit` names the archived tree. */
   ref: string
-  /** The largest archive to read, compressed. Default: 64 MiB. A larger archive rejects with `FORGE_R0010`. */
+  /** The largest archive to read, compressed. Default: 64 MiB. A larger archive rejects with `FORGE_ARCHIVE_TOO_LARGE`. */
   maxBytes?: number
   signal?: AbortSignal
 }
@@ -58,9 +58,7 @@ export async function readForgeArchive(provider: ForgeProvider, repo: RepoRef, o
   const commit = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(options.ref)
     ? options.ref
     : await provider.contents.resolveRef(repo, options.ref, { signal: options.signal })
-  const tooLarge = () => forgeDiagnostics.FORGE_R0010({
-    message: `The archive of ${repo.owner}/${repo.name} at ${commit} is larger than ${formatBytes(maxBytes)} (\`maxBytes\`).`,
-  })
+  const tooLarge = () => forgeDiagnostics.FORGE_ARCHIVE_TOO_LARGE({ commit, limit: formatBytes(maxBytes), repo: `${repo.owner}/${repo.name}` })
   const reader = (await forgeArchive(provider, repo, { ref: commit, signal: options.signal })).getReader()
   const chunks: Uint8Array[] = []
   let size = 0
