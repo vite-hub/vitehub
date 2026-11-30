@@ -543,7 +543,8 @@ export interface ViteHubOptions {
    * Console links, GitHub activity links, telemetry session links, the Auth base URL, and Connections OAuth callbacks use it.
    * A function receives each discovered Agent name. Builds only; `vite dev` uses the request origin. When the build
    * sets none, the server reads `VITEHUB_PUBLIC_URL` when it runs, so one build, such as a Docker image, serves any URL.
-   * Server code reads it with `resolvePublicUrl()` from `vite-hub/runtime`. A string is also the default `--url` of
+   * Server code reads it with `resolvePublicUrl()` from `vite-hub/runtime`. Outside a request, it can fall back to
+   * `VERCEL_URL` in production and preview deployments. A string is also the default `--url` of
    * `vitehub channels sync` and `channels history`, and on the `cloudflare` host it adds the custom-domain route
    * unless the app configures Worker routing.
    */
@@ -1085,9 +1086,9 @@ function assertNoProviderKey(options: ViteHubOptions): void {
  */
 function buildRateLimitDriver(plan: DeploymentPlan, options: ViteHubOptions): { driver: "cloudflare" | "kv" | "memory", memoryFallback?: true } {
   const configured = options.rateLimit && options.rateLimit !== true ? options.rateLimit.driver : undefined
-  // Only Node has a KV store with a shared atomic increment that ViteHub selects. Cloudflare KV has none.
-  if (configured === "kv" && plan.host !== "node") {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: `[vitehub] rateLimit.driver "kv" works with the "node" host only. The "${plan.host}" host uses its own Rate Limit. Remove rateLimit.driver, or use the "node" host.` })
+  // Node and Vercel have a KV store with a shared atomic increment (Redis, Postgres, or Upstash). Cloudflare KV has none.
+  if (configured === "kv" && plan.host !== "node" && plan.host !== "vercel") {
+    throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: `[vitehub] rateLimit.driver "kv" works with the "node" and "vercel" hosts only. The "${plan.host}" host uses its own Rate Limit. Remove rateLimit.driver, or use the "node" or "vercel" host.` })
   }
   // An app that sets the driver chooses it itself, also when the host has another one.
   const explicit = explicitRateLimitDriver(options.rateLimit)
@@ -1599,6 +1600,12 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   // the one enabled by Connections) are provisioned and bound like explicit
   // D1 configurations.
   if (plan.host === "cloudflare" && options.database === true) options = { ...options, database: { driver: "cloudflare" } }
+  if (plan.host === "vercel" && options.rateLimit && !explicitRateLimitDriver(options.rateLimit)) {
+    if (options.kv === false) {
+      throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: "[vitehub] Rate Limit on the \"vercel\" host counts in KV, but kv is false. Remove kv: false, or set rateLimit.driver to \"memory\" for counts in one function instance only." })
+    }
+    if (!options.kv) options = { ...options, kv: true }
+  }
   if (options.agent && options.agent !== true && options.agent.runtime === "deno" && plan.host === "deno") {
     throw viteHubErrorDiagnostics.VITE_HUB_R0087({ message: "[vitehub] The \"deno\" host cannot deploy the Agent Deno runtime because its generated server is outside the deployed Nitro entrypoint. Use the host's Nitro runtime or compose an explicit Deno Agent deployment." })
   }
@@ -2004,8 +2011,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   }
   if (options.schedule) {
     plugins.push(requireOptionalOwner(ownerModules.scheduleVite, "schedule").hubSchedule({
-      // Vercel cron jobs and Deno.cron call entries outside the Nitro server.
-      ...(plan.host === "vercel" || plan.host === "deno" ? { providerOutput: "standalone" as const } : {}),
+      ...(plan.host === "deno" ? { providerOutput: "standalone" as const } : {}),
       ...scheduleOptionsForHost(plan.host, options.schedule),
       databaseImport: "vite-hub/database",
       importBase: "vite-hub/schedule",
