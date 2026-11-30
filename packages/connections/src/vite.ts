@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs"
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, posix, resolve, sep } from "node:path";
 
-import { env } from "@vite-hub/env";
+import { env } from "@vite-hub/env/vite";
 import { isPlainObject } from "@vite-hub/internal/object";
 import * as v from "valibot";
 
