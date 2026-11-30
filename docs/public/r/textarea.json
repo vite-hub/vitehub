@@ -5,7 +5,7 @@
   "title": "Textarea",
   "description": "A multi-line text field with the look of Input.",
   "dependencies": [
-    "@ui-sdk/vue@0.1.0-beta.19"
+    "@ui-sdk/vue@0.1.0-beta.20"
   ],
   "registryDependencies": [
     "@vitehub/core"
