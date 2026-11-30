@@ -237,10 +237,14 @@ describe("hubRealtime", () => {
     await mkdir(join(root, "server/realtime"), { recursive: true })
     await writeFile(join(root, "server/realtime/document.ts"), "export default {}\n")
     const { hubRealtime } = await import("../src/vite.ts")
-    const config = { root, environments: { nitro: { resolve: { noExternal: [/^nitro/] } } } } as Record<string, unknown>
-    const hook = hubRealtime({ driver: "memory" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
+    const plugin = hubRealtime({ driver: "memory" })
+    const config = { root } as Record<string, unknown>
+    const hook = plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>
+    const configEnvironment = plugin.configEnvironment as unknown as (name: string, config: Record<string, unknown>) => unknown
     await hook(config)
-    expect(config).toMatchObject({ environments: { nitro: { resolve: { noExternal: expect.arrayContaining([/^nitro/, "yjs", "y-protocols", "lib0", "@tiptap/y-tiptap"]) } } } })
+    expect(config).not.toHaveProperty("environments")
+    expect(configEnvironment("ssr", {})).toBeUndefined()
+    expect(configEnvironment("nitro", { resolve: { noExternal: [/^nitro/] } })).toMatchObject({ resolve: { noExternal: expect.arrayContaining(["yjs", "y-protocols", "lib0", "@tiptap/y-tiptap"]) } })
   })
 
   it("leaves unchanged generated files untouched, so a CLI command does not rebuild the running dev server", async () => {

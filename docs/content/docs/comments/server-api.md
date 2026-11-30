@@ -336,13 +336,13 @@ The overlay script is a static file at `/_vitehub/comments/assets/overlay.js`.
 `createRestTransport()` from `vite-hub/comments/client` is a [`CommentsTransport`](/docs/comments/operations/server-api#browser-transport) over these routes for your own UI. Unlike the RPC transport, it needs no Console access, so it serves guests and share-link readers.
 
 ```ts [app/comments.ts] fragment
-import { createCommentsClient, createRestTransport } from 'vite-hub/comments/client'
+import { createCommentsClient, createRestTransport, readCommentsGuest } from 'vite-hub/comments/client'
 
 const transport = createRestTransport({
   // A share link's token, which `identify` reads on the server. A function runs before each request.
   headers: () => ({ 'x-share-token': shareToken() }),
   // The name that a guest typed, when `authorize` lets anonymous people write.
-  guest: () => readGuest(),
+  guest: readCommentsGuest,
 })
 const client = createCommentsClient({ transport, user, query: { subject: { kind: 'doc', id: '42' } } })
 
@@ -354,9 +354,11 @@ const src = transport.attachmentUrl(thread.messages[0].attachments[0])
 | --- | --- | --- |
 | `base` | The page origin | App origin and mount, such as `/portal`. |
 | `headers` | None | Headers for each request, or a function that returns them. |
-| `guest` | None | `{ id, name }`, or a function that returns it, sent as guest headers. |
+| `guest` | None | `{ id, name }`, or a function that returns it, sent as guest headers. `readCommentsGuest` returns the guest that `saveCommentsGuest(name)` saved in this browser, the same one that the overlay uses. |
 | `credentials` | `same-origin` | Sends the session cookie. |
 | `fetch` | `globalThis.fetch` | For tests or a server. |
+
+`createCommentsClient()` without a `transport` uses `createRestTransport({ guest: readCommentsGuest })`.
 
 `files` in `create` and `reply` go to `POST /attachments` first, one request each, and their keys to `attachments`. To keep comments that are written offline, see [Write comments offline](/docs/comments/offline).
 

@@ -21,6 +21,7 @@ export async function resolveLocalTaskSandbox(config?: false | AgentSandboxTaskC
   if (process.platform === 'win32')
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_LOCAL_WINDOWS()
   return {
+    check: async () => {},
     provider: 'local',
     resolveSandbox: async requirements => await resolveRemoteSandboxRuntime(createTrustedHostRuntime(), requirements),
   }

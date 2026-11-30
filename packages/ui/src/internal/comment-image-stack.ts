@@ -1,5 +1,5 @@
 import { computed, defineComponent, h, onBeforeUnmount, onBeforeUpdate, onMounted, onUpdated, type PropType, ref } from "vue";
-import { RollNumber } from "../components/motion.ts";
+import { type MotionRenderProps, RollNumber } from "../components/motion.ts";
 import { useViteHubUIIcons } from "../config.ts";
 import { createMotionList, type MotionList } from "../motion/list.ts";
 import { travel } from "../motion/helpers/travel.ts";
@@ -187,7 +187,9 @@ export const CommentImageStack = defineComponent({
               ),
             ),
           ),
-          count > 1 ? h(RollNumber, { "aria-hidden": "true", "data-slot": "comment-image-stack-count", value: count }) : null,
+          count > 1
+            ? h(RollNumber, { value: count }, { render: ({ props: number, children }: MotionRenderProps) => h("span", { ...number, "aria-hidden": "true", "data-slot": "comment-image-stack-count" }, [children]) })
+            : null,
         ],
       );
     };

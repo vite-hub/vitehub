@@ -365,6 +365,10 @@ A runtime can combine read-only `sources` with `collections`. They share one nam
 
 ## Access
 
+::copy-prompt
+Add an `authorize` function to `defineContent()` in this app that decides who may read, edit, and publish. Follow https://vitehub.dev/docs/content/configure#access
+::
+
 `authorize` decides what a user may do. Every reader of published Content asks it for `read` on each request: `/api/content/**`, the [SEO routes](/docs/content/seo) except `/robots.txt`, and [preview URLs](/docs/content/preview). The [Console content editor](/docs/content/console) and the [Agent Capability](/docs/content/agent-capability) call it through `content.can()` for one collection. The Agent Capability passes the Auth user behind the Actor as `user`, and the Actor as `actor`.
 
 ```ts [server/content.ts] fragment
@@ -568,7 +572,13 @@ await renderContentHtml(guide, {
 })
 ```
 
+The HTML is sanitized, so you can send it in a `Response` or put it in `v-html` when authors are not trusted. `renderContentHtml()` removes `script`, `style`, `iframe`, `object`, `embed`, and other active elements, such as an author's `::script`, every `on*` event handler attribute, and `javascript:`, `vbscript:`, and non-image `data:` URLs. Raw HTML in Markdown does not render. Your `components` renderers are app code, so their output is not sanitized. Pass `sanitize: false` only for documents that you trust.
+
 An unknown component renders as an element with its tag name. Pass a document from `content.get(path)` or from a collection's `get(id)`, which returns the same `nodes` for the draft or the published version. `list()` items have no `nodes`, so `renderContentHtml()` throws `CONTENT_RENDER_NODES_MISSING` for them.
+
+Frontmatter is the document's data, not its body, so neither renderer draws it. To show the Comark UI properties box (`status`, `pr`, `author`, `date`, `tags`), write `::properties` where it goes.
+
+After upgrading from a version that inserted the box automatically, Content reparses documents instead of reusing entries from the old persistent cache. No manual refresh is needed.
 
 ### Migrate an existing Comark setup
 

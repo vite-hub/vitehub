@@ -319,6 +319,10 @@ With the framework distribution, import from `vite-hub/ui`. There is no separate
 
 Without Vue, `renderContentHtml(document)` renders a parsed document to an HTML string with the same Comark UI preset. Read the document with `content.get(path)` or `posts.get(id)` and check that it exists before rendering. The app does not import `@comark/html`.
 
+The HTML is sanitized, so it is safe for `v-html` and `innerHTML` with Markdown from authors that you do not trust. `renderContentHtml()` removes `script`, `style`, `iframe`, `object`, `embed`, and other active elements that an author writes as a component, such as `::script`, every `on*` event handler attribute, and `javascript:`, `vbscript:`, and non-image `data:` URLs. Raw HTML in Markdown does not render. Renderers in `components` and `transformNode` are app code and are not sanitized. Pass `sanitize: false` only for documents that you trust.
+
+Frontmatter stays out of the body: the Comark UI properties box shows only where a document writes `::properties`.
+
 Content bundles Comark UI's parser and editor implementation. The Tiptap packages of `@vite-hub/content/editor` are optional peers: an app that edits Content installs `@tiptap/core`, `@tiptap/pm`, `@tiptap/starter-kit`, `@tiptap/extension-image`, `@tiptap/extension-list`, and `@tiptap/extension-table`. In Node, the editor import gives `CONTENT_EDITOR_PACKAGES_MISSING` if an editor package is missing. A bundler can report the missing package at build time instead.
 
 Content leaves Vue to the UI package. Nuxt UI supplies the application's theme tokens; Nuxt UI Prose components are not needed. The preset's file include plugin stays off. Content leaves badge and chip images as URLs instead of downloading them during parsing. Icons and diagrams use Comark UI's default resolvers; override their plugins in `markdown.plugins` for an offline or private renderer.
