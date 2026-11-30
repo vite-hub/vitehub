@@ -351,6 +351,32 @@ describe("agent memory capability", () => {
     expect(files.get(".vitehub/memory/test.jsonl")?.trim().split("\n")).toHaveLength(2)
   })
 
+  it.each(["memory", "local"] as const)("keeps every memory of 5 parallel saves on a %s Workspace", async (driver) => {
+    const { mkdtemp, rm } = await import("node:fs/promises")
+    const { tmpdir } = await import("node:os")
+    const { join } = await import("node:path")
+    const { useWorkspace } = await import("@vite-hub/workspace")
+    const { registerWorkspace } = await import("@vite-hub/workspace/test")
+    const { workspaceJsonlMemoryStore } = await import("../src/capabilities.ts")
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-memory-"))
+    try {
+      const name = `agent-memory-${driver}`
+      registerWorkspace(name, { store: driver === "local" ? { driver, root, locks: "process" } : { driver } })
+      const workspace = useWorkspace(name, { mode: "write" })
+      const adapter = await workspaceJsonlMemoryStore().create({ workspace } as never)
+      const facts = ["one", "two", "three", "four", "five"].map(fact => `Fact ${fact}.`)
+
+      const saved = await Promise.all(facts.map(async content => await adapter.append({ content, kind: "semantic", scope: { agent: "support" }, store: "agent" })))
+
+      expect(saved.map(result => result.action)).toEqual(facts.map(() => "created"))
+      const found = await adapter.search({ limit: 10, query: "Fact", scope: { agent: "support" }, store: "agent" })
+      expect(found.items.map(item => item.snippet).sort()).toEqual([...facts].sort())
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
   it("reads a missing JSONL file as empty memory and fails on other read errors", async () => {
     const { workspaceJsonlMemoryStore } = await import("../src/capabilities.ts")
     const store = (error: Error) => workspaceJsonlMemoryStore().create({

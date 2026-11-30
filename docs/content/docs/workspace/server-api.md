@@ -75,6 +75,7 @@ When the model turn is cancelled, AI SDK tool cancellation reaches the Shell dri
 | --- | --- | --- |
 | `readFile(path, options?)` | `encoding?: 'utf8' \| 'binary'` | UTF-8 text by default. Binary reads return `Uint8Array`. |
 | `writeFile(path, content, options?)` | `mediaType?`, `metadata?` | Writes text or binary content, with optional file metadata. |
+| `appendFile(path, content)` | none | Adds text to the end of a file, and creates the file if it is missing. Calls that overlap keep every write: the append writes only if the file did not change since it was read, and reads again when it did. On a Store without conditional writes, such as Vercel Blob, only overlapping calls through the same Workspace object keep every write. |
 | `list(path?, options?)` | `recursive?: boolean` | Lists direct children or the full subtree. |
 | `glob(pattern, options?)` | `cwd?: string` | Matches one pattern or an array, from an optional directory. Returned paths stay relative to the Workspace root. |
 | `search(query)` | `pattern`, `cwd?`, `paths?`, `regex?`, `caseSensitive?`, `limit?` | Searches text. Default: case-insensitive literal pattern, limit `100`. |

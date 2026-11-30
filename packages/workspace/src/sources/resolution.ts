@@ -712,6 +712,7 @@ export async function createWorkspaceSourceResolutionFacade<Name extends Workspa
     }, sourceRequestExecution)
     writeWorkspace = attachWorkspaceSourceRequestExecution({
       name: resolvedDefinition.name,
+      capabilities: async () => await workspace.capabilities(),
       history: { ...workspace.history, ...history, commit: commitHistory },
       diff: workspace.diff,
       exists: writeFs.exists,
