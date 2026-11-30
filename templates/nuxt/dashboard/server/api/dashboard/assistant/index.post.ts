@@ -11,10 +11,7 @@ export default defineEventHandler(async (event) => {
   const { user } = await requireAuth(event)
   await requireRateLimit(event, "assistant", { key: user.id, limit: 10, window: "1m" })
   const { prompt } = await readValidatedBody(event, z.object({ prompt: z.string().trim().min(1).max(2000) }))
-  const [error, result] = await runAgent(assistant, {
-    prompt,
-    context: { invoker: { id: user.id, kind: "user", label: user.email, meta: { authUserId: user.id } } },
-  }, { runtimeContext: getRuntimeContext(event) })
+  const [error, result] = await runAgent(assistant, { prompt }, { runtimeContext: getRuntimeContext(event) })
   if (error) {
     console.error(error.cause)
     throw new HTTPError({ status: 502, message: `${error.why} Open Setup to check the AI keys.` })

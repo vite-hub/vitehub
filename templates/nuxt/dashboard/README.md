@@ -12,7 +12,7 @@ A team feedback hub: customers send feedback and read the blog, and the team tri
 - **Sync** (`server/sync/feedback.ts`): the inbox updates live, and status changes go through the `setStatus` action.
 - **Cache** and **KV**: cached public stats, and saved inbox preferences.
 - **Blob**: profile pictures.
-- **Agent**, **MCP** and **Device**: an inbox assistant, and MCP tools (`server/mcp/tools`) that a client such as Claude can use after OAuth consent.
+- **Agent**, **MCP** and **Device**: an inbox assistant, and MCP tools (`server/mcp/tools`) that a client such as Claude can use after OAuth consent. The assistant runs as the signed-in person (`invoker: authenticated()` in `server/agents/assistant.ts`), and its MCP tools see that person as the caller. A Schedule has no signed-in person, so the assistant refuses it with `AUTHENTICATION_REQUIRED`. For a timed report, call `feedbackStats()` from `server/utils/stats.ts` in the Schedule.
 - **Choices**: "Filter in words" turns a sentence into inbox filters.
 - **Content**, **CMS** and **Comments**: help pages in `content/help`, blog posts that the team writes in the app, and comments. Guests can comment only on `/blog/` pages (`server/comments.ts`).
 - **Webhooks** (`server/webhooks/feedback.ts`): a signed POST for each new feedback message. `queue: true` in `nuxt.config.ts` delivers it in the background and retries it.

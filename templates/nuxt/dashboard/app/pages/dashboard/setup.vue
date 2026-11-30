@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge"
 definePageMeta({ layout: "dashboard" })
 useSeoMeta({ title: "Setup" })
 
-const { data } = await useFetch("/api/dashboard/setup")
+const { data, error } = await useFetch("/api/dashboard/setup")
 const keys = computed(() => data.value?.keys ?? [])
 const missing = computed(() => keys.value.filter(key => key.status !== "available").length)
 const { locale } = useLocale()
@@ -14,13 +14,16 @@ const { locale } = useLocale()
 <template>
   <div class="mx-auto flex w-full max-w-2xl flex-col gap-8">
     <section class="flex flex-col gap-4">
-      <div class="flex flex-col gap-1">
+      <p v-if="error" role="alert" class="rounded-lg border border-dashed p-4 text-sm text-vh-text-error" data-testid="setup-error">
+        {{ t`Setup could not load: ${error.data?.message ?? error.message}` }}
+      </p>
+      <div v-else class="flex flex-col gap-1">
         <h2 class="text-base font-semibold">{{ missing ? t`${missing} optional keys are not set` : t`Every key is set` }}</h2>
         <p class="text-sm text-pretty text-muted-foreground">
           {{ t`The app works without them. Set a key on your host to turn on its feature. Values never leave the server.` }}
         </p>
       </div>
-      <ul class="flex flex-col divide-y rounded-lg border" data-testid="setup">
+      <ul v-if="!error" class="flex flex-col divide-y rounded-lg border" data-testid="setup">
         <li v-for="key in keys" :key="key.name" class="flex items-start gap-3 p-3">
           <CircleCheckIcon v-if="key.status === 'available'" class="mt-0.5 size-4 shrink-0 text-vh-text-success" aria-hidden="true" />
           <CircleDashedIcon v-else class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />

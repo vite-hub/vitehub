@@ -80,6 +80,7 @@ const rows = computed(() => inbox.rows
   .toSorted((a, b) => b.createdAt - a.createdAt))
 
 const statusLabels = computed<Record<string, string>>(() => ({ all: t`All`, open: t`Open`, planned: t`Planned`, done: t`Done` }))
+const topicLabels = computed<Record<string, string>>(() => ({ bug: t`Bug`, idea: t`Idea`, question: t`Question`, praise: t`Praise` }))
 const topicVariant = { bug: "error", idea: "info", question: "default", praise: "success" } as const
 const { locale } = useLocale()
 
@@ -124,7 +125,7 @@ async function setStatus(id: string, status: string) {
           <option v-for="(label, value) in statusLabels" :key="value" :value="value">{{ label }}</option>
         </NativeSelect>
         <Button v-for="topic in topics" :key="topic" size="sm" :variant="topicsSelected.includes(topic) ? 'secondary' : 'ghost'" :aria-pressed="topicsSelected.includes(topic)" @click="toggleTopic(topic)">
-          {{ topic }}
+          {{ topicLabels[topic] }}
         </Button>
         <Badge v-if="customerFilter" variant="outline">
           {{ t`Customer filter` }}
@@ -140,6 +141,9 @@ async function setStatus(id: string, status: string) {
     <div v-if="inbox.status === 'idle' || (inbox.status === 'loading' && !inbox.rows.length)" class="flex flex-col gap-2">
       <Skeleton v-for="index in 4" :key="index" class="h-20" />
     </div>
+    <p v-else-if="inbox.status === 'error' && !inbox.rows.length" role="alert" class="rounded-lg border border-dashed p-4 text-sm text-vh-text-error" data-testid="inbox-error">
+      {{ t`The inbox could not load: ${inbox.error?.message ?? inbox.status}` }}
+    </p>
     <Empty v-else-if="!rows.length" class="border">
       <EmptyHeader>
         <EmptyMedia><InboxIcon aria-hidden="true" /></EmptyMedia>
@@ -153,7 +157,7 @@ async function setStatus(id: string, status: string) {
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
             <span class="font-medium">{{ row.name }}</span>
             <span class="truncate text-muted-foreground">{{ row.email }}</span>
-            <Badge :variant="topicVariant[row.topic]">{{ row.topic }}</Badge>
+            <Badge :variant="topicVariant[row.topic]">{{ topicLabels[row.topic] }}</Badge>
           </div>
           <p class="text-sm text-pretty">{{ row.message }}</p>
           <NuxtTime :datetime="row.createdAt" :locale="locale" date-style="medium" time-style="short" class="text-xs text-muted-foreground tabular-nums" />

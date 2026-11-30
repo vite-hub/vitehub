@@ -182,6 +182,9 @@ export const dashboard: Record<string, Flow> = {
     const svg = new FormData()
     svg.set("avatar", new File(["<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>"], "avatar.svg", { type: "image/svg+xml" }))
     expect((await member(app, "/api/dashboard/avatar", { method: "POST", body: svg })).status).toBe(400)
+    const large = new FormData()
+    large.set("avatar", new File([new Uint8Array(2 * 1024 * 1024)], "large.png", { type: "image/png" }))
+    expect((await member(app, "/api/dashboard/avatar", { method: "POST", body: large })).status).toBe(413)
   },
 
   async "rate-limit"(app) {
