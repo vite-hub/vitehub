@@ -4,7 +4,10 @@ import { join, resolve } from "node:path"
 
 import { expect, it } from "vitest"
 
-it("writes native Vercel Workflow functions with the app Database, with and without a Nuxt Vue cache hit", async () => {
+it.each([
+  { builder: "the default Vite builder", experimental: {}, cacheHits: [false] },
+  { builder: "the separate Nitro builder", experimental: { buildCache: true, nitroViteEnvironment: false }, cacheHits: [false, true] },
+])("writes native Vercel Workflow functions with the app Database using $builder", async ({ experimental, cacheHits }) => {
   const cache = resolve(import.meta.dirname, "../.cache")
   await mkdir(cache, { recursive: true })
   const root = await mkdtemp(join(cache, "nuxt-vercel-workflow-"))
@@ -12,7 +15,7 @@ it("writes native Vercel Workflow functions with the app Database, with and with
     const files: Record<string, string> = {
       "package.json": JSON.stringify({ private: true, type: "module" }),
       "app.vue": "<template><div /></template>\n",
-      "nuxt.config.ts": "export default defineNuxtConfig({ modules: [\"vite-hub/nuxt\"], experimental: { buildCache: true, nitroViteEnvironment: false }, vitehub: { host: \"vercel\", env: false, workflow: true } })\n",
+      "nuxt.config.ts": `export default defineNuxtConfig({ modules: ["vite-hub/nuxt"], experimental: ${JSON.stringify(experimental)}, vitehub: { host: "vercel", env: false, workflow: true } })\n`,
       "server/databases/default.ts": [
         "import { sqliteTable, text } from \"drizzle-orm/sqlite-core\"",
         "import { defineDatabase } from \"vite-hub/database\"",
@@ -50,7 +53,7 @@ it("writes native Vercel Workflow functions with the app Database, with and with
     }
     const { build, loadNuxt } = await import("nuxt")
     const output = join(root, ".vercel", "output")
-    for (const cacheHit of [false, true]) {
+    for (const cacheHit of cacheHits) {
       let builtVue = false
       const nuxt = await loadNuxt({ cwd: root, overrides: { dev: false, logLevel: "silent" } })
       nuxt.hook("vite:extendConfig", () => { builtVue = true })

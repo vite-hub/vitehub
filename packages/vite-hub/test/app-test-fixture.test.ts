@@ -28,7 +28,10 @@ it("runs an app's route test with node --test", async () => {
       env: { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST") && name !== "NODE_ENV")), NO_COLOR: "1" },
     })
     await vi.waitFor(async () => {
-      const serverLocks = await Array.fromAsync(glob(".vitehub/test-server/*.lock", { cwd: root }))
+      const serverLocks: string[] = []
+      for await (const lock of glob(".vitehub/test-server/*.lock", { cwd: root })) {
+        serverLocks.push(lock)
+      }
       expect(serverLocks).toEqual([])
     }, { timeout: 10_000 })
     expect(stdout).toContain("a signed-in user passes requireAuth()")

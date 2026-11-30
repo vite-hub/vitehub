@@ -28,6 +28,7 @@ import { normalizeWorkflowOptions } from "../config.ts"
 import { discoverWorkflowDefinitions } from "../discovery.ts"
 import { readWorkflowStepOptions } from "./step-options.ts"
 import { createCloudflareWorkflowBindings, getCloudflareWorkflowClassName, getLegacyCloudflareWorkflowClassName } from "../integrations/cloudflare.ts"
+import { cloudflareConcurrencyBinding, cloudflareConcurrencyClassName, cloudflareConcurrencyMigrationTag } from "../runtime/cloudflare-concurrency-counter.ts"
 import { generatedNativeEntryKey, generatedNativeRootStepKey, vercelNativeRegistryKey, workflowStartAtKey } from "../runtime/delay.ts"
 
 import type { DiscoveredWorkflowDefinition, ResolvedWorkflowOptions, WorkflowOptions, WorkflowDriver, WorkflowStepOptions } from "../types.ts"
@@ -127,6 +128,10 @@ async function readVercelNativeWorkflowOwnership(ownershipFile: string): Promise
 const generatedRegistryFileName = "registry.mjs"
 const generatedRegistryRuntimeFileName = "registry-runtime.mjs"
 const cloudflareWorkflowWranglerConfigKeys = ["compatibility_date", "compatibility_flags", "main", "observability", "workflows"]
+const cloudflareConcurrencyWranglerOwnership = {
+  arrays: { migrations: { key: "tag", preserveOrder: true, values: [cloudflareConcurrencyMigrationTag] } },
+  objects: { durable_objects: { arrays: { bindings: { key: "name", values: [cloudflareConcurrencyBinding] } } } },
+}
 const cloudflareWorkflowWrapperImport = `import worker, { runViteHubWorkflowDefinition } from "./worker.mjs"`
 const nodeBuiltinExternals = [...new Set(["node:*", ...builtinModules, ...builtinModules.map(module => `node:${module}`)])]
 const optionalAgentRuntimeExternals = ["@vite-hub/workspace", "@vite-hub/workspace/*"]
@@ -362,6 +367,10 @@ function parseWorkflowModule(file: string) {
 }
 
 function declaresVercelNativeWorkflow(file: string): boolean {
+  return declaresWorkflowOption(file, "native")
+}
+
+function declaresWorkflowOption(file: string, option: "concurrency" | "native"): boolean {
   const module = scanModule(readFileSync(file, "utf8"), file)
   let definition = defaultExportExpression(module)
   const bindings = module.program.body.flatMap(statement => statement.type === "VariableDeclaration" ? statement.declarations : [])
@@ -378,7 +387,37 @@ function declaresVercelNativeWorkflow(file: string): boolean {
   }
   definition = resolveBinding(definition)
   if (definition?.type === "CallExpression") definition = resolveBinding(argumentExpression(definition.arguments[0]))
-  return definition?.type === "ObjectExpression" && Boolean(findProperty(definition, "native"))
+  return definition?.type === "ObjectExpression" && Boolean(findProperty(definition, option))
+}
+
+function declaresWorkflowConcurrency(definition: DiscoveredWorkflowDefinition): boolean {
+  return !isAgentWorkflowDefinition(definition)
+    && /\.(?:c|m)?[jt]sx?$/i.test(definition.handler)
+    && existsSync(definition.handler)
+    && declaresWorkflowOption(definition.handler, "concurrency")
+}
+
+function usesCloudflareConcurrency(definitions: DiscoveredWorkflowDefinition[]): boolean {
+  return definitions.some(declaresWorkflowConcurrency)
+}
+
+interface CloudflareConcurrencyWrangler {
+  durable_objects: { bindings: Array<Record<string, unknown>> }
+  migrations: Array<Record<string, unknown>>
+}
+
+function addCloudflareConcurrencyWrangler(wrangler: Record<string, unknown>): CloudflareConcurrencyWrangler {
+  const durableObjects = record(wrangler.durable_objects)
+  const bindings = Array.isArray(durableObjects.bindings) ? [...durableObjects.bindings].map(record) : []
+  if (!bindings.some(entry => entry.name === cloudflareConcurrencyBinding)) {
+    bindings.push({ class_name: cloudflareConcurrencyClassName, name: cloudflareConcurrencyBinding })
+  }
+  const migrations = Array.isArray(wrangler.migrations) ? [...wrangler.migrations].map(record) : []
+  const declared = (key: string) => migrations.some(entry => Array.isArray(entry[key]) && entry[key].includes(cloudflareConcurrencyClassName))
+  if (!declared("new_sqlite_classes") && !declared("new_classes")) {
+    migrations.push({ new_sqlite_classes: [cloudflareConcurrencyClassName], tag: cloudflareConcurrencyMigrationTag })
+  }
+  return { durable_objects: { ...durableObjects, bindings }, migrations }
 }
 
 /**
@@ -915,6 +954,7 @@ interface GenerateProviderOutputsOptions {
   serverDirs?: string[]
   serverFunctionName?: string
   nitroServer?: boolean
+  nitroAliases?: Record<string, string>
   nativeOutputInNitro?: boolean
   sourceRootDir?: string
   includeUserAppEntry?: boolean | string
@@ -949,6 +989,8 @@ interface CloudflareWorkflowConfig {
   compatibility_flags: string[]
   main: string
   name?: string
+  durable_objects?: CloudflareConcurrencyWrangler["durable_objects"]
+  migrations?: CloudflareConcurrencyWrangler["migrations"]
   observability: { enabled: true }
   workflows?: Array<{ binding: string, class_name: string, name: string }>
 }
@@ -1014,7 +1056,7 @@ function renderCloudflareWorkflowEntrypoint(
   ].join("\n")
 }
 
-function createCloudflareWorkflowNitroPlugin(entryFile: string, definitions: DiscoveredWorkflowDefinition[]): VitePlugin {
+function createCloudflareWorkflowNitroPlugin(entryFile: string, definitions: DiscoveredWorkflowDefinition[], concurrency = false): VitePlugin {
   const moduleId = "virtual:vitehub-workflow-cloudflare-exports"
   const legacyAliases = getUniqueLegacyCloudflareWorkflowAliases(definitions)
   const resolvedModuleId = `\0${moduleId}`
@@ -1041,6 +1083,7 @@ function createCloudflareWorkflowNitroPlugin(entryFile: string, definitions: Dis
           "",
           "installViteHubWorkflowRuntime()",
           "",
+          ...(concurrency ? [`export { ${cloudflareConcurrencyClassName} } from ${JSON.stringify(workflowRuntimeModule("cloudflare-concurrency"))}`, ""] : []),
           ...definitions.map(definition => renderCloudflareWorkflowEntrypoint(definition, legacyAliases)),
         ].join("\n")
       },
@@ -1050,7 +1093,7 @@ function createCloudflareWorkflowNitroPlugin(entryFile: string, definitions: Dis
       const classes = definitions.flatMap(definition => [
         getCloudflareWorkflowClassName(definition.name),
         ...(legacyAliases.get(definition.name) ? [legacyAliases.get(definition.name)!] : []),
-      ]).join(", ")
+      ]).concat(concurrency ? [cloudflareConcurrencyClassName] : []).join(", ")
       return { code: `${code}\nexport { ${classes} } from './${fileName}'\n`, map: null }
     },
   }
@@ -1100,13 +1143,15 @@ export async function createCloudflareWorkflowNitroConfig(options: CloudflareWor
     }
   }
   wrangler.workflows = existingWorkflows
+  const concurrency = usesCloudflareConcurrency(artifacts.providerDefinitions)
+  if (concurrency) Object.assign(wrangler, addCloudflareConcurrencyWrangler(wrangler))
   cloudflare.wrangler = wrangler
   nitro.cloudflare = cloudflare
 
   const rollupConfig = { ...record(nitro.rollupConfig) }
   const plugins = Array.isArray(rollupConfig.plugins) ? [...rollupConfig.plugins] : []
   if (!plugins.some(plugin => record(plugin).name === "vitehub-workflow-cloudflare-exports")) {
-    plugins.push(createCloudflareWorkflowNitroPlugin(artifacts.cloudflareWorkerFile, artifacts.providerDefinitions))
+    plugins.push(createCloudflareWorkflowNitroPlugin(artifacts.cloudflareWorkerFile, artifacts.providerDefinitions, concurrency))
   }
   rollupConfig.plugins = plugins
   rollupConfig.external = mergeCloudflareWorkersExternal(rollupConfig.external)
@@ -1439,6 +1484,7 @@ function renderCloudflareWorkerWrapper(definitions: DiscoveredWorkflowDefinition
   return [
     definitions.length ? `import { WorkflowEntrypoint, waitUntil as viteHubWaitUntil } from "cloudflare:workers"` : `import { waitUntil as viteHubWaitUntil } from "cloudflare:workers"`,
     cloudflareWorkflowWrapperImport,
+    ...(usesCloudflareConcurrency(definitions) ? [`export { ${cloudflareConcurrencyClassName} } from "./worker.mjs"`] : []),
     "",
     ...definitions.map(definition => renderCloudflareWorkflowEntrypoint(definition, legacyAliases)),
     "const viteHubWorker = {",
@@ -1460,6 +1506,7 @@ function renderProviderEntry(
   serializedWorkflowConfig: string,
   workflowImportBase: string,
   framework: boolean,
+  concurrency = false,
 ) {
   const installVercelWorkflowRuntime = spec.name === "vercel" && framework
   const imports = [
@@ -1477,6 +1524,7 @@ function renderProviderEntry(
   const cloudflareDispatcher = spec.name === "cloudflare"
     ? [
         "",
+        ...(concurrency ? [`export { ${cloudflareConcurrencyClassName} } from ${JSON.stringify(workflowRuntimeModule("cloudflare-concurrency"))}`, ""] : []),
         "export function installViteHubWorkflowRuntime() {",
         "  installWorkflowCloudflareRuntime({ registry: workflowRegistry, workflow: workflowConfig })",
         "}",
@@ -1584,6 +1632,7 @@ export async function writeProviderEntries(
       serialized,
       importBases.workflow ?? workflowPackageName,
       Boolean(importBases.workflow),
+      spec.name === "cloudflare" && usesCloudflareConcurrency(providerDefinitions),
     ), "utf8")
     entryFiles[spec.name] = entryFile
   }))
@@ -1640,12 +1689,14 @@ function createCloudflareOutput(
   const workflowDefinitions = workflowConfig ? artifacts.providerDefinitions : []
   const workflows = createCloudflareWorkflowBindings(workflowDefinitions, workflowConfig)
 
+  const concurrency = usesCloudflareConcurrency(workflowDefinitions)
   const wranglerConfig: CloudflareWorkflowConfig = {
     compatibility_date: defaultCloudflareCompatibilityDate,
     compatibility_flags: ["nodejs_compat"],
     main: "index.js",
     observability: { enabled: true },
     ...(workflows ? { workflows } : {}),
+    ...(concurrency ? addCloudflareConcurrencyWrangler({}) : {}),
   }
 
   return {
@@ -1672,7 +1723,7 @@ function createCloudflareOutput(
     bundleOutfileName: "worker.mjs",
     files: { "index.js": createCloudflareWorkflowWrapper(artifacts) },
     outputRoot: createDefaultCloudflareOutputRoot(rootDir),
-    wranglerConfigKeys: cloudflareWorkflowWranglerConfigKeys,
+    wranglerConfigOwnership: { ...cloudflareConcurrencyWranglerOwnership, keys: cloudflareWorkflowWranglerConfigKeys },
     wranglerConfig,
   }
 }
@@ -1699,6 +1750,7 @@ async function createCloudflareWorkflowCleanup(rootDir: string, cloudflareInNitr
     fileNames: ownsWrapper ? ["index.js", "worker.mjs", deployedWorkflowSourcesPath] : ["worker.mjs", deployedWorkflowSourcesPath],
     outputRoot,
     wranglerConfigOwnership: {
+      ...(ownsWrapper && !cloudflareInNitro ? cloudflareConcurrencyWranglerOwnership : {}),
       keys: cloudflareInNitro ? [] : ownsWrapper ? cloudflareWorkflowWranglerConfigKeys : ["workflows"],
     },
   }
@@ -1885,8 +1937,17 @@ export async function assertVercelStepRetries(definitions: DiscoveredWorkflowDef
 
 export function assertVercelWorkflowsRunNatively(definitions: DiscoveredWorkflowDefinition[]): void {
   for (const definition of definitions) {
+    if (declaresWorkflowConcurrency(definition)) throw workflowErrorDiagnostics.WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED({ name: definition.name })
     if (isAgentWorkflowDefinition(definition) || !hasWorkflowIndexHandler(definition) || declaresVercelNativeWorkflow(definition.handler)) continue
     throw workflowErrorDiagnostics.WORKFLOW_VERCEL_INDEX_NOT_NATIVE({ file: definition.handler, name: definition.name })
+  }
+}
+
+export function resolveVercelNativeWorkflowAliases(providerAliases: Record<string, string>, nitroAliases: Record<string, string> = {}): Record<string, string> {
+  return {
+    ...nitroAliases,
+    ...providerAliases,
+    ...Object.fromEntries(Object.entries(nitroAliases).filter(([find]) => find.startsWith("@vite-hub/") || find.startsWith("#vitehub/"))),
   }
 }
 
@@ -2014,10 +2075,10 @@ async function generateProviderOutputsWithinLock(
       handler: publishedSource(definition.handler),
       ...(definition.steps ? { steps: definition.steps.map(publishedSource) } : {}),
     }))
-    const nativeAliases = Object.fromEntries(Object.entries({
+    const nativeAliases = Object.fromEntries(Object.entries(resolveVercelNativeWorkflowAliases({
       ...options.providerImportAliases,
       ...options.providerRuntimeImportAliases?.vercel,
-    }).map(([alias, target]) => [alias, publishedSource(target)]))
+    }, options.nitroAliases)).map(([alias, target]) => [alias, publishedSource(target)]))
     if (!options.nativeOutputInNitro && vercelWorkflow && hasVercelNativeWorkflowEntry(options.rootDir, nativeDefinitions, nativeAliases, artifacts.vercelNativeFiles)) {
       assertNoExternalCanonicalWorkflowOutput(previousNativeOutput)
     }
