@@ -204,6 +204,8 @@ Cron uses UTC unless you set `timeZone`. The file name is the schedule name.
 | `manual` | `boolean` | No | Set `false` to stop `vitehub schedule run`, Console invocation, and `runSchedule()` from running this definition outside its cron. Defaults to `true`. |
 | `timeZone` | `string` | No | IANA time zone of `cron`, such as `Europe/Madrid`. Defaults to `UTC`. Works on every host. |
 
+For a cron that works across hosts, use numbers, `*`, `,`, `-`, and `/`, such as `0 9 * * 1-5`. The Process Runtime also accepts month and weekday names. For Schedules run by the Process Runtime, Vite checks a literal `cron` in dev and at build time. The Process Runtime checks a dynamically computed cron when it loads the Definition. Both report [`SCHEDULE_CRON_UNSUPPORTED`](/docs/schedule/diagnostics/schedule_cron_unsupported) when the parser cannot read the cron. Provider builds instead check the effective host cron, including any override. To run on the last day of a month, use days 28-31 instead of `L` and return early in the handler when tomorrow is not the 1st.
+
 Every Static Schedule Definition can run on demand. Set `manual: false` to allow only its cron:
 
 ```ts [server/schedules/daily-report.ts] fragment

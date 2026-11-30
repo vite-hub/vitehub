@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { getCloudflareWorkflowBindingName } from "@vite-hub/workflow"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig } from "@vite-hub/workflow/runtime/state"
 
+import { access } from "../src/capabilities/access.ts"
 import { installChannelsConsoleHost } from "../src/channels-console-host.ts"
 import { channelAdapter, discord, slack, teams, telegram } from "../src/channels.ts"
 import { defineAgent } from "../src/index.ts"
@@ -104,6 +105,64 @@ describe("simulated chat Channels", () => {
     }
   })
 
+  it("tells access({ chat }) that a message comes from the simulator, and never a real adapter or a production build", { timeout: 20_000 }, async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-simulation-"))
+    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const seen: Array<{ invoker?: string, simulated: boolean }> = []
+    const ownerOnly = access({
+      chat: {
+        resolve: ({ invoker, simulated }) => {
+          seen.push({ invoker: invoker?.id, simulated })
+          return simulated || invoker?.id === "slack:U_OWNER"
+        },
+      },
+    })
+    const { createWebAdapter } = await import("@chat-adapter/web")
+    const lookalike = () => createWebAdapter({ userName: "agent", getUser: () => ({ id: "learner" }) })
+    const define = () => defineAgent({
+      capabilities: [ownerOnly],
+      channels: { slack: slack() },
+      driver: { run: context => `echo: ${lastUserText(context)}` },
+    })
+    try {
+      delete process.env[channelSimulationEnv]
+      const realAgent = defineAgent({
+        capabilities: [access({
+          chat: {
+            resolve: ({ invoker, simulated }) => {
+              seen.push({ invoker: invoker?.id, simulated })
+              return false
+            },
+          },
+        })],
+        channels: { real: channelAdapter("slack", { adapter: lookalike, webhooks: { secret: false } }) },
+        driver: { run: () => "unexpected reply" },
+      })
+      process.env[channelSimulationEnv] = "simulate"
+      const dev = createChannelWebhookRouteHandler(define())
+      const simulated = await dev(chatRequest("slack", "hi"), "slack", { agentName: "support", state })
+      expect(simulated.status).toBe(200)
+      expect(streamedText(await simulated.text())).toBe("echo: hi")
+      expect(seen).toEqual([{ invoker: "slack:learner", simulated: true }])
+
+      seen.length = 0
+      const real = await createChannelWebhookRouteHandler(realAgent)(chatRequest("real", "hi"), "real", { agentName: "support", state })
+      expect(streamedText(await real.text())).toBe("")
+      expect(seen).toEqual([{ invoker: "real:learner", simulated: false }])
+
+      seen.length = 0
+      process.env.NODE_ENV = "production"
+      const production = createChannelWebhookRouteHandler(define())
+      const refused = await production(chatRequest("slack", "hi"), "slack", { agentName: "support", state })
+      expect(refused.ok).toBe(false)
+      expect(seen.filter(entry => entry.simulated)).toEqual([])
+    }
+    finally {
+      await state.disconnect()
+      await rm(stateDir, { force: true, recursive: true })
+    }
+  })
+
   it("opens a chat page in the look of the platform on a browser GET of the webhook route", async () => {
     const agent = defineAgent({
       channels: { discord: discord(), slack: slack(), teams: teams(), telegram: telegram() },
@@ -183,7 +242,7 @@ describe("simulated chat Channels", () => {
     const result = await listChannels({ telegram: telegram() })
     expect(result.channels).toEqual([expect.objectContaining({ channel: "telegram", provider: "telegram", simulated: false })])
     expect(result.channels[0]).not.toHaveProperty("simulator")
-    expect(result.channels[0]?.retention.warning).toContain("older messages may be missing")
+    expect(result.channels[0]?.retention?.warning).toContain("older messages may be missing")
   })
 
   it.each([

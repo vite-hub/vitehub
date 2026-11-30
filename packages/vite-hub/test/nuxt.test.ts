@@ -588,6 +588,23 @@ describe("ViteHub Nuxt integration", () => {
     expect(extension).toMatchObject({ name: "vite-hub" })
   })
 
+  it.each([
+    { name: "a config preset matches an env value", nitroEnv: "node-server", serverEnv: undefined },
+    { name: "a CLI preset matches a shadowed env value", nitroEnv: "cloudflare-module", serverEnv: "node-server" },
+    { name: "no env value matches", nitroEnv: "vercel", serverEnv: undefined },
+  ])("reports the effective Nitro preset and possible sources when $name", async ({ nitroEnv, serverEnv }) => {
+    vi.stubEnv("NITRO_PRESET", nitroEnv)
+    vi.stubEnv("SERVER_PRESET", serverEnv)
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const { nuxt } = createNuxt()
+    nuxt.options.nitro = { preset: "node-server" }
+    await expect(viteHubNuxtModule({ console: false, env: false, host: "cloudflare" }, nuxt)).rejects.toMatchObject({
+      code: "VITE_HUB_B0009",
+      message: '[vitehub] vitehub host "cloudflare" conflicts with the effective Nitro preset "node-server".',
+      fix: expect.stringContaining("Check where the preset is set: `nitro.preset` in `nuxt.config.ts`, the Nuxt CLI `--preset` or `--target` flag, or the `NITRO_PRESET` or `SERVER_PRESET` environment variable."),
+    })
+  })
+
   it("keeps ViteHub discovery rooted at the Nuxt project", async () => {
     const { nuxt } = createNuxt()
     delete nuxt.options.vite.root
@@ -2159,6 +2176,40 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await application.runCloseHook()
   })
 
+  it.each([
+    { binding: undefined, provisioned: false },
+    { binding: "APP_DB", provisioned: false },
+    { binding: undefined, provisioned: true },
+    { binding: "APP_DB", provisioned: true },
+  ])("stores the Cloudflare Agent journal in the D1 binding of the implicit default Database: %j", async ({ binding, provisioned }) => {
+    await rm(agentJournalPlugin, { force: true })
+    await rm(`${tmp}/vitehub-nuxt/custom-server/databases`, { force: true, recursive: true })
+    const srcDir = `${tmp}/vitehub-nuxt/app`
+    await rm(`${srcDir}/.vitehub/provision.json`, { force: true })
+    if (provisioned) {
+      await mkdir(`${srcDir}/.vitehub`, { recursive: true })
+      await writeFile(`${srcDir}/.vitehub/provision.json`, JSON.stringify({ cloudflare: { d1Nuxt: { "app-db": "app-id" } } }))
+    }
+    const application = createNuxt(false)
+    Object.assign(application.nuxt.options.vite, { root: srcDir })
+    await viteHubNuxtModule({
+      host: "cloudflare",
+      agent: true,
+      console: productionConsole,
+      database: { driver: "cloudflare", databaseName: "app-db", ...(provisioned ? {} : { databaseId: "app-id" }), ...(binding ? { binding } : {}) },
+    }, application.nuxt)
+
+    const generated = await generatedAgentJournal(application)
+    const replayed = await generatedAgentJournal(application, true)
+    expect(nitroOptions(application.nuxt)).toMatchObject({
+      cloudflare: { wrangler: { d1_databases: [{ binding: binding ?? "DB", database_id: "app-id", database_name: "app-db" }] } },
+    })
+    expect(generated).toContain(`d1: { binding: "${binding ?? "DB"}",`)
+    expect(replayed).toContain(`d1: { binding: "${binding ?? "DB"}",`)
+    await rm(`${srcDir}/.vitehub/provision.json`, { force: true })
+    await application.runCloseHook()
+  })
+
   it.each(["definition", "contribution", "sqlite"] as const)("selects the Node Agent journal after Database replay: %s", async (source) => {
     mocks.vitehub.mockReturnValue([agentInvocationsVitePlugin({ database: true, host: "node" })])
     await rm(agentJournalPlugin, { force: true })
@@ -3678,7 +3729,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     Object.assign(nuxt.options, { nitro: { preset: "vercel" } })
 
     await expect(viteHubNuxtModule({ host: "cloudflare" }, nuxt)).rejects.toThrow(
-      'vitehub host "cloudflare" conflicts with nitro.preset "vercel"',
+      'vitehub host "cloudflare" conflicts with the effective Nitro preset "vercel"',
     )
   })
 
@@ -5263,6 +5314,17 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     disabled.nuxt.options.vite.optimizeDeps = { include: ["consumer-client"] }
     await viteHubNuxtModule({ host: "node" }, disabled.nuxt)
     expect(disabled.nuxt.options.vite.optimizeDeps.include).toEqual(["consumer-client"])
+  })
+
+  it("prebundles the Realtime Vue client and one shared Yjs with the editor packages of the app", async () => {
+    const enabled = createNuxt(true)
+    enabled.nuxt.options.vite.optimizeDeps = { include: ["@tiptap/vue-3"] }
+    await viteHubNuxtModule({ host: "node", realtime: true }, enabled.nuxt)
+    expect(enabled.nuxt.options.vite.optimizeDeps.include).toEqual(["@tiptap/vue-3", "vite-hub/realtime/vue", "@vite-hub/realtime > yjs"])
+
+    const disabled = createNuxt(true)
+    await viteHubNuxtModule({ host: "node" }, disabled.nuxt)
+    expect(disabled.nuxt.options.vite.optimizeDeps?.include ?? []).not.toContain("vite-hub/realtime/vue")
   })
 
   it("auto-imports the Blob upload composables only when Blob is enabled", async () => {

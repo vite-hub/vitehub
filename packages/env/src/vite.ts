@@ -95,16 +95,22 @@ function isDeclarationGroup(value: unknown): value is EnvRuntimeConfigOptions {
     && Reflect.get(Object(value), "kind") !== "env-variable"
 }
 
+function mergeDeclarationGroups(base: EnvRuntimeConfigOptions, overrides: EnvRuntimeConfigOptions): EnvRuntimeConfigOptions {
+  return {
+    ...base,
+    ...Object.fromEntries(Object.entries(overrides).map(([key, value]) => {
+      const inherited = Object.hasOwn(base, key) ? base[key] : undefined
+      return [key, isDeclarationGroup(inherited) && isDeclarationGroup(value) ? mergeDeclarationGroups(inherited, value) : value]
+    })),
+  }
+}
+
 function resolveDeclarations(options: EnvDeclarations, config: object): EnvDeclarations | undefined {
   const contributed: unknown = Reflect.get(config, VITEHUB_ENV_SERVER)
   let server = options.server
   if (isDeclarationGroup(contributed)) {
     markBuiltInServerEnv(contributed)
-    server = { ...contributed }
-    for (const [key, value] of Object.entries(options.server ?? {})) {
-      const base = server[key]
-      server[key] = isDeclarationGroup(base) && isDeclarationGroup(value) ? { ...base, ...value } : value
-    }
+    server = mergeDeclarationGroups(contributed, options.server ?? {})
   }
   if (!options.define && !options.public && !server) return undefined
   return {
@@ -854,15 +860,8 @@ function createServerEnvInspectionTypes(indent: number): string[] {
     `${prefix}export interface ServerEnvDescriptionEntry { path?: string; description?: string; names?: readonly string[]; source: "env" | "literal" | "provider"; provider?: string; secret: boolean; required: boolean; hasDefault: boolean; type?: string }`,
     `${prefix}export interface ServerEnvDescription { entries: readonly ServerEnvDescriptionEntry[] }`,
     `${prefix}export function describeServerEnv(): ServerEnvDescription`,
-    `${prefix}export interface ServerEnvInspectionEntry {`,
-    `${prefix}  masked: boolean`,
-    `${prefix}  description?: string`,
-    `${prefix}  names?: readonly string[]`,
+    `${prefix}export interface ServerEnvInspectionEntry extends ServerEnvDescriptionEntry {`,
     `${prefix}  name?: string`,
-    `${prefix}  path?: string`,
-    `${prefix}  provider?: string`,
-    `${prefix}  required: boolean`,
-    `${prefix}  source: "env" | "literal" | "provider"`,
     `${prefix}  status: "available" | "defaulted" | "error" | "invalid" | "missing"`,
     `${prefix}  via?: "canonical" | "conventional"`,
     `${prefix}  conflict?: true`,

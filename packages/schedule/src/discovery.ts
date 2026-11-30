@@ -11,9 +11,10 @@ import {
   normalizeSuffixDefinitionName,
   resolveDefinitionScanRoots,
 } from "@vite-hub/internal/definition-catalog"
-import { findCalls, findDefaultExportCall, objectProperties, scanModule } from "@vite-hub/internal/build/scan-module"
+import { findCalls, findDefaultExportCall, findProperty, objectProperties, scanModule, staticString } from "@vite-hub/internal/build/scan-module"
 
 import { describeScheduleContribution, duplicateScheduleError } from "./contributions.ts"
+import { assertScheduleCronFields, parseScheduleCronExpression } from "./cron.ts"
 import { startedSchedulesTickName } from "./runtime/started-name.ts"
 
 import type { CollectedScheduleContribution } from "./contributions.ts"
@@ -32,6 +33,19 @@ export function isServerScheduleDefinition(definition: Pick<DiscoveredScheduleDe
 }
 
 const scheduleSuffixPattern = /\.schedule\.(?:c|m)?[jt]s$/i
+
+function cronLocation(file: string, source: string, offset: number): string {
+  return `[vitehub] ${file}:${source.slice(0, offset).split("\n").length}: \`defineSchedule()\``
+}
+
+export function assertStaticScheduleCron(file: string): void {
+  const source = readFileSync(file, "utf8")
+  const definition = findDefaultExportCall(scanModule(source, file), ["defineSchedule"])
+  const property = definition?.options && findProperty(definition.options, "cron")
+  if (!property) return
+  const cron = staticString(property.value)
+  if (cron !== undefined) parseScheduleCronExpression(cron, cronLocation(file, source, property.node.start))
+}
 
 function readScheduleDiscoveryMetadata(file: string, contribution?: string): Pick<DiscoveredScheduleDefinition, "manual" | "startable"> {
   const source = readFileSync(file, "utf8")
@@ -57,13 +71,13 @@ function readScheduleDiscoveryMetadata(file: string, contribution?: string): Pic
   }
 
   const start = definition.call.start
+  const cronProperty = definition.options && findProperty(definition.options, "cron")
+  const cron = staticString(cronProperty?.value)
   let manual: boolean | undefined
-  let startable = true
   for (const property of definition.options ? objectProperties(definition.options) : []) {
     if (property.key === undefined || property.computed) {
       unsupported(start, "Schedule discovery cannot resolve spread, computed, or escaped option keys. Declare manual with an unescaped literal key and a literal true or false value.")
     }
-    if (property.key === "cron") startable = false
     if (property.key !== "manual") continue
     const value = property.node.type === "Property" && property.node.kind === "init" && !property.node.method && property.value?.type === "Literal" && typeof property.value.value === "boolean"
       ? property.value.value
@@ -71,7 +85,9 @@ function readScheduleDiscoveryMetadata(file: string, contribution?: string): Pic
     if (value === undefined) unsupported(start, "Schedule discovery requires manual to be a literal true or false; it cannot evaluate this expression.")
     manual = value === true
   }
-  return startable ? { manual: false, startable } : { manual: manual ?? true }
+  if (!cronProperty) return { manual: false, startable: true }
+  if (cron !== undefined) assertScheduleCronFields(cron, cronLocation(file, source, cronProperty.node.start))
+  return { manual: manual ?? true }
 }
 
 function createDiscoveredScheduleDefinition(source: DiscoveredScheduleDefinition["source"]) {
