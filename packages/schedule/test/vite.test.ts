@@ -1,13 +1,17 @@
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { afterAll, describe, expect, it, vi } from "vitest"
+import { createServer } from "vite"
 
 import { contributeProviderDeploymentOutput, createDefaultCloudflareOutputRoot, createDefaultNetlifyOutputRoot, createDefaultVercelOutputRoot, finalizeProviderDeploymentOutputs, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { defineSchedule } from "../src/definition.ts"
+import { executeCloudflareStaticSchedules } from "../src/runtime/static.ts"
 import { createScheduleNitroConfig, hubSchedule } from "../src/vite.ts"
 
 const temporaryDirectories: string[] = []
@@ -53,6 +57,51 @@ function ownRuntime(path: string) {
 }
 
 describe("Vite schedule integration", () => {
+  it("uses current Definitions to explain unavailable manual runs", async () => {
+    const root = await temporaryDirectory("vitehub-schedule-run-diagnostic-")
+    const schedules = join(root, "server", "schedules")
+    const nightly = join(schedules, "nightly.ts")
+    const renamed = join(schedules, "renamed.ts")
+    const wakeName = "vitehub/started-schedules"
+    await mkdir(join(schedules, "vitehub"), { recursive: true })
+    const definition = (manual: boolean) => `export default { cron: "0 8 * * *", handler() {}, options: { manual: ${manual} } }`
+    await writeFile(nightly, definition(false))
+    await writeFile(join(schedules, "report.ts"), definition(true))
+    await writeFile(join(schedules, `${wakeName}.ts`), definition(false))
+
+    const server = await createServer({
+      appType: "custom",
+      configFile: false,
+      logLevel: "silent",
+      plugins: [hubSchedule({ providerOutput: false })],
+      root,
+      server: { middlewareMode: true, watch: null },
+    })
+    try {
+      const { scheduleOperations } = await server.ssrLoadModule(ownRuntime("operations")) as typeof import("../src/operations.ts")
+      const state = await server.ssrLoadModule(ownRuntime("runtime/state")) as typeof import("../src/runtime/state.ts")
+      const { default: registry } = await server.ssrLoadModule("#vitehub/schedule/registry") as typeof import("#vitehub/schedule/registry")
+      state.setHostScheduleInventory({ registry, timings: {} })
+      const operations = createOperationRegistry([{ operations: scheduleOperations }])
+      const run = (name: string) => runOperation(operations, "schedule.run", { name }, { access: { mode: "local", sections: "all" }, surface: "cli", user: null })
+      const disabled = { code: "SCHEDULE_MANUAL_RUN_DISABLED", fix: expect.stringContaining("manual: false"), ok: false, status: 403 }
+      const notFound = { code: "SCHEDULE_DEFINITION_NOT_FOUND", ok: false, status: 404 }
+
+      await expect(run("nightly")).resolves.toMatchObject(disabled)
+      await expect(run("report")).resolves.toMatchObject(notFound)
+      await expect(run(wakeName)).resolves.toMatchObject(disabled)
+
+      await rename(nightly, renamed)
+      server.watcher.emit("unlink", nightly)
+      server.watcher.emit("add", renamed)
+      await expect.poll(() => run("renamed")).toMatchObject(disabled)
+      await expect(run("nightly")).resolves.toMatchObject(notFound)
+    }
+    finally {
+      await server.close()
+    }
+  })
+
   it("serializes shared Provider Output finalization", () => {
     expect(hubSchedule().closeBundle).toMatchObject({ order: "post", sequential: true })
   })
@@ -77,6 +126,44 @@ describe("Vite schedule integration", () => {
     await (plugin.closeBundle as { handler: (this: never) => Promise<void> }).handler.call({} as never)
 
     expect(getImportAliases).toHaveBeenCalledOnce()
+  })
+
+  it("bundles aliased helpers without retaining unrelated output in a workspace", async () => {
+    const workspace = await temporaryDirectory("vitehub-schedule-aliased-output-")
+    const root = join(workspace, "apps", "web")
+    const helperDir = join(root, "server", "lib", "dist")
+    const scheduleDir = join(root, "server", "schedules")
+    const earlier = join(root, ".vitehub", "schedule-generations", "earlier", "sources")
+    const output = join(root, ".output")
+    await Promise.all([helperDir, scheduleDir, earlier, output].map(directory => mkdir(directory, { recursive: true })))
+    await Promise.all([
+      writeFile(join(workspace, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n"),
+      writeFile(join(root, "package.json"), '{"type":"module"}\n'),
+      writeFile(join(helperDir, "report.mjs"), "export const report = () => 'aliased-report'\n"),
+      writeFile(join(helperDir, "unused.mjs"), "export const unused = true\n"),
+      writeFile(join(earlier, "old.mjs"), "export default {}\n"),
+      writeFile(join(output, "old.mjs"), "export default {}\n"),
+      writeFile(join(scheduleDir, "cleanup.ts"), [
+        "import { defineSchedule } from '@vite-hub/schedule'",
+        "import { report } from '@app/server/lib/dist/report.mjs'",
+        "export default defineSchedule({ cron: '0 0 * * *', handler: report })",
+      ].join("\n")),
+    ])
+    const plugin = hubSchedule({ providerOutput: "standalone" })
+    await hookHandler<(config: object, env: object) => unknown>(plugin.config)({ root }, { command: "build", mode: "production" })
+    await hookHandler<(config: object) => Promise<void>>(plugin.configResolved)({
+      build: { outDir: "dist" },
+      command: "build",
+      resolve: { alias: [{ find: "@app", replacement: root }] },
+      root,
+    })
+    await runProviderOutputHooks(plugin)
+
+    const entry = join(createDefaultVercelOutputRoot(root), "functions", "api", "vitehub", "schedules", "vercel", "cleanup.func", "index.mjs")
+    await expect(readFile(entry, "utf8")).resolves.toContain("aliased-report")
+    const retained = await readdir(join(root, ".vitehub", "schedule", "sources"), { recursive: true })
+    expect(retained.some(file => file.endsWith("report.mjs"))).toBe(true)
+    expect(retained.filter(file => /(?:^|[/\\])(?:\.vitehub|\.output|unused\.mjs)(?:$|[/\\])/.test(file))).toEqual([])
   })
 
   it("does not collect provider import aliases when no Schedule needs provider functions", async () => {
@@ -115,15 +202,10 @@ describe("Vite schedule integration", () => {
     const registry = {}
     const invalidateModule = vi.fn()
 
-    await (plugin.handleHotUpdate as (context: Record<string, unknown>) => Promise<unknown>)({
+    const hotUpdate = hookHandler<(this: object, context: object) => void>(plugin.hotUpdate)
+    hotUpdate.call({ environment: { config: { consumer: "client" }, moduleGraph: { getModuleById: () => registry, invalidateModule } } }, {
       file: join(serverDir, "schedules", "daily.ts"),
-      server: {
-        config: { root },
-        moduleGraph: {
-          getModuleById: () => registry,
-          invalidateModule,
-        },
-      },
+      server: { config: { root } },
     })
 
     expect(invalidateModule).toHaveBeenCalledWith(registry)
@@ -138,20 +220,16 @@ describe("Vite schedule integration", () => {
     const invalidateNitroModule = vi.fn()
     const send = vi.fn()
 
-    await (plugin.handleHotUpdate as (context: Record<string, unknown>) => Promise<unknown>)({
-      file: join(root, "server", "schedules", "daily.ts"),
-      server: {
-        config: { root },
-        environments: {
-          client: { config: { consumer: "client" }, hot: { send: vi.fn() }, moduleGraph: { getModuleById: () => undefined, invalidateModule: vi.fn() } },
-          nitro: {
-            config: { consumer: "server" },
-            hot: { send },
-            moduleGraph: { getModuleById: (id: string) => id === "\0#vitehub/schedule/registry" ? nitroRegistry : undefined, invalidateModule: invalidateNitroModule },
-          },
-        },
-        moduleGraph: { getModuleById: () => undefined, invalidateModule: vi.fn() },
+    const hotUpdate = hookHandler<(this: object, context: object) => void>(plugin.hotUpdate)
+    hotUpdate.call({
+      environment: {
+        config: { consumer: "server" },
+        hot: { send },
+        moduleGraph: { getModuleById: (id: string) => id === "\0#vitehub/schedule/registry" ? nitroRegistry : undefined, invalidateModule: invalidateNitroModule },
       },
+    }, {
+      file: join(root, "server", "schedules", "daily.ts"),
+      server: { config: { root } },
     })
 
     expect(invalidateNitroModule).toHaveBeenCalledWith(nitroRegistry)
@@ -336,6 +414,15 @@ describe("Vite schedule integration", () => {
     await resolvePluginConfig(plugin, root)
     expect(resolveScheduleRegistry(plugin)).toBe("\0#vitehub/schedule/registry")
     await expect(loadScheduleRegistry(plugin)).resolves.toContain("server/schedules/report.ts")
+  })
+
+  it("points the registry import at the Schedule registry and returns its source map", () => {
+    const transform = hookHandler<(code: string) => { code: string, map: { mappings: string } } | undefined>(hubSchedule({ providerOutput: false }).transform)
+    const code = "const registryModule = './registry.js'\nexport const load = () => import(/* @vite-ignore */ /* @vitehub-schedule-registry */ registryModule)\n"
+    const result = transform(code)
+    expect(result?.code).toBe("const registryModule = './registry.js'\nexport const load = () => import(\"#vitehub/schedule/registry\")\n")
+    expect(result?.map.mappings).toMatch(/^[A-Za-z0-9+/,]+;[A-Za-z0-9+/,]+/)
+    expect(transform("/* @vitehub-schedule-registry */ export {}\n")).toBeUndefined()
   })
 
   it("filters the resolveId and load hooks to the Schedule registry", () => {
@@ -1138,6 +1225,45 @@ describe("Vite schedule integration", () => {
   })
 
   describe("cron per host", () => {
+    it.each(["build", "serve"] as const)("rejects an unsupported Process Runtime cron in %s", async (command) => {
+      const root = await temporaryDirectory("vitehub-schedule-unsupported-cron-")
+      const file = join(root, "close-month.schedule.ts")
+      await writeFile(file, "export default defineSchedule({\n  cron: '59 23 L * *',\n  handler: () => {},\n})\n")
+
+      await expect(createScheduleNitroConfig({ command, root, runtime: { driver: "process" } })).rejects.toMatchObject({
+        code: "SCHEDULE_CRON_UNSUPPORTED",
+        message: `[vitehub] ${file}:2: \`defineSchedule()\` uses cron "59 23 L * *", which the Schedule runtime cannot read: Failed to parse L: L is NaN.`,
+      })
+    })
+
+    it("checks only the last cron property in a JavaScript Definition", async () => {
+      const root = await temporaryDirectory("vitehub-schedule-shadowed-cron-")
+      await writeFile(join(root, "cleanup.schedule.js"), "export default defineSchedule({ cron: '59 23 L * *', cron: '0 4 * * 1-5', handler: () => {} })\n")
+
+      await expect(createScheduleNitroConfig({ command: "build", root, runtime: { driver: "process" } })).resolves.not.toBeNull()
+    })
+
+    it.each([
+      { cron: "0\t4 * * 1-5", override: undefined },
+      { cron: "99 4 * * *", override: { cleanup: "0 4 * * 1-5" } },
+    ])("builds and dispatches a Cloudflare wake for $cron", async ({ cron, override }) => {
+      const root = await temporaryDirectory("vitehub-schedule-cloudflare-effective-cron-")
+      await mkdir(join(root, "server", "schedules"), { recursive: true })
+      await writeFile(join(root, "server", "schedules", "cleanup.ts"), `export default defineSchedule({ cron: ${JSON.stringify(cron)}, handler: () => {} })\n`)
+
+      const config = await createScheduleNitroConfig({ command: "build", cron: override, nitro: { preset: "cloudflare" }, root })
+      const expectedTrigger = "0 4 * * MON,TUE,WED,THU,FRI"
+      expect(config).toMatchObject({ cloudflare: { wrangler: { triggers: { crons: [expectedTrigger] } } } })
+      const handler = vi.fn()
+      const scheduledAt = new Date("2026-11-30T04:00:00Z")
+      await executeCloudflareStaticSchedules({ cron: expectedTrigger, scheduledTime: scheduledAt.getTime() }, {
+        cronOverrides: override,
+        registry: { cleanup: async () => ({ default: defineSchedule({ cron, handler }) }) },
+        triggerCrons: { cleanup: expectedTrigger },
+      })
+      expect(handler).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scheduleId: "cleanup", scheduledAt }))
+    })
+
     async function createHourlyCleanup(prefix: string) {
       const root = await temporaryDirectory(prefix)
       await mkdir(join(root, "server", "schedules"), { recursive: true })
@@ -1275,6 +1401,41 @@ describe("Vite schedule integration", () => {
       const report = JSON.parse(await readFile(join(appRoot, ".vitehub", "hints.json"), "utf8"))
       expect(report).toMatchObject({ command: "build", hints: [{ code: "SCHEDULE_PROCESS_CLAIMS_IN_MEMORY", docs: "https://vitehub.dev/docs/schedule/diagnostics/schedule_process_claims_in_memory" }] })
       await expect(readFile(join(root, ".vitehub", "hints.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    })
+
+    it("reports a hint when a Cloudflare build keeps Schedule runs in Worker memory", async () => {
+      const root = await createHourlyCleanup("vitehub-schedule-worker-memory-hint-")
+      const warn = vi.fn()
+
+      await createScheduleNitroConfig({ command: "build", hints: { command: "build", logger: { warn }, root }, nitro: { preset: "cloudflare-module" }, root } as never)
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Static cron runs do not appear"))
+      const report = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8"))
+      expect(report).toMatchObject({ command: "build", hints: [{ code: "SCHEDULE_RUNS_IN_WORKER_MEMORY", docs: "https://vitehub.dev/docs/schedule/diagnostics/schedule_runs_in_worker_memory" }] })
+    })
+
+    it.each([
+      { preset: "cloudflare-module", nitro: {}, expected: ["SCHEDULE_RUNS_IN_WORKER_MEMORY"] },
+      { preset: "node-server", nitro: { preset: "cloudflare-module" }, expected: [] },
+    ])("uses Nitro's resolved $preset preset for the Worker memory hint", async ({ preset, nitro, expected }) => {
+      const root = await createHourlyCleanup("vitehub-schedule-resolved-preset-")
+      const plugin = hubSchedule({ providerOutput: false })
+      const config = { nitro, root }
+      await hookHandler<(config: object, env: object) => Promise<void>>(plugin.config)(config, { command: "build", mode: "production" })
+      hookHandler<(nitro: object) => void>(Reflect.get(Object(plugin.nitro), "setup"))({ options: { preset } })
+      await hookHandler<(config: object) => Promise<void>>(plugin.configResolved)({ ...config, command: "build" })
+
+      const report = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8")) as { hints: Array<{ code: string }> }
+      expect(report.hints.map(hint => hint.code)).toEqual(expected)
+    })
+
+    it.each(["node-server", "vercel"])("does not report the Worker memory hint for %s", async (preset) => {
+      const root = await createHourlyCleanup(`vitehub-schedule-worker-memory-${preset}-`)
+
+      await createScheduleNitroConfig({ command: "build", nitro: { preset }, root })
+
+      const report = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8"))
+      expect(report.hints).toEqual([])
     })
 
     it("accepts the cron when host output wakes Static Schedules beside the Process Runtime", async () => {
