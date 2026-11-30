@@ -61,7 +61,7 @@ function output(part: DynamicToolUIPart) {
               </TraceLine>
             </TraceCollapsibleTrigger>
             <TraceCollapsibleContent>
-              <CodeBlock size="sm" :variant="part.state === 'output-error' ? 'destructive' : 'default'">
+              <CodeBlock size="sm" :tone="part.state === 'output-error' ? 'error' : 'neutral'">
                 <CodeBlockContent wrap class="max-h-64">{{ output(part) }}</CodeBlockContent>
               </CodeBlock>
             </TraceCollapsibleContent>
