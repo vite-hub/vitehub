@@ -13,6 +13,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { build } from "esbuild"
+import { loadOptions } from "nitro/builder"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createD1QueryAt } from "../src/internal/d1-ledger.ts"
@@ -125,8 +126,12 @@ async function buildNodeServer(root: string, options: DatabaseNuxtIntegrationOpt
 }
 
 /** Runs the Nitro modules that the hooks added, like Nitro does after it resolves the preset. */
+async function nitroEntry(preset: string) {
+  return (await loadOptions({ compatibilityDate: "2026-10-01", preset, rootDir: packageRoot })).entry
+}
+
 async function runNitroModules(config: Record<string, unknown> & { plugins?: string[] }, preset = "node-server") {
-  const options: { plugins?: string[], preset: string } = { plugins: config.plugins, preset }
+  const options: { entry?: string, plugins?: string[], preset: string } = { entry: await nitroEntry(preset), plugins: config.plugins, preset }
   for (const module of Array.isArray(config.modules) ? config.modules : []) {
     if (typeof module === "function") await module({ hooks: { hook: () => {} }, options })
   }
@@ -1373,7 +1378,7 @@ describe("migrate on start defaults", () => {
     const setup = async (options: { preset?: string }) => {
       const plugin = hubDatabaseVite({})
       await (plugin.configResolved as (config: unknown) => Promise<void>)({ plugins: [], root })
-      const nitroOptions: Parameters<typeof plugin.nitro.setup>[0]["options"] = { ...options, output: { serverDir: join(root, ".output/server") } }
+      const nitroOptions: Parameters<typeof plugin.nitro.setup>[0]["options"] = { ...options, entry: options.preset && await nitroEntry(options.preset), output: { serverDir: join(root, ".output/server") } }
       plugin.nitro.setup({ hooks: { hook: () => {} }, options: nitroOptions })
       return nitroOptions.plugins
     }

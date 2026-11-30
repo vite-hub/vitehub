@@ -14,6 +14,7 @@ import { drizzle as drizzleNodePostgres } from "drizzle-orm/node-postgres"
 import { drizzle } from "drizzle-orm/postgres-js"
 import { migrate } from "drizzle-orm/postgres-js/migrator"
 import { build } from "esbuild"
+import { loadOptions } from "nitro/builder"
 import pg from "pg"
 import postgres from "postgres"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -109,7 +110,8 @@ async function buildNodeServer(root: string, options: DatabaseNuxtIntegrationOpt
   const config: Record<string, unknown> & { alias: Record<string, string>, plugins?: string[] } = { alias: {} }
   for (const hook of hooks) await hook(config)
   // Nitro runs modules after it resolves the preset.
-  const nitroOptions: { plugins?: string[], preset: string } = { plugins: config.plugins, preset: "node-server" }
+  const { entry: nitroEntry } = await loadOptions({ compatibilityDate: "2026-10-01", preset: "node-server", rootDir: packageRoot })
+  const nitroOptions: { entry?: string, plugins?: string[], preset: string } = { entry: nitroEntry, plugins: config.plugins, preset: "node-server" }
   for (const module of Array.isArray(config.modules) ? config.modules : []) {
     if (typeof module === "function") await module({ hooks: { hook: () => {} }, options: nitroOptions })
   }

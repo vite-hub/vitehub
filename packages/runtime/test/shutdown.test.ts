@@ -155,9 +155,9 @@ describe("onShutdown", () => {
     expect(failed).toHaveBeenCalledWith("[vitehub] Shutdown release \"broken\" failed.", expect.any(Error))
   })
 
-  it("reports a server close timeout and exits without releasing resources", async () => {
+  it("waits for a slow server close, then releases resources and exits", async () => {
     vi.useFakeTimers()
-    const info = vi.spyOn(console, "info").mockImplementation(() => {})
+    vi.spyOn(console, "info").mockImplementation(() => {})
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
     const { emitter, exit, runtime } = fakeRuntime()
     const release = vi.fn()
@@ -168,19 +168,15 @@ describe("onShutdown", () => {
     await vi.advanceTimersByTimeAsync(0)
 
     emitter.emit("SIGTERM", "SIGTERM")
-    await vi.advanceTimersByTimeAsync(9_999)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(release).not.toHaveBeenCalled()
     expect(exit).not.toHaveBeenCalled()
-    expect(release).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(1)
-    expect(release).not.toHaveBeenCalled()
-    expect(exit).toHaveBeenCalledExactlyOnceWith(1)
-    expect(error).toHaveBeenCalledWith("[vitehub] Shutdown failed.", new Error("Server shutdown timed out after 10000 ms."))
-    expect(info.mock.calls.flat().join("\n")).not.toContain("shutdown.exited")
 
     finishClose()
     await vi.advanceTimersByTimeAsync(0)
-    expect(release).not.toHaveBeenCalled()
-    expect(exit).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledExactlyOnceWith(0))
+    expect(release).toHaveBeenCalledOnce()
+    expect(error).not.toHaveBeenCalled()
   })
 
   it("does not wait more than 5 seconds for a release", async () => {
