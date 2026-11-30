@@ -11,6 +11,8 @@ export interface MarkerSlots {
   render?: (props: { props: Record<string, unknown>; children: VNode }) => unknown;
 }
 
+export type MarkerSeparatorProps = Record<never, never>;
+
 export interface MarkerSeparatorSlots {
   default?: () => unknown;
 }
