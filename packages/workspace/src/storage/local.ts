@@ -143,6 +143,7 @@ async function validateLockDirectory(path: string) {
   if (info && (!info.isDirectory() || info.isSymbolicLink())) {
     throw workspaceError(`[vitehub] Untrusted Workspace lock path: ${path}.`)
   }
+  return info !== undefined
 }
 
 async function ensureLockDirectory(path: string) {
@@ -160,10 +161,10 @@ function leaseHost() {
     catch { return "" }
   }
   const digest = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 16)
-  return currentLeaseHost ??= {
-    host: digest(`${hostname()}\0${read(() => readlinkSync("/proc/self/ns/pid"))}`),
-    boot: digest(read(() => readFileSync("/proc/sys/kernel/random/boot_id", "utf8"))),
-  }
+  if (currentLeaseHost) return currentLeaseHost
+  const namespace = process.platform === "linux" ? read(() => readlinkSync("/proc/self/ns/pid")) : ""
+  const boot = namespace ? read(() => readFileSync("/proc/sys/kernel/random/boot_id", "utf8")) : ""
+  return currentLeaseHost = { host: namespace ? digest(`${hostname()}\0${namespace}`) : "", boot: boot ? digest(boot) : "" }
 }
 
 function leaseOwner(): string {
@@ -175,7 +176,7 @@ function isAbandonedLease(owner: string): boolean {
   const [, pidText, host, boot] = owner.trim().split("~")
   const pid = Number(pidText)
   const current = leaseHost()
-  if (!Number.isSafeInteger(pid) || pid <= 0 || host !== current.host || boot !== current.boot) return false
+  if (!current.boot || !Number.isSafeInteger(pid) || pid <= 0 || host !== current.host || boot !== current.boot) return false
   if (pid === process.pid) return false
   try {
     process.kill(pid, 0)
@@ -188,6 +189,10 @@ function isAbandonedLease(owner: string): boolean {
 
 const interruptedRemovals = new WeakMap<object, string>()
 
+function privateGatePath(gate: string) {
+  return join(dirname(gate), `.recovery-${basename(gate)}-${randomUUID()}`)
+}
+
 async function reclaimAbandonedGate(gate: string): Promise<void> {
   const reclaimer = `${gate}.reclaim`
   const claimed = await mkdir(reclaimer, { mode: 0o700 }).then(() => true, (error: NodeJS.ErrnoException) => {
@@ -198,7 +203,7 @@ async function reclaimAbandonedGate(gate: string): Promise<void> {
   try {
     const owner = await readFile(`${gate}/owner`, "utf8").catch(() => "")
     if (!isAbandonedLease(owner)) return
-    const quarantine = join(dirname(gate), `.recovery-${basename(gate)}-${randomUUID()}`)
+    const quarantine = privateGatePath(gate)
     if (await rename(gate, quarantine).then(() => true, () => false)) await rm(quarantine, { force: true, recursive: true })
   }
   finally {
@@ -252,10 +257,10 @@ async function withLeaseHeartbeat<T>(file: import("node:fs/promises").FileHandle
   }
 }
 
-async function removeOwnedGate(lock: string) {
+async function removePrivateGate(path: string) {
   for (let attempt = 0; ; attempt++) {
     try {
-      await rm(lock, { force: true, recursive: true })
+      await rm(path, { force: true, recursive: true })
       return
     }
     catch (error) {
@@ -265,48 +270,53 @@ async function removeOwnedGate(lock: string) {
   }
 }
 
-async function withFilesystemLock<T>(lock: string, permissions: Pick<import("node:fs").Stats, "mode" | "gid">, description: string, operation: () => Promise<T>, deadline?: () => number): Promise<T> {
-  const expiresAt = Date.now() + 10_000
-  const owner = leaseOwner()
-  const ownerPath = `${lock}/owner`
+async function publishGate(lock: string, permissions: Pick<import("node:fs").Stats, "mode" | "gid">) {
+  const staged = privateGatePath(lock)
+  await mkdir(staged, { mode: 0o700 })
   let lease: import("node:fs/promises").FileHandle | undefined
-  while (true) {
-    let created = false
+  let published = false
+  try {
+    if (process.platform !== "win32") await applyMetadataPermissions(staged, permissions.mode & 0o770, permissions.gid)
+    lease = await open(`${staged}/owner`, "wx")
+    await lease.writeFile(leaseOwner())
     try {
-      await mkdir(lock, { mode: 0o700 })
-      created = true
-      if (process.platform !== "win32") await applyMetadataPermissions(lock, permissions.mode & 0o770, permissions.gid)
-      const ownerFile = await open(ownerPath, "wx")
-      try { await ownerFile.writeFile(owner) }
-      catch (error) {
-        await ownerFile.close()
-        throw error
-      }
-      lease = ownerFile
-      break
+      await rename(staged, lock)
     }
     catch (error) {
-      if (created) {
-        try { await removeOwnedGate(lock) }
-        catch (cleanupError) { throw new AggregateError([error, cleanupError], "Workspace gate acquisition and cleanup failed", { cause: error }) }
-        throw error
-      }
-      if (Reflect.get(Object(error), "code") !== "EEXIST") throw error
-      await validateLockDirectory(lock)
-      // Marker age cannot distinguish a crashed owner from active I/O whose
-      // heartbeat failed or was delayed. Only a gone owner loses its gate.
-      await reclaimAbandonedGate(lock)
-      if (Date.now() >= (deadline?.() ?? expiresAt)) throw lockTimeoutError(description, lock)
-      else await delay(25)
+      const code = Reflect.get(Object(error), "code")
+      if (["EEXIST", "ENOTEMPTY"].includes(code) || (process.platform === "win32" && ["EPERM", "EACCES"].includes(code) && await validateLockDirectory(lock))) return
+      throw error
     }
-  }
-  try {
-    return await withLeaseHeartbeat(lease!, operation)
+    published = true
+    return lease
   }
   finally {
-    // Existing gates are never reclaimed, so this invocation retains ownership
-    // until release. A failed marker reread must not leave its gate behind.
-    await removeOwnedGate(lock)
+    if (!published) {
+      try { await lease?.close() }
+      finally { await removePrivateGate(staged) }
+    }
+  }
+}
+
+async function withFilesystemLock<T>(lock: string, permissions: Pick<import("node:fs").Stats, "mode" | "gid">, description: string, operation: () => Promise<T>, deadline?: () => number): Promise<T> {
+  const expiresAt = Date.now() + 10_000
+  while (true) {
+    if (!await validateLockDirectory(lock)) {
+      const lease = await publishGate(lock, permissions)
+      if (lease) {
+        try {
+          return await withLeaseHeartbeat(lease, operation)
+        }
+        finally {
+          const retired = privateGatePath(lock)
+          await rename(lock, retired)
+          await removePrivateGate(retired)
+        }
+      }
+    }
+    else await reclaimAbandonedGate(lock)
+    if (Date.now() >= (deadline?.() ?? expiresAt)) throw lockTimeoutError(description, lock)
+    await delay(25)
   }
 }
 

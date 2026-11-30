@@ -56,7 +56,9 @@ These checks do not protect against another process that changes paths during an
 
 ## Recover a Local Store after a crash
 
-Local Store lock markers do not expire. Each marker records the process that holds it. When that process stops on the same host, or the host restarts, the next operation that waits on the marker removes it. A marker from another host or from an older ViteHub version stays, and later operations report `Timed out waiting to read Workspace` or `Timed out waiting to write Workspace` with the marker paths.
+Local Store lock markers do not expire. Each marker records the process that holds it. On Linux, the Store removes a marker when it can confirm that the owner stopped and that the host, boot ID, and process ID namespace match. If the Store cannot confirm this, the marker stays. The timeout error names the marker paths.
+
+Before you upgrade ViteHub, stop all Local Store processes. Do not use different versions of ViteHub with the same Local Store at the same time.
 
 Stop every process that uses the Workspace. Keep the Store and its parent directories unchanged during the call. Then run `recoverLocalWorkspaceLocks()` with the exact `root` of the Local Store:
 

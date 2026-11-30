@@ -55,7 +55,7 @@ it("refuses symlinked lock directories", async () => {
   }
 })
 
-it("reclaims an interrupted quarantine on a later run", async () => {
+it("clears staged and retired gates during offline recovery", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-lock-quarantine-"))
   try {
     const locks = join(root, ".vitehub/locks")
@@ -64,7 +64,8 @@ it("reclaims an interrupted quarantine on a later run", async () => {
     const quarantine = join(locks, `.recovery-${hash}.gate-00000000-0000-0000-0000-000000000000`)
     await mkdir(quarantine)
     await writeFile(join(quarantine, "owner"), "terminated owner")
-    await expect(recoverLocalWorkspaceLocks({ root, offline: true })).resolves.toEqual({ removed: 1 })
+    await mkdir(join(locks, `.recovery-${hash}.gate-11111111-1111-1111-1111-111111111111`))
+    await expect(recoverLocalWorkspaceLocks({ root, offline: true })).resolves.toEqual({ removed: 2 })
     expect(await readdir(locks)).toEqual([])
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -92,7 +93,7 @@ async function heldGateOwner(root: string, path: string) {
   throw new Error("The gate owner was not written.")
 }
 
-it("reclaims lock markers whose process stopped and keeps markers of live processes", async () => {
+it.skipIf(process.platform !== "linux")("reclaims lock markers whose process stopped and keeps markers of live processes", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-lock-abandoned-"))
   try {
     const path = "docs/limits.md"
