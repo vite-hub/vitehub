@@ -87,8 +87,16 @@ function bufferedNodeRequest(source: NodeServerRequest, body: ArrayBuffer | null
   request.httpVersionMinor = source.httpVersionMinor
   request.method = source.method
   request.url = source.url
-  request.headers = source.headers
   request.rawHeaders = source.rawHeaders
+  request.headers = source.headers
+  if ("headersDistinct" in source) {
+    request.rawTrailers = source.rawTrailers
+    request.trailers = source.trailers
+    Object.defineProperties(request, {
+      headersDistinct: { get: () => source.headersDistinct },
+      trailersDistinct: { get: () => source.trailersDistinct },
+    })
+  }
   request.complete = true
   if (body) request.push(Buffer.from(body))
   request.push(null)
@@ -128,6 +136,8 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
           if (error instanceof HTTPError && error.status === 413) return addSecurityHeaders(bodyTooLargeResponse(maxBodySize), headers)
           throw error
         }
+        const req = bufferedNodeRequest(node.req, body)
+        if (node.res) Object.defineProperty(node.res, "req", { value: req })
         input = Object.assign(new Request(source.url, {
           method: source.method,
           headers: source.headers,
@@ -135,7 +145,7 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
           body,
         }), {
           _url: source._url,
-          runtime: { ...source.runtime, node: { ...node, req: bufferedNodeRequest(node.req, body) } },
+          runtime: { ...source.runtime, node: { ...node, req } },
           context: source.context,
           ip: source.ip,
           waitUntil: source.waitUntil,
@@ -145,6 +155,9 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
       }
     }
     const response: Response = await Reflect.apply(fetch, nitroApp, [input, ...rest])
-    return headers.length > 0 ? addSecurityHeaders(response, headers) : response
+    if (headers.length === 0) return response
+    const liveResponse = node?.res
+    const headersNeitherResponseSets = liveResponse ? headers.filter(([name]) => !liveResponse.hasHeader(name)) : headers
+    return addSecurityHeaders(response, headersNeitherResponseSets)
   }
 }

@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises"
+import { request as httpRequest } from "node:http"
 import { join } from "node:path"
 
 import { createBuilder } from "vite"
@@ -31,12 +32,45 @@ const handler = fromNodeHandler(async (req, res) => {
 export default defineHandler(event => handler(event))
 `,
   "server/routes/connect.ts": `import { defineHandler, fromNodeHandler } from 'h3'
-const middleware = fromNodeHandler((req, res, next) => { res.setHeader('x-connect', '1'); next() })
+const middleware = fromNodeHandler((req, res, next) => {
+  res.setHeader('x-connect', '1')
+  if (req.url === '/connect?own') res.setHeader('Referrer-Policy', 'no-referrer')
+  next()
+})
 export default defineHandler(async (event) => {
   await middleware(event)
   return { ok: true }
 })
 `,
+  "server/routes/request.ts": `import { defineHandler, fromNodeHandler } from 'h3'
+const handler = fromNodeHandler(async (req, res) => {
+  let size = 0
+  for await (const chunk of req) size += chunk.length
+  res.setHeader('content-type', 'application/json')
+  res.end(JSON.stringify({ size, same: res.req === req, labels: req.headersDistinct['x-label'] ?? null }))
+})
+export default defineHandler(event => handler(event))
+`,
+}
+
+function postWithTwoLabels(port: number, path: string, body: string): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const headers = ["host", `127.0.0.1:${port}`, "content-length", String(body.length), "x-label", "a", "x-label", "b"]
+    const req = httpRequest({ host: "127.0.0.1", port, path, method: "POST", headers }, (res) => {
+      let text = ""
+      res.on("data", chunk => text += chunk)
+      res.on("end", () => {
+        try {
+          resolve(JSON.parse(text))
+        }
+        catch {
+          reject(new Error(`${res.statusCode}: ${text}`))
+        }
+      })
+    })
+    req.on("error", reject)
+    req.end(body)
+  })
 }
 
 async function build(options: ViteHubOptions, files: Record<string, string> = {}, nitro: Record<string, unknown> = {}): Promise<string> {
@@ -142,6 +176,42 @@ describe("security in a built Node server", () => {
       expect(streamed.status).toBe(413)
       expect(streamed.headers.get("x-frame-options")).toBe("SAMEORIGIN")
       expect(await streamed.json()).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
+    }
+    finally {
+      server.close()
+    }
+  }, 180_000)
+
+  it.each([undefined, "1kb"] as const)("keeps a header that Node middleware sets before next() (maxBodySize: %s)", async (maxBodySize) => {
+    const root = await build({ host: "node", security: { maxBodySize } }, nodeRoutes)
+    const server = await startBuiltServer(root, {})
+    try {
+      expect((await server.fetch("/connect")).headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin")
+      expect((await server.fetch("/connect?own")).headers.get("referrer-policy")).toBe("no-referrer")
+    }
+    finally {
+      server.close()
+    }
+  }, 180_000)
+
+  it("sends a configured header value that Node accepts", async () => {
+    const root = await build({ host: "node", security: { headers: { "X-Robots-Tag": "noindex\n" } } }, nodeRoutes)
+    const server = await startBuiltServer(root, {})
+    try {
+      const read = await server.fetch("/native")
+      expect(read.status).toBe(200)
+      expect(read.headers.get("x-robots-tag")).toBe("noindex")
+    }
+    finally {
+      server.close()
+    }
+  }, 180_000)
+
+  it.each([undefined, "1kb"] as const)("gives Node handlers one request with its header metadata (maxBodySize: %s)", async (maxBodySize) => {
+    const root = await build({ host: "node", security: { maxBodySize } }, nodeRoutes)
+    const server = await startBuiltServer(root, {})
+    try {
+      expect(await postWithTwoLabels(server.port, "/request", "abcd")).toEqual({ size: 4, same: true, labels: ["a", "b"] })
     }
     finally {
       server.close()
