@@ -349,25 +349,36 @@ export const checks = [
       const token = `slow-${randomUUID().slice(0, 8)}`
       const after = await journalEnd(context)
       await post(a, "/api/agent/start", { prompt: token })
-      const running = await poll(async () => (await journalRows(context, after))[0], row => row?.status === "running" && row.claim_id && row.claim_id.startsWith("a/"), 30_000)
-      if (running?.status !== "running") return fail(`the Invocation did not run on A in 30 s: ${JSON.stringify(running)}`)
-      await poll(() => modelCalls(context, token), calls => calls.length > 0, 10_000)
+      const readInvocation = async () => (await journalRows(context, after))[0]
+      const runningOnA = row => row?.status === "running" && row.claim_id?.startsWith("a/")
+      const running = await poll(readInvocation, runningOnA, 30_000)
+      if (!runningOnA(running)) return fail(`the Invocation did not run on A in 30 s: ${JSON.stringify(running)}`)
+      const started = await poll(() => modelCalls(context, token), calls => calls.length > 0, 10_000)
+      if (!started.length) return fail("A did not call the model in 10 s")
+      const active = await readInvocation()
+      if (!runningOnA(active) || active.id !== running.id || active.claim_id !== running.claim_id) {
+        return fail(`A lost its original claim before it could be killed: ${JSON.stringify(active)}`)
+      }
       const killedAt = Date.now()
       try {
         await context.kill("a")
-        const settled = await poll(async () => (await journalRows(context, after))[0], row => row.status !== "running" && row.status !== "pending", 90_000, 1000)
+        const readKilledInvocation = async () => (await journalRows(context, after)).find(row => row.id === running.id)
+        const settled = await poll(readKilledInvocation, row => row && row.status !== "running" && row.status !== "pending", 90_000, 1000)
         const seconds = Math.round((Date.now() - killedAt) / 1000)
         await sleep(20_000)
         const rows = await journalRows(context, after)
-        const owners = (await context.sql`select claim_id from claim_log where invocation = ${running.id} order by at`).map(row => row.claim_id.split("/")[0])
+        const claims = (await context.sql`select claim_id from claim_log where invocation = ${running.id} order by at`).map(row => row.claim_id)
+        const owners = claims.map(claim => claim.split("/")[0])
+        const originalClaim = claims.indexOf(running.claim_id)
+        const tookOver = originalClaim >= 0 && originalClaim < claims.length - 1 && ["b", "c"].includes(owners.at(-1))
         const calls = await modelCalls(context, token)
         const detail = [
-          `status ${settled.status} ${seconds} s after A was killed`,
+          `status ${settled?.status ?? "missing"} ${seconds} s after A was killed`,
           `${rows.length} row(s), status ${rows.map(row => row.status).join(", ")} 20 s later`,
           `claims by ${owners.join(", ")}`,
           `${calls.length} model call(s)`,
         ].join(", ")
-        const ok = settled.status === "failed" && seconds <= 60 && owners.at(-1) !== "a" && rows.length === 1 && rows[0].status === "failed" && calls.length === 1
+        const ok = settled?.status === "failed" && seconds <= 60 && tookOver && rows.length === 1 && rows[0].id === running.id && rows[0].status === "failed" && calls.length === 1
         return ok ? pass(detail) : fail(detail)
       }
       finally {
@@ -393,18 +404,21 @@ export const checks = [
       try {
         await context.stop(holder.name)
         const stoppedAt = Date.now()
-        const after = await poll(() => hostRoles(others), steady, 45_000, 1000)
+        const readHandoff = async () => ({
+          roles: await hostRoles(others),
+          events: await context.sql`select kind, instance from oracle_events where key = 'keeper' and kind in ('host-start', 'host-close') and at >= ${since} order by id`,
+        })
+        const { roles: after, events } = await poll(readHandoff, ({ roles, events }) => steady(roles) && events.some(event => event.kind === "host-start"), 45_000, 1000)
         const seconds = Math.round((Date.now() - stoppedAt) / 1000)
         if (!steady(after)) return fail(`no instance took over in 45 s after ${holder.name} stopped: ${roleSummary(after)}`)
         const next = await lease()
-        const events = await context.sql`select kind, instance from oracle_events where kind in ('host-start', 'host-close') and at >= ${since} order by id`
         const detail = [
           `${holder.name} held the host, ${holders(after)[0].name} took it over ${seconds} s after ${holder.name} stopped`,
           `Lease owner ${next?.owner}`,
           `host events: ${events.map(event => `${event.kind}@${event.instance}`).join(", ") || "none"}`,
         ].join(", ")
         const starts = events.filter(event => event.kind === "host-start")
-        const ok = next?.owner === holders(after)[0].name && starts.length === 1 && starts[0].instance === next.owner
+        const ok = next?.owner === holders(after)[0].name && next.live && starts.length === 1 && starts[0].instance === next.owner
           && events.findIndex(event => event.kind === "host-close" && event.instance === holder.name) === 0
         return ok ? pass(detail) : fail(detail)
       }
@@ -420,21 +434,35 @@ export const checks = [
       const [a, b] = needInstances(context, ["a", "b"])
       const token = `stream-${randomUUID().slice(0, 8)}`
       const body = chatBody(token)
+      const [{ sequence }] = await context.sql`select coalesce(max(sequence), 0) as sequence from vitehub_agent_chat_streams`
       const controller = new AbortController()
       const response = await chatRequest(a, body, { signal: controller.signal })
       if (response.status !== 200) return fail(`A answered ${response.status}: ${(await response.text()).slice(0, 300)}`)
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
       let read = ""
-      while (streamEvents(read).filter(event => event.type === "text-delta").length < 5) {
+      let prefix = ""
+      let deltas = 0
+      let finished = false
+      while (deltas < 5 && !finished) {
         const { done, value } = await reader.read()
         if (done) break
         read += decoder.decode(value, { stream: true })
+        const end = read.lastIndexOf("\n\n")
+        prefix = end < 0 ? "" : read.slice(0, end + 2)
+        const events = streamEvents(prefix)
+        deltas = events.filter(event => event.type === "text-delta").length
+        finished = events.some(event => event.type === "finish")
       }
       controller.abort()
-      const prefix = read.slice(0, read.lastIndexOf("\n\n") + 2)
+      if (deltas < 5 || finished) return fail(`A sent ${deltas} text deltas, finish ${finished ? "seen" : "missing"}; expected at least five deltas from a live stream`)
       const partial = streamText(streamEvents(prefix))
       const resumed = await fetch(`${b.origin}${chatPath}?id=${body.id}`)
+      const streams = await context.sql`select state from vitehub_agent_chat_streams where sequence > ${sequence}`
+      if (streams.length !== 1 || streams[0].state !== "open") {
+        await resumed.body?.cancel()
+        return fail(`expected one open stream when B connected; found ${streams.map(stream => stream.state).join(", ") || "none"}`)
+      }
       const replay = await resumed.text()
       const events = streamEvents(replay)
       const calls = await modelCalls(context, token)
