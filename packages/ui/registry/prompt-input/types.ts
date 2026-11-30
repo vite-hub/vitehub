@@ -53,6 +53,10 @@ export interface PromptInputAttachSlots {
   default?: () => unknown;
 }
 
+export type PromptInputSubmitProps = Record<never, never>;
+export type PromptInputTextareaProps = Record<never, never>;
+export type PromptInputToolbarProps = Record<never, never>;
+
 export interface PromptInputSubmitSlots {
   default?: (scope: PromptInputSlotScope) => unknown;
 }

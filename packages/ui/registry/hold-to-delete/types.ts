@@ -9,14 +9,13 @@ export interface HoldToDeleteProps {
   label?: string;
   undoLabel?: string;
   undoFor?: number;
-  status?: HoldToDeleteStatus;
 }
 
 export interface HoldToDeleteEmits {
   delete: [];
   undo: [];
   error: [event: { error: unknown }];
-  "update:status": [status: HoldToDeleteStatus];
+  change: [event: { status: HoldToDeleteStatus }];
 }
 
 export interface HoldToDeleteSlots {
