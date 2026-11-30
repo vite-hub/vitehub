@@ -1,4 +1,5 @@
 import { renderHtmlFromDocument } from "@comark/html"
+import security from "comark/plugins/security"
 import comarkUi from "comark-ui/html"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import type { MarkdownDocument, RendererOptions } from "comark"
@@ -13,6 +14,34 @@ export const contentMarkdownPreset: PresetOptions = { annotate: false, diff: fal
 
 let presetComponents: RendererOptions["components"] | undefined
 
+/** Options of `renderContentHtml()`: the Comark renderer options, and `sanitize`. */
+export interface ContentHtmlOptions extends RendererOptions {
+  /**
+   * Removes what can run script from the document before it renders: `script`, `style`, `iframe`, `object`, `embed`
+   * and other active elements, `on*` event handler attributes, and `javascript:`, `vbscript:` and non-image `data:` URLs.
+   * Defaults to `true`, so the HTML is safe for `v-html` and `innerHTML` when authors are not trusted. Renderers in
+   * `components` and `transformNode` are app code and are not sanitized. Set `false` only for documents that you trust.
+   */
+  sanitize?: boolean
+}
+
+const scriptOrDocumentTags = ["script", "style", "iframe", "frame", "frameset", "object", "embed", "applet", "base", "link", "meta", "noscript", "template", "animate", "set"]
+const sanitizer = security({ blockedTags: scriptOrDocumentTags })
+const sanitized = new WeakMap<MarkdownDocument["nodes"], Promise<MarkdownDocument["nodes"]>>()
+
+function sanitizeNodesOnce(nodes: MarkdownDocument["nodes"]): Promise<MarkdownDocument["nodes"]> {
+  let pending = sanitized.get(nodes)
+  if (!pending) {
+    pending = (async () => {
+      const tree: MarkdownDocument = { nodes: structuredClone(nodes), frontmatter: {}, meta: {} }
+      await sanitizer.post?.({ tree } as never)
+      return tree.nodes
+    })()
+    sanitized.set(nodes, pending)
+  }
+  return pending
+}
+
 function hasNodes(document: { nodes?: MarkdownDocument["nodes"] }): document is Pick<MarkdownDocument, "nodes"> {
   return document.nodes !== undefined
 }
@@ -21,9 +50,12 @@ function hasNodes(document: { nodes?: MarkdownDocument["nodes"] }): document is 
  * Render a parsed Content document, such as one from `content.get(path)` or `content.collection(name).get(id)`, to HTML
  * without a framework. It draws the Comark UI components that Content parses, such as math formulas. `components` adds
  * or replaces renderers by tag. A document without `nodes`, such as a `list()` item, throws `CONTENT_RENDER_NODES_MISSING`.
+ * The output is sanitized unless `sanitize: false`, so it is safe for `v-html` with Markdown from untrusted authors.
  */
-export async function renderContentHtml(document: { nodes?: MarkdownDocument["nodes"] }, options: RendererOptions = {}): Promise<string> {
+export async function renderContentHtml(document: { nodes?: MarkdownDocument["nodes"] }, options: ContentHtmlOptions = {}): Promise<string> {
   if (!hasNodes(document)) throw contentErrorDiagnostics.CONTENT_RENDER_NODES_MISSING()
   presetComponents ??= comarkUi(contentMarkdownPreset).components
-  return await renderHtmlFromDocument(document, { ...options, components: { ...presetComponents, ...options.components } })
+  const { sanitize = true, ...rendererOptions } = options
+  const nodes = sanitize ? await sanitizeNodesOnce(document.nodes) : document.nodes
+  return await renderHtmlFromDocument({ ...document, nodes }, { ...rendererOptions, components: { ...presetComponents, ...rendererOptions.components } })
 }

@@ -1042,6 +1042,46 @@ describe("renderContentHtml", () => {
     } })).toContain('data-source="default"')
   })
 
+  it("removes script elements, event handlers, and javascript: URLs that a Markdown author writes", async () => {
+    const markdown = [
+      "# Post",
+      "",
+      "<script>alert(1)</script>",
+      "",
+      "<img src=x onerror=\"alert(2)\">",
+      "",
+      "::script",
+      "alert(3)",
+      "::",
+      "",
+      "::div{onclick=\"alert(4)\"}",
+      "Click",
+      "::",
+      "",
+      ":span[Hover]{onmouseover=\"alert(5)\"}",
+      "",
+      "::iframe{src=\"https://example.com\"}",
+      "::",
+      "",
+      ":a[Link]{href=\"javascript:alert(6)\"}",
+      "",
+      ":a[Encoded]{href=\"java&#115;cript:alert(7)\"}",
+      "",
+      "[Safe](https://vitehub.dev) and $x^2$",
+    ].join("\n")
+    const content = defineContent({ route: false, source: { async items() { return [{ key: "post", path: "post.md", content: markdown }] } } })
+    const html = await renderContentHtml((await content.get("/post"))!)
+    expect(html).not.toContain("alert(")
+    expect(html).not.toMatch(/<iframe[\s>]/i)
+    expect(html).not.toMatch(/\s(onclick|onerror|onmouseover)=/i)
+    expect(html).not.toMatch(/javascript:|java&#115;cript/i)
+    expect(html).toContain("<div>")
+    expect(html).toContain("Hover")
+    expect(html).toMatch(/<a [^>]*href="https:\/\/vitehub\.dev"/)
+    expect(html).toMatch(/<math>.*<mi>x<\/mi>/)
+    expect(await renderContentHtml((await content.get("/post"))!, { sanitize: false })).toContain("onclick=\"alert(4)\"")
+  })
+
   it("renders the body, not the frontmatter, unless the author writes ::properties", async () => {
     const content = defineContent({ route: false, source: { async items() {
       return [
