@@ -423,7 +423,7 @@ onBeforeUnmount(() => {
     <UDashboardPanel id="channels-conversation">
       <ConsolePageHeader title="Channels" :description="selectedThread ?? selected?.channel" :toggle="false">
         <template #right>
-          <a v-if="selected?.simulator" data-slot="button" data-variant="outline" data-size="sm" :href="selected.simulator" target="_blank" rel="noopener"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Open chat</span></a>
+          <a v-if="selected?.simulator" data-slot="button" data-variant="outline" data-size="sm" data-compact :href="selected.simulator" target="_blank" rel="noopener"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Open chat</span></a>
           <template v-if="selectedThread">
             <Button data-variant="outline" data-size="sm" :disabled="(Boolean(downloading)) || (downloading === 'markdown')" :aria-busy="(downloading === 'markdown') || undefined" @click="download('markdown')"><Icon v-if="downloading === 'markdown'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-download" data-slot="leadingIcon" /><span data-slot="label">Markdown</span></Button>
             <Button data-variant="outline" data-size="sm" :disabled="(Boolean(downloading)) || (downloading === 'json')" :aria-busy="(downloading === 'json') || undefined" @click="download('json')"><Icon v-if="downloading === 'json'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-download" data-slot="leadingIcon" /><span data-slot="label">JSON</span></Button>
