@@ -131,20 +131,32 @@ class CDPBrowserLocator implements BrowserLocator {
   }
 }
 
-export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
+export async function attachCDPPage(client: CDPClient, privateContext = false): Promise<AttachedPage> {
   const setupDeadline = Date.now() + DEFAULT_TIMEOUT_MS
   const setup = <TResult>(promise: Promise<TResult>, operation: string) => withBrowserTimeout(
     promise,
     () => browserProviderError("cdp", operation),
     { timeoutMs: Math.max(0, setupDeadline - Date.now()) },
   )
-  const targets = await setup(client.send<{
-    targetInfos?: Array<{ targetId?: string, type?: string }>
-  }>("Target.getTargets"), "find the browser page target")
-  let targetId = targets.targetInfos?.find(target => target.type === "page")?.targetId
+  let browserContextId: string | undefined
+  let targetId: string | undefined
+  if (privateContext) {
+    const context = await setup(client.send<{ browserContextId?: string }>("Target.createBrowserContext", {
+      disposeOnDetach: true,
+    }), "create a private browser context")
+    browserContextId = context.browserContextId
+    if (!browserContextId) throw browserProviderError("cdp", "create a private browser context")
+  }
+  else {
+    const targets = await setup(client.send<{
+      targetInfos?: Array<{ targetId?: string, type?: string }>
+    }>("Target.getTargets"), "find the browser page target")
+    targetId = targets.targetInfos?.find(target => target.type === "page")?.targetId
+  }
   if (!targetId) {
     const created = await setup(client.send<{ targetId?: string }>("Target.createTarget", {
       url: "about:blank",
+      ...(browserContextId ? { browserContextId } : {}),
     }), "create the browser page target")
     targetId = created.targetId
   }

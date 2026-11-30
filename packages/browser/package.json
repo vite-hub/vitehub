@@ -41,6 +41,11 @@
       "types": "./dist/internal/runtime/unavailable.d.ts",
       "default": "./dist/internal/runtime/unavailable.js"
     },
+    "#vitehub/browser/local": {
+      "types": "./dist/providers/local.d.ts",
+      "workerd": "./dist/internal/local.workerd.js",
+      "default": "./dist/providers/local.js"
+    },
     "#vitehub/browser/chromium": {
       "types": "./dist/internal/chromium.d.ts",
       "workerd": "./dist/internal/chromium.workerd.js",
