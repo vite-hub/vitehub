@@ -44,7 +44,7 @@ Execution authority is a snapshot of what the Agent can reach: filesystem, netwo
 With more than one Agent, pass the name.
 `agent get` reads from the guarded Agent Dev Loop endpoint of `hubAgent()`. With `--url <app>`, it reads the `status.get` [operation](/docs/console/operations) of that app's Console instead, and prints JSON. This includes locally served production builds, such as `--url http://localhost:3000`.
 
-With the Console on, `vitehub agent list` lists the Agents of the app, and `vitehub agent invoke <agent> --prompt <text>` starts an Invocation. Both take `--url` for a deployed app.
+`vitehub agent list` lists the Agents of the app, and `vitehub agent invoke <agent> --prompt <text>` starts an Invocation. On the dev server they work when you omit `console` or enable the Console with its Agents section. `console: false` turns off the endpoint. Both take `--url` for a deployed app, which must enable `console` in `vitehub()`.
 
 `agent get`, `agent dev`, and `channels replay` send a private token to this endpoint. The dev server stores the token with user-only permissions outside the served project, and the CLI reads it locally. The discovery request needs no token. It returns Agent names, aliases, trigger names, the server root, and the token server ID, but not the token. Without the token, the endpoint rejects Agent inspection, messages, Capability CLI calls, Workspace commands, and Channel replay, also on a server exposed with `--host`. Run these commands on the dev server's machine.
 
@@ -272,7 +272,7 @@ Telegram's `getWebhookInfo` returns the URL and delivery errors, but not the sec
 
 ## Export a Channel conversation
 
-When the app has the Channel operations, `vitehub channels list` lists Channels and their retention, `channels threads` lists a Channel's threads, and `channels conversation` reads one thread's messages in order. `vitehub channels status <agent> <channel>` shows sync health and skipped messages of a [Gmail Channel](/docs/agents/gmail#failed-messages). `vitehub channels deliveries <agent> <channel>` lists the newest messages a Channel received, with the run each one reached or [why it started none](/docs/agents/channels#why-a-message-started-no-work).
+When the app has the Channel operations, `vitehub channels list` lists every Channel with its Agent and retention, and `-` as the Agent of a Channel that runs without one, `channels threads` lists a Channel's threads, and `channels conversation` reads one thread's messages in order. `vitehub channels status [agent] <channel>` shows sync health and skipped messages of a [Gmail Channel](/docs/agents/gmail#failed-messages). `vitehub channels deliveries [agent] <channel>` lists the newest messages a Channel received, with the run each one reached or [why it started none](/docs/agents/channel-messages#why-a-message-started-no-work). Leave out the Agent when one Agent hosts the Channel, or when the Channel runs without an Agent, such as `vitehub channels deliveries builds` for a `webhook()` Channel.
 
 `agent conversations export` calls the `conversations.export` [operation](/docs/console/operations) on the dev server, or on the app at `--url` with the credentials of [Run any operation](/docs/cli/inspect#run-any-operation). It needs no webhook secret, only Console access to the `channels` section.
 
@@ -281,7 +281,7 @@ pnpm vitehub agent conversations export support telegram telegram:456 > chat.md
 pnpm vitehub agent conversations export support telegram telegram:456 --format json --output ./chat --url https://app.example.com
 ```
 
-Without `--output`, the text goes to stdout without attachments, and a retention warning goes to stderr. With `--output`, the directory must not exist. It gets the file (`history.json` or `<thread>.md`) and attachments in `media/`. `--media` and `--no-media` override the default. See [See and export a conversation](/docs/agents/channels#see-and-export-a-conversation).
+Without `--output`, the text goes to stdout without attachments, and a retention warning goes to stderr. With `--output`, the directory must not exist. It gets the file (`history.json` or `<thread>.md`) and attachments in `media/`. `--media` and `--no-media` override the default. See [See and export a conversation](/docs/agents/channel-conversations#see-and-export-a-conversation).
 
 ## Download Channel history
 

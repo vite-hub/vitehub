@@ -11,19 +11,23 @@ export interface OpenWorkflowEnvOptions {
 export function openWorkflowEnv(options: OpenWorkflowEnvOptions = {}): EnvRuntimeConfigOptions {
   return {
     namespaceId: env({
+      description: "OpenWorkflow namespace that keeps the runs of this app apart from other apps.",
       default: options.namespaceId || "production",
       source: env.source("OPENWORKFLOW_NAMESPACE_ID"),
     }),
     postgresUrl: env({
+      description: "Postgres connection URL where OpenWorkflow stores its runs.",
       optional: true,
       secret: true,
       source: env.source(["OPENWORKFLOW_POSTGRES_URL", "DATABASE_URL"]),
     }),
     schema: env({
+      description: "Postgres schema of the OpenWorkflow tables.",
       default: options.schema || "openworkflow",
       source: env.source("OPENWORKFLOW_SCHEMA"),
     }),
     workerConcurrency: env({
+      description: "Number of OpenWorkflow runs that one worker runs at the same time.",
       default: options.workerConcurrency || "10",
       source: env.source("OPENWORKFLOW_WORKER_CONCURRENCY"),
     }),
@@ -44,11 +48,13 @@ export interface TypesafeEnvOptions {
 export function typesafeEnv(options: TypesafeEnvOptions = {}): EnvRuntimeConfigOptions {
   return {
     apiKey: env({
+      description: "TypeSafe API key for Jev questions, such as the ask() of an Agent.",
       optional: true,
       secret: true,
       source: env.source("TYPESAFE_API_KEY"),
     }),
     model: env({
+      description: "Jev model that answers ask().",
       default: options.model || "jev-latest",
       source: env.source("TYPESAFE_DEFAULT_MODEL"),
     }),

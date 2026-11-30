@@ -12,7 +12,7 @@ ViteHub is early, and its public API still changes. When an API changes, a codem
 vitehub migrate [dir] [--dry-run]
 ```
 
-It runs `vitehub-options`, `define-forms`, `runtime-contracts`, `root-accessors`, `one-entry-imports`, `queue-workflow-verbs`, `queue-durations`, `result-tuples`, `agent-surface`, `driver-key`, `renamed-apis`, `tsconfig-paths`, `shell-driver`, `access-spellings`, `auth-sign-in`, `channels`, `auth-accessors`, `workspace-repo`, `kv-list-prefix`, `cli-url-flag`, `cli-yes-flag`, `cms-roles`, `console-out-of-app`, `choices-package`, `cli-get-list`, `cli-agent-tree`, and `nuxt-server-imports`, in that order, and each one sees the edits of the ones before it. Install `@vite-hub/codemods` as a development dependency first. Without the `vitehub` CLI, `npx @vite-hub/codemods [dir]` runs them too, with the codemods that move an app from other modules. To run one codemod, pass its name.
+It runs `vitehub-options`, `define-forms`, `runtime-contracts`, `root-accessors`, `one-entry-imports`, `queue-workflow-verbs`, `queue-durations`, `result-tuples`, `agent-surface`, `driver-key`, `renamed-apis`, `tsconfig-paths`, `shell-driver`, `access-spellings`, `auth-sign-in`, `channels`, `auth-accessors`, `workspace-repo`, `kv-list-prefix`, `env-mode`, `cli-url-flag`, `cli-yes-flag`, `cms-roles`, `console-out-of-app`, `choices-package`, `cli-get-list`, `cli-agent-tree`, and `nuxt-server-imports`, in that order, and each one sees the edits of the ones before it. Install `@vite-hub/codemods` as a development dependency first. Without the `vitehub` CLI, `npx @vite-hub/codemods [dir]` runs them too, with the codemods that move an app from other modules. To run one codemod, pass its name.
 
 After the upgrade, run Vite Doctor. Rule [`VHUB0003`](/docs/reference/doctor-rules#vhub0003) finds Result calls, such as `await email.send(...)`, whose error the code drops.
 
@@ -541,6 +541,21 @@ npx @vite-hub/codemods kv-list-prefix [dir] [--dry-run]
 
 The report lists a `keys()` call in another form, and a `keys()` or `clear()` call whose base is not a literal.
 
+## env-mode
+
+`env-mode` removes the `mode` option from `env()`, `env.boolean()`, `env.number()`, `env.enum()`, `env.list()`, and `env.json()`. The section sets the mode now: `env.public` and `env.define` resolve at build, and `env.server` at runtime.
+
+```bash [Terminal]
+npx @vite-hub/codemods env-mode [dir] [--dry-run]
+```
+
+| Old | New |
+| --- | --- |
+| `appName: env({ default: 'Acme', mode: 'build' })` | `appName: env({ default: 'Acme' })` |
+| `token: env({ mode: 'runtime' })` | `token: env()` |
+
+The report lists a `mode` whose value is not the literal `'build'` or `'runtime'`.
+
 ## cli-yes-flag
 
 `cli-yes-flag` checks `package.json` scripts, `.github/workflows/*.{yml,yaml}`, and `*.sh` files for old ViteHub CLI prompt flags.
@@ -681,14 +696,16 @@ Use `agent get <name> --dev --url <app>` for an explicit Dev Loop URL (even on a
 
 ## nuxt-server-imports
 
-On Nuxt 5, the `vite-hub/nuxt` module auto-imports its server helpers only when the app turns on Nuxt's server auto-imports. `nuxt-server-imports` adds an explicit import to each server file that uses a helper without one:
+On Nuxt 5, the `vite-hub/nuxt` module auto-imports its server helpers only when the app turns on Nuxt's server auto-imports. `nuxt-server-imports` adds an explicit import to each server file that uses a ViteHub helper without one:
 
 ```bash [Terminal]
 npx @vite-hub/codemods nuxt-server-imports [dir] [--dry-run]
 ```
 
+The diff below starts with an explicit import from H3 2. The codemod does not install or upgrade H3. To use the `h3` import shown here, run `pnpm add h3@^2.0.8` if your app does not already declare H3 2. If the route already imports its H3 helpers from Nitro or Nuxt, keep that import.
+
 ```diff [server/api/welcome.post.ts]
- import { createError, defineEventHandler, readBody } from 'nitro/h3'
+ import { createError, defineEventHandler, readBody } from 'h3'
 +import { kv } from 'vite-hub/kv'
 +import { sendQueue } from 'vite-hub/queue'
 

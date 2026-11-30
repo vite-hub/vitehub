@@ -177,10 +177,11 @@ describe("createSetupSession", () => {
     const applied = await session.apply(planned.body.planId, text => output.push(text))
     expect(applied.exitCode).toBe(1)
     expect(output[0]).toBe(progress)
-    expect(applied.body.error?.why).toContain("Ignored build scripts: sharp@0.34.5")
-    expect(applied.body.error?.why).toContain("Install aborted")
-    expect(applied.body.error?.why).not.toContain("early progress")
-    expect(applied.body.error?.fix).toContain("`sharp`")
+    expect(applied.body.error).toMatchObject({
+      fix: expect.stringContaining("`sharp`"),
+      why: expect.stringContaining("Ignored build scripts: sharp@0.34.5\nInstall aborted"),
+    })
+    expect(applied.body.error).not.toMatchObject({ why: expect.stringContaining("early progress") })
   })
 
   it("plans and applies remove", async () => {

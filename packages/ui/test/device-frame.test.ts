@@ -1,16 +1,18 @@
 // @vitest-environment happy-dom
 import { mount } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
-import { h, nextTick } from "vue";
-import { DeviceFrame, type DeviceFrameSize } from "../src/index.ts";
+import { type DefineComponent, h, nextTick } from "vue";
+import { DeviceFrame as DeviceFrameSFC, DeviceFrameToolbar, type DeviceFrameProps, type DeviceFrameSize } from "../src/index.ts";
+
+const DeviceFrame = DeviceFrameSFC as DefineComponent<DeviceFrameProps>;
 
 afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); });
 
-function frame(props: Record<string, unknown> = {}) {
+function frame(props: DeviceFrameProps = {}, slots: Record<string, () => unknown> = {}) {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  return mount(DeviceFrame, { props, slots: { default: () => h("iframe", { title: "Page" }) } });
+  return mount(DeviceFrame, { props, slots: { default: () => h("iframe", { title: "Page" }), ...slots } });
 }
-const page = (wrapper: ReturnType<typeof frame>) => wrapper.get(".vh-device-frame__page");
+const page = (wrapper: ReturnType<typeof frame>) => wrapper.get('[data-slot="device-frame-page"]');
 
 it("shows the content full size until device mode is on", async () => {
   const wrapper = frame();
@@ -34,7 +36,7 @@ it("picks a device, rotates, and sets a breakpoint width", async () => {
   const wrapper = frame({ defaultValue: { on: true } });
   await wrapper.get("select").setValue("ipad");
   expect(page(wrapper).attributes("style")).toContain("width: 820px");
-  await wrapper.get("button.vh-device-frame__button").trigger("click");
+  await wrapper.get('[data-slot="device-frame-button"]').trigger("click");
   expect(page(wrapper).attributes("style")).toContain("width: 1180px");
   await wrapper.get("[aria-label='Tablet, 768 pixels wide']").trigger("click");
   expect(wrapper.get("[aria-label='Tablet, 768 pixels wide']").attributes("aria-pressed")).toBe("true");
@@ -83,9 +85,25 @@ it("shows the content without the bar while disabled, and keeps the size", async
   wrapper.unmount();
 });
 
-it("sizes the page without its own bar when the toolbar is off", async () => {
-  const wrapper = frame({ defaultValue: { on: true }, toolbar: false });
+it("sizes the page without its own bar when the toolbar slot is empty", async () => {
+  const wrapper = frame({ defaultValue: { on: true } }, { toolbar: () => [] });
   expect(wrapper.find("[role='toolbar']").exists()).toBe(false);
   expect(page(wrapper).attributes("style")).toContain("width: 393px");
+  wrapper.unmount();
+});
+
+it("takes its own toolbar with content at the start and the end", async () => {
+  const wrapper = frame({ defaultValue: { on: true } }, {
+    toolbar: () => h(DeviceFrameToolbar, { label: "Screen" }, {
+      start: () => h("span", { "data-test": "start" }, "Start"),
+      end: () => h("button", { "data-test": "end", type: "button" }, "Share"),
+    }),
+  });
+  const bar = wrapper.get('[data-slot="device-frame-toolbar"]');
+  expect(bar.attributes("aria-label")).toBe("Screen");
+  expect(bar.element.firstElementChild?.getAttribute("data-test")).toBe("start");
+  expect(wrapper.get('[data-slot="device-frame-end"] [data-test="end"]').text()).toBe("Share");
+  await wrapper.get("select").setValue("ipad");
+  expect(page(wrapper).attributes("style")).toContain("width: 820px");
   wrapper.unmount();
 });

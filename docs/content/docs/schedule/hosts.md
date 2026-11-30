@@ -18,13 +18,13 @@ Provider output is the cron config that the build writes for your host.
 | --- | --- | --- |
 | `auto` | Picks the output for the current build. | Default for Vite projects. |
 | `standalone` | Writes the build host's wake output outside Nitro. | ViteHub writes the output. For another host, build for that host. |
-| `nitro` | Writes Nitro output: the Cloudflare module and plugin, or the Netlify scheduled functions. | Nitro sets up the host's cron. |
+| `nitro` | Writes Nitro output: the Cloudflare module and plugin, the Vercel cron routes, or the Netlify scheduled functions. | Nitro sets up the host's cron. |
 | `false` | Writes nothing. | Runtime helpers still work when you start runs yourself. |
 
 | Host | Static Schedule output |
 | --- | --- |
 | Cloudflare | Cron triggers and the Cloudflare schedule entry. |
-| Vercel | Vercel cron output. Set `CRON_SECRET` in the Vercel project: without it, the cron function returns `401` and no schedule runs. See [Vercel Cron Jobs](/docs/guides/vercel-cron-jobs#set-cron_secret). |
+| Vercel | One cron entry per schedule. In a Nitro build, `auto` and `nitro` add its route to Nitro's server function, so it has the same plugins, Database, and other primitives as a request. `standalone` bundles one function per schedule outside Nitro, without them. Set `CRON_SECRET` in the Vercel project: without it, the cron route returns `401` and no schedule runs. See [Vercel Cron Jobs](/docs/guides/vercel-cron-jobs#set-cron_secret). |
 | Netlify | One scheduled function per schedule. In a Nitro build, `auto` and `nitro` write each one next to Nitro's server function with its own server bundle copy, so it has the same plugins, Database, and other primitives as a request. `standalone` bundles it outside Nitro, without them. |
 | Deno | `.output/schedule/deno-cron.mjs` registers each Schedule with `Deno.cron`. The generated `.output/main.ts` loads it before the server. Like `standalone` output, it runs without Nitro plugins. |
 | Node or Docker | None. The Process Runtime (`runtime: { driver: 'process' }`) runs schedules in the server process. |
@@ -53,7 +53,7 @@ pnpm vitehub schedule runs get <runId>
 
 The commands use the same run store and registry as the server. Read [CLI](/docs/cli/primitives#run-and-inspect-schedules) for every command and option.
 
-The Console Schedules page lists the schedules, with cron and time zone under the process driver. `manual: true` schedules show a run action when Console invocation is on. Each Schedule that code started has its own row with its id, time or cron, and payload. `vitehub schedule list` lists the Definitions with their cron and the started Schedules, and `start` and `cancel` change the started Schedules.
+The Console Schedules page lists the schedules, with cron and time zone under the process driver. Schedules with `cron` show a run action when Console invocation is on, unless they set `manual: false`. Each Schedule that code started has its own row with its id, time or cron, and payload. `vitehub schedule list` lists the Definitions with their cron and the started Schedules, and `start` and `cancel` change the started Schedules.
 
 The CLI and the Console hide credentials in URLs, bearer tokens, and secret assignments in error messages.
 
@@ -65,7 +65,7 @@ The CLI and the Console hide credentials in URLs, bearer tokens, and secret assi
 | Deployed runtime | `vitehub schedule runs list` and `runs get` call the Console with `--url` and Console credentials. `schedule run --url` needs `console.invoke` and signs with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` when it is set. | Definitions, when the Console is on. |
 
 ::warning
-Memory stores lose runs on restart. Use a KV store to keep them.
+Memory stores lose run records on restart. On a Node server, use a KV store to keep them. On Cloudflare, static cron runs are not recorded, so they do not appear in the CLI or Console, even in the same Worker isolate. Records for manual runs and runs of Schedules started with `startSchedule()` stay in the isolate that wrote them, even with KV. The build prints [`SCHEDULE_RUNS_IN_WORKER_MEMORY`](/docs/schedule/diagnostics/schedule_runs_in_worker_memory) to explain this limit.
 ::
 
 ## Production checks

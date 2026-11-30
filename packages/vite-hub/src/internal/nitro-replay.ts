@@ -1,5 +1,5 @@
 import { isPlainObject as isRecord } from "@vite-hub/internal/object"
-import type { HookHandler, Plugin } from "vite"
+import type { HookHandler, Plugin, Rollup } from "vite"
 
 import { cloudflareEmailDevShimSource, cloudflareWorkersDevShimSource } from "../cloudflare-workers-dev-shim.injected.ts"
 
@@ -21,7 +21,7 @@ export type NitroAgentOptions = {
 
 type AgentDefinitionTransform = (code: string, id: string, options: NitroAgentOptions & {
   resolve?: (specifier: string, importer: string) => Promise<string | undefined>
-}) => Promise<string | undefined>
+}) => Promise<{ code: string, map: Rollup.SourceMapInput } | undefined>
 
 export const nitroRuntimeResolverNames = new Set([
   "@vite-hub/auth/vite",
@@ -31,12 +31,14 @@ export const nitroRuntimeResolverNames = new Set([
   "@vite-hub/i18n/vite",
   "@vite-hub/kv/vite",
   "@vite-hub/markdown-template/vite",
+  "@vite-hub/mcp/vite",
   "@vite-hub/realtime/vite",
   "@vite-hub/schedule/vite",
   "@vite-hub/source/vite",
   "vite-hub/optional-owner-imports",
   "vite-hub/cloudflare-sh-syntax",
   "vite-hub/durability",
+  "vite-hub/env-start-check",
   "vite-hub/cloudflare-pkce-challenge",
   "vite-hub/unavailable-services",
 ])

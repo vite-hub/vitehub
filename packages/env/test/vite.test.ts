@@ -52,7 +52,7 @@ afterEach(() => vi.unstubAllEnvs())
 describe("createEnvTypes()", () => {
   it("returns the declarations of .vitehub/types/env.d.ts without running Vite", () => {
     const types = createEnvTypes({
-      public: { appName: env({ default: "Acme", mode: "build" }) },
+      public: { appName: env({ default: "Acme" }) },
       server: { dryRun: env.boolean({ default: true }), github: { token: env({ secret: true, source: env.source("GITHUB_TOKEN") }) } },
     })
 
@@ -126,14 +126,13 @@ describe("Vite plugin", () => {
 
     await plugin.api.prepareTypes({
       public: {
-        appName: env({ mode: "build" }),
-        debug: env({ mode: "build", schema: booleanSchema(), type: "boolean" }),
+        appName: env(),
+        debug: env({ schema: booleanSchema(), type: "boolean" }),
         port: env({
           default: "3000",
-          mode: "build",
           schema: { safeParse: (input: unknown) => ({ data: Number(input), success: true as const }) },
         }),
-        optionalLabel: env({ mode: "build", optional: true }),
+        optionalLabel: env({ optional: true }),
       },
       server: {
         githubToken: env({ secret: true }),
@@ -166,11 +165,10 @@ describe("Vite plugin", () => {
     await writeFile(join(root, "package.json"), JSON.stringify({ name: "contract-types" }), "utf8")
     const declarations = {
       public: {
-        mode: env.enum(["draft", "send"], { default: "draft", mode: "build" }),
-        label: env({ default: "label", mode: "build", type: "string | undefined" }),
+        mode: env.enum(["draft", "send"], { default: "draft" }),
+        label: env({ default: "label", type: "string | undefined" }),
         settings: env({
           default: { enabled: true },
-          mode: "build",
           schema: { safeParse: (input: unknown) => ({ data: input, success: true as const }) },
           type: "{ enabled: boolean }",
         }),
@@ -207,9 +205,9 @@ describe("Vite plugin", () => {
     }
     const declarations = {
       public: {
-        label: env({ default: null, mode: "build", schema, source: env.custom("label", () => "production") }),
-        nullable: env({ default: "fallback", mode: "build", schema, source: env.custom("nullable", () => null) }),
-        defaulted: env({ default: null, mode: "build", schema, source: env.custom("defaulted", () => undefined) }),
+        label: env({ default: null, schema, source: env.custom("label", () => "production") }),
+        nullable: env({ default: "fallback", schema, source: env.custom("nullable", () => null) }),
+        defaulted: env({ default: null, schema, source: env.custom("defaulted", () => undefined) }),
       },
     }
     const plugin = hubEnv(declarations)
@@ -244,8 +242,8 @@ describe("Vite plugin", () => {
     for (const section of ["public", "define"] as const) {
       for (const hostValue of [undefined, "1"]) {
         for (const declaration of [
-          env.boolean({ default: "false" as never, mode: "build", source: env.custom("test", () => hostValue) }),
-          env.number({ default: "0.6" as never, mode: "build", source: env.custom("test", () => hostValue) }),
+          env.boolean({ default: "false" as never, source: env.custom("test", () => hostValue) }),
+          env.number({ default: "0.6" as never, source: env.custom("test", () => hostValue) }),
         ]) {
           const plugin = hubEnv({ [section]: section === "define" ? { settings: { value: declaration } } : { value: declaration } })
           const configHook = plugin.config as (config: Record<string, unknown>, env: { command: "build", mode: string }) => Promise<unknown>
@@ -265,47 +263,39 @@ describe("Vite plugin", () => {
     await writeFile(join(root, ".env.production"), "PUBLIC_APP_NAME=Quiver\nDEFINE_SENTRY_DEBUG=true\n", "utf8")
     const plugin = hubEnv({ diagnostics: "trace", define: {
           __APP_VERSION__: env({
-            mode: "build",
             schema: stringSchema(),
             source: env.packageJson("version"),
           }),
           __GIT_COMMIT__: env({
-            mode: "build",
             schema: stringSchema(),
             source: env.custom("git:commit", () => "abc123"),
           }),
           __SENTRY_DEBUG__: env({
-            mode: "build",
             schema: booleanSchema(),
           }),
           __QUIVER_DEPLOYMENT_INFO__: {
             app: {
               name: env({
-                mode: "build",
                 schema: stringSchema(),
                 source: env.packageJson("name"),
               }),
               version: env({
-                mode: "build",
                 schema: stringSchema(),
                 source: env.packageJson("version"),
               }),
             },
             build: {
               timestamp: env({
-                mode: "build",
                 schema: stringSchema(),
                 source: env.buildTimestamp(),
               }),
             },
             git: {
               sha: env({
-                mode: "build",
                 schema: stringSchema(),
                 source: env.custom("git:sha", () => "abc123"),
               }),
               tag: env({
-                mode: "build",
                 optional: true,
                 schema: stringSchema(),
                 source: env.gitTag(),
@@ -315,7 +305,6 @@ describe("Vite plugin", () => {
           },
         }, public: {
           appName: env({
-            mode: "build",
             schema: stringSchema(),
           }),
         }, server: {
@@ -490,7 +479,7 @@ describe("Vite plugin", () => {
       root,
       configFile: false,
       logLevel: "silent",
-      plugins: [hubEnv({ public: { appName: env({ default: "Acme", mode: "build" }) } })],
+      plugins: [hubEnv({ public: { appName: env({ default: "Acme" }) } })],
       server: { middlewareMode: true, watch: null },
     })
     const http = createHttpServer(server.middlewares)
@@ -522,7 +511,6 @@ describe("Vite plugin", () => {
     const plugin = hubEnv({
       define: {
         __SENTRY_DEBUG__: env({
-          mode: "build",
           schema: booleanSchema(),
         }),
       },
@@ -952,7 +940,6 @@ describe("Vite plugin", () => {
 
     const plugin = hubEnv({ prefix: "VITEHUB_", public: {
           appName: env({
-            mode: "build",
             schema: stringSchema(),
           }),
         } })
@@ -989,7 +976,7 @@ describe("Vite plugin", () => {
       configFile: false,
       logLevel: "silent",
       plugins: [hubEnv({
-        public: { appName: env({ default: "ViteHub", mode: "build" }) },
+        public: { appName: env({ default: "ViteHub" }) },
         server: { token: env({ secret: true }) },
       })],
       root,
@@ -1058,7 +1045,6 @@ describe("Vite plugin", () => {
 
     const plugin = hubEnv({ runtimeImports: { secret: "../../secret.js" }, public: {
           appName: env({
-            mode: "build",
             schema: stringSchema(),
           }),
         }, server: { token: env({ secret: true }) } })
