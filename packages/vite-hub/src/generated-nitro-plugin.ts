@@ -58,7 +58,10 @@ export function generatedNitroPlugin(name: string, file: string, render: () => s
       if (options.when && !options.when(projectRoot)) return
       const plugin = resolve(generatedNitroDirectory(viteConfig), file)
       await writeIfChanged(plugin, render())
-      if (options.types) await writeIfChanged(plugin.replace(/\.mjs$/, "-types.d.ts"), options.types)
+      if (options.types) {
+        const declaration = resolve(viteHubGeneratedCodeRoot(projectRoot), "nitro", file.replace(/\.mjs$/, "-types.d.ts"))
+        await writeIfChanged(declaration, options.types)
+      }
       const kit = createNitroServerKit(viteConfig.nitro)
       kit.addPlugin(plugin, options.position)
       if (options.errorHandler) {

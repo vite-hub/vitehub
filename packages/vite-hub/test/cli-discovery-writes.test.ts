@@ -134,6 +134,16 @@ const loads = {
 const cases = (Object.keys(forms) as (keyof typeof forms)[]).flatMap(form => (Object.keys(loads) as (keyof typeof loads)[]).map(load => [form, load] as const))
 
 describe("CLI discovery writes no files", () => {
+  it("indexes generated Nitro declarations when the CLI prepares a clean project", async () => {
+    const root = await createProject("nitro")
+
+    await loadViteHubCliConfig(root, "serve")
+
+    expect(await readFile(join(root, ".vitehub/types.d.ts"), "utf8")).toContain('/// <reference path="./nitro/standard-context-types.d.ts" />')
+    expect(await readFile(join(root, ".vitehub/nitro/standard-context-types.d.ts"), "utf8")).toContain("import type")
+    expect(await readFile(join(root, ".vitehub/cli/nitro/standard-context.mjs"), "utf8")).toContain("installStandardContext")
+  }, 120_000)
+
   it.each(cases)("leaves every file of a %s project that the dev server prepared unchanged when the CLI resolves %s", async (form, load) => {
     const root = await prepareAsDevServer(form)
     const before = await snapshot(root)
