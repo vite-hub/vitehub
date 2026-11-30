@@ -5,10 +5,41 @@ import { isWorkspaceError, workspaceError } from "./core/errors.ts"
 
 import type { Workspace } from "./core/types.ts"
 
-async function ensureMissingOrReplaceable(workspace: Workspace, path: string, overwrite = false): Promise<void> {
-  if (!await workspace.exists(path)) return
-  if (!overwrite) throw workspaceError(`[vitehub] Workspace path already exists: ${path}.`)
-  await workspace.rm(path, { recursive: true, force: true })
+interface CopiedFile {
+  content: Uint8Array
+  mediaType?: string
+  path: string
+}
+
+interface CopiedTree {
+  directories: string[]
+  files: CopiedFile[]
+}
+
+async function readTree(workspace: Workspace, from: string, to: string, type: "file" | "directory", mediaType?: string): Promise<CopiedTree> {
+  if (type === "file") {
+    return { directories: [], files: [{ content: await workspace.readFile(from, { encoding: "binary" }), mediaType, path: to }] }
+  }
+  const entries = await workspace.list(from, { recursive: true })
+  const target = (path: string) => posix.join(to, posix.relative(from, path))
+  return {
+    directories: [to, ...entries.filter(entry => entry.type === "directory").map(entry => target(entry.path))].sort((left, right) => left.length - right.length),
+    files: await Promise.all(entries.filter(entry => entry.type === "file").map(async entry => ({
+      content: await workspace.readFile(entry.path, { encoding: "binary" }),
+      mediaType: entry.mediaType,
+      path: target(entry.path),
+    }))),
+  }
+}
+
+async function writeTree(workspace: Workspace, tree: CopiedTree): Promise<void> {
+  for (const directory of tree.directories) await workspace.mkdir(directory, { recursive: true })
+  await Promise.all(tree.files.map(async file => await workspace.writeFile(file.path, file.content, { mediaType: file.mediaType })))
+}
+
+async function replaceTree(workspace: Workspace, to: string, tree: CopiedTree): Promise<void> {
+  await workspace.rm(to, { recursive: true, force: true })
+  await writeTree(workspace, tree)
 }
 
 export async function copyWorkspacePath(workspace: Workspace, from: string, to: string, overwrite = false): Promise<void> {
@@ -26,26 +57,25 @@ export async function copyWorkspacePath(workspace: Workspace, from: string, to: 
     throw workspaceError("[vitehub] Destination cannot contain the source.")
   }
 
-  await ensureMissingOrReplaceable(workspace, to, overwrite)
+  const destination = await workspace.exists(to) ? await workspace.stat(to) : undefined
+  if (destination && !overwrite) throw workspaceError(`[vitehub] Workspace path already exists: ${to}.`)
 
-  if (source.type === "file") {
-    const content = await workspace.readFile(from, { encoding: "binary" })
-    await workspace.writeFile(to, content, { mediaType: source.mediaType })
-    return
+  const copied = await readTree(workspace, from, to, source.type, source.mediaType)
+  if (!destination || (source.type === "file" && destination.type === "file")) return await writeTree(workspace, copied)
+
+  const previous = await readTree(workspace, to, to, destination.type, destination.mediaType)
+  try {
+    await replaceTree(workspace, to, copied)
   }
-
-  const entries = await workspace.list(from, { recursive: true })
-  await workspace.mkdir(to, { recursive: true })
-
-  const directories = entries.filter(entry => entry.type === "directory").sort((left, right) => left.path.length - right.path.length)
-  for (const entry of directories) {
-    await workspace.mkdir(posix.join(to, posix.relative(from, entry.path)), { recursive: true })
+  catch (error) {
+    try {
+      await replaceTree(workspace, to, previous)
+    }
+    catch (restoreError) {
+      throw workspaceError(`[vitehub] Workspace copy failed and could not restore the destination: ${to}.`, { cause: new AggregateError([error, restoreError]) })
+    }
+    throw error
   }
-
-  await Promise.all(entries.filter(entry => entry.type === "file").map(async (entry) => {
-    const content = await workspace.readFile(entry.path, { encoding: "binary" })
-    await workspace.writeFile(posix.join(to, posix.relative(from, entry.path)), content, { mediaType: entry.mediaType })
-  }))
 }
 
 export async function appendWorkspaceFile(workspace: Workspace, path: string, content: string): Promise<void> {
