@@ -195,7 +195,6 @@ function connectionMountBase(base: unknown): string {
 }
 
 function addManagementHandlers(kit: NitroServerKit, handler: string, route: string, callbackOnly: boolean): void {
-  // The routes check the app's actor module, and the callback checks the state of the flow.
   const meta = { ...ownAccessRouteMeta };
   if (!callbackOnly) {
     kit.addHandler({ handler, meta, method: "post", route });
@@ -221,7 +220,7 @@ function isConnectionDefinitionFile(
   });
 }
 
-const googleProviderImport = /["'](?:@vite-hub|vite-hub)\/connections\/google["']/;
+const googleProviderModules = new Set(["@vite-hub/connections/google", "vite-hub/connections/google"]);
 
 async function googleServerEnv(definitions: readonly DiscoveredConnectionDefinition[]): Promise<Record<string, unknown> | undefined> {
   let usesDefaultClientId = false;
@@ -234,9 +233,36 @@ async function googleServerEnv(definitions: readonly DiscoveredConnectionDefinit
     catch {
       continue;
     }
-    if (!googleProviderImport.test(source)) continue;
-    usesDefaultClientId ||= !/\bclientId\b/.test(source);
-    usesDefaultClientSecret ||= !/\bclientSecret\b/.test(source);
+    if (!source.includes("/connections/google")) continue;
+    const { argumentExpression, findProperty, scanModule, staticValue, walk } = await import("@vite-hub/internal/build/scan-module");
+    const { program } = scanModule(source, definition.handler);
+    const factories = new Set<string>();
+    const namespaces = new Set<string>();
+    for (const statement of program.body) {
+      if (statement.type !== "ImportDeclaration" || statement.importKind === "type" || !googleProviderModules.has(statement.source.value)) continue;
+      for (const specifier of statement.specifiers) {
+        if (specifier.type === "ImportNamespaceSpecifier") namespaces.add(specifier.local.name);
+        if (specifier.type === "ImportSpecifier" && specifier.importKind !== "type"
+          && (specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value) === "google") factories.add(specifier.local.name);
+      }
+    }
+    walk(program, (node) => {
+      if (usesDefaultClientId && usesDefaultClientSecret) return false;
+      if (node.type !== "CallExpression") return;
+      const { callee } = node;
+      const isGoogle = callee.type === "Identifier" ? factories.has(callee.name)
+        : callee.type === "MemberExpression" && callee.object.type === "Identifier" && namespaces.has(callee.object.name)
+          && (callee.computed ? callee.property.type === "Literal" && callee.property.value === "google"
+            : callee.property.type === "Identifier" && callee.property.name === "google");
+      if (!isGoogle) return;
+      const options = argumentExpression(node.arguments[0]);
+      const hasOwnValue = (name: string) => {
+        const value = options?.type === "ObjectExpression" ? findProperty(options, name)?.value : undefined;
+        return value !== undefined && staticValue(value) != null;
+      };
+      usesDefaultClientId ||= !hasOwnValue("clientId");
+      usesDefaultClientSecret ||= !hasOwnValue("clientSecret");
+    });
     if (usesDefaultClientId && usesDefaultClientSecret) break;
   }
   if (!usesDefaultClientId && !usesDefaultClientSecret) return;

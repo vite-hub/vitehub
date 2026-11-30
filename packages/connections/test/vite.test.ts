@@ -77,6 +77,25 @@ describe("hubConnections", () => {
     expect(config[VITEHUB_ENV_SERVER]).toBeUndefined();
   });
 
+  it.each([
+    ["an unrelated identifier", `
+import { google as googleProvider } from "@vite-hub/connections/google";
+const clientSecret = process.env.MY_CLIENT_ID;
+export default { provider: googleProvider({ clientId: () => clientSecret }), access: {} };
+`],
+    ["an explicit undefined", `
+import * as providers from "vite-hub/connections/google";
+export default { provider: providers.google({ clientId: "own-id", clientSecret: undefined }), access: {} };
+`],
+  ])("declares only the missing Google key with %s", async (_label, source) => {
+    const root = await createTempProject();
+    await mkdir(join(root, "server/connections"), { recursive: true });
+    await writeFile(join(root, "server/connections/gmail.ts"), source);
+    const config: Record<PropertyKey, unknown> = { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true };
+    await (hubConnections().config as unknown as ConfigHook)(config, { command: "build", mode: "production" });
+    expect(config[VITEHUB_ENV_SERVER]).toEqual({ google: { clientSecret: expect.any(Object) } });
+  });
+
   it("filters resolveId and load to the Connections registry", () => {
     const plugin = hubConnections();
     const resolveFilter = (plugin.resolveId as { filter: { id: RegExp } }).filter.id;
