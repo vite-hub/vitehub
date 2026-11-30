@@ -2161,6 +2161,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     { binding: undefined, provisioned: false },
     { binding: "APP_DB", provisioned: false },
     { binding: undefined, provisioned: true },
+    { binding: "APP_DB", provisioned: true },
   ])("stores the Cloudflare Agent journal in the D1 binding of the implicit default Database: %j", async ({ binding, provisioned }) => {
     await rm(agentJournalPlugin, { force: true })
     await rm(`${tmp}/vitehub-nuxt/custom-server/databases`, { force: true, recursive: true })
@@ -2168,7 +2169,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await rm(`${srcDir}/.vitehub/provision.json`, { force: true })
     if (provisioned) {
       await mkdir(`${srcDir}/.vitehub`, { recursive: true })
-      await writeFile(`${srcDir}/.vitehub/provision.json`, JSON.stringify({ cloudflare: { d1: { default: "app-id" }, d1Nuxt: { "app-db": "app-id" } } }))
+      await writeFile(`${srcDir}/.vitehub/provision.json`, JSON.stringify({ cloudflare: { d1Nuxt: { "app-db": "app-id" } } }))
     }
     const application = createNuxt(false)
     Object.assign(application.nuxt.options.vite, { root: srcDir })
@@ -2179,8 +2180,13 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       database: { driver: "cloudflare", databaseName: "app-db", ...(provisioned ? {} : { databaseId: "app-id" }), ...(binding ? { binding } : {}) },
     }, application.nuxt)
 
-    expect(await generatedAgentJournal(application)).toContain(`d1: { binding: "${binding ?? "DB"}",`)
-    expect(await generatedAgentJournal(application, true)).toContain(`d1: { binding: "${binding ?? "DB"}",`)
+    const generated = await generatedAgentJournal(application)
+    const replayed = await generatedAgentJournal(application, true)
+    expect(nitroOptions(application.nuxt)).toMatchObject({
+      cloudflare: { wrangler: { d1_databases: [{ binding: binding ?? "DB", database_id: "app-id", database_name: "app-db" }] } },
+    })
+    expect(generated).toContain(`d1: { binding: "${binding ?? "DB"}",`)
+    expect(replayed).toContain(`d1: { binding: "${binding ?? "DB"}",`)
     await rm(`${srcDir}/.vitehub/provision.json`, { force: true })
     await application.runCloseHook()
   })
