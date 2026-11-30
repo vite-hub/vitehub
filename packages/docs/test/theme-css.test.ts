@@ -25,7 +25,7 @@ describe("the design system inside an app", () => {
     expect(imports).toEqual([])
   })
 
-  it("keeps font values on the docs root without changing Tailwind's theme or the app's primary", () => {
+  it("keeps font values on the docs root without changing Tailwind's theme or the app's color aliases", () => {
     const css = postcss.parse(docsThemeCss(file))
     const fonts: Array<{ selector: string, value: string }> = []
     css.walkDecls("--font-sans", (declaration) => {
@@ -36,9 +36,9 @@ describe("the design system inside an app", () => {
     const themes: string[] = []
     css.walkAtRules("theme", rule => { themes.push(rule.params) })
     expect(themes).toEqual([])
-    const primary: string[] = []
-    css.walkDecls("--ui-primary", declaration => { primary.push(declaration.value) })
-    expect(primary).toEqual([])
+    const colors: string[] = []
+    css.walkDecls(/^--ui-(primary|error)$/, declaration => { colors.push(declaration.prop) })
+    expect(colors).toEqual([])
   })
 
   it("keeps the app's shadcn/ui tokens, such as --radius, and gives the theme's tokens their values", () => {
