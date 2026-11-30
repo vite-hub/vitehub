@@ -61,7 +61,7 @@ import type { EnvDeclarations } from "@vite-hub/env"
 import type { resolveKVViteConfig } from "@vite-hub/kv/vite"
 import type { HookHandler, Plugin, PluginOption, ResolvedConfig, UserConfig } from "vite"
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
-import { assertViteHubOptions } from "./removed-options.ts"
+import { assertViteHubOptions, supportsViteHubOptionTrueWithObject } from "./removed-options.ts"
 import { nuxtServerAutoImportsEnabled, resolveViteHubServerImports } from "./nuxt-server-imports.ts"
 
 const doctorExtensionEntry = fileURLToPath(new URL("./doctor", import.meta.url))
@@ -951,7 +951,7 @@ function mergeOptionLeaves(inline: Record<string, unknown>, config: Record<strin
 function mergeNuxtModuleOptions(inline: unknown, config: unknown): Record<string, unknown> {
   const configured = isPlainObject(config) ? config : {}
   if (!isPlainObject(inline)) return { ...configured }
-  const features = Object.fromEntries(Object.entries(inline).filter(([key, value]) => !(value === true && isPlainObject(configured[key]))))
+  const features = Object.fromEntries(Object.entries(inline).filter(([key, value]) => !(value === true && supportsViteHubOptionTrueWithObject(key) && isPlainObject(configured[key]))))
   return mergeOptionLeaves(features, configured)
 }
 

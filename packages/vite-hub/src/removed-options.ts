@@ -93,6 +93,11 @@ const acceptsForm: Readonly<Record<ViteHubOptionValueForm, (value: unknown) => b
   "string-or-function": value => typeof value === "string" || typeof value === "function",
 }
 
+export function supportsViteHubOptionTrueWithObject(key: string): boolean {
+  return viteHubOptionForms[key as keyof ViteHubOptions] === "feature"
+    || key === "connections" || key === "console" || key === "kv" || key === "queue"
+}
+
 /** Whether `key` is a top-level `vitehub()` option. */
 export function isViteHubOptionKey(key: string): boolean {
   return Object.hasOwn(viteHubOptionForms, key)
@@ -137,7 +142,7 @@ export function assertViteHubOptions(options: object, where: string): void {
     throw viteHubErrorDiagnostics.VITE_HUB_B0024({ message: `[vitehub] \`${key}\` in ${where} is no longer a ViteHub option. ${why} ${fix}` })
   }
   const unknown = Object.keys(options).find(key => !isViteHubOptionKey(key) && Reflect.get(options, key) !== undefined)
-  if (unknown) throw viteHubErrorDiagnostics.VITE_HUB_UNKNOWN_OPTION({ key: unknown, suggestion: closestViteHubOptionKey(unknown) ?? "", where })
+  if (unknown !== undefined) throw viteHubErrorDiagnostics.VITE_HUB_UNKNOWN_OPTION({ key: unknown, suggestion: closestViteHubOptionKey(unknown) ?? "", where })
   for (const [key, form] of Object.entries(viteHubOptionForms)) {
     const value: unknown = Reflect.get(options, key)
     if (value === undefined || form === "checked-by-owner" || acceptsForm[form](value)) continue
@@ -150,5 +155,7 @@ function describeValue(value: unknown): string {
   if (value === null) return "`null`"
   if (typeof value === "function") return "a function"
   if (isRecord(value)) return "an object"
-  return `\`${JSON.stringify(value)}\``
+  if (typeof value === "string") return `\`${JSON.stringify(value)}\``
+  if (typeof value === "bigint") return `\`${value}n\``
+  return `\`${String(value)}\``
 }

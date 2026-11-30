@@ -576,7 +576,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
         : "a URL string or a function that returns one"
       }.`,
       fix: ({ form, key }: { form: ViteHubOptionValueForm, key: string, value: string, where: string }) => form === "feature"
-        ? `Set \`${key}: true\` to turn it on with the defaults of the host, pass an object to set its options, or set \`${key}: false\` to turn it off. The options of each key are listed in https://vitehub.dev/docs/reference/config-options#vite-integration-options.`
+        ? `Pass an options object to configure \`${key}\`, or set \`${key}: false\` to turn it off. Use \`${key}: true\` only if the feature's requirements are met and a default is available for your host and mode. See https://vitehub.dev/docs/reference/config-options#vite-integration-options for the option's requirements.`
         : form === "off-or-object"
           ? `Pass an object to set the options of \`${key}\`, or set \`${key}: false\` to turn it off. The options of each key are listed in https://vitehub.dev/docs/reference/config-options#vite-integration-options.`
           : form === "boolean"

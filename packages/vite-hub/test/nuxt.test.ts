@@ -5038,6 +5038,16 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     })
   })
 
+  it("rejects an inline `true` for Env even when the app configures Env with an object", async () => {
+    const { nuxt } = createNuxt()
+    Object.assign(nuxt.options, { vitehub: { env: {} } })
+    const inline = { host: "node", ["env"]: true } as unknown as Parameters<typeof viteHubNuxtModule>[0]
+    await expect(viteHubNuxtModule(inline, nuxt)).rejects.toMatchObject({
+      code: "VITE_HUB_INVALID_OPTION",
+      message: expect.stringContaining("must be `false` or an object of options"),
+    })
+  })
+
   it("lets an inline `true` replace a nested option that is an object", async () => {
     const { nuxt } = createNuxt()
     const declaration = { mode: "build", default: false }

@@ -65,12 +65,20 @@ describe("unknown vitehub() options", () => {
     // SAFETY: a config spreads an optional value that is unset.
     expect(() => vitehub({ host: "node", env: false, extra: undefined } as ViteHubOptions)).not.toThrow()
   })
+
+  it("reports an empty unknown key before other unknown keys", () => {
+    const options = { host: "node", env: false, "": true, "rate-limit": true } as ViteHubOptions
+    expect(() => vitehub(options)).toThrow(expect.objectContaining({
+      code: "VITE_HUB_UNKNOWN_OPTION",
+      message: expect.stringContaining("`` in `vitehub()` is not a ViteHub option."),
+    }))
+  })
 })
 
 describe("vitehub() option values", () => {
   it.each([
-    ["blob", 1, "`blob` in `vitehub()` is `1`, but it must be `true`, `false`, or an object of options.", "Set `blob: true` to turn it on with the defaults of the host, pass an object to set its options, or set `blob: false` to turn it off."],
-    ["email", "resend", "`email` in `vitehub()` is `\"resend\"`, but it must be `true`, `false`, or an object of options.", "Set `email: true`"],
+    ["blob", 1, "`blob` in `vitehub()` is `1`, but it must be `true`, `false`, or an object of options.", "Pass an options object to configure `blob`"],
+    ["email", "resend", "`email` in `vitehub()` is `\"resend\"`, but it must be `true`, `false`, or an object of options.", "Use `email: true` only if the feature's requirements are met and a default is available for your host and mode."],
     ["logs", ["dev"], "`logs` in `vitehub()` is an array, but it must be `true`, `false`, or an object of options.", "set `logs: false` to turn it off."],
     ["env", true, "`env` in `vitehub()` is `true`, but it must be `false` or an object of options.", "Pass an object to set the options of `env`, or set `env: false` to turn it off."],
     ["docker", "yes", "`docker` in `vitehub()` is `\"yes\"`, but it must be `true` or `false`.", "Set `docker: true` or `docker: false`."],
@@ -84,6 +92,19 @@ describe("vitehub() option values", () => {
       code: "VITE_HUB_INVALID_OPTION",
       message: expect.stringContaining(why),
       fix: expect.stringContaining(fix),
+    }))
+  })
+
+  it.each([
+    ["1n", 1n],
+    ["NaN", NaN],
+    ["Infinity", Infinity],
+    ["Symbol(dev)", Symbol("dev")],
+  ])("describes an invalid value of `%s`", (expected, value) => {
+    const options = { host: "node", env: false, blob: value as unknown as ViteHubOptions["blob"] } satisfies ViteHubOptions
+    expect(() => vitehub(options)).toThrow(expect.objectContaining({
+      code: "VITE_HUB_INVALID_OPTION",
+      message: expect.stringContaining(`\`blob\` in \`vitehub()\` is \`${expected}\``),
     }))
   })
 
