@@ -32,7 +32,8 @@ const stableOnly = process.env.REGISTRY_PUBLISHED === "stable";
 const npmOnly = publishedOnly || stableOnly;
 const engineExamples = ["example-code-block", "example-code-view", "example-file-tree", "example-markdown", "example-markdown-editor"];
 const engineItems = new Set([...engineExamples, "code-view", "file-tree", "markdown", "markdown-editor"]);
-const items = publishedOnly ? engineExamples : index.items.map((item) => item.name).filter((name) => !stableOnly || !engineItems.has(name));
+const unreleasedItems = new Set(["comments", "example-comments"]);
+const items = publishedOnly ? engineExamples : index.items.map((item) => item.name).filter((name) => !stableOnly || (!engineItems.has(name) && !unreleasedItems.has(name)));
 const examples = items.filter((name) => name.startsWith("example-"));
 
 function exampleImports() {
