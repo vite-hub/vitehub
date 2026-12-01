@@ -1,4 +1,4 @@
-import { defineComponent, getCurrentInstance, h, type PropType, type SlotsType } from "vue";
+import { defineComponent, getCurrentInstance, h, type PropType, type SlotsType, type VNode } from "vue";
 import { payloadText } from "../internal/payload-text.ts";
 import type { AgentToolInspection } from "../types.ts";
 
@@ -45,7 +45,7 @@ export const ToolList = defineComponent({
       type: Array as PropType<readonly AgentToolInspection[]>,
     },
   },
-  slots: Object as SlotsType<{ icon?: { name: string } }>,
+  slots: Object as SlotsType<{ icon?: (props: { name: string }) => VNode[] }>,
   setup(props, { emit, slots }) {
     const instance = getCurrentInstance();
     const Icon = instance?.appContext.components.UIcon;

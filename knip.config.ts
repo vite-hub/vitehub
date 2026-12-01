@@ -135,6 +135,8 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
       "nuxt-og-image",
       "nuxt-site-config",
       "@takumi-rs/core",
+      // `src/nuxt.ts` resolves the scoped kit stylesheet with `import.meta.resolve`, which knip does not follow.
+      "@vite-hub/kit",
     ],
   },
   env: { ignoreDependencies: ["nuxt"] },
