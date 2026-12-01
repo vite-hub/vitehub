@@ -50,6 +50,13 @@ describe("describeTime, as comark-time has it", () => {
     expect(describeTime(now - 21 * day, settings)).toMatchObject({ label: "Oct 14", tip: "3 weeks ago · 12:00 PM UTC" });
     expect(describeTime("2026-11-02T09:30:00Z", { ...settings, timeZone: "Europe/Madrid" })?.tip).toBe("Mon, Nov 2, 2026, 10:30 AM GMT+1");
   });
+
+  it.each(["2026-11-02T09:30:00.123456Z", "2026-11-02T09:30:00.123456+00:00", "2026-11-02T10:30:00.123456789+01:00"])(
+    "reads an instant with more than 3 decimal places: %s",
+    (at) => {
+      expect(describeTime(at, settings)).toMatchObject({ datetime: "2026-11-02T09:30:00.123Z", label: "2 days ago", mode: "relative" });
+    },
+  );
 });
 
 // Renders on a server and hydrates the HTML in the browser, both with the clock at `server`, then moves the browser to
@@ -107,6 +114,24 @@ describe("RelativeTime", () => {
       render: () => h(RelativeTime, { at: now - 5 * 60_000 }),
     }));
     expect(markup(html)).toBe('<time data-mode="relative" data-slot="relative-time" datetime="2026-11-04T11:55:00Z">5 minutes ago</time>');
+  });
+
+  it("renders an ISO time with microseconds as words on the server", async () => {
+    const html = await renderToString(createSSRApp({
+      setup: () => provideRelativeNow(ref(now)),
+      render: () => h(RelativeTime, { at: "2026-11-02T09:30:00.123456Z", plain: true }),
+    }));
+    expect(markup(html)).toBe('<time data-slot="relative-time" data-mode="relative" datetime="2026-11-02T09:30:00.123Z">2 days ago</time>');
+  });
+
+  it.each(["", "unknown"])("renders the raw text of an unreadable time %j on the server", async (at) => {
+    for (const clock of [true, false]) {
+      const html = await renderToString(createSSRApp({
+        setup: () => clock ? provideRelativeNow(ref(now)) : undefined,
+        render: () => h(RelativeTime, { at }),
+      }));
+      expect(markup(html)).toBe(`<time data-slot="relative-time">${at}</time>`);
+    }
   });
 
   it("writes a date from 3 weeks back, with its year in another year", async () => {
