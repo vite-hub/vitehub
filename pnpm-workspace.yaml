@@ -162,6 +162,7 @@ catalogs:
     diff: ^9.0.0
     nostics: 1.4.0
     ocache: ^0.3.2
+    readerly: 0.1.1
     standard-context: 0.0.4
     valibot: ^1.5.0
     zod: ^4.6.7
@@ -306,3 +307,4 @@ minimumReleaseAgeExclude:
   - knip@6.48.0
   - nuxt-nightly@5.0.0-2611222336-0ed8910
   - posthog-node@6.0.6
+  - readerly@0.1.1

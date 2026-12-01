@@ -89,7 +89,8 @@ beforeEach(async () => {
   out = await mkdtemp(join(tmpdir(), "mcp-eval-"))
   deleted.length = 0
   vi.stubGlobal("fetch", serve)
-  vi.spyOn(console, "log").mockImplementation(() => {})
+  vi.spyOn(process.stdout, "write").mockImplementation(() => true)
+  vi.spyOn(process.stderr, "write").mockImplementation(() => true)
 })
 
 afterEach(async () => {
@@ -391,14 +392,16 @@ describe("runMcpEval with a baseline", () => {
     vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => serve(input, init, withoutTools))
     const added = [...cases, { ...cases[1]!, id: "new-case" }]
     const model = docsModel()
-    const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases: added, models: { mock: model }, argv: ["--dry-run", "--baseline", baseline] })
+    const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases: added, models: { mock: model }, argv: ["--dry-run", "--baseline", baseline, "--format", "json"] })
 
     expect(report.problems).toEqual([expect.stringContaining("search-docs")])
     expect(report.baseline?.stale).toEqual([
       expect.stringContaining("The tool list or the server instructions changed"),
       "new-case: the case is not in the baseline.",
     ])
-    for (const reason of report.baseline?.stale ?? []) expect(console.log).toHaveBeenCalledWith(`  - ${reason}`)
+    const output = JSON.parse(String(vi.mocked(process.stdout.write).mock.lastCall?.[0]))
+    expect(output).toMatchObject({ schema: "vitehub.mcp-eval/v1", status: "failed", result: { tools: 0, cases: 3 } })
+    expect(output.diagnostics.map((diagnostic: { message: string }) => diagnostic.message)).toEqual([...report.problems, ...report.baseline?.stale ?? []])
     expect(model.doGenerateCalls).toHaveLength(0)
     expect(report.exitCode).toBe(1)
   })
