@@ -106,6 +106,57 @@ it("retains an unconfirmed revoke lease instead of reconnecting while the provid
   expect(test.provider.calls).toHaveLength(before)
 })
 
+const googleRevocationEndpoint = "https://oauth2.googleapis.com/revoke"
+
+const revokeAnswers = [
+  { answer: "generic 400 invalid_grant", respond: () => Response.json({ error: "invalid_grant" }, { status: 400 }), outcome: "lease released" },
+  { answer: "generic 400 invalid_token", respond: () => Response.json({ error: "invalid_token" }, { status: 400 }), outcome: "lease released" },
+  { answer: "Google 400 invalid_grant", endpoint: googleRevocationEndpoint, respond: () => Response.json({ error: "invalid_grant" }, { status: 400 }), outcome: "lease released" },
+  { answer: "Google 400 invalid_token", endpoint: googleRevocationEndpoint, respond: () => Response.json({ error: "invalid_token" }, { status: 400 }), outcome: "revoked" },
+  { answer: "400 invalid_request", respond: () => Response.json({ error: "invalid_request" }, { status: 400 }), outcome: "lease released" },
+  { answer: "401 invalid_client", respond: () => Response.json({ error: "invalid_client" }, { status: 401 }), outcome: "lease released" },
+  { answer: "401 invalid_token", respond: () => Response.json({ error: "invalid_token" }, { status: 401 }), outcome: "lease released" },
+  { answer: "403", respond: () => new Response(null, { status: 403 }), outcome: "lease released" },
+  { answer: "429", respond: () => new Response(null, { status: 429 }), outcome: "lease released" },
+  { answer: "408", respond: () => new Response(null, { status: 408 }), outcome: "lease kept" },
+  { answer: "503", respond: () => new Response(null, { status: 503 }), outcome: "lease kept" },
+  { answer: "a timeout", respond: () => { throw new DOMException("The operation timed out.", "TimeoutError") }, outcome: "lease kept" },
+] as const
+
+it.each(revokeAnswers)("after a revoke answered with $answer: $outcome", async (testCase) => {
+  const { outcome, respond } = testCase
+  const endpoint = "endpoint" in testCase ? testCase.endpoint : "https://auth.example.com/revoke"
+  const test = createTestRuntime()
+  await connect(test)
+  const credential = await test.store.secrets.read("connection/mail")
+  expect(credential).toBeDefined()
+  const state = await test.runtime.inspect("mail")
+  const definition = mailConnection()
+  const providerFetch: typeof fetch = async (input, init) => {
+    if (String(input) === endpoint) return respond()
+    return await test.provider.fetch(input, init)
+  }
+  const runtime = createConnectionsRuntime({ definitions: { mail: { ...definition, provider: { ...definition.provider, revocationEndpoint: endpoint } } }, fetch: providerFetch, now: () => test.now.value, store: test.store })
+  if (outcome === "revoked") {
+    await expect(runtime.revoke({ actor: "user:owner", name: "mail" })).resolves.toMatchObject({ status: "revoked" })
+    expect(await test.store.secrets.read("connection/mail")).toMatchObject({ value: JSON.stringify({ revoked: true }) })
+  }
+  else {
+    const revoke = runtime.revoke({ actor: "user:owner", name: "mail" })
+    if (testCase.answer === "a timeout") await expect(revoke).rejects.toBeDefined()
+    else await expect(revoke).rejects.toMatchObject({ code: "CONNECTIONS_PROVIDER_FAILED" })
+    expect(await test.store.secrets.read("connection/mail")).toEqual(credential)
+    expect(await runtime.inspect("mail")).toEqual(state)
+  }
+  if (outcome === "lease kept") {
+    test.now.value += 60_001
+    await expect(connect({ ...test, runtime })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+    return
+  }
+  await connect({ ...test, runtime }, { access_token: "reconnected-access", refresh_token: "reconnected-refresh" })
+  expect(await runtime.inspect("mail")).toMatchObject({ status: "connected" })
+})
+
 it("releases a settled rejected callback so a later authorization can succeed", async () => {
   const test = createTestRuntime()
   const { state } = await test.runtime.authorize({ actor: "user:owner", name: "mail", redirectUri: "http://127.0.0.1:8976/callback" })
