@@ -442,7 +442,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     })
     const config = runtimeConfig
     const root = databaseRoot()
-    const schemaOptions = tableNameOptions(options.strict)
+    const schemaOptions = { ...tableNameOptions(options.strict), dev: resolved.command === "serve" }
     // Keep all shared artifact writes in order, including removal when Database is disabled. A failed generation
     // still rejects its waiting imports, but must not prevent a later refresh from recovering.
     generatedArtifacts = generatedArtifacts.catch(() => {}).then(() => config
