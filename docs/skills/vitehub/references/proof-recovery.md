@@ -16,7 +16,7 @@ Use [Verification](https://vitehub.dev/raw/docs/development/verification.md) to 
 
 For app tests, use `setupViteHubTest()` from `vite-hub/test` ([Testing](https://vitehub.dev/raw/docs/development/testing.md)) instead of `vi.mock()` or `mock.module()` on `vite-hub/*` modules or `_internal` imports. It gives KV, Blob, Database, Queue, Email, Rate Limit, and Auth local backends, `setEnv()` for Server Env, `signIn()` for a signed-in request, and `deliverChannel()` for Agent Channel webhooks. With Node's test runner, run `node --import vite-hub/test/register --test`.
 
-Do not add compatibility glue until the installed contract and current docs prove the missing seam is application-owned. Report upstream gaps with the exact package version, docs URL, generated state, and failing observation.
+Do not add compatibility glue until the installed contract and current docs prove the missing seam is application-owned. When ViteHub does not work as its docs or types say, tell the user and do not hide it behind a workaround. Search the [ViteHub issues](https://github.com/vite-hub/vitehub/issues), then give the user a draft with the exact package version, docs URL, generated state, and failing observation. Leave out secrets and private code. The user decides whether to post it.
 
 ## Proof matrix
 
