@@ -133,9 +133,9 @@ interface DocsContentFile {
 }
 
 /**
- * The pages and `.navigation.yml` files of each docs source, from `content.list()`. Content keys a document by its
- * URL, so it lists one of two files with the same URL, such as `guide.md` and `guide/index.md`, and no empty file.
- * Those are read from the Source, so the manifest still names both files or the empty one in a `DOCS_CONTENT_INVALID` error.
+ * The pages and `.navigation.yml` files of each docs source, from `content.list()`. Content rejects two files of one
+ * Source with the same URL, such as `guide.md` and `guide/index.md`, with `CONTENT_R0003`, and lists no empty file.
+ * Empty files are read from the Source, so the manifest still names them in a `DOCS_CONTENT_INVALID` error.
  */
 async function listDocsContent(content: ContentRuntime, sources: readonly ResolvedDocsSource[]): Promise<DocsContentFile[]> {
   const files: DocsContentFile[] = []
