@@ -46,16 +46,39 @@ describe("the design system inside an app", () => {
     const declared = new Set<string>()
     const values = new Map<string, string>()
     css.walkDecls(/^--/, (declaration) => {
-      declared.add(declaration.prop)
       const rule = declaration.parent
+      if (rule?.type !== "rule" || !rule.selector.includes(".ui-sdk")) declared.add(declaration.prop)
       if (rule?.type === "rule" && rule.selector === ":root:where(.vh-docs)") values.set(declaration.prop, declaration.value)
     })
 
-    // A shadcn/ui name that theme.css adds must join the list in src/theme-css.ts, or it overrides the app's own token.
     expect([...declared].filter(name => !/^--(?:ui|vh|trees|tw|font)-/.test(name))).toEqual([])
     expect(values.get("--ui-bg")).toBe("oklch(1 0 0)")
     expect(values.get("--ui-radius")).toBe("0.25rem")
     expect(values.get("--vh-focus")).toMatch(/^oklch\(/)
+  })
+
+  it("sets outline and menu tokens only at docs kit roots in each color mode", () => {
+    const css = postcss.parse(docsThemeCss(file))
+    const tokens: Array<[string, string, string, string]> = []
+    css.walkDecls(/^--(input|popover)$/, declaration => {
+      const rule = declaration.parent
+      if (rule?.type !== "rule") return
+      const condition = rule.parent?.type === "atrule" ? rule.parent.params : ""
+      tokens.push([rule.selector, condition, declaration.prop, declaration.value])
+    })
+
+    const kit = " :where(.vh-docs-workspace, .vh-example-live).ui-sdk"
+    const light = ":root:where(.vh-docs)"
+    const dark = `${light}.dark`
+    const system = `${light}:not(.light):not(.dark)`
+    expect(tokens).toEqual([
+      [light + kit, "", "--input", "oklch(0.87 0 0)"],
+      [light + kit, "", "--popover", "rgb(255 255 255 / 92%)"],
+      [dark + kit, "", "--input", "oklch(1 0 0 / 16%)"],
+      [dark + kit, "", "--popover", "rgb(23 23 23 / 92%)"],
+      [system + kit, "(prefers-color-scheme: dark)", "--input", "oklch(1 0 0 / 16%)"],
+      [system + kit, "(prefers-color-scheme: dark)", "--popover", "rgb(23 23 23 / 92%)"],
+    ])
   })
 
   it("scans the shared component classes from the generated stylesheet's location", () => {
