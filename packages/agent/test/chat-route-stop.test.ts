@@ -156,7 +156,7 @@ describe("Agent chat route Stop", () => {
     )
     const api = "https://example.com/chat"
     const requests: Request[] = []
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const request = new Request(input, init)
       requests.push(request)
       return await handler(request, { agentName: "support" })

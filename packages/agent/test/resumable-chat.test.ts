@@ -9,6 +9,12 @@ import { createChannelChatRouteHandler } from "../src/server/internal.ts"
 import type { ResumableChatProcessClaim } from "../src/internal/resumable-chat.ts"
 import type { AgentRunContext } from "../src/types.ts"
 
+function deferred<T = void>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 function chatRequest(
   method: "DELETE" | "GET" | "POST",
   user: string,
@@ -285,8 +291,8 @@ describe("resumable Chat process custody", () => {
 
 describe("resumable Agent chat routes", () => {
   it("stops a process submission before a blocked input hook returns", async () => {
-    const mapping = Promise.withResolvers<void>()
-    const release = Promise.withResolvers<void>()
+    const mapping = deferred<void>()
+    const release = deferred<void>()
     const run = vi.fn(() => new Response("started"))
     const handler = createChannelChatRouteHandler(
       defineAgent({ capabilities: [defineChatCapability()], driver: { run } }) as never,
@@ -309,8 +315,8 @@ describe("resumable Agent chat routes", () => {
   })
 
   it("aborts a process Driver that is waiting to return its response", async () => {
-    const started = Promise.withResolvers<AbortSignal>()
-    const aborted = Promise.withResolvers<void>()
+    const started = deferred<AbortSignal>()
+    const aborted = deferred<void>()
     const cancelled = vi.fn()
     const handler = resumableHandler(async ({ input }) => {
       const signal = input.abortSignal!
