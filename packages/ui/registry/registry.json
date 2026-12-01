@@ -729,6 +729,72 @@
       "description": "A pin, the selection bar, and the toolbar and list of one thread in memory."
     },
     {
+      "name": "chat",
+      "type": "registry:component",
+      "title": "Chat",
+      "description": "A conversation that follows new messages, with the Message Scroller parts, a status line, a jump-to-end button, and a slot for the composer."
+    },
+    {
+      "name": "chat-message",
+      "type": "registry:component",
+      "title": "Chat message",
+      "description": "One AI SDK message: a user bubble or assistant parts, with slots for the avatar, header, actions, and each part."
+    },
+    {
+      "name": "message-parts",
+      "type": "registry:component",
+      "title": "Message parts",
+      "description": "The parts of an AI SDK message: streaming Markdown, reasoning, tools, sources, and images, drawn by comark-chat."
+    },
+    {
+      "name": "tool-list",
+      "type": "registry:component",
+      "title": "Tool list",
+      "description": "The tools an Agent can call, with call counts and the input and output schema of each tool."
+    },
+    {
+      "name": "chat-session",
+      "type": "registry:component",
+      "title": "Chat session",
+      "description": "A titled chat with header and footer slots."
+    },
+    {
+      "name": "example-chat",
+      "type": "registry:block",
+      "title": "Chat example",
+      "description": "A short conversation with a prompt input as the composer."
+    },
+    {
+      "name": "example-chat-message",
+      "type": "registry:block",
+      "title": "Chat message example",
+      "description": "A user message and an assistant reply with Markdown and a tool call."
+    },
+    {
+      "name": "example-message-parts",
+      "type": "registry:block",
+      "title": "Message parts example",
+      "description": "Text, reasoning, a tool call, and a source in one assistant message."
+    },
+    {
+      "name": "example-tool-list",
+      "type": "registry:block",
+      "title": "Tool list example",
+      "description": "Two tools with schemas and call counts."
+    },
+    {
+      "name": "example-chat-session",
+      "type": "registry:block",
+      "title": "Chat session example",
+      "description": "A titled session with two messages."
+    },
+    {
+      "name": "chat-app",
+      "type": "registry:block",
+      "title": "Chat app",
+      "description": "A chat screen: a list of sessions next to the open session and a prompt input."
+    },
+    {
       "name": "vitehub-ui-skill",
       "type": "registry:item",
       "title": "ViteHub UI agent skill",

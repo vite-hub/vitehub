@@ -74,6 +74,11 @@
       "import": "./dist/markdown-editor.js",
       "default": "./dist/markdown-editor.js"
     },
+    "./message-parts": {
+      "types": "./dist/message-parts.d.ts",
+      "import": "./dist/message-parts.js",
+      "default": "./dist/message-parts.js"
+    },
     "./motion": {
       "types": "./dist/motion.d.ts",
       "import": "./dist/motion.js",
