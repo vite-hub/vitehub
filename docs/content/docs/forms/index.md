@@ -52,27 +52,27 @@ vitehub forms mark 3f2c... done
 ::
 
 ::product-features
-  :::product-feature-item{title="Spam guard by default" icon="i-lucide-shield" to="/docs/forms/server-api#defineform"}
+  :::product-feature-item{title="Spam guard by default" icon="i-lucide-shield" to="/docs/forms/protect#the-checks-in-order"}
   Every route checks method, content type, origin, body size, honeypot field, and per-address rate limit.
   :::
 
-  :::product-feature-item{title="Standard Schema validation" icon="i-lucide-check-circle" to="/docs/forms/server-api#defineform"}
+  :::product-feature-item{title="Standard Schema validation" icon="i-lucide-check-circle" to="/docs/forms/configure#write-the-schema"}
   Validate submissions with Valibot, Zod, or ArkType, and return field errors on bad input.
   :::
 
-  :::product-feature-item{title="Access control" icon="i-lucide-lock" to="/docs/forms/server-api#protect-a-form"}
+  :::product-feature-item{title="Access control" icon="i-lucide-lock" to="/docs/forms/protect#require-sign-in"}
   Accept public messages, require Auth sign-in with `authorize: true`, or check roles with a callback.
   :::
 
-  :::product-feature-item{title="Inbox and email alerts" icon="i-lucide-inbox" to="/docs/forms/server-api#the-inbox"}
+  :::product-feature-item{title="Inbox and email alerts" icon="i-lucide-inbox" to="/docs/forms/inbox"}
   Store submissions in `vitehub_form_submissions`, triage them in the Console or CLI, and send email alerts.
   :::
 
-  :::product-feature-item{title="One schema, every surface" icon="i-lucide-panels-top-left" to="/docs/forms/server-api#one-schema-on-every-surface"}
+  :::product-feature-item{title="One schema, every surface" icon="i-lucide-panels-top-left" to="/docs/forms/mcp-and-chat"}
   Draw web forms in Vue, MCP elicitations, and Slack or Teams modals from the same schema.
   :::
 
-  :::product-feature-item{title="Custom server hooks" icon="i-lucide-code" to="/docs/forms/server-api#defineform"}
+  :::product-feature-item{title="Custom server hooks" icon="i-lucide-code" to="/docs/forms/configure#run-code-on-each-submit"}
   Run `onSubmit` after validation to reject requests, call another service, or skip storage with `store: false`.
   :::
 ::
@@ -83,7 +83,28 @@ Use [Comments](/docs/comments) for public or team threads pinned to a page. Use 
 
 ## Next
 
-- [Add a contact form](/docs/forms/get-started)
-- [Read the server API](/docs/forms/server-api)
-- [Build forms in Vue](/docs/forms/vue)
-- [Check limits and errors](/docs/forms/limits-and-errors)
+::card-group
+:::card{title="Get started" icon="i-lucide-rocket" to="/docs/forms/get-started"}
+Add a contact form, send a test message, and read it in the CLI.
+:::
+
+:::card{title="Protect" icon="i-lucide-shield-check" to="/docs/forms/protect"}
+Require sign-in, check roles, tune rate limits, and set allowed origins.
+:::
+
+:::card{title="Inbox" icon="i-lucide-mail-open" to="/docs/forms/inbox"}
+Read and triage messages from the CLI, Console, MCP, or server code.
+:::
+
+:::card{title="Vue" icon="i-lucide-panels-top-left" to="/docs/forms/vue"}
+Draw forms with `AutoForm`, wire custom markup, or connect Formisch.
+:::
+
+:::card{title="Client" icon="i-lucide-send" to="/docs/forms/client"}
+Post plain HTML forms or send values from any JavaScript client with `submitForm()`.
+:::
+
+:::card{title="Server API" icon="i-lucide-code-2" to="/docs/forms/server-api"}
+Check the contract for `defineForm()`, routes, retries, inbox, and `guardRequest()`.
+:::
+::

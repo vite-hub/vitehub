@@ -1,12 +1,19 @@
 ---
 title: Forms in Vue
-description: Render forms from a Valibot schema with AutoForm, connect custom markup with useFormAction() or Formisch, add FormHoneypot, or submit without Vue.
+description: Render forms from a Valibot schema with AutoForm, connect custom markup with useFormAction() or Formisch, and add FormHoneypot.
 navigation.title: Vue
-navigation.order: 8
+navigation.order: 10
+navigation.kind: Guides
 icon: i-lucide-panels-top-left
 ---
 
-Render a form from a schema, wire your own `<form>`, connect Formisch, or submit without Vue. `vite-hub/forms/vue` needs only `vue`; only `vite-hub/forms/formisch` needs `@formisch/vue`. Nuxt auto-imports `useFormAction()`, and auto-imports `useFormSubmit()` when `@formisch/vue` is installed.
+Render a form from a schema, wire your own `<form>`, or connect Formisch in a Vue or Nuxt app. `vite-hub/forms/vue` needs only `vue`; only `vite-hub/forms/formisch` needs `@formisch/vue`. Nuxt auto-imports `useFormAction()`, and auto-imports `useFormSubmit()` when `@formisch/vue` is installed. To post without Vue, see [Send a form from any client](/docs/forms/client).
+
+| Tool | Use it when |
+| --- | --- |
+| `AutoForm` | The schema draws the form for you. |
+| `useFormAction()` | You write your own `<form>` markup. |
+| `useFormSubmit()` | You build the form with Formisch (`@formisch/vue`). |
 
 ## `AutoForm`
 
@@ -27,6 +34,8 @@ import { ContactSchema } from '../../shared/schemas'
 
 `AutoForm` validates in the browser before posting, re-validates on edit after the first submit, adds `<FormHoneypot />`, focuses the first invalid control, and resets on success.
 
+### Controls from the schema
+
 | Valibot schema | Control |
 | --- | --- |
 | `v.string()` | text input |
@@ -39,18 +48,35 @@ import { ContactSchema } from '../../shared/schemas'
 
 `v.title()` sets the label, `v.description()` sets help text, and optional wrappers clear `required`. Both textarea detection and the Console message excerpt recognize these field names: `message`, `feedback`, `details`, `description`, `comment`, `body`, `text`, `notes`, `note`, and `workflow`.
 
-| Prop, slot, or event | Default | Purpose |
+### Props, slots, and events
+
+**Props**
+
+| Prop | Default | Purpose |
 | --- | --- | --- |
 | `name` | required | Matches `server/forms/<name>.ts`. |
 | `schema` | required | Valibot `v.object()` schema shared with the server. |
 | `base` | `'/'` | App base path when not at root. |
 | `submit-label` | `'Send'` | Submit button text. |
-| `sent-message` | `'Thanks. Your message was sent.'` | Success text. Replaced by `#sent`. |
+| `sent-message` | `'Thanks. Your message was sent.'` | Success text when `#sent` is not provided. |
 | `error-message` | `'The message was not sent. Check the form and try again.'` | Status text after a non-JS `<name>.error` redirect. |
 | `result` | none | The `form` query after a non-JS redirect, such as `'contact.sent'`. Other forms are ignored. |
 | `honeypot` | `'website'` | Honeypot field name, or `false` to omit it. |
 | `anchor` | none | Selected page text, sent as `_anchor`. |
-| `@sent` | | Emits the submission `id`, or `true` when the response has no `id`. |
+
+**Slots**
+
+| Slot | Purpose |
+| --- | --- |
+| `#sent` | Replaces `sent-message` after the form succeeds. |
+
+**Events**
+
+| Event | Payload | Purpose |
+| --- | --- | --- |
+| `@sent` | `string \| true` | Emits the submission `id`, or `true` when the response has no `id`. |
+
+### Work without JavaScript
 
 `AutoForm` posts to `formRoute(name, base)` even before hydration or without JavaScript. The server redirects back with `?form=<name>.sent` or `?form=<name>.error`. Pass that query as `:result` so server-rendered pages show the status immediately; on mount, `AutoForm` reads the query if `:result` is unset and removes `form` from the URL:
 
@@ -65,6 +91,8 @@ const result = computed(() => typeof route.query.form === 'string' ? route.query
 </template>
 ```
 
+### Style it
+
 `AutoForm` renders plain HTML with `data-*` hooks so your app owns the styles. Keep inputs at `1rem` to prevent iOS focus zoom, and buttons at least `2.75rem` tall:
 
 ```css fragment
@@ -77,7 +105,7 @@ const result = computed(() => typeof route.query.form === 'string' ? route.query
 
 ## `useFormAction()`
 
-Use `useFormAction(name, options?)` for your own `<form>` markup. It sends `FormData` by control `name`, stores `400` field errors in `errors`, focuses the first invalid control after render, and resets on success. `options` accepts the options of [`submitForm()`](#submitform).
+Use `useFormAction(name, options?)` for your own `<form>` markup. It sends `FormData` by control `name`, stores `400` field errors in `errors`, focuses the first invalid control after render, and resets on success. `options` accepts the options of [`submitForm()`](/docs/forms/client#options).
 
 With [ui-sdk](https://ui-sdk.dev), bind `:invalid` to `errors.<field>` and call `clear('<field>')` on edit:
 
@@ -144,7 +172,7 @@ async function onSubmit(event: FormSubmitEvent<ContactInput>) {
 </template>
 ```
 
-## `useFormSubmit()`
+## Formisch: `useFormSubmit()`
 
 For [Formisch](https://formisch.dev), install `@formisch/vue` and use `useFormSubmit(name, form, options?)` from `vite-hub/forms/formisch`:
 
@@ -182,12 +210,3 @@ const { send, sent } = useFormSubmit('feedback', form)
 ```
 
 `useFormSubmit()` returns `{ send, sent, error }`. Pass fields outside the Formisch schema, such as a honeypot, to `send({ website: website.value })`. On `400`, it sets field and form errors on the Formisch store and focuses the first invalid field. On success, it resets the form.
-
-## `submitForm()`
-
-Without Vue, call `submitForm(name, values, options?)` from `vite-hub/forms/client`, also exported from `vite-hub/forms/vue`. It returns `[error, data]`:
-
-- Pass an object to send JSON, or `FormData` to send URL-encoded fields that the server decodes to the schema types.
-- `options` accepts `url`, `base`, `page`, `anchor`, `fetch`, `signal`, and `idempotencyKey`.
-- Retries with the same values reuse the same `Idempotency-Key`. See [Retries](/docs/forms/server-api#retries).
-- On failure, `error.status` is the HTTP status or `0` on network failure, `error.issues` lists field issues, and `fieldErrors(error)` maps dot-joined field names to their first message.

@@ -317,7 +317,7 @@ When a user deletes the account, this happens in order:
 | Owner | Rows that Auth deletes |
 | --- | --- |
 | [Comments](/docs/comments) | The messages of the user. A thread with no message left goes too. A thread that the user started keeps the replies of other people, without the user's name and image. A thread that the user resolved forgets who resolved it. |
-| [Forms](/docs/forms) | The submissions that the user sent while signed in. |
+| [Forms](/docs/forms/protect#what-is-stored-about-the-sender) | The submissions that the user sent while signed in. |
 | Auth | Each row of a Better Auth table with a field that references the user, and matching `apikey` rows in `deleteAccount.userApiKeyConfigIds`. An organization and its API keys stay, also when the user was its last member. |
 
 Set `deleteAccount: { userApiKeyConfigIds: ['personal'] }` if `apiKey()` uses the database and the `personal` configuration references users. Use `'default'` for an unnamed user-owned configuration. Do not list organization-owned configurations: Better Auth does not expose their ownership to Auth, and a user and an organization can have the same ID. With no IDs listed, Auth leaves API keys alone.

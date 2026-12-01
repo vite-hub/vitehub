@@ -191,7 +191,7 @@ export default defineConfig({
   from it. Requests without cookies, such as API clients with bearer tokens and
   webhooks, pass.
 - `sameOriginWrites: { exclude: ['/api/forms/contact'] }` lets a route take
-  writes from other sites, such as a [Form](/docs/forms/server-api) with `origins`. A
+  writes from other sites, such as a [Form](/docs/forms/protect#accept-posts-from-another-site) with `origins`. A
   prefix matches the path and the paths below it.
 
 ::warning

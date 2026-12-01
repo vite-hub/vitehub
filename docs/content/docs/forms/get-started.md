@@ -51,7 +51,7 @@ vitehub database generate
 vitehub database migrate
 ```
 
-With `database: false`, the dev server stores messages in memory, and a build fails with [`FORMS_B0002`](/docs/forms/diagnostics/forms_b0002) unless each form sets `store: false`.
+See [Store messages](/docs/forms/configure#store-messages) to change storage or skip the Database.
 
 ::
 
@@ -131,22 +131,32 @@ import { ContactSchema } from '../../shared/schemas'
 </template>
 ```
 
-See [Vue](/docs/forms/vue) to style `AutoForm` or use custom markup.
+See [Forms in Vue](/docs/forms/vue) to style `AutoForm` or use custom markup.
 
 ::
+
+## What happens when you deploy
+
+- A production build fails with [`FORMS_B0002`](/docs/forms/diagnostics/forms_b0002) if the app has no Database and any form stores messages.
+- Run `vitehub database migrate` on the host so the `vitehub_form_submissions` table exists before requests arrive.
+- Each server instance counts the rate limit in memory by default. See [Limit messages per address](/docs/forms/protect#limit-messages-per-address) to share one count across instances.
 
 ## Next steps
 
 ::card-group
-:::card{title="Server API" icon="i-lucide-code" to="/docs/forms/server-api"}
-`defineForm()`, `authorize`, `onSubmit`, retries, inbox API, and multi-surface schemas.
+:::card{title="Protect" icon="i-lucide-shield-check" to="/docs/forms/protect"}
+Require sign-in, check roles, tune rate limits, and set allowed origins.
 :::
 
-:::card{title="Forms in Vue" icon="i-lucide-panels-top-left" to="/docs/forms/vue"}
-`AutoForm`, `useFormAction()`, `FormHoneypot`, `useFormSubmit()`, and `submitForm()`.
+:::card{title="Inbox" icon="i-lucide-mail-open" to="/docs/forms/inbox"}
+Read and triage stored messages from the CLI, Console, MCP, or server code.
 :::
 
-:::card{title="Limits and errors" icon="i-lucide-circle-alert" to="/docs/forms/limits-and-errors"}
-Default limits, proxy rate limiting, and `FORMS_*` codes.
+:::card{title="Vue" icon="i-lucide-panels-top-left" to="/docs/forms/vue"}
+Style `AutoForm`, connect your own `<form>`, or use Formisch.
+:::
+
+:::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/forms/configure"}
+Write schemas, skip storage, customize email alerts, and run `onSubmit` hooks.
 :::
 ::

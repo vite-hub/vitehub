@@ -264,6 +264,6 @@ defineProps<{ value: number }>()
 
 ## Next
 
-- [Forms](/docs/forms/server-api#one-schema-on-every-surface): draw one schema as a web form, an MCP elicitation, and a chat modal.
+- [Forms](/docs/forms/mcp-and-chat): draw one schema as a web form, an MCP elicitation, and a chat modal.
 - [Page](/docs/agents/capabilities/page): let the Agent work the page that the person has open, instead of sending new UI.
 - [ViteHub UI](/docs/ui): build the rest of the page with ui-sdk parts.

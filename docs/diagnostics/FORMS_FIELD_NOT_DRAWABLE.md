@@ -37,5 +37,5 @@ For an MCP elicitation, write a choice of numbers as text, such as `v.picklist([
 
 ## Related
 
-- [One schema on every surface](/docs/forms/server-api)
+- [One schema in MCP and chat](/docs/forms/mcp-and-chat)
 - [Forms limits and errors](/docs/forms/limits-and-errors)

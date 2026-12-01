@@ -1,206 +1,189 @@
 ---
 title: Forms server API
-description: Define forms with defineForm(), protect them with authorize, read the inbox, reuse one schema on MCP and chat modals, and guard routes with guardRequest().
+description: Reference for defineForm(), the form route, responses, retries, the inbox API, schema functions, and guardRequest().
 navigation.title: Server API
 navigation.order: 4
-icon: i-lucide-code
+icon: i-lucide-code-2
 ---
 
-Define form routes with `defineForm()`, protect them with Auth, read stored messages from the inbox, draw MCP elicitations and chat modals from one schema, or reuse the request guard with `guardRequest()`.
+Check the exact signatures, options, HTTP responses, retry rules, and return shapes of `@vite-hub/forms`.
+
+## Public imports
+
+| Import path | Exports |
+| --- | --- |
+| `vite-hub/forms` | `defineForm()`, `handleFormRequest()`, `createFormsInbox()`, `createMemoryFormsStore()`, `formFields()`, `checkForm()`, `fieldErrors()`, `toElicitation()`, `readElicitation()`, `toChatModal()`, `readChatModal()`, `chatModalErrors()` |
+| `vite-hub/forms/vue` | `AutoForm`, `FormHoneypot`, `useFormAction()`, `describeFormFields()`, `submitForm()`, `fieldErrors()`, `formRoute()` |
+| `vite-hub/forms/client` | `submitForm()`, `fieldErrors()`, `formRoute()` |
+| `vite-hub/forms/formisch` | `useFormSubmit()` |
+| `vite-hub/forms/runtime` | `installedForms()`, `createFormsHandler()` |
+| `@vite-hub/forms/guard` | `guardRequest()` |
+| `vite-hub/forms/database` | `formsSchema`, `formsTables`, `formsTableNames`, `createDrizzleFormsStore()` |
+| `vite-hub/forms/operations` | `formsOperations` |
 
 ## `defineForm()`
 
-Default-export `defineForm()` from `server/forms/<name>.ts`. Names use lowercase letters, digits, and dashes. Each file mounts at `POST <base>_vitehub/forms/<name>`.
+Default-export `defineForm()` from `server/forms/<name>.ts`:
 
-```ts [server/forms/report.ts] fragment
+```ts [server/forms/contact.ts]
+import * as v from 'valibot'
 import { defineForm } from 'vite-hub/forms'
 
 export default defineForm({
-  schema: ReportSchema,
-  onSubmit: async ({ data }) => (await pageExists(data.target)) ? undefined : new Response('Not found', { status: 404 }),
+  schema: v.object({
+    email: v.pipe(v.string(), v.email()),
+    message: v.pipe(v.string(), v.minLength(1)),
+  }),
 })
 ```
 
-| Option | Default | Behavior |
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `schema` | `StandardSchemaV1` | required | Standard Schema with JSON output. [Write the schema](/docs/forms/configure#write-the-schema) |
+| `authorize` | `true \| ((context: FormAuthorizeContext) => boolean \| Response \| Promise<boolean \| Response>)` | anyone | Requires Auth sign-in or runs a per-request access check. [Require sign-in](/docs/forms/protect#require-sign-in) |
+| `rateLimit` | `{ limit: number, window: string } \| boolean` | `{ limit: 5, window: '1m' }` | Per-address fixed-window limit; `false` disables it. [Limit messages per address](/docs/forms/protect#limit-messages-per-address) |
+| `honeypot` | `string \| boolean` | `'website'` | Hidden trap field that returns a fake success when filled; `false` disables it. [Catch bots with the honeypot](/docs/forms/protect#catch-bots-with-the-honeypot) |
+| `maxBytes` | `number` | `65536` | Largest accepted body in bytes, whole number `1024` or more. [Raise the body size](/docs/forms/protect#raise-the-body-size) |
+| `origins` | `readonly string[]` | app origin | Extra origins allowed to post an HTML `<form>`. [Accept posts from another site](/docs/forms/protect#accept-posts-from-another-site) |
+| `store` | `boolean` | `true` | Stores submissions in the Database; `false` requires `notify` or `onSubmit`. [Store messages](/docs/forms/configure#store-messages) |
+| `notify.email` | `{ to: string \| readonly string[], from?: string, subject?: string \| ((data) => string), replyTo?: keyof TData }` | none | Sends an email alert for each submission. [Send an email for each message](/docs/forms/configure#send-an-email-for-each-message) |
+| `onSubmit` | `(submission: FormSubmission<TData>, context: { request: Request }) => void \| Response \| Promise<void \| Response>` | none | Runs after validation and before storage. [Run code on each submit](/docs/forms/configure#run-code-on-each-submit) |
+
+### `authorize` context
+
+| Property | Type | When signed out |
 | --- | --- | --- |
-| `schema` | required | Valibot, Zod, or ArkType Standard Schema. Output must be JSON data. |
-| `authorize` | anyone | `true` requires a signed-in Auth user. A callback `({ request, user, session }) => boolean \| Response` decides each request. See [Protect a form](#protect-a-form). |
-| `rateLimit` | `{ limit: 5, window: '1m' }` | Per-address fixed window. `limit` is an integer of `1` or more; `window` uses `ms`, `s`, `m`, `h`, or `d`. `true` keeps the default; `false` disables it. |
-| `honeypot` | `'website'` | Field bots fill. A non-empty string value gets a fake success and skips validation, `onSubmit`, email, and storage. `true` keeps the default; `false` disables it. |
-| `maxBytes` | `65536` | Largest body in bytes. Whole number of `1024` or more. |
-| `origins` | app origin | Extra origins allowed to post an HTML form, such as `https://example.com`. No CORS headers are sent, so `fetch()` works only from the app origin. Behind a TLS proxy, the app origin comes from `X-Forwarded-Proto` and `X-Forwarded-Host`. |
-| `store` | `true` | Save messages in the Database. With `false`, set `notify` or `onSubmit`. |
-| `notify.email` | none | `{ to, from?, subject?, replyTo? }`. `to` is one address or a list. `subject` is a string or `(data) => string`, defaulting to `New <name> form message`. `replyTo` names the sender email field. |
-| `onSubmit` | none | `(submission, { request }) => void \| Response \| Promise<void \| Response>`. Runs after validation and before storage. |
+| `request` | `Request` | Request copy with the bounded body. |
+| `user` | `FormAuthUser \| null` | `null` |
+| `session` | `FormAuthSession \| null` | `null` |
 
-`onSubmit` receives `{ id, form, data, page, anchor, user, status, createdAt, updatedAt }` and `{ request }`. Return `undefined` to store and notify, or return a `Response` to answer with it and store nothing. You need no `try`/`catch` to fail a request: a thrown h3 `createError({ status })` answers with that status, and any other thrown error answers `500`, without storing the submission.
-
-### Protect a form
-
-Set `authorize: true` to require a signed-in [Auth](/docs/auth) user. If the app has no Auth, the forms handler throws `FORMS_C0001` when it loads.
-
-Pass a callback for role or custom checks. It receives the full Auth `user`, with every field from your Auth Definition, and the Auth `session`. Use `hasRole()` from `vite-hub/auth` for role checks:
-
-```ts [server/forms/art.ts] fragment
-import { hasRole } from 'vite-hub/auth'
-import { defineForm } from 'vite-hub/forms'
-
-export default defineForm({
-  schema: ArtSchema,
-  authorize: ({ user }) => hasRole(user, 'admin'),
-})
-```
-
-The callback also runs for signed-out callers with `user` and `session` set to `null`, so one form can accept guests and members. Returning `false` answers `403`, or `401` when signed out. Returning a `Response` sends it as is. Refused requests use no rate budget. Stored submissions keep only `id`, `name`, and `email` from the user.
-
-To guard every form with one rule, add an [access route](/docs/auth/server-api#authorize-access-routes) in `server/auth.ts`. New forms get the same rule automatically:
-
-```ts [server/auth.ts] fragment
-access: { routes: [{ route: '/_vitehub/forms/**', role: 'admin' }] },
-```
-
-### Share options
-
-Export shared options with `as const` so `true` and `false` keep their literal types, then spread them into `defineForm()`:
-
-```ts [server/utils/forms.ts] fragment
-export const adminForm = { authorize: true, rateLimit: false, maxBytes: 256 * 1024 } as const
-```
-
-```ts [server/forms/art.ts] fragment
-import { defineForm } from 'vite-hub/forms'
-import { adminForm } from '../utils/forms'
-
-export default defineForm({
-  ...adminForm,
-  schema: ArtSchema,
-  store: false,
-  onSubmit: async ({ data }) => { /* save the draft */ },
-})
-```
-
-Write `store: false` inline inside `defineForm({ ... })` after any spread. The build scans each form file statically to decide whether the app needs a Database and does not follow spreads.
-
-## The request
-
-The route accepts `application/json`, `application/x-www-form-urlencoded`, and `multipart/form-data`. Multipart bodies accept text fields only; a file upload answers `400`.
-
-For form-encoded and multipart bodies, Forms decodes text fields to the types `formFields()` reads before validation: numbers, booleans, and numeric choices. JSON keeps its input types. Schema output must be JSON data: plain objects, arrays, strings, finite numbers, booleans, or `null`. Transforms returning `Date`, `Map`, `bigint`, `undefined`, or cycles answer `400` before `onSubmit`, email, or storage.
-
-Two reserved fields are stripped before validation:
-
-- `_page`: the app path of the form. Defaults to the same-origin `Referer`, capped at 2,000 characters.
-- `_anchor`: `{ selector, exact, prefix, suffix }` as an object in JSON or a JSON string in form data. It matches a [Comments](/docs/comments) text anchor, so `resolveAnchor({ kind: 'text', ...anchor })` from `@vite-hub/comments/client` finds the text again.
-
-| Status | When |
+| Return value | Result |
 | --- | --- |
-| `201 { id }` | JSON response: stored, or finished with `store: false`. |
-| `202 { ok: true }` | JSON response: honeypot field was filled. |
-| `303` | Redirect for a URL-encoded or multipart form whose `Accept` includes `text/html`. Goes to `page` or `/` with `?form=<name>.sent` on success or filled honeypot, or `?form=<name>.error` on failures after method, content-type, and origin checks. |
-| `400` | Invalid JSON or form body, non-UUID `Idempotency-Key`, or schema/JSON failure with `{ message, issues }`. Each issue has `message` and `path`. |
-| `401`, `403` | `authorize` returned `false`. A disallowed `Origin` always answers `403` JSON; requests without `Origin` pass. A `Response` from `authorize` or `onSubmit` is sent as is, also to HTML forms. |
-| `404` | No form matches `<name>`. |
-| `405` | Method is not `POST`. Always JSON, with `Allow: POST`. |
-| `409` | The store holds a pending reservation for `Idempotency-Key`. Retry shortly. |
-| `413`, `415`, `429` | Body over `maxBytes`, unsupported `Content-Type` as JSON, or over rate limit with `Retry-After` seconds. |
-| `422` | `Idempotency-Key` belongs to a stored submission with different values or another form. |
-| `500`, `502`, `503` | Store diagnostic `{ code, message, fix }` or unhandled `onSubmit` error; email send failure with `store: false`; or missing store or email service. |
+| `true` | Allows the request. |
+| `false` | Answers `403` when signed in, or `401` when signed out. |
+| `Response` | Sends that `Response` as is, also to HTML forms. |
 
-See [Limits](/docs/forms/limits-and-errors#limits) for caps, rate-limit scoping, and proxies.
+### `onSubmit` arguments
+
+`onSubmit` receives `(submission, { request })`, where `request` is the incoming `Request` and `submission` is a `FormSubmission`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | Submission UUID, taken from `Idempotency-Key` when sent. |
+| `form` | `string` | Form name from `server/forms/<name>.ts`. |
+| `data` | `StandardSchemaV1.InferOutput<TSchema>` | Validated JSON output of `schema`. |
+| `page` | `string \| null` | App path of the form, or `null`. |
+| `anchor` | `FormAnchor \| null` | Selected text `{ selector, exact, prefix, suffix }`, or `null`. |
+| `user` | `FormUser \| null` | Signed-in sender `{ id: string, name?: string, email?: string }`, or `null`. |
+| `status` | `'open' \| 'done' \| 'spam'` | Triage status (`'open'` when created). |
+| `createdAt` | `number` | Creation time in milliseconds since the epoch. |
+| `updatedAt` | `number` | Last update time in milliseconds since the epoch. |
+
+## The form route
+
+Each file at `server/forms/<name>.ts` mounts `POST <base>_vitehub/forms/<name>`.
+
+- Accepted content types: `application/json`, `application/x-www-form-urlencoded`, and `multipart/form-data`.
+- Multipart bodies accept text fields only; a file upload answers `400`.
+- For URL-encoded and multipart bodies, Forms decodes text fields for fields read by `formFields()` before validation: numbers, booleans, and numeric choices. JSON keeps its input types.
+- Two reserved fields are stripped before validation: `_page` (defaults to same-origin `Referer`, capped at 2,000 characters) and `_anchor` (`{ selector, exact, prefix, suffix }` as an object in JSON or a JSON string in form data).
+
+### Responses
+
+A `Response` returned by `authorize` or `onSubmit` is sent as is, also to HTML forms.
+
+| Status | Body or headers | When |
+| --- | --- | --- |
+| `201` | `{ id }` | JSON response: stored, or finished with `store: false`. |
+| `202` | `{ ok: true }` | JSON response: honeypot field held a non-empty string. Nothing stored. |
+| `303` | `Location` header | Redirect for a URL-encoded or multipart form whose `Accept` includes `text/html`. Goes to `page` or `/` with `?form=<name>.sent` on success or filled honeypot, or `?form=<name>.error` on failures after method, content-type, and origin checks. |
+| `400` | `{ message }` or `{ message, issues }` | Invalid JSON or form body, multipart file upload, non-UUID `Idempotency-Key`, or schema or JSON failure with `issues` (`{ message, path }`). |
+| `401` | `{ message }` | `authorize` returned `false` for a signed-out caller. |
+| `403` | `{ message }` | `authorize` returned `false` for a signed-in caller, or `Origin` is outside the app origin and `origins` (always JSON; requests without `Origin` pass). |
+| `404` | `{ message }` | No form matches `<name>`. |
+| `405` | `{ message }`, `Allow: POST` | Method is not `POST`. Always JSON. |
+| `409` | `{ message }` | The store holds a pending reservation for `Idempotency-Key`. Retry shortly. |
+| `413` | `{ message }` | Body exceeds `maxBytes`. |
+| `415` | `{ message }` | Unsupported `Content-Type`. Always JSON. |
+| `422` | `{ message }` | `Idempotency-Key` belongs to a stored submission with different values or another form. |
+| `429` | `{ message }`, `Retry-After` | Over `rateLimit`. `Retry-After` is in seconds. |
+| `500` | `{ code, message, fix }` or `{ message }` | Store diagnostic or unhandled `onSubmit` error. |
+| `502` | `{ message }` | Email delivery failed on a `store: false` form. |
+| `503` | `{ message }` | Missing store service, or missing email service on a `store: false` form. |
+
+See [Limits](/docs/forms/limits-and-errors#limits) for body size, metadata caps, and rate-limit defaults.
 
 ### Retries
 
-`submitForm()`, `useFormAction()`, `AutoForm`, and `useFormSubmit()` send a UUID in `Idempotency-Key` and reuse it when retrying the same values. The route saves the message with that key as its `id`. Once stored, a retry returns the same `201 { id }` without running `onSubmit` or email again. Pass `idempotencyKey` to `submitForm()` to pick your own key.
+`submitForm()`, `useFormAction()`, `AutoForm`, and `useFormSubmit()` send a UUID in `Idempotency-Key` and reuse it when retrying the same values. The route saves the message with that key as its `id`. Pass `idempotencyKey` to `submitForm()` to pick your own key.
 
-With both a store and `onSubmit`, the store reserves the key before `onSubmit` runs, even across servers sharing one store. Retries get `409` until the write commits. If `onSubmit` returns a `Response` or throws, Forms releases the reservation without storing. If the commit write fails after `onSubmit`, the store tries to release the reservation; if cleanup succeeds, a retry stores the submission and runs `onSubmit` again, and if cleanup fails or the server stops mid-flight, retries keep getting `409`. Pending reservations stay out of the inbox. Forms with `store: false` do not reserve keys or deduplicate retries.
+With both a store and `onSubmit`, the store reserves the key before `onSubmit` runs, even across servers sharing one store. Pending reservations stay out of the inbox.
 
-## The inbox
+| State | What a retry with the same `Idempotency-Key` gets |
+| --- | --- |
+| Stored (same form and values) | Returns `201 { id }` without running `onSubmit` or sending email again. |
+| Stored (different form or values) | Returns `422`. |
+| Pending reservation | Returns `409` until the write commits or releases. |
+| `onSubmit` returned a `Response` or threw | Reservation is released without storing; a retry runs again. |
+| Commit write failed after `onSubmit` | Store tries to release the reservation. If cleanup succeeds, a retry stores the message and runs `onSubmit` again; if cleanup fails or the server stops mid-flight, retries get `409`. |
+| `store: false` | No key reservation and no retry deduplication. |
 
-Stored messages live in `vitehub_form_submissions` with `id`, `form`, `data`, `page`, `anchor`, `user`, `status` as `open`, `done`, or `spam`, `createdAt`, and `updatedAt`. Schema changes need no migration.
+## Inbox
 
-The `forms.list`, `forms.get`, and `forms.mark` operations back the Console, `vitehub forms`, and MCP. Console access to the Forms section decides who may call them.
+`installedForms()` from `vite-hub/forms/runtime` returns `{ names: string[], inbox: FormsInbox } | undefined`. See [Read the Forms inbox](/docs/forms/inbox) for usage examples.
 
-In server code, call `installedForms()` from `vite-hub/forms/runtime`. It returns `{ names, inbox }` or `undefined`. Each `inbox` method (`list`, `get`, `setStatus`) returns `[error, data]` and runs no access checks, so never expose it on a public route:
-
-```ts [server/utils/open-messages.ts] fragment
-import { installedForms } from 'vite-hub/forms/runtime'
-
-export async function openMessages() {
-  const [error, messages] = await installedForms()!.inbox.list({ form: 'contact', status: 'open' })
-  if (error) throw error
-  return messages
-}
-```
-
-## One schema on every surface
-
-One flat schema draws a web form, an MCP elicitation, and a Slack or Teams modal. `formFields(form)` reads text, number, integer, boolean, and choice fields from a Valibot object or any Standard Schema with a Standard JSON Schema, such as Zod. Every surface validates with `checkForm()`, producing the same field errors everywhere.
-
-| Surface | Draw | Validate |
+| Method | Return type | Error codes |
 | --- | --- | --- |
-| Web form | `AutoForm` or `<form>` with [`useFormAction()`](/docs/forms/vue) | Form route |
-| MCP elicitation | `toElicitation(form, { message })` | `readElicitation(form, result)` |
-| Slack modal, Teams dialog | `toChatModal(form, { callbackId, title })` | `readChatModal(form, event.values)`, then `chatModalErrors(error, form)` |
+| `list(options?)` | `Promise<[Error, undefined] \| [undefined, FormSubmission[]]>` | `FORMS_DATABASE_MISSING`, `FORMS_TABLES_MISSING`, `FORMS_R0001` |
+| `get(id)` | `Promise<[Error, undefined] \| [undefined, FormSubmission]>` | `FORMS_DATABASE_MISSING`, `FORMS_TABLES_MISSING`, `FORMS_R0001`, `FORMS_R0002` |
+| `setStatus(id, status)` | `Promise<[Error, undefined] \| [undefined, FormSubmission]>` | `FORMS_SUBMISSION_STATUS_INVALID`, `FORMS_DATABASE_MISSING`, `FORMS_TABLES_MISSING`, `FORMS_R0001`, `FORMS_R0002` |
 
-In a [ViteHub MCP server](/docs/mcp/server-api#ask-the-person-for-values) tool, call `elicit(form, { message })` to send and validate in one step. On another MCP server, pass `toElicitation()` to your session, such as `server.elicitInput()` in the MCP TypeScript SDK, and check the answer with `readElicitation()`:
+`ListFormSubmissionsOptions`:
 
-```ts [server/utils/ask-feedback.ts]
-import * as v from 'valibot'
-import { readElicitation, toElicitation } from 'vite-hub/forms'
-import type { ElicitationResult, FormElicitation } from 'vite-hub/forms'
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `form` | `string` | all forms | Filter to one form name. |
+| `status` | `'open' \| 'done' \| 'spam'` | all statuses | Filter to one status. |
+| `limit` | `number` | `100` | Page size from `1` to `500`. |
+| `before` | `{ createdAt: number, id: string }` | none | Cursor from the last submission of the previous page (newest first). |
 
-const FeedbackSchema = v.object({
-  email: v.pipe(v.string(), v.email('Enter a valid email.')),
-  rating: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(5)),
-})
+## Schema functions
 
-export async function askFeedback(elicit: (params: FormElicitation) => Promise<ElicitationResult>) {
-  const answer = await elicit(toElicitation(FeedbackSchema, { message: 'How did it go?' }))
-  const [error, result] = await readElicitation(FeedbackSchema, answer)
-  if (error) return { issues: error.issues }
-  return result.action === 'accept' ? { feedback: result.data } : {}
-}
-```
+Import these functions from `vite-hub/forms`. Each accepts a `FormDefinition` or a Standard Schema (`FormSource`). See [One schema in MCP and chat](/docs/forms/mcp-and-chat) for examples.
 
-`toChatModal()` returns a Chat SDK modal with each input `id` set to the field name, which Slack uses as `block_id`. Booleans render as Yes or No choices. Open it with `event.openModal()`, validate in `bot.onModalSubmit()` with `readChatModal()`, and return `chatModalErrors(error, form)` on error. Pass the form so whole-form errors show under the first input:
-
-```ts [server/utils/feedback-modal.ts]
-import * as v from 'valibot'
-import { chatModalErrors, readChatModal, toChatModal } from 'vite-hub/forms'
-
-const FeedbackSchema = v.object({
-  email: v.pipe(v.string(), v.email('Enter a valid email.')),
-  message: v.pipe(v.string(), v.minLength(5, 'Write a little more.')),
-})
-
-export const feedbackModal = toChatModal(FeedbackSchema, { callbackId: 'feedback', title: 'Feedback' })
-
-export async function onFeedbackSubmit(event: { values: Record<string, string> }) {
-  const [error, data] = await readChatModal(FeedbackSchema, event.values)
-  if (error) return chatModalErrors(error, FeedbackSchema)
-  console.info('feedback', data)
-  return undefined
-}
-```
-
-Drawing a nested object, list, union of types, or non-object root throws [`FORMS_FIELD_NOT_DRAWABLE`](/docs/forms/diagnostics/forms_field_not_drawable). MCP elicitations also reject numeric choices because MCP options are strings.
+| Function | Signature |
+| --- | --- |
+| `formFields` | `(source: FormSource) => FormField[]` |
+| `checkForm` | `(source: FormSource<TSchema>, values: unknown) => Promise<[FormSubmitError, undefined] \| [undefined, TOutput]>` |
+| `toElicitation` | `(source: FormSource, options: { message: string }) => FormElicitation` |
+| `readElicitation` | `(source: FormSource<TSchema>, result: ElicitationResult) => Promise<[FormSubmitError, undefined] \| [undefined, { action: 'accept', data: TOutput } \| { action: 'decline' \| 'cancel' }]>` |
+| `toChatModal` | `(source: FormSource, options: ChatModalOptions) => FormChatModal` |
+| `readChatModal` | `(source: FormSource<TSchema>, values: Record<string, string \| undefined>) => Promise<[FormSubmitError, undefined] \| [undefined, TOutput]>` |
+| `chatModalErrors` | `(error: FormSubmitError, source?: FormSource) => { action: 'errors', errors: Record<string, string> }` |
 
 ## `guardRequest()`
 
-Use `guardRequest()` from `@vite-hub/forms/guard` on other public `POST` routes. It runs method, content type, origin, `maxBytes`, `check`, rate limit, body parse, and honeypot checks in order. It returns `[response, undefined]` when stopped, or `[undefined, { body, page, anchor, html }]`:
+`guardRequest(request, options, services?)` from `@vite-hub/forms/guard` returns `Promise<[Response, undefined] | [undefined, GuardedRequest]>`. See [Guard another route](/docs/forms/protect#guard-another-route) for an example.
 
-```ts fragment
-import { guardRequest } from '@vite-hub/forms/guard'
+`GuardRequestOptions`:
 
-const [stopped, guarded] = await guardRequest(request, {
-  key: 'votes',
-  rateLimit: { limit: 10, window: '1h' },
-  check: async request => await signedIn(request) ? undefined : { status: 401, message: 'Sign in to vote.' },
-}, { rateLimit: countRequests })
-if (stopped) return stopped
-guarded.body
-```
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `key` | `string` | required | Rate-limit key prefix for this route, such as `'votes'`. |
+| `origins` | `readonly string[]` | app origin | Extra origins allowed to post. |
+| `name` | `string` | none | Name used in HTML redirects (`?form=<name>.sent` or `?form=<name>.error`). |
+| `honeypot` | `string \| false` | `'website'` | Hidden trap field name; `false` disables it. |
+| `maxBytes` | `number` | `65536` | Largest accepted body in bytes. |
+| `rateLimit` | `{ limit: number, window: string } \| false` | `{ limit: 5, window: '1m' }` | Per-address fixed-window policy; `false` disables it. |
+| `check` | `(request: Request) => GuardRefusal \| undefined \| Promise<GuardRefusal \| undefined>` | none | Access check that runs after origin and `maxBytes` and before rate limit and body parse; returns `{ status, message }` or a `Response` to stop. |
 
-`check` runs after origin and `maxBytes` and before rate limiting and body parsing. It receives a request copy with the bounded body and returns `{ status, message }` or a `Response` to stop the request.
+`GuardedRequest`:
 
-`guardRequest()` counts requests only when you pass `{ rateLimit }` in the third argument: `(request, key, policy) => Promise<{ allowed, retryAfter? }>`. Without it, `rateLimit` does nothing. The Forms route passes its own.
+| Property | Type | Description |
+| --- | --- | --- |
+| `body` | `Record<string, unknown>` | Parsed fields without `_page`, `_anchor`, and the honeypot field. |
+| `page` | `string \| null` | App path from `_page` or same-origin `Referer`. |
+| `anchor` | `FormAnchor \| null` | Parsed `_anchor`, or `null`. |
+| `html` | `boolean` | `true` when the request is a form post whose `Accept` header includes `text/html`. |
+
+`guardRequest()` counts requests only when you pass `{ rateLimit }` in the third argument: `(request, key, policy) => Promise<{ allowed: boolean, retryAfter?: number }>`. Without that third argument, `rateLimit` does nothing.

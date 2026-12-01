@@ -554,6 +554,17 @@ export const docsLegacyFragmentRedirects = {
     "start-a-pull-request-trigger-from-server-code": "/docs/agents/pull-request-triggers",
     "publish-agent-activity-without-opening-a-chat": "/docs/agents/pull-request-triggers",
   },
+  "/docs/forms/server-api": {
+    "protect-a-form": "/docs/forms/protect#require-sign-in",
+    "share-options": "/docs/forms/configure#share-options-between-forms",
+    "the-request": "/docs/forms/server-api#the-form-route",
+    "the-inbox": "/docs/forms/inbox",
+    "one-schema-on-every-surface": "/docs/forms/mcp-and-chat",
+  },
+  "/docs/forms/vue": {
+    submitform: "/docs/forms/client#submitform",
+    useformsubmit: "/docs/forms/vue#formisch-useformsubmit",
+  },
 } satisfies Record<string, Record<string, string>>;
 
 const removedPrimitiveLandings = [

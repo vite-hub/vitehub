@@ -72,7 +72,7 @@ A Slack modal opens only after a person clicks or types a command, so the Agent 
 3. ViteHub checks the values with the form schema. A bad value shows its error under its input, and the Agent does not run.
 4. Good values close the modal. If the Channel accepts the answer, ViteHub marks the card "filled in by" and starts the next turn. The person's message has the checked values as JSON.
 
-A form is a `defineForm()` result from `vite-hub/forms`, or a flat Standard Schema object, such as a Valibot or Zod object. Pass `{ form, title }` to set the title of the button and the modal. The default title is the name in words. Each field must be text, a number, true or false, or a choice. See [one schema on every surface](/docs/forms/server-api).
+A form is a `defineForm()` result from `vite-hub/forms`, or a flat Standard Schema object, such as a Valibot or Zod object. Pass `{ form, title }` to set the title of the button and the modal. The default title is the name in words. Each field must be text, a number, true or false, or a choice. See [one schema in MCP and chat](/docs/forms/mcp-and-chat).
 
 | Where the tool runs | What happens |
 | --- | --- |
