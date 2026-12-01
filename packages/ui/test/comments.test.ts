@@ -43,7 +43,6 @@ const ButtonStub = defineComponent({
 });
 const global = { stubs: { ViteHubButton: ButtonStub, ViteHubIcon: defineComponent({ setup: () => () => h("span") }) } };
 
-// happy-dom has no layout, so the page says where the button is.
 const rect = { height: 40, left: 100, top: 100, width: 200 };
 let target: HTMLElement;
 const mounted: VueWrapper[] = [];
@@ -87,9 +86,9 @@ function setup(threads: CommentThreadModel[] = [], user: CommentUser = ana) {
   return { client, transport };
 }
 
-async function layer(threads: CommentThreadModel[] = [], props: Record<string, unknown> = {}) {
+async function layer(threads: CommentThreadModel[] = [], props: Record<string, unknown> = {}, useRealButton = false) {
   const { client, transport } = setup(threads);
-  const wrapper = mount(CommentLayer, { attachTo: document.body, global, props: { client, subject: pricing, ...props } });
+  const wrapper = mount(CommentLayer, { attachTo: document.body, global: useRealButton ? undefined : global, props: { client, subject: pricing, ...props } });
   mounted.push(wrapper);
   await vi.waitFor(() => expect(client.status).toBe("ready"));
   await flushPromises();
@@ -179,7 +178,6 @@ describe("comment mode", () => {
       expect(wrapper.find(`button[aria-label="${name}"]`).exists(), variant).toBe(true);
       expect(wrapper.find('button[aria-label="Send prompt"]').exists(), variant).toBe(false);
     }
-    // Other users of the part keep its name, and a status other than ready keeps its own.
     const prompt = mount(PromptInput, { global, props: { modelValue: "Text" } });
     expect(prompt.find('button[aria-label="Send prompt"]').exists()).toBe(true);
     const named = mount(PromptInput, { global, props: { modelValue: "Text", submitLabel: "Post" } });
@@ -193,7 +191,6 @@ describe("comment mode", () => {
     await drop(wrapper);
 
     const pin = wrapper.get("[data-slot=comment-pin][data-draft=true]");
-    // The server assigns the number, so the draft pin has none yet.
     expect(pin.find("[data-slot=comment-pin-number]").exists()).toBe(false);
     expect(pin.attributes("aria-label")).toBe("New comment");
     expect(pin.get("[data-slot=avatar-stack-fallback]").text()).toBe("AR");
@@ -402,7 +399,6 @@ describe("mentions", () => {
     await flushPromises();
     expect((field.element as HTMLTextAreaElement).value).toBe("Hi @Ben Soto ");
     expect(wrapper.find("[data-slot=comment-composer-mentions]").exists()).toBe(false);
-    // The pick did not send the comment.
     expect(client.threads).toHaveLength(0);
 
     await field.setValue("Hi @Ben Soto please look");
@@ -458,7 +454,6 @@ describe("pins and threads", () => {
       const { wrapper } = await layer([thread(1)]);
       const pin = wrapper.get("[data-slot=comment-pin]");
       for (let cycle = 0; cycle < 3; cycle++) {
-        // Closing the thread restores focus to its pin. A focused pin keeps its preview open on pointerleave.
         (pin.element as HTMLElement).blur();
         await pin.trigger("pointerenter");
         const preview = wrapper.get("[data-slot=comment-layer-popover][data-preview=true]").element;
@@ -683,7 +678,6 @@ describe("list and filters", () => {
     await wrapper.get(selector).setValue("Keep this text");
     const scopes = wrapper.findAll("[data-slot=comment-list-scope]");
     (scopes[1]!.element as HTMLElement).focus();
-    // Keyboard activation emits click without the pointerdown handled by the outside guard.
     await scopes[1]!.trigger("click", { detail: 0 });
     await flushPromises();
     expect(wrapper.get(selector).element).toHaveProperty("value", "Keep this text");
@@ -726,7 +720,6 @@ describe("list and filters", () => {
 
   it("lists the open threads of this page, with their counts", async () => {
     const { wrapper } = await panel();
-    // Thread 4 is detached, so the list says so.
     expect(numbers(wrapper)).toEqual(["1", "2", "4"]);
     expect(wrapper.get("[data-slot=comment-list-detached]").text()).toBe("Detached");
     expect(filter(wrapper, "Open").text()).toBe("Open 3");
@@ -747,7 +740,6 @@ describe("list and filters", () => {
     await filter(wrapper, "Mine").trigger("click");
     expect(numbers(wrapper)).toEqual(["1", "3", "4"]);
 
-    // With both Open and Resolved off, nothing is left to show.
     await filter(wrapper, "Open").trigger("click");
     await filter(wrapper, "Resolved").trigger("click");
     expect(wrapper.findAll("[data-slot=comment-list-item]")).toHaveLength(0);
@@ -791,7 +783,6 @@ describe("shadow DOM and keys", () => {
     document.body.append(host);
     const input = host.attachShadow({ mode: "open" }).appendChild(document.createElement("input"));
 
-    // The document sees the host as the target. The input is only in the composed path.
     input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, composed: true, key: "c" }));
     await flushPromises();
     expect(wrapper.get("[data-slot=comment-layer]").attributes("data-active")).toBeUndefined();
@@ -819,7 +810,6 @@ describe("shadow DOM and keys", () => {
     await flushPromises();
     await textarea(wrapper).setValue("Typed in a shadow root");
 
-    // Esc comes from outside the composer. The document cannot see the composer, but the layer's own root can.
     press("Escape", {}, document.body);
     await flushPromises();
     expect(composer(wrapper).attributes("data-shake")).toBe("shake");
@@ -895,7 +885,6 @@ describe("placing a pin", () => {
     await textarea(wrapper).trigger("keydown", { key: "Enter" });
     await vi.waitFor(() => expect(client.threads).toHaveLength(1));
     expect(client.threads[0]!.anchor).toEqual({ kind: "page" });
-    // A page thread has no spot, so it has no pin. The list has it.
     await flushPromises();
     expect(wrapper.find("[data-slot=comment-pin]").exists()).toBe(false);
   });
@@ -909,7 +898,6 @@ describe("draft state", () => {
       defineComponent({
         setup: () => () => {
           void tick.value;
-          // A new object on every render, with the same page in it.
           return h(CommentLayer, { client, subject: { id: "/pricing", kind: "page" } });
         },
       }),
@@ -1363,7 +1351,6 @@ describe("links and layout", () => {
     const { wrapper } = await layer([thread(1)]);
     expect(wrapper.find("[data-slot=comment-pin]").exists()).toBe(true);
 
-    // The list scrolled, so the button is below its bottom edge.
     rects.set(target, { height: 40, left: 100, top: 400, width: 200 });
     window.dispatchEvent(new Event("scroll"));
     await vi.waitFor(() => expect(wrapper.find("[data-slot=comment-pin]").exists()).toBe(false));
@@ -1448,8 +1435,8 @@ describe("review regressions", () => {
     expect(client.threads[0]?.messages[0]?.body).toBe("Ready");
   });
 
-  it("closes deleted threads and restores focus to the toolbar", async () => {
-    const { wrapper } = await layer([thread(1)]);
+  it.each([false, true])("closes deleted threads and restores focus to the toolbar (real button: %s)", async (useRealButton) => {
+    const { wrapper } = await layer([thread(1)], {}, useRealButton);
     const state = wrapper.getComponent(CommentToolbar).props("comments")!;
     await vi.waitFor(() => expect(wrapper.find("[data-slot=comment-pin]").exists()).toBe(true));
     await wrapper.get("[data-slot=comment-pin]").trigger("click");
@@ -1457,7 +1444,7 @@ describe("review regressions", () => {
     await wrapper.get("[data-slot=comment-reply-confirm]").findAll("button").find(button => button.text() === "Delete thread")!.trigger("click");
     await flushPromises();
     expect(state.openId.value).toBeNull();
-    expect(document.activeElement).toBe(wrapper.get("[data-slot=comment-toolbar-mode]").element);
+    expect(document.activeElement).toBe(wrapper.get(`[${useRealButton ? "data-part" : "data-slot"}=comment-toolbar-mode]`).element);
   });
 });
 
@@ -1556,7 +1543,6 @@ describe("comment boundaries", () => {
     await wrapper.get("[aria-label=Edit]").trigger("click");
     await wrapper.get("textarea").setValue(body);
     await flushPromises();
-    // `people` also feeds the mention menu, so close it first: Enter would pick `@Ann` instead of saving.
     await wrapper.get("textarea").trigger("keydown", { key: "Escape" });
     await wrapper.get("textarea").trigger("keydown", { key: "Enter" });
     await flushPromises();
@@ -1645,13 +1631,11 @@ describe("margin placement", () => {
     expect(card.text()).toContain("Comment 1");
     expect(card.text()).toContain("1 reply");
 
-    // No hover preview beside the pin: the card already shows the start of the thread.
     await wrapper.get("[data-slot=comment-pin]").trigger("pointerenter");
     expect(wrapper.find("[data-preview]").exists()).toBe(false);
 
     await card.trigger("click");
     await flushPromises();
-    // The open thread takes its card's place in the column.
     expect(wrapper.find("[data-slot=comment-margin-card]").exists()).toBe(false);
     const open = wrapper.get(inMargin);
     expect((open.element as HTMLElement).style.top).toBe(card.attributes("style")!.match(/top: ([\d.]+px)/)![1]);
@@ -1670,7 +1654,6 @@ describe("margin placement", () => {
     const cards = wrapper.findAll("[data-slot=comment-margin-card]");
     expect(cards).toHaveLength(2);
     const tops = cards.map((card) => Number.parseFloat((card.element as HTMLElement).style.top));
-    // Both pins are on one spot, so the second card waits below the first one's height.
     expect(tops[1]! - tops[0]!).toBeGreaterThanOrEqual(72 + 8);
 
     await wrapper.findAll("[data-slot=comment-pin]")[0]!.trigger("click");
@@ -1688,7 +1671,6 @@ describe("margin placement", () => {
     await wrapper.get("[data-slot=comment-pin]").trigger("click");
     await flushPromises();
     const top = Number.parseFloat((wrapper.get(inMargin).element as HTMLElement).style.top);
-    // Until it is measured, an open card counts as tall as a popover (420px).
     expect(top + 420).toBeLessThanOrEqual(window.innerHeight - 8);
   });
 
@@ -1723,7 +1705,6 @@ describe("margin placement", () => {
     setWidth(1280);
     const { client } = setup();
     const app = () => createSSRApp({ render: () => h(CommentLayer, { client, subject: pricing, placement: "margin" }) });
-    // A server has no window, so it cannot know the width of the screen.
     vi.stubGlobal("window", undefined);
     let html: string;
     try {
@@ -1777,7 +1758,6 @@ describe("drawing an area", () => {
 describe("visibility", () => {
   afterEach(() => vi.useRealTimers());
 
-  // A layer on a state whose comments are hidden, as the eye of Drop or of the pill leaves it.
   async function hiddenLayer(threads: CommentThreadModel[]) {
     const { client } = setup(threads);
     let state!: CommentsState;
@@ -1791,11 +1771,9 @@ describe("visibility", () => {
     mounted.push(wrapper);
     await vi.waitFor(() => expect(client.status).toBe("ready"));
     await flushPromises();
-    // After the load, so only the flash and the pop-out wait on the clock.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     return { client, state, wrapper };
   }
-  // The open thread is an item of its own, with no pin.
   const pins = (wrapper: Page) => wrapper.findAll("[data-slot=comment-layer-item]:not([data-draft])").filter((item) => item.find("[data-slot=comment-pin]").exists()).map((item) => ({
     label: item.get("[data-slot=comment-pin]").attributes("aria-label"),
     leaving: item.attributes("data-leaving") === "true",
@@ -1809,7 +1787,6 @@ describe("visibility", () => {
     expect(wrapper.find("[data-slot=comment-pin][data-draft=true]").exists()).toBe(true);
     await textarea(wrapper).setValue("New one");
     await textarea(wrapper).trigger("keydown", { key: "Enter" });
-    // Not vi.waitFor: with fake timers it moves the clock.
     await flushPromises();
     expect(client.threads).toHaveLength(2);
     const sent = client.threads.find((entry) => entry.id !== "thread-1")!;
@@ -1844,7 +1821,6 @@ describe("visibility", () => {
     await flushPromises();
     expect(pins(wrapper)).toEqual(shown);
 
-    // The rest of the time runs after the reader leaves.
     await wrapper.get("[data-slot=comment-pin]").trigger("pointerleave");
     vi.advanceTimersByTime(499);
     await flushPromises();
@@ -1931,7 +1907,6 @@ describe("visibility", () => {
     expect(visibility.only).toEqual(["open", "sent"]);
     expect(visibility.isShown("other")).toBe(false);
     vi.advanceTimersByTime(2000);
-    // A second flash starts the time again.
     visibility.flash("sent");
     vi.advanceTimersByTime(2000);
     expect(visibility.only).toEqual(["open", "sent"]);
@@ -1942,7 +1917,6 @@ describe("visibility", () => {
     expect(visibility.leaving).toEqual([]);
     expect(changes).toHaveBeenCalled();
 
-    // A thread the reader is on keeps showing, and gets its full time again when sent again.
     visibility.flash("held");
     vi.advanceTimersByTime(1000);
     visibility.hover("held");

@@ -19,30 +19,21 @@ import ConsoleSidebar from "./console-sidebar.vue";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
 import ConsoleUserMenu from "./console-user-menu.vue";
 
-// Only an `account` Console shows it, so it loads with the Better Auth client.
 const ConsoleAccountMenu = defineAsyncComponent(() => import("./console-account-menu.vue"));
-// The dialog loads the first time it opens, and then stays mounted so it can animate out.
 const ConsoleAddPrimitive = defineAsyncComponent(() => import("./console-add-primitive.vue"));
 
-/**
- * The sidebar of an open app: the app tile, Overview, the app's sections in groups, and Add a primitive. It owns the
- * "Go to" chords, because it is on every page of an app.
- */
 const props = defineProps<{
-  /** Section that the current page shows. Leave it unset on the Overview. */
   active?: ConsoleSectionId;
   sectionsBase: string;
 }>();
 
 const route = useRoute();
 const router = useRouter();
-// Successful navigation includes browser history and links outside the rail.
 watch(() => route.fullPath, closeConsoleSidebarDrawer);
 const navigation = shallowRef<ConsoleNavigation>();
 const addPrimitiveLoaded = ref(false);
 watch(consoleAddPrimitiveOpen, (open) => { if (open) addPrimitiveLoaded.value = true; });
 const navigationFailed = ref(false);
-// Loading again cannot help when the project refuses the signature, so the sidebar offers no retry then.
 const signedOut = ref(false);
 let unsubscribe: (() => void) | undefined;
 
@@ -55,7 +46,6 @@ const sections = computed(() =>
     return details ? [{ id: section, ...details, shortcut: consoleSectionShortcut(section) }] : [];
   }),
 );
-// Setup changes the app, not its data, so it sits under the Overview with the app's own pages.
 const setup = computed(() => sections.value.find(section => section.id === "setup"));
 const groups = computed(() =>
   groupConsoleSections(sections.value.filter(section => section.id !== "setup")).map(items => ({
@@ -64,10 +54,7 @@ const groups = computed(() =>
   })),
 );
 
-// Settings is a page of the app, not a section, so the route name marks it.
 const settingsOpen = computed(() => route.name === resolveConsoleRouteName(route.name, "vitehub-console-app-settings"));
-
-// The brand row leads to the apps of the team. An embedded Console has one app, so its home is the Overview.
 
 async function open(routeName: string): Promise<void> {
   const name = resolveConsoleRouteName(route.name, routeName);
@@ -96,8 +83,6 @@ function addPrimitive(): void {
   openConsoleAddPrimitive();
 }
 
-// The number of open threads of a section whose list has an `open` filter, such as Comments. The count reloads when
-// the person leaves the section, where they resolve threads.
 const openCounts = shallowRef<Readonly<Record<string, string>>>({});
 const countLimit = 100;
 
@@ -117,9 +102,6 @@ watch(() => props.active, (active, previous) => {
   if (previous && openCounts.value[previous] !== undefined && active !== previous) void loadOpenCounts();
 });
 
-// The sidebar is on every page, so it owns the "Go to" chords: `g`, then the key of a section within 800 ms. Only
-// enabled sections get one. Chords do not run while an input, a textarea, or editable content has focus, and a focus
-// change between the two keys cancels the chord.
 const goToDelay = 800;
 let goToStartedAt: number | undefined;
 
@@ -131,15 +113,14 @@ const goToRoutes = computed(() => {
   return routes;
 });
 
-function editing(): boolean {
-  const active = document.activeElement;
-  return active instanceof HTMLElement && (active.matches("input, textarea, select") || active.isContentEditable);
+function editing(event: KeyboardEvent): boolean {
+  return event.composedPath().some(target => target instanceof HTMLElement && (target.matches("input, textarea, select") || target.isContentEditable));
 }
 
 function onGoToKeydown(event: KeyboardEvent): void {
   const startedAt = goToStartedAt;
   goToStartedAt = undefined;
-  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || editing()) return;
+  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || editing(event)) return;
   const key = event.key.toLowerCase();
   const routeName = startedAt !== undefined && event.timeStamp - startedAt <= goToDelay ? goToRoutes.value[key] : undefined;
   if (routeName) {
@@ -165,7 +146,6 @@ async function loadNavigation(): Promise<void> {
   signedOut.value = isConsoleSignInRequired(consoleNavigationError(props.sectionsBase));
 }
 
-/** Shows the sections of a navigation that this sidebar or another part of the page loaded, such as the Overview. */
 function showNavigation(result: ConsoleNavigation): void {
   navigation.value = result;
   setConsoleNavigationName(result.projectName);

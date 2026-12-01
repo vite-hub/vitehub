@@ -7,6 +7,7 @@ vi.mock("@ui-sdk/vue/shortcuts", async importOriginal => ({
   useShortcut: mocks.shortcuts,
 }))
 vi.mock("@vite-hub/auth/vue", () => ({ createAuthClient: vi.fn() }))
+vi.mock("../src/console/runtime/components/console-section-icon.vue", () => ({ default: { render: () => null } }))
 const route = reactive({ name: "vitehub-console", params: {}, fullPath: "/" })
 vi.mock("../src/console/runtime/client/sidebar", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/console/runtime/client/sidebar")>(),
@@ -30,10 +31,9 @@ const renderer = createRenderer({
   patchProp() {}, remove() {}, setElementText() {}, setText() {},
 })
 
-// Only the DOM surface read by the rail is needed by the node renderer.
 class EditingElement {
   constructor(readonly tagName: string, readonly isContentEditable = false) {}
-  matches() { return ["INPUT", "TEXTAREA"].includes(this.tagName) }
+  matches() { return ["INPUT", "TEXTAREA", "SELECT"].includes(this.tagName) }
 }
 
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
@@ -43,7 +43,8 @@ describe("Console Go to chord focus", () => {
     new EditingElement("INPUT"),
     new EditingElement("TEXTAREA"),
     new EditingElement("DIV", true),
-    new EditingElement("SPAN", true), // A child inherits contenteditable from its parent.
+    new EditingElement("SPAN", true),
+    new EditingElement("SELECT"),
   ])("rejects chords that start in or cross an editor: %o", async (editor) => {
     const target = new EventTarget()
     const document = { activeElement: new EditingElement("BODY") }
@@ -58,15 +59,16 @@ describe("Console Go to chord focus", () => {
     mocks.closeDrawer.mockClear()
     route.fullPath = "/auth"
     await nextTick()
-    route.fullPath = "/" // Browser Back updates the route without calling the rail navigation helper.
+    route.fullPath = "/"
     await nextTick()
     expect(mocks.closeDrawer).toHaveBeenCalledTimes(2)
     let now = 1_000
-    function key(key: string, after = 10) {
+    function key(key: string, after = 10, origin = document.activeElement) {
       now += after
-      const event = Object.assign(new Event("keydown"), { key })
+      const event = Object.assign(new Event("keydown", { cancelable: true }), { key, composedPath: () => [origin, document.activeElement, target] })
       Object.defineProperty(event, "timeStamp", { value: now })
       target.dispatchEvent(event)
+      return event
     }
     function focus(element: EditingElement) {
       document.activeElement = element
@@ -80,6 +82,13 @@ describe("Console Go to chord focus", () => {
       key("a")
       expect(mocks.push).not.toHaveBeenCalled()
 
+      focus(body)
+      key("g", 10, editor)
+      expect(key("o", 10, editor).defaultPrevented).toBe(false)
+      key("g")
+      expect(key("o", 10, editor).defaultPrevented).toBe(false)
+      expect(mocks.push).not.toHaveBeenCalled()
+
       key("g")
       focus(editor)
       focus(body)
@@ -91,7 +100,6 @@ describe("Console Go to chord focus", () => {
       key("a")
       expect(mocks.push).not.toHaveBeenCalled()
 
-      // The second key comes too late.
       focus(body)
       key("g")
       key("a", 801)
@@ -106,7 +114,6 @@ describe("Console Go to chord focus", () => {
       key("g")
       key("k")
       expect(mocks.push).toHaveBeenLastCalledWith({ name: "vitehub-console-kv" })
-      // A section without a chord key, or a key alone, opens nothing.
       key("g")
       key("z")
       key("o")

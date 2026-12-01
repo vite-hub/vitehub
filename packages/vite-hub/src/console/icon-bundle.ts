@@ -36,8 +36,6 @@ export function consoleLucideNames(): string[] {
  * Bundles the Lucide icons of the Console sources, so the first paint draws them with no request: the Console CSP
  * blocks the Iconify API, and `deferLucideIcons()` loads the full set only after the first render. Contributed sections
  * declare their icons in owner packages, so their names come from the section registry.
- *
- * `client/main.js` imports `virtual:vitehub-console-icons`, which adds the icons to Iconify.
  */
 export function consoleIcons(): Plugin {
   return {
@@ -60,7 +58,7 @@ export function consoleIcons(): Plugin {
           }
         }
         const collection = { prefix: "lucide", icons, aliases, width: set.width, height: set.height };
-        return `import { addCollection } from "@iconify/vue";\naddCollection(${JSON.stringify(collection)});\n`;
+        return `export default ${JSON.stringify(collection)};\n`;
       },
     },
   };

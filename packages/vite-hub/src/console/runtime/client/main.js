@@ -36,23 +36,17 @@ import App from "./app.vue";
 import { consoleAccountViewsKey } from "./account-views";
 import { browserConsoleChunkHost, consoleProjectChunkHref, installConsoleRouterChunkRecovery } from "./chunk-recovery";
 import { consoleAppearanceKey, consoleDarkSchemeQuery, startConsoleAppearance } from "./appearance";
-import { addViteHubIcons, deferLucideIcons } from "./icons";
-import "virtual:vitehub-console-icons";
+import { addConsoleIcons, deferLucideIcons } from "./icons";
 import { loadConsolePageTools } from "./page-tools";
 import { consoleProjectReady, openConsoleProject, openConsoleSite, startConsoleAccount, startConsoleProjects, useConsoleProjects } from "./project-session";
 import { memoryProjectStorage } from "./projects";
 import { consolePendingSectionRoute, consoleSectionsPath, createConsoleSectionLoader, isConsoleSectionRevoked, loadConsoleNavigation, resolveConsoleSectionDeepLink, subscribeConsoleNavigation } from "./sections";
 
-// The Console app marks its page `account`: people sign in, and the Console server signs and forwards the calls of
-// their team's projects. Otherwise the page and the app share one origin, as in the Console playground, and the Console
-// reads that app. The Console API paths below are app paths; `projectUrl()` adds the origin and the mount of the project.
 const pageMode = document.querySelector('meta[name="vitehub-console-mode"]')?.getAttribute("content");
 const account = pageMode === "account";
 const hostBase = account ? "" : consoleMountBase(window.location.pathname);
 const consoleBase = account ? import.meta.env.BASE_URL : consoleMountPath(hostBase, "/_vitehub/");
 
-// Apply the stored appearance before the first render so the page does not flash the other scheme. An `account`
-// Console waits for its account before it renders, so the scheme comes first.
 const appearance = startConsoleAppearance({
   query: window.matchMedia(consoleDarkSchemeQuery),
   root: document.documentElement,
@@ -61,18 +55,14 @@ const appearance = startConsoleAppearance({
 
 /** @type {import("./account-views").ConsoleAccountViews} */
 const accountViews = {};
-// The app opened in the same task from the answers that the device kept from the last visit.
 let openedAtOnce = false;
 
 if (account) {
-  // The Console server drew the first view of the visit from its path and cookies (`@vite-hub/console`, src/page.ts).
   const boot = document.querySelector("[data-vitehub-boot]")?.getAttribute("data-vitehub-boot") ?? undefined;
-  // The code of that view loads together with the account, and the gate renders it in its first frame.
   const view = (name, load) => load().then(module => { accountViews[name] = module.default; }, () => undefined);
   const views = boot === "shell"
     ? [
         view("shell", () => import("../components/console-account-shell.vue")),
-        // A page with its own data starts that load too, so the first paint after the frame is the whole page.
         ...(/^\/team\/?$/.test(window.location.pathname) ? [view("team", () => import("../components/console-account-team.vue")), import("./account").then(module => module.earlyConsoleTeam.start(), () => undefined)] : []),
         ...(/^\/team-settings\/?$/.test(window.location.pathname) ? [view("teamSettings", () => import("../components/console-account-team-settings.vue"))] : []),
         ...(/^\/env-values\/?$/.test(window.location.pathname) ? [view("envValues", () => import("../components/console-account-env.vue"))] : []),
@@ -88,15 +78,10 @@ if (account) {
     ...views,
   ]);
   const projects = useConsoleProjects();
-  // The app answers before the page renders, so the first paint changes once: to the app, or to the step it needs. A
-  // slow app gets 2.5 seconds. Then the page renders and says that the app is still opening. With the answer that the
-  // device kept from the last visit, the app opens at once.
   if (projects.gate.value.kind === "site") void openConsoleSite();
   else if (projects.gate.value.kind === "opening") {
     const opening = openConsoleProject().catch(() => undefined);
     openedAtOnce = projects.gate.value.kind === "ready";
-    // While the app answers, the code of its first frame loads: the team menu and the app switcher of the rail, and the
-    // Overview on the home path. The timer lets the request to the app go out first.
     setTimeout(() => {
       void import("../components/console-account-menu.vue").catch(() => undefined);
       void import("../components/console-account-link.vue").catch(() => undefined);
@@ -104,17 +89,12 @@ if (account) {
     });
     await Promise.race([opening, consoleProjectReady(), new Promise(resolve => setTimeout(resolve, 2_500))]);
   }
-  // The next visit to the home path draws the frame that this one shows: an open app, or the team sidebar.
   watch(() => projects.gate.value.kind, (kind) => {
     const view = kind === "ready" ? "app" : ["home", "empty", "setup", "problem"].includes(kind) ? "shell" : undefined;
     if (view) document.cookie = `vitehub-console-view=${view}; Path=/; Max-Age=31536000; SameSite=Lax${window.location.protocol === "https:" ? "; Secure" : ""}`;
   }, { immediate: true });
-  // The app of a `?app=<id>` link is open now, so the address goes back to the home path before the router reads it.
-  // An `/open` link shows the page that it names.
   if (address) window.history.replaceState(null, "", address);
   else if (new URLSearchParams(window.location.search).has("app")) window.history.replaceState(null, "", consoleBase);
-  // Back and Forward between the account pages, such as from `/team` to `/start`, load that page. In an open project,
-  // the router handles them.
   window.addEventListener("popstate", () => {
     if (useConsoleProjects().gate.value.kind !== "ready") window.location.reload();
   });
@@ -151,7 +131,6 @@ const router = createRouter({
         sectionsBase,
       },
     },
-    // Authorization servers send the browser here after an MCP sign-in (`<Console origin>/mcp-client/callback`).
     {
       component: ConsoleMcpCallback,
       name: "vitehub-console-mcp-client-callback",
@@ -378,13 +357,11 @@ const router = createRouter({
 
 const loadSections = createConsoleSectionLoader(sectionsBase);
 
-// The document editor loads Tiptap and the Comark kit, so it is a separate chunk.
 const ConsoleDocuments = () => import("../components/console-documents.vue");
 
 const contributedRoutes = new Map();
 let contributedNavigationVersion = 0;
 
-/** Replaces contributed routes and their descriptors with this visit's navigation. */
 function addContributedRoutes(navigation) {
   const current = router.currentRoute.value;
   const refresh = current.matched.some(route => contributedRoutes.has(route.name));
@@ -419,7 +396,6 @@ function addContributedRoutes(navigation) {
         searchBase: "/_vitehub/api/search",
         sectionsBase,
       };
-      // The main view and every page render the same component, so the section sidebar stays mounted between them.
       for (const route of describeConsoleSectionRoutes(details)) {
         if (route.redirect) {
           addRoute({ name: route.name, path: route.path, redirect: route.redirect });
@@ -484,8 +460,6 @@ function addContributedRoutes(navigation) {
   }
 }
 subscribeConsoleNavigation(sectionsBase, addContributedRoutes);
-// An `account` Console opens with the navigation that the device kept. When the answer of this visit no longer has the
-// section of the page, the page goes to the Overview.
 subscribeConsoleNavigation(sectionsBase, (navigation) => {
   if (isConsoleSectionRevoked(router.currentRoute.value.meta.consoleSection, navigation)) void router.replace({ name: "vitehub-console" });
 });
@@ -503,9 +477,7 @@ watch(() => projects.gate.value.kind, (_kind, previous) => {
 }, { flush: "sync" });
 
 router.beforeEach(async (to) => {
-  // The first page waits until the project opens, so its requests go to the open project.
   await consoleProjectReady();
-  // Contributed section routes exist only after the navigation response arrives.
   return resolveConsoleSectionDeepLink(router, to, async () => {
     const navigation = await loadConsoleNavigation(sectionsBase);
     if (navigation) addContributedRoutes(navigation);
@@ -516,8 +488,6 @@ router.afterEach((to, _from, failure) => {
   document.title = String(to.meta.title ?? "ViteHub Console");
   const section = to.meta.consoleSection;
   if (failure || !isConsoleSectionId(section)) return;
-  // The page shows at once. A section that this app does not have falls back to the Overview when the sections arrive.
-  // This runs after the navigation, so a sections answer that arrives before the page's code loads still finds it.
   void loadSections().then((installed) => {
     if (
       installed &&
@@ -528,23 +498,17 @@ router.afterEach((to, _from, failure) => {
     }
   });
 });
-addViteHubIcons();
+addConsoleIcons();
 deferLucideIcons();
 const app = createApp(App, { sectionsBase })
   .provide(consoleAppearanceKey, appearance)
   .provide(consoleAccountViewsKey, accountViews)
   .use(router)
   .use(createViteHubUI({ iconComponent: ConsoleIcon, icons: { external: "i-lucide-arrow-up-right" } }));
-// An app that opened from the device renders its first page in the first frame: the router loads the code of the page,
-// usually from the HTTP cache, before the mount. A page whose code takes more than 1 second mounts in the frame, which
-// says that the Console is opening.
 if (openedAtOnce) await Promise.race([router.isReady().catch(() => undefined), new Promise(resolve => setTimeout(resolve, 1_000))]);
 app.mount("#app");
-// The page tools, such as Comments on the Console's own pages, start after the mount, so their session check and code
-// do not delay the Console. The account page tells the server not to add them (hosted/account.html).
 if (account) void loadConsolePageTools(consoleBase, { search: window.location.search, cookie: document.cookie });
 
-// Only the same-origin parent can navigate this editor; Vue Router runs its save/leave guards.
 if (window.parent !== window) {
   window.addEventListener("keydown", event => {
     if (event.key === "Escape" && !event.defaultPrevented) window.parent.postMessage({ type: "vitehub:minimize" }, location.origin);

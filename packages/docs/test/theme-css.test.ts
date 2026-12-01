@@ -41,18 +41,22 @@ describe("the design system inside an app", () => {
 
   it("keeps the app's shadcn/ui tokens, such as --radius, and gives the theme's tokens their values", () => {
     const css = postcss.parse(docsThemeCss(file))
-    const declared = new Set<string>()
     const values = new Map<string, string>()
+    const kitValues = new Map<string, string>()
     css.walkDecls(/^--/, (declaration) => {
-      declared.add(declaration.prop)
       const rule = declaration.parent
       if (rule?.type === "rule" && rule.selector === ":root:where(.vh-docs)") values.set(declaration.prop, declaration.value)
+      if (!/^--(?:ui|vh|trees|tw|font)-/.test(declaration.prop)) {
+        expect(rule?.type === "rule" && rule.selectors.every(selector => selector.endsWith(" :where(.ui-sdk)"))).toBe(true)
+        if (rule?.type === "rule") kitValues.set(`${rule.selector} ${declaration.prop}`, declaration.value)
+      }
     })
 
-    // A shadcn/ui name that vitehub.css adds must join the list in src/theme-css.ts, or it overrides the app's own token.
-    expect([...declared].filter(name => !/^--(?:ui|vh|trees|tw|font)-/.test(name))).toEqual([])
     expect(values.get("--ui-bg")).toBe("oklch(1 0 0)")
     expect(values.get("--ui-radius")).toBe("0.25rem")
     expect(values.get("--vh-focus")).toMatch(/^oklch\(/)
+    expect(kitValues.get(":root:where(.vh-docs) :where(.ui-sdk) --background")).toBe(values.get("--ui-bg"))
+    expect(kitValues.get(":root:where(.vh-docs) :where(.ui-sdk) --radius")).toBe(values.get("--ui-radius"))
+    expect(kitValues.get(":root:where(.vh-docs).dark :where(.ui-sdk) --background")).toMatch(/^oklch\(/)
   })
 })

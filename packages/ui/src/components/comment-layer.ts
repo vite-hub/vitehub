@@ -179,7 +179,7 @@ export const CommentLayer = defineComponent({
           const pins = layer.value?.querySelectorAll<HTMLElement>("[data-slot='comment-pin']") ?? [];
           restoring = true;
           const pin = [...pins].find((pin) => pin.getAttribute("data-thread-id") === target);
-          (pin ?? layer.value?.querySelector<HTMLElement>("[data-slot='comment-toolbar-mode']"))?.focus();
+          (pin ?? layer.value?.querySelector<HTMLElement>(":is([data-part='comment-toolbar-mode'], [data-slot='comment-toolbar-mode'])"))?.focus();
           restoring = false;
         });
       },

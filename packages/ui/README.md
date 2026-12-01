@@ -182,7 +182,7 @@ const runner = render(async files => ({ html: await marked.parse(files["content.
 Add the package, ViteHub, the kit, and the runtime peers to an existing Nuxt application:
 
 ```bash
-pnpm add vite-hub @vite-hub/ui @vite-hub/kit ai vue @iconify-json/lucide
+pnpm add vite-hub @vite-hub/ui @vite-hub/kit ai vue
 ```
 
 Register `vite-hub/nuxt`:
@@ -207,7 +207,9 @@ Load the kit style family before the package styles:
 
 Nuxt UI is optional. The parts render the ui-sdk components, so they need the kit styles also in an app with Nuxt UI. For that app, see [Nuxt UI apps](#nuxt-ui-apps).
 
-`vite-hub/nuxt` gives the components their icon names and adds the icons that they use to the `@nuxt/icon` client bundle, because `@nuxt/icon` does not scan dependencies. It also registers the `vitehub` collection, so names such as `<Icon name="i-vitehub-kv" />` keep working. The Lucide collection must be installed in the application. It auto-imports public components such as `Chat`, `Markdown`, and `TraceRun`. No separate Vue plugin registration is needed. The stylesheet stays an explicit import.
+`vite-hub/nuxt` auto-imports public components such as `Chat`, `Markdown`, and `TraceRun`. No separate Vue plugin registration is needed. The stylesheet stays an explicit import.
+
+If the app enables `@nuxt/icon`, `vite-hub/nuxt` adds the component icons to its client bundle and registers the `vitehub` collection for names such as `<Icon name="i-vitehub-kv" />`. Install `@iconify-json/lucide` if the app uses Lucide names through `@nuxt/icon`. The default ViteHub parts do not need that collection installed in the app.
 
 `@vite-hub/ui/nuxt` is internal. `vite-hub/nuxt` and `@vite-hub/docs/nuxt` load it, and it can change in any release. Do not add it to Nuxt `modules`.
 
