@@ -184,7 +184,7 @@ checkpoint.snapshot
   :::
 ::
 
-::agent-only{skill="realtime"}
+::agent-only
 Use Realtime for collaborative state that changes while clients are connected. Realtime keeps the driver, document format, and durable checkpoints explicit.
 
 The Configure page describes the driver of each host and persistence.

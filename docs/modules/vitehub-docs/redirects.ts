@@ -93,6 +93,7 @@ const movedLearningPages = new Map(Object.entries({
   "/docs/getting-started/concepts/definitions-and-discovery": "/docs/development/definition-discovery",
   "/docs/getting-started/concepts/vite-integrations-and-provider-output": "/docs/development/integrations-and-output",
   "/docs/getting-started/ai-resources/mcp-server": "/docs/console/mcp",
+  "/docs/getting-started/ai-resources/agent-instructions-skills": "/docs/getting-started/ai-resources",
 }));
 
 /** Diagnostic code pages that moved with their package to its own section. Published packages link to the old pages. */
@@ -481,7 +482,6 @@ export const docsLegacyFragmentRedirects = {
     "move-from-vitehubmcp": "/docs/console/migrate#move-from-the-mcp-of-the-app",
     "add-the-server-to-your-client": "/docs/console/mcp#connect-an-agent",
     "use-your-apps-through-the-console": "/docs/console/mcp#project-tools",
-    "use-the-server-with-the-skill": "/docs/console/mcp#use-it-with-the-vitehub-skill",
   },
   "/docs/console/skills": Object.fromEntries([
     "skill_file_missing",

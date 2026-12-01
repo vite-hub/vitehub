@@ -134,7 +134,7 @@ Search uses optional `comark-content` plugins. [Search configuration](/docs/cont
   :::
 ::
 
-::agent-only{skill="content"}
+::agent-only
 Use Content to parse, query, search, and serve Markdown or other Source content through Comark. It is for application content, not arbitrary code execution.
 
 Use the [Content CLI](https://vitehub.dev/raw/docs/content/cli.md) (`vitehub content list|show|status|diff|edit|publish|schedule --json`) to read, edit, publish, and schedule documents in a running dev server. `edit` honours edit leases unless `--override-lease`.

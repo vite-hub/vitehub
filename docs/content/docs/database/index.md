@@ -152,7 +152,7 @@ export default defineEventHandler(async (event) => {
   :::
 ::
 
-::agent-only{skill="database"}
+::agent-only
 Use Database for relational data with Drizzle. Define tables in a Database Definition and query through the generated `useDatabase()` handle.
 
 Import `useDatabase` from `vite-hub/database` and select the discovered database by name. Do not import generated database definitions or provider bindings into application code. Keep migrations and transaction boundaries with the Database owner.

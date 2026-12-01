@@ -74,7 +74,6 @@ export default defineNuxtConfig({
           "- Give an Agent authority only through Capabilities, Workspaces, Sources, or Channels. Do not pass application secrets or broad access to an Agent implicitly.",
           "- Open the raw page for one feature, such as `https://vitehub.dev/raw/docs/kv.md`, before you write code. Raw pages contain agent-only details that the rendered site does not show. Do not load llms-full.txt for one task.",
           "- Prove the change: run the Runtime Helper, Agent Invocation, webhook, or schedule, and inspect the generated `.vitehub/` state or provider output.",
-          "- Install the ViteHub skill for routed guidance: `npx skills add https://vitehub.dev --skill vitehub`.",
         ].join("\n"),
       ].join("\n\n"),
       sections: [
@@ -112,11 +111,6 @@ export default defineNuxtConfig({
               title: "ViteHub OpenAPI document",
               description: "Discover the public machine-readable resources served by vitehub.dev.",
               href: "https://vitehub.dev/openapi.json",
-            },
-            {
-              title: "ViteHub Agent Skill",
-              description: "Install or inspect the coding-agent instructions and routed references.",
-              href: "https://vitehub.dev/.well-known/skills/vitehub/SKILL.md",
             },
             {
               title: "ViteHub MCP server",

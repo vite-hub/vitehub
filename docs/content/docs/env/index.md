@@ -162,7 +162,7 @@ export default defineEventHandler(() => {
   :::
 ::
 
-::agent-only{skill="env"}
+::agent-only
 Use Env to declare public, build-time, server runtime, and secret values with typed accessors. Keep secret values out of source and client bundles.
 
 Import `useServerEnv()` and `usePublicEnv()` from `vite-hub/env` in server code, and `usePublicEnv()` from `#vitehub/env/public` in browser code. Provider-backed Env values are read through the declared provider and do not become public automatically.

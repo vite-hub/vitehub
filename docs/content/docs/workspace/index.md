@@ -102,7 +102,7 @@ The Workspace shows it under docs/intro.md.
   :::
 ::
 
-::agent-only{skill="workspace"}
+::agent-only
 Use Workspace for persistent file-tree state, Sources, access rules, snapshots, diffs, and sessions. A Workspace is the boundary for file authority and write-back.
 
 Set the root, store driver, mode, and write rules explicitly. Mount only the Sources an invocation needs. A mounted Source is context and does not imply write access.

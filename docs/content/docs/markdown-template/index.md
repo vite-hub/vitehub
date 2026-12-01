@@ -6,7 +6,7 @@ navigation.order: 1
 icon: i-vscode-icons-file-type-markdown
 ---
 
-::agent-only{skill="markdown-template"}
+::agent-only
 Use Markdown Templates when an application needs predictable Markdown composition with data bindings, conditions, or fragments. The renderer does not evaluate JavaScript or read files implicitly.
 
 Start with the [Markdown Template tutorial](/docs/markdown-template/get-started).

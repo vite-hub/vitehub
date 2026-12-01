@@ -199,10 +199,6 @@ The Console runs each operation with a [signed request](/docs/console/signed-req
 
 `comments.threads` lists the open comment threads of an app. After the agent makes the change that a thread asks for, it resolves the thread with `comments.resolve` and a reply that says what changed, such as the commit or a link. Resolved threads leave the page, and open ones stay on it. The agent resolves all the threads that it handled in one `run_operation` call, with `{ threads: [{ threadId, reply }] }`. See [Resolve what you handled](/docs/comments/operations/server-api#resolve-what-you-handled).
 
-## Use it with the ViteHub skill
-
-The [ViteHub skill](/docs/getting-started/ai-resources/agent-instructions-skills) tells the agent how to work in a ViteHub project and prove the result, and the MCP gives it the current docs. Install both when the agent builds ViteHub apps, or only the docs address when you only ask about the docs.
-
 ::note
 Earlier releases served a Console MCP in each app at `/_vitehub/mcp`. See [Move from earlier releases](/docs/console/migrate#move-from-the-mcp-of-the-app).
 ::

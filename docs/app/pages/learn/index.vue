@@ -161,11 +161,10 @@ const quickstartCount = computed(() => quickstarts.value.reduce((count, group) =
     <section class="vh-learn-agents" aria-labelledby="learn-agents">
       <div class="min-w-0 flex-1">
         <h2 id="learn-agents" class="text-base font-semibold text-highlighted">Learning with a coding agent?</h2>
-        <p class="mt-1 text-pretty text-sm leading-6 text-muted">Give it the ViteHub skill or the docs MCP server, so the code it writes matches these lessons.</p>
+        <p class="mt-1 text-pretty text-sm leading-6 text-muted">Connect the docs MCP server, so the code it writes matches these lessons.</p>
       </div>
       <div class="flex flex-wrap gap-2">
-        <UButton variant="outline" to="/docs/getting-started/ai-resources/agent-instructions-skills" icon="i-lucide-sparkles" label="Add the ViteHub skill" />
-        <UButton variant="ghost" to="/docs/console/mcp" icon="i-lucide-plug" label="Connect the MCP server" />
+        <UButton variant="outline" to="/docs/console/mcp" icon="i-lucide-plug" label="Connect the MCP server" />
       </div>
     </section>
   </main>

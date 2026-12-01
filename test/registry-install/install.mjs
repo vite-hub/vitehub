@@ -524,10 +524,9 @@ describe("@vitehub registry install", { concurrency: false }, () => {
       await exec("npx", ["--yes", shadcn, "add", ...items.map((item) => `@vitehub/${item}`), "--yes", "--overwrite", "--silent"], cwd);
 
       const installed = join(cwd, existsSync(join(cwd, "app")) ? "app" : "src", "components/vitehub");
-      for (const item of items.filter((entry) => entry !== "base" && entry !== "theme" && entry !== "vitehub-ui-skill")) {
+      for (const item of items.filter((entry) => entry !== "base" && entry !== "theme")) {
         assert.ok(existsSync(join(installed, item)), `${item} is in ${relative(cwd, installed)}`);
       }
-      if (!publishedOnly) assert.ok(existsSync(join(cwd, ".agents/skills/vitehub-ui/SKILL.md")), "the skill is installed");
       if (!app.reka) {
         for (const file of filesUnder(installed)) assert.doesNotMatch(await readFile(file, "utf8"), /reka-ui/, relative(cwd, file));
         const manifest = JSON.parse(await readFile(join(cwd, "package.json"), "utf8"));

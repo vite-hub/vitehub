@@ -160,10 +160,6 @@ import { ref } from "vue";
     expect(item("core")?.css).toEqual({ "@layer components": { ":where([data-slot])": { "box-sizing": "border-box" } } });
   });
 
-  it("declares the CSS package shadcn-vue imports when adding the skill after the style", () => {
-    expect(item("vitehub-ui-skill")?.dependencies ?? []).toContain("tw-animate-css");
-  });
-
   it("inlines every item stylesheet that styles.css imports, and the core stylesheet is not one of them", () => {
     const imports = [...read("styles.css").matchAll(/^@import "\.\/registry\/([\w-]+)\/[\w-]+\.css";$/gm)].map(([, name]) => name);
     expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "avatar-stack", "marker", "tooltip", "relative-time", "filter-search", "device-frame", "code-block", "code-view", "file-tree", "markdown", "markdown-editor", "comments", "chat", "message-parts", "chat-message", "chat-session", "tool-list"]);

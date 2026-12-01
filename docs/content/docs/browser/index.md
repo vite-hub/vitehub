@@ -135,7 +135,7 @@ export default defineConfig({
   :::
 ::
 
-::agent-only{skill="browser"}
+::agent-only
 Use Browser for provider-backed browser actions that need a remote session. Browser Definitions keep provider setup out of application code and make each run explicit.
 
 Check [Hosts](https://vitehub.dev/raw/docs/browser/hosts.md) before choosing a provider.

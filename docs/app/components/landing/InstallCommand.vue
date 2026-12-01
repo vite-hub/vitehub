@@ -2,14 +2,9 @@
 import { CopyButton, MorphText } from "@vite-hub/ui";
 import { installOptions } from "./content";
 
-const commandTabItems = [
-  { label: "For Agents", value: installOptions.skill.value, icon: installOptions.skill.icon },
-  { label: "For humans", value: "package", icon: "i-lucide-package" },
-];
 const packageManagerItems = installOptions.packages.map((option) => ({ ...option }));
 
-// UTabs emits plain strings, so the lookups below fall back to the first option.
-const activeTab = ref<string>("package");
+// UTabs emits plain strings, so the lookup below falls back to the first option.
 const activePackageManager = ref<string>("pnpm");
 
 const selectedPackageManager = computed(
@@ -17,19 +12,13 @@ const selectedPackageManager = computed(
     installOptions.packages.find((option) => option.value === activePackageManager.value) ??
     installOptions.packages[0],
 );
-const activeCommand = computed(() =>
-  activeTab.value === "skill" ? installOptions.skill.command : selectedPackageManager.value.command,
-);
+const activeCommand = computed(() => selectedPackageManager.value.command);
 </script>
 
 <template>
   <div class="flex w-full flex-col overflow-hidden rounded-lg border border-default bg-default">
-    <!-- On phones each strip takes its own row, and the first strip's underline divides them. -->
     <div class="flex flex-wrap items-stretch justify-between border-b border-default">
-      <UTabs v-model="activeTab" :items="commandTabItems" :content="false" class="max-sm:w-full" />
-
       <UTabs
-        v-show="activeTab === 'package'"
         v-model="activePackageManager"
         :items="packageManagerItems"
         :content="false"

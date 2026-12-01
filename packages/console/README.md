@@ -105,16 +105,9 @@ The Console refuses private MCP addresses, such as `localhost` and `10.0.0.8`, a
 - Run a self-hosted Console on the same computer or network with `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. It then also accepts `http:` for private addresses.
 - Or put the server behind an HTTPS tunnel and connect to the tunnel URL.
 
-## Skills and page tools for apps
+## Page tools for apps
 
-The Console serves the public ViteHub skill of its `vite-hub` version in the well-known skills format. Apps do not serve it. The build copies the files from `dist/console-skills` of the built `vite-hub` package, so build `vite-hub` first.
-
-```sh
-npx skills add https://console.vitehub.dev               # the Console's version
-npx skills add https://console.vitehub.dev/skills/0.4.0  # one version; another version answers 404
-```
-
-The Console also serves the Console segment of the page tools pill (`page-tool.js`) and the account item (`account.js`). `/page/<version>/<file>` moves with `307` to `/page/<version>/<hash>/<file>`, which never changes and has `cache-control: public, max-age=31536000, immutable`. The move keeps the query. The files are public, with `access-control-allow-origin: *`, so a page loads them as cross-origin modules without cookies.
+The Console serves the Console segment of the page tools pill (`page-tool.js`) and the account item (`account.js`). `/page/<version>/<file>` moves with `307` to `/page/<version>/<hash>/<file>`, which never changes and has `cache-control: public, max-age=31536000, immutable`. The move keeps the query. The files are public, with `access-control-allow-origin: *`, so a page loads them as cross-origin modules without cookies.
 
 The contract with an app's page tools loader:
 
@@ -169,7 +162,6 @@ The `/api/projects` routes and the forward need a session or an API key. They ac
 | `GET /oauth` | The sign-in and consent page of MCP clients. It needs no session. |
 | `POST /p/<id>/mcp-client` | With a session: one `mcp-client.*` operation of the MCP section, run by the Console server. |
 | `GET /mcp-client/callback` | The OAuth callback of the MCP section. The page completes the sign-in. |
-| `GET /.well-known/skills/**`, `GET /skills/<version>/.well-known/skills/**` | The public ViteHub skill. `latest` names the Console's version. No session. |
 | `GET /page/<version>/<file>` | `page-tool.js` and `account.js` for the page tools pill of apps. No session. |
 | `GET /api/sign-in-methods` | `{ "github": true }` when GitHub sign-in is configured. |
 | `GET /api/whoami` | With an API key: the person, the team, the roles, the projects of the key, and its expiry. `vitehub whoami` calls it. |

@@ -24,7 +24,7 @@ export const viteHubOpenApi = {
   info: {
     title: "ViteHub developer resources API",
     version: "1.0.0",
-    description: "Public documentation indexes, raw Markdown, Agent Skills, and discovery resources served by vitehub.dev. ViteHub itself runs inside each application; this document does not describe a shared hosted application runtime.",
+    description: "Public documentation indexes, raw Markdown, and discovery resources served by vitehub.dev. ViteHub itself runs inside each application; this document does not describe a shared hosted application runtime.",
     license: {
       name: "Apache-2.0",
       identifier: "Apache-2.0",
@@ -41,10 +41,6 @@ export const viteHubOpenApi = {
     {
       name: "Documentation",
       description: "Indexes and source Markdown for ViteHub documentation.",
-    },
-    {
-      name: "Agent Skills",
-      description: "Machine-readable Agent Skill discovery and files.",
     },
     {
       name: "Discovery",
@@ -131,47 +127,6 @@ export const viteHubOpenApi = {
         },
       },
     },
-    "/.well-known/skills/index.json": {
-      get: {
-        operationId: "listViteHubAgentSkills",
-        summary: "List ViteHub Agent Skills",
-        description: "Returns the public Agent Skill catalog with each skill name, when-to-use description, and file list.",
-        tags: ["Agent Skills"],
-        responses: {
-          "200": {
-            description: "The ViteHub Agent Skill catalog.",
-            content: {
-              "application/json": {
-                schema: {
-                  type: "object",
-                  required: ["skills"],
-                  properties: {
-                    skills: {
-                      type: "array",
-                      items: { $ref: "#/components/schemas/AgentSkill" },
-                    },
-                  },
-                  additionalProperties: false,
-                },
-              },
-            },
-          },
-          "404": problemResponse,
-        },
-      },
-    },
-    "/.well-known/skills/vitehub/SKILL.md": {
-      get: {
-        operationId: "getViteHubAgentSkillInstructions",
-        summary: "Read the ViteHub Agent Skill instructions",
-        description: "Returns the canonical ViteHub Agent Skill with when-to-use guidance and links to its routed references.",
-        tags: ["Agent Skills"],
-        responses: {
-          "200": textResponse("The ViteHub Agent Skill instructions.", "text/markdown"),
-          "404": problemResponse,
-        },
-      },
-    },
     "/sitemap.xml": {
       get: {
         operationId: "getViteHubSitemap",
@@ -187,20 +142,6 @@ export const viteHubOpenApi = {
   },
   components: {
     schemas: {
-      AgentSkill: {
-        type: "object",
-        required: ["name", "description", "files"],
-        properties: {
-          name: { type: "string", description: "Stable Agent Skill identifier." },
-          description: { type: "string", description: "Specific guidance about when to use the skill." },
-          files: {
-            type: "array",
-            description: "Relative files available for the skill.",
-            items: { type: "string" },
-          },
-        },
-        additionalProperties: false,
-      },
       Problem: {
         type: "object",
         required: ["statusCode", "statusMessage"],

@@ -7,7 +7,7 @@ icon: i-lucide-package-open
 navigation.kind: Guides
 ---
 
-::agent-only{skill="sandbox"}
+::agent-only
 Use Sandboxes for trusted-host or provider-backed execution sessions. Sandboxes provide the execution boundary used by provider Agents and application code that needs an isolated project environment.
 
 Read [Run your first Sandbox](/docs/agents/sandbox-tutorial) and [Choose a runtime](/docs/agents/sandboxes#choose-a-runtime).

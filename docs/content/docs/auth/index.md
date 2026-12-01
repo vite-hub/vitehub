@@ -121,7 +121,7 @@ export default defineConfig({
   :::
 ::
 
-::agent-only{skill="auth"}
+::agent-only
 Use Auth when the application needs sign-in, sessions, route protection, or Better Auth server plugins. Auth owns identity and session state. It does not automatically protect Agent, Console, or primitive routes.
 
 Keep route access explicit. Configure the Auth Definition and its `access` policy, then mount the route through the Vite or Nuxt integration. Keep application authorization in the route or Capability that uses the session.

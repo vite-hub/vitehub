@@ -51,8 +51,7 @@ describe("landing page", () => {
     expect(agentStory.positioning).not.toMatch(/flue|eve|lock-in|open/i);
   });
 
-  it("offers one-click skill and package commands in the hero", () => {
-    expect(installOptions.skill.command).toBe("npx skills add https://vitehub.dev --skill vitehub");
+  it("offers one-click package commands in the hero", () => {
     expect(installOptions.packages.map((option) => option.value)).toEqual([
       "pnpm",
       "npm",

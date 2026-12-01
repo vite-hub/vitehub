@@ -1,62 +1,14 @@
-import { readdirSync, readFileSync } from "node:fs"
-import { join, relative } from "node:path"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
-import { z } from "zod"
 
-import { serveConsolePageAsset, serveConsoleSkills } from "../src/assets.ts"
-import { consolePageAssetFiles, consoleSkillsFolder, readConsoleAssets, viteHubPackageRoot } from "../src/assets-build.ts"
+import { serveConsolePageAsset } from "../src/assets.ts"
+import { consolePageAssetFiles, readConsoleAssets, viteHubPackageRoot } from "../src/assets-build.ts"
 
 const assets = readConsoleAssets()
 const root = viteHubPackageRoot()
 const get = (path: string, method = "GET") => new Request(`https://console.example.com${path}`, { method })
-const indexSchema = z.object({ skills: z.array(z.object({ description: z.string(), files: z.array(z.string()), name: z.string() })) })
-
-function appSkillFiles(): string[] {
-  const folder = join(root, consoleSkillsFolder)
-  return readdirSync(folder, { recursive: true, withFileTypes: true })
-    .filter(entry => entry.isFile())
-    .map(entry => relative(folder, join(entry.parentPath, entry.name)).replaceAll("\\", "/"))
-    .sort()
-}
-
-describe("the Console skills", () => {
-  it("serve the same index and files as an app on the same ViteHub version", async () => {
-    const version = z.object({ version: z.string() }).parse(JSON.parse(readFileSync(join(root, "package.json"), "utf8"))).version
-    expect(assets.version).toBe(version)
-    const appIndex = indexSchema.parse(JSON.parse(readFileSync(join(root, consoleSkillsFolder, "index.json"), "utf8")))
-    for (const base of [`/skills/${version}`, "/skills/latest", ""]) {
-      const response = serveConsoleSkills(get(`${base}/.well-known/skills/index.json`), assets)
-      expect(response.status).toBe(200)
-      expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8")
-      const index = indexSchema.parse(await response.json())
-      expect(index).toEqual(appIndex)
-    }
-    const listed = ["index.json", ...appIndex.skills.flatMap(skill => skill.files.map(file => `${skill.name}/${file}`))].sort()
-    expect(listed).toEqual(appSkillFiles())
-    for (const file of listed) {
-      const response = serveConsoleSkills(get(`/skills/${version}/.well-known/skills/${file}`), assets)
-      expect(response.status, file).toBe(200)
-      expect(await response.text()).toBe(readFileSync(join(root, consoleSkillsFolder, file), "utf8"))
-    }
-  })
-
-  it("name the version they serve when another version is asked for", async () => {
-    const response = serveConsoleSkills(get("/skills/0.0.1/.well-known/skills/index.json"), assets)
-    expect(response.status).toBe(404)
-    expect(await response.text()).toContain(`ViteHub ${assets.version}`)
-  })
-
-  it("serve only the skill files", () => {
-    for (const path of ["/.well-known/skills/..%2Fpackage.json", "/.well-known/skills/__proto__", "/.well-known/skills/%E0%A4%A", "/skills/latest/index.json"]) {
-      expect(serveConsoleSkills(get(path), assets).status, path).toBe(404)
-    }
-    expect(serveConsoleSkills(get("/.well-known/skills/index.json", "POST"), assets).status).toBe(405)
-    const head = serveConsoleSkills(get("/.well-known/skills/index.json", "HEAD"), assets)
-    expect(head.status).toBe(200)
-    expect(head.body).toBeNull()
-  })
-})
 
 describe("the Console page tools files", () => {
   it.each(Object.keys(consolePageAssetFiles))("serve %s at a URL of its content, cached for a year", async (file) => {

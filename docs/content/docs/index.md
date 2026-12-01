@@ -22,7 +22,7 @@ Both run locally, with no account or model key.
 
 To build a full app, follow a [project tutorial](/learn).
 If a coding agent does the work, give it the
-[ViteHub skill or docs MCP server](/docs/getting-started/ai-resources).
+[docs MCP server or raw Markdown pages](/docs/getting-started/ai-resources).
 
 ## Browse by feature
 

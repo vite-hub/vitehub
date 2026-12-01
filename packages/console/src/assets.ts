@@ -1,9 +1,7 @@
-/** The files that the Console serves for apps of one ViteHub version: the public skills and the page tools pill parts. */
+/** The files that the Console serves for apps of one ViteHub version: the page tools pill parts and the hosted Comments embed. */
 export interface ConsoleAssets {
   /** The page tools pill parts, by file name, such as `page-tool.js` and `account.js`, with a hash of each content. */
   page: Record<string, { hash: string, source: string }>
-  /** The skills below `.well-known/skills`, by path, such as `index.json` and `vitehub/SKILL.md`. */
-  skills: Record<string, string>
   /**
    * The hosted Comments embed of `@vite-hub/comments`, by path: `hosted-comments.js`, the script that a static site
    * loads, and `hosted-comments/<file>`, the Console frame script and the chunks.
@@ -33,44 +31,6 @@ function readOnly(request: Request): Response | undefined {
 
 function body(request: Request, source: string): string | null {
   return request.method === "HEAD" ? null : source
-}
-
-function skillType(path: string): string {
-  if (path.endsWith(".json")) return "application/json; charset=utf-8"
-  if (path.endsWith(".md")) return "text/markdown; charset=utf-8"
-  return "text/plain; charset=utf-8"
-}
-
-function decodedPath(path: string): string | undefined {
-  try {
-    return decodeURIComponent(path)
-  }
-  catch {
-    return undefined
-  }
-}
-
-/**
- * Serve the skills of the Console's ViteHub version in the well-known format that `npx skills add` reads:
- * `/.well-known/skills/<file>` and `/skills/latest/.well-known/skills/<file>` name the current version, and
- * `/skills/<version>/.well-known/skills/<file>` names one version. The Console serves one version, so another version is
- * not found.
- */
-export function serveConsoleSkills(request: Request, assets: ConsoleAssets): Response {
-  const refused = readOnly(request)
-  if (refused) return refused
-  const match = /^(?:\/skills\/([^/]+))?\/\.well-known\/skills\/(.+)$/.exec(new URL(request.url).pathname)
-  if (!match) return notFound("Not found.")
-  const [, version, encoded = ""] = match
-  if (version !== undefined && version !== "latest" && version !== assets.version) {
-    return notFound(`This Console serves the skills of ViteHub ${assets.version}. Use /skills/${assets.version} or /skills/latest.`)
-  }
-  const path = decodedPath(encoded)
-  const source = path === undefined ? undefined : Object.hasOwn(assets.skills, path) ? assets.skills[path] : undefined
-  if (path === undefined || source === undefined) return notFound("The skills have no such file.")
-  return new Response(body(request, source), {
-    headers: { "access-control-allow-origin": "*", "cache-control": shortCache, "content-type": skillType(path), "x-content-type-options": "nosniff" },
-  })
 }
 
 /**

@@ -118,7 +118,7 @@ export default defineEventHandler(async (event) => {
   :::
 ::
 
-::agent-only{skill="shell"}
+::agent-only
 Use Shell to run bounded Unix-like commands with explicit filesystem, process, network, timeout, and policy access.
 
 Treat command text, working directory, environment, and network access as authority. Prefer an allowlist and a small working directory. Resource bounds and cancellation are part of the run contract.

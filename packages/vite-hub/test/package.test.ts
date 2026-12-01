@@ -821,13 +821,7 @@ describe("framework package contract", () => {
       // The ViteHub Console serves the Console segment of the pill and the account menu from these built files.
       expect(existsSync(`${packageRoot}/dist/console/runtime/page-tool/page-tool.js`)).toBe(true);
       expect(existsSync(`${packageRoot}/dist/console/runtime/page-tool/account.js`)).toBe(true);
-      // The ViteHub Console serves these skills to `npx skills add <console>`.
-      const skillsDir = `${packageRoot}/dist/console-skills`;
       expect(existsSync(`${packageRoot}/dist/console/runtime/public`)).toBe(false);
-      const skillsIndex: { skills: Array<{ name: string, files: string[] }> } = JSON.parse(readFileSync(`${skillsDir}/index.json`, "utf8"));
-      expect(skillsIndex.skills.map((skill) => skill.name)).toEqual(["vitehub"]);
-      for (const file of skillsIndex.skills[0].files) expect(existsSync(`${skillsDir}/vitehub/${file}`), file).toBe(true);
-      expect(skillsIndex.skills[0].files).toContain("SKILL.md");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

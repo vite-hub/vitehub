@@ -134,7 +134,7 @@ export default defineConfig({
   :::
 ::
 
-::agent-only{skill="sandbox-task" title="Sandbox Tasks"}
+::agent-only
 Use a Sandbox Task to run a named project inside an isolated Cloudflare or Vercel Sandbox. A Sandbox Task run is an execution boundary, not a general-purpose local shell.
 
 Keep images, mounts, network access, timeouts, and resource bounds explicit. Pass only the files and secrets the run needs.

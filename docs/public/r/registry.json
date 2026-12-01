@@ -3261,22 +3261,6 @@
           "type": "registry:component"
         }
       ]
-    },
-    {
-      "name": "vitehub-ui-skill",
-      "type": "registry:item",
-      "title": "ViteHub UI agent skill",
-      "description": "A skill that tells a coding agent how to use, style, and install ViteHub UI parts.",
-      "dependencies": [
-        "tw-animate-css"
-      ],
-      "files": [
-        {
-          "path": "skill/SKILL.md",
-          "type": "registry:file",
-          "target": "~/.agents/skills/vitehub-ui/SKILL.md"
-        }
-      ]
     }
   ]
 }

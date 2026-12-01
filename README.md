@@ -129,11 +129,7 @@ export default defineConfig({
 
 Nitro serves the routes in `server/` and builds the output for your host. For a complete app, follow the [First Server Primitive](https://vitehub.dev/docs/getting-started/first-server-primitive) tutorial. It runs offline and needs no account.
 
-If a coding agent writes your app, install the ViteHub skill:
-
-```bash
-npx skills add https://vitehub.dev --skill vitehub
-```
+If a coding agent writes your app, give it the docs through [AI resources](https://vitehub.dev/docs/getting-started/ai-resources).
 
 Requirements: Node.js 24.15 or newer, and Vite 8 or newer. Nuxt 5 does not install on Node.js 25, so with Nuxt use 24.15 or newer on 24.x, or 26 or newer. Hosts: `cloudflare`, `netlify`, `vercel`, `deno`, and `node`.
 

@@ -76,7 +76,6 @@ export default defineConfig({
       resolveId: id => id === outboundFetchModule ? resolve(import.meta.dirname, host === "cloudflare" ? "src/outbound-fetch-worker.ts" : "src/outbound-fetch.ts") : undefined,
     },
     nitro({
-      handlers: [{ handler: resolve(import.meta.dirname, "server/handlers/well-known-skills.ts"), route: "/.well-known/skills/**" }],
       publicAssets: [
         { baseURL: "/assets", dir: resolve(page, "assets"), maxAge: 31_536_000 },
         { baseURL: "/fonts/geist", dir: fontFiles("geist"), maxAge: 604_800 },
