@@ -31,7 +31,7 @@ Webhooks counts the attempts of a delivery itself. After 4 attempts it marks the
 | --- | --- | --- | --- |
 | Longest Queue delay | 24 hours | 7 days | No limit |
 | Longest `debounce` | 24 hours | 24 hours | 24 hours |
-| Wait before a retry | None | 60 seconds | 1, 2, then 4 seconds |
+| Wait before a retry | 10, 20, then 40 seconds | 10, 20, then 40 seconds | 10, 20, then 40 seconds |
 
 The debounce limit is the shortest Queue delay of all hosts, the 24 hours of Cloudflare Queues. So a webhook works the same when you move it to another host. Hosted Queues take whole seconds, so a debounce waits at least until the next whole second.
 

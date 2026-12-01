@@ -1662,8 +1662,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       if (!enabled) {
         expect(availability.browser).toMatchObject({
           host: "node",
-          reason: "The Node host has no built-in Browser Provider.",
-          fix: "Set `browser: true` in vitehub() and set `BROWSER_CDP_URL` or `BROWSER_EXECUTABLE_PATH` where the server runs, or deploy with the Cloudflare host.",
+          reason: "vitehub() does not enable Browser.",
+          fix: "Set `browser: true` in vitehub().",
         })
       }
     }
@@ -5170,6 +5170,16 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       cache: { driver: "fs-lite", base: "cache" },
       realtime: true,
       i18n: { locales: ["en", "fr"], workspace: "translations" },
+    })
+  })
+
+  it("rejects an inline `true` for Env even when the app configures Env with an object", async () => {
+    const { nuxt } = createNuxt()
+    Object.assign(nuxt.options, { vitehub: { env: {} } })
+    const inline = { host: "node", ["env"]: true } as unknown as Parameters<typeof viteHubNuxtModule>[0]
+    await expect(viteHubNuxtModule(inline, nuxt)).rejects.toMatchObject({
+      code: "VITE_HUB_INVALID_OPTION",
+      message: expect.stringContaining("must be `false` or an object of options"),
     })
   })
 

@@ -43,8 +43,8 @@ function table(): string {
   return name
 }
 
-function engine(options: Partial<PostgresQueueEngineOptions> & { handler?: (job: QueueJob) => unknown, table: string }): PostgresQueueEngine {
-  const definition: QueueDefinition = { handler: options.handler ?? (() => undefined) }
+function engine(options: Partial<PostgresQueueEngineOptions> & { definition?: Omit<QueueDefinition, "handler">, handler?: (job: QueueJob) => unknown, table: string }): PostgresQueueEngine {
+  const definition: QueueDefinition = { ...options.definition, handler: options.handler ?? (() => undefined) }
   const created = createPostgresQueueEngine({
     load: async () => definition,
     missing: queue => new Error(`No Queue Definition ${queue}`),
@@ -145,7 +145,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const [, nullSent] = await client.send(null)
     const [, emptySent] = await client.send(undefined)
     await until(async () => ran.length, count => count === 3)
-    expect(ran.find(job => job.id === sent?.messageId)).toEqual({ attempts: 1, id: sent?.messageId, payload: { hello: "world" } })
+    expect(ran.find(job => job.id === sent?.messageId)).toEqual({ attempts: 1, id: sent?.messageId, payload: { hello: "world" }, signal: expect.any(AbortSignal) })
     expect(ran.find(job => job.id === nullSent!.messageId)?.payload).toBeNull()
     expect(ran.find(job => job.id === emptySent!.messageId)?.payload).toBeUndefined()
     await until(() => consumer.jobs(), jobs => jobs.length === 0)
@@ -347,6 +347,61 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     expect(await consumer.retry(id)).toBe("missing")
   })
 
+  it("keeps a job through an 8 second outage with retries of the Queue Definition", async () => {
+    const attempts: number[] = []
+    const outageEnds = Date.now() + 8_000
+    const consumer = engine({
+      definition: { retries: { backoff: "constant", delay: "1s", limit: 10 } },
+      handler: (job) => {
+        attempts.push(job.attempts)
+        if (Date.now() < outageEnds) throw new Error("ECONNREFUSED")
+      },
+      table: table(),
+    })
+    await consumer.start()
+    const [, sent] = await createPostgresQueueClient(consumer, "jobs").send({ key: 1 })
+    const jobs = await until(() => consumer.jobs(), jobs => jobs.length === 0 || jobs[0]?.state === "dead", 20_000)
+    expect(jobs).toEqual([])
+    expect(attempts.length).toBeGreaterThan(4)
+    expect(attempts.length).toBeLessThanOrEqual(11)
+    expect(await consumer.job(sent!.messageId!)).toBeUndefined()
+  }, 30_000)
+
+  it("waits the default 10 seconds before the first retry", async () => {
+    const consumer = engine({ handler: () => { throw new Error("boom") }, table: table() })
+    await consumer.start()
+    const failed = Date.now()
+    const [, sent] = await createPostgresQueueClient(consumer, "jobs").send({})
+    const [job] = await until(() => consumer.jobs(), jobs => jobs[0]?.attempts === 1 && jobs[0].state === "pending", 10_000)
+    expect(Date.parse(job!.availableAt)).toBeGreaterThanOrEqual(failed + 9_000)
+    expect(await consumer.job(sent!.messageId!)).toMatchObject({ attempts: 1, state: "pending" })
+  }, 20_000)
+
+  it("fails a job at its timeout, aborts its signal, and runs the next job in the freed slot", async () => {
+    const name = table()
+    const ran: unknown[] = []
+    let aborted: unknown
+    const consumer = engine({
+      definition: { timeout: "1s" },
+      drainTimeoutMs: 100,
+      handler: (job) => {
+        if (job.payload !== "stuck") return void ran.push(job.payload)
+        job.signal.addEventListener("abort", () => { aborted = job.signal.reason })
+        return new Promise(() => {})
+      },
+      lockSeconds: 2,
+      retryDelayMs: () => 60_000,
+      table: name,
+    })
+    await consumer.start()
+    const client = createPostgresQueueClient(consumer, "jobs")
+    const [, stuck] = await client.send("stuck")
+    await client.send("next")
+    await until(async () => ran, values => values.includes("next"), 10_000)
+    expect(await consumer.job(stuck!.messageId!)).toMatchObject({ attempts: 1, error: { code: "QUEUE_JOB_TIMEOUT" }, state: "pending" })
+    expect(aborted).toMatchObject({ code: "QUEUE_JOB_TIMEOUT" })
+  }, 20_000)
+
   it("runs jobs on the connection of a Database whose URL comes from another variable", async () => {
     const saved = { DATABASE_URL: process.env.DATABASE_URL, QUEUE_POSTGRES_URL: process.env.QUEUE_POSTGRES_URL }
     tables.push("vitehub_queue_jobs")
@@ -402,7 +457,6 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       await closePostgresQueues()
       setQueueRuntimeConfig(undefined)
       setQueueRuntimeRegistry(undefined)
-      // The Database owns its Pool. Queue leaves it open.
       await expect(db.execute("select 1")).resolves.toBeDefined()
       await (db.$client as { end: () => Promise<void> }).end()
       vi.unstubAllEnvs()
@@ -488,6 +542,62 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     await until(() => consumer.jobs({ state: "dead" }), jobs => jobs.length === 1)
     await client.send({}, { delay: "1m", idempotencyKey: "order-1" })
     expect(await consumer.retry(dead!.messageId!)).toBe("duplicate")
+  })
+
+  it.each([250, 1100])("retries %i dead jobs of a queue in batches and skips a dead job whose idempotency key a live job or a newer dead job holds", async (count) => {
+    const name = table()
+    const ran: unknown[] = []
+    const consumer = engine({ handler: job => void ran.push(job.payload), table: name })
+    await consumer.status()
+    const t = sql!(name)
+    const error = JSON.stringify({ message: "boom", name: "Error" })
+    await sql!`insert into ${t} (id, message_id, queue, payload, status, attempts, failed_at, last_error)
+      select gen_random_uuid(), 'dead-' || n, 'jobs', to_jsonb(n), 'dead', 4, now() - make_interval(secs => n), ${error}::text::jsonb
+      from generate_series(1, ${count}) as n`
+    await sql!`insert into ${t} (id, message_id, queue, payload, status, attempts, failed_at, idempotency_key, run_at) values
+      (gen_random_uuid(), 'held', 'jobs', '"held"', 'dead', 4, now(), 'held', now()),
+      (gen_random_uuid(), 'live', 'jobs', '"live"', 'pending', 0, null, 'held', now() + interval '1 hour'),
+      (gen_random_uuid(), 'old', 'jobs', '"old"', 'dead', 4, now() - interval '1 day', 'twice', now()),
+      (gen_random_uuid(), 'new', 'jobs', '"new"', 'dead', 4, now(), 'twice', now()),
+      (gen_random_uuid(), 'other', 'other', '"other"', 'dead', 4, now(), null, now())`
+    await consumer.start()
+
+    const result = await consumer.retryDead("jobs")
+    expect({ ...result, skipped: result.skipped.toSorted() }).toEqual({ retried: count + 1, skipped: ["held", "old"] })
+    await until(async () => ran.length, length => length === count + 1, 60_000)
+    expect(ran).toContain("new")
+    expect(await consumer.status()).toMatchObject({ queues: { jobs: { dead: 2, pending: 1, running: 0 }, other: { dead: 1 } } })
+    await expect(consumer.retryDead("jobs")).resolves.toEqual({ retried: 1, skipped: ["held"] })
+    await until(async () => ran, values => values.includes("old"))
+    await expect(consumer.retryDead("missing")).resolves.toEqual({ retried: 0, skipped: [] })
+  }, 90_000)
+
+  it("keeps an older dead job skipped when its key holder disappears between pages", async () => {
+    const name = table()
+    const consumer = engine({ table: name })
+    await consumer.status()
+    const jobs = sql!(name)
+    const complete = sql!(`${name}_complete`)
+    await sql!`insert into ${jobs} (id, message_id, queue, status, attempts, failed_at, idempotency_key)
+      select lpad(to_hex(n), 32, '0')::uuid, 'job-' || n, 'jobs', 'dead', 4,
+        now() - make_interval(secs => n), case when n in (1, 501) then 'shared' end
+      from generate_series(1, 501) as n`
+    await sql!`create function ${complete}() returns trigger language plpgsql as $$
+      begin
+        delete from ${jobs} where id = new.id;
+        return null;
+      end;
+    $$`
+    try {
+      await sql!`create trigger complete_first_job after update on ${jobs} for each row
+        when (new.message_id = 'job-1' and new.status = 'pending') execute function ${complete}()`
+      await expect(consumer.retryDead("jobs")).resolves.toEqual({ retried: 500, skipped: ["job-501"] })
+      await expect(consumer.job("job-1")).resolves.toBeUndefined()
+      await expect(consumer.job("job-501")).resolves.toMatchObject({ state: "dead" })
+    }
+    finally {
+      await sql!`drop function ${complete}() cascade`
+    }
   })
 
   it("clears pending and dead jobs, and keeps running jobs", async () => {
