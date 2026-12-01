@@ -1,5 +1,6 @@
 import { readFile, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
+import { dirname, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { durabilityModuleFile } from "@vite-hub/internal/durability"
@@ -8,7 +9,7 @@ import { writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { getHostingProvider, resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
 import { contributeProviderRuntime, createProviderDeploymentOutputGenerationState, resetProviderOutputRuntime, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { contributeServerEnv, createNoExternalAddition, deferServerEnv, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, markViteConfigPlugin, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { dirname, normalize, resolve } from "pathe"
+import { normalize } from "pathe"
 import { computePackageDir, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 import { wasmSqliteTraceDeps } from "@vite-hub/internal/runtime/sqlite-wasm"
 import { isWebContainer } from "@vite-hub/web-container/env"
@@ -470,12 +471,17 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     wrangler.d1_databases = mergeCloudflareD1Bindings(wrangler.d1_databases, bindings)
   }
 
+  function writeNitroModule(file: string, source: string) {
+    const path = resolve(databaseRoot(), file)
+    writeFileIfChangedSync(path, source)
+    return path.split(sep).join("/")
+  }
+
   // Workers reuse the env object across requests. This middleware gives each request its own scope,
   // so the Postgres runtime creates one client per request.
   function installNitroPostgresRequestScope() {
     if (!nitroOptions || !runtimeConfig || !(usesPostgres(runtimeConfig) || usesD1ReadReplication(runtimeConfig)) || getHostingProvider(nitroOptions.preset) !== "cloudflare") return
-    const handler = resolve(databaseRoot(), NITRO_REQUEST_SCOPE_MIDDLEWARE)
-    writeFileIfChangedSync(handler, renderNitroRequestScopeMiddleware())
+    const handler = writeNitroModule(NITRO_REQUEST_SCOPE_MIDDLEWARE, renderNitroRequestScopeMiddleware())
     const handlers = nitroOptions.handlers ??= []
     if (!handlers.some(item => item.handler === handler)) handlers.unshift({ handler, middleware: true, route: "/**" })
   }
@@ -483,14 +489,13 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   // Each request's database calls go on its evlog wide event (`database`), whatever the host.
   function installNitroRequestStats() {
     if (!nitroOptions || !runtimeConfig) return
-    const handler = resolve(databaseRoot(), NITRO_REQUEST_STATS_MIDDLEWARE)
     if (getHostingProvider(nitroOptions.preset) === "cloudflare") {
       const wrangler = (nitroOptions.cloudflare ??= {}).wrangler ??= {}
       const flags = Array.isArray(wrangler.compatibility_flags) ? [...wrangler.compatibility_flags] : []
       if (!flags.includes("nodejs_als")) flags.push("nodejs_als")
       wrangler.compatibility_flags = flags
     }
-    writeFileIfChangedSync(handler, renderNitroRequestStatsMiddleware())
+    const handler = writeNitroModule(NITRO_REQUEST_STATS_MIDDLEWARE, renderNitroRequestStatsMiddleware())
     const handlers = nitroOptions.handlers ??= []
     if (!handlers.some(item => item.handler === handler)) handlers.unshift({ handler, middleware: true, route: "/**" })
   }
@@ -506,8 +511,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   // package without the app's Databases. Loading the registry through Vite at startup shares its Databases with that copy.
   function installNitroDevRegistry() {
     if (!nitroOptions?.dev || !runtimeConfig) return
-    const plugin = resolve(databaseRoot(), NITRO_DEV_REGISTRY_PLUGIN)
-    writeFileIfChangedSync(plugin, "import \"@vite-hub/database/runtime/registry\"\n\nexport default function viteHubDatabaseDevRegistry() {}\n")
+    const plugin = writeNitroModule(NITRO_DEV_REGISTRY_PLUGIN, "import \"@vite-hub/database/runtime/registry\"\n\nexport default function viteHubDatabaseDevRegistry() {}\n")
     const plugins = nitroOptions.plugins ??= []
     if (!plugins.includes(plugin)) plugins.push(plugin)
   }
@@ -531,8 +535,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       runtimeImport: resolveRuntimeModule(packageDir, "runtime/migrate-on-start"),
     })
     if (!source) return
-    const plugin = resolve(databaseRoot(), migrateOnStartPluginFile)
-    writeFileIfChangedSync(plugin, source)
+    const plugin = writeNitroModule(migrateOnStartPluginFile, source)
     const plugins = nitroOptions.plugins ??= []
     if (!plugins.includes(plugin)) plugins.push(plugin)
   }

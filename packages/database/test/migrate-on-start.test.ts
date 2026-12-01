@@ -13,6 +13,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { build } from "esbuild"
+import { normalizePath } from "vite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createD1QueryAt } from "../src/internal/d1-ledger.ts"
@@ -502,9 +503,11 @@ describe("database.migrateOnStart", () => {
       plugin.nitro.setup({ hooks: { hook: () => {} }, options: nitroOptions })
       return nitroOptions.plugins
     }
-    expect(await setup({ preset: "node-server" })).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
-    expect(await setup({})).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
-    expect(await setup({ dev: true, preset: "node-server" })).toEqual([join(root, ".vitehub/nitro/database/dev-registry.mjs"), join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    const migratePlugin = normalizePath(join(root, ".vitehub/nitro/database/migrate-on-start.mjs"))
+    const registryPlugin = normalizePath(join(root, ".vitehub/nitro/database/dev-registry.mjs"))
+    expect(await setup({ preset: "node-server" })).toEqual([migratePlugin])
+    expect(await setup({})).toEqual([migratePlugin])
+    expect(await setup({ dev: true, preset: "node-server" })).toEqual([registryPlugin, migratePlugin])
     expect(await setup({ preset: "nitro-prerender" })).toBeUndefined()
     await expect(setup({ preset: "cloudflare-module" })).rejects.toMatchObject({ code: "DATABASE_MIGRATE_ON_START_UNSUPPORTED" })
     for (const preset of ["bun", "static"]) {
@@ -994,7 +997,7 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
     // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const shipped = JSON.parse((await (plugin.load as { handler: (id: string) => Promise<string> | undefined }).handler(id!))!.replace(/^export default /, ""))
     expect(shipped.databases.default.d1).toMatchObject({ files: [{ name: "0000_init.sql", tag: init.tag }, { name: "0001_seed.sql", tag: seed.tag }] })
-    expect(nitro.options.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    expect(nitro.options.plugins).toEqual([normalizePath(join(root, ".vitehub/nitro/database/migrate-on-start.mjs"))])
   })
 
   it("rejects a backup of a D1 HTTP database", async () => {
@@ -1375,7 +1378,7 @@ describe("migrate on start defaults", () => {
       plugin.nitro.setup({ hooks: { hook: () => {} }, options: nitroOptions })
       return nitroOptions.plugins
     }
-    expect(await setup({ preset: "node-server" })).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    expect(await setup({ preset: "node-server" })).toEqual([normalizePath(join(root, ".vitehub/nitro/database/migrate-on-start.mjs"))])
     expect(await setup({})).toBeUndefined()
     expect(await setup({ preset: "cloudflare-module" })).toBeUndefined()
   })
