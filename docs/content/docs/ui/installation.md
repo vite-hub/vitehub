@@ -219,9 +219,9 @@ app.use(createViteHubUI({ icons: { ...vitehubTheme.icons, delete: "i-ph-trash", 
 | `plus` | Nuxt UI | `i-lucide-plus` | Attach button of `CommentComposer` |
 | `reload` | Nuxt UI | `i-lucide-refresh-cw` | No part. `PromptInputSubmit` draws a Lucide icon; its default slot replaces it. |
 | `stop` | Nuxt UI | `i-lucide-square` | No part. `PromptInputSubmit` draws a Lucide icon; its default slot replaces it. |
-| `comment` | ViteHub | `i-lucide-message-circle` | Comment mode button of `CommentToolbar` |
-| `commentList` | ViteHub | `i-lucide-list` | List button of `CommentToolbar` |
-| `commentPage` | ViteHub | `i-lucide-square-pen` | Page comment button of `CommentToolbar` |
+| `comment` | ViteHub | `i-lucide-message-circle` | No part. `CommentToolbar` draws a Lucide icon; its `mode-icon` slot replaces it. |
+| `commentList` | ViteHub | `i-lucide-list` | No part. `CommentToolbar` draws a Lucide icon; its `list-icon` slot replaces it. |
+| `commentPage` | ViteHub | `i-lucide-square-pen` | Page comment button of the page island. `CommentToolbar` draws a Lucide icon; its `page-icon` slot replaces it. |
 | `delete` | ViteHub | `i-lucide-trash-2` | Delete button of a comment |
 | `edit` | ViteHub | `i-lucide-pencil` | Edit button of a comment |
 | `reopen` | ViteHub | `i-lucide-rotate-ccw` | Reopen button of a resolved `CommentThread` |
