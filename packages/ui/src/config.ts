@@ -66,7 +66,7 @@ export interface ViteHubUIMotionOptions {
 }
 
 export interface ViteHubUIOptions {
-  /** Components that the parts render instead of Nuxt UI's, by name, such as `{ UIcon: MyIcon }`. */
+  /** Components that the parts render instead of the ui-sdk ones, by name, such as `{ UIcon: MyIcon }`. */
   components?: ViteHubUIComponents;
   /** Icons by name, such as `vitehubTheme.icons` from `@vite-hub/ui/theme`. A ref or a getter keeps them reactive. */
   icons?: MaybeRefOrGetter<ViteHubUIIconOptions | undefined>;
@@ -128,7 +128,7 @@ export function createViteHubUI(options: ViteHubUIOptions = {}): Plugin {
         if (press !== undefined) setMotionPressMode(press);
         app.onUnmount(installMotion());
       }
-      app.directive("ring", vRing);
+      if (!app.directive("ring")) app.directive("ring", vRing);
     },
   };
 }
