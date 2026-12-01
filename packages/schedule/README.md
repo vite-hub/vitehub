@@ -251,7 +251,7 @@ Generated Process Runtime wiring selects this adapter automatically. Application
 
 ### Keep run history for a limited time
 
-The KV store keeps a run and its attempts for `retention` after a newer run of the same Schedule and source replaces it. The source is the part of the run id after `srun_`, such as `static` or `manual`. The default is `"30 days"`. The store writes the time as the KV TTL of each record, so the KV backend deletes old runs and the history does not grow without limit. The newest run of each Schedule and source has no TTL, so catch-up and restart recovery always find it.
+The KV store starts the `retention` TTL after a run finishes and a newer run of the same Schedule and source replaces it, in either order. One-shot Schedules (`startSchedule(name, { at })`) start the TTL when their run finishes. Pending and running records have no TTL. The newest run of each repeating Schedule and source stays available for catch-up.
 
 ```ts
 import { createKVScheduleRunStore } from "@vite-hub/schedule/runtime"
@@ -262,9 +262,11 @@ hubSchedule({ retention: "7 days", runtime: { driver: "process" } })
 createKVScheduleRunStore({ kvStore: scheduleKVStorage, retention: "7 days" })
 ```
 
-`retention` must be longer than zero and not shorter than `runtime.catchUpMs`. Otherwise the build fails with `SCHEDULE_RETENTION_TOO_SHORT`. The store keeps a newest-first index, so `listRuns({ limit: 1 })` reads two KV entries, whatever the size of the history. A new `retention` applies to runs that become old after the change. Cloudflare KV deletes a value at the earliest 60 seconds after it is written. A custom `ScheduleKVStorage` that ignores the `ttl` option of `set()` keeps every run. The memory store keeps runs until the process stops.
+`retention` defaults to 30 days or `runtime.catchUpMs`, whichever is longer. An explicit value must be longer than zero and not shorter than `runtime.catchUpMs`, or the build fails with `SCHEDULE_RETENTION_TOO_SHORT`. A new value applies to runs whose TTL starts after the change. Cloudflare KV deletes a value at the earliest 60 seconds after it is written. A custom `ScheduleKVStorage` that ignores the `ttl` option of `set()` keeps every run. The memory store keeps runs until the process stops.
 
-Custom stores must apply the `listRuns({ scheduleId, idPrefix, limit })` filters before the limit. The Process Runtime requests `idPrefix: "srun_static_"` with `limit: 1` to read its newest cron run without loading manual run history.
+Custom stores must apply the `listRuns({ scheduleId, idPrefix, limit })` filters before the limit. The KV store answers the Process Runtime's `listRuns({ scheduleId, idPrefix: "srun_static_", limit: 1 })` lookup with at most two key reads and no listing. General history queries still list index keys.
+
+When upgrading an existing shared KV store to retention, stop all old Schedule processes and writers before starting the new version. Back up the KV store, start one new process and let it open the run history before starting other replicas. The first history access rebuilds the indexes and removes the old layout. Do not mix versions against the same KV prefix.
 
 ## Run and inspect schedules
 

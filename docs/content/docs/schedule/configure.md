@@ -95,7 +95,7 @@ The Process Runtime loads the discovered registry and runs each Static Schedule 
 
 ### Keep run history for a limited time
 
-The KV run history keeps a run and its attempts for `retention` after a newer run of the same Schedule and source, such as `static` or `manual`, replaces it. The default is `"30 days"`. Each old run gets this time as its KV TTL, so the KV backend deletes it. The newest run of each Schedule and source has no TTL, so catch-up and restart recovery always find it. `listRuns({ limit: 1 })` reads two KV entries, whatever the size of the history.
+The KV store starts the `retention` TTL after a run finishes and a newer run of the same Schedule and source replaces it, in either order. For `startSchedule(name, { at })`, the TTL starts when the one-shot run finishes. Pending and running records do not expire. The newest run of each repeating Schedule and source stays available, and the Process Runtime can find the newest cron run without listing history keys.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -148,7 +148,9 @@ export default defineConfig({
 :::
 ::
 
-`retention` must be longer than zero and not shorter than `runtime.catchUpMs`. Otherwise the build fails with `SCHEDULE_RETENTION_TOO_SHORT`. A new value applies to runs that become old after the change. A custom `ScheduleKVStorage` that ignores the `ttl` option of `set()` keeps every run.
+`retention` defaults to 30 days or `runtime.catchUpMs`, whichever is longer. An explicit value must be longer than zero and not shorter than `runtime.catchUpMs`, or the build fails with `SCHEDULE_RETENTION_TOO_SHORT`. A new value applies to runs whose TTL starts after the change. A custom `ScheduleKVStorage` that ignores the `ttl` option of `set()` keeps every run.
+
+When upgrading an existing shared KV store to retention, stop all old Schedule processes and writers first. Back up the KV store, start one new process and let it open the run history before starting other replicas. The first history access rebuilds the indexes and removes the old layout. Do not mix versions against the same KV prefix.
 
 ::warning
 Do not use this driver on request-scoped or serverless hosts that may stop between requests. It scans inside the Node.js process and does not create cron, systemd, or another operating-system schedule. To let the operating system start a command on the cron, see [OS timers](/docs/schedule/os-timers).

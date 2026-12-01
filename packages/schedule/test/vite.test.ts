@@ -319,21 +319,24 @@ describe("Vite schedule integration", () => {
     expect(providerRegistry).not.toContain("[\"reminder\"]")
   })
 
-  it("lets the Process Runtime wake Definitions without cron and catch up after a restart", async () => {
+  it.each([
+    { retention: "7 days" as const, catchUpMs: 3_600_000, expectedRetention: "7 days" },
+    { retention: undefined, catchUpMs: 3_888_000_000, expectedRetention: "3888000000ms" },
+  ])("wires started Schedules and KV retention of $expectedRetention", async ({ retention, catchUpMs, expectedRetention }) => {
     const root = await temporaryDirectory("vitehub-schedule-started-process-")
     await mkdir(join(root, "server", "schedules"), { recursive: true })
     await writeFile(join(root, "server", "schedules", "reminder.ts"), "export default defineSchedule({ handler: () => {} })\n", "utf8")
 
     const userConfig: Record<string, unknown> = { root }
-    await (hubSchedule({ retention: "7 days", runtime: { driver: "process", prefix: "app:schedule" } }).config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => unknown)(
+    await (hubSchedule({ retention, runtime: { catchUpMs, driver: "process", prefix: "app:schedule" } }).config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => unknown)(
       userConfig,
       { command: "build", mode: "production" },
     )
 
     const pluginSource = await readFile(join(root, ".vitehub", "nitro", "schedule", "plugin.ts"), "utf8")
-    expect(pluginSource).toContain("    catchUpMs: 3600000,")
+    expect(pluginSource).toContain(`    catchUpMs: ${catchUpMs},`)
     expect(pluginSource).toContain("store: createKVStartedScheduleStore({ ...{\"prefix\":\"app:schedule\"}, kvStore: scheduleKVStorage }),")
-    expect(pluginSource).toContain("const scheduleStoreOptions = { ...{\n  \"prefix\": \"app:schedule\",\n  \"retention\": \"7 days\"\n}, kvStore: scheduleKVStorage }")
+    expect(pluginSource).toContain(`const scheduleStoreOptions = { ...{\n  "prefix": "app:schedule",\n  "retention": "${expectedRetention}"\n}, kvStore: scheduleKVStorage }`)
     expect(pluginSource.match(/import \{ scheduleKVStorage \}/g)).toHaveLength(1)
     await expect(readFile(join(root, ".vitehub", "nitro", "schedule", "static-registry.js"), "utf8")).resolves.toContain("schedule-started/tick.mjs")
   })

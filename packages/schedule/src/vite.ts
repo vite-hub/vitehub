@@ -24,6 +24,7 @@ import { getVercelSchedulePath } from "./integrations/vercel.ts"
 import { generateProviderOutputsWithinLock, netlifyScheduleFunctionNames, readDefinitionCrons, readRuntimeDefinitionCrons, readStaticScheduleTiming, readTimeZoneCrons, schedulePackageName } from "./internal/provider-output.ts"
 import { renderScheduleRegistryModule } from "./internal/registry-module.ts"
 import { cronWithWeekdayNames } from "./runtime/due.ts"
+import { DEFAULT_SCHEDULE_RETENTION } from "./runtime/store.ts"
 
 import type { Plugin, ResolvedConfig, UserConfig } from "vite"
 import type { Duration } from "@vite-hub/runtime"
@@ -92,11 +93,6 @@ export interface ScheduleOptions {
   cron?: Readonly<Record<string, string>>
   providerOutput?: "auto" | "standalone" | "nitro" | false
   projectRoot?: string
-  /**
-   * How long the Process Runtime keeps a run and its attempts in KV after a newer run of the same Schedule and source
-   * replaces it. It is the KV TTL of each record. The newest run of each Schedule and source stays. Defaults to
-   * `"30 days"`, and must not be shorter than `runtime.catchUpMs`.
-   */
   retention?: Duration
   runtime?: ScheduleProcessRuntimeOptions
 }
@@ -210,10 +206,12 @@ function resolveProcessRuntimeOptions(value: unknown): ScheduleProcessRuntimeOpt
 }
 
 function resolveScheduleRetention(value: unknown, processRuntime: ScheduleProcessRuntimeOptions | undefined): Duration | undefined {
-  if (value === undefined) return
+  const catchUpMs = processRuntime?.catchUpMs ?? defaultCatchUpMs
+  if (value === undefined) {
+    return catchUpMs > parseDuration(DEFAULT_SCHEDULE_RETENTION) ? `${catchUpMs}ms` : undefined
+  }
   // SAFETY: parseDuration() checks the value at runtime and throws RUNTIME_DURATION_INVALID for a wrong one.
   const retention = value as Duration
-  const catchUpMs = processRuntime?.catchUpMs ?? defaultCatchUpMs
   const milliseconds = parseDuration(retention, "retention")
   if (milliseconds <= 0 || (processRuntime && milliseconds < catchUpMs)) {
     throw scheduleErrorDiagnostics.SCHEDULE_RETENTION_TOO_SHORT({ catchUpMs, retention: JSON.stringify(retention) })

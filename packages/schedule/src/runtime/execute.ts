@@ -18,6 +18,7 @@ interface ExecuteScheduleOptions {
   captureHandlerFailure?: boolean
   claimed?: boolean
   definition: ScheduleDefinition
+  oneShot?: boolean
   onExecution?: () => void
   onRunLogged?: () => void
   runStore?: ScheduleRunStore
@@ -110,7 +111,7 @@ async function createOrGetRun(options: Omit<ExecuteScheduleOptions, "definition"
   try {
     return {
       created: true,
-      run: await store.createRun(runInput),
+      run: options.oneShot ? await store.createRun(runInput, { oneShot: true }) : await store.createRun(runInput),
     }
   }
   catch (error) {

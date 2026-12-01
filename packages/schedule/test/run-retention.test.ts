@@ -1,8 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest"
 
 import { installProcessScheduleRuntime } from "../src/runtime/process.ts"
-import { resetScheduleRuntime } from "../src/runtime/state.ts"
+import { createKVStartedScheduleStore, installStartedSchedules, runStartedSchedules } from "../src/runtime/started.ts"
+import { resetScheduleRuntime, setScheduleRunStore } from "../src/runtime/state.ts"
 import { createKVScheduleRunStore } from "../src/runtime/store.ts"
+import { startSchedule } from "../src/started.ts"
 
 import type { ScheduleKVStorage } from "../src/runtime/kv-storage.ts"
 import type { ScheduleRunRecord } from "../src/types.ts"
@@ -59,14 +61,17 @@ it("reads at most 3 entries for the newest of 10,000 runs, and catches up from i
     await store.createRun(staticRun("reconcile", new Date(first + index * 60_000)))
   }
   const latest = new Date(first + 9_999 * 60_000)
+  const keys = vi.spyOn(kvStore, "keys")
+  for (let index = 0; index < 1_001; index++) {
+    await store.createRun(staticRun("reconcile", new Date(latest.getTime() + index * 60_000), "manual"))
+  }
+  expect(keys).not.toHaveBeenCalled()
 
   const get = vi.spyOn(kvStore, "get")
   const reopened = createKVScheduleRunStore({ kvStore })
-  expect((await reopened.listRuns({ limit: 1 })).map(run => run.scheduledAt)).toEqual([latest])
-  expect(get.mock.calls.length).toBeLessThanOrEqual(3)
-  get.mockClear()
   expect((await reopened.listRuns({ scheduleId: "reconcile", idPrefix: "srun_static_", limit: 1 })).map(run => run.scheduledAt)).toEqual([latest])
   expect(get.mock.calls.length).toBeLessThanOrEqual(3)
+  expect(keys).not.toHaveBeenCalled()
 
   const handler = vi.fn()
   const controller = await installProcessScheduleRuntime({
@@ -80,7 +85,54 @@ it("reads at most 3 entries for the newest of 10,000 runs, and catches up from i
   finally {
     await controller.close()
   }
+  expect(keys).not.toHaveBeenCalled()
 }, 60_000)
+
+it.each(["pending", "running"] as const)("keeps superseded %s runs until they finish", async status => {
+  const { advance, kvStore } = createExpiringKVStore()
+  const store = createKVScheduleRunStore({ kvStore, retention: "1 minute" })
+  const at = new Date("2026-01-01T00:00:00Z")
+  const older = { ...staticRun("daily", at), status }
+  const backfill = { ...staticRun("daily", new Date(at.getTime() - 60_000)), status }
+  await store.createRun(older)
+  await store.createAttempt({ id: "active-attempt", runId: older.id, createdAt: at, startedAt: at, updatedAt: at, status: "running" })
+  await store.createRun(staticRun("daily", new Date(at.getTime() + 60_000)))
+  await store.createRun(backfill)
+  advance(61_000)
+  expect(await store.getRun(older.id)).toMatchObject({ status })
+  expect(await store.getRun(backfill.id)).toMatchObject({ status })
+  expect(await store.updateAttempt("active-attempt", { status: "succeeded", updatedAt: at })).toBeDefined()
+  for (const run of [older, backfill]) expect(await store.updateRun(run.id, { status: "succeeded", updatedAt: at })).toBeDefined()
+  advance(61_000)
+  expect(await store.getRun(older.id)).toBeUndefined()
+  expect(await store.getRun(backfill.id)).toBeUndefined()
+  expect(await store.getAttempt("active-attempt")).toBeUndefined()
+})
+
+it("expires a completed one-shot with its attempt and without leaving a newest marker", async () => {
+  const { advance, kvStore, data } = createExpiringKVStore()
+  const store = createKVScheduleRunStore({ kvStore, retention: "1 minute" })
+  setScheduleRunStore(store)
+  const handler = vi.fn()
+  const startedStore = createKVStartedScheduleStore({ kvStore })
+  installStartedSchedules({ registry: { reminder: async () => ({ handler }) }, store: startedStore })
+  const at = new Date("2026-01-01T00:00:00Z")
+  const [error, schedule] = await startSchedule("reminder", { at })
+  expect(error).toBeUndefined()
+  await runStartedSchedules({ id: "tick", idempotencyKey: "tick", scheduledAt: at, waitUntil: () => {} })
+  expect(handler).toHaveBeenCalledOnce()
+  expect(await startedStore.get(schedule!.id)).toBeUndefined()
+  const [run] = await store.listRuns({ scheduleId: schedule!.id })
+  const [attempt] = await store.listAttempts(run!.id)
+  expect(run?.status).toBe("succeeded")
+  expect(attempt?.status).toBe("succeeded")
+  expect([...data.keys()].some(key => key.includes("/newest-run/"))).toBe(false)
+  advance(61_000)
+  expect(await store.getRun(run!.id)).toBeUndefined()
+  expect(await store.getAttempt(attempt!.id)).toBeUndefined()
+  expect(await store.listRuns()).toEqual([])
+  expect(await store.listAttempts(run!.id)).toEqual([])
+})
 
 it("expires runs and attempts after retention, and keeps the newest run of each source", async () => {
   const { advance, kvStore } = createExpiringKVStore()
@@ -142,6 +194,11 @@ it("moves a version 2 history to the newest-first index once, with retention on 
     await kvStore.set(`vitehub:schedule/attempt-index/attempt-${minute}`, { runId: id })
   }
   await kvStore.set("vitehub:schedule/indexes-v2", true)
+  const oldOneShot = "sched_completed_once"
+  const oldOneShotRun = staticRun(oldOneShot, new Date(at(0)), "started")
+  await kvStore.set(`vitehub:schedule/schedule-runs/${encodeURIComponent(oldOneShotRun.id)}`, {
+    ...oldOneShotRun, createdAt: at(0), scheduledAt: at(0), updatedAt: at(0),
+  })
 
   const store = createKVScheduleRunStore({ kvStore })
   expect((await store.listRuns({ scheduleId: "daily", limit: 2 })).map(run => run.scheduledAt.toISOString())).toEqual([at(2), at(1)])
@@ -152,6 +209,7 @@ it("moves a version 2 history to the newest-first index once, with retention on 
   expect(expiring("vitehub:schedule/schedule-run-attempts/attempt-0")).toBe(true)
   expect(expiring(`vitehub:schedule/schedule-runs/${encodeURIComponent(`srun_static_daily_${at(2)}`)}`)).toBe(false)
   expect(expiring("vitehub:schedule/schedule-run-attempts/attempt-2")).toBe(false)
+  expect(expiring(`vitehub:schedule/schedule-runs/${encodeURIComponent(oldOneShotRun.id)}`)).toBe(true)
 
   const set = vi.spyOn(kvStore, "set")
   await createKVScheduleRunStore({ kvStore }).listRuns()
