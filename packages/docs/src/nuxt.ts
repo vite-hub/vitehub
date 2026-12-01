@@ -890,12 +890,14 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       filename: "docs/docs.css",
       write: true,
       getContents: (): string => [
-        // comark-ui's blocks style themselves in a `comark` layer. Naming the order first keeps Tailwind's base below it.
-        `@layer theme, base, comark, components, utilities;`,
+        // comark-ui styles its blocks in `comark`, and the kit styles the ViteHub UI parts in `kit`, both above Tailwind's
+        // base. Not in `ui-sdk`: ui-sdk puts a `<style>` with that layer first in `<head>`, so it always comes first.
+        `@layer theme, base, kit, comark, components, utilities;`,
         // Absolute paths, like the theme below: the app may not depend on either package, and Nuxt can read this
         // template from outside the app (a custom `buildDir`), where a bare name does not resolve.
         ...importsNuxtUi(nuxt.options.css, nuxt.options.alias, docsCss.dst) ? [] : [`@import "${stylesheet("tailwindcss")}";`, `@import "${stylesheet("@nuxt/ui")}";`],
         `@import "${scopedTheme?.dst ?? sharedTheme}";`,
+        `@import "${dependency("@vite-hub/kit/styles/default.scoped.css")}" layer(kit);`,
         `@import "${join(runtime, "theme/design.css")}";`,
         "",
       ].join("\n"),
@@ -966,6 +968,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     addPlugin({ src: join(runtime, "app/plugins/theme-color.ts"), mode: "all" })
     addPlugin({ src: join(runtime, "app/plugins/comark-css.ts"), mode: "all" })
     addPlugin({ src: join(runtime, "app/plugins/icon-stroke.ts"), mode: "all" })
+    addPlugin({ src: join(runtime, "app/plugins/vitehub-ui.ts"), mode: "all" })
     addRouteMiddleware({ name: "docs-layout", path: join(runtime, "app/middleware/docs-layout.ts"), global: true })
     /** Link patterns of the app's own pages, which the Content check of the docs links accepts. */
     let appPageLinks: string[] = []
@@ -1369,7 +1372,7 @@ function publicConfig(options: DocsModuleOptions, base: string, appBase: string)
  * so it can load before or after it.
  */
 function comarkStylesheet(): { css: string, names: string[] } {
-  const layers = "@layer theme, base, comark, components, utilities;"
+  const layers = "@layer theme, base, kit, comark, components, utilities;"
   const require = createRequire(import.meta.url)
   let ui: string
   try {

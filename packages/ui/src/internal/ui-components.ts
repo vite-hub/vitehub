@@ -1,11 +1,7 @@
-import type { Component, InjectionKey } from "vue";
+import { type Component, getCurrentInstance, inject, type InjectionKey } from "vue";
 
 export type ViteHubUIComponentName =
-  | "UBadge"
   | "UButton"
-  | "UChatReasoning"
-  | "UChatTool"
-  | "UCollapsible"
   | "UDropdownMenu"
   | "UEditorDragHandle"
   | "UEditorSuggestionMenu"
@@ -19,3 +15,7 @@ export type ViteHubUIComponentName =
 export type ViteHubUIComponents = Partial<Record<ViteHubUIComponentName, Component>>;
 
 export const uiComponentsKey: InjectionKey<ViteHubUIComponents> = Symbol("ViteHubUIComponents");
+
+export function useUIComponentOverride(name: ViteHubUIComponentName): Component | undefined {
+  return inject(uiComponentsKey, undefined)?.[name] ?? getCurrentInstance()?.appContext.components[name];
+}

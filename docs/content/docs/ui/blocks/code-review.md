@@ -8,7 +8,7 @@ icon: i-lucide-git-compare
 
 This block combines [`FileTree`](/docs/ui/file-tree), [`PatchDiff`](/docs/ui/diff), and [`TraceRun`](/docs/ui/trace). Select a changed file to see its diff. The trace below shows the verification run. The patches and run are fake.
 
-::example{name="CodeReviewBlock" flush reset height=34}
+::example{name="CodeReviewBlock" kit flush reset height=34}
 ::
 
 ## Wire the panes

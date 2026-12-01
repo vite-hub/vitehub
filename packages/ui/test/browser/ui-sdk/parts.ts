@@ -1,4 +1,4 @@
-// Every part of `@vite-hub/ui` that renders a Nuxt UI component by name, with fixtures. `main.ts` mounts them with the
+// Every part of `@vite-hub/ui` that renders a component by name, with fixtures. `main.ts` mounts them with the default
 // ui-sdk set; `ui-sdk.browser.mjs` drives them. `window.events` records what the parts emit.
 import { createCommentsClient, type CommentThread as CommentThreadModel, type CommentUser } from "@vite-hub/comments/client";
 import { createMemoryTransport } from "@vite-hub/comments/testing";
@@ -11,6 +11,7 @@ import { AgentSession } from "../../../src/components/agent-session.ts";
 import { Chat } from "../../../src/components/chat.ts";
 import { CommentList, CommentToolbar } from "../../../registry/comments/index.ts";
 import { CommentPanel } from "../../../src/components/comment-panel.ts";
+import { CommentSelectionBar } from "../../../src/components/comment-selection-bar.ts";
 import { CommentThread } from "../../../src/components/comment-thread.ts";
 import { provideComments, useComments } from "../../../src/headless/comments.ts";
 import { CopyButton } from "../../../src/components/copy-button.ts";
@@ -134,6 +135,7 @@ export const Parts: Component = defineComponent({
       section("AgentSession", () => h("div", { style: "height: 320px" }, h(AgentSession, { surfaces: [{ icon: "i-lucide-files", id: "workspace", label: "Workspace" }], title: "Session" }))),
       section("CommentThread", () => h(CommentThread, { thread, user: ana, onResolve: () => record("thread:resolve") })),
       section("CommentPanel", () => h(CommentPanel, { client: commentsClient, subject: pricing })),
+      section("CommentSelectionBar", () => h("div", { style: "padding-top: 48px" }, h(CommentSelectionBar, { suggest: true, onComment: () => record("selection:comment") }))),
       // The list floats over the page. A transform keeps it inside its section.
       section("CommentList", () => h("div", { style: "height: 360px; overflow: hidden; position: relative; transform: translateZ(0)" }, h(Comments))),
       section("Chat", () => h("div", { style: "height: 320px; display: flex; flex-direction: column" }, h(Chat, { messages }))),
