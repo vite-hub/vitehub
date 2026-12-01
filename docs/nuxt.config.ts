@@ -2,25 +2,20 @@ import { defineNuxtConfig } from "nuxt/config";
 import { fileURLToPath } from "node:url";
 import { docsIcons } from "./app/utils/docs-sidebar-icons.ts";
 import { capabilityReferences, expandCapabilityTools } from "./modules/vitehub-docs/capability-references.ts";
+import { expandLandingDemos } from "./modules/vitehub-docs/landing-demo-markdown.ts";
 
 export default defineNuxtConfig({
-  // The diagnostics module writes its pages before `@vite-hub/docs` reads the content folder.
   modules: ["./modules/diagnostics", "@vite-hub/docs/nuxt", "./modules/vitehub-docs", "nuxt-schema-org", "vite-hub/nuxt"],
-  // The site serves /_vitehub/rpc so that a ViteHub Console can link it. Only calls that the Console signs with the key
-  // in a VITEHUB_CONSOLE_KEY_<NAME> secret pass. Site access in that Console signs the team in to comment on pages
-  // (server/auth.ts).
   vitehub: {
     host: "cloudflare",
     auth: true,
     database: true,
-    // Comments without attachments: no R2 bucket, KV namespace, or Workspace for the docs.
     blob: false,
     kv: false,
     workspace: false,
     console: true,
     publicUrl: "https://vitehub.dev",
   },
-  // The docs Worker's server maps exceed Cloudflare's 60 MiB encoded-sourcemap limit.
   sourcemap: { server: false },
   docs: {
     runnable: {
@@ -59,11 +54,8 @@ export default defineNuxtConfig({
     icons: docsIcons,
     mcp: { name: "vitehub", guide: "/docs/console/mcp" },
     sitemap: ["/learn", "/examples", "/projects", "/templates"],
-    // Fail the build on pages that a site audit would flag: see DocsSeoError.
     seoAudit: "error",
-    // Agents read the tool contract of each `::agent-capability-tools` block that the site renders as a component.
-    rawMarkdown: async (markdown: string) => expandCapabilityTools(markdown, await capabilityReferences()),
-    // Rules for every task, printed under the llms.txt description. Page-level detail lives in `::agent-only` blocks.
+    rawMarkdown: async (markdown: string) => expandCapabilityTools(expandLandingDemos(markdown), await capabilityReferences()),
     llms: {
       details: [
         "Rules for coding agents:",
@@ -152,8 +144,6 @@ export default defineNuxtConfig({
   },
   app: {
     head: {
-      // One static preview for every page. Crawlers such as X and Slack read these tags from the server HTML.
-      // Regenerate the image with `node docs/scripts/og-images.mjs`.
       meta: [
         { property: "og:image", content: "https://vitehub.dev/og/vitehub.png" },
         { property: "og:image:type", content: "image/png" },
@@ -196,9 +186,6 @@ export default defineNuxtConfig({
     serverBundle: {
       collections: ["lucide", "simple-icons", "vscode-icons"],
     },
-    // Every icon that the site draws is in the client bundle, so no page waits for the `/api/_nuxt_icon` endpoint.
-    // @vite-hub/docs adds the icons that pages name, the scan adds the icons in app files, and the list names the icons
-    // that other packages draw.
     clientBundle: {
       scan: { globInclude: ["app/**/*.{vue,ts}"] },
       icons: [
@@ -231,14 +218,12 @@ export default defineNuxtConfig({
   },
   nitro: {
     preset: "cloudflare_module",
-    // Minify Nitro's emitted modules; its Wrangler config disables a second bundle.
     minify: true,
     cloudflare: {
       deployConfig: true,
       nodeCompat: true,
       wrangler: {
         name: "vitehub-docs",
-        // Minify the final upload, including the icon collections and server-rendered Markdown dependencies.
         minify: true,
         compatibility_date: "2026-07-19",
         workers_dev: false,
@@ -249,15 +234,12 @@ export default defineNuxtConfig({
             pattern: "vitehub.dev",
             custom_domain: true,
           },
-          // `server/middleware/canonical-url.ts` redirects this host to vitehub.dev.
           {
             pattern: "www.vitehub.dev",
             custom_domain: true,
           },
         ],
         assets: {
-          // The Worker sees every page request, so www and trailing-slash URLs redirect
-          // even when the page is prerendered. Build assets and robots.txt skip the Worker.
           run_worker_first: ["/*", "!/_nuxt/*", "!/robots.txt"],
         },
         observability: {
@@ -268,7 +250,6 @@ export default defineNuxtConfig({
     },
     prerender: {
       failOnError: true,
-      // The docs module adds every content page. These are app routes.
       routes: ["/openapi.json", "/robots.txt"],
     },
   },

@@ -601,7 +601,7 @@ Renders a `button` with `data-slot="comment-pin"`, with the author's avatar and 
 
 ### CommentSelectionBar
 
-The bar over selected text. Renders a `div` with `data-slot="comment-selection-bar"`. Each button has `data-slot="comment-selection-bar-action"`, `data-action="comment"` or `data-action="suggest"`, and a `title` with its hint and key. The `comment-icon` and `suggest-icon` slots replace the Lucide icons.
+The bar over selected text. Renders a `div` with `data-slot="comment-selection-bar"`. Each button has `data-slot="comment-selection-bar-action"` and `data-action="comment"` or `data-action="suggest"`. The package component shows each hint and key in a ui-sdk tooltip by default. The registry item and standalone overlay use a native `title`, as does the package component when a Nuxt UI tooltip is used outside `UApp`. The `comment-icon` and `suggest-icon` slots replace the Lucide icons.
 
 #### Props
 

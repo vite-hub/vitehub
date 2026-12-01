@@ -7,8 +7,8 @@ navigation.order: 1
 icon: i-lucide-shield-check
 ---
 
-::product-hero{tagline="Add sign-in and user sessions to your app with Better Auth, set up from one server file." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
-  :hero-figure{name="auth"}
+::product-hero{headline="Add user sign-in and sessions from one file." tagline="Create `server/auth.ts` with Better Auth for `/api/auth` routes and `withAuth()` handlers." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
+  :landing-demo{name="auth"}
 ::
 
 ::code-tree
@@ -91,35 +91,33 @@ export default defineConfig({
 :::
 ::
 
+## Pick it when
+
+Pick Auth for user sign-in and sessions. Pick Connections to store OAuth tokens and call third-party APIs.
+
 ::product-features
-  :::product-feature-item{title="One file sets up sign-in" icon="i-lucide-file-code-2" to="/docs/auth/configure#auth-definition"}
-  Add `server/auth.ts` to get sign-up, sign-in, and session routes under `/api/auth`.
+  :::product-feature-item{title="Guard routes and pages" icon="i-lucide-lock" to="/docs/auth/protect-pages"}
+  Wrap handlers in `withAuth()`, or set `definePageMeta({ auth: 'user' })` on Nuxt pages.
   :::
 
-  :::product-feature-item{title="Protect a route" icon="i-lucide-lock" to="/docs/auth/server-api#use-it-at-runtime"}
-  Wrap a handler in `withAuth()` so only signed-in users can call it.
+  :::product-feature-item{title="Check roles per route" icon="i-lucide-shield-check" to="/docs/auth/server-api#authorize-access-routes"}
+  Set `role` for Better Auth `admin()` roles, or `authorize` for other rules. Refused requests get `403`.
   :::
 
-  :::product-feature-item{title="Protect a Nuxt page" icon="i-lucide-file-lock" to="/docs/auth/protect-pages"}
-  Set `definePageMeta({ auth: 'user' })` to send signed-out visitors to the login page.
+  :::product-feature-item{title="Read sessions in Vue" icon="i-lucide-user-check" to="/docs/auth/server-api#use-it-at-runtime"}
+  Call `useUserSession()` for `user`, `loggedIn`, and sign-in or sign-out helpers.
   :::
 
-  :::product-feature-item{title="Decide who gets in" icon="i-lucide-shield-check" to="/docs/auth/server-api#authorize-access-routes"}
-  Check roles in `authorize` and return `false` to reject with `403`.
-  :::
-
-  :::product-feature-item{title="Session state in Vue" icon="i-lucide-user-check" to="/docs/auth/server-api#use-it-at-runtime"}
-  `useUserSession()` gives you the user, `loggedIn`, and sign-in and sign-out helpers.
-  :::
-
-  :::product-feature-item{title="Keep secrets out of your code" icon="i-lucide-key-round" to="/docs/auth/configure#runtime-options"}
-  Read your auth secret and OAuth keys from server environment variables at request time.
-  :::
-
-  :::product-feature-item{title="Add a database for production" icon="i-lucide-database" to="/docs/auth/configure#keep-users-in-the-app-database"}
-  `authDatabase()` adds the Better Auth tables to your app Database.
+  :::product-feature-item{title="Store users for production" icon="i-lucide-database" to="/docs/auth/configure#keep-users-in-the-app-database"}
+  Install Database and Drizzle Kit, run migrations, and pass `authDatabase()`. Use `stateless()` for social-only apps without a database.
   :::
 ::
+
+## Next
+
+- [Create your first session](/docs/auth/get-started)
+- [Configure where users live](/docs/auth/configure)
+- [Read the server API](/docs/auth/server-api)
 
 ::agent-only
 Use Auth when the application needs sign-in, sessions, route protection, or Better Auth server plugins. Auth owns identity and session state. It does not automatically protect Agent, Console, or primitive routes.

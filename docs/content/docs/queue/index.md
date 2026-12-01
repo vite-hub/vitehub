@@ -7,9 +7,11 @@ navigation.order: 1
 icon: i-lucide-list-ordered
 ---
 
-::product-hero{tagline="Send slow work to a queue so your route replies at once, and the work runs later." hosts="Node, Docker, Cloudflare, Vercel"}
-  :hero-figure{name="queue"}
+::product-hero{headline="Reply at once and run slow jobs later." tagline="Define a queue in `server/queues` and call `sendQueue()` with typed payloads from any route." hosts="Node, Docker, Cloudflare, Vercel"}
+  :landing-demo{name="queue"}
 ::
+
+Playback shortens the 10-minute reminder delay and simulates a failure on Ben's first attempt. The sample consumer logs the payload instead of sending email.
 
 ::code-tree{feature="queue"}
 ```ts [server/api/signup.post.ts]
@@ -101,31 +103,33 @@ export default defineConfig({
 :::
 ::
 
+## Pick it when
+
+Pick Queue for independent background jobs. Pick Schedule for clock triggers, or Workflows for durable multi-step runs with status checks.
+
 ::product-features
   :::product-feature-item{title="One file per queue" icon="i-lucide-file-code-2" to="/docs/queue/configure#define-a-queue"}
-  Create a file in `server/queues`. The file name is the queue name, and its handler runs each job.
+  Add a file in `server/queues`. Its file name is the queue name.
   :::
 
-  :::product-feature-item{title="Reply first, work later" icon="i-lucide-list-ordered" to="/docs/queue/server-api#enqueue-work"}
-  `sendQueue()` returns once the queue accepts the job. The job runs after your route replies.
+  :::product-feature-item{title="Delay a job" icon="i-lucide-clock-3" to="/docs/queue/server-api#queue-enqueue-options"}
+  Pass `delay`, such as `'10m'`, to `sendQueue()`. Cloudflare caps `delay` at `'24h'` and Vercel at `'7d'`.
   :::
 
-  :::product-feature-item{title="Wait before a job runs" icon="i-lucide-clock-3" to="/docs/queue/server-api#queue-enqueue-options"}
-  Pass `delay`, like `'10m'`, to start a job later.
-  :::
-
-  :::product-feature-item{title="Typed names and data" icon="i-lucide-shield-check" to="/docs/queue/server-api#definition-owned-dispatch-types"}
-  A wrong queue name or bad job data is a type error in your editor.
-  :::
-
-  :::product-feature-item{title="Failed jobs run again" icon="i-lucide-refresh-cw" to="/docs/queue/server-api#handle-failures"}
-  Queues can retry failed jobs, so write handlers that are safe to run twice.
+  :::product-feature-item{title="Retry failed jobs" icon="i-lucide-refresh-cw" to="/docs/queue/server-api#handle-failures"}
+  Queues can retry failed jobs. Write handlers that stay safe when run twice.
   :::
 
   :::product-feature-item{title="Node, Cloudflare, or Vercel" icon="i-lucide-cloud-cog" to="/docs/queue/configure#drivers"}
-  On Node, jobs run in the server process. With a Postgres Default Database, every instance shares the jobs. Without one, the default `local` driver keeps jobs on one instance. Set `driver: 'postgres'` with `QUEUE_POSTGRES_URL` to share them. On Cloudflare and Vercel, they run on Cloudflare Queues or Vercel Queues.
+  Node uses one process without a Postgres Database or `QUEUE_POSTGRES_URL`. Cloudflare is live-tested. Verify Vercel delivery. No Netlify or Deno.
   :::
 ::
+
+## Next
+
+- [Send your first job](/docs/queue/get-started)
+- [Read the Queue server API](/docs/queue/server-api)
+- [Compare Queue hosts](/docs/queue/hosts)
 
 ::agent-only
 Use Queue to send work to a consumer that can run after the request ends. Queue Definitions own consumer code, retries, and concurrency.
