@@ -358,6 +358,15 @@ export function getAccessCapabilityOptions(
     .filter((options): options is AccessCapabilityOptions => !!options)
 }
 
+/**
+ * Checks normalized Capabilities for write or Connection authority, including authority selected at Invocation time.
+ */
+export function holdsChannelAuthority(capabilities: readonly AgentCapabilityDefinition[]): boolean {
+  return capabilities.some(capability => capability.mode === "write"
+    || capability.requires?.some(requirement => requirement.primitive === "connections" || requirement.workspace?.mode === "write") === true
+    || capability.metadata?.mayHoldChannelAuthority === true)
+}
+
 export function access<
   TRuntimeConfig extends AgentRuntimeConfig,
   const TWorkspace extends AccessWorkspaceOptions<TRuntimeConfig, any, any, any>,
