@@ -24,9 +24,9 @@ import {
   recoverExecOutput,
   tryParseSandboxTaskOutput,
 } from './output-recovery'
-import type { TaskSandbox } from './task-sandbox'
+import { isOutputListenerError, type TaskSandbox } from './task-sandbox'
 
-import type { SandboxTaskDefinitionOptions } from '../module-types'
+import type { SandboxTaskDefinitionOptions, SandboxTaskExecutionOptions } from '../module-types'
 
 const SANDBOX_CLEANUP_GRACE_MS = 1_000
 
@@ -34,6 +34,7 @@ export interface SandboxTaskDefinitionExecutionLifecycle {
   onExecution?: (execution: Promise<unknown>) => void
   /** Called before a command that must not run twice: the package install, the project publish, and the handler. */
   onCommandStart?: () => void
+  onOutput?: SandboxTaskExecutionOptions['onOutput']
 }
 
 function toJson(value: unknown, label: string, maxInputBytes: number) {
@@ -116,8 +117,10 @@ async function executeSandboxTaskDefinitionOnce<TPayload>(
       env = Object.fromEntries(entries.filter(([name]) => !isTrustedHostReservedCommandEnvironmentKey(name)))
     }
     throwIfAborted()
+    const onOutput = lifecycle?.onOutput
+    const useStdioResult = !onOutput
     await Promise.all([
-      sandbox.writeFile(files.entryPath, createEntrySource(definitionPath, bundle.execution, entryEnvironment, { ...transferLimits, maxOutputBytes }), { signal }),
+      sandbox.writeFile(files.entryPath, createEntrySource(definitionPath, bundle.execution, entryEnvironment, { ...transferLimits, maxOutputBytes }, useStdioResult), { signal }),
       sandbox.writeFile(files.inputPath, inputJson, { signal }),
     ])
     throwIfAborted()
@@ -134,18 +137,21 @@ async function executeSandboxTaskDefinitionOnce<TPayload>(
       execution = await sandbox.exec('node', execArgs, {
         cwd: prepared.cwd,
         env,
+        onOutput,
         signal,
         timeout: definitionOptions?.timeout,
       })
-      outputRaw = await readExecOutputWithRecovery(sandbox, files.outputPath, execution, definitionOptions?.timeout, execution, maxOutputBytes, signal)
+      outputRaw = await readExecOutputWithRecovery(sandbox, files.outputPath, execution, definitionOptions?.timeout, execution, maxOutputBytes, signal, useStdioResult)
     }
     catch (error) {
       throwIfAborted()
+      if (isOutputListenerError(error))
+        throw error.cause
       if (readSandboxTaskErrorMetadata(error)?.details?.operation === 'createSession')
         throw error
 
       if (execution) {
-        outputRaw = await readExecOutputWithRecovery(sandbox, files.outputPath, error, definitionOptions?.timeout, execution, maxOutputBytes, signal)
+        outputRaw = await readExecOutputWithRecovery(sandbox, files.outputPath, error, definitionOptions?.timeout, execution, maxOutputBytes, signal, useStdioResult)
       }
       else {
         const recoveredOutput = await recoverExecOutput(sandbox, files.outputPath, error, definitionOptions?.timeout, execution, maxOutputBytes, signal)
@@ -157,7 +163,7 @@ async function executeSandboxTaskDefinitionOnce<TPayload>(
     }
 
     const output = tryParseSandboxTaskOutput<unknown>(outputRaw)
-      || tryParseSandboxTaskOutput(extractSandboxTaskOutputFromExecution(execution) || '')
+      || (useStdioResult && tryParseSandboxTaskOutput(extractSandboxTaskOutputFromExecution(execution) || ''))
 
     if (!output) {
       throw createHandlerError('Sandbox Task Definition output is not valid JSON.', sandbox.provider, {

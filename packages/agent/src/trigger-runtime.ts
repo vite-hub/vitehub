@@ -45,6 +45,8 @@ import { serverVariable } from "./internal/server-variable.ts"
 import { githubHmacSignatureFormat, stripeSignatureToleranceSeconds, verifyViteHubHmacSignature, verifyViteHubStripeSignature } from "@vite-hub/internal/secret"
 import { agentChannelTriggerQueue, channelMessageContextKey } from "./internal/channel-delivery-handlers.ts"
 import { agentCapabilityOptions, agentChannelOptions, hasAgentDefinition } from "./internal/agent-definition-options.ts"
+import { agentDefinitionEnvIdentity } from "./internal/agent-definition-identity.ts"
+import { agentEnvIdentity } from "./internal/env-identity.ts"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { WorkspaceName } from "@vite-hub/workspace"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
@@ -281,7 +283,9 @@ export async function resolveAgentTriggers<
       }
     }
   }
-  for (const [channelId, channel] of Object.entries(agentChannelOptions(agent))) {
+  const channels = Object.entries(agentChannelOptions(agent))
+  const envIdentity = channels.length ? agentDefinitionEnvIdentity(agent, runtimeContext.agentIdentity) : undefined
+  for (const [channelId, channel] of channels) {
     const channelCapabilities = normalizeCapabilities([...capabilities, ...(channel.capabilities || [])]) as AgentCapabilityDefinition<TRuntimeConfig>[]
     const channelWebhooks = normalizeChannelWebhookRegistrations(channelId, channel.kind, channel.webhooks)
     const channelState = agentChannelTriggerState(context.request, channelId)
@@ -308,6 +312,7 @@ export async function resolveAgentTriggers<
         agentCapabilities: channelCapabilities,
         agentName: agent.name || runtimeContext.agentIdentity?.name,
         channel,
+        ...(envIdentity ? { [agentEnvIdentity]: envIdentity } : {}),
         ...(queuedInvocation ? { queuedInvocation } : {}),
         ...(triggerState ? { channelState: triggerState } : {}),
         dispatch,
