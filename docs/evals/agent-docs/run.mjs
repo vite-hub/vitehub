@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Runs coding-agent tasks against the raw docs with and without `::agent-only` content.
-// Usage: node evals/agent-docs/run.mjs [--tasks a,b] [--variants agent,baseline] [--repeat 1] [--model sonnet] [--concurrency 2] [--keep]
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +9,6 @@ import { capabilityReferences, expandCapabilityTools } from "../../modules/viteh
 
 const docsRoot = resolve(import.meta.dirname, "../..");
 const { values: args } = parseArgs({
-  // `pnpm run eval:agent-docs -- --keep` passes the `--` through.
   args: process.argv.slice(2).filter(arg => arg !== "--"),
   options: {
     concurrency: { type: "string", default: "2" },
@@ -23,10 +20,16 @@ const { values: args } = parseArgs({
   },
 });
 
+const variants = args.variants.split(",");
+for (const variant of variants) {
+  if (variant !== "agent" && variant !== "baseline") {
+    throw new Error(`Unknown variant ${JSON.stringify(variant)}. Use agent or baseline.`);
+  }
+}
+
 const allTasks = JSON.parse(readFileSync(resolve(import.meta.dirname, "tasks.json"), "utf8"));
 const taskIds = args.tasks?.split(",");
 const tasks = taskIds ? allTasks.filter(task => taskIds.includes(task.id)) : allTasks;
-const variants = args.variants.split(",");
 const repeat = Number(args.repeat);
 
 function listFiles(root, filter = () => true) {
@@ -38,7 +41,6 @@ function listFiles(root, filter = () => true) {
   });
 }
 
-/** Writes every docs page as `/raw` serves it: `docs/kv/index.md` becomes `docs/kv.md`. */
 function writeDocs(target, includeAgentOnly, references) {
   const contentRoot = resolve(docsRoot, "content");
   for (const path of listFiles(resolve(contentRoot, "docs"), file => file.endsWith(".md"))) {
@@ -49,7 +51,6 @@ function writeDocs(target, includeAgentOnly, references) {
   }
 }
 
-/** Writes a new Vite app, then the task's `files`, which set the task in an existing app. */
 function writeProject(root, files = {}) {
   writeFileSync(resolve(root, "package.json"), `${JSON.stringify({
     name: "eval-app",
@@ -107,7 +108,6 @@ function runAgent(cwd, prompt) {
   });
 }
 
-/** Reads the value at `keys` in a JSON file, so a check can test one parsed field. */
 function readJsonValue(source, keys) {
   try {
     const value = keys.reduce((object, key) => object?.[key], JSON.parse(source));

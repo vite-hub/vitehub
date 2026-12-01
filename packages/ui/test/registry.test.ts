@@ -66,7 +66,7 @@ describe("@vitehub registry", () => {
     expect(item("status")?.registryDependencies).toEqual(["@vitehub/core"]);
     expect(item("copy-button")?.registryDependencies).toEqual(["@vitehub/core"]);
     expect(item("copy-button")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pins["@ui-sdk/vue"]}`]);
-    expect(item("core")?.dependencies).toEqual([`@ui-sdk/core@${pins["@ui-sdk/core"]}`]);
+    expect(item("core")?.dependencies).toEqual(["tw-animate-css", `@ui-sdk/core@${pins["@ui-sdk/core"]}`]);
     expect(item("example-status")?.registryDependencies).toEqual(["@vitehub/status"]);
     expect(item("example-copy-button")?.registryDependencies).toEqual(["@vitehub/copy-button"]);
     expect(item("base")?.registryDependencies).toEqual(["@vitehub/theme", "@vitehub/core"]);

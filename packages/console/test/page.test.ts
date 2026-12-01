@@ -57,6 +57,10 @@ describe("consolePageServes", () => {
     for (const path of ["/", "/skills", "/skills/", "/team", "/skillset", "/pages"]) expect(consolePageServes(path), path).toBe(true)
     for (const path of ["/api", "/api/account", "/p/abc", "/assets/x.js", "/fonts/geist/geist-latin-wght-normal.woff2", "/mcp", "/page", "/.well-known/oauth-authorization-server"]) expect(consolePageServes(path), path).toBe(false)
   })
+
+  it("does not serve HTML for retired skill assets", () => {
+    for (const path of ["/.well-known/skills/index.json", "/skills/latest/.well-known/skills/index.json", "/skills/1.2.3/.well-known/skills/vitehub/SKILL.md"]) expect(consolePageServes(path), path).toBe(false)
+  })
 })
 
 describe("consolePagePolicy", () => {

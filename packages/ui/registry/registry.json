@@ -24,6 +24,7 @@
     {
       "name": "core",
       "type": "registry:file",
+      "dependencies": ["tw-animate-css"],
       "title": "ViteHub core",
       "description": "vitehub.css: the ui-sdk stylesheet, the shadcn tokens mapped onto its --ui-* variables, the status colors, and the focus ring. Every component item imports it.",
       "css": {

@@ -98,7 +98,7 @@
   "packages/vite-hub/src/console/runtime/components/console-sidebar.vue": 2,
   "packages/vite-hub/src/console/runtime/components/console-site.vue": 26,
   "packages/vite-hub/src/console/runtime/components/console-skill-file.vue": 1,
-  "packages/vite-hub/src/console/runtime/components/console-skills.vue": 11,
+  "packages/vite-hub/src/console/runtime/components/console-skills.vue": 10,
   "packages/vite-hub/src/console/runtime/components/console-state.vue": 6,
   "packages/vite-hub/src/console/runtime/components/console-toaster.vue": 2,
   "packages/vite-hub/src/console/runtime/components/console-usage-chart.vue": 1,
