@@ -59,6 +59,8 @@ The sitemap gets its pages from:
 
 ViteHub never lists a Nuxt page or prerender route that starts with `/api/` or `/_`, or that has a file extension, such as `/feed.xml`. Content pages and `server/sitemap.ts` entries are listed as they are: you chose them.
 
+With [`redirects: { trailingSlash }`](/docs/frameworks-hosts/redirects), each page of your site is listed at the address that the redirect sends it to, so every URL answers `200`. With `'add'`, `/about` is listed as `/about/`.
+
 ## Add pages from your data
 
 ViteHub cannot know the URL of a page with a dynamic part, such as one page for each product. Return those pages from `server/sitemap.ts`:

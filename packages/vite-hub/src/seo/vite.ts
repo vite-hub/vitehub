@@ -70,7 +70,7 @@ function normalizeExclude(exclude: readonly string[]): string[] {
  * Serves `/sitemap.xml` and `/robots.txt` for `vitehub({ seo: { sitemap } })`. The Nuxt integration passes the Nuxt
  * pages with `api.setPages()`; a Nitro module adds the static prerender routes.
  */
-export function viteHubSeoPlugin(options: SeoOptions, publicUrl: string | undefined): Plugin & { api: { setPages(paths: readonly string[]): Promise<void> }, nitro: { name: string, setup(nitro: NitroSeoHost): Promise<void> } } {
+export function viteHubSeoPlugin(options: SeoOptions, publicUrl: string | undefined, trailingSlash?: "add" | "remove"): Plugin & { api: { setPages(paths: readonly string[]): Promise<void> }, nitro: { name: string, setup(nitro: NitroSeoHost): Promise<void> } } {
   const sitemap = options.sitemap === true ? {} : options.sitemap || undefined
   const discover = sitemap?.pages !== false
   const exclude = normalizeExclude(sitemap?.exclude ?? [])
@@ -128,7 +128,7 @@ export function viteHubSeoPlugin(options: SeoOptions, publicUrl: string | undefi
           `import { defineSitemapRoute } from ${runtime}`,
           `import pages from "./pages.mjs"`,
           "",
-          `export default defineSitemapRoute({ site: ${JSON.stringify(site)}, base: ${JSON.stringify(base)}, pages, exclude: ${JSON.stringify(exclude)}${appEntry ? `, app: ${load(appEntry)}` : ""}${contentLoader} })`,
+          `export default defineSitemapRoute({ site: ${JSON.stringify(site)}, base: ${JSON.stringify(base)}, pages, exclude: ${JSON.stringify(exclude)}${trailingSlash ? `, trailingSlash: ${JSON.stringify(trailingSlash)}` : ""}${appEntry ? `, app: ${load(appEntry)}` : ""}${contentLoader} })`,
           "",
         ].join("\n"))
         kit.addHandler({ handler: resolve(projectRoot, sitemapModule), method: "get", route: "/sitemap.xml" })

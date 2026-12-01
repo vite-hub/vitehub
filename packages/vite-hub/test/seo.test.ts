@@ -77,6 +77,36 @@ describe("/sitemap.xml", () => {
     expect(locs(await sitemapOf(route, "http://localhost:3000/shop/sitemap.xml"))).toEqual(["http://localhost:3000/shop/cart", "http://localhost:3000/shop/products/kettle"])
   })
 
+  it("lists each page of the site at the address that redirects.trailingSlash sends it to", async () => {
+    const sitemap = (trailingSlash: "add" | "remove") => defineSitemapRoute({
+      site: "https://shop.example.com",
+      base: "/",
+      pages: ["/", "/about", "/blog/"],
+      exclude: [],
+      trailingSlash,
+      content: async () => content(),
+      app: async () => [{ loc: "/about/" }, { loc: "/feed.xml" }, { loc: "/products/kettle?color=red" }, { loc: "https://cdn.example.com/catalog" }],
+    })
+    expect(locs(await sitemapOf(sitemap("add")))).toEqual([
+      "https://cdn.example.com/catalog",
+      "https://shop.example.com/",
+      "https://shop.example.com/about/",
+      "https://shop.example.com/blog/",
+      "https://shop.example.com/blog/hello/",
+      "https://shop.example.com/feed.xml",
+      "https://shop.example.com/products/kettle/?color=red",
+    ])
+    expect(locs(await sitemapOf(sitemap("remove")))).toEqual([
+      "https://cdn.example.com/catalog",
+      "https://shop.example.com/",
+      "https://shop.example.com/about",
+      "https://shop.example.com/blog",
+      "https://shop.example.com/blog/hello",
+      "https://shop.example.com/feed.xml",
+      "https://shop.example.com/products/kettle?color=red",
+    ])
+  })
+
   it("leaves out the excluded path prefixes from every source", async () => {
     const route = defineSitemapRoute({
       site: "https://shop.example.com",

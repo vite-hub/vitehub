@@ -40,6 +40,13 @@ function isPagePath(method: string, pathname: string): boolean {
   return !pathname.replace(/\/+$/, "").split("/").pop()!.includes(".")
 }
 
+/** The path that the `trailingSlash` rule redirects a `method` request for `pathname` to. Other paths stay as they are. */
+export function trailingSlashPath(method: string, pathname: string, trailingSlash: RedirectsPolicy["trailingSlash"]): string {
+  if (!trailingSlash || !isPagePath(method, pathname)) return pathname
+  if (trailingSlash === "remove") return pathname.replace(/\/+$/, "")
+  return pathname.endsWith("/") ? pathname : `${pathname}/`
+}
+
 /**
  * The redirect to the canonical address of `request`, or `undefined` when the request is already there. The origin
  * honours `X-Forwarded-Proto` and `X-Forwarded-Host`, so a server behind a proxy that ends TLS does not redirect in a
@@ -59,10 +66,7 @@ export function canonicalRedirect(request: Pick<Request, "headers" | "method" | 
     }
     if (policy.host && origin.hostname !== policy.host) host = policy.host
   }
-  let pathname = url.pathname
-  if (policy.trailingSlash && isPagePath(request.method, pathname)) {
-    pathname = policy.trailingSlash === "remove" ? pathname.replace(/\/+$/, "") : pathname.endsWith("/") ? pathname : `${pathname}/`
-  }
+  const pathname = trailingSlashPath(request.method, url.pathname, policy.trailingSlash)
   if (protocol === origin.protocol && host === origin.host && pathname === url.pathname) return
   // Always an absolute URL: a relative `//example.com` path would leave the site.
   return new Response(null, {

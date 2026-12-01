@@ -1,6 +1,7 @@
 import { getStandardContext } from "@vite-hub/runtime"
 import { mergeSitemapUrls, renderRobots, renderSitemap, sitemapUrlLimit } from "@vite-hub/internal/sitemap"
 
+import { trailingSlashPath } from "../_internal/runtime/redirects.ts"
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 
 import type { SitemapUrl } from "@vite-hub/internal/sitemap"
@@ -25,6 +26,8 @@ export interface SitemapRouteOptions {
   pages: readonly string[]
   /** Path prefixes to leave out. */
   exclude: readonly string[]
+  /** The `redirects.trailingSlash` rule. Each URL of the site is listed at the address that the redirect sends it to. */
+  trailingSlash?: "add" | "remove"
   /** Loads the default export of `server/sitemap.ts`. */
   app?: () => Promise<SitemapEntries>
   /** Loads the default export of `server/content.ts`. */
@@ -62,6 +65,13 @@ function appEntry(entry: SitemapEntry, site: string): SitemapUrl {
   return { loc: loc.startsWith("/") ? `${site}${loc}` : loc, ...date ? { lastmod: date.toISOString() } : {} }
 }
 
+function canonicalUrl(url: SitemapUrl, site: string, trailingSlash: "add" | "remove" | undefined): SitemapUrl {
+  if (!url.loc.startsWith(`${site}/`) || !URL.canParse(url.loc)) return url
+  const parsed = new URL(url.loc)
+  parsed.pathname = trailingSlashPath("GET", parsed.pathname, trailingSlash)
+  return { ...url, loc: parsed.href }
+}
+
 /** Whether a request without a user may read the published Content, as `authorize` decides. */
 async function contentIsPublic(content: SeoContent): Promise<boolean> {
   if (content.access === "public" || content.hasPolicy !== true) return true
@@ -88,10 +98,11 @@ export function defineSitemapRoute(options: SitemapRouteOptions): Fetchable {
           : [],
         options.app ? options.app().then(entries => typeof entries === "function" ? entries() : entries) : [],
       ])
+      const canonical = (urls: readonly SitemapUrl[]) => options.trailingSlash ? urls.map(url => canonicalUrl(url, site, options.trailingSlash)) : urls
       const urls = mergeSitemapUrls(
-        options.pages.map(path => ({ loc: `${site}${path}` })),
-        contentUrls,
-        appEntries.map(entry => appEntry(entry, site)),
+        canonical(options.pages.map(path => ({ loc: `${site}${path}` }))),
+        canonical(contentUrls),
+        canonical(appEntries.map(entry => appEntry(entry, site))),
       ).filter(url => !excluded(url.loc, site, options.exclude))
       if (urls.length > sitemapUrlLimit) throw viteHubErrorDiagnostics.SEO_SITEMAP_TOO_LARGE({ count: urls.length, limit: sitemapUrlLimit })
       return new Response(renderSitemap(urls), {
