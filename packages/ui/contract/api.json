@@ -5303,13 +5303,17 @@
           "type": "[name: string]"
         }
       ],
-      "slots": [],
+      "slots": [
+        "icon"
+      ],
       "dataSlots": [],
       "rootDataSlots": [],
       "dataAttributes": [
         "data-used"
       ],
-      "types": []
+      "types": [
+        "ToolListSlots"
+      ]
     },
     {
       "name": "Trace",

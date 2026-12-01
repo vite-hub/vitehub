@@ -29,6 +29,10 @@ function schemaBlock(label: string, schema: AgentToolInspection["inputSchema"]) 
   ]);
 }
 
+export interface ToolListSlots {
+  icon?: (props: { name: string }) => VNode[];
+}
+
 export const ToolList = defineComponent({
   name: "ToolList",
   emits: {
@@ -46,7 +50,7 @@ export const ToolList = defineComponent({
       type: Array as PropType<readonly AgentToolInspection[]>,
     },
   },
-  slots: Object as SlotsType<{ icon?: (props: { name: string }) => VNode[] }>,
+  slots: Object as SlotsType<ToolListSlots>,
   setup(props, { emit, slots }) {
     const instance = getCurrentInstance();
     const toolIcon = ({ icon }: AgentToolInspection) => icon
