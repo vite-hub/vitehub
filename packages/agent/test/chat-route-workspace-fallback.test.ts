@@ -2,9 +2,10 @@ import { effectScope } from "vue"
 import { jsonSchema, tool } from "ai"
 import { MockLanguageModelV3 } from "ai/test"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { z } from "zod"
 
 import { defineChatCapability } from "../src/chat-trigger.ts"
-import { defineAgent, defineCapability } from "../src/index.ts"
+import { defineAgent, defineCapability, runAgent } from "../src/index.ts"
 import { createChannelChatRouteHandler } from "../src/server/internal.ts"
 import { useAgent, useChat } from "../src/vue.ts"
 
@@ -23,16 +24,30 @@ function streamOf(parts: LanguageModelV3StreamPart[]): ReadableStream<LanguageMo
   })
 }
 
-function toolLoopModel(toolNames: (step: number) => string = () => "lookup") {
-  let calls = 0
+function toolLoopModel(toolNames: (step: number) => string = () => "lookup", secondStepFinish: "stop" | "tool-calls" = "tool-calls") {
+  let streamCalls = 0
+  let toolLoopCalls = 0
   return new MockLanguageModelV3({
-    doGenerate: async () => ({ content: [{ text: "Fallback answer", type: "text" as const }], finishReason: { raw: "stop", unified: "stop" as const }, usage, warnings: [] }),
+    doGenerate: async ({ tools }) => {
+      if (!tools?.length) {
+        const text = secondStepFinish === "stop" ? '{"answer":"Fallback answer"}' : "Fallback answer"
+        return { content: [{ text, type: "text" }], finishReason: { raw: "stop", unified: "stop" }, usage, warnings: [] }
+      }
+      toolLoopCalls += 1
+      const finish = toolLoopCalls === 2 ? secondStepFinish : "tool-calls"
+      return {
+        content: [{ input: "{}", toolCallId: `call-${toolLoopCalls}`, toolName: toolNames(toolLoopCalls), type: "tool-call" }],
+        finishReason: { raw: finish, unified: finish },
+        usage,
+        warnings: [],
+      }
+    },
     doStream: async () => {
-      calls += 1
+      streamCalls += 1
       return {
         stream: streamOf([
           { type: "stream-start", warnings: [] },
-          { input: "{}", toolCallId: `call-${calls}`, toolName: toolNames(calls), type: "tool-call" },
+          { input: "{}", toolCallId: `call-${streamCalls}`, toolName: toolNames(streamCalls), type: "tool-call" },
           { finishReason: { raw: "tool_calls", unified: "tool-calls" }, type: "finish", usage },
         ]),
       }
@@ -68,13 +83,13 @@ function serveHandler(handler: ReturnType<typeof createChannelChatRouteHandler>)
 }
 
 describe("Agent chat route workspace fallback", () => {
-  it("streams the fallback answer to useChat() when a tool loop reaches its step limit", async () => {
-    const model = toolLoopModel()
+  it.each([undefined, "approved", "denied"] as const)("streams the fallback at the step limit with automatic decision %s", async (decision) => {
+    const model = toolLoopModel(step => step === 1 || !decision ? "lookup" : "publish")
     serveHandler(createChannelChatRouteHandler(
       // SAFETY: The minimal Agent definition exercises only the route's UI message stream.
       defineAgent({
         capabilities: [defineChatCapability(), lookupCapability()],
-        driver: { execution: { stepLimit: 2 }, model },
+        driver: { execution: { ...(decision ? { callSettings: { toolApproval: { publish: decision } } } : {}), stepLimit: 2 }, model },
       }) as never,
     ))
     const scope = effectScope()
@@ -108,5 +123,37 @@ describe("Agent chat route workspace fallback", () => {
     expect(chat.messages.value.at(-1)?.parts).not.toContainEqual(expect.objectContaining({ text: "Fallback answer" }))
     expect(model.doGenerateCalls).toHaveLength(0)
     scope.stop()
+  })
+})
+
+describe("Agent generate workspace fallback", () => {
+  it.each(["approved", "denied"] as const)("returns the fallback after an automatic %s decision", async (decision) => {
+    const model = toolLoopModel(step => step === 1 ? "lookup" : "publish")
+    const agent = defineAgent({
+      capabilities: [lookupCapability()],
+      driver: { execution: { callSettings: { toolApproval: { publish: decision } }, stepLimit: 2 }, model },
+      runtime: false,
+    })
+
+    const [error, result] = await runAgent(agent, { prompt: "Where is Posthog initialized?" })
+
+    expect(error).toBeUndefined()
+    expect(result?.text).toBe("Fallback answer")
+    expect(model.doGenerateCalls).toHaveLength(3)
+  })
+
+  it("does not synthesize or repair invalid native output while approval is pending", async () => {
+    const model = toolLoopModel(step => step === 1 ? "lookup" : "publish", "stop")
+    const agent = defineAgent({
+      capabilities: [lookupCapability()],
+      driver: { execution: { stepLimit: 2 }, model, output: { maxAttempts: 2, schema: z.object({ answer: z.string() }) } },
+      runtime: false,
+    })
+
+    const [error, result] = await runAgent(agent, { prompt: "Where is Posthog initialized?" })
+
+    expect(error).toMatchObject({ cause: { code: "AGENT_OUTPUT_INVALID_JSON" }, code: "AGENT_RUN_FAILED" })
+    expect(result).toBeUndefined()
+    expect(model.doGenerateCalls).toHaveLength(2)
   })
 })

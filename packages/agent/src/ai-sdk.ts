@@ -730,13 +730,13 @@ function workspaceFallbackTextEvents(text: string): unknown[] {
   ]
 }
 
-function hasToolApprovalRequest(value: unknown): boolean {
+function hasPendingToolApproval(value: unknown): boolean {
   const record = recordFrom(value)
   if (!record) return false
-  if (record.type === "tool-approval-request") return true
+  if (record.type === "tool-approval-request") return record.isAutomatic !== true
   return ["content", "steps"].some((key) => {
     const items = record[key]
-    return Array.isArray(items) && items.some(hasToolApprovalRequest)
+    return Array.isArray(items) && items.some(hasPendingToolApproval)
   })
 }
 
@@ -759,10 +759,10 @@ function withWorkspaceFallbackFullStream(
     let textAfterLastToolResult = ""
     const evidence: string[] = []
     let finishEvent: unknown
-    let approvalRequested = false
+    let approvalPending = false
 
     for await (const event of stream) {
-      if (hasToolApprovalRequest(event)) approvalRequested = true
+      approvalPending ||= hasPendingToolApproval(event)
       const eventText = streamEventText(event) || ""
       text += eventText
       textAfterLastToolResult += eventText
@@ -791,7 +791,7 @@ function withWorkspaceFallbackFullStream(
 
     const fallbackEvidence = evidence.length ? evidence : capturedEvidence?.() ?? []
     const hasFinalText = evidence.length ? textAfterLastToolResult.trim() : text.trim()
-    if ((hasFinalText && finishEventReason(finishEvent) !== "tool-calls") || fallbackEvidence.length === 0 || approvalRequested) {
+    if ((hasFinalText && finishEventReason(finishEvent) !== "tool-calls") || fallbackEvidence.length === 0 || approvalPending) {
       if (finishEvent) yield finishEvent
       return
     }
@@ -1758,7 +1758,9 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
           onStepEnd: usageCapture.onStepEnd,
         }
       }
+      let approvalPending = false
       const captureOriginalStep = async (event: unknown) => {
+        approvalPending ||= hasPendingToolApproval(event)
         await usageCapture.onStepEnd(event)
         fallbackCapture?.collect(event)
       }
@@ -1827,6 +1829,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         originalGenerated = generated
       }
       catch (error) {
+        if (approvalPending) return await normalizeNativeAgentOutputError(context.output, error)
         const failure = await nativeAgentOutputValidationFailure(context.output, error)
         const synthesized = failure && fallback.enabled && !failure.text.trim()
           // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
@@ -1843,7 +1846,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       finally {
         steering?.close()
       }
-      if (!repaired && fallback.enabled && !hasToolApprovalRequest(generated) && (generated.finishReason === "tool-calls" || !generated.text.trim() && hasToolResults(generated))) {
+      if (!repaired && fallback.enabled && !hasPendingToolApproval(generated) && (generated.finishReason === "tool-calls" || !generated.text.trim() && hasToolResults(generated))) {
         // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
         const synthesized = await synthesizeWorkspaceFallback(model as never, context, generated, fallback.maxToolResults, fallbackUsageCapture)
           // SAFETY: AI SDK adapter normalization establishes the asserted model and result contract.
