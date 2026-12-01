@@ -55,23 +55,38 @@ export function usesPostgres(config: ResolvedDBViteConfig) {
 }
 
 function postgresDriver(driver: string | undefined): DevPostgresDriver {
-  return driver === "node-postgres" ? "node-postgres" : "postgres"
+  return driver === "node-postgres" || driver === "drizzle-postgres" ? driver : "postgres"
 }
 
+const createFunctions = {
+  "drizzle-postgres": "createDrizzlePostgresDatabase",
+  "node-postgres": "createNodePostgresDatabase",
+  "postgres": "createPostgresDatabase",
+} as const satisfies Record<DevPostgresDriver, string>
+
+const runtimeModules = {
+  "drizzle-postgres": "runtime/drizzle-postgres",
+  "node-postgres": "runtime/node-postgres",
+  "postgres": "runtime/postgres",
+} as const satisfies Record<DevPostgresDriver, string>
+
+type PostgresRuntimeModule = (typeof runtimeModules)[DevPostgresDriver] | "runtime/pglite"
+
 function postgresCreateFunction(driver: DevPostgresDriver, dev: boolean) {
-  if (dev) return driver === "node-postgres" ? "createDevNodePostgresDatabase" : "createDevPostgresDatabase"
-  return driver === "node-postgres" ? "createNodePostgresDatabase" : "createPostgresDatabase"
+  const create = createFunctions[driver]
+  return dev ? create.replace(/^create/, "createDev") : create
 }
 
 /**
- * The imports of the Postgres runtime: postgres.js for the Postgres Databases without `driver`, and node-postgres for
- * `driver: "node-postgres"`. An app imports only the drivers that its Definitions use. In development, PGlite
- * loads on demand, so evaluating the bundled registry stays synchronous.
+ * The imports of the Postgres runtime: postgres.js for the Postgres Databases without `driver`, node-postgres for
+ * `driver: "node-postgres"`, and Drizzle's own driver for `driver: "drizzle-postgres"`. An app imports only the
+ * drivers that its Definitions use. In development, PGlite loads on demand, so evaluating the bundled registry stays
+ * synchronous.
  */
-export function renderPostgresRuntimeImports(config: ResolvedDBViteConfig, resolveModule: (module: "runtime/node-postgres" | "runtime/pglite" | "runtime/postgres") => string, dev = false): string[] {
+export function renderPostgresRuntimeImports(config: ResolvedDBViteConfig, resolveModule: (module: PostgresRuntimeModule) => string, dev = false): string[] {
   const drivers = new Set(config.databaseNames.filter(name => config.databases[name]?.dialect === "postgresql").map(name => postgresDriver(config.databases[name]!.driver)))
-  const ordered = (["postgres", "node-postgres"] as const).filter(driver => drivers.has(driver))
-  const imports = ordered.map(driver => `import { ${postgresCreateFunction(driver, false)} } from ${JSON.stringify(resolveModule(driver === "node-postgres" ? "runtime/node-postgres" : "runtime/postgres"))}`)
+  const ordered = (["postgres", "node-postgres", "drizzle-postgres"] as const).filter(driver => drivers.has(driver))
+  const imports = ordered.map(driver => `import { ${postgresCreateFunction(driver, false)} } from ${JSON.stringify(resolveModule(runtimeModules[driver]))}`)
   if (!dev || !ordered.length) return imports
   const pglite = JSON.stringify(resolveModule("runtime/pglite"))
   return [

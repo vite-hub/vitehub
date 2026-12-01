@@ -34,6 +34,12 @@ function choose(value: string | null): void {
   white-space: normal;
 }
 
+@media (pointer: coarse) {
+  .vitehub-link-kind [data-slot="segmented-control-item"] {
+    min-height: 2.75rem;
+  }
+}
+
 .vitehub-link-kind [data-slot="segmented-control-indicator"]:not([data-visible]) {
   visibility: hidden;
 }
