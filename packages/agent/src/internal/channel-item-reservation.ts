@@ -2,9 +2,12 @@ import { invariant } from "@vite-hub/internal/invariant"
 import type { AgentInvocationJournal } from "../invocations.ts"
 import type { AgentInput, AgentRuntimeConfig, AgentRuntimeContext } from "../types.ts"
 
+export const channelItemRetryFailure = Symbol("channelItemRetryFailure")
+export type RetryableChannelItemContext = { [channelItemRetryFailure]?: (error: unknown) => boolean }
+
 type ReserveAgentChannelItem = <TRuntimeConfig extends AgentRuntimeConfig>(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
-  context: AgentRuntimeContext<TRuntimeConfig>,
+  context: AgentRuntimeContext<TRuntimeConfig> & RetryableChannelItemContext,
 ) => Promise<AgentInvocationJournal<TRuntimeConfig> | undefined>
 
 let reserve: ReserveAgentChannelItem | undefined

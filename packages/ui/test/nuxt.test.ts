@@ -22,7 +22,7 @@ describe("ViteHub UI Nuxt module", () => {
           dev: false,
           devtools: { enabled: false },
           telemetry: false,
-          modules: [[viteHubUI, { defaults: { messageScroller: { edgeThreshold: 12 } } }]],
+          modules: [[viteHubUI, { motion: { press: "opt-in" } }]],
         },
         ready: false,
       });
@@ -35,7 +35,7 @@ describe("ViteHub UI Nuxt module", () => {
         expect.arrayContaining([expect.stringMatching(/\/dist\/styles\.css$/)]),
       );
       expect(nuxt.options.runtimeConfig.public.viteHubUI).toMatchObject({
-        defaults: { messageScroller: { edgeThreshold: 12 } },
+        motion: { press: "opt-in" },
       });
       expect(
         nuxt.options.plugins.some((plugin) =>
