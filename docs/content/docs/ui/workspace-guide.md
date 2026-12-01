@@ -8,7 +8,7 @@ icon: i-lucide-book-open-text
 
 A lesson shows its text next to the code. These parts make that text: `WorkspaceGuide` is the guide pane with Back and Next at the bottom, `WorkspaceSteps` is the steps menu for the bar, `WorkspaceTask` is the task box of a step, `WorkspaceFileLink` opens a file in the editor, and `WorkspaceIssues` lists the problems of the last render. Put them in the slots of `WorkspaceShell` with the `guide-top` or `guide-side` layout.
 
-::example{name="WorkspaceGuideExample" height=24}
+::example{name="WorkspaceGuideExample" kit height=24}
 ::
 
 ## Installation
@@ -51,28 +51,28 @@ const step = ref(0);
 
 `WorkspaceSteps` shows the current step as a menu of every step, the position, and Previous and Next buttons. Pick a step in the menu to go to it.
 
-::example{name="WorkspaceStepsExample" height=8}
+::example{name="WorkspaceStepsExample" kit height=8}
 ::
 
 ### Task
 
 `WorkspaceTask` is the box under the text that tells the reader what to do next.
 
-::example{name="WorkspaceTaskExample" height=8}
+::example{name="WorkspaceTaskExample" kit height=8}
 ::
 
 ### File links
 
 `WorkspaceFileLink` shows the name of a file and opens its path in the editor. The workspace gives the opener with `provideWorkspaceFileOpener({ show })`, and every link under it calls `show(path)`. The link also emits `open`, so a page without an opener can listen to it.
 
-::example{name="WorkspaceFileLinkExample" height=8}
+::example{name="WorkspaceFileLinkExample" kit height=8}
 ::
 
 ### Issues
 
 `WorkspaceIssues` lists the issues of the last render, each with its line when it has one. An issue with a `file` shows `file:line` as a button that emits `show` with the path, and `Workspace` opens that file. The Issues tab of `render()` shows it. Without issues it hides, or shows the `empty` text.
 
-::example{name="WorkspaceIssuesExample" height=12}
+::example{name="WorkspaceIssuesExample" kit height=12}
 ::
 
 ## Accessibility
