@@ -37,6 +37,8 @@ for (const name of requested) {
 export const selectedTemplates = templates.filter(template => requested.length === 0 || requested.includes(template.name))
 export const selectedMode: Mode = parse(picklist(modes), process.env.VITEHUB_TEMPLATE_MODE || "dev")
 
+export const templateEnv: Record<string, Record<string, string>> = {}
+
 const ports: Record<string, number> = { agent: 29642, dashboard: 29641, jobs: 29643 }
 
 async function portIsFree(port: number) {
@@ -190,19 +192,19 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
   await waitForFreePort(port)
   const origin = `http://127.0.0.1:${port}`
 
-  const claim = template.name === "dashboard" ? dashboardClaim : undefined
+  const env = { VITEHUB_SECRET: productionSecret, ...template.name === "dashboard" ? { VITEHUB_ADMIN_CLAIM: dashboardClaim } : {}, ...templateEnv[template.name] }
   if (mode === "vercel") {
     await nuxtBuild(template.dir, "vercel")
     if (hasDatabase(template)) await vitehub(template, ["database", "migrate"])
-    const blob = await startVercelBlobEmulator()
+    const blob = process.env.VERCEL_BLOB_API_URL && template.name === "agent" ? undefined : await startVercelBlobEmulator()
     const bridge = await createVercelBridge({
-      env: { BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_templates_local", VERCEL_BLOB_API_URL: `${blob.url}/api/blob`, VITEHUB_SECRET: productionSecret, ...claim ? { VITEHUB_ADMIN_CLAIM: claim } : {} },
+      env: { ...blob ? { BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_templates_local", VERCEL_BLOB_API_URL: `${blob.url}/api/blob` } : {}, ...env },
       outputDir: join(template.dir, ".vercel/output"),
       port,
     })
     return { logs: () => "", origin, stop: async () => {
       await bridge.close()
-      await blob.close()
+      await blob?.close()
     } }
   }
 
@@ -212,22 +214,24 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
       await nuxt(template, ["prepare"])
       await vitehub(template, ["database", "migrate"])
     }
-    server = spawnServer(join(template.dir, "node_modules/.bin/nuxt"), ["dev", "--no-fork", "--host", "127.0.0.1", "--port", String(port)], template.dir, { VITEHUB_SECRET: productionSecret, ...claim ? { VITEHUB_ADMIN_CLAIM: claim } : {} })
+    server = spawnServer(join(template.dir, "node_modules/.bin/nuxt"), ["dev", "--no-fork", "--host", "127.0.0.1", "--port", String(port)], template.dir, env)
   }
   else if (mode === "cloudflare") {
     if (hasDatabase(template)) await writePlaceholderProvisionState(template)
     await nuxtBuild(template.dir, "cloudflare_module")
     if (hasDatabase(template)) await applyLocalD1Migrations(template)
-    server = spawnServer(join(repoRoot, "node_modules/.bin/wrangler"), ["dev", "--config", ".output/server/wrangler.json", "--persist-to", ".wrangler/state", "--ip", "127.0.0.1", "--port", String(port), "--local", "--var", `VITEHUB_SECRET:${productionSecret}`, ...claim ? ["--var", `VITEHUB_ADMIN_CLAIM:${claim}`] : [], "--show-interactive-dev-session=false"], template.dir)
+    server = spawnServer(join(repoRoot, "node_modules/.bin/wrangler"), ["dev", "--config", ".output/server/wrangler.json", "--persist-to", ".wrangler/state", "--ip", "127.0.0.1", "--port", String(port), "--local", ...Object.entries(env).flatMap(([name, value]) => ["--var", `${name}:${value}`]), "--show-interactive-dev-session=false"], template.dir)
   }
   else {
     const image = `vitehub-template-${template.name}:test`
     const container = `vitehub-template-${template.name}-${port}`
     await nuxtBuild(template.dir, "node-server")
     await run("docker", ["build", "--tag", image, template.dir], template.dir)
-    const volume = hasDatabase(template) ? ["--volume", `${join(template.dir, ".vitehub/data")}:/app/.vitehub/data`] : []
-    if (hasDatabase(template)) await vitehub(template, ["database", "migrate"])
-    const docker = spawnServer("docker", ["run", "--rm", "--name", container, "--publish", `127.0.0.1:${port}:3000`, "--env", `VITEHUB_SECRET=${productionSecret}`, ...claim ? ["--env", `VITEHUB_ADMIN_CLAIM=${claim}`] : [], ...volume, image], template.dir)
+    const isAgent = template.name === "agent"
+    const volume = !isAgent && hasDatabase(template) ? ["--volume", `${join(template.dir, ".vitehub/data")}:/app/.vitehub/data`] : []
+    if (!isAgent && hasDatabase(template)) await vitehub(template, ["database", "migrate"])
+    const network = isAgent ? ["--network", "host", "--env", "HOST=127.0.0.1", "--env", `PORT=${port}`] : ["--publish", `127.0.0.1:${port}:3000`]
+    const docker = spawnServer("docker", ["run", "--rm", "--name", container, ...network, ...Object.entries(env).flatMap(([name, value]) => ["--env", `${name}=${value}`]), ...volume, image], template.dir)
     server = { ...docker, stop: async () => {
       await run("docker", ["rm", "--force", container], template.dir).catch(() => undefined)
       await docker.stop()
