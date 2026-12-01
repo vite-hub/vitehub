@@ -18,14 +18,15 @@ import { copyD1MigrationFiles } from "./internal/d1-migrations.ts"
 import { libsqlStartupRule } from "./internal/bundle-startup.ts"
 import { getDatabaseNuxtProvisionStateKey } from "./provision.ts"
 import { renderDatabaseRuntimeModule } from "./internal/runtime-module.ts"
-import { pgliteDatabases, renderPostgresDatabaseExpression, renderPostgresRuntimeImports } from "./internal/runtime-config-expression.ts"
+import { pgliteDatabases, renderPostgresDatabaseExpression, renderPostgresRuntimeImports, usesPostgres } from "./internal/runtime-config-expression.ts"
 import { renderNuxtContentDatabasePlugin, resolveNuxtContentDatabase, type NuxtContentDatabase } from "./internal/nuxt-content.ts"
 import { generatedDatabaseTypesFile, removeGeneratedDatabaseTypes, renderContributionImport, renderContributionRelationsImport, renderMergedRelations, writeGeneratedDatabaseArtifacts } from "./internal/generated.ts"
 import { resolveSourceImport } from "./internal/source-dependencies.ts"
 import { assertDistinctLoadedSchemas, loadContributedDatabaseSchema, loadDefinitionSchemas, mergeLoadedSchemas } from "./internal/schema-tables.ts"
 import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
+import { assertDrizzlePostgresHost, drizzlePostgresDatabases, installDrizzlePostgresTransport } from "./internal/drizzle-postgres.ts"
 import { collectDatabaseContributions, describeDatabaseContribution } from "./contributions.ts"
-import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, hasRemoteDefinitionRuntime, unsetConnectionUrlEnv, usesD1HttpOnly, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
+import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, hasRemoteDefinitionRuntime, unsetConnectionUrlEnv, usesD1HttpOnly, usesLongRunningServerEntry, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
 import { assertMigrateOnStartSupported, migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases, type MigrateOnStartSettings } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy, type MigrateOnDeployNitro } from "./internal/migrate-on-deploy.ts"
 import { resolveConfigValue, withConfigValueFallback } from "./config-value.ts"
@@ -317,6 +318,8 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           const pglite = building && runtime ? pgliteDatabases(runtime) : []
           if (pglite.length) throw databaseErrorDiagnostics.DATABASE_PGLITE_IN_BUILD({ databases: pglite })
           if (building && runtime) await assertContributedTablesGenerated(runtime, { alias: nuxtOptions.alias })
+          if (building && runtime) installNitroDrizzlePostgresHostCheck(config, runtime)
+          if (runtime) installDrizzlePostgresTransport(config, runtime)
           if (building && provider === "cloudflare") {
             assertDistinctNuxtD1Bindings(runtime, d1, config)
             // Without a D1 resource, the Vite build removes the hosted runtime and Nitro cannot load the
@@ -365,6 +368,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
             // Nuxt CLI clears buildDir after nitro:config, before compiling the generated runtime.
             const localRuntime = await installNitroLocalDatabaseRuntime(config, root, provisionRoot, resolve(root, ".vitehub"), runtimeOptions, serverDirs, d1, contributions, migratesOnStart ? runtime : undefined)
             if (migrateOnStart && migratesOnStart && localRuntime) await installNitroMigrateOnStart(config, root, localRuntime, migrateOnStart, startDatabases, { localDatabases: localStartDatabases })
+            if (localRuntime && usesPostgres(localRuntime)) installNitroPostgresShutdown(config)
           }
           else if (nodeD1Http && migrateOnStart && migratesOnStart) await installNitroMigrateOnStart(config, root, nodeD1Http, migrateOnStart, startDatabases, { localDatabases: localStartDatabases })
           // The D1 bindings whose migrations the build copies into the server output.
@@ -824,6 +828,14 @@ function resolveNitroHostingProvider(config: Record<string, unknown>, nuxtOption
   return host === "node" ? undefined : host
 }
 
+// Nitro resolves the preset, with host autodetection, after this hook. A Nitro module sees the final host.
+function installNitroDrizzlePostgresHostCheck(config: Record<string, unknown>, runtime: ResolvedDBViteConfig) {
+  if (!drizzlePostgresDatabases(runtime).length) return
+  const modules = Array.isArray(config.modules) ? [...config.modules] : []
+  modules.push(({ options }: { options: Record<string, unknown> }) => assertDrizzlePostgresHost(runtime, resolveHost({ nitro: options })))
+  config.modules = modules
+}
+
 function installNitroVercelDatabase(config: Record<string, unknown>, root: string, runtime: ResolvedDBViteConfig, contributions: CollectedDatabaseContributions, building: boolean, migrateOnStart: MigrateOnStartSettings | undefined) {
   const modules = Array.isArray(config.modules) ? [...config.modules] : []
   modules.push(async ({ options }: { options: Record<string, unknown> }) => {
@@ -934,6 +946,17 @@ async function installNitroMigrateOnStart(config: Record<string, unknown>, root:
     await writeFileIfChanged(file, plugin)
     const plugins = nitro.options.plugins ??= []
     if (!plugins.includes(file)) plugins.push(file)
+  })
+  config.modules = modules
+}
+
+function installNitroPostgresShutdown(config: Record<string, unknown>) {
+  const plugin = resolve(databaseRuntimeDir, "postgres-shutdown.js")
+  const modules = Array.isArray(config.modules) ? [...config.modules] : []
+  modules.push((nitro: { options: { dev?: boolean, entry?: string, plugins?: string[], preset?: string } }) => {
+    if (!usesLongRunningServerEntry(nitro.options)) return
+    const plugins = nitro.options.plugins ??= []
+    if (!plugins.includes(plugin)) plugins.push(plugin)
   })
   config.modules = modules
 }
