@@ -57,6 +57,8 @@ export interface McpEvalSample {
   mcpMs: number
 }
 
+export type McpEvalSavedSample = Omit<McpEvalSample, "ms" | "mcpMs"> & Partial<Pick<McpEvalSample, "ms" | "mcpMs">>
+
 export interface McpEvalCaseResult {
   id: string
   kind: McpEvalCase["kind"]
@@ -244,12 +246,14 @@ function signed(value: number): string {
 }
 
 function sizeSection(size: McpEvalSize, base: McpEvalSize | undefined): string[] {
-  const names = [...new Set([...Object.keys(size.tools), ...Object.keys(base?.tools ?? {})])]
-    .toSorted((a, b) => (size.tools[b] ?? 0) - (size.tools[a] ?? 0) || a.localeCompare(b))
+  const currentTools = new Map(Object.entries(size.tools))
+  const baselineTools = new Map(Object.entries(base?.tools ?? {}))
+  const names = [...new Set([...currentTools.keys(), ...baselineTools.keys()])]
+    .toSorted((a, b) => (currentTools.get(b) ?? 0) - (currentTools.get(a) ?? 0) || a.localeCompare(b))
   const rows: Array<[string, number | undefined, number | undefined]> = [
     ["Total", size.chars, base?.chars],
     ["Server instructions", size.instructionsChars, base?.instructionsChars],
-    ...names.map((name): [string, number | undefined, number | undefined] => [`\`${name}\``, size.tools[name], base?.tools[name]]),
+    ...names.map((name): [string, number | undefined, number | undefined] => [`\`${name}\``, currentTools.get(name), baselineTools.get(name)]),
   ]
   const cell = (now: number | undefined) => now === undefined ? "removed" : now.toLocaleString("en-US")
   const delta = (now: number | undefined, before: number | undefined) => now === undefined ? signed(-(before ?? 0)) : before === undefined ? "new" : signed(now - before)
@@ -364,12 +368,12 @@ function seconds(ms: number): string {
 }
 
 /** Reads the `run.json` and `results.jsonl` that a model run wrote to its `--out` folder. */
-export async function readMcpEvalRun(dir: string): Promise<{ run: McpEvalRun, samples: McpEvalSample[] }> {
+export async function readMcpEvalRun(dir: string): Promise<{ run: McpEvalRun, samples: McpEvalSavedSample[] }> {
   const read = await readBaseline(join(dir, "run.json"))
   if ("problem" in read) throw mcpErrorDiagnostics.MCP_EVAL_RUN_INVALID({ message: read.problem })
   if (!("run" in read)) throw mcpErrorDiagnostics.MCP_EVAL_RUN_INVALID({ message: `${dir}/run.json is a size.json, not the run.json of a model run.` })
   const lines = (await readFile(join(dir, "results.jsonl"), "utf8")).split("\n").filter(line => line.trim())
-  const samples: McpEvalSample[] = []
+  const samples: McpEvalSavedSample[] = []
   for (const [index, line] of lines.entries()) {
     const sample: unknown = JSON.parse(line)
     if (!isSample(sample)) throw mcpErrorDiagnostics.MCP_EVAL_RUN_INVALID({ message: `${dir}/results.jsonl: line ${index + 1} is not a sample of an MCP eval run.` })
@@ -378,9 +382,10 @@ export async function readMcpEvalRun(dir: string): Promise<{ run: McpEvalRun, sa
   return { run: read.run, samples }
 }
 
-function isSample(value: unknown): value is McpEvalSample {
+function isSample(value: unknown): value is McpEvalSavedSample {
   return isRecord(value) && typeof value.id === "string" && typeof value.sample === "number" && typeof value.pass === "boolean"
-    && Array.isArray(value.calls) && Array.isArray(value.steps) && isRecord(value.usage) && typeof value.ms === "number" && typeof value.mcpMs === "number"
+    && Array.isArray(value.calls) && Array.isArray(value.steps) && isRecord(value.usage)
+    && (value.ms === undefined || typeof value.ms === "number") && (value.mcpMs === undefined || typeof value.mcpMs === "number")
 }
 
 /**
@@ -432,7 +437,8 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
     printList("Problems", report.problems)
     const base = baseline && "run" in baseline ? { path: flags.baseline ?? "", run: baseline.run } : undefined
     const surfaceChanged = base !== undefined && base.run.surface !== surface
-    const size = measureSize(toolList.tools, client.instructions, surface)
+    const mcpTools = client.toolsFromDefinitions(toolList)
+    const size = await measureSize(mcpTools, client.instructions, surface)
     report.size = size
     const baseSize = baseline && "size" in baseline ? baseline.size : base?.run.size
     const sizeLines = sizeSection(size, baseSize)
@@ -475,7 +481,6 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
     printList("Baseline warnings", warnings)
 
     const readOnly = new Set(toolList.tools.filter(tool => tool.annotations?.readOnlyHint === true).map(tool => tool.name))
-    const mcpTools = client.toolsFromDefinitions(toolList)
     const system = [options.system, client.instructions].filter(Boolean).join("\n\n") || undefined
     const outDir = resolve(flags.out ?? join(".data/mcp-eval", new Date().toISOString().replace(/[:.]/g, "-")))
     await mkdir(outDir, { recursive: true })
@@ -485,6 +490,7 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
     report.outDir = outDir
 
     let spent = 0
+    let fixedTokens: number | undefined
     const runCases: McpEvalRunCase[] = []
     let stopped: string | undefined
     const overBudget = (tokens: number) => flags.maxTokens !== undefined && tokens > flags.maxTokens
@@ -495,7 +501,7 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
     const runSample = async (testCase: McpEvalCase, sample: number): Promise<McpEvalSample> => {
       const results = new Map<string, Omit<McpEvalCall, "tool" | "args">>()
       const intervals: Array<[number, number]> = []
-      const tools: ToolSet = {}
+      const tools: ToolSet = Object.create(null)
       for (const [name, tool] of Object.entries(mcpTools)) {
         tools[name] = {
           ...tool,
@@ -542,6 +548,10 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
         const result = await generateText({
           model, system, prompt: testCase.prompt, tools, stopWhen,
           onStepEnd: (step) => {
+            const inputTokens = step.usage.inputTokens
+            if (row.steps.length === 0 && inputTokens !== undefined) {
+              fixedTokens = Math.min(fixedTokens ?? inputTokens, inputTokens)
+            }
             const calls: McpEvalCall[] = step.toolCalls.map(call => ({
               tool: call.toolName,
               args: call.input,
@@ -607,7 +617,6 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
     }
     if (base) report.baseline = { stale: [], regressions, warnings }
     const samples = report.cases.flatMap(result => result.samples)
-    const firstSteps = samples.flatMap(sample => sample.steps.slice(0, 1).map(step => step.usage.input))
     const run: McpEvalRun = {
       version: 1,
       server: url,
@@ -619,7 +628,7 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
       cases: runCases,
       usage: sumUsage(samples.map(sample => sample.usage)),
       toolCalls: samples.reduce((total, sample) => total + sample.calls.length, 0),
-      ...(firstSteps.length ? { fixedTokens: Math.min(...firstSteps) } : {}),
+      ...(fixedTokens !== undefined ? { fixedTokens } : {}),
       size,
     }
     report.run = run

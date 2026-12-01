@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { MockLanguageModelV4 } from "ai/test"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 import { z } from "zod"
 
 import { readMcpEvalRun, runMcpEval } from "../src/eval.ts"
@@ -35,6 +35,7 @@ const handler = createMcpHandler({
         return "deleted"
       },
     }),
+    toString: defineMcpTool({ description: "Show the docs name.", handler: () => "docs" }),
   },
 })
 
@@ -170,7 +171,7 @@ describe("runMcpEval", () => {
     expect(rows[2].checks).toEqual([{ name: "maxCalls", pass: false, reason: "2 call(s), the limit is 0." }])
 
     const tools = JSON.parse(await readFile(join(out, "tools.json"), "utf8"))
-    expect(tools.tools.map((tool: { name: string }) => tool.name)).toEqual(["search-docs", "delete-page"])
+    expect(tools.tools.map((tool: { name: string }) => tool.name)).toEqual(["search-docs", "delete-page", "toString"])
     const summary = await readFile(join(out, "summary.md"), "utf8")
     expect(summary).toContain("| queue-retries | bad | 2 | 100% | pass |")
     expect(summary).toContain("| control | 0 | 1 | 0 | 0 |")
@@ -211,29 +212,75 @@ describe("runMcpEval", () => {
   })
 
   it("writes size.json with the characters the model reads, and compares a dry run with it", async () => {
-    await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: docsModel() }, argv: ["--out", out, "--case", "queue-retries", "--samples", "1"] })
+    const model = docsModel()
+    await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: model }, argv: ["--out", out, "--case", "queue-retries", "--samples", "1"] })
     const size: McpEvalSize = JSON.parse(await readFile(join(out, "size.json"), "utf8"))
     const { run } = await readMcpEvalRun(out)
 
     expect(size.instructionsChars).toBe("Search the docs before you answer.".length)
-    expect(Object.keys(size.tools)).toEqual(["search-docs", "delete-page"])
-    expect(size.chars).toBe(size.instructionsChars + size.tools["search-docs"]! + size.tools["delete-page"]!)
+    const modelTools = model.doGenerateCalls[0]?.tools?.filter(tool => tool.type === "function") ?? []
+    expect(modelTools.map(tool => tool.name)).toEqual(["search-docs", "delete-page", "toString"])
+    expect(size.tools).toEqual(Object.fromEntries(modelTools.map(tool => [tool.name, tool.name.length + (tool.description?.length ?? 0) + JSON.stringify(tool.inputSchema).length])))
+    expect(size.chars).toBe(size.instructionsChars + Object.values(size.tools).reduce((total, chars) => total + chars, 0))
     expect(run.size).toEqual(size)
     expect(await readFile(join(out, "summary.md"), "utf8")).toContain(`| Total | ${size.chars} |`)
 
     const baseline = join(out, "size-baseline.json")
-    await writeFile(baseline, JSON.stringify({ ...size, surface: "0".repeat(64), chars: size.chars + 10, tools: { ...size.tools, "search-docs": size.tools["search-docs"]! + 10, "old-tool": 40 } }))
+    const baselineTools = new Map(Object.entries(size.tools))
+    const added = baselineTools.get("toString")!
+    baselineTools.delete("toString")
+    baselineTools.set("search-docs", size.tools["search-docs"]! + 10)
+    baselineTools.set("constructor", 40)
+    await writeFile(baseline, JSON.stringify({ ...size, surface: "0".repeat(64), chars: size.chars + 50 - added, tools: Object.fromEntries(baselineTools) }))
     const dry = join(out, "dry")
-    const model = docsModel()
-    const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: model }, argv: ["--dry-run", "--baseline", baseline, "--out", dry] })
+    const dryModel = docsModel()
+    const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: dryModel }, argv: ["--dry-run", "--baseline", baseline, "--out", dry] })
     const summary = await readFile(join(dry, "summary.md"), "utf8")
 
-    expect(model.doGenerateCalls).toHaveLength(0)
+    expect(dryModel.doGenerateCalls).toHaveLength(0)
     expect(report.exitCode).toBe(0)
     expect(JSON.parse(await readFile(join(dry, "size.json"), "utf8"))).toEqual(size)
-    expect(summary).toContain(`| Total | ${size.chars} | -10 |`)
     expect(summary).toContain(`| \`search-docs\` | ${size.tools["search-docs"]} | -10 |`)
-    expect(summary).toContain("| `old-tool` | removed | -40 |")
+    expect(summary).toContain(`| \`toString\` | ${added} | new |`)
+    expect(summary).toContain("| `constructor` | removed | -40 |")
+  })
+
+  it("reads a version 1 run written before sample timing", async () => {
+    const sample = {
+      id: "say-hello", kind: "control", model: "mock", sample: 1, pass: true, checks: [], calls: [],
+      finalText: "Hello", usage: { input: 100, output: 10 }, steps: [{ calls: [], usage: { input: 100, output: 10 } }],
+    }
+    const run: McpEvalRun = {
+      version: 1, server: "https://docs.example.com/mcp", surface: "surface", model: "mock",
+      date: "2026-01-01T00:00:00Z", cases: [], usage: sample.usage, toolCalls: 0,
+    }
+    await writeFile(join(out, "run.json"), JSON.stringify(run))
+    await writeFile(join(out, "results.jsonl"), `${JSON.stringify(sample)}\n`)
+
+    const saved = await readMcpEvalRun(out)
+    expect(saved).toEqual({ run, samples: [sample] })
+    expectTypeOf(saved.samples[0]!).toMatchTypeOf<{ ms?: number, mcpMs?: number }>()
+    expectTypeOf(saved.samples[0]!.ms).toEqualTypeOf<number | undefined>()
+    expectTypeOf(saved.samples[0]!.mcpMs).toEqualTypeOf<number | undefined>()
+  })
+
+  it.each([
+    { counts: [100, undefined], expected: 100 },
+    { counts: [undefined, undefined], expected: undefined },
+    { counts: [100, 0], expected: 0 },
+  ])("uses only reported first-step counts for fixedTokens: $counts", async ({ counts, expected }) => {
+    const model = new MockLanguageModelV4({
+      doGenerate: counts.map(total => ({
+        content: [{ type: "text", text: "Hello" }], finishReason: { unified: "stop", raw: "stop" },
+        usage: { ...usage, inputTokens: { ...usage.inputTokens, total } }, warnings: [],
+      })),
+    })
+    const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: model }, argv: ["--out", out, "--case", "say-hello", "--samples", "2"] })
+
+    expect(report.exitCode).toBe(0)
+    const { run } = await readMcpEvalRun(out)
+    if (expected === undefined) expect(run).not.toHaveProperty("fixedTokens")
+    else expect(run.fixedTokens).toBe(expected)
   })
 
   it("runs the chosen case with a fixed number of samples", async () => {

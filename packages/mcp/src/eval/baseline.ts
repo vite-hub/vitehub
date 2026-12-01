@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
 
+import { asSchema, type ToolSet } from "ai"
+
 import type { McpEvalCase, McpEvalCaseKind, McpEvalCaseStatus } from "./grade.ts"
 
 export interface McpEvalRunCase {
@@ -50,14 +52,12 @@ export interface McpEvalSize {
   tools: Record<string, number>
 }
 
-interface SizedTool {
-  name: string
-  description?: string
-  inputSchema?: unknown
-}
-
-export function measureSize(tools: SizedTool[], instructions: string | undefined, surface: string): McpEvalSize {
-  const sizes = Object.fromEntries(tools.map(tool => [tool.name, tool.name.length + (tool.description?.length ?? 0) + JSON.stringify(tool.inputSchema ?? {}).length]))
+export async function measureSize(tools: ToolSet, instructions: string | undefined, surface: string): Promise<McpEvalSize> {
+  const sizes = Object.fromEntries(await Promise.all(Object.entries(tools).map(async ([name, tool]) => {
+    const schema = await asSchema(tool.inputSchema).jsonSchema
+    const descriptionChars = typeof tool.description === "string" ? tool.description.length : 0
+    return [name, name.length + descriptionChars + JSON.stringify(schema).length] as const
+  })))
   const instructionsChars = instructions?.length ?? 0
   return { version: 1, surface, chars: instructionsChars + Object.values(sizes).reduce((total, chars) => total + chars, 0), instructionsChars, tools: sizes }
 }
