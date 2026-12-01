@@ -3,7 +3,7 @@ import { posix } from "node:path"
 import { createJustBashDriver } from "../providers/just-bash.ts"
 import { createShellRuntime } from "../runtime/session.ts"
 import { analyzeWorkspaceInspectionCommand } from "./command-analysis.ts"
-import { workspaceMountPoint } from "./filesystem.ts"
+import { devNullPath, workspaceMountPoint } from "./filesystem.ts"
 import { cleanWorkspaceShellPath } from "./path.ts"
 
 import type { ShellDriver, ShellObservation } from "../runtime/types.ts"
@@ -237,7 +237,9 @@ async function preflightMissingWorkspacePath(command: string, segments: Workspac
       throwIfAborted(signal)
       for (const path of segment.paths) {
         if (!isConcreteWorkspacePath(path)) continue
-        const resolvedPath = resolveWorkspaceShellPath(segmentCwd, path)
+        const absolutePath = resolvedWorkspaceCwd(segmentCwd, path)
+        if (posix.normalize(absolutePath) === devNullPath) continue
+        const resolvedPath = cleanWorkspaceShellPath(absolutePath)
         const exists = await fs.exists(resolvedPath)
         throwIfAborted(signal)
         if (exists) continue

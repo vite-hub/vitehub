@@ -26,7 +26,7 @@ export interface WorkspaceShellFileSystem extends IFileSystem {
 }
 
 export const workspaceMountPoint = "/workspace"
-const devNullPath = "/dev/null"
+export const devNullPath = "/dev/null"
 
 interface DirentEntry {
   name: string
