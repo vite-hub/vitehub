@@ -112,3 +112,16 @@ it("keeps UTC time when replacing a date segment", async () => {
     wrapper.unmount()
   }
 })
+
+it("keeps six week rows in the date calendar, as Nuxt UI's calendar did", async () => {
+  const wrapper = mount(ConsoleSchemaDateInput, { props: { id: "day", kind: "date", label: "Day", modelValue: "2026-02-10" }, attachTo: document.body })
+  try {
+    await wrapper.get<HTMLButtonElement>('[aria-label="Pick day from a calendar"]').trigger("click")
+    await nextTick()
+    const grid = document.querySelector<HTMLElement>("[data-console=calendar-grid]")
+    expect(grid).not.toBeNull()
+    expect(grid!.querySelectorAll("tbody tr")).toHaveLength(6)
+  } finally {
+    wrapper.unmount()
+  }
+})
