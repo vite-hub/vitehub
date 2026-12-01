@@ -17,6 +17,8 @@ export interface FormField {
   label: string
   description?: string
   required: boolean
+  /** Keep an empty text control when the UI allows it but the schema needs the key. */
+  preserveEmptyText?: true
   format?: "email" | "uri" | "date" | "date-time"
   /** The values of a choice, with their type. */
   options?: readonly (string | number)[]
@@ -155,7 +157,8 @@ function fromValibot(root: SchemaNode): { fields: FormField[], problems: FieldPr
     }
     else if (node.type === "string") {
       const format = action("email") ? "email" : action("url") ? "uri" : action("iso_date") ? "date" : action("iso_timestamp") ? "date-time" : undefined
-      fields.push({ ...base, type: "string", ...optional({ format, minLength: requirement("min_length"), maxLength: requirement("max_length") }) })
+      const preserveEmptyText = !required && entry.type !== "optional" && entry.type !== "exact_optional" && entry.type !== "nullish"
+      fields.push({ ...base, type: "string", ...(preserveEmptyText ? { preserveEmptyText: true } : {}), ...optional({ format, minLength: requirement("min_length"), maxLength: requirement("max_length") }) })
     }
     else problems.push({ field: name, found: valibotKinds[node.type] ?? `a ${node.type} schema` })
   }
@@ -201,7 +204,7 @@ export function formFields(source: FormSource): FormField[] {
 
 /**
  * The value of a control, which is text, as the type of its field. `undefined` leaves the field out: an empty number,
- * choice, or optional text. An empty required text stays `""`, so the schema checks it.
+ * choice, or text whose key can be left out. Text that needs a key stays `""` when empty.
  */
 export function decodeFieldValue(field: FormField, value: unknown): unknown {
   if (field.type === "boolean") {
@@ -214,7 +217,7 @@ export function decodeFieldValue(field: FormField, value: unknown): unknown {
     return option === undefined && value === "" ? undefined : option ?? value
   }
   if (field.type === "number" || field.type === "integer") return value === "" ? undefined : Number(value)
-  return value === "" && !field.required ? undefined : value
+  return value === "" && !field.required && !field.preserveEmptyText ? undefined : value
 }
 
 /**

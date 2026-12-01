@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { z } from "zod"
 
 import { createMemoryFormsStore, defineForm, handleFormRequest } from "../src/index.ts"
+import { readChatModal } from "../src/surfaces.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 
@@ -30,5 +31,22 @@ describe("native posts: empty optional text (#5947)", () => {
 
   it.each(Object.entries(schemas))("keeps an empty required string with %s", async (_vendor, schema) => {
     expect(await nativePost(schema, new URLSearchParams({ name: "" }))).toEqual({ status: 201, data: { name: "" } })
+  })
+
+  it("keeps empty Valibot text when the outer wrapper requires the key", async () => {
+    const schema = v.object({ nullable: v.nullable(v.optional(v.string())), undefinedable: v.undefinedable(v.string()) })
+    const data = { nullable: "", undefinedable: "" }
+    expect(await nativePost(schema, new URLSearchParams(data))).toEqual({ status: 201, data })
+    expect(await readChatModal(schema, data)).toEqual([undefined, data])
+  })
+
+  it("omits empty Valibot text when the outer wrapper allows omission", async () => {
+    const schema = v.object({
+      name: v.string(),
+      note: v.optional(v.nullable(v.string())),
+      site: v.nullish(v.pipe(v.string(), v.url())),
+      email: v.exactOptional(v.pipe(v.string(), v.email())),
+    })
+    expect(await nativePost(schema, new URLSearchParams({ name: "Ada", note: "", site: "", email: "" }))).toEqual({ status: 201, data: { name: "Ada" } })
   })
 })
