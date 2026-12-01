@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { ref } from "vue";
 import { WorkspaceBar, WorkspaceStart, type WorkspaceExample } from "@vite-hub/ui/workspace";
 
@@ -16,7 +17,7 @@ const picked = ref<string>();
     <WorkspaceStart v-if="!picked" :examples @pick="picked = $event" />
     <div v-else class="flex items-center gap-3 p-4 text-sm text-muted">
       The {{ picked }} example is open.
-      <UButton color="neutral" variant="outline" size="sm" label="Show the start screen" @click="picked = undefined" />
+      <Button data-variant="outline" data-size="sm" @click="picked = undefined">Show the start screen</Button>
     </div>
   </div>
 </template>

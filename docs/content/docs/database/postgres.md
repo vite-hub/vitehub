@@ -1,0 +1,193 @@
+---
+title: Postgres databases
+description: Define Postgres databases with postgres.js, node-postgres, custom migration schemas, read replicas, and local PGlite.
+navigation.title: Postgres
+navigation.order: 10
+icon: i-lucide-database
+---
+
+## Define a Postgres database
+
+Set `dialect: 'postgresql'`, use `drizzle-orm/pg-core`, and install [`postgres`](https://github.com/porsager/postgres):
+
+```bash
+pnpm add postgres
+```
+
+```ts [server/databases/default.ts]
+import { defineDatabase } from 'vite-hub/database'
+import { pgTable, serial, text } from 'drizzle-orm/pg-core'
+
+export default defineDatabase({
+  dialect: 'postgresql',
+  cloudflare: { hyperdriveId: process.env.CLOUDFLARE_HYPERDRIVE_ID },
+  connection: { url: process.env.DATABASE_URL },
+  schema: {
+    notes: pgTable('notes', {
+      id: serial('id').primaryKey(),
+      title: text('title').notNull(),
+    }),
+  },
+})
+```
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `connection.url` | `DatabaseConfigValue` | Postgres URL for the app and the CLI. |
+| `connection.replicas` | `DatabaseConfigValue[]` | Read replica URLs. |
+| `cloudflare.binding` | `string` | Hyperdrive binding. Defaults to `HYPERDRIVE` or `HYPERDRIVE_<NAME>`. |
+| `cloudflare.hyperdriveId` | `DatabaseConfigValue` | Hyperdrive config id. A build-time value adds the Wrangler binding. |
+| `driver` | `'node-postgres' \| 'pglite'` | The client. Defaults to postgres.js. |
+| `migrationsSchema` | `string` | Schema of the migrations table. Defaults to `drizzle`. |
+
+| Driver | Package | `db.$client` |
+| --- | --- | --- |
+| none | `postgres` | The postgres.js `sql` function. |
+| `'node-postgres'` | `pg` | A `pg` Pool. |
+| `'pglite'` | `@electric-sql/pglite` | PGlite, also when a URL is set. Production builds fail. |
+
+The generated types give `db.$client` the type of the driver: `Sql` from `postgres`, `Pool` from `pg`, or `PGlite`. You do not need `pg` to use postgres.js. In development, the type also allows for PGlite when the connection can be absent. A Postgres [`DatabaseSeed`](/docs/database/manage-data#seed-data) gets an `unknown` `$client` because the seed target selects the client separately from the server driver.
+
+Other options, such as `remote` or `cloudflare.databaseId`, fail with `DATABASE_UNKNOWN_OPTION`.
+
+ViteHub connects in this order:
+
+1. The Hyperdrive binding, inside a Cloudflare request.
+2. `connection.url`.
+3. `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, and `PGPASSWORD`.
+4. PGlite in development. In production, the first query fails with `DATABASE_MISSING_CONNECTION`.
+
+The client drops server notices and prints warnings with `console.warn`. Read [Hosts](/docs/database/hosts#use-postgres) for each host.
+
+### Use node-postgres
+
+Set `driver: 'node-postgres'` and install `pg` and its TypeScript declarations:
+
+```bash
+pnpm add pg
+pnpm add -D @types/pg
+```
+
+```ts [server/databases/default.ts] fragment
+export default defineDatabase({
+  dialect: 'postgresql',
+  driver: 'node-postgres',
+  connection: { url: process.env.DATABASE_URL },
+  schema,
+})
+```
+
+- The connection order does not change.
+- When connected through `pg`, `db.$client` is a Pool. Each Cloudflare request gets its own Pool with at most 5 connections.
+- The app loads only the drivers that its Definitions use.
+- Migrations use `pg` with the same advisory lock.
+- A failed idle connection prints an error and does not stop the process.
+
+> [!NOTE]
+> On Cloudflare Workers, `pg` with Hyperdrive needs `nodejs_compat`.
+
+### Keep the migrations table in a schema
+
+ViteHub creates the `drizzle` schema for the migrations table. That needs `CREATE` on the database, else migrate fails with [`DATABASE_MIGRATION_SCHEMA_DENIED`](/docs/database/diagnostics/database_migration_schema_denied). To use your own schema, set `migrationsSchema`:
+
+```ts [server/databases/default.ts] fragment
+export default defineDatabase({
+  dialect: 'postgresql',
+  migrationsSchema: 'app',
+  schema,
+})
+```
+
+- ViteHub keeps `__drizzle_migrations` in `app` and creates no `drizzle` schema.
+- On a Postgres server, create the schema first with `vitehub database sql --remote 'CREATE SCHEMA "app"'`. Else migrate fails with [`DATABASE_MIGRATION_SCHEMA_MISSING`](/docs/database/diagnostics/database_migration_schema_missing).
+- PGlite creates the schema after the pending migrations, so a migration can run `CREATE SCHEMA "app"` itself. Before a pending `-- vitehub:no-transaction` file, it creates it first, so use `CREATE SCHEMA IF NOT EXISTS "app"` in that file and every later one.
+- The generated Kit config gets `migrations: { schema: "app" }`. ViteHub also reads NuxtHub's `_hub_migrations` in that schema.
+- The table in `app` is the only history. When the `drizzle` table records a pending migration, migrate fails with [`DATABASE_MIGRATION_LEDGER_MISPLACED`](/docs/database/diagnostics/database_migration_ledger_misplaced) before any change. The fix prints the SQL that copies those rows.
+
+Definitions that share a Postgres database need the same `migrationsSchema`, else they fail with `DATABASE_MIGRATION_SCHEMA_CONFLICT`. A SQLite Definition with `migrationsSchema` fails with `DATABASE_UNKNOWN_OPTION`.
+
+> [!WARNING]
+> Before you move an existing ledger, copy only the rows of migrations that this app applied. Leave shared ledgers intact. An unreadable `drizzle` table, a ledger in an earlier custom schema, or a passing dry run does not prove a migration never ran. ViteHub runs the migration when it cannot read the old table.
+
+### Read from replicas
+
+Set `connection.replicas` to get Drizzle's [`withReplicas()`](https://orm.drizzle.team/docs/read-replicas) database:
+
+```ts [server/databases/replicas.ts]
+import { defineDatabase } from 'vite-hub/database'
+import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+
+export default defineDatabase({
+  name: 'replicas',
+  dialect: 'postgresql',
+  connection: {
+    url: process.env.DATABASE_URL,
+    replicas: [process.env.DATABASE_REPLICA_1_URL, process.env.DATABASE_REPLICA_2_URL],
+  },
+  schema: {
+    notes: pgTable('notes', {
+      id: integer('id').primaryKey(),
+      title: text('title').notNull(),
+    }),
+  },
+})
+```
+
+```ts [server/api/notes.get.ts]
+import { defineEventHandler } from 'h3'
+import { useDatabase } from 'vite-hub/database'
+
+export default defineEventHandler(() => {
+  const { db, schema } = useDatabase('replicas')
+  return db.$replica.select().from(schema.notes)
+})
+```
+
+- `db.$replica` reads from a random replica. Writes and transactions go to `connection.url`. Replicas can lag, so read your own writes from `db`.
+- An empty entry is skipped.
+- Without replicas, `db.$replica` is `db`. Hyperdrive and PGlite ignore replicas, and Hyperdrive prints one warning.
+- The CLI and migrations use `connection.url` only. `vitehub inspect definitions` shows the replica count.
+
+### Run Postgres locally with PGlite
+
+[PGlite](https://pglite.dev) is Postgres in the Node process:
+
+```bash pm
+pnpm add -D @electric-sql/pglite
+```
+
+Leave `DATABASE_URL` and `PG*` unset on your computer. Development then runs on PGlite, and production uses `DATABASE_URL`.
+
+- The data goes in `.vitehub/data/database/pglite`, or `.vitehub/data/database/<name>.pglite` for a named database.
+- The CLI and `vitehub inspect definitions` use the same folder.
+- App tests with `vite-hub/test` get an empty in-memory PGlite with the Definition's migrations applied, again after each reset.
+- With the fallback, `db.$client` is a PGlite instance. Use Drizzle queries with either client. For driver methods, narrow the client first: use `typeof client === 'function'` for postgres.js or `client instanceof Pool` for node-postgres.
+
+> [!NOTE]
+> PGlite opens its folder in one process only. Stop the dev server before you migrate.
+
+To use PGlite also when a URL is set, set `driver: 'pglite'`:
+
+```ts [server/databases/default.ts] fragment
+export default defineDatabase({
+  dialect: 'postgresql',
+  driver: 'pglite',
+  schema,
+})
+```
+
+A production build with `driver: 'pglite'` fails with [`DATABASE_PGLITE_IN_BUILD`](/docs/database/limits-and-errors#database_pglite_in_build). Without a connection, production fails with `DATABASE_MISSING_CONNECTION`.
+
+::card-group
+:::card{title="Configure" icon="i-lucide-settings" to="/docs/database/configure"}
+Define default and named databases.
+:::
+
+:::card{title="Migrations" icon="i-lucide-git-branch" to="/docs/database/migrations"}
+Generate and apply migrations.
+:::
+
+:::card{title="Hosts" icon="i-lucide-cloud-cog" to="/docs/database/hosts"}
+Connect Postgres on each host.
+:::
+::

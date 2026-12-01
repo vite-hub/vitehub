@@ -10,7 +10,8 @@ import type { ResolvedAuthViteConfig } from "@vite-hub/auth"
 import type { ViteHubCliContributingPlugin } from "@vite-hub/internal/cli"
 import type { DeploymentEnvEntry } from "@vite-hub/internal/build/deployment-plan-output"
 import type { OperationContributingPlugin, OperationContributionEntry } from "@vite-hub/internal/operations"
-import type { Environment, Plugin } from "vite"
+import { normalizePath } from "vite"
+import type { Environment, Plugin, ViteDevServer } from "vite"
 import { insertConsoleSection, type ConsoleSectionId } from "./runtime/sections.ts"
 
 import { discoverConsoleBuildCatalog } from "./build.ts"
@@ -313,10 +314,10 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
   }
 
   const refreshConsoleCatalog = serializeConsoleRefresh(async () => {
-    if (!generatedApp || !projectRoot || !root) return
+    if (!generatedApp || !projectRoot || !root) return false
     const catalog = await discoverConsoleBuildCatalog({ contentImportBase: options.contentImportBase, databaseDiscoveryRoot, databaseImplicitDefault: true, discoveryRoot: root, plugins: resolvedPlugins, projectRoot, rateLimitDiscoveryRoot, rateLimitScanDirs, sandboxTaskDiscoveryRoot: root, scheduleDiscoveryRoot, sections, serverDirs, workspaceDiscoveryRoot })
     consoleBuildCatalogs.set(projectRoot, catalog)
-    await writeConsoleAppModule({ ...consoleAppModuleOptions(), catalog, file: generatedApp, projectRoot })
+    return await writeConsoleAppModule({ ...consoleAppModuleOptions(), catalog, file: generatedApp, projectRoot })
   })
 
   function resolveKVRegistration(kv: unknown, plugins?: readonly Plugin[]): void {
@@ -503,7 +504,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       }
       const refresh = async () => {
         try {
-          await refreshConsoleCatalog()
+          if (await refreshConsoleCatalog() && generatedApp) reloadGeneratedServerModule(server, generatedApp)
         }
         catch (error) {
           server.config.logger.error(
@@ -520,6 +521,17 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
     },
   }
   return plugin
+}
+
+function reloadGeneratedServerModule(server: ViteDevServer, file: string): void {
+  const path = normalizePath(file)
+  for (const environment of Object.values(server.environments)) {
+    if (environment.config.consumer !== "server") continue
+    const modules = environment.moduleGraph.getModulesByFile(path)
+    if (!modules?.size) continue
+    for (const module of modules) environment.moduleGraph.invalidateModule(module)
+    environment.hot.send({ type: "full-reload", triggeredBy: path })
+  }
 }
 
 /**
