@@ -65,7 +65,6 @@
   "packages/docs/runtime/app/components/DocsMarkdown.vue": 9,
   "packages/docs/runtime/app/components/DocsPage.vue": 10,
   "packages/docs/runtime/app/components/DocsPageCredits.vue": 1,
-  "packages/docs/runtime/app/components/DocsPageHeaderLinks.vue": 2,
   "packages/docs/runtime/app/components/DocsSidebars.vue": 5,
   "packages/docs/runtime/app/components/OgImage/DocsPage.takumi.vue": 2,
   "packages/docs/runtime/app/composables/docs-assistant-problem.ts": 5,

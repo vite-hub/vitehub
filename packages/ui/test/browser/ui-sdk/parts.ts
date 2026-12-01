@@ -1,8 +1,7 @@
-// Every part of `@vite-hub/ui` that renders a Nuxt UI component by name, with fixtures. `main.ts` mounts them with the
-// ui-sdk set; `ui-sdk.browser.mjs` drives them. `window.events` records what the parts emit.
 import { createCommentsClient, type CommentThread as CommentThreadModel, type CommentUser } from "@vite-hub/comments/client";
 import { createMemoryTransport } from "@vite-hub/comments/testing";
 import { defineConnect } from "@vite-hub/web-container/connect";
+import { Toolbar, ToolbarButton } from "@ui-sdk/vue/toolbar";
 import type { UIMessage } from "ai";
 import { defineComponent, h, ref, type Component } from "vue";
 
@@ -50,7 +49,6 @@ const thread: CommentThreadModel = {
   subject: pricing,
   updatedAt: 1_000,
 };
-// A 1 by 1 PNG.
 const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const messages: UIMessage[] = Array.from({ length: 30 }, (_, index) => ({
   id: `message-${index}`,
@@ -115,11 +113,15 @@ export const Parts: Component = defineComponent({
     const connect = defineConnect({ vercel: true });
     return () => h("main", [
       section("CopyButton", () => h(CopyButton, { label: "Copy", value: "vitehub", onCopy: () => record("copy") })),
-      section("CopyButton in a field group", () => ["horizontal", "vertical"].map(orientation => h("div", { "data-orientation": orientation, style: { display: "inline-flex", flexDirection: orientation === "vertical" ? "column" : "row" } }, [
+      section("CopyButton in a field group", () => ["horizontal", "vertical"].map(orientation => h("div", { "data-field-group": "", "data-orientation": orientation, style: { display: "inline-flex", flexDirection: orientation === "vertical" ? "column" : "row" } }, [
         h(CopyButton, { label: "Copy page", value: "page", variant: "outline" }),
         h(CopyButton, { label: "Copy link", value: "link", variant: "outline" }),
         h(CopyButton, { label: "Copy code", value: "code", variant: "outline" }),
       ]))),
+      section("CopyButton in a toolbar", () => h(Toolbar, { "aria-label": "Page actions", style: { display: "flex", gap: "8px" } }, () => [
+        h(CopyButton, { label: "Copy page", value: "page", variant: "outline" }),
+        h(ToolbarButton, null, () => "Edit"),
+      ])),
       section("FilterSearch", () => [h(FilterSearch, { choices, label: "Filter sessions" }), h("output", { "data-filter": "" }, filter.value)]),
       section("PromptInput", () => h(PromptInput, {
         modelValue: prompt.value,
@@ -139,7 +141,6 @@ export const Parts: Component = defineComponent({
       section("AgentSession", () => h("div", { style: "height: 320px" }, h(AgentSession, { surfaces: [{ icon: "i-lucide-files", id: "workspace", label: "Workspace" }], title: "Session" }))),
       section("CommentThread", () => h(CommentThread, { thread, user: ana, onResolve: () => record("thread:resolve") })),
       section("CommentPanel", () => h(CommentPanel, { client: commentsClient, subject: pricing })),
-      // The list floats over the page. A transform keeps it inside its section.
       section("CommentList", () => h("div", { style: "height: 360px; overflow: hidden; position: relative; transform: translateZ(0)" }, h(Comments))),
       section("Chat", () => h("div", { style: "height: 320px; display: flex; flex-direction: column" }, h(Chat, { messages }))),
       section("ConnectPanel", () => h(ConnectPanel, { connect })),

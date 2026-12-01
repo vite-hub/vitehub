@@ -101,7 +101,8 @@ test("CopyButton copies with Enter", async () => {
 })
 
 test("CopyButton joins a field group: the corners that touch another control are square", async () => {
-  const corners = await part("CopyButton in a field group").locator("[data-orientation]").evaluateAll(groups => groups.map(group => [...group.children].map((button) => {
+  const fieldGroups = part("CopyButton in a field group")
+  const corners = await fieldGroups.locator("[data-orientation]").evaluateAll(groups => groups.map(group => [...group.children].map((button) => {
     const style = getComputedStyle(button)
     return [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius].map(radius => radius !== "0px")
   })))
@@ -109,6 +110,30 @@ test("CopyButton joins a field group: the corners that touch another control are
     [[true, false, false, true], [false, false, false, false], [false, true, true, false]],
     [[true, true, false, false], [false, false, false, false], [false, false, true, true]],
   ])
+  await page.keyboard.press("Tab")
+  for (const button of await fieldGroups.getByRole("button", { name: "Copy page" }).all()) {
+    await button.focus()
+    assert.equal(await button.evaluate(element => getComputedStyle(element).zIndex), "1")
+  }
+})
+
+test("CopyButton keeps its corners and stacking in a spaced toolbar", async () => {
+  const toolbar = part("CopyButton in a toolbar").getByRole("toolbar")
+  assert.equal(await toolbar.getAttribute("data-orientation"), "horizontal")
+  const button = toolbar.getByRole("button", { name: "Copy page" })
+  await page.keyboard.press("Tab")
+  await button.focus()
+  const { corners, focusVisible, zIndex } = await button.evaluate((element) => {
+    const style = getComputedStyle(element)
+    return {
+      corners: [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius],
+      focusVisible: element.matches(":focus-visible"),
+      zIndex: style.zIndex,
+    }
+  })
+  assert.ok(corners.every(radius => radius === corners[0] && radius !== "0px"))
+  assert.equal(focusVisible, true)
+  assert.equal(zIndex, "auto")
 })
 
 test("FilterSearch types, submits with Enter, and clears with Escape and with its clear button", async () => {

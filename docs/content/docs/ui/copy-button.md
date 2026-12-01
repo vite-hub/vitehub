@@ -58,11 +58,11 @@ Set `duration` to change how long the check shows, in ms:
 
 ## Join a field group
 
-In a `UFieldGroup`, `CopyButton` joins the controls next to it, as a `UButton` does. The corners that touch another control are square, and the controls share one border. Use this for a split button, such as a copy button with a menu of more actions:
+Add `data-field-group` to `UFieldGroup` so `CopyButton` joins the controls next to it, as a `UButton` does. The corners that touch another control are square, and the controls share one border. Use this for a split button, such as a copy button with a menu of more actions:
 
 ```vue
 <template>
-  <UFieldGroup>
+  <UFieldGroup data-field-group>
     <CopyButton :value="pageMarkdown" label="Copy page" variant="outline" />
     <UDropdownMenu :items="items">
       <UButton icon="i-lucide-chevron-down" variant="outline" aria-label="More page actions" />
