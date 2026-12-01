@@ -19,7 +19,7 @@ import {
   type VNode,
   type VNodeArrayChildren,
 } from "vue";
-import { agentLogos } from "../internal/agent-logos.ts";
+import { agentLogos } from "../../registry/comments/agent-logos.ts";
 import { useUIComponent } from "../internal/nuxt-ui.ts";
 import { kitSlot } from "../internal/slot-part.ts";
 import { Markdown } from "./markdown.ts";
