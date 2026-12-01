@@ -794,8 +794,8 @@ async function applyNitroConfig(
 
   const orderedPlugins = [...plugins].sort((left, right) => {
     const order = (plugin: Plugin): number => plugin.name === "vite-hub/deployment-output"
-      ? 2
-      : plugin.enforce === "pre" ? -1 : plugin.enforce === "post" ? 1 : 0
+      ? 3
+      : plugin.name === "@vite-hub/env/vite" ? 2 : plugin.enforce === "pre" ? -1 : plugin.enforce === "post" ? 1 : 0
     return order(left) - order(right)
   })
   let replayedDatabaseDiscoveryRoot: string | undefined
@@ -1331,7 +1331,8 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   if (envPlugin) {
     for (const plugin of replayPlugins) deploymentOutputEnvPluginHandler(plugin)?.(envPlugin)
   }
-  if (options.env !== false) await envPlugin?.api?.prepareTypes?.(envPlugin.api.resolveDeclarations?.(viteConfig), viteRoot, viteHubGeneratedOwner(nuxt.options))
+  const generatedOwner = viteHubGeneratedOwner(nuxt.options)
+  if (options.env !== false && generatedOwner === "app") await envPlugin?.api?.prepareTypes?.(envPlugin.api.resolveDeclarations?.(viteConfig), viteRoot, generatedOwner)
   const emailPluginCandidate: unknown = replayPlugins.find(plugin => plugin.name === "@vite-hub/email/vite")
   // SAFETY: The plugin name identifies the ViteHub Email plugin and its public preparation API.
   const emailPlugin = emailPluginCandidate as
@@ -1513,7 +1514,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       hasReplayedDatabaseDiscoveryRoot,
       replayedDatabaseDiscoveryRoot,
     } = await applyNitroConfig(replayPlugins, config, nuxt, projectRoot, hint => nextHints.push(hint))
-    if (options.env !== false) await envPlugin?.api?.prepareTypes?.(envPlugin.api.resolveDeclarations?.(replayConfig), viteRoot, viteHubGeneratedOwner(nuxt.options))
+    if (options.env !== false) await envPlugin?.api?.prepareTypes?.(envPlugin.api.resolveDeclarations?.(replayConfig), viteRoot, generatedOwner)
     // The replayed hooks can write declarations, such as the Blob store names. `nuxt prepare` builds nothing after this
     // hook, so reference them in `.vitehub/types.d.ts` now.
     await typesPlugin?.api?.prepareTypes?.({ projectRoot })
