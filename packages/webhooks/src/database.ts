@@ -214,6 +214,8 @@ export interface WebhookDeliveryStore {
    * at `revision` with a claim older than `staleBefore`, which a stopped server left.
    */
   claim: (id: string, revision: number, now: number, staleBefore: number) => Promise<WebhookDelivery | undefined>
+  /** Takes over only a `sending` delivery with an expired claim at `revision`. */
+  claimExpired?: (id: string, revision: number, now: number, staleBefore: number) => Promise<WebhookDelivery | undefined>
   /** Marks the claimed delivery `sent`. */
   sent: (claim: WebhookDelivery, result: WebhookAttemptResult, now: number) => Promise<void>
   /**
@@ -259,6 +261,14 @@ async function guarded<T>(action: string, run: () => Promise<T>): Promise<T> {
 export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => WebhooksDatabase)): WebhookDeliveryStore {
   const db = typeof database === "function" ? database : () => database
   const t = webhookDeliveries
+  const claimDelivery = (id: string, revision: number, now: number, staleBefore: number, includePending: boolean) => guarded("claim a delivery", async () => {
+    const expired = and(eq(t.state, "sending"), lt(t.updatedAt, staleBefore))
+    const [row] = await db().update(t)
+      .set({ state: "sending", attempts: sql`${t.attempts} + 1`, updatedAt: now })
+      .where(and(eq(t.id, id), eq(t.revision, revision), includePending ? or(eq(t.state, "pending"), expired) : expired))
+      .returning()
+    return row ? toDelivery(row) : undefined
+  })
   return {
     record: send => guarded("store a delivery", async () => {
       const insert = db().insert(t).values({
@@ -339,13 +349,8 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
         .limit(limit)
       return rows.map(toDelivery)
     }),
-    claim: (id, revision, now, staleBefore) => guarded("claim a delivery", async () => {
-      const [row] = await db().update(t)
-        .set({ state: "sending", attempts: sql`${t.attempts} + 1`, updatedAt: now })
-        .where(and(eq(t.id, id), eq(t.revision, revision), or(eq(t.state, "pending"), and(eq(t.state, "sending"), lt(t.updatedAt, staleBefore)))))
-        .returning()
-      return row ? toDelivery(row) : undefined
-    }),
+    claim: (id, revision, now, staleBefore) => claimDelivery(id, revision, now, staleBefore, true),
+    claimExpired: (id, revision, now, staleBefore) => claimDelivery(id, revision, now, staleBefore, false),
     sent: (claim, result, now) => guarded("mark a delivery sent", async () => {
       await db().update(t)
         .set({ state: "sent", lastStatus: result.status, lastError: null, sentAt: now, updatedAt: now })

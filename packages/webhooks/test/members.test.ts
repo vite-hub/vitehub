@@ -51,9 +51,10 @@ let wakes: Array<{ wake: WebhookWake, delay: unknown }> = []
 
 function install(options: { queue?: boolean, wakeError?: Error } = {}) {
   const db = drizzle({ client })
+  const store = createDrizzleWebhookStore(db)
   installWebhooks({
     webhooks: {},
-    store: createDrizzleWebhookStore(db),
+    store,
     endpoints: createDrizzleWebhookEndpointStore(db),
     ...options.queue
       ? { wake: async (wake: WebhookWake, wakeOptions: { delay: unknown }) => {
@@ -63,6 +64,7 @@ function install(options: { queue?: boolean, wakeError?: Error } = {}) {
         } }
       : {},
   })
+  return store
 }
 
 async function connect(owner = "user_ana") {
@@ -70,6 +72,70 @@ async function connect(owner = "user_ana") {
   if (error) throw error
   return endpoint
 }
+
+function deferred<Value>() {
+  let resolve!: (value: Value) => void
+  const promise = new Promise<Value>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+async function startFailingMemberPost() {
+  await connect()
+  const started = deferred<void>()
+  const reply = deferred<Response>()
+  const request = vi.fn(globalThis.fetch).mockImplementationOnce(() => {
+    started.resolve()
+    return reply.promise
+  })
+  vi.stubGlobal("fetch", request)
+  const send = () => sendToMemberEndpoint("user_ana", { hello: true }, { key: "live-failure", event: "comments.send" })
+  const posting = send()
+  await started.promise
+  return {
+    request,
+    send,
+    fail: () => {
+      reply.resolve(new Response(null, { status: 503 }))
+      return posting
+    },
+  }
+}
+
+it("keeps a Queue wake when the live member post fails after the wake tries to claim it", async () => {
+  const store = install({ queue: true })
+  const { fail } = await startFailingMemberPost()
+  const firstWake = wakes.shift()!.wake
+  const claim = store.claim
+  vi.spyOn(store, "claim").mockImplementationOnce(async (...args) => {
+    const claimed = await claim(...args)
+    expect(claimed).toBeUndefined()
+    expect(await fail()).toEqual([undefined, { id: firstWake.id, status: "pending" }])
+    return claimed
+  })
+
+  await deliverWebhookWake(firstWake)
+  expect(wakes.map(({ wake }) => wake)).toEqual([firstWake])
+  await deliverWebhookWake(wakes.shift()!.wake)
+  expect(await store.get(firstWake.id)).toMatchObject({ state: "sent", attempts: 2, lastStatus: 202 })
+})
+
+it("does not take over a member post that becomes pending after a same-key read", async () => {
+  const store = install({ queue: true })
+  const { request, send, fail } = await startFailingMemberPost()
+  const firstWake = wakes[0]!.wake
+  const recordOnce = store.recordOnce
+  vi.spyOn(store, "recordOnce").mockImplementationOnce(async (record) => {
+    const recorded = await recordOnce(record)
+    expect(recorded.state).toBe("sending")
+    expect(await fail()).toEqual([undefined, { id: firstWake.id, status: "pending" }])
+    return recorded
+  })
+
+  expect(await send()).toEqual([undefined, { id: firstWake.id, status: "pending" }])
+  expect(await store.get(firstWake.id)).toMatchObject({ state: "pending", attempts: 1, lastStatus: 503 })
+  expect(request).toHaveBeenCalledOnce()
+  expect(wakes.map(({ wake }) => wake)).toEqual([firstWake])
+})
 
 it("can retry the same key after the Queue rejects a wake", async () => {
   install({ queue: true, wakeError: new Error("Queue unavailable") })

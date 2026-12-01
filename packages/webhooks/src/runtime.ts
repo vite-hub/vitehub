@@ -227,9 +227,24 @@ export async function deliverMemberDelivery(installed: InstalledWebhooks, delive
   const wakeQueue = async () => target && installed.wake ? await wake(installed, delivery, webhookTimeoutMs) : undefined
   let wakeError = options.takeOver ? undefined : await wakeQueue()
   const now = Date.now()
-  const claim = await store.claim(delivery.id, delivery.revision, now, options.takeOver ? now - claimLeaseMs : 0)
+  const claim = options.takeOver
+    ? await store.claimExpired?.(delivery.id, delivery.revision, now, now - claimLeaseMs)
+    : await store.claim(delivery.id, delivery.revision, now, 0)
   if (!claim) return [undefined, { id: delivery.id, status: "pending" }]
   if (options.takeOver) wakeError = await wakeQueue()
+  return postMemberClaim(installed, claim, target, async () => wakeError)
+}
+
+/**
+ * Posts a claimed member delivery now, or keeps it for the inbox when `target` is `undefined`. A failed post is tried
+ * again through the Queue when the app has one, so its status is `"pending"`; without Queue it is `"failed"`.
+ */
+export async function deliverMemberClaim(installed: InstalledWebhooks, claim: WebhookDelivery, target: EndpointTarget | undefined): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
+  return postMemberClaim(installed, claim, target, () => wake(installed, claim, webhookTimeoutMs))
+}
+
+async function postMemberClaim(installed: InstalledWebhooks, claim: WebhookDelivery, target: EndpointTarget | undefined, wakeRetry: () => Promise<WakeError | undefined>): Promise<[WakeError, undefined] | [undefined, SendToMemberEndpointResult]> {
+  const { store } = installed
   if (!target) {
     await store.sent(claim, { status: null, error: null }, Date.now())
     return [undefined, { id: claim.id, status: "inbox" }]
@@ -240,8 +255,9 @@ export async function deliverMemberDelivery(installed: InstalledWebhooks, delive
     return [undefined, { id: claim.id, status: "sent" }]
   }
   const retry = installed.wake !== undefined && !result.final
+  const wakeError = retry ? await wakeRetry() : undefined
   const state = await store.failed(claim, { status: result.status, error: result.failure }, Date.now(), !retry || wakeError !== undefined)
-  if (retry && wakeError) return [wakeError, undefined]
+  if (wakeError) return [wakeError, undefined]
   return [undefined, { id: claim.id, status: state === "pending" ? "pending" : "failed" }]
 }
 
@@ -342,8 +358,9 @@ export async function deliverWebhookWake(payload: unknown): Promise<void> {
   const claim = await store.claim(payload.id, payload.revision, now, now - claimLeaseMs)
   if (!claim) {
     const current = await store.get(payload.id)
-    if (current?.revision === payload.revision && current.state === "sending") {
-      const error = await wake(installed, current, current.updatedAt + claimLeaseMs + 1 - Date.now())
+    if (current?.revision === payload.revision && (current.state === "sending" || current.state === "pending")) {
+      const next = current.state === "sending" ? current.updatedAt + claimLeaseMs + 1 : current.dueAt
+      const error = await wake(installed, current, next - Date.now())
       if (error) throw error
     }
     return
