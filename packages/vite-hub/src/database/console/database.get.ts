@@ -296,9 +296,14 @@ export async function browseConsoleDatabase(query: ConsoleDatabaseQuery): Promis
           ? sql`strpos(lower(cast(${column} as text)), lower(${search})) > 0`
           : sql`instr(lower(cast(${column} as text)), lower(${search})) > 0`))
       : undefined
-    const orderColumn = entry.columns.find(([key]) => key === sort)?.[1]
-      ?? entry.columns.find(([, column]) => column.primary)?.[1]
-      ?? entry.columns[0]?.[1]
+    const config = tableConfig(entry.table)
+    const primaryColumns = [...new Set([...config.columns.filter(column => column.primary), ...config.primaryKeys.flatMap(key => key.columns)])]
+    const sortColumn = entry.columns.find(([key]) => key === sort)?.[1]
+    const tieBreakers: Array<Column | SQL> = primaryColumns.length
+      ? primaryColumns.filter(column => column !== sortColumn)
+      : [postgres ? sql`ctid` : sql`rowid`]
+    const order = direction === "desc" ? desc : asc
+    const orderBy = [...(sortColumn ? [sortColumn] : []), ...tieBreakers].map(column => order(column))
     // SAFETY: A Definition has one dialect, so a Postgres table comes with a Postgres database. The Postgres and SQLite
     // query builders take the same select, where, orderBy, limit, and offset calls, so the SQLite types describe both.
     const databaseDriver = database.db
@@ -310,7 +315,7 @@ export async function browseConsoleDatabase(query: ConsoleDatabaseQuery): Promis
       rowsQuery = rowsQuery.where(conditions)
       countQuery = countQuery.where(conditions)
     }
-    if (orderColumn) rowsQuery = rowsQuery.orderBy(direction === "desc" ? desc(orderColumn) : asc(orderColumn))
+    rowsQuery = rowsQuery.orderBy(...orderBy)
     const tableName = entry.name
     const [selectedRows, totals] = await Promise.all([
       rowsQuery.limit(limit).offset(offset),

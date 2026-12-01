@@ -4,6 +4,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { integer, jsonb, pgSchema, pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
 
 import { consoleState } from "../src/console/internal.ts";
+import { browseConsoleDatabase } from "../src/database/console/database.get.ts";
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts";
 import { installConsoleDatabase } from "../src/console/runtime/server/database.ts";
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts";
@@ -139,5 +140,30 @@ describe("Console database inspection on Postgres", () => {
 
     const filtered = await call("databases.browse", { search: "ADMIN", table: "users" });
     expect(filtered).toMatchObject({ ok: true, value: { rows: [{ email: { value: "ada@example.com" }, profile: { kind: "json", value: "{\"role\":\"admin\"}" } }], total: 1 } });
+  });
+
+  it.each([
+    ["a primary key", "id serial primary key", pgTable("tickets", { id: serial("id").primaryKey(), status: text("status").notNull() })],
+    ["no primary key", "id integer not null", pgTable("tickets", { id: integer("id").notNull(), status: text("status").notNull() })],
+  ])("shows every row once across sorted pages of a table with %s", async (_name, idColumn, tickets) => {
+    const client = new PGlite();
+    clients.push(client);
+    await client.exec(`
+      create table tickets (${idColumn}, status text not null);
+      insert into tickets (id, status) select n, (array['open', 'pending', 'closed'])[n % 3 + 1] from generate_series(1, 300) as n;
+    `);
+    installConsoleSections("/project", ["databases"], ["databases"]);
+    installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema: { tickets } } }, ["default"]);
+
+    for (const direction of ["asc", "desc"] as const) {
+      const ids: string[] = [];
+      for (let offset = 0; offset < 300; offset += 50) {
+        const page = await browseConsoleDatabase({ direction, limit: 50, offset, sort: "status", table: "tickets" });
+        expect(page.total).toBe(300);
+        ids.push(...page.rows.map(row => row.id!.value));
+      }
+      expect(ids).toHaveLength(300);
+      expect(new Set(ids).size).toBe(300);
+    }
   });
 });
