@@ -78,8 +78,8 @@ export interface DefaultAgentJournalLocation {
    * `agent.invocations.databaseUrl` omits it, so the Worker does not ship the libSQL client.
    */
   libsql?: DefaultAgentInvocationsLibsql
-  /** The ViteHub project root. Explicit relative `file:` URLs resolve from it. */
-  projectRoot: string
+  /** The ViteHub project root. Explicit relative `file:` URLs resolve from it. Defaults to the process working directory. */
+  projectRoot?: string
   /** Resolve the implicit SQLite fallback from the server's working directory instead of `projectRoot`. */
   defaultFileInCwd?: boolean
   /** A `file:` Agent State URL. The default journal without a `databaseUrl` goes next to the State database. */
@@ -230,7 +230,7 @@ export function installAgentInvocations(options: { database?: () => Promise<Data
   }
   if (isDefaultAgentJournal(setting)) {
     if (!options.journal) {
-      throw agentDiagnostics.AGENT_R1031({ message: "[vitehub] The default Agent Invocation journal needs the project root. Run the Agent in the ViteHub server." })
+      throw agentDiagnostics.AGENT_R1031({ message: "[vitehub] The default Agent Invocation journal needs journal options. Run the Agent in the ViteHub server." })
     }
     if (globalThis.process?.env?.VITEHUB_CONSOLE_DATABASE_URL?.trim()) {
       throw agentDiagnostics.AGENT_R1032({ message: "[vitehub] VITEHUB_CONSOLE_DATABASE_URL was renamed. Set VITEHUB_AGENT_INVOCATIONS_DATABASE_URL, and VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN for an authenticated libSQL endpoint." })

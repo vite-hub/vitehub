@@ -1,0 +1,10 @@
+{
+  "hash": "55f8c19c6471ddb1",
+  "source": "Events go to the server log. Set POSTHOG_API_KEY to send them to PostHog.",
+  "text": "Los eventos van al registro del servidor. Define POSTHOG_API_KEY para enviarlos a PostHog.",
+  "origin": "human",
+  "review": "edited",
+  "derived": "fresh",
+  "by": "maxi",
+  "updatedAt": "2026-11-28T15:08:47.910Z"
+}
