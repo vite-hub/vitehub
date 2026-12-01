@@ -1677,7 +1677,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
         expect(availability.browser).toMatchObject({
           host: "node",
           reason: "The Node host has no built-in Browser Provider.",
-          fix: "Deploy with the Cloudflare host and set `browser: true` in vitehub().",
+          fix: "Set `browser: true` in vitehub() and set `BROWSER_CDP_URL` or `BROWSER_EXECUTABLE_PATH` where the server runs, or deploy with the Cloudflare host.",
         })
       }
     }
@@ -2255,6 +2255,19 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await viteHubNuxtModule({ host: "cloudflare", name: "My App", database: true }, application.nuxt)
 
     expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBe(databaseName)
+    await application.runCloseHook()
+  })
+
+  it("keeps the linked default D1 after a Nuxt app rename", async () => {
+    const root = `${tmp}/vitehub-nuxt`
+    const link = resolve(root, ".vitehub/link.json")
+    await mkdir(resolve(root, ".vitehub"), { recursive: true })
+    onTestFinished(() => rm(link, { force: true }))
+    await writeFile(link, JSON.stringify({ schemaVersion: 1, host: "cloudflare", project: { name: "shop-live" } }))
+    const application = createNuxt(false)
+    await viteHubNuxtModule({ host: "cloudflare", name: "shop-renamed", database: true }, application.nuxt)
+
+    expect(getResolvedFeatureOptions<{ databaseName?: string }>(application.nuxt.options.vite, "database")?.databaseName).toBe("shop-live")
     await application.runCloseHook()
   })
 

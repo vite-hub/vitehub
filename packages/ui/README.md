@@ -18,6 +18,8 @@ Markdown images and image attachments use compact thumbnails with an expanded pr
 | `@vite-hub/ui`          | Every styled component: chat, prompt, Markdown, session, trace, diff, file tree, comments, and the shadcn/ui part families | State, transport, persistence, routes, and authorization                                       |
 | `@vite-hub/ui/headless` | Message viewport, live-edge following, prepend preservation, message jumps, `useComments()`, and the Choices input parts | Markup and styles; Nuxt UI is not required                                                     |
 | `@vite-hub/ui/markdown-editor` | `MarkdownEditor`, with Tiptap | Uploads and where the Markdown is saved |
+| `@vite-hub/ui/markdown` | `MarkdownRenderer`, the Comark renderer that the `markdown` item wraps. No Nuxt UI | The component map and the plugins |
+| `@vite-hub/ui/editor` | `useMarkdownEditor()`, `blobUpload()`, the editor handlers, and the ui-sdk editor menus that the `markdown-editor` item uses. No Nuxt UI | Uploads and where the Markdown is saved |
 | `@vite-hub/ui/workspace` | A live app in the browser: editor, terminal, preview, boot checklist, Connect, and `Workspace` with the `webContainer()` and `render()` runners, with CodeMirror and xterm | Files, tokens, and the cross-origin isolated route |
 | `@vite-hub/ui/motion` | The motion layer: press, toggle, select, drag, and appear motion by role, the shared spring engine, and reduced motion. No Vue, so a plain TypeScript page or a shadow root can use it | Nothing: `createViteHubUI()` and the Nuxt module install it |
 | `@vite-hub/ui/motion/core` | The same layer, where `installMotion(root, { effects })` runs only the effects that you list, such as `pressEffect`, so a small script bundles only those | Which effects the script runs |
@@ -39,7 +41,7 @@ The package currently declares `vue` and `ai` as required peers. Styled componen
 
 ## Edit Markdown
 
-`MarkdownEditor` from `@vite-hub/ui/markdown-editor` edits Markdown with [comark-ui's editor](https://comark-ui.onmax.me/guide/editor/), a bubble toolbar, a "/" menu, and a drag handle: Nuxt UI's, or the ui-sdk ones of [the ui-sdk set](#the-ui-sdk-set). Bind the Markdown with `v-model`, or pass `editor` with a Tiptap editor the app made, such as a Realtime room's. A document that the editor can't save unchanged opens read-only.
+`MarkdownEditor` from `@vite-hub/ui/markdown-editor` edits Markdown with [comark-ui's editor](https://comark-ui.onmax.me/guide/editor/), a bubble toolbar, a "/" menu, and a drag handle from [the ui-sdk set](#the-ui-sdk-set). Bind the Markdown with `v-model`, or pass `editor` with a Tiptap editor the app made, such as a Realtime room's. A document that the editor can't save unchanged opens read-only.
 
 Pass `upload` to take pasted and dropped images, video, and audio, and to add Image to the "/" menu, which opens the file picker. Each file shows a placeholder with its percentage only on your screen, so a collaborative room never holds a half-uploaded file. A string is a route that returns `blob.handleUpload()`, and the store must be served (`blob.serve`) so the file has a URL:
 
@@ -52,7 +54,7 @@ const markdown = ref("# Release notes\n");
 </script>
 
 <template>
-  <MarkdownEditor v-model="markdown" upload="/api/uploads" @upload-error="(error, file) => console.error(file.name, error)" />
+  <MarkdownEditor v-model="markdown" upload="/api/uploads" @error="({ error, file }) => console.error(file.name, error)" />
 </template>
 ```
 
@@ -71,7 +73,7 @@ export default defineEventHandler(async (event) => {
 });
 ```
 
-`upload` also takes a function, `(file, progress) => Promise<url>`, for any other storage; `blobUpload(route)` is the one a string uses. The default slot receives `{ editor }` for more menus. The entry isn't in the root barrel, so pages that only render Markdown don't load Tiptap. It needs the Tiptap packages that Nuxt UI's editor uses: `@tiptap/core`, `@tiptap/pm`, `@tiptap/vue-3`, `@tiptap/starter-kit`, `@tiptap/extension-image`, `@tiptap/extension-list`, and `@tiptap/extension-table`. With the ui-sdk set, also install `@tiptap/extension-drag-handle`, `@tiptap/extension-drag-handle-vue-3`, and `@floating-ui/dom`, which Nuxt UI otherwise brings.
+`upload` also takes a function, `(file, progress) => Promise<url>`, for any other storage; `blobUpload(route)` is the one a string uses. The default slot receives `{ editor }` for more menus. The entry isn't in the root barrel, so pages that only render Markdown don't load Tiptap. It needs these Tiptap packages: `@tiptap/core`, `@tiptap/pm`, `@tiptap/vue-3`, `@tiptap/starter-kit`, `@tiptap/extension-image`, `@tiptap/extension-list`, `@tiptap/extension-table`, `@tiptap/extension-drag-handle`, `@tiptap/extension-drag-handle-vue-3`, and `@floating-ui/dom`. The `@vitehub/markdown-editor` item adds them to the app. Start without `v-model` with `defaultValue`. A failed upload emits `error` with `{ error, file }`.
 
 The menus run each item's `kind`, such as `{ kind: "heading", level: 2 }`, through the handlers that the editor provides. `createEditorHandlers()` returns them, and `mapEditorItems(editor, items)` turns editor items into dropdown entries with `active`, `disabled`, and `onSelect`, as Nuxt UI's `mapEditorItems()` does. Provide your own under `editorHandlersKey` to add kinds; both sets read them.
 
@@ -359,7 +361,7 @@ The `@vitehub` registry in the shadcn-vue format is built from the same files as
 The builder reads `registry/registry.json`. An item without `files` publishes every file in `registry/<item>/` to `components/vitehub/<item>/`. It derives the rest from the imports:
 
 - `../<name>` becomes the registry dependency `@vitehub/<name>`. An item can depend only on `@vitehub` items, because a stock shadcn-vue item installs Reka UI.
-- A bare import, static or dynamic, becomes an npm dependency. `@ui-sdk/*` is pinned to the exact version in `package.json`. Imports of `@vite-hub/ui/highlight`, `@vite-hub/ui/diffs`, or `@vite-hub/ui/file-tree` require `@vite-hub/ui` at `>=0.6.2 <1.0.0`. Other `@vite-hub/ui` imports, such as `@vite-hub/ui/motion`, use `^0.6.1`. Inside this package `registrySourceStyles()` resolves those imports to `src/`.
+- A bare import, static or dynamic, becomes an npm dependency. `@ui-sdk/*` is pinned to the exact version in `package.json`. Imports of `@vite-hub/ui/highlight`, `@vite-hub/ui/diffs`, `@vite-hub/ui/file-tree`, `@vite-hub/ui/markdown`, or `@vite-hub/ui/editor` require `@vite-hub/ui` at `>=0.6.2 <1.0.0`. Other `@vite-hub/ui` imports, such as `@vite-hub/ui/motion`, use `^0.6.1`. Inside this package `registrySourceStyles()` resolves those imports to `src/`.
 - `registry.json` carries no file content. Each `<item>.json` does.
 
 | Item | Type | What `shadcn-vue add` writes |
@@ -367,7 +369,7 @@ The builder reads `registry/registry.json`. An item without `files` publishes ev
 | `base` | `registry:base` | The preset for `shadcn-vue init --preset https://vitehub.dev/r/base.json`: Lucide icons, the `@vitehub` registry, `theme`, and `core` |
 | `theme` | `registry:theme` | The tokens from `@vite-hub/kit`, light and dark, into the app's CSS |
 | `core` | `registry:file` | `vitehub.css` (ui-sdk's `web.css`, the `--ui-*` and `--vh-*` aliases), the live region helper, and one `@layer components` rule in the app's CSS |
-| `status`, `copy-button`, `motion`, `sync-status`, `connection-status`, `progress`, `drop-field`, `hold-to-delete`, `avatar-stack`, `marker`, `relative-time`, `filter-search`, `device-frame`, `message`, `bubble`, `attachment`, `prompt-input`, `code-block`, `code-view`, `file-tree` | `registry:component` | The component and its CSS in `components/vitehub/<item>/` |
+| `status`, `copy-button`, `motion`, `sync-status`, `connection-status`, `progress`, `drop-field`, `hold-to-delete`, `avatar-stack`, `marker`, `relative-time`, `filter-search`, `device-frame`, `message`, `bubble`, `attachment`, `prompt-input`, `code-block`, `code-view`, `file-tree`, `markdown`, `markdown-editor`, `comments` | `registry:component` | The component and its CSS in `components/vitehub/<item>/` |
 | `example-<item>` | `registry:block` | One page that uses the item |
 | `vitehub-ui-skill` | `registry:item` | `.agents/skills/vitehub-ui/SKILL.md` |
 
@@ -377,7 +379,7 @@ An item component follows one contract: compound parts, `data-slot` on the root,
 
 `core` also writes `:where([data-slot]) { box-sizing: border-box }` in `@layer components` into the app's CSS. That rule changes nothing, but it keeps the `components` layer after `base`. Without it, Tailwind 4 emits an empty `components` layer as the statement `@layer components;`, and when the app's CSS keeps an external `@import`, such as the Google Fonts line from `shadcn-vue init`, Vite's postcss-import (16.2.0 in Vite 8.4) moves that statement to the top. Then `components` is the first layer, and Tailwind's Preflight in `base` removes the padding and background of a button.
 
-`node --test test/registry-install/install.mjs` (from the repository root, after `build:registry`) serves `docs/public/r/` on a local port and makes four apps: Vite + Vue + Tailwind 4 from `init --preset`, Nuxt 5, Vite with stock shadcn-vue and Reka UI, and Nuxt 5 with Nuxt UI. It runs `shadcn-vue@2.9.0 add` for every item, installs `@vite-hub/ui` packed from this checkout (build it first), builds each app, and renders every example in Chromium. It fails on a console error, a root without `data-slot`, a copy button that lost its padding or background to Preflight, or Reka UI in the item files of the first two apps. It needs the npm registry. `REGISTRY_APPS=vite-vue,nuxt` runs some apps, `REGISTRY_INSTALL_DIR` keeps them, and `REGISTRY_SCREENSHOTS` saves a screenshot of each.
+`node --test test/registry-install/install.mjs` (from the repository root, after `build:registry`) serves `docs/public/r/` on a local port and makes four apps: Vite + Vue + Tailwind 4 from `init --preset`, Nuxt 5, Vite with stock shadcn-vue and Reka UI, and Nuxt 5 with Nuxt UI. It runs `shadcn-vue@2.9.0 add` for every item, installs `@vite-hub/ui` and `@vite-hub/comments` packed from this checkout, builds each app, and renders every example in Chromium. Build UI and its workspace dependencies first with `corepack pnpm exec vp run --cache -t @vite-hub/ui#build`. The check fails on a console error, a root without `data-slot`, a copy button that lost its padding or background to Preflight, or Reka UI in the item files of the first two apps. It needs the npm registry. `REGISTRY_APPS=vite-vue,nuxt` runs some apps, `REGISTRY_INSTALL_DIR` keeps them, and `REGISTRY_SCREENSHOTS` saves a screenshot of each.
 
 ## Verify the setup
 

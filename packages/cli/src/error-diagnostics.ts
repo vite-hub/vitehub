@@ -39,6 +39,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Run the command again. If the error stays, check the status page of the host and update `@vite-hub/cli`.",
       why: ({ host }: { host: string }) => `[vitehub] The ${host} API returned an unexpected response.`,
     },
+    CLI_OPERATIONS_LOAD_FAILED: {
+      fix: "Fix the error in the module or in a module that it imports, and make the export hold defineOperation() results. The CLI loads the module with Vite outside the server build, so import server-only modules, such as Nitro virtual modules, inside `run`.",
+      why: ({ export: name, module, plugin, reason }: { export?: unknown, module?: unknown, plugin?: unknown, reason?: unknown }) => `The CLI could not read the operations of ${String(plugin)} from the \`${String(name)}\` export of ${String(module)}, so their commands are missing. ${String(reason)}`,
+    },
     CLI_R0001: { ...dynamicError, fix: "Install `nuxt` in the project, such as with `pnpm add nuxt`, then run the command again." },
     CLI_R0002: { ...dynamicError, fix: "Install `@vite-hub/cli` again, such as with `pnpm add -D @vite-hub/cli`." },
     CLI_R0003: {
@@ -314,6 +318,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SETUP_ENV_FILE_TRACKED: {
       fix: ({ file }: { file?: unknown, names?: unknown }) => `Run \`git rm --cached ${String(file)}\`, add \`.env*\` to .gitignore, and rotate the values that git has seen. Or set the values in the shell for this command.`,
       why: ({ file, names }: { file?: unknown, names?: unknown }) => `The secret ${String(names)} reads ${String(file)}, which git tracks, directly or through \`$NAME\` expansion or a symlink. \`vitehub env push\` does not push a secret that is in git.`,
+    },
+    SETUP_ENV_FILE_UNSAFE: {
+      fix: ({ file, names }: { file?: unknown, names?: unknown }) => `Use a regular file without any links for ${String(file)}, or set ${String(names)} in the shell for this deploy.`,
+      why: ({ file, names }: { file?: unknown, names?: unknown }) => `Deploy cannot safely save the generated secret ${String(names)} in ${String(file)}. It writes only to a regular file that is not a symlink or a hard link.`,
     },
     SETUP_ENV_GIT_FAILED: {
       fix: "Fix the git repository so that `git ls-files` and `git check-ignore` work, then run the command again. Or set the values in the shell for this command.",

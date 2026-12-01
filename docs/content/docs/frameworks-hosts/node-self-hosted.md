@@ -372,6 +372,15 @@ CMD ["node",".output/server/index.mjs"]
   command when you replace a container. Do not mount over `/app` or
   `/app/.output`; the server files there must come from the new image.
 - The image does not include `.env`. Pass Server Env with `--env-file` or `-e`.
+- A Node build [applies pending migrations](/docs/database/migrations#migrate-when-the-server-starts)
+  to local SQLite files on startup by default, including a new file in the
+  volume. If a query fails with `no such table`, check that you ran
+  `pnpm vitehub database generate` before building the image and that
+  `database.migrateOnStart` is not `false`. The build ships the migration files.
+- To reuse the image at another origin, leave `publicUrl` unset at build time
+  and pass `VITEHUB_PUBLIC_URL` to each container. If you set `publicUrl` in
+  the build, changing the origin requires a new image. See
+  [Link the server in the Console](#link-the-server-in-the-console).
 - Docker sends `SIGTERM` on stop, and ViteHub
   [drains Agent work](/docs/agents/process-hosts#drain-agent-work-on-stop-signals).
   A Dockerfile cannot set the stop timeout, so the comment at the top of the file
@@ -405,6 +414,39 @@ Each build replaces the file. To add system packages, such as `git`, start your
 own Dockerfile `FROM` the image that you built. Set `docker: false` in
 `vitehub()` to write no Dockerfile.
 
+## Link the server in the Console
+
+The [Console](/docs/console/get-started#link-a-deployed-app) signs each
+call for the origin of the app. A Node.js server builds the request URL from
+the caller's `Host` header, so configure the app origin (scheme, host, and
+port) on the server. For an app at `https://app.example.com/portal`, link the
+full URL in the Console, but set `VITEHUB_PUBLIC_URL=https://app.example.com`
+on the server and restart it. You can instead set `publicUrl` in the build:
+
+```diff
+ vitehub({
+   host: 'node',
++  publicUrl: 'https://app.example.com',
+ })
+```
+
+Without either setting, signed Console calls fail with
+`500 CONSOLE_SIGNATURE_ORIGIN`. If the signed origin does not match the
+configured origin, they fail with `401 CONSOLE_SIGNATURE_ORIGIN`. The
+build-time `publicUrl` takes precedence over `VITEHUB_PUBLIC_URL`.
+
+console.vitehub.dev calls the app over HTTPS from the internet, and it refuses
+private addresses, such as `localhost` and `10.0.0.8`. When the server runs
+only on your computer or network:
+
+- Put it behind an HTTPS tunnel, link the tunnel URL, and configure the
+  tunnel's origin on the app server.
+- Or run a [self-hosted Console](/docs/console/get-started#self-host-the-console)
+  on the same network with `VITEHUB_CONSOLE_ALLOW_PRIVATE=true`. Use HTTPS
+  for the app unless it is reachable over loopback from the Console process,
+  for example at `http://127.0.0.1:3000` when both run on the same machine
+  and share its network.
+
 ## Defaults on the node host
 
 "Several instances" means two or more Node processes behind one load balancer,
@@ -417,7 +459,7 @@ one disk, so they do not work across several instances.
 | KV | `database` with a Postgres Default Database, else `fs-lite` under `.vitehub/data/kv`. Upstash Redis when `KV_REST_API_URL` and `KV_REST_API_TOKEN` are set during the build. | Yes with Postgres, Redis, or Upstash. Redis requires `kv: { driver: 'redis' }`, with the same `REDIS_URL` on every server. `fs-lite` keeps local files on one host. See [Node picks a shared store](/docs/kv/configure#node-picks-a-shared-store). |
 | Cache | None. Nitro keeps its cache in memory in each process. `cache: true` selects `fs-lite` under `.vitehub/data/cache`. | Only with `cache: { driver: 'kv' }` and a shared KV store, such as Postgres, Redis, or Upstash. |
 | Database | SQLite file `file:.vitehub/data/database/sqlite.db` | Only with a remote database, such as Postgres, remote libSQL, or [D1 over HTTP](/docs/database/hosts#use-cloudflare-d1-over-http). |
-| Database `migrateOnStart` | On for Postgres and for local SQLite files, also when the URL comes from the environment. Remote libSQL is skipped. `true` also migrates D1 over HTTP; `false` turns it off. `{ backup: true }` copies each SQLite file before its migrations. | Yes for Postgres and D1 over HTTP. On Postgres, an advisory lock lets one instance migrate while the others wait. On D1, when every instance has the same migration history, the unique row of each migration lets only one instance apply it. For SQLite, set `migrateOnStart: false` and migrate once before starting several processes. See [Startup migrations](/docs/database/configure#migrate-when-the-server-starts). |
+| Database `migrateOnStart` | On for Postgres and for local SQLite files, also when the URL comes from the environment. Remote libSQL is skipped. `true` also migrates D1 over HTTP; `false` turns it off. `{ backup: true }` copies each SQLite file before its migrations. | Yes for Postgres and D1 over HTTP. On Postgres, an advisory lock lets one instance migrate while the others wait. On D1, when every instance has the same migration history, the unique row of each migration lets only one instance apply it. For SQLite, set `migrateOnStart: false` and migrate once before starting several processes. See [Startup migrations](/docs/database/migrations#migrate-when-the-server-starts). |
 | Queue | `postgres` with a Postgres Default Database, else `local` with files under `.vitehub/data/queue`. | Yes with Postgres: every instance shares the jobs and claims due jobs from the same table. With `local`, a job runs only on the instance that accepted it. A shared volume has no lock between processes, so two instances can run the same job. |
 | Rate Limit | `kv` with shared KV, otherwise `memory`. | Yes when KV uses Postgres, Redis, or Upstash. `memory` counts in one process and resets on restart. Explicit `driver: 'kv'` fails with a store that cannot share counts, such as `fs-lite`. See [Share counts on Node](/docs/rate-limit/hosts#share-counts-on-node). |
 | Realtime | `auto`: Redis with `REDIS_URL`, else Postgres on the Default Database when it is on Postgres, else memory | With Redis or Postgres, each instance holds its rooms in memory and shares them with the other instances. Unsaved edits survive while an instance keeps the room open, except for a reset after an [interrupted normalizing save](/docs/realtime/server-api#interrupted-normalizing-saves). With memory, one process. See [Share rooms across Node instances](/docs/realtime/configure#share-rooms-across-node-instances). |

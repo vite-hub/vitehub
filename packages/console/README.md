@@ -25,9 +25,11 @@ Forwarded responses use a Console-owned sandbox policy, `nosniff`, and attachmen
 
 Sign-in uses Better Auth with `authDatabase()`, `organization()`, and `passkey()` from `@better-auth/passkey`. A team is a Better Auth organization.
 
-- **GitHub**: set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`. The callback URL of the GitHub OAuth app is `<console origin>/api/auth/callback/github`. Without them, the sign-in page offers passkeys only.
-- **Passkeys**: the first passkey makes the account, with the name the person types. Such an account has no email address. Its email is a placeholder on the reserved `passkey.invalid` domain, so it cannot accept an invitation until the person signs in with GitHub. A signed-in person adds passkeys and GitHub from the account menu.
-- **Teams**: every session opens a team. The first sign-in makes a personal team with the person as `owner`. Owners and admins link and unlink projects and invite people. Members open the projects. An invitation is a link to `/invite/<id>` for the email of a GitHub account, valid for 48 hours. The Console sends no email.
+- **GitHub**: set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` (or `VITEHUB_AUTH_GITHUB_CLIENT_ID` and `VITEHUB_AUTH_GITHUB_CLIENT_SECRET`). The callback URL of the GitHub OAuth app is `<console origin>/api/auth/callback/github`. Without GitHub sign-in, people can still accept invitations with a passkey if their Console account already has the invited email.
+- **Passkeys**: the first passkey makes the account, with the name the person types. The account cannot accept an invitation until it has an email. A signed-in person adds passkeys and, if configured, connects GitHub from the account menu.
+- **Teams**: every session opens a team. The first sign-in makes a personal team with the person as `owner`. Owners and admins link and unlink projects and invite people. Members open the projects. An invitation is a link to `/invite/<id>` for the recipient's email, valid for 48 hours. The Console sends no email.
+
+When a passkey account has no email, it uses a placeholder on the reserved `passkey.invalid` domain. The Console omits the placeholder from signed app callers, Site access tokens and member sessions, CLI sign-in and `whoami`, and the MCP `whoami` tool. OAuth UserInfo is unchanged.
 
 The server keeps at least one passkey or linked GitHub account when a sign-in method is removed, including concurrent requests from other tabs. Apply the database migrations on each host: they enforce this rule in the same statement as the deletion.
 
@@ -207,8 +209,16 @@ Other paths answer with the Console page, built by `pnpm --filter vite-hub build
 
 Build on Linux with glibc and Node.js 24, matching the CPU architecture (x64 or arm64) of the `node:24-slim` image on the server. The output contains the build machine's native libSQL module. Output built on macOS, Windows, or Linux with musl (such as Alpine) is incompatible with this image.
 
+First build the Console page from the `vite-hub` package. Without it, the build only warns and the Console shows a placeholder page. Compose publishes the Console on `127.0.0.1:3000`; set `VITEHUB_CONSOLE_PORT` to use another port.
+
+Inside the container, `localhost` refers to the container, not the host. To link an app on the host, use an HTTPS URL the container can reach, such as `https://app.example.com`, with a certificate the container trusts. If the app uses a private address, set `VITEHUB_CONSOLE_ALLOW_PRIVATE=true` before running Compose. This setting does not allow plain HTTP to the host.
+
+Run these commands from `packages/console` in the checkout:
+
 ```sh
-VITEHUB_CONSOLE_PUBLIC_URL=https://console.example.com VITEHUB_DATA_DIR=/data vp build
+pnpm install
+pnpm --filter vite-hub build:console-account
+VITEHUB_CONSOLE_PUBLIC_URL=https://console.example.com VITEHUB_DATA_DIR=/data pnpm exec vp build
 export BETTER_AUTH_URL=https://console.example.com BETTER_AUTH_SECRET=$(openssl rand -hex 32) VITEHUB_CONSOLE_SECRET=$(openssl rand -hex 32)
 docker compose up -d --build
 ```

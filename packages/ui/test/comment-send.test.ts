@@ -2,11 +2,9 @@
 
 import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
-import { defineComponent, h } from "vue";
 import type { CommentSendAgent, CommentSendClient, CommentSendState } from "@vite-hub/comments/client";
-import { CommentSend } from "../src/index.ts";
+import { CommentSend } from "../registry/comments/index.ts";
 
-const UIcon = defineComponent({ props: { name: String }, setup: (props) => () => h("span", { "data-icon": props.name }) });
 const t3: CommentSendAgent = { name: "T3 Code", logo: "t3", host: "relay.t3.codes" };
 const retryAt = new Date(2026, 10, 19, 15, 10).getTime();
 
@@ -56,8 +54,8 @@ const states: Array<[string, CommentSendState, string]> = [
 describe("CommentSend", () => {
   it.each(states)("renders %s as the prototype does", (_name, state, text) => {
     const { client } = stubClient(state);
-    const send = mount(CommentSend, { global: { components: { UIcon } }, props: { client } });
-    expect(send.attributes()).toMatchObject({ "data-slot": "comment-send", "data-state": state.status, role: "group" });
+    const send = mount(CommentSend, { props: { client } });
+    expect(send.attributes()).toMatchObject({ "data-slot": "comment-send", "data-status": state.status, role: "group" });
     send.findAll("[data-slot=comment-send-hold-copy]").forEach(copy => copy.element.remove());
     expect(send.text()).toBe(text);
     send.unmount();
@@ -67,7 +65,7 @@ describe("CommentSend", () => {
     const stop = vi.fn();
     const { client } = stubClient({ status: "idle", count: 1, inbox: false });
     vi.mocked(client.start).mockReturnValue(stop);
-    const send = mount(CommentSend, { global: { components: { UIcon } }, props: { client } });
+    const send = mount(CommentSend, { props: { client } });
     expect(client.start).toHaveBeenCalledOnce();
     send.unmount();
     expect(stop).toHaveBeenCalledOnce();
@@ -75,13 +73,13 @@ describe("CommentSend", () => {
 
   it("hides Send with nothing to send", () => {
     const { client } = stubClient({ status: "idle", count: 0, inbox: false });
-    const send = mount(CommentSend, { global: { components: { UIcon } }, props: { client } });
+    const send = mount(CommentSend, { props: { client } });
     expect(send.attributes("hidden")).toBeDefined();
   });
 
   it("follows the client and passes each press on", async () => {
     const { client, set } = stubClient({ status: "idle", count: 2, inbox: false });
-    const send = mount(CommentSend, { attachTo: document.body, global: { components: { UIcon } }, props: { client } });
+    const send = mount(CommentSend, { attachTo: document.body, props: { client } });
     expect(send.find("[data-action=send]").attributes("aria-label")).toBe("Send: 2 comments");
     await send.find("[data-action=send]").trigger("click");
     expect(client.send).toHaveBeenCalledOnce();
@@ -120,7 +118,7 @@ describe("CommentSend", () => {
   it("draws Claude and Codex logos for their agents", () => {
     for (const logo of ["claude", "codex"] as const) {
       const { client } = stubClient({ status: "confirm", count: 1, agent: { name: logo, logo, host: "example.com" } });
-      const send = mount(CommentSend, { global: { components: { UIcon } }, props: { client } });
+      const send = mount(CommentSend, { props: { client } });
       expect(send.find(`[data-logo=${logo}] path`).attributes("d")).toMatch(/^[mM]/);
       send.unmount();
     }

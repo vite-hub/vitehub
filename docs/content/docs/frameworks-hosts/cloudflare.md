@@ -29,6 +29,17 @@ The app name comes from `vitehub({ name })`, then `WRANGLER_CI_OVERRIDE_NAME`
 in Workers Builds, then the `package.json` name. It is also the Worker name
 unless `nitro.cloudflare.wrangler.name` is set.
 
+When `.vitehub/link.json` links the app to a Cloudflare project, the build
+uses the exact linked Worker name. Default resource names use the project
+name, or the resource scope that `vitehub deploy` saved on the first deploy.
+This keeps the same R2 bucket, default D1 database, and Queues when you change
+`name`. Workers Builds uses `WRANGLER_CI_OVERRIDE_NAME` ahead of the link.
+
+If an older link has no `resourceScope` and your existing resources use a name
+that differs from the linked Worker, set their names explicitly before you
+deploy (for example, set `blob.bucketName` and `queue.namePrefix`). Changing
+a resource name does not migrate its data.
+
 ## Workers Logs
 
 Cloudflare keeps no Worker logs unless `wrangler.json` turns on
@@ -368,7 +379,7 @@ Workers Builds runs the deploy command set on the Worker. `nitro deploy --prebui
 npx wrangler deploy --config .output/server/wrangler.json
 ```
 
-With `database: { migrateOnDeploy: true }`, apply the pending D1 migrations first, once for each D1 binding. When a migration fails, `&&` stops the command and the Worker does not deploy. See [Migrate when you deploy](/docs/database/configure#migrate-when-you-deploy).
+With `database: { migrateOnDeploy: true }`, apply the pending D1 migrations first, once for each D1 binding. When a migration fails, `&&` stops the command and the Worker does not deploy. See [Migrate when you deploy](/docs/database/migrations#migrate-when-you-deploy).
 
 Create each D1 database before the first deploy and give the Workers Builds API token D1 Write access (D1 Edit in the dashboard). For a named Wrangler environment, pass the same `--env` value to every migration command and to `wrangler deploy`.
 

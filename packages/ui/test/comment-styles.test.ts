@@ -1,7 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 
-const stylesheet = await readFile(new URL("../styles.css", import.meta.url), "utf8");
+const stylesheet = [
+  await readFile(new URL("../styles.css", import.meta.url), "utf8"),
+  await readFile(new URL("../registry/comments/comments.css", import.meta.url), "utf8"),
+].join("\n");
 const focusRing = await readFile(new URL("../theme-focus-ring.css", import.meta.url), "utf8");
 
 it("gives the thread header and message buttons 44px targets on a touch screen only", () => {

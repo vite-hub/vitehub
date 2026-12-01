@@ -1,15 +1,14 @@
 import type { App, ComputedRef, InjectionKey, MaybeRefOrGetter, Plugin } from "vue";
 import { computed, inject, toValue } from "vue";
-import { uiComponentsKey, type ViteHubUIComponents } from "./internal/nuxt-ui.ts";
+import { uiComponentsKey, type ViteHubUIComponents } from "./internal/ui-components.ts";
 import { vRing } from "./components/motion.ts";
 import { setMotionPressMode, type MotionPressMode } from "./motion/effects/press.ts";
 import { installMotion } from "./motion/install.ts";
 
-export type { ViteHubUIComponentName, ViteHubUIComponents } from "./internal/nuxt-ui.ts";
+export type { ViteHubUIComponentName, ViteHubUIComponents } from "./internal/ui-components.ts";
 export type { MotionPressMode } from "./motion/effects/press.ts";
 
 export interface ViteHubUIDefaults {
-  markdown?: { class?: string };
   messageScroller?: {
     edgeThreshold?: number;
     previousItemPeek?: number;
@@ -48,11 +47,11 @@ export interface ViteHubUIIconOptions {
   reload?: string;
   /** The stop button of a prompt while it streams. */
   stop?: string;
-  /** The comment mode button of `CommentToolbar`. */
+  /** No part. `CommentToolbar` draws a Lucide icon; its `mode-icon` slot replaces it. */
   comment?: string;
-  /** The thread list button of `CommentToolbar`. */
+  /** No part. `CommentToolbar` draws a Lucide icon; its `list-icon` slot replaces it. */
   commentList?: string;
-  /** The page comment button of `CommentToolbar`. */
+  /** The page comment button of the page island. `CommentToolbar` draws a Lucide icon; its `page-icon` slot replaces it. */
   commentPage?: string;
   /** Delete a comment. */
   delete?: string;
@@ -87,7 +86,6 @@ export interface ViteHubUIOptions {
 }
 
 export interface ResolvedViteHubUIDefaults {
-  markdown: { class: string };
   messageScroller: {
     edgeThreshold: number;
     previousItemPeek: number;
@@ -95,7 +93,6 @@ export interface ResolvedViteHubUIDefaults {
 }
 
 const defaultOptions: ResolvedViteHubUIDefaults = {
-  markdown: { class: "vh-typeset vh-typeset-chat" },
   messageScroller: { edgeThreshold: 8, previousItemPeek: 64 },
 };
 
@@ -130,7 +127,6 @@ export function resolveViteHubUIDefaults(
   options: ViteHubUIOptions = {},
 ): ResolvedViteHubUIDefaults {
   return {
-    markdown: { ...defaultOptions.markdown, ...options.defaults?.markdown },
     messageScroller: { ...defaultOptions.messageScroller, ...options.defaults?.messageScroller },
   };
 }

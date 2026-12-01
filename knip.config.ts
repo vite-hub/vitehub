@@ -110,7 +110,7 @@ const bundledInternal: Record<string, string[]> = {
   workspace: ["@valibot/to-json-schema", "@vercel/nft", "birpc"],
 };
 
-const packsWithPublint = ["forge", "gateways", "presets", "runtime", "shell"];
+const packsWithPublint = ["create-vitehub", "forge", "gateways", "presets", "runtime", "shell"];
 
 const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   agent: {

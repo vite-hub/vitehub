@@ -12,7 +12,7 @@ import { defaultServerConditions, loadEnv } from "vite"
 
 import type { HubCommentsOptions } from "@vite-hub/comments/vite"
 import { describeServerEnv } from "@vite-hub/env/server"
-import { hubEnv } from "@vite-hub/env/vite"
+import { deploymentServerEnvRegistry, hubEnv } from "@vite-hub/env/vite"
 import { hubBundle } from "@vite-hub/bundle/vite"
 import { hubSource } from "@vite-hub/source/vite"
 import { parsePublicOrigin } from "@vite-hub/runtime/internal/public-url"
@@ -29,7 +29,7 @@ import { findProviderHostConflict, hostFromNitroPreset, normalizeNitroPreset, re
 import { formatDiagnostic } from "nostics"
 
 import { viteHubTypesPlugin } from "./internal/types.ts"
-import { assertEmailBuildDriver, assertFeatureSupported, assertHostService, defaultEmailDriver } from "./internal/feature-support.ts"
+import { assertEmailBuildDriver, assertHostService, browserProviderWarning, defaultEmailDriver } from "./internal/feature-support.ts"
 import type { HostSelectedService } from "./internal/feature-support.ts"
 import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, isPackageInstalled, isPackageInstalledInApp, optionalFeaturePackages, requireOptionalOwner } from "./internal/optional-owners.ts"
 import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
@@ -39,6 +39,7 @@ import { assertViteHubOptionKeys } from "./removed-options.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { disabledRedisDriver, disabledUpstashDriver, hasRedisStore, hasUpstashStore, redisDriverSpecifier, upstashDriverSpecifier } from "./internal/kv-runtime.ts"
 import { generatedModules } from "./internal/generated-modules.ts"
+import { readLinkedProject } from "./internal/linked-project.ts"
 import { agentChannelEnvPlugin } from "./agent-channel-env.ts"
 import { agentInvocationsVitePlugin } from "./agent-invocations-vite.ts"
 import { devDefinesVitePlugin } from "./dev-defines-vite.ts"
@@ -46,6 +47,7 @@ import { vitestInlinePlugin } from "./vitest-inline.ts"
 import { cloudflareNodeDevPlugin } from "./cloudflare-node-dev.ts"
 import { miniflareDevEnvPlugin } from "./miniflare-dev-env.ts"
 import { forgeBuildCheckPlugin } from "./internal/forge-build-check.ts"
+import { forgeServerEnvPlugin } from "./internal/forge-server-env.ts"
 import { drizzleBuildCheckPlugin } from "./internal/drizzle-build-check.ts"
 import { errorLogVitePlugin, resultErrorVitePlugin } from "./error-log-vite.ts"
 import { evlogBridgeVitePlugin } from "./evlog-bridge-vite.ts"
@@ -64,7 +66,7 @@ import { cloudflareShSyntaxPlugin } from "./cloudflare-sh-syntax.ts"
 import { cloudflareRedirectsFileVitePlugin } from "./cloudflare-redirects-vite.ts"
 import { cloudflareEntryExportsModule } from "./cloudflare-entry-exports.ts"
 import { unavailableServicesPlugin } from "./unavailable-services.ts"
-import { operationsCheckPlugin } from "./operations-check.ts"
+import { appOperationsPlugin } from "./app-operations.ts"
 import { setupDevPlugin } from "./setup-dev.ts"
 import { consoleDeploymentEnv, consoleInvocationRootPlugin, consoleVitePlugin, resolveConsoleOptions, type ConsoleOptions } from "./console/vite.ts"
 import { cloudflareExportConditions, type ViteHubHost } from "./deployment.ts"
@@ -822,6 +824,15 @@ export function resolveDeploymentIdentity(
   }
 }
 
+export function resolveCloudflareNames(identity: DeploymentIdentity, projectRoot: string, workersBuildsName: string | undefined): { worker: string | undefined, resourceScope: string } {
+  const worker = workersBuildsName?.trim()
+  if (worker) return { worker, resourceScope: identity.name }
+  const linked = readLinkedProject(projectRoot, "cloudflare")
+  if (!linked) return { worker: undefined, resourceScope: identity.name }
+  const linkedScope = linked.name === cloudflareResourceScope(identity.name) ? identity.name : linked.name
+  return { worker: linked.name, resourceScope: normalizeDeploymentName(linked.resourceScope ?? linkedScope) ?? identity.name }
+}
+
 function requiredCloudflareSecretNames(registry: EnvRuntimeRegistry): string[] {
   const names = new Set<string>()
   const visit = (value: unknown): void => {
@@ -848,7 +859,7 @@ function requiredCloudflareSecretNames(registry: EnvRuntimeRegistry): string[] {
 
 /** The host variable names of each env-backed Server Env declaration, for `deployment.json`. Never values. */
 function deploymentEnvEntries(registry: EnvRuntimeRegistry): DeploymentEnvEntry[] {
-  return describeServerEnv(registry).entries.flatMap(entry => entry.source === "env" && entry.names
+  return describeServerEnv(deploymentServerEnvRegistry(registry)).entries.flatMap(entry => entry.source === "env" && entry.names
     ? [{ ...(entry.path ? { path: entry.path } : {}), names: entry.names, required: entry.required, secret: entry.secret, hasDefault: entry.hasDefault }]
     : [])
 }
@@ -1203,12 +1214,18 @@ function deploymentPlugins(
           for (const service of requestedServices) assertHostService(plan, service)
           // The dev server keeps manual runs working without a wake owner.
           if (building && plan.host === "node") assertNodeScheduleWake(options.schedule)
+          const workersBuildsName = plan.host === "cloudflare" ? process.env.WRANGLER_CI_OVERRIDE_NAME : undefined
           const identity = resolveDeploymentIdentity(
             typeof config.root === "string" ? config.root : undefined,
             options.name,
-            plan.host === "cloudflare" ? process.env.WRANGLER_CI_OVERRIDE_NAME : undefined,
+            workersBuildsName,
           )
-          const name = identity.name
+          // SAFETY: ViteHub hosts add this private project-root key before plugins read the config.
+          const projectRoot = (config as typeof config & { [VITEHUB_PROJECT_ROOT]?: string })[VITEHUB_PROJECT_ROOT]
+          const cloudflareNames = plan.host === "cloudflare"
+            ? resolveCloudflareNames(identity, projectRoot ? resolve(projectRoot) : resolveViteHubProjectRoot(config.root ?? process.cwd()), workersBuildsName)
+            : undefined
+          const name = cloudflareNames?.resourceScope ?? identity.name
           const configuredQueue = queueConfigObject(options.queue)
           if (requestedServices.includes("queue") && plan.services.queue.supported && (options.queue === true || configuredQueue)) {
             const driver = configuredQueue?.driver ?? (plan.host === "node" ? undefined : plan.services.queue.driver)
@@ -1259,7 +1276,8 @@ function deploymentPlugins(
             if (building) nitro.modules = [...(Array.isArray(nitro.modules) ? nitro.modules : []), cloudflareEntryExportsModule]
             const cloudflare = cloneRecord(nitro.cloudflare)
             const wrangler = cloneRecord(cloudflare.wrangler)
-            if (typeof wrangler.name !== "string") wrangler.name = cloudflareResourceScope(name)
+            if (cloudflareNames?.worker) wrangler.name = cloudflareNames.worker
+            else if (typeof wrangler.name !== "string") wrangler.name = cloudflareResourceScope(name)
             // Nitro reads the project wrangler file from its root, which is the Vite root. Its keys lose to this config.
             const project = readProjectWranglerConfig(resolve(config.root ?? process.cwd()))
             // Workers keep no logs without `observability`. An explicit value in either config wins, also `enabled: false`.
@@ -1344,7 +1362,7 @@ function deploymentPlugins(
               if (plan.host !== "cloudflare" || !options.cloudflare?.vars || !envPlugin) return []
               // Read the build environment the way the Env plugin does, so `.env.development` never applies.
               const buildEnv = { ...loadAllEnv(loadEnv, environment.mode, envPlugin.api.resolveProjectRoot(viteRoot)), ...process.env }
-              return cloudflareServerEnvVars(envPlugin.api.getServerEnvRegistry(), buildEnv)
+              return cloudflareServerEnvVars(deploymentServerEnvRegistry(envPlugin.api.getServerEnvRegistry()), buildEnv)
             }
             const deploy = resolveDeployManifest({ deploy: options.deploy, health: options.health, publicUrl: typeof options.publicUrl === "string" ? normalizePublicUrl(options.publicUrl) : undefined })
             if (deploy?.indexNow) {
@@ -1620,7 +1638,8 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       throw viteHubErrorDiagnostics.VITE_HUB_R0132({ message: "[vitehub] agent.invocations requires Nitro-hosted Agents. Netlify and Deno Agent output are not supported. Set agent.invocations to false and configure invocations on each Agent Definition." })
     }
   }
-  assertFeatureSupported("browser", plan.host, options)
+  const browserWarning = browserProviderWarning(plan.host, options.browser)
+  if (browserWarning) console.warn(formatDiagnostic(browserWarning))
   const sandboxTaskDriver = resolveSandboxTaskDriver(options.sandboxTask, plan)
   const sandboxTaskEnabled = sandboxTaskDriver !== undefined
   const blobEnabled = Boolean(options.blob) && (plan.services.blob.supported || hasExplicitBlobStore(options.blob))
@@ -1701,13 +1720,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
         },
       })
   if (options.agent && envPlugin) {
-    // Read the root and declarations after ordinary config hooks. The pre plugin's
-    // post config hook declares Channel Env before this registry hook runs.
-    const configHook = envPlugin.config
-    if (configHook) envPlugin.config = {
-      order: "post",
-      handler: "handler" in configHook ? configHook.handler : configHook,
-    }
     plugins.push(agentChannelEnvPlugin({ simulate: typeof options.agent === "object" && options.agent.channels?.simulate === true }))
   }
   plugins.push(...deploymentPlugins(plan, requestedServices, blobEnabled, manifestServices, options, envPlugin))
@@ -1719,6 +1731,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (plan.host === "cloudflare") plugins.push(cloudflareNodeDevPlugin())
   plugins.push(miniflareDevEnvPlugin())
   plugins.push(drizzleBuildCheckPlugin(), forgeBuildCheckPlugin())
+  if (envPlugin) plugins.push(forgeServerEnvPlugin())
   const providerImportAliases: Record<string, string> = {}
   const configuredKV = options.kv && options.kv !== true ? options.kv : undefined
   // hubKV() gets the preset only when `kv` is enabled; through the cache alone, it infers the host from env.
@@ -1766,7 +1779,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       blob: blobStoreNames,
     }))
   }
-  if (envPlugin) plugins.push(envPlugin, envStartCheckVitePlugin(plan.host, () => envPlugin.api.getServerEnvRegistry()))
+  if (envPlugin) plugins.push(envStartCheckVitePlugin(plan.host, () => envPlugin.api.getServerEnvRegistry()))
   const redirects = resolveRedirectsPolicy(options.redirects)
   if (redirects) plugins.push(redirectsVitePlugin(redirects))
   if (options.webContainer) plugins.push(requireOptionalOwner(ownerModules.webContainerVite, "webContainer").webContainerVitePlugin(options.webContainer))
@@ -1789,7 +1802,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   } satisfies Record<string, false | string>
 
   plugins.push(setupDevPlugin())
-  plugins.push(operationsCheckPlugin())
+  plugins.push(appOperationsPlugin())
   if (configuredConsole || devOperationsOnly) {
     const invocationRootState = {}
     const consolePlugin = consoleVitePlugin({
@@ -2150,6 +2163,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   }))
   // Nitro is the host output. These plugins run its config hooks after ViteHub's, whether `vitehub()` includes Nitro
   // or the app adds `nitro()` itself.
+  if (envPlugin) plugins.push(afterApplicationConfig(envPlugin))
   plugins.push(...nitroOrderPlugins())
   // SAFETY: Each branch above contributes Vite-compatible plugins or nested plugin options.
   return plugins as PluginOption[]
