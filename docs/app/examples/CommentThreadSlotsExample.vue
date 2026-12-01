@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import type { CommentThread } from "@vite-hub/comments/client";
 
 const ana = { id: "ana", name: "Ana Ruiz" };
@@ -26,7 +27,7 @@ const thread: CommentThread = {
   <div class="w-full max-w-sm overflow-hidden rounded-lg border border-default bg-default">
     <CommentThread :thread :user="ana" :people="[ana, ben]" :dismissible="false" :attachments="false">
       <template #actions>
-        <UButton aria-label="Copy link" color="neutral" icon="i-lucide-link" size="xs" variant="ghost" />
+        <Button aria-label="Copy link" data-variant="ghost" data-size="xs"><Icon name="i-lucide-link" /></Button>
       </template>
       <template #anchor>
         <p class="mx-3 mt-3 text-xs text-muted">

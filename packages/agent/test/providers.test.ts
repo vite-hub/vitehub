@@ -23374,8 +23374,8 @@ describe("server helpers", () => {
     const { telegram } = await import("../src/channels.ts")
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const adapter = createTestChatAdapter()
-    const tailoredPostStarted = Promise.withResolvers<void>()
-    const tailoredPostFinished = Promise.withResolvers<void>()
+    const tailoredPostStarted = deferred<void>()
+    const tailoredPostFinished = deferred<void>()
     adapter.postMessage.mockImplementation(async (threadId: string, message: unknown) => {
       if (message === "Tailored fallback.") {
         tailoredPostStarted.resolve()
