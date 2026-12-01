@@ -64,8 +64,10 @@ describe.skipIf(!adminUrl)("connection.max on a Postgres server", () => {
       schema: { notes },
     }), { binding: "HYPERDRIVE" })
     cleanups.push(async () => {
-      await Reflect.get(db, "$client").end()
-      await Reflect.get(db.$replica, "$client").end()
+      const primaryClient = db.$client as { end: () => Promise<void> }
+      const replicaClient = Reflect.get(db.$replica, "$client") as typeof primaryClient
+      await primaryClient.end()
+      await replicaClient.end()
     })
 
     const queries = Promise.all(Array.from({ length: 12 }, () => [db.execute(sql`select pg_sleep(0.5)`), db.$replica.execute(sql`select pg_sleep(0.5)`)]).flat())
