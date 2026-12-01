@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button"
 import { parseCurl } from "#docs/runnable"
 import { docsLearnActionsKey } from "../utils/docs-learn"
 
@@ -38,27 +39,15 @@ async function run() {
 <template>
   <div ref="root" class="vh-docs-learn-code">
     <DocsCodePre v-bind="props"><slot /></DocsCodePre>
-    <UButton
-      v-if="isFile"
-      class="vh-docs-learn-code-action"
-      size="xs"
-      variant="ghost"
-      color="neutral"
-      icon="i-lucide-file-code"
-      label="Show in editor"
-      @click="actions?.show(filename!)"
-    />
+    <Button v-if="isFile" class="vh-docs-learn-code-action" data-variant="ghost" data-size="xs" @click="actions?.show(filename!)">
+      <Icon name="i-lucide-file-code" data-slot="leadingIcon" />
+      <span data-slot="label">Show in editor</span>
+    </Button>
     <div v-if="isRequest" class="vh-docs-learn-run">
-      <UButton
-        size="xs"
-        variant="outline"
-        color="neutral"
-        icon="i-lucide-play"
-        :label="pending ? 'Running' : 'Run in workspace'"
-        :loading="pending"
-        :disabled="!actions?.running || pending"
-        @click="run"
-      />
+      <Button data-variant="outline" data-size="xs" :disabled="!actions?.running || pending" :aria-busy="pending || undefined" @click="run">
+        <Icon :name="pending ? 'i-lucide-loader-circle' : 'i-lucide-play'" :data-slot="pending ? 'spinner' : 'leadingIcon'" />
+        <span data-slot="label">{{ pending ? "Running" : "Run in workspace" }}</span>
+      </Button>
       <span v-if="!actions?.running" class="text-xs text-muted">Available when the dev server runs.</span>
     </div>
     <pre v-if="output !== undefined" class="vh-docs-learn-output" aria-live="polite"><code>{{ output }}</code></pre>
