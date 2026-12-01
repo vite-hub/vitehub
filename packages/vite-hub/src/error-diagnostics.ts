@@ -1,5 +1,8 @@
 import { defineDiagnostics } from "nostics"
 
+/** The values that a top-level `vitehub()` option accepts, for `VITE_HUB_INVALID_OPTION`. */
+export type ViteHubOptionValueForm = "boolean" | "feature" | "object" | "off-or-object" | "string" | "string-or-function"
+
 const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
 }
@@ -78,8 +81,8 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Configure a D1 binding on the `default` or only Database Definition, or set `agent.invocations.databaseUrl` to a remote libSQL URL.",
     },
     VITE_HUB_BROWSER_PROVIDER_FROM_ENV: {
-      why: ({ host }: { host: string }) => `The ${host} host has no built-in Browser provider, so Browser runs only where the server finds one at runtime. Until then, \`isBrowserAvailable()\` returns false and a Browser call throws BROWSER_UNAVAILABLE.`,
-      fix: "Set `BROWSER_CDP_URL` to the WebSocket URL of a remote Chromium, or `BROWSER_EXECUTABLE_PATH` to an installed Chromium, where the server runs. Or build with `host: \"cloudflare\"` to use Cloudflare Browser Run.",
+      why: ({ host }: { host: string }) => `The ${host} host needs a remote Chromium. Without it, \`isBrowserAvailable()\` returns false and opening a Browser Session fails with BROWSER_CDP_URL_REQUIRED.`,
+      fix: "Set `BROWSER_CDP_URL` to a remote Chromium endpoint where the server runs, or build with `host: \"cloudflare\"` to use Cloudflare Browser Run.",
     },
     VITE_HUB_CACHE_STALE_IF_ERROR_INVALID: {
       why: ({ value }: { value: string }) => `\`staleIfError\` is the number of seconds after \`maxAge\` during which a failed call returns the stored value, but it is ${value}.`,
@@ -572,6 +575,27 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_CONSOLE_NUMBER_REQUIRED: {
       why: "Enter a number.",
       fix: "Enter a number in the field before you save it.",
+    },
+    VITE_HUB_INVALID_OPTION: {
+      why: ({ form, key, value, where }: { form: ViteHubOptionValueForm, key: string, value: string, where: string }) => `\`${key}\` in ${where} is ${value}, but it must be ${
+        form === "feature" ? "`true`, `false`, or an object of options"
+        : form === "off-or-object" ? "`false` or an object of options"
+        : form === "boolean" ? "`true` or `false`"
+        : form === "object" ? "an object of options"
+        : form === "string" ? "a string"
+        : "a URL string or a function that returns one"
+      }.`,
+      fix: ({ form, key }: { form: ViteHubOptionValueForm, key: string, value: string, where: string }) => form === "feature"
+        ? `Pass an options object to configure \`${key}\`, or set \`${key}: false\` to turn it off. Use \`${key}: true\` only if the feature's requirements are met and a default is available for your host and mode. See https://vitehub.dev/docs/reference/config-options#vite-integration-options for the option's requirements.`
+        : form === "off-or-object"
+          ? `Pass an object to set the options of \`${key}\`, or set \`${key}: false\` to turn it off. The options of each key are listed in https://vitehub.dev/docs/reference/config-options#vite-integration-options.`
+          : form === "boolean"
+            ? `Set \`${key}: true\` or \`${key}: false\`.`
+            : form === "object"
+              ? `Pass an object to set the options of \`${key}\`, or remove \`${key}\`. The options of each key are listed in https://vitehub.dev/docs/reference/config-options#vite-integration-options.`
+              : form === "string"
+                ? `Set \`${key}\` to a string, such as \`${key}: "shop"\`, or remove it.`
+                : `Set \`${key}\` to the public URL of the app, such as \`${key}: "https://shop.example.com"\`, to a function that returns it, or remove it.`,
     },
     VITE_HUB_LOGS_FILTER_UNSUPPORTED: {
       why: ({ filter }: { filter: "level" | "service" | "text" }) => `The source does not support ${filter} filters.`,

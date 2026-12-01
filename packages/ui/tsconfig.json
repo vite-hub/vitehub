@@ -24,6 +24,8 @@
     "test/browser",
     "test/file-tree.test.ts",
     "test/imperative-adapters.test.ts",
-    "test/lazy-code-view-real.test.ts"
+    "test/lazy-code-view-real.test.ts",
+    "test/agent-session.test.ts",
+    "test/trace.test.ts"
   ]
 }
