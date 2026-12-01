@@ -32,7 +32,7 @@ The baseline dry run is not in CI. vitehub.dev changes when `main` deploys, not 
 
 `corepack pnpm run eval:mcp:artifact -- --dry-run --out <dir>` serves the built docs (`docs/.output`) on a local port with Wrangler, as `test/artifact.test.ts` does, and runs the dry run against its `/mcp`. It needs `vp run docs:build` first, and no Cloudflare account.
 
-The `docs-mcp-size` workflow does this for the base commit and for the pull request, and gives the base `size.json` to `--baseline`. `docs-mcp-size-comment` posts the `summary.md`, with the change in characters of each tool, as one comment that it updates on each run. The check fails only when the server does not answer or a case does not match the tool list.
+The `docs-mcp-size` workflow does this for pull requests to `main`. It passes the base commit's `size.json` to `--baseline` when available. `docs-mcp-size-comment` posts or updates one comment with the change in characters for each tool. It can post a report even if a case does not match the tool list and the check fails. It skips the comment if there is no report or it cannot identify the pull request.
 
 ## Cost of a full run
 
