@@ -285,16 +285,28 @@ const hostRows = computed(() => {
   white-space: nowrap;
 }
 
-/* On a phone, three file names and Replay share one row: the tabs get tighter and Replay keeps only its icon. */
 @container (max-width: 30rem) {
   .vh-demo-label,
   .vh-demo-replay-label {
     display: none;
   }
 
+  .vh-demo-tabs :deep([data-slot="list"]) {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .vh-demo-tabs :deep([data-slot="indicator"]) {
+    display: none;
+  }
+
   .vh-demo-tabs :deep([data-slot="trigger"]) {
     padding-inline: 0.5rem;
     font-size: 0.75rem;
+  }
+
+  .vh-demo-tabs :deep([data-slot="trigger"][aria-selected="true"]) {
+    box-shadow: inset 0 -2px var(--ui-text-highlighted);
   }
 }
 

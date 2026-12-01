@@ -46,7 +46,7 @@ export interface ResultRow {
   note?: string;
 }
 
-export type RowPatch = Partial<Pick<ResultRow, "req" | "status" | "tone" | "body" | "note">>;
+export type RowPatch = Partial<Pick<ResultRow, "req" | "who" | "status" | "tone" | "body" | "note">>;
 
 export interface CodeResultSpec extends DemoBase {
   type: "code-result";

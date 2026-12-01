@@ -4,7 +4,7 @@ const spec: CodeResultSpec = {
   "key": "cms",
   "type": "code-result",
   "label": "Node · dev server",
-  "summary": "posts/hello-world is saved as a draft, then published. The status reads published. A save with a date that is not a date fails the field check.",
+  "summary": "posts/hello-world is saved as a draft, then published. Editing it with date: soon saves a new draft and reports a field issue. Publishing that draft fails with CONTENT_INVALID and leaves the published post unchanged.",
   "files": [
     {
       "path": "server/content.ts",
@@ -12,7 +12,7 @@ const spec: CodeResultSpec = {
     },
     {
       "path": "terminal",
-      "code": "pnpm vitehub content edit posts hello-world --file ./hello-world.md\npnpm vitehub content publish --collection posts --id hello-world"
+      "code": "pnpm vitehub content edit posts hello-world --file ./hello-world.md\npnpm vitehub content publish --collection posts --id hello-world\npnpm vitehub content edit posts hello-world --file ./invalid-date.md\npnpm vitehub content publish --collection posts --id hello-world --json"
     }
   ],
   "code": [
@@ -30,7 +30,9 @@ const spec: CodeResultSpec = {
       "path": "terminal",
       "lines": [
         "pnpm vitehub content edit posts hello-world --file ./hello-world.md",
-        "pnpm vitehub content publish --collection posts --id hello-world"
+        "pnpm vitehub content publish --collection posts --id hello-world",
+        "pnpm vitehub content edit posts hello-world --file ./invalid-date.md",
+        "pnpm vitehub content publish --collection posts --id hello-world --json"
       ]
     }
   ],
@@ -49,11 +51,17 @@ const spec: CodeResultSpec = {
       "body": "published  posts/hello-world"
     },
     {
-      "id": "bad",
+      "id": "invalid-draft",
       "req": "content edit posts hello-world · date: soon",
+      "status": "draft",
+      "body": "draft saved · 1 field issue: date"
+    },
+    {
+      "id": "blocked",
+      "req": "content publish posts/hello-world --json",
       "status": "error",
       "tone": "err",
-      "body": "date: not a date · nothing saved"
+      "body": "CONTENT_INVALID · nothing published"
     }
   ],
   "steps": [
@@ -71,17 +79,23 @@ const spec: CodeResultSpec = {
     {
       "at": 2700,
       "line": [
-        1,
-        6
+        6,
+        1
       ],
       "show": "pub",
       "hot": "pub"
     },
     {
       "at": 4100,
-      "line": 3,
-      "show": "bad",
-      "hot": "bad"
+      "line": 7,
+      "show": "invalid-draft",
+      "hot": "invalid-draft"
+    },
+    {
+      "at": 5300,
+      "line": 8,
+      "show": "blocked",
+      "hot": "blocked"
     }
   ],
   "hosts": [

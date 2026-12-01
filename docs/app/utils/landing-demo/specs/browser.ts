@@ -4,7 +4,7 @@ const spec: CodeResultSpec = {
   "key": "browser",
   "type": "code-result",
   "label": "Cloudflare · Browser Run",
-  "summary": "The page-html Browser opens https://example.com on Cloudflare and returns the rendered HTML. The same call on the Node host returns BROWSER_UNAVAILABLE.",
+  "summary": "The page-html Browser opens https://example.com on Cloudflare and returns the rendered HTML. Building the same app for Node fails with VITE_HUB_R0088 because Browser Definitions require the Cloudflare host.",
   "files": [
     {
       "path": "server/browsers/page-html.ts",
@@ -48,10 +48,10 @@ const spec: CodeResultSpec = {
     {
       "id": "node",
       "who": "node",
-      "req": "POST /api/page-html · example.com",
-      "status": "error",
+      "req": "Build with host: 'node'",
+      "status": "failed",
       "tone": "err",
-      "body": "BROWSER_UNAVAILABLE",
+      "body": "VITE_HUB_R0088",
       "note": "Browser Definitions need the Cloudflare host."
     }
   ],
@@ -74,10 +74,7 @@ const spec: CodeResultSpec = {
     },
     {
       "at": 3900,
-      "line": [
-        1,
-        2
-      ],
+      "line": 0,
       "show": "node",
       "hot": "node"
     }

@@ -4,7 +4,7 @@ const spec: CodeResultSpec = {
   "key": "webhooks",
   "type": "code-result",
   "label": "Node · local Queue",
-  "summary": "A comment stores one delivery for the t3 webhook. More comments in the next 30 minutes collapse into it. The receiver answers 500, and the retry sends the same delivery id and gets 200.",
+  "summary": "Each comment updates the pending t3 delivery and restarts the 30-minute wait. The first attempt is 30 minutes after the last comment. The receiver answers 500, and the retry sends the same delivery id and gets 200.",
   "files": [
     {
       "path": "server/webhooks/t3.ts",
@@ -34,14 +34,14 @@ const spec: CodeResultSpec = {
   "rows": [
     {
       "id": "events",
-      "who": "10:00–10:30",
+      "who": "10:01",
       "req": "1 comments.comment on thread 12",
       "status": "stored",
-      "body": "debounce 30 minutes"
+      "body": "due at 10:31"
     },
     {
       "id": "delivery",
-      "who": "10:30",
+      "who": "11:00",
       "req": "POST example.com/hooks/vitehub",
       "status": "500",
       "tone": "err",
@@ -60,10 +60,11 @@ const spec: CodeResultSpec = {
       "line": 2,
       "set": {
         "events": {
+          "who": "10:30",
           "req": "10 comments.comment on thread 12",
           "status": "stored",
           "tone": "ok",
-          "body": "1 delivery · body of the 10th"
+          "body": "due at 11:00 · body of the 10th"
         }
       },
       "hot": "events"
@@ -82,6 +83,7 @@ const spec: CodeResultSpec = {
       "line": 0,
       "set": {
         "delivery": {
+          "who": "11:00:10",
           "status": "200",
           "tone": "ok",
           "body": "attempt 2 of 4 · x-vitehub-events: 10",
