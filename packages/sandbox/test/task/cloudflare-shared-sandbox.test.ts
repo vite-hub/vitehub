@@ -15,7 +15,7 @@ function fakeContainer(cancellationGate?: Promise<void>) {
   const gate = new Promise<void>(resolve => gateRelease = resolve)
   let gateReached!: () => void
   const gateStarted = new Promise<void>(resolve => gateReached = resolve)
-  const state = { destroyed: 0, handlers: 0 }
+  const state = { cancellations: 0, destroyed: 0, handlers: 0, installs: 0 }
 
   const remove = (path: string) => {
     for (const key of files.keys()) if (key === path || key.startsWith(`${path}/`)) files.delete(key)
@@ -52,6 +52,7 @@ function fakeContainer(cancellationGate?: Promise<void>) {
   const stub: CloudflareSandboxStub & { configure(): Promise<void> } = {
     async configure() {},
     async cancelExec(id) {
+      state.cancellations++
       await cancellationGate
       pendingHandlers.get(id)?.()
       pendingHandlers.delete(id)
@@ -73,6 +74,12 @@ function fakeContainer(cancellationGate?: Promise<void>) {
       if (program === "rm") {
         remove(args.at(-1)!)
         return ok()
+      }
+      if (program === "npm") {
+        state.installs++
+        return await new Promise<ReturnType<typeof ok>>(resolve => {
+          pendingHandlers.set(options.id!, () => resolve({ ...ok(), exitCode: 137, success: false }))
+        })
       }
       if (program === "node") return await runHandler(args, options)
       if (program === "test") return { ...ok(), exitCode: exists(args.at(-1)!) ? 0 : 1 }
@@ -117,7 +124,22 @@ async function isolate(namespace: unknown, config: Record<string, unknown>) {
   const { setSandboxTaskRuntimeConfig, setSandboxTaskRuntimeRegistry } = await import("../../src/task/runtime/state.ts")
   const { runWithActiveCloudflareEnv } = await import("@vite-hub/internal/runtime/cloudflare-env")
   setSandboxTaskRuntimeConfig({ driver: "cloudflare", ...config })
-  setSandboxTaskRuntimeRegistry({ echo: task("echo"), gate: task("gate"), slow: task("hang", 50) })
+  const install = task("install", 1_000)
+  setSandboxTaskRuntimeRegistry({
+    echo: task("echo"), gate: task("gate"), slow: task("hang", 50),
+    install: {
+      ...install,
+      bundle: {
+        ...install.bundle,
+        project: {
+          digest: "a".repeat(64),
+          files: { "package.json": { contents: "e30=", encoding: "base64" } },
+          install: { args: ["install"], command: "npm", cwd: "." },
+          packagePath: ".",
+        },
+      },
+    },
+  })
   return async (name: string, options?: { sandboxId?: string; signal?: AbortSignal }) => {
     const runner = await runWithActiveCloudflareEnv({ SANDBOX: namespace }, () => resolveSandboxTaskRunner(name))
     return await runner.run(undefined, options)
@@ -129,6 +151,31 @@ afterEach(() => {
 })
 
 describe("Cloudflare Sandbox Task lifecycle on a shared Sandbox", () => {
+  it("holds the named Sandbox until a timed-out install and staging cleanup finish", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    let finishCancellation!: () => void
+    const cancellation = new Promise<void>(resolve => finishCancellation = resolve)
+    const container = fakeContainer(cancellation)
+    const run = await isolate(container.namespace, { sandboxId: "shared" })
+    const installing = run("install").catch((error: unknown) => error)
+    await vi.waitFor(() => expect(container.state.installs).toBe(1))
+    const next = run("echo")
+    await vi.advanceTimersByTimeAsync(300_000)
+
+    try {
+      expect(container.state.cancellations).toBe(1)
+      expect(container.state.handlers).toBe(0)
+      expect([...container.files.keys()].some(path => path.includes(".staging-"))).toBe(true)
+    }
+    finally {
+      finishCancellation()
+    }
+    await expect(installing).resolves.toMatchObject({ code: "SANDBOX_TASK_PREPARATION_TIMEOUT" })
+    await expect(next).resolves.toEqual({ ok: true })
+    expect([...container.files.keys()].some(path => path.includes(".staging-"))).toBe(false)
+    expect(container.state.destroyed).toBe(0)
+  })
+
   it("waits for delayed command termination before reusing a named Sandbox", async () => {
     let finishCancellation!: () => void
     const cancellationGate = new Promise<void>(resolve => finishCancellation = resolve)
