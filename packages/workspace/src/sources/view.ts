@@ -1,10 +1,11 @@
-import { workspaceError, workspaceSourceReadOnlyError } from "../core/errors.ts"
+import { isWorkspaceConflict, workspaceError, workspaceSourceReadOnlyError } from "../core/errors.ts"
 import { defaultWorkspaceHistoryRef, historyConflict, normalizeHistoryRef, rejectHistoryHead } from "../core/history.ts"
 import { copyJsonFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { contentStreamToBytes, contentToBytes, decodeFile, isExcludedWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { createWorkspaceWritePolicy } from "../core/rules.ts"
 import { searchText } from "../core/search.ts"
+import { appendCondition, type AppendWriteOptions } from "../fs-ops.ts"
 import { createSourceContext, normalizeWorkspaceSources, sourceMountContainsPath, sourceMountIntersectsPath, workspaceSourceRequestDescriptorPath } from "./config.ts"
 import { readWorkspaceFileOwner } from "./file-ownership.ts"
 import { prepareWorkspaceSource } from "./preparation.ts"
@@ -722,7 +723,20 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
   const grantedStore = {
     mkdir: requireWriteGrant(async (path, options?: MkdirOptions) => await store.mkdir(path, options)),
     rm: requireWriteGrant(async (path, options?: RmOptions) => await store.rm(path, options)),
-    writeFile: requireWriteGrant(async (path, file: Omit<WorkspaceFile, "path">, ifDigest?: string | null) => {
+    writeFile: requireWriteGrant(async (path, file: Omit<WorkspaceFile, "path">, options?: AppendWriteOptions) => {
+      const append = options?.[appendCondition]
+      if (append && store.writeFileConditional) {
+        const base = append.base
+        const digest = base === undefined ? null : await (store.history?.digest?.(contentToBytes(base)) ?? sha256(base))
+        try {
+          return await store.writeFileConditional(path, { ...file, path }, digest)
+        }
+        catch (error) {
+          if (isWorkspaceConflict(error)) append.onConflict(error)
+          throw error
+        }
+      }
+      const ifDigest = options?.ifDigest
       if (ifDigest === undefined) return await store.writeFile(path, { ...file, path })
       if (!store.writeFileConditional) throw workspaceError("[vitehub] This Workspace Store does not support conditional writes.")
       await store.writeFileConditional(path, { ...file, path }, ifDigest)
@@ -855,7 +869,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
           content: input.content ?? content,
           mediaType: input.mediaType,
           metadata: assertPublicFileMetadata(input.path, input.metadata),
-        }, options?.ifDigest)
+        }, options)
         await writePolicy.after(input)
         return grant.path
       }

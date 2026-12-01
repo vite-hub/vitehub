@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BlobNotFoundError, BlobServiceNotAvailable } from "@vercel/blob"
+import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
+import { useWorkspace } from "../src/core/use-tools.ts"
+import { createWorkspaceSourceResolutionFacade } from "../src/sources/resolution.ts"
+import type { WritableWorkspaceFacade } from "../src/core/use.ts"
 import { checkGlobCwd, seedGlobCwdStore } from "./glob-cwd-checks.ts"
 
 declare global {
@@ -72,6 +76,7 @@ const vercelBlobModule = {
 globalThis.__vitehubWorkspaceImportVercelBlobPeer = async () => vercelBlobModule
 
 afterEach(() => {
+  resetWorkspaceRegistry()
   blobMock.clear()
   blobMock.del.mockClear()
   blobMock.get.mockClear()
@@ -83,6 +88,23 @@ afterEach(() => {
 })
 
 describe("Vercel Blob workspace store", () => {
+  it("serializes append calls with equivalent paths through a Source resolution facade", async () => {
+    process.env.BLOB_READ_WRITE_TOKEN = "token"
+    const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")
+    const store = createVercelBlobWorkspaceStore({ driver: "vercel", token: "token" }, "append-alias")
+    const definition = registerWorkspace("append-alias", { store })
+    const base = useWorkspace("append-alias", { mode: "write" })
+    const invocation = { context: { entries: () => new Map<string, unknown>().entries(), get: () => undefined, has: () => false, toJSON: () => ({}) } }
+    const resolved = (await createWorkspaceSourceResolutionFacade(base, definition, { invocation, overlay: true })).workspace as WritableWorkspaceFacade
+
+    await Promise.all([
+      resolved.fs.appendFile("logs/current.txt", "first\n"),
+      resolved.fs.appendFile("logs\\current.txt", "second\n"),
+    ])
+
+    await expect(resolved.fs.readFile("logs/current.txt")).resolves.toBe("first\nsecond\n")
+  })
+
   it("calls the Vercel SDK without a token when the project has BLOB_STORE_ID", async () => {
     process.env.BLOB_STORE_ID = "store_1"
     const { createVercelBlobWorkspaceStore } = await import("../src/providers/vercel/blob-store.ts")

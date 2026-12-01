@@ -75,7 +75,7 @@ When the model turn is cancelled, AI SDK tool cancellation reaches the Shell dri
 | --- | --- | --- |
 | `readFile(path, options?)` | `encoding?: 'utf8' \| 'binary'` | UTF-8 text by default. Binary reads return `Uint8Array`. |
 | `writeFile(path, content, options?)` | `mediaType?`, `metadata?` | Writes text or binary content, with optional file metadata. |
-| `appendFile(path, content)` | none | Adds text to the end of a file, and creates the file if it is missing. Calls that overlap keep every write: the append writes only if the file did not change since it was read, and reads again when it did. On a Store without conditional writes, such as Vercel Blob, only overlapping calls through the same Workspace object keep every write. |
+| `appendFile(path, content)` | none | Adds text to the end of a file, or creates it if missing. Calls through the same Workspace object run in order for each path. On a Store with conditional writes, the append reads again if the Store rejects the write because the file changed. If all 20 attempts conflict, the call fails with `WORKSPACE_CONFLICT`. |
 | `list(path?, options?)` | `recursive?: boolean` | Lists direct children or the full subtree. |
 | `glob(pattern, options?)` | `cwd?: string` | Matches one pattern or an array, from an optional directory. Returned paths stay relative to the Workspace root. |
 | `search(query)` | `pattern`, `cwd?`, `paths?`, `regex?`, `caseSensitive?`, `limit?` | Searches text. Default: case-insensitive literal pattern, limit `100`. |
@@ -88,6 +88,8 @@ When the model turn is cancelled, AI SDK tool cancellation reaches the Shell dri
 | `diff(options?)` | `from?: WorkspaceSnapshot` | Compares the current tree with the given snapshot or the Store baseline. |
 | `materializeSources(options?)` | `abortSignal?`, `details?: 'paths'`, `onProgress?`, `sources?`, `path?` | Copies in every Source, or selected Sources or paths, with cancellation and progress. |
 | `getMeta(key)` / `setMeta(key, value)` | Store-defined | Reads or writes Store metadata, if the Store supports it. Workspace reserves keys that start with `source:`, `workspace:`, `workspace-file-`, or `loader:`, and `setMeta` rejects them. |
+
+On Stores without conditional writes, such as Vercel Blob, `appendFile()` only serializes calls through the same Workspace object. On Stores that stage changes, the write condition checks the Store's working tree, not changes staged by another Store instance. Publication still follows the Store's checkpoint rules. A validator cannot redirect an append, and a write hook cannot recursively append to the same file.
 
 If you wrap a writable facade with your own `fs`, call `forwardWorkspaceFacade(base, wrapped)` from `vite-hub/workspace/runtime` to keep Source Sync working. It forwards Source guards and saved sync metadata without exposing privileged setters. Send public writes to the original facade.
 

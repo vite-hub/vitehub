@@ -1,9 +1,12 @@
+import { AsyncLocalStorage } from "node:async_hooks"
+import { Buffer } from "node:buffer"
 import { posix } from "node:path"
 
 import { resolveWorkspaceStoreTarget } from "./storage/target.ts"
-import { isWorkspaceConflict, workspaceError } from "./core/errors.ts"
+import { workspaceError } from "./core/errors.ts"
+import { contentToBytes, normalizeSafeWorkspacePath } from "./core/path.ts"
 
-import type { Workspace } from "./core/types.ts"
+import type { Workspace, WorkspaceContent, WriteFileOptions } from "./core/types.ts"
 
 async function ensureMissingOrReplaceable(workspace: Workspace, path: string, overwrite = false): Promise<void> {
   if (!await workspace.exists(path)) return
@@ -49,46 +52,56 @@ export async function copyWorkspacePath(workspace: Workspace, from: string, to: 
 }
 
 const appendQueues = new WeakMap<Workspace, Map<string, Promise<void>>>()
+const activeAppends = new AsyncLocalStorage<readonly { name: string, path: string, active: boolean }[]>()
+
+export const appendCondition = Symbol.for("vitehub.workspace.appendCondition")
+export type AppendWriteOptions = WriteFileOptions & {
+  [appendCondition]?: { base: WorkspaceContent | undefined, onConflict: (error: unknown) => void }
+}
 
 async function inAppendQueue(workspace: Workspace, path: string, append: () => Promise<void>): Promise<void> {
+  const parents = activeAppends.getStore() ?? []
+  if (parents.some(parent => parent.active && parent.name === workspace.name && parent.path === path)) {
+    throw workspaceError(`[vitehub] Workspace write hooks cannot reenter appendFile for ${path}.`)
+  }
   const queues = appendQueues.get(workspace) ?? new Map<string, Promise<void>>()
   appendQueues.set(workspace, queues)
   const previous = queues.get(path) ?? Promise.resolve()
-  const current = previous.then(append, append)
+  const entry = { name: workspace.name, path, active: true }
+  const current = previous.then(async () => await activeAppends.run([...parents, entry], append))
   const settled = current.then(() => undefined, () => undefined)
   queues.set(path, settled)
   try {
     await current
   }
   finally {
+    entry.active = false
     if (queues.get(path) === settled) queues.delete(path)
   }
 }
 
-async function readAppendBase(workspace: Workspace, path: string): Promise<{ content: string, digest: string | null }> {
-  if (!await workspace.exists(path)) return { content: "", digest: null }
-  const { digest } = await workspace.stat(path)
-  if (digest === undefined) throw workspaceError(`[vitehub] Workspace Store returned no digest for ${path}, so appendFile cannot detect a concurrent write.`)
-  return { content: await workspace.readFile(path), digest }
+function appendContent(base: WorkspaceContent | undefined, suffix: string): WorkspaceContent {
+  if (base === undefined || typeof base === "string") return `${base ?? ""}${suffix}`
+  const bytes = Buffer.from(base)
+  const text = bytes.toString("utf8")
+  return bytes.equals(Buffer.from(text)) ? `${text}${suffix}` : Buffer.concat([bytes, contentToBytes(suffix)])
 }
 
 const appendAttempts = 20
 
 export async function appendWorkspaceFile(workspace: Workspace, path: string, content: string): Promise<void> {
+  path = normalizeSafeWorkspacePath(path, { allowReserved: true })
   await inAppendQueue(workspace, path, async () => {
-    if (!(await workspace.capabilities?.())?.conditionalWrites) {
-      const current = await workspace.exists(path) ? await workspace.readFile(path) : ""
-      await workspace.writeFile(path, `${current}${content}`)
-      return
-    }
     for (let attempt = 1; ; attempt++) {
-      const base = await readAppendBase(workspace, path)
+      const base = await workspace.exists(path) ? await workspace.readFile(path, { encoding: "binary" }) : undefined
+      let conflict: { error: unknown } | undefined
+      const options: AppendWriteOptions = { preservePath: true, [appendCondition]: { base, onConflict: error => { conflict = { error } } } }
       try {
-        await workspace.writeFile(path, `${base.content}${content}`, { ifDigest: base.digest })
+        await workspace.writeFile(path, appendContent(base, content), options)
         return
       }
       catch (error) {
-        if (!isWorkspaceConflict(error) || attempt === appendAttempts) throw error
+        if (!conflict || conflict.error !== error || attempt === appendAttempts) throw error
       }
     }
   })
