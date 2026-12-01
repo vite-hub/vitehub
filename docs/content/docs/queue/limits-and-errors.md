@@ -151,10 +151,6 @@ The Queue runtime is not installed yet. The generated server plugin installs it 
 
 `@vercel/queue` or `@vercel/functions` cannot be loaded. Queue lists both as optional peers, so a Vercel app installs them. Add them to the app dependencies. Read `error.cause` for the import error.
 
-### QUEUE_WORKERS_INVALID
-
-`QUEUE_WORKERS` is set, and its value is not `true` or `false`. The postgres provider reads it when the server starts. Set `QUEUE_WORKERS=false` on a server process that sends jobs but must not run them, or remove the variable.
-
 ## Definition and build errors
 
 ### QUEUE_BINDING_CONFLICT
