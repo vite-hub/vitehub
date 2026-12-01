@@ -1,75 +1,7 @@
 [
   {
-    "component": "AgentSession",
-    "rule": "boolean-default-true",
-    "prop": "defaultDetailsOpen"
-  },
-  {
-    "component": "AgentSession",
-    "rule": "emits-type"
-  },
-  {
-    "component": "AgentSession",
-    "rule": "model-without-default",
-    "prop": "maximized"
-  },
-  {
-    "component": "AgentSession",
-    "rule": "props-type"
-  },
-  {
-    "component": "AgentSession",
-    "rule": "root-data-slot"
-  },
-  {
-    "component": "AgentSession",
-    "rule": "slots-type"
-  },
-  {
-    "component": "AgentSessionDetailsRow",
-    "rule": "icon-string",
-    "prop": "icon"
-  },
-  {
-    "component": "AgentSessionDetailsRow",
-    "rule": "props-type"
-  },
-  {
-    "component": "AgentSessionDetailsRow",
-    "rule": "slots-type"
-  },
-  {
-    "component": "AgentSessionDetailsRow",
-    "rule": "tone-values",
-    "prop": "tone"
-  },
-  {
-    "component": "AgentSessionDetailsSection",
-    "rule": "props-type"
-  },
-  {
-    "component": "AgentSessionDetailsSection",
-    "rule": "slots-type"
-  },
-  {
-    "component": "AgentSessionTimeline",
-    "rule": "props-type"
-  },
-  {
-    "component": "AgentSessionTimeline",
-    "rule": "slots-type"
-  },
-  {
-    "component": "AgentSessionWorkGroup",
-    "rule": "props-type"
-  },
-  {
     "component": "AgentSessionWorkGroup",
     "rule": "root-data-slot"
-  },
-  {
-    "component": "AgentSessionWorkGroup",
-    "rule": "slots-type"
   },
   {
     "component": "AttachmentActions",
@@ -138,10 +70,6 @@
   {
     "component": "BubbleGroup",
     "rule": "slots-type"
-  },
-  {
-    "component": "Chat",
-    "rule": "root-data-slot"
   },
   {
     "component": "ChoicesInput",
@@ -371,10 +299,6 @@
     "rule": "props-type"
   },
   {
-    "component": "FilterSearch",
-    "rule": "root-data-slot"
-  },
-  {
     "component": "Markdown",
     "rule": "any-type",
     "prop": "options"
@@ -478,80 +402,24 @@
     "rule": "props-type"
   },
   {
-    "component": "Trace",
-    "rule": "slots-type"
-  },
-  {
-    "component": "TraceCollapsible",
-    "rule": "emits-type"
-  },
-  {
-    "component": "TraceCollapsible",
-    "rule": "props-type"
-  },
-  {
-    "component": "TraceCollapsible",
-    "rule": "slots-type"
-  },
-  {
     "component": "TraceCollapsibleContent",
     "rule": "props-type"
-  },
-  {
-    "component": "TraceCollapsibleContent",
-    "rule": "slots-type"
   },
   {
     "component": "TraceCollapsibleTrigger",
     "rule": "props-type"
   },
   {
-    "component": "TraceCollapsibleTrigger",
-    "rule": "slots-type"
-  },
-  {
     "component": "TraceDescription",
     "rule": "props-type"
-  },
-  {
-    "component": "TraceDescription",
-    "rule": "slots-type"
   },
   {
     "component": "TraceIcon",
     "rule": "props-type"
   },
   {
-    "component": "TraceIcon",
-    "rule": "slots-type"
-  },
-  {
-    "component": "TraceLine",
-    "rule": "props-type"
-  },
-  {
-    "component": "TraceLine",
-    "rule": "slots-type"
-  },
-  {
-    "component": "TraceRun",
-    "rule": "props-type"
-  },
-  {
-    "component": "TraceRun",
-    "rule": "root-data-slot"
-  },
-  {
-    "component": "TraceRun",
-    "rule": "slots-type"
-  },
-  {
     "component": "TraceTitle",
     "rule": "props-type"
-  },
-  {
-    "component": "TraceTitle",
-    "rule": "slots-type"
   },
   {
     "component": "Workspace",
