@@ -1,6 +1,8 @@
 import { globSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
+
+import { invariant } from "@vite-hub/internal/invariant";
 import type { Plugin } from "vite";
 
 import { consoleContributedSectionIcons } from "./contributions";
@@ -46,7 +48,7 @@ export function consoleIcons(): Plugin {
       handler() {
         const require = createRequire(import.meta.url);
         const set: unknown = JSON.parse(readFileSync(require.resolve("@iconify-json/lucide/icons.json"), "utf8"));
-        if (!isIconSet(set)) throw new Error("@iconify-json/lucide/icons.json has no `icons` object.");
+        invariant(isIconSet(set), "@iconify-json/lucide/icons.json has an `icons` object");
         const icons: IconSet["icons"] = {};
         const aliases: Record<string, { parent: string }> = {};
         for (const name of consoleLucideNames()) {
