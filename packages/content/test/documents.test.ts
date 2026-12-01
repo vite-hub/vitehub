@@ -289,6 +289,14 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect((await posts.status()).map(entry => entry.id)).toEqual(["a", "b", "c", "d", "seed"])
   })
 
+  it("saves 50 different documents at the same time", async () => {
+    const { posts } = await setup()
+    const ids = Array.from({ length: 50 }, (_, index) => `post-${String(index).padStart(2, "0")}`)
+    const results = await Promise.allSettled(ids.map(id => posts.save(id, { ...hello, data: { ...hello.data, title: id } })))
+    expect(results.filter(result => result.status === "rejected")).toEqual([])
+    expect((await posts.status()).map(entry => entry.id)).toEqual(ids)
+  })
+
   it("starts an empty draft from published content on the first save", async () => {
     const { posts, workspace } = await setup()
     const facade = useWorkspace(workspace as never, { mode: "write" })

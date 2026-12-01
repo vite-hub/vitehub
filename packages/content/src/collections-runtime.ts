@@ -1812,42 +1812,42 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         }
       }
       for (let attempt = 1; ; attempt++) {
-        // Published content that moved since the draft last merged it comes in first, so the write is based on it.
-        if (baseRef !== undefined) await syncDraft()
-        let head = await retained.head({ ref: "draft" })
-        if (!head && baseRef === undefined) {
-          await seedDraft(retained)
-          head = await retained.head({ ref: "draft" })
-        }
-        // The base of a write is the draft, or the published ref while the draft does not exist. The new draft starts
-        // from exactly that revision, so `ifDigest` is checked against the files that the draft begins with.
-        const base = head ?? (baseRef === undefined ? null : await retained.head({ ref: baseRef }))
-        const opened = base ? await openRevision(base) : undefined
-        const current = opened?.files.get(path) ?? null
-        if (writeOptions.ifDigest !== undefined && writeOptions.ifDigest !== current) {
-          throw contentConflict(`[vitehub] Content document ${JSON.stringify(`${name}/${id}`)} changed on the draft.`, {
-            actual: current, collection: name, expected: writeOptions.ifDigest, id, path, ref: "draft",
-          })
-        }
-        const publishedHead = baseRef !== undefined || writeOptions.ifPublishedDigest !== undefined
-          ? await retained.head({ ref: baseRef ?? "published" }) : null
-        const published = publishedHead ? await openRevision(publishedHead) : undefined
-        if (writeOptions.ifPublishedDigest !== undefined && writeOptions.ifPublishedDigest !== (published?.files.get(path) ?? null)) {
-          throw contentConflict(`[vitehub] Content document ${JSON.stringify(`${name}/${id}`)} changed on the published branch.`, {
-            actual: published?.files.get(path) ?? null, collection: name, expected: writeOptions.ifPublishedDigest, id, path, ref: "published",
-          })
-        }
-        if ("delete" in change && current === null) throw contentNotFound(name, id)
-        if (!("delete" in change) && current === change.digest && opened && writeOptions.ifPublishedDigest === undefined) {
-          // Unchanged content keeps the current draft revision.
-          const parsed = await parseEntry(opened, { path, digest: current })
-          if (!parsed.malformed) return documentOf(id, { path, digest: current }, parsed, opened.revision, (await updatedAtOf(opened, [path])).get(path) ?? null, locale)
-        }
+        const release = await acquireMutation()
+        let revision: WorkspaceRevision | undefined
         try {
-          const release = await acquireMutation()
-          let revision: WorkspaceRevision
+          // Published content that moved since the draft last merged it comes in first, so the write is based on it.
+          if (baseRef !== undefined) await syncDraft()
+          let head = await retained.head({ ref: "draft" })
+          if (!head && baseRef === undefined) {
+            await seedDraft(retained)
+            head = await retained.head({ ref: "draft" })
+          }
+          // The base of a write is the draft, or the published ref while the draft does not exist. The new draft starts
+          // from exactly that revision, so `ifDigest` is checked against the files that the draft begins with.
+          const base = head ?? (baseRef === undefined ? null : await retained.head({ ref: baseRef }))
+          const opened = base ? await openRevision(base) : undefined
+          const current = opened?.files.get(path) ?? null
+          if (writeOptions.ifDigest !== undefined && writeOptions.ifDigest !== current) {
+            throw contentConflict(`[vitehub] Content document ${JSON.stringify(`${name}/${id}`)} changed on the draft.`, {
+              actual: current, collection: name, expected: writeOptions.ifDigest, id, path, ref: "draft",
+            })
+          }
+          const publishedHead = baseRef !== undefined || writeOptions.ifPublishedDigest !== undefined
+            ? await retained.head({ ref: baseRef ?? "published" }) : null
+          const published = publishedHead ? await openRevision(publishedHead) : undefined
+          if (writeOptions.ifPublishedDigest !== undefined && writeOptions.ifPublishedDigest !== (published?.files.get(path) ?? null)) {
+            throw contentConflict(`[vitehub] Content document ${JSON.stringify(`${name}/${id}`)} changed on the published branch.`, {
+              actual: published?.files.get(path) ?? null, collection: name, expected: writeOptions.ifPublishedDigest, id, path, ref: "published",
+            })
+          }
+          if ("delete" in change && current === null) throw contentNotFound(name, id)
+          if (!("delete" in change) && current === change.digest && opened && writeOptions.ifPublishedDigest === undefined) {
+            // Unchanged content keeps the current draft revision.
+            const parsed = await parseEntry(opened, { path, digest: current })
+            if (!parsed.malformed) return documentOf(id, { path, digest: current }, parsed, opened.revision, (await updatedAtOf(opened, [path])).get(path) ?? null, locale)
+          }
+          const recorded = baseRef === undefined ? undefined : await nextBases(published, head, opened, path, current, writeOptions.ifPublishedDigest)
           try {
-            const recorded = baseRef === undefined ? undefined : await nextBases(published, head, opened, path, current, writeOptions.ifPublishedDigest)
             revision = await contentWrites.run("write", () => retained.commit({
               ref: "draft",
               ifHead: head?.id ?? null,
@@ -1858,20 +1858,20 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
               metadata: recorded ? writeMetadata(writeOptions.metadata, { action, documents, ...recorded }) : metadata,
             }))
           }
-          finally { release() }
-          if (!translation) {
-            if (writeOptions.session !== undefined) await sessions.renew(sessionCollection, id, writeOptions.session)
-            await refreshLiveRoom(id, writeOptions.session)
+          catch (error) {
+            // Another process moved the draft head. Retry unless this document changed, which the digest check catches.
+            if (!isWorkspaceConflict(error) || conflictRef(error) !== "draft" || attempt >= maxCommitAttempts) throw error
           }
-          if ("delete" in change) return
-          texts.set(change.digest, change.text)
-          return documentOf(id, { path, digest: change.digest }, change, revision, revision.createdAt, locale)
         }
-        catch (error) {
-          // Another document moved the draft head. Retry unless this document changed, which the digest check catches.
-          if (isWorkspaceConflict(error) && conflictRef(error) === "draft" && attempt < maxCommitAttempts) continue
-          throw error
+        finally { release() }
+        if (!revision) continue
+        if (!translation) {
+          if (writeOptions.session !== undefined) await sessions.renew(sessionCollection, id, writeOptions.session)
+          await refreshLiveRoom(id, writeOptions.session)
         }
+        if ("delete" in change) return
+        texts.set(change.digest, change.text)
+        return documentOf(id, { path, digest: change.digest }, change, revision, revision.createdAt, locale)
       }
     }
 
