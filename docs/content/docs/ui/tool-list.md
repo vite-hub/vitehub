@@ -27,7 +27,7 @@ import { ToolList, type AgentToolInspection } from "vite-hub/ui";
 
 ```vue
 <template>
-  <ToolList :tools="configuration.tools" :calls="{ search_meals: 3 }" @select="showFirstCall" />
+  <ToolList :tools="configuration.tools" :calls="{ search_meals: 3 }" @select="({ tool }) => showFirstCall(tool.name)" />
 </template>
 ```
 
@@ -68,17 +68,18 @@ Renders tool contracts with optional call counts.
 | `tools` | `readonly AgentToolInspection[]`     | Required | The tool contracts. |
 | `calls` | `Readonly<Record<string, number>>`   |          | Call counts by tool name.                    |
 
+#### Slots
+
+| Slot      | Scope      | Description                                                   |
+| --------- | ---------- | ------------------------------------------------------------- |
+| `icon`    | `{ tool, icon }` | Draws the icon of a tool that has `icon`. Without it, rows show no icon. |
+| `chevron` |            | Replaces the chevron of an expandable row.                    |
+
 #### Events
 
 | Event    | Payload        | Description                                       |
 | -------- | -------------- | ------------------------------------------------- |
-| `select` | `name: string` | The call count of a used tool was selected. |
-
-#### Slots
-
-| Slot | Props | Description |
-| ---- | ----- | ----------- |
-| `icon` | `name: string` | Renders a tool's configured icon with your icon component. |
+| `select` | `{ tool }`     | The call count of a used tool was selected. |
 
 #### Types
 
@@ -100,7 +101,7 @@ interface AgentToolInspection {
 }
 ```
 
-Icons use the ui-sdk `UIcon`. To replace it, see [Nuxt UI components](/docs/ui/installation#nuxt-ui-components).
+`ToolList` does not draw icon names itself. Pass an `icon` slot, such as `<template #icon="{ icon }"><UIcon :name="icon" /></template>`, with an icon component from your app.
 
 ## Related
 

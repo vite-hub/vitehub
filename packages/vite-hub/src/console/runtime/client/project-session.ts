@@ -321,10 +321,10 @@ function applyProbe(probe: ConsoleProjectProbe, current: ConsoleLinkedProject): 
 export function switchConsoleProject(id: string): void {
   const projects = useState()
   projects.store.select(id)
-  if (projects.mode === "account") rememberAccountProject(projects.account.value?.teamId, id)
   const project = projects.store.get(id)
+  const path = projects.mode === "account" && project ? rememberAccountProjectPath(projects, id) : projects.home
   if (projects.gate.value.kind === "ready" || !project) {
-    projects.navigate(projects.home)
+    projects.navigate(path)
     return
   }
   projects.current.value = project
@@ -382,13 +382,17 @@ export function consoleProjectDisplayName(project: { id: string, label?: string 
   return project.label || useState().names.value[project.id] || consoleProjectHost(project)
 }
 
-/**
- * The name of the open project. An `account` Console shows the label of the link first, like
- * `consoleProjectDisplayName()`. Otherwise it is `reported`, the name that the app reports, else the name in `project.get`.
- */
-export function consoleOpenProjectName(reported?: string): string | undefined {
+export function consoleOpenProjectName(reported?: string): { name: string, nameSource?: "label" | "app" } {
   const projects = useState()
-  return (projects.mode === "account" ? projects.current.value?.label : undefined) || reported || projects.info.value?.name
+  const current = projects.current.value
+  const label = current?.label
+  if (projects.mode === "account" && label) return { name: label, nameSource: "label" }
+  const appName = projects.info.value?.name || reported
+  if (appName) return { name: appName, nameSource: "app" }
+  if (label) return { name: label, nameSource: "label" }
+  const cachedName = current && projects.names.value[current.id]
+  if (cachedName) return { name: cachedName, nameSource: "app" }
+  return { name: current ? consoleProjectHost(current) : "App" }
 }
 
 /** Only owners and admins of a team link and unlink its apps. */
@@ -396,27 +400,42 @@ export function canManageConsoleProjects(account: Pick<ConsoleAccount, "roles">)
   return account.roles.includes("owner") || account.roles.includes("admin")
 }
 
-// The person picks it, so no answer of the server has it, and the device keeps only answers. It holds an id of the team,
-// which opens nothing for another account.
 const accountProjectKey = (teamId: string) => `vitehub-console:account-project:${teamId}`
 
-/** The project that an `account` Console opens next for a team, kept in this browser. */
-export function rememberAccountProject(teamId: string | undefined, projectId: string): void {
-  if (!teamId) return
+function rememberAccountProject(teamId: string | undefined, projectId: string): boolean {
+  if (!teamId) return false
+  const key = accountProjectKey(teamId)
   try {
-    globalThis.localStorage?.setItem(accountProjectKey(teamId), projectId)
+    globalThis.localStorage?.setItem(key, projectId)
   }
   catch {}
+  try {
+    const tab = globalThis.sessionStorage
+    if (!tab) return false
+    tab.setItem(key, projectId)
+    return true
+  }
+  catch {
+    return false
+  }
 }
 
-function rememberedAccountProject(teamId: string | undefined): string | undefined {
-  if (!teamId) return undefined
+function readAccountProject(storage: "sessionStorage" | "localStorage", key: string): string | undefined {
   try {
-    return globalThis.localStorage?.getItem(accountProjectKey(teamId)) ?? undefined
+    return globalThis[storage]?.getItem(key) ?? undefined
   }
   catch {
     return undefined
   }
+}
+
+function rememberedAccountProject(account: ConsoleAccount): string | undefined {
+  if (!account.teamId) return undefined
+  const key = accountProjectKey(account.teamId)
+  const tab = readAccountProject("sessionStorage", key)
+  if (tab && account.projects.some(project => project.id === tab)) return tab
+  const browser = readAccountProject("localStorage", key)
+  return account.projects.find(project => project.id === browser)?.id
 }
 
 /**
@@ -585,21 +604,19 @@ function startAccountState(account: ConsoleAccount | undefined, options: Console
   const site = openPath ? consoleSiteLink(search) : undefined
   let siteGate: ConsoleProjectGate | undefined
   if (account) {
-    // A link to one app, `/?app=<id>`, opens that app. `/open?project=<URL>&path=<page>` opens a page of the app with
-    // that URL. Other links open the app that this browser used last.
     const home = options.home.replace(/\/+$/, "")
     const openLink = options.pathname.replace(/\/+$/, "") === `${home}/open`
     const opened = openLink ? consoleOpenLink(search, account.projects) : undefined
     if (opened && !site) address = `${home}${opened.path}`
     const requested = opened?.id ?? new URLSearchParams(options.search ?? "").get("app") ?? undefined
-    if (requested && account.projects.some(project => project.id === requested)) rememberAccountProject(account.teamId, requested)
+    const linked = account.projects.find(project => project.id === requested)
+    if (linked) rememberAccountProject(account.teamId, linked.id)
     // A `/_vitehub` link of an app that is no project of the team says so, with the way back to the app.
     else if (site) siteGate = { kind: "site-refused", url: site.url, page: site.page, linked: false }
     // An app of another team, or one that is gone, opens Home instead of another app.
     else if (requested || openLink) missingApp = true
     if (site && opened) siteGate = { kind: "site", page: site.page, state: site.state, ...(site.visit ? { visit: site.visit } : {}) }
-    const remembered = rememberedAccountProject(account.teamId)
-    storage = accountProjectStorage(account, account.projects.find(project => project.id === remembered)?.id ?? account.projects[0]?.id)
+    storage = accountProjectStorage(account, linked?.id ?? rememberedAccountProject(account) ?? account.projects[0]?.id)
   }
   const started = startConsoleProjects({ base: "", home: options.home, mode: "account", navigate: options.navigate, pageOrigin: options.pageOrigin, storage })
   started.account.value = account
@@ -767,19 +784,21 @@ export function accountProjectPath(id: string): string {
   return `${useState().home}?app=${encodeURIComponent(id)}`
 }
 
+function rememberAccountProjectPath(projects: ConsoleProjectsState, id: string): string {
+  return rememberAccountProject(projects.account.value?.teamId, id) ? projects.home : accountProjectPath(id)
+}
+
 /** Open a project of the team from a page outside the projects. The Console loads again at its home path. */
 export function openAccountProject(id: string): void {
   const projects = useState()
-  rememberAccountProject(projects.account.value?.teamId, id)
-  projects.navigate(projects.home)
+  projects.navigate(rememberAccountProjectPath(projects, id))
 }
 
 /** Link an app to the active team, then open it. Until the app keeps the hash of its token, it opens on the setup step. */
 export async function linkAccountProject(url: string, label?: string, kind?: "site"): Promise<void> {
   const { linkConsoleAccountProject } = await import("./account")
   const project = await linkConsoleAccountProject(url.trim(), label?.trim() || undefined, kind)
-  rememberAccountProject(useState().account.value?.teamId, project.id)
-  reloadConsoleAccount()
+  reloadConsolePage(rememberAccountProjectPath(useState(), project.id))
 }
 
 /** Rename an app of the active team. An empty label removes it, so the Console shows the name that the app reports. */

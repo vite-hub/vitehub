@@ -41,10 +41,10 @@ const calls = { search_meals: 3, log_meal: 1 };
       :tools="tools"
       :calls="calls"
       class="rounded-md border border-default bg-default"
-      @select="selected = $event"
+      @select="selected = $event.tool.name"
     >
-      <template #icon="{ name }">
-        <UIcon :name="name" />
+      <template #icon="{ icon }">
+        <UIcon :name="icon" />
       </template>
     </ToolList>
     <p class="font-mono text-xs text-muted">select: {{ selected || "none" }}</p>

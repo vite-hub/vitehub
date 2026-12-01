@@ -18,8 +18,8 @@ const reference = computed(() => capabilityReferences[`${props.name}.${props.var
 <template>
   <div class="not-prose my-5 rounded-lg border border-default bg-default p-2">
     <ToolList v-if="reference" :tools="reference.tools">
-      <template #icon="{ name }">
-        <UIcon :name="name" />
+      <template #icon="{ icon }">
+        <UIcon :name="icon" />
       </template>
     </ToolList>
     <p v-else class="m-2 text-sm text-muted">

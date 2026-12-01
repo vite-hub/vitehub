@@ -63,11 +63,11 @@ const sourceStylesheet = readFileSync(new URL("../styles.css", import.meta.url),
 
 // The root holds every component. An entry of its own is only for parts whose dependencies a chat page must not load, and
 // for modules that load without the components: the theme, which apps import from nuxt.config, and the share links.
-const publicEntries = [".", "./diffs", "./editor", "./file-tree", "./headless", "./highlight", "./markdown", "./markdown-editor", "./motion", "./motion/core", "./nuxt", "./playground", "./theme", "./vite", "./workspace"];
+const publicEntries = [".", "./diffs", "./editor", "./file-tree", "./headless", "./highlight", "./markdown", "./markdown-editor", "./message-parts", "./motion", "./motion/core", "./nuxt", "./playground", "./theme", "./vite", "./workspace"];
 
 describe("@vite-hub/ui package contract", () => {
   it("exposes the documented entrypoints", () => {
-    expect(Object.keys(packageJson.exports).sort()).toEqual([...publicEntries, "./comment-marks.css", "./package.json", "./styles.css", "./theme.css"].sort());
+    expect(Object.keys(packageJson.exports).sort()).toEqual([...publicEntries, "./comment-marks.css", "./comment-send.css", "./package.json", "./styles.css", "./theme.css"].sort());
     expect(packageJson.peerDependencies).toMatchObject({
       "@iconify-json/lucide": expect.any(String),
       ai: expect.any(String),
@@ -97,8 +97,8 @@ describe("@vite-hub/ui package contract", () => {
   });
 
   it("ships flat console surfaces that fill their containers", () => {
-    for (const block of [".vh-chat", ".vh-session", ".vh-agent-session"]) {
-      expect(stylesheet, block).toMatch(new RegExp(`\\n\\s*${block.replace(".", "\\.")}\\s*\\{[^}]*height: 100%;[^}]*min-height: 0;`));
+    for (const block of ['[data-slot="chat"]', '[data-slot="chat-session"]', ".vh-agent-session"]) {
+      expect(stylesheet, block).toMatch(new RegExp(`\\n\\s*${block.replace(/[.[\]]/g, "\\$&")}\\s*\\{[^}]*height: 100%;[^}]*min-height: 0;`));
     }
     // Folded text fades to signal more content; the surrounding surfaces stay flat.
     const surfaces = stylesheet.replace(/\.vh-agent-session__bubble\[data-folded\] \.vh-agent-session__bubble-text\s*\{[^}]*\}/g, "");

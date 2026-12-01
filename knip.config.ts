@@ -108,7 +108,7 @@ const bundledInternal: Record<string, string[]> = {
   workspace: ["@valibot/to-json-schema", "@vercel/nft", "birpc"],
 };
 
-const packsWithPublint = ["forge", "gateways", "presets", "runtime", "shell"];
+const packsWithPublint = ["create-vitehub", "forge", "gateways", "presets", "runtime", "shell"];
 
 const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   agent: {
@@ -151,7 +151,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   sandbox: { ignoreDependencies: ["@cloudflare/sandbox"] },
   schedule: { ignoreBinaries: ["systemd-analyze"] },
   ui: {
-    entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts"],
+    entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts", "registry/chat-app/index.ts"],
     ignoreBinaries: ["ffmpeg", "ffprobe"],
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [

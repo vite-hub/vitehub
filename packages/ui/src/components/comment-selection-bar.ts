@@ -1,20 +1,16 @@
-import { type Component, defineComponent, h, onErrorCaptured, type PropType, ref, type VNode } from "vue";
-import { useViteHubUIIcons } from "../config.ts";
+import { cloneVNode, defineComponent, h, onErrorCaptured, type PropType, ref, type SlotsType } from "vue";
+import SelectionBar from "../../registry/comments/CommentSelectionBar.vue";
+import type { CommentSelectionBarSide, CommentSelectionBarSlots } from "../../registry/comments/types.ts";
 import { useUIComponent } from "../internal/nuxt-ui.ts";
 
-// Nuxt UI's tooltip, given by name, throws when no `UApp` gives it a provider. Then the button shows alone, with
-// its `title`. Only an error while the tooltip mounts falls back; a later one, such as from a click, goes on up.
-const TooltipOrTitle = defineComponent({
-  name: "CommentSelectionBarTooltip",
+const SelectionHint = defineComponent({
   props: {
-    // SAFETY: Vue's runtime constructors cannot express a component type.
-    tooltip: { required: true, type: [Object, Function] as PropType<Component> },
+    hint: { required: true, type: String },
+    shortcut: { required: true, type: String },
     side: { required: true, type: String as PropType<CommentSelectionBarSide> },
-    content: { required: true, type: Function as PropType<() => Array<string | VNode>> },
-    trigger: { required: true, type: Function as PropType<(title?: string) => VNode> },
-    title: { required: true, type: String },
   },
-  setup(props) {
+  setup(props, { slots }) {
+    const Tooltip = useUIComponent("UTooltip");
     const failed = ref(false);
     let mounted = false;
     onErrorCaptured(() => {
@@ -22,84 +18,36 @@ const TooltipOrTitle = defineComponent({
       failed.value = true;
       return false;
     });
-    return () =>
-      failed.value
-        ? props.trigger(props.title)
-        : h(props.tooltip, {
-          content: { side: props.side, sideOffset: 8 },
-          onVnodeMounted: () => (mounted = true),
-          text: props.title,
-        }, { content: props.content, default: () => props.trigger() });
+    return () => {
+      const title = `${props.hint} (${props.shortcut})`;
+      if (failed.value) return slots.default?.().map(node => cloneVNode(node, { title }));
+      return h(Tooltip, {
+        content: { side: props.side, sideOffset: 8 },
+        onVnodeMounted: () => (mounted = true),
+        text: title,
+      }, {
+        content: () => [props.hint, h("kbd", { "data-slot": "comment-selection-bar-kbd" }, props.shortcut)],
+        default: slots.default,
+      });
+    };
   },
 });
 
-/** The side of the selected text that the bar sits on. */
-export type CommentSelectionBarSide = "top" | "bottom";
-
-type Action = { name: "comment" | "suggest"; label: string; hint: string; key: string; icon: string };
-
-/**
- * The bar over selected text: Comment, and Suggest when the page takes suggested changes. It is the dark surface on a
- * light page and its light twin on a dark one, so it stands out from the text. The page places it and listens for the
- * keys. A press on the bar keeps the selection on the page.
- */
 export const CommentSelectionBar = defineComponent({
   name: "CommentSelectionBar",
   props: {
-    /** Show Suggest (E), for a page that takes suggested changes. */
-    suggest: { default: false, type: Boolean },
-    /** The side of the text that the bar is on. The bar grows from that side, and its tooltips open away from the text. */
-    // SAFETY: Vue's runtime constructor cannot express this string literal union.
     side: { default: "top", type: String as PropType<CommentSelectionBarSide> },
+    suggest: { default: false, type: Boolean },
   },
-  emits: ["comment", "suggest"],
-  setup(props, { emit }) {
-    const UIcon = useUIComponent("UIcon");
-    const UTooltip = useUIComponent("UTooltip");
-    const icons = useViteHubUIIcons();
-
-    const actions = (): Action[] => [
-      { name: "comment", label: "Comment", hint: "Comment on the selected text", key: "C", icon: icons.value.comment },
-      ...(props.suggest ? [{ name: "suggest", label: "Suggest", hint: "Suggest new words", key: "E", icon: icons.value.edit } as const] : []),
-    ];
-
-    const button = (action: Action, title?: string) =>
-      h(
-        "button",
-        {
-          "aria-keyshortcuts": action.key,
-          "data-action": action.name,
-          "data-slot": "comment-selection-bar-action",
-          onClick: () => (action.name === "comment" ? emit("comment") : emit("suggest")),
-          title,
-          type: "button",
-        },
-        [h(UIcon, { "aria-hidden": "true", name: action.icon }), action.label],
-      );
-
-    return () =>
-      h(
-        "div",
-        {
-          "aria-label": "Selected text",
-          "data-motion-appear": "",
-          "data-side": props.side,
-          "data-slot": "comment-selection-bar",
-          // A press here must not take the selection away from the page.
-          onMousedown: (event: MouseEvent) => event.preventDefault(),
-          role: "group",
-        },
-        actions().map((action) => {
-          const title = `${action.hint} (${action.key})`;
-          return h(TooltipOrTitle, {
-            content: () => [action.hint, h("kbd", { "data-slot": "comment-selection-bar-kbd" }, action.key)],
-            key: action.name,
-            side: props.side,
-            title,
-            tooltip: UTooltip,
-            trigger: (fallback?: string) => button(action, fallback),
-          });
-        }),
-      );
+  emits: { comment: () => true, suggest: () => true },
+  slots: Object as SlotsType<CommentSelectionBarSlots>,
+  setup(props, { emit, slots }) {
+    return () => h(SelectionBar, {
+      ...props,
+      "data-slot": "comment-selection-bar",
+      tooltip: SelectionHint,
+      onComment: () => emit("comment"),
+      onSuggest: () => emit("suggest"),
+    }, slots);
   },
 });

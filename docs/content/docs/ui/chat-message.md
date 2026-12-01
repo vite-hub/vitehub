@@ -77,7 +77,7 @@ Set `streaming` while the response arrives, so text and reasoning parts stream. 
 
 ### ChatMessage
 
-Renders one message as a `Message` with its parts.
+Renders a `div` with `data-slot="chat-message"`, `data-role`, and the message ID. It holds one `Message` with its parts.
 
 #### Props
 

@@ -1,8 +1,3 @@
-// Renders every part that uses a component by name with the default ui-sdk set, given no components, and the kit style
-// family, in headless Chromium, and drives each one with the keyboard and the pointer. The page is `ui-sdk/`.
-//
-// Run: pnpm --filter @vite-hub/ui test:ui-sdk
-// Set UI_SDK_SCREENSHOTS=<dir> to save a screenshot of the page.
 import assert from "node:assert/strict"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
@@ -25,8 +20,6 @@ const server = await createServer({
   plugins: [
     registrySourceStyles(), vue(),
     {
-      // The page runs without Nuxt UI. The parts import a Nuxt UI component only for a name that no component replaces,
-      // so each of those imports becomes a component that fails the page when it renders.
       name: "no-nuxt-ui",
       enforce: "pre",
       resolveId: id => id.startsWith("@nuxt/ui/") ? `\0no-nuxt-ui:${id}` : undefined,
@@ -35,7 +28,6 @@ const server = await createServer({
         : undefined,
     },
     {
-      // The webContainer() runner of Workspace boots a WebContainer. The page boots a fake one, from the sources of its Vue composable.
       name: "fake-web-container",
       enforce: "pre",
       resolveId(id, importer) {
@@ -141,19 +133,17 @@ test("AttachmentAction runs with Space", async () => {
   await part("Attachment").getByRole("button", { name: "Remove notes.txt" }).focus()
   await page.keyboard.press("Space")
   await page.keyboard.press("Enter")
-  // One press, one action.
   assert.deepEqual((await events()).filter(event => event === "attachment:remove"), ["attachment:remove", "attachment:remove"])
 })
 
 test("the image preview opens a dialog with Enter, traps Tab, and closes with Escape and with its button", async () => {
   const trigger = part("MessageParts").getByRole("button", { name: "Preview pixel.png" })
-  // The trigger keeps its own look, not the kit button's.
-  assert.equal(await trigger.getAttribute("data-slot"), null)
+  assert.equal(await trigger.getAttribute("data-markdown-image"), "")
   await trigger.focus()
   await page.keyboard.press("Enter")
   const dialog = page.getByRole("dialog", { name: "pixel.png" })
   await dialog.waitFor()
-  assert.equal(await dialog.getAttribute("class"), "vh-image-dialog")
+  assert.equal(await dialog.getAttribute("data-markdown-image"), "")
   const inside = await page.evaluate(() => !!document.activeElement?.closest("[role=dialog]"))
   assert.ok(inside, `focus is on ${await focused()}, outside the dialog`)
   for (let step = 0; step < 4; step++) {
@@ -210,20 +200,21 @@ test("CommentToolbar and CommentList toggle their buttons", async () => {
   assert.equal(await mode.getAttribute("data-variant"), "solid")
   await page.keyboard.press("Enter")
   assert.equal(await mode.getAttribute("aria-pressed"), "false")
-  const scopes = part("CommentList").locator("[data-part=comment-list-scope]")
-  const off = scopes.nth((await scopes.evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-pressed")))).indexOf("false"))
+  const scopes = part("CommentList").getByRole("group", { name: "Scope" })
+  const off = scopes.getByRole("button", { name: "All pages" })
+  assert.equal(await off.getAttribute("aria-pressed"), "false")
   await off.focus()
   await page.keyboard.press("Space")
   assert.equal(await off.getAttribute("aria-pressed"), "true")
 })
 
 test("the Chat scroll button shows above the end and scrolls back with Enter", async () => {
-  const button = part("Chat").locator(".vh-chat__scroll-button")
-  await part("Chat").locator("[data-slot=message-scroller-viewport], .vh-chat [data-slot*=scroller]").first().evaluate(element => element.scrollTo({ top: 0 }))
-  await page.waitForFunction(() => !document.querySelector("[data-part-name=Chat] .vh-chat__scroll-button")?.hidden)
+  const button = part("Chat").locator("[data-slot=message-scroller-button]")
+  await part("Chat").locator("[data-slot=message-scroller-viewport]").first().evaluate(element => element.scrollTo({ top: 0 }))
+  await page.waitForFunction(() => !document.querySelector("[data-part-name=Chat] [data-slot=message-scroller-button]")?.hidden)
   await button.focus()
   await page.keyboard.press("Enter")
-  await page.waitForFunction(() => document.querySelector("[data-part-name=Chat] .vh-chat__scroll-button")?.hidden)
+  await page.waitForFunction(() => document.querySelector("[data-part-name=Chat] [data-slot=message-scroller-button]")?.hidden)
 })
 
 test("ConnectPanel focuses its token field, which types and closes with Escape", async () => {
@@ -321,7 +312,6 @@ test("Workspace: the examples menu and the More actions menu work with the keybo
   await page.keyboard.press("Enter")
   await menu.waitFor({ state: "hidden" })
   await container.getByRole("button", { name: "Example: Blob" }).waitFor()
-  // More actions: Escape closes the menu and focus goes back to its trigger.
   const more = container.getByRole("button", { name: "More actions" })
   await more.focus()
   await page.keyboard.press("Enter")

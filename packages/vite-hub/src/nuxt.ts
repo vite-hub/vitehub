@@ -523,7 +523,7 @@ interface NuxtConsoleInstallOptions {
   siteAccess: boolean
   hostedComments: boolean
   /** Writes the generated Console app module. The `nitro:config` hook writes it with the same writer. */
-  writeApp: (file: string, catalog: ConsoleBuildCatalog) => Promise<void>
+  writeApp: (file: string, catalog: ConsoleBuildCatalog) => Promise<unknown>
 }
 
 async function installConsole({
@@ -791,8 +791,8 @@ async function applyNitroConfig(
 
   const orderedPlugins = [...plugins].sort((left, right) => {
     const order = (plugin: Plugin): number => plugin.name === "vite-hub/deployment-output"
-      ? 2
-      : plugin.enforce === "pre" ? -1 : plugin.enforce === "post" ? 1 : 0
+      ? 3
+      : plugin.name === "@vite-hub/env/vite" ? 2 : plugin.enforce === "pre" ? -1 : plugin.enforce === "post" ? 1 : 0
     return order(left) - order(right)
   })
   let replayedDatabaseDiscoveryRoot: string | undefined

@@ -36,17 +36,17 @@ import { MessageParts } from "vite-hub/ui";
 The root is a `div` with `data-slot="message-parts"`. A part from the `part` slot ends the current trace list.
 
 ```text
-MessageParts (data-slot="message-parts", class="vh-message-parts cht")
+MessageParts (data-slot="message-parts", class="cht")
 ├── Markdown, for each text part
 ├── ul.cht-trace, for each run of reasoning, tool, and source parts
 │   ├── li.cht-step, a details element for reasoning, with its Markdown
 │   ├── li.cht-step, a details element for a tool call, with its input, output, and error
 │   └── li.cht-step, a link for a source
-├── Image preview or file link, for each file part
+├── MarkdownImage or file link, for each file part
 └── step and fallback slots
 ```
 
-Each step has `data-kind` (`reasoning`, `tool`, or `source`) and `data-status` (`running`, `waiting`, `error`, or `done`). Colors come from the `--comark-*` tokens, which ViteHub sets from its own tokens on `.vh-message-parts`.
+Each step has `data-kind` (`reasoning`, `tool`, or `source`) and `data-status` (`running`, `waiting`, `error`, or `done`). Colors come from the `--comark-*` tokens, which ViteHub sets from its own tokens on `[data-slot="message-parts"]`.
 
 ## Features
 

@@ -10,7 +10,7 @@ import type { ViteHubUIIconOptions, ViteHubUIOptions } from "./config.ts";
 import { componentNames } from "./component-names.ts";
 import { viteHubUIIcons } from "./icons.ts";
 
-// Components are not serializable, so the module takes the defaults only. Pass components to `createViteHubUI()` in a plugin.
+// Components are not serializable, so the module takes the motion options only. Pass components to `createViteHubUI()` in a plugin.
 // Icons come from the app config, below.
 export interface ViteHubUINuxtOptions extends Omit<ViteHubUIOptions, "components" | "icons"> {
   /** Prefix for auto-imported component names, for example `Vh` registers `VhTrace`. Use it when the app has its own `Message` or `Trace`. */

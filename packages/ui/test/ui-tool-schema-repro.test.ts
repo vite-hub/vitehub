@@ -3,7 +3,7 @@ import { mount } from "@vue/test-utils";
 import { createSSRApp, h } from "vue";
 import { renderToString } from "@vue/server-renderer";
 import { describe, expect, it } from "vitest";
-import { ToolList } from "../src/components/tool-list.ts";
+import { ToolList, type ToolListSlots } from "../src/components/tool-list.ts";
 import type { AgentInspectionValue } from "../src/types.ts";
 
 const cyclic: Record<string, AgentInspectionValue> = { type: "object" };
@@ -19,6 +19,7 @@ const throwingGetter = Object.defineProperty({ type: "object" }, "properties", {
 
 describe("ToolList schema display", () => {
   it("renders configured icons in both row types without global components", async () => {
+    const slots = { icon: ({ icon }) => h("svg", { "data-icon": icon }) } satisfies ToolListSlots;
     const app = createSSRApp({
       render: () => h(ToolList, {
         tools: [
@@ -26,7 +27,7 @@ describe("ToolList schema display", () => {
           { name: "search", icon: "i-lucide-search" },
           { name: "remove" },
         ],
-      }, { icon: ({ name }: { name: string }) => h("svg", { "data-icon": name }) }),
+      }, slots),
     });
     const html = await renderToString(app);
     expect([...html.matchAll(/data-icon="([^"]*)"/g)].map(match => match[1])).toEqual([
