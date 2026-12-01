@@ -8,11 +8,13 @@ import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
+import { queueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
 import { delayMs, localQueueDeadLimit, localQueueDeliveryRules } from "./local.ts"
 
 import type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, PostgresQueueClient, QueueDefinition, QueueDeliveryErrorDetails, QueueJobsFilter, QueueJobStore } from "../types.ts"
 import type { LocalQueueEntry } from "./local.ts"
+import type { QueueRetryPolicy } from "../internal/retries.ts"
 
 /** The table of the jobs. All Queue Definitions of the app share it. */
 export const postgresQueueTable = "vitehub_queue_jobs"
@@ -55,7 +57,7 @@ export interface PostgresQueueEngineOptions {
   queues: () => readonly string[]
   /** Rechecks a runtime-owned connection before workers poll for jobs. */
   refreshConnection?: () => Promise<void>
-  /** Milliseconds before the next delivery after `attempts` failed deliveries. Defaults to the local rules. */
+  /** Milliseconds before the next delivery after `attempts` failed deliveries. Defaults to `retries` of the Queue Definition. */
   retryDelayMs?: (attempts: number) => number
   /** Table of the jobs. Defaults to `vitehub_queue_jobs`. */
   table?: string
@@ -124,7 +126,6 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   const table = options.table ?? postgresQueueTable
   invariant(identifier.test(table), "the Queue table name is a lowercase SQL identifier, because only the Queue runtime and its tests choose it")
   const rules: LocalQueueDeliveryRules = localQueueDeliveryRules.postgres
-  const retryDelayMs = options.retryDelayMs ?? rules.retryDelayMs
   const lockSeconds = options.lockSeconds ?? postgresQueueLockSeconds
   const pollIntervalMs = options.pollIntervalMs ?? postgresQueuePollIntervalMs
   const drainTimeoutMs = options.drainTimeoutMs ?? postgresQueueDrainTimeoutMs
@@ -289,8 +290,14 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     await pruneDead(row.queue)
   }
 
+  function retryPolicy(definition: QueueDefinition | undefined): QueueRetryPolicy {
+    const policy = queueRetryPolicy(definition?.retries)
+    return options.retryDelayMs ? { ...policy, delayMs: options.retryDelayMs } : policy
+  }
+
   async function deliver(row: JobRow) {
-    if (row.attempts > rules.maxAttempts) {
+    const retries = await options.load(row.queue).then(retryPolicy).catch(() => retryPolicy(undefined))
+    if (row.attempts > retries.limit + 1) {
       await markDead(row, { message: "[vitehub] The process stopped during the last attempt of this job.", name: "Error" }, `after ${row.attempts - 1} attempts`)
         .catch((error: unknown) => console.error(`[vitehub:queue] The postgres provider cannot update a job in ${base}.`, error))
       return
@@ -332,11 +339,11 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       const context = { attempts: row.attempts, development: options.development, id: row.message_id, provider: "postgres", queue: row.queue } as const
       reportQueueDeliveryError(failure.error, context)
       const report = createQueueDeliveryErrorReport(failure.error, context).error
-      if (isNonRetryableQueueError(failure.error) || row.attempts >= rules.maxAttempts) {
+      if (isNonRetryableQueueError(failure.error) || row.attempts > retries.limit) {
         await markDead(row, report, `after ${row.attempts} attempts`)
         return
       }
-      await sql`update ${t} set status = 'pending', run_at = now() + make_interval(secs => ${retryDelayMs(row.attempts) / 1000}),
+      await sql`update ${t} set status = 'pending', run_at = now() + make_interval(secs => ${retries.delayMs(row.attempts) / 1000}),
         last_error = ${JSON.stringify(report)}::text::jsonb, locked_by = null, locked_until = null, updated_at = now()
         where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`
     }

@@ -49,17 +49,37 @@ export default defineQueue<{ email: string }>({
 
 `sendQueue()` does not return the handler's result.
 
+### Retry a failed job
+
+A failed job retries 3 times by default, after 10, 20, and 40 seconds. Set `retries` in the Queue Definition to change this. Every provider follows it, in `vite dev` too:
+
+```ts [server/queues/send-invoice.ts]
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue<{ url: string }>({
+  retries: { limit: 10, delay: '30s', backoff: 'exponential' },
+  handler: async ({ payload }) => {
+    const response = await fetch(payload.url, { method: 'POST' })
+    if (!response.ok) throw new Error(`The invoice service returned ${response.status}.`)
+  },
+})
+```
+
+`limit` is the number of retries after the first attempt, from 0 to 100. `delay` is the wait before the first retry. `backoff: 'exponential'` doubles the wait after each retry, and `'constant'` keeps it the same. A wait is at most 12 hours. On Vercel, ViteHub limits the default wait to 1 hour and shortens it further if the message expires sooner. If there is no time left to retry, ViteHub acknowledges the job.
+
+On Cloudflare, the build writes `limit` as `max_retries` on the consumer, so write it as a number in `export default defineQueue({ ... })`. When the job has no retries left, Cloudflare and Vercel drop it, and local and postgres keep it as a dead job.
+
 ### Handle failures
 
 Providers can retry a failed delivery, so a handler must be safe to run again after a partial side effect. ViteHub does not promise exactly-once delivery.
 
 | Provider | Default | Override |
 | --- | --- | --- |
-| Cloudflare | Success acknowledges the message. Failure retries, except for [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler). | Return `'ack'`, `'retry'`, or `{ retry: { delay: '30s' } }` from `onError`, or `void` for the default. |
-| Local and postgres | Success removes the job. Failure runs it again after 1, 2, and 4 seconds. After 4 attempts, or a [Queue error that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler), it becomes a dead job. | None. No `onError` or `callbackOptions.retry`. |
-| Vercel | Vercel decides. When the callback returns `undefined`, ViteHub acknowledges [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler), and Vercel retries the rest. | Return a directive from `callbackOptions.retry`, or `void` for the default. |
+| Cloudflare | Success acknowledges the message. Failure retries after the `retries` delay, except for [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler). | Return `'ack'`, `'retry'`, or `{ retry: { delay: '30s' } }` from `onError`, or `void` for the default. |
+| Local and postgres | Success removes the job. Failure runs it again after the `retries` delay. After the last retry, or a [Queue error that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler), it becomes a dead job. | None. No `onError` or `callbackOptions.retry`. |
+| Vercel | When the callback returns `undefined`, ViteHub retries after the `retries` delay. It acknowledges the job after the last attempt and for [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler). Redeliveries over the limit do not run the handler. | Return a directive from `callbackOptions.retry` while retries remain, or `void` for the default. A directive cannot extend the attempt limit. |
 
-In `vite dev`, Cloudflare and Vercel apps run jobs with the local provider and their provider's retry rules, without `onError` or `callbackOptions.retry`. See [Dev delivery](/docs/queue/limits-and-errors#dev-delivery).
+In `vite dev`, Cloudflare and Vercel apps run jobs with the local provider and the `retries` of the Queue Definition, without `onError` or `callbackOptions.retry`. See [Dev delivery](/docs/queue/limits-and-errors#dev-delivery).
 
 ### Time out a job
 

@@ -140,7 +140,7 @@ describe("queue job operations", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {})
     const config = { base, ...(development ? { development } : {}), driver: "local", rules: "cloudflare" } as const
     setQueueRuntimeConfig(config, createLocalQueueRuntimeClient)
-    setQueueRuntimeRegistry({ welcome: async () => ({ handler }) })
+    setQueueRuntimeRegistry({ welcome: async () => ({ handler, retries: { delay: "0s" } }) })
     startLocalQueue(config)
   }
 

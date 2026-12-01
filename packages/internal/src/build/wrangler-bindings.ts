@@ -54,14 +54,13 @@ export const wranglerEntrySpecs: readonly WranglerEntrySpec[] = [
   { path: ["durable_objects", "bindings"], identity: "name", resource: ["class_name", "script_name", "environment"] },
   { path: ["migrations"], identity: "tag", resource: ["new_classes", "new_sqlite_classes", "renamed_classes", "deleted_classes", "transferred_classes"] },
   { path: ["queues", "producers"], identity: "binding", resource: ["queue"] },
-  { path: ["queues", "consumers"], identity: "queue", resource: [] },
+  { path: ["queues", "consumers"], identity: "queue", resource: ["max_retries"] },
   { path: ["workflows"], identity: "binding", resource: ["name", "class_name", "script_name", "jurisdiction"], exclusive: [["script_name", "jurisdiction"]] },
   { path: ["services"], identity: "binding", resource: ["service", "entrypoint", "environment"] },
   { path: ["send_email"], identity: "name", resource: ["destination_address", "allowed_destination_addresses", "allowed_sender_addresses"], exclusive: [["destination_address", "allowed_destination_addresses"]] },
   { path: ["analytics_engine_datasets"], identity: "binding", resource: ["dataset"] },
 ]
 
-/** Zeros only, or a UUID that is zero apart from its version and variant digits. */
 const placeholderId = /^(?:0+|0{8}-0{4}-[0-8]000-[089ab]000-0{12})$/
 
 /**
@@ -77,11 +76,6 @@ function defaultConflict({ field, generated, name, path, project, scope }: Wrang
   return internalErrorDiagnostics.INTERNAL_B0051({ field, generated: JSON.stringify(generated), name, path, project: JSON.stringify(project), scope })
 }
 
-/**
- * One entry per name. Nitro's Cloudflare preset concatenates the generated arrays with the project's wrangler config,
- * so the generated entry comes first. It wins, and later entries only fill fields it lacks. A real id replaces an
- * all-zero one, and unresolved placeholders are left out only where their omission permits automatic provisioning.
- */
 function collapseEntries(entries: readonly unknown[], spec: WranglerEntrySpec, scope: string, conflict: (details: WranglerEntryConflict) => Error): unknown[] {
   const collapsed: unknown[] = []
   const byName = new Map<string, Record<string, unknown>>()
@@ -94,7 +88,6 @@ function collapseEntries(entries: readonly unknown[], spec: WranglerEntrySpec, s
     aliases.set(key, root)
     return root
   }
-  // Discover linkage before merging so a later bridge preserves the original generated/project field order.
   if (identities.length > 1) {
     for (const entry of entries) {
       if (!isPlainObject(entry)) continue
@@ -113,7 +106,6 @@ function collapseEntries(entries: readonly unknown[], spec: WranglerEntrySpec, s
       continue
     }
     const name = entry[identity] as string
-    // A name-linked application and a class-linked application can use the same string for different resources.
     const key = canonical(`${identity}:${name}`)
     const first = byName.get(key)
     if (!first) {
@@ -188,6 +180,7 @@ export interface CollapseWranglerConfigOptions {
   conflict?: (details: WranglerEntryConflict) => Error
   /** The arrays to collapse. Defaults to `wranglerEntrySpecs`. */
   specs?: readonly WranglerEntrySpec[]
+  validate?: (wrangler: Record<string, unknown>) => void
 }
 
 /**
@@ -220,6 +213,7 @@ export async function collapseWranglerConfigFile(serverDir: string, options: Col
   if (text === undefined) return
   const wrangler: unknown = JSON.parse(text)
   if (!isPlainObject(wrangler)) return
+  options.validate?.(wrangler)
   const collapsed = collapseWranglerConfig(wrangler, options)
   if (!isDeepStrictEqual(collapsed, wrangler)) await writeFile(file, `${JSON.stringify(collapsed, null, 2)}\n`)
 }

@@ -65,6 +65,8 @@ export interface CloudflareQueueBatchHandlerOptions<T = unknown> {
   onMessage: (message: CloudflareQueueMessage<T>, batch: CloudflareQueueMessageBatch<T>) => unknown | Promise<unknown>
   /** The Queue Definition name in delivery error reports. Defaults to the name that `batch.queue` encodes. */
   queue?: string
+  /** The wait before a retry. The attempt limit is the consumer's `max_retries`, which the build sets from `retries.limit`. */
+  retries?: QueueRetries
 }
 
 export type VercelQueueRetryDirective =
@@ -172,8 +174,8 @@ export interface LocalQueueDriverOptions extends QueueSharedOptions {
 }
 
 /**
- * The driver whose documented delivery rules the local driver follows: attempts, retry delay, the largest delay,
- * payload, and batch, and the enqueue options it accepts. In `vite dev`, a Cloudflare or Vercel app runs its jobs
+ * The driver whose documented limits the local driver follows: the largest delay, payload, and batch, and the
+ * enqueue options it accepts. Retries follow `retries` of the Queue Definition on every driver. In `vite dev`, a Cloudflare or Vercel app runs its jobs
  * with the local driver and the rules of its hosted driver.
  */
 export type LocalQueueRules = QueueDriver
@@ -248,6 +250,21 @@ export interface QueueJob<TPayload = unknown> {
 
 export type QueueHandler<TPayload = unknown, TResult = unknown> = (job: QueueJob<TPayload>) => TResult
 
+/** How the wait between retries grows: `exponential` doubles it after each retry, `constant` keeps it. */
+export type QueueRetryBackoff = "constant" | "exponential"
+
+/** When a failed job runs again. The defaults are `{ limit: 3, delay: '10 seconds', backoff: 'exponential' }`. */
+export interface QueueRetries {
+  backoff?: QueueRetryBackoff
+  /** How long to wait before the first retry, such as `"30s"`. A wait is never longer than 12 hours. */
+  delay?: Duration
+  /**
+   * How many times to run the job again after the first attempt fails, from 0 to 100. `0` runs it once. On Cloudflare,
+   * write it as a number literal, because the build reads it from the file to set the consumer's `max_retries`.
+   */
+  limit?: number
+}
+
 /** Options of `defineQueue()`, next to `handler`. */
 export interface QueueDefinitionOptions {
   cache?: boolean
@@ -260,6 +277,8 @@ export interface QueueDefinitionOptions {
   maxBatchSize?: number
   onDispatchError?: (error: unknown, context: { name: string }) => unknown | Promise<unknown>
   onError?: CloudflareQueueBatchHandlerOptions["onError"]
+  /** When a failed job runs again. Every provider uses it. See `QueueRetries` for the defaults. */
+  retries?: QueueRetries
   /**
    * ViteHub's time limit for one attempt, such as `"30s"` or `"5 minutes"`. Default `"15 minutes"`. When enforced,
    * `job.signal` aborts and the attempt fails with `QUEUE_JOB_TIMEOUT`. A host can stop the attempt before either
@@ -427,8 +446,6 @@ export interface QueueDeliveryErrorDetails {
 
 /** The delivery rules that the local engine applies. */
 export interface LocalQueueDeliveryRules {
-  /** Deliveries before a failing job becomes a dead job. `Infinity` retries until the job expires. */
-  maxAttempts: number
   /** Largest `delay`, in seconds, that a send accepts. */
   maxDelaySeconds?: number
   /** Largest number of jobs in one `sendBatch()`. */
@@ -439,8 +456,6 @@ export interface LocalQueueDeliveryRules {
   maxPayloadBytes?: number
   /** Accepted `retention`, in seconds. A job expires at the end of its retention, whether it ran or not. */
   retention?: { defaultSeconds: number, maxSeconds: number, minSeconds: number }
-  /** Milliseconds before the next delivery after `attempts` failed deliveries. */
-  retryDelayMs: (attempts: number) => number
   /** The provider whose documented rules these are. */
   rules: LocalQueueRules
   /** Enqueue options that fail with `QUEUE_UNSUPPORTED_OPTION`. */

@@ -347,6 +347,36 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     expect(await consumer.retry(id)).toBe("missing")
   })
 
+  it("keeps a job through an 8 second outage with retries of the Queue Definition", async () => {
+    const attempts: number[] = []
+    const outageEnds = Date.now() + 8_000
+    const consumer = engine({
+      definition: { retries: { backoff: "constant", delay: "1s", limit: 10 } },
+      handler: (job) => {
+        attempts.push(job.attempts)
+        if (Date.now() < outageEnds) throw new Error("ECONNREFUSED")
+      },
+      table: table(),
+    })
+    await consumer.start()
+    const [, sent] = await createPostgresQueueClient(consumer, "jobs").send({ key: 1 })
+    const jobs = await until(() => consumer.jobs(), jobs => jobs.length === 0 || jobs[0]?.state === "dead", 20_000)
+    expect(jobs).toEqual([])
+    expect(attempts.length).toBeGreaterThan(4)
+    expect(attempts.length).toBeLessThanOrEqual(11)
+    expect(await consumer.job(sent!.messageId!)).toBeUndefined()
+  }, 30_000)
+
+  it("waits the default 10 seconds before the first retry", async () => {
+    const consumer = engine({ handler: () => { throw new Error("boom") }, table: table() })
+    await consumer.start()
+    const failed = Date.now()
+    const [, sent] = await createPostgresQueueClient(consumer, "jobs").send({})
+    const [job] = await until(() => consumer.jobs(), jobs => jobs[0]?.attempts === 1 && jobs[0].state === "pending", 10_000)
+    expect(Date.parse(job!.availableAt)).toBeGreaterThanOrEqual(failed + 9_000)
+    expect(await consumer.job(sent!.messageId!)).toMatchObject({ attempts: 1, state: "pending" })
+  }, 20_000)
+
   it("fails a job at its timeout, aborts its signal, and runs the next job in the freed slot", async () => {
     const name = table()
     const ran: unknown[] = []
