@@ -32,7 +32,7 @@ it.each([false, true])("counts deleted files alongside other changes (mixed: %s)
     // happy-dom does not implement the native popover invoker action.
     await wrapper.get('[data-slot="agent-session-details"]').trigger("beforetoggle", { newState: "open" })
     const row = wrapper.findAll('[data-slot="agent-session-details-row"]').find(row => row.text().includes("Changed files"))
-    expect(row?.find(".vh-agent-session__row-value").text()).toBe(mixed ? "2" : "1")
+    expect(row?.find("[data-slot=\"agent-session-row-value\"]").text()).toBe(mixed ? "2" : "1")
   }
   finally { wrapper.unmount() }
 })
@@ -83,7 +83,7 @@ it("restores desktop surfaces, visibility, and maximization through the URL and 
   const wrapper = mount(host, { global: { plugins: [router], components: { UIcon: { render: () => null } } } })
   try {
     await flushPromises()
-    const panel = () => wrapper.get(".vh-agent-session")
+    const panel = () => wrapper.get("[data-slot=\"agent-session\"]")
     const selected = () => wrapper.get('[role="tab"][aria-selected="true"]').text()
     expect(panel().attributes()).not.toHaveProperty("data-panel-open")
     await router.push("/session?details=open&tab=trace&file=README.md")
