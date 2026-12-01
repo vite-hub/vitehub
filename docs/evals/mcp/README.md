@@ -26,7 +26,13 @@ corepack pnpm run eval:mcp -- --dry-run
 
 The dry run makes no model call and needs no API key. Add `--baseline evals/mcp/baseline.json` to check for changes in the tools, server instructions, or cases. The committed [baseline.json](baseline.json) records the original run. A baseline dry run exits with code `1` because `general-code-no-docs`, `rate-limit-429`, `blob-known-path`, and `webhooks-debounce` now use different checks. A model run with `--baseline` compares only cases that have not changed. To refresh the baseline for all cases, run with `--model sonnet --out <dir>` and copy `<dir>/run.json` to `baseline.json`.
 
-The dry run is not in CI. vitehub.dev changes when `main` deploys, not in a pull request, so a pull request check would not test the pull request's changes.
+The baseline dry run is not in CI. vitehub.dev changes when `main` deploys, not in a pull request, so a pull request check would not test the pull request's changes.
+
+## Tool list size in pull requests
+
+`corepack pnpm run eval:mcp:artifact -- --dry-run --out <dir>` serves the built docs (`docs/.output`) on a local port with Wrangler, as `test/artifact.test.ts` does, and runs the dry run against its `/mcp`. It needs `vp run docs:build` first, and no Cloudflare account.
+
+The `docs-mcp-size` workflow does this for the base commit and for the pull request, and gives the base `size.json` to `--baseline`. `docs-mcp-size-comment` posts the `summary.md`, with the change in characters of each tool, as one comment that it updates on each run. The check fails only when the server does not answer or a case does not match the tool list.
 
 ## Cost of a full run
 

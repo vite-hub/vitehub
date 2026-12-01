@@ -1,0 +1,80 @@
+name: docs-mcp-size
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - docs/**
+      - "!docs/test/**"
+      - "!docs/DESIGN.md"
+      - packages/content/**
+      - packages/docs/**
+      - packages/mcp/**
+      - pnpm-lock.yaml
+      - .github/workflows/docs-mcp-size.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-mcp-size-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # Builds the docs of the base commit and measures the tool list that its /mcp serves.
+  base:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+      - uses: ./.github/actions/setup
+      # A base commit from before the measure script has no size to compare with.
+      - name: Measure the tool list
+        if: hashFiles('docs/evals/mcp/artifact.ts') != ''
+        run: |
+          vp run --cache -t vite-hub#build
+          vp run docs:build
+          node docs/evals/mcp/artifact.ts --dry-run --out "$RUNNER_TEMP/mcp-size"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: base
+          path: ${{ runner.temp }}/mcp-size/size.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Builds the docs of the pull request merged into the base, and compares its tool list with the base.
+  # docs-mcp-size-comment.yml posts the summary.
+  pr:
+    needs: base
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: vp run --cache -t vite-hub#build
+      - run: vp run docs:build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: base
+          path: ${{ runner.temp }}/base
+      - name: Measure the tool list
+        run: |
+          baseline=()
+          if [ -f "$RUNNER_TEMP/base/size.json" ]; then baseline=(--baseline "$RUNNER_TEMP/base/size.json"); fi
+          node docs/evals/mcp/artifact.ts --dry-run --out "$RUNNER_TEMP/mcp-size" "${baseline[@]}"
+          echo "$PR_NUMBER" > "$RUNNER_TEMP/mcp-size/pr-number"
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr
+          path: ${{ runner.temp }}/mcp-size
+          if-no-files-found: error
+          retention-days: 7

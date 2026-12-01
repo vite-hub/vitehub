@@ -1,0 +1,47 @@
+name: docs-mcp-size-comment
+
+# Runs from main with a write token, also for fork pull requests. It only reads the summary that the pull request's
+# run wrote and never runs its code. GitHub triggers `workflow_run` only from the default branch, so the first comment
+# appears after this file is on main.
+on: # zizmor: ignore[dangerous-triggers]
+  workflow_run:
+    workflows:
+      - docs-mcp-size
+    types:
+      - completed
+
+permissions: {}
+
+jobs:
+  comment:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pr
+          path: pr
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Comment on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        # The pull request number comes from the run's artifact, so it counts only when that pull request's head is the run's commit.
+        run: |
+          number=$(cat pr/pr-number)
+          if ! [[ "$number" =~ ^[0-9]+$ ]]; then echo "pr-number is not a number." >&2; exit 1; fi
+          if [ "$(gh api "repos/$REPO/pulls/$number" --jq .head.sha)" != "$HEAD_SHA" ]; then echo "Pull request $number is not at $HEAD_SHA." >&2; exit 1; fi
+          marker='<!-- docs-mcp-size -->'
+          { echo "$marker"; cat pr/summary.md; } > body.md
+          comment=$(gh api "repos/$REPO/issues/$number/comments" --paginate --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -n 1)
+          if [ -n "$comment" ]; then
+            gh api --method PATCH "repos/$REPO/issues/comments/$comment" -F body=@body.md > /dev/null
+          else
+            gh api --method POST "repos/$REPO/issues/$number/comments" -F body=@body.md > /dev/null
+          fi
