@@ -308,6 +308,18 @@ describe("toResponse with a ResultError", () => {
     expect(toResponse(Object.assign(new ViteHubError("EXAMPLE_PUBLIC", "Failed."), { status: 200 })).status).toBe(500)
   })
 
+  it("keeps the public error body when a status getter throws", async () => {
+    class ProviderError extends ViteHubError {
+      get status(): number {
+        throw new Error("No provider response.")
+      }
+    }
+    const response = toResponse(new ProviderError("EXAMPLE_PUBLIC", "The provider failed."))
+
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({ code: "EXAMPLE_PUBLIC", why: "The provider failed." })
+  })
+
   const errors = defineErrors({
     docs: "https://vitehub.dev/docs/example",
     codes: {

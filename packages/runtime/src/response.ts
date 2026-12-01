@@ -141,7 +141,12 @@ function errorResponse(error: Error): Response {
     const shape = getViteHubErrorShape(error)
     if (shape) {
       body = { code: shape.code, why: shape.message, fix: undefined }
-      status = Reflect.get(error, "status")
+      try {
+        status = Reflect.get(error, "status")
+      }
+      catch {
+        status = 500
+      }
     }
   }
   if (!body || typeof body.code !== "string" || typeof body.why !== "string" || (body.fix !== undefined && typeof body.fix !== "string")) {
