@@ -7,11 +7,11 @@ import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 
 /**
  * The warning for `browser` on a host without a built-in Browser provider. The build continues, and the server uses the
- * provider that `BROWSER_CDP_URL` or `BROWSER_EXECUTABLE_PATH` names at runtime.
+ * provider that `BROWSER_CDP_URL` names at runtime.
  */
 export function browserProviderWarning(host: ViteHubHost, browser: unknown): ReturnType<typeof viteHubErrorDiagnostics.VITE_HUB_BROWSER_PROVIDER_FROM_ENV> | undefined {
   if (!browser || featureSupport("browser", host).level === "native") return
-  if (process.env.BROWSER_CDP_URL || process.env.BROWSER_EXECUTABLE_PATH) return
+  if (process.env.BROWSER_CDP_URL?.trim()) return
   return viteHubErrorDiagnostics.VITE_HUB_BROWSER_PROVIDER_FROM_ENV({ host })
 }
 
