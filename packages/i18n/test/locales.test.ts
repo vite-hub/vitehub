@@ -98,28 +98,31 @@ describe("server scope", () => {
 describe("server cache key", () => {
   it("writes the request locale to x-vitehub-locale and turns that Vary into Cookie and Accept-Language", async () => {
     const context = new AsyncLocalStorage<object>()
-    const hooks: Record<string, (...args: never[]) => unknown> = {}
-    installI18nServer({ hooks: { hook: (name: string, callback: (...args: never[]) => unknown) => { hooks[name] = callback } } }, {
-      config: { ...config, catalogs: {} },
-      messages: {},
-      current: () => context.getStore(),
-    })
-    const onRequest = hooks.request as (event: object) => unknown
-    const onResponse = hooks.response as (response: Response, event: object) => unknown
+    type Event = { req: Request, context: Record<string, unknown> }
+    let onRequest: (event: Event) => unknown
+    let read: (request: Request) => Promise<Response>
+    const app = {
+      hooks: { hook: (_name: "request", callback: (event: Event) => unknown) => { onRequest = callback } },
+      fetch: (request: Request) => read(request),
+    }
+    installI18nServer(app, { config: { ...config, catalogs: {} }, messages: {}, current: () => context.getStore() })
     const vary = async (request: Request, response: Response, translate: boolean) => {
       const event = { req: request, context: {} }
-      await context.run(event, async () => {
+      read = () => context.run(event, async () => {
         await onRequest(event)
         if (translate) getLocale()
+        return response
       })
-      await onResponse(response, event)
-      return [event.req.headers.get("x-vitehub-locale"), response.headers.get("vary")]
+      const result = await app.fetch(request)
+      return [event.req.headers.get("x-vitehub-locale"), result.headers.get("vary")]
     }
     const forged = { "accept-language": "pt-BR", "x-vitehub-locale": "es" }
     expect(await vary(new Request("http://app.test/", { headers: forged }), new Response("cached", { headers: { vary: "X-Vitehub-Locale, Origin" } }), false)).toEqual(["pt-BR", "Origin, cookie, accept-language"])
     expect(await vary(new Request("http://app.test/", { headers: { cookie: "locale=es" } }), new Response("translated"), true)).toEqual(["es", "cookie, accept-language"])
     expect(await vary(new Request("http://app.test/"), new Response("plain"), false)).toEqual(["en", null])
     expect(await vary(new Request("http://app.test/"), new Response("any", { headers: { vary: "*" } }), true)).toEqual(["en", "*"])
+    const fetched = await fetch("data:text/plain,translated")
+    expect(await vary(new Request("http://app.test/"), fetched, true)).toEqual(["en", "cookie, accept-language"])
   })
 })
 

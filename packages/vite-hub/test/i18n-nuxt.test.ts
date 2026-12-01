@@ -22,6 +22,7 @@ describe("i18n in a built Nuxt app", () => {
           `export default defineNuxtConfig({`,
           `  compatibilityDate: "2026-10-01",`,
           `  devtools: { enabled: false },`,
+          `  experimental: { inlineRouteRules: true },`,
           `  modules: [[viteHubNuxt, { host: "node", console: false, i18n: { locales: ["en", "es"] } }]],`,
           `  routeRules: {`,
           `    "/hello": { swr: 60 },`,
@@ -42,10 +43,26 @@ describe("i18n in a built Nuxt app", () => {
           "<template><p>locale={{ locale }}</p></template>",
           "",
         ].join("\n"),
+        "app/pages/inline.vue": [
+          "<script setup lang=\"ts\">",
+          "defineRouteRules({ cache: { maxAge: 60, varies: ['x-region'] } })",
+          "const { locale } = useLocale()",
+          "</script>",
+          "<template><p>locale={{ locale }}</p></template>",
+        ].join("\n"),
         "server/api/greeting.ts": "import { getLocale } from 'vite-hub/i18n'\n\nexport default () => ({ locale: getLocale() })\n",
         "server/api/stamp.ts": "let calls = 0\n\nexport default () => ({ calls: ++calls })\n",
         "server/api/own-varies.ts": "import { getLocale } from 'vite-hub/i18n'\n\nexport default () => ({ locale: getLocale() })\n",
         "server/api/live-greeting.ts": "import { getLocale } from 'vite-hub/i18n'\n\nexport default () => ({ locale: getLocale() })\n",
+        "server/api/proxy.ts": [
+          "import { getLocale } from 'vite-hub/i18n'",
+          "export default event => fetch(new URL('/api/upstream?locale=' + getLocale(), event.req.url))",
+        ].join("\n"),
+        "server/api/upstream.ts": [
+          "export default event => new Response(new URL(event.req.url).searchParams.get('locale'), {",
+          "  status: 201, statusText: 'Localized', headers: { vary: 'Origin', 'cache-control': 'public, max-age=60' },",
+          "})",
+        ].join("\n"),
         "server/api/handler-cache.ts": "import { defineCachedHandler } from 'nitro/cache'\nimport { getLocale } from 'vite-hub/i18n'\n\nexport default defineCachedHandler(() => ({ locale: getLocale() }), { maxAge: 60 })\n",
         "server/api/health.ts": "export default () => ({ ok: true })\n",
         "server/routes/__vitehub_fixture_ready.ts": "export default () => 'ok'\n",
@@ -66,8 +83,8 @@ describe("i18n in a built Nuxt app", () => {
         const forged = { ...spanish, "x-vitehub-locale": "en" }
         const vary = (response: Response) => (response.headers.get("vary") ?? "").toLowerCase().split(",").map(name => name.trim()).filter(Boolean).sort()
 
-        const page = async (headers: Record<string, string>) => {
-          const response = await server.fetch("/hello", { headers })
+        const page = async (path: string, headers: Record<string, string>) => {
+          const response = await server.fetch(path, { headers })
           return { locale: /locale=(\w+)/.exec(await response.text())?.[1], vary: vary(response) }
         }
         const api = async (path: string, headers: Record<string, string>) => {
@@ -76,12 +93,23 @@ describe("i18n in a built Nuxt app", () => {
         }
         const localeVary = ["accept-language", "cookie"]
 
-        for (const [path, read] of [["/hello", page], ["/api/greeting", (headers: Record<string, string>) => api("/api/greeting", headers)]] as const) {
-          expect(await read(spanish), path).toEqual({ locale: "es", vary: localeVary })
-          expect(await read(english), path).toEqual({ locale: "en", vary: localeVary })
-          expect(await read(cookie), path).toEqual({ locale: "en", vary: localeVary })
-          expect(await read(forged), path).toEqual({ locale: "es", vary: localeVary })
-          expect(await read(spanish), path).toEqual({ locale: "es", vary: localeVary })
+        for (const [path, read] of [["/hello", page], ["/api/greeting", api]] as const) {
+          const fetchLocale = (headers: Record<string, string>) => read(path, headers)
+          expect(await fetchLocale(spanish), path).toEqual({ locale: "es", vary: localeVary })
+          expect(await fetchLocale(english), path).toEqual({ locale: "en", vary: localeVary })
+          expect(await fetchLocale(cookie), path).toEqual({ locale: "en", vary: localeVary })
+          expect(await fetchLocale(forged), path).toEqual({ locale: "es", vary: localeVary })
+          expect(await fetchLocale(spanish), path).toEqual({ locale: "es", vary: localeVary })
+        }
+
+        for (const [headers, locale] of [[spanish, "es"], [english, "en"], [spanish, "es"], [english, "en"]] as const) {
+          expect.soft(await page("/inline", headers)).toEqual({ locale, vary: [...localeVary, "x-region"] })
+          const upstream = await server.fetch("/api/proxy", { headers })
+          expect(upstream.status).toBe(201)
+          expect(upstream.statusText).toBe("Localized")
+          expect(upstream.headers.get("cache-control")).toBe("public, max-age=60")
+          expect.soft(vary(upstream)).toEqual([...localeVary, "origin"])
+          expect(await upstream.text()).toBe(locale)
         }
 
         expect(await api("/api/stamp", spanish)).toMatchObject({ calls: 1 })

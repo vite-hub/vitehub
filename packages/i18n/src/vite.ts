@@ -87,14 +87,22 @@ function withLocaleHeader(varies: unknown): string[] {
   return names.some(name => name.toLowerCase() === localeHeader) ? names : [...names, localeHeader]
 }
 
-function i18nCacheNitroModule(nitro: { options: { cache?: unknown, routeRules?: unknown } }): void {
+function i18nCacheNitroModule(nitro: {
+  options: { builder?: string | false, cache?: unknown, routeRules?: unknown }
+  hooks: { hook: (name: "build:before" | "build:config" | "build:reload", callback: () => void) => void }
+}): void {
   const cache = isRecord(nitro.options.cache) ? nitro.options.cache : nitro.options.cache = {}
   const defaults = isRecord(cache.defaults) ? cache.defaults : cache.defaults = {}
   defaults.varies = withLocaleHeader(defaults.varies)
-  const rules = isRecord(nitro.options.routeRules) ? Object.values(nitro.options.routeRules) : []
-  for (const rule of rules) {
-    if (isRecord(rule) && isRecord(rule.cache) && rule.cache.varies !== undefined) rule.cache.varies = withLocaleHeader(rule.cache.varies)
+  const varyRouteRules = () => {
+    const rules = isRecord(nitro.options.routeRules) ? Object.values(nitro.options.routeRules) : []
+    for (const rule of rules) {
+      if (isRecord(rule) && isRecord(rule.cache) && rule.cache.varies !== undefined) rule.cache.varies = withLocaleHeader(rule.cache.varies)
+    }
   }
+  varyRouteRules()
+  nitro.hooks.hook(nitro.options.builder === false ? "build:before" : "build:config", varyRouteRules)
+  nitro.hooks.hook("build:reload", varyRouteRules)
 }
 
 function renderNitroPlugin(importBase: string, messagesFile: string, workspace: string | undefined): string {

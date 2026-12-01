@@ -32,9 +32,9 @@ interface RequestEvent {
 }
 
 interface NitroAppLike {
+  fetch?: (request: Request) => Response | Promise<Response>
   hooks: {
     hook(name: "request", callback: (event: RequestEvent) => unknown): unknown
-    hook(name: "response", callback: (response: Response, event: RequestEvent) => unknown): unknown
   }
 }
 
@@ -91,8 +91,8 @@ function setLocaleHeader(event: RequestEvent, locale: string): void {
   if (request.method !== "GET" && request.method !== "HEAD") return
   const headers = new Headers(request.headers)
   headers.set(localeHeader, locale)
-  const copy = new Request(request.url, { method: request.method, headers })
-  for (const key of ["context", "runtime", "waitUntil"]) {
+  const copy = new Request(request, { headers })
+  for (const key of ["context", "ip", "runtime", "waitUntil"]) {
     const value: unknown = Reflect.get(request, key)
     if (value !== undefined) Reflect.set(copy, key, typeof value === "function" ? value.bind(request) : value)
   }
@@ -101,15 +101,21 @@ function setLocaleHeader(event: RequestEvent, locale: string): void {
 
 const localeVary = ["cookie", "accept-language"]
 
-function varyOnLocale(response: Response): void {
+function varyOnLocale(response: Response, usedLocale: boolean): Response {
   const names = (response.headers.get("vary") ?? "").split(",").map(name => name.trim()).filter(Boolean)
-  if (names.includes("*")) return
   const kept = names.filter(name => name.toLowerCase() !== localeHeader)
+  if ((!usedLocale && kept.length === names.length) || names.includes("*")) return response
   for (const name of localeVary) if (!kept.some(entry => entry.toLowerCase() === name)) kept.push(name)
+  const vary = kept.join(", ")
   try {
-    response.headers.set("vary", kept.join(", "))
+    response.headers.set("vary", vary)
+    return response
   }
-  catch {}
+  catch {
+    const headers = new Headers(response.headers)
+    headers.set("vary", vary)
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
+  }
 }
 
 /**
@@ -163,11 +169,14 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
     })
   })
 
-  nitroApp.hooks.hook("response", (response, event) => {
-    const instance = getRequestI18n(event)
-    const cachedPerLocale = (response.headers.get("vary") ?? "").toLowerCase().split(",").some(name => name.trim() === localeHeader)
-    if (cachedPerLocale || (instance && used.has(instance))) varyOnLocale(response)
-  })
+  const fetch = nitroApp.fetch?.bind(nitroApp)
+  if (fetch) {
+    nitroApp.fetch = async (request) => {
+      const response = await fetch(request)
+      const instance = byRequest.get(request)
+      return varyOnLocale(response, instance !== undefined && used.has(instance))
+    }
+  }
 
   setI18nScope(() => {
     const current = options.current()

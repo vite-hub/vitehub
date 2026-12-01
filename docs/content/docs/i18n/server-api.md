@@ -26,9 +26,9 @@ A tag matches a configured locale with the same tag first, then with the same la
 
 ## Cached pages and routes
 
-The server writes the locale that it picked to the `x-vitehub-locale` request header, over any value that the client sends. Nitro caches key on that header, so a route with `swr` or `cache`, and a handler from `defineCachedHandler()`, keep one entry for each locale. A route rule that sets its own `cache.varies` gets the header too. If you pass `varies` to `defineCachedHandler()`, add `x-vitehub-locale` to it.
+The server writes the locale that it picked to the `x-vitehub-locale` request header, over any value that the client sends. Nitro's default cache keys use that header, so routes with `swr` or `cache` and handlers from `defineCachedHandler()` keep a separate entry for each locale. A route rule that sets its own `cache.varies` gets the header too. If you pass `varies` to `defineCachedHandler()`, add `x-vitehub-locale` to it. If you supply a custom `getKey`, include the resolved locale in the key yourself.
 
-A response that translates a message, or that comes from such a cache, gets `Vary: cookie, accept-language`, so a CDN or browser cache keeps one copy for each language.
+A response that reads the locale, translates a message, or comes from such a cache gets `Vary: cookie, accept-language`. If a CDN or platform ISR cache does not honor these `Vary` fields, configure it to key on the locale or bypass its cache for these routes.
 
 ## Translate in a route
 
