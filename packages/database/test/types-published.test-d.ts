@@ -10,6 +10,7 @@ import { describe, expectTypeOf, it } from "vitest"
 import type { PGlite } from "@electric-sql/pglite"
 import type { DatabaseDefinition, DatabaseNuxtIntegrationOptions, DatabaseSeed, PostgresDatabaseDefinition, RuntimePostgresDatabase, SchemaRelations, WithIdempotencyErrorCode } from "@vite-hub/database"
 import type { Result } from "@vite-hub/runtime"
+import type { Pool as DrizzlePostgresPool } from "drizzle-orm/postgres/client"
 import type { Pool } from "pg"
 import type { Sql } from "postgres"
 
@@ -51,6 +52,11 @@ declare module "@vite-hub/database" {
     }
     nodePostgresReports: {
       client: import("pg").Pool
+      dialect: "postgresql"
+      schema: typeof reportsSchema
+    }
+    drizzlePostgresReports: {
+      client: import("drizzle-orm/postgres/client").Pool
       dialect: "postgresql"
       schema: typeof reportsSchema
     }
@@ -123,6 +129,8 @@ describe("published package types", () => {
     expectTypeOf(useDatabase("postgresReports").db.$client.unsafe("select 1")).toMatchTypeOf<Promise<unknown>>()
     expectTypeOf(useDatabase("nodePostgresReports").db.$client).toEqualTypeOf<Pool>()
     expectTypeOf(useDatabase("nodePostgresReports").db.$client.totalCount).toEqualTypeOf<number>()
+    expectTypeOf(useDatabase("drizzlePostgresReports").db.$client).toEqualTypeOf<DrizzlePostgresPool>()
+    expectTypeOf(useDatabase("drizzlePostgresReports").db.$client.idleCount).toEqualTypeOf<number>()
     expectTypeOf(useDatabase("pgliteReports").db.$client).toEqualTypeOf<PGlite>()
     expectTypeOf(useDatabase("pgliteReports").db.$client.query).toBeFunction()
     // @ts-expect-error A postgres.js client is not a `pg` Pool.
