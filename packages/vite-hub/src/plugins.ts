@@ -12,7 +12,7 @@ import { defaultServerConditions, loadEnv } from "vite"
 
 import type { HubCommentsOptions } from "@vite-hub/comments/vite"
 import { describeServerEnv } from "@vite-hub/env/server"
-import { hubEnv } from "@vite-hub/env/vite"
+import { deploymentServerEnvRegistry, hubEnv } from "@vite-hub/env/vite"
 import { hubBundle } from "@vite-hub/bundle/vite"
 import { hubSource } from "@vite-hub/source/vite"
 import { parsePublicOrigin } from "@vite-hub/runtime/internal/public-url"
@@ -47,6 +47,7 @@ import { vitestInlinePlugin } from "./vitest-inline.ts"
 import { cloudflareNodeDevPlugin } from "./cloudflare-node-dev.ts"
 import { miniflareDevEnvPlugin } from "./miniflare-dev-env.ts"
 import { forgeBuildCheckPlugin } from "./internal/forge-build-check.ts"
+import { forgeServerEnvPlugin } from "./internal/forge-server-env.ts"
 import { drizzleBuildCheckPlugin } from "./internal/drizzle-build-check.ts"
 import { errorLogVitePlugin, resultErrorVitePlugin } from "./error-log-vite.ts"
 import { evlogBridgeVitePlugin } from "./evlog-bridge-vite.ts"
@@ -858,7 +859,7 @@ function requiredCloudflareSecretNames(registry: EnvRuntimeRegistry): string[] {
 
 /** The host variable names of each env-backed Server Env declaration, for `deployment.json`. Never values. */
 function deploymentEnvEntries(registry: EnvRuntimeRegistry): DeploymentEnvEntry[] {
-  return describeServerEnv(registry).entries.flatMap(entry => entry.source === "env" && entry.names
+  return describeServerEnv(deploymentServerEnvRegistry(registry)).entries.flatMap(entry => entry.source === "env" && entry.names
     ? [{ ...(entry.path ? { path: entry.path } : {}), names: entry.names, required: entry.required, secret: entry.secret, hasDefault: entry.hasDefault }]
     : [])
 }
@@ -1361,7 +1362,7 @@ function deploymentPlugins(
               if (plan.host !== "cloudflare" || !options.cloudflare?.vars || !envPlugin) return []
               // Read the build environment the way the Env plugin does, so `.env.development` never applies.
               const buildEnv = { ...loadAllEnv(loadEnv, environment.mode, envPlugin.api.resolveProjectRoot(viteRoot)), ...process.env }
-              return cloudflareServerEnvVars(envPlugin.api.getServerEnvRegistry(), buildEnv)
+              return cloudflareServerEnvVars(deploymentServerEnvRegistry(envPlugin.api.getServerEnvRegistry()), buildEnv)
             }
             const deploy = resolveDeployManifest({ deploy: options.deploy, health: options.health, publicUrl: typeof options.publicUrl === "string" ? normalizePublicUrl(options.publicUrl) : undefined })
             if (deploy?.indexNow) {
@@ -1719,13 +1720,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
         },
       })
   if (options.agent && envPlugin) {
-    // Read the root and declarations after ordinary config hooks. The pre plugin's
-    // post config hook declares Channel Env before this registry hook runs.
-    const configHook = envPlugin.config
-    if (configHook) envPlugin.config = {
-      order: "post",
-      handler: "handler" in configHook ? configHook.handler : configHook,
-    }
     plugins.push(agentChannelEnvPlugin({ simulate: typeof options.agent === "object" && options.agent.channels?.simulate === true }))
   }
   plugins.push(...deploymentPlugins(plan, requestedServices, blobEnabled, manifestServices, options, envPlugin))
@@ -1737,6 +1731,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (plan.host === "cloudflare") plugins.push(cloudflareNodeDevPlugin())
   plugins.push(miniflareDevEnvPlugin())
   plugins.push(drizzleBuildCheckPlugin(), forgeBuildCheckPlugin())
+  if (envPlugin) plugins.push(forgeServerEnvPlugin())
   const providerImportAliases: Record<string, string> = {}
   const configuredKV = options.kv && options.kv !== true ? options.kv : undefined
   // hubKV() gets the preset only when `kv` is enabled; through the cache alone, it infers the host from env.
@@ -1784,7 +1779,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       blob: blobStoreNames,
     }))
   }
-  if (envPlugin) plugins.push(envPlugin, envStartCheckVitePlugin(plan.host, () => envPlugin.api.getServerEnvRegistry()))
+  if (envPlugin) plugins.push(envStartCheckVitePlugin(plan.host, () => envPlugin.api.getServerEnvRegistry()))
   const redirects = resolveRedirectsPolicy(options.redirects)
   if (redirects) plugins.push(redirectsVitePlugin(redirects))
   if (options.webContainer) plugins.push(requireOptionalOwner(ownerModules.webContainerVite, "webContainer").webContainerVitePlugin(options.webContainer))
@@ -2168,6 +2163,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   }))
   // Nitro is the host output. These plugins run its config hooks after ViteHub's, whether `vitehub()` includes Nitro
   // or the app adds `nitro()` itself.
+  if (envPlugin) plugins.push(afterApplicationConfig(envPlugin))
   plugins.push(...nitroOrderPlugins())
   // SAFETY: Each branch above contributes Vite-compatible plugins or nested plugin options.
   return plugins as PluginOption[]
