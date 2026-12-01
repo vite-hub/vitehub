@@ -7,7 +7,7 @@ description: Add databases, KV, uploads, queues, auth, and AI Agents to Vite or 
 
 Add databases, KV, uploads, queues, auth, and AI Agents with one API. Deploy Vite or Nuxt to Cloudflare, Vercel, or Node.
 
-Add ViteHub to this app, create one KV route that saves and reads a value, and test it. Follow https://vitehub.dev/docs/getting-started/first-server-primitive
+Add ViteHub to this app. Read https://vitehub.dev, then suggest which parts of the app could use ViteHub: for a new project, the primitives to start with; for an existing app, the server code to migrate and how. Tell me your plan before you change code.
 
 - [Start building](/docs/getting-started/first-server-primitive)
 - [Read the docs](/docs)
