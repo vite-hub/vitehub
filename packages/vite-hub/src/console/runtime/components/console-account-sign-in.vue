@@ -72,11 +72,13 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
     <div class="grid gap-1.5">
       <h1 class="vitehub-project-gate__title">Join a team</h1>
       <p v-if="account.hasEmail" class="vitehub-project-gate__text">You are signed in as {{ account.user.name }}. Accept the invitation to open the apps of its team.</p>
-      <p v-else class="vitehub-project-gate__text">Invitations go to the email of a GitHub account, and {{ account.user.name }} signs in with a passkey only. Connect GitHub, and this page opens again to accept.</p>
+      <p v-else-if="methods?.github" class="vitehub-project-gate__text">Your account has no email. Connect GitHub to add the invited email and return here to accept.</p>
+      <p v-else-if="methods" class="vitehub-project-gate__text">Your account has no email, and this Console has no GitHub sign-in. Sign in with an account that has the invited email, or ask the person who runs this Console for help.</p>
+      <p v-else class="vitehub-project-gate__text">Your account needs the invited email to join this team.</p>
     </div>
     <div class="flex flex-wrap gap-2">
       <Button v-if="account.hasEmail" data-variant="solid" data-size="sm" :disabled="busy === 'accept'" :aria-busy="(busy === 'accept') || undefined" @click="run('accept', () => acceptConsoleInvitation(invitation!))"><Icon v-if="busy === 'accept'" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Accept invitation</span></Button>
-      <Button v-else data-variant="solid" data-size="sm" :disabled="busy === 'github'" :aria-busy="(busy === 'github') || undefined" @click="run('github', () => linkConsoleGitHub(`${projects.pageOrigin}${invitationPath}`))"><Icon v-if="busy === 'github'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-github" data-slot="leadingIcon" /><span data-slot="label">Connect GitHub</span></Button>
+      <Button v-else-if="methods?.github" data-variant="solid" data-size="sm" :disabled="busy === 'github'" :aria-busy="(busy === 'github') || undefined" @click="run('github', () => linkConsoleGitHub(`${projects.pageOrigin}${invitationPath}`))"><Icon v-if="busy === 'github'" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-github" data-slot="leadingIcon" /><span data-slot="label">Connect GitHub</span></Button>
       <Button data-variant="ghost" data-size="sm" @click="reloadConsoleAccount"><span data-slot="label">Not now</span></Button>
     </div>
   </template>
@@ -84,11 +86,14 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
   <template v-else>
     <div class="grid gap-1.5">
       <h1 ref="createHeading" :tabindex="creating ? -1 : undefined" class="vitehub-project-gate__title">{{ creating ? "Create your account" : invitation ? "Sign in to join the team" : "Sign in to ViteHub Console" }}</h1>
-      <p v-if="invitation" class="vitehub-project-gate__text">This invitation is for a GitHub account. Continue with GitHub to accept it.</p>
+      <p v-if="invitation" class="vitehub-project-gate__text">
+        Sign in to a Console account that already has the invited email.
+        <template v-if="methods?.github">You can also continue with GitHub using that email.</template>
+        <template v-else-if="methods">If you do not have a matching account, ask the person who runs this Console for help.</template>
+      </p>
       <p v-else-if="siteHost && !creating" class="vitehub-project-gate__text">Then you go back to {{ siteHost }}, signed in with your tools.</p>
     </div>
 
-    <!-- The buttons wait for the sign-in methods in a reserved space, so GitHub does not push the passkey button down. -->
     <div v-if="!creating" class="grid min-h-[8.5rem] content-start gap-2" :aria-busy="!methods">
       <Button
         v-if="methods?.github"
@@ -117,7 +122,6 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
         <Icon v-else name="i-lucide-key-round" data-slot="leadingIcon" />
         <span data-slot="label">Sign in with a passkey</span>
       </Button>
-      <!-- A new passkey account has no email, so it cannot accept an invitation. Invitation pages do not offer it. -->
       <button v-if="passkeys && methods && !invitation" ref="createLink" type="button" class="vitehub-account-sign-in__link" @click="startCreate">Create account</button>
       <p v-if="methods && !passkeys && !methods.github" class="vitehub-project-gate__text">This browser has no passkeys. Use a current browser to sign in.</p>
     </div>
@@ -131,7 +135,6 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
     </form>
   </template>
 
-  <!-- Both branches report here, so a failed invitation also says why. -->
   <p v-if="problem" role="alert" class="text-sm text-error">{{ problem }}</p>
 </template>
 
