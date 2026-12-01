@@ -20,7 +20,7 @@ export async function renderEmailMarkdown(
 ): Promise<RenderedEmail> {
   const { content, subject } = parseEmailMarkdown(template)
   const markdown = await renderMarkdownTemplate(content, options)
-  const html = await renderHtml(markdown)
+  const html = await renderHtml(markdown, { autoClose: false })
   return subject === undefined
     ? { html, text: markdown }
     : { subject: fillTemplateText(subject, options.data), html, text: markdown }
