@@ -833,10 +833,10 @@ describe("ViteHub Nuxt integration", () => {
     for (const [source] of facades) await expect(bundleFacade(source)).resolves.toBeDefined()
   })
 
-  it("leaves headless UI installations without the styled Nuxt runtime", async () => {
+  it("leaves apps without the optional UI package without its Nuxt runtime", async () => {
     const hooks = registerHooks({
       resolve(specifier, context, nextResolve) {
-        if (specifier === "@nuxt/ui" || specifier.startsWith("@nuxt/ui/")) throw new Error(`Cannot find package '${specifier}'`)
+        if (specifier === "@vite-hub/ui" || specifier.startsWith("@vite-hub/ui/")) throw new Error(`Cannot find package '${specifier}'`)
         return nextResolve(specifier, context)
       },
     })
@@ -854,18 +854,17 @@ describe("ViteHub Nuxt integration", () => {
     }
   })
 
-  it("sees Nuxt UI that the app installed after a Nuxt start that failed before Vite", async () => {
+  it("sees the UI package installed after a Nuxt start that failed before Vite", async () => {
     let hidden = true
     const hooks = registerHooks({
       resolve(specifier, context, nextResolve) {
-        if (hidden && (specifier === "@nuxt/ui" || specifier.startsWith("@nuxt/ui/"))) throw new Error(`Cannot find package '${specifier}'`)
+        if (hidden && (specifier === "@vite-hub/ui" || specifier.startsWith("@vite-hub/ui/"))) throw new Error(`Cannot find package '${specifier}'`)
         return nextResolve(specifier, context)
       },
     })
     forgetPackageChecks()
     try {
       expect(await viteHubNuxtModule.getModuleDependencies()).toEqual({})
-      // The setup fails before Vite starts, so no Vite plugin closes. The developer installs Nuxt UI, and Nuxt reloads.
       const failed = createNuxt()
       failed.nuxt.options.nitro = { preset: "vercel" }
       await expect(viteHubNuxtModule({ console: false, env: false, host: "node" }, failed.nuxt)).rejects.toMatchObject({ code: "VITE_HUB_B0009" })
@@ -876,17 +875,6 @@ describe("ViteHub Nuxt integration", () => {
       hooks.deregister()
       forgetPackageChecks()
     }
-  })
-
-  it("skips the styled runtime when Nuxt UI is installed but its module is not enabled", async () => {
-    const { componentsExtendHooks, nuxt, runIconHook, runModulesDoneHook } = createNuxt()
-    await viteHubNuxtModule({ console: false, device: false, env: false, host: "node" }, nuxt)
-    runModulesDoneHook()
-    expect(nuxt.options.plugins).toEqual([])
-    expect([...runIconHook()]).toEqual([])
-    const components: Array<{ pascalName: string, filePath: string }> = []
-    for (const hook of componentsExtendHooks) await hook(components)
-    expect(components).toEqual([])
   })
 
   it("registers the vitehub Nuxt Image provider for a served Blob Store", async () => {
@@ -932,12 +920,10 @@ describe("ViteHub Nuxt integration", () => {
     expect(dependencies["@nuxt/content"]).toEqual(mapped ? { defaults: { database: { type: "postgresql", url: "" } } } : undefined)
   })
 
-  it.each([false, true])("gives the vite-hub/ui parts their Nuxt runtime, icons, and auto-imports when Nuxt UI installs later: %s", async (later) => {
+  it("gives the vite-hub/ui parts their runtime, icons, and auto-imports without Nuxt UI", async () => {
     const { componentsExtendHooks, nuxt, runIconHook, runModulesDoneHook } = createNuxt()
-    if (!later) nuxt.options._installedModules.push({ meta: { name: "@nuxt/ui" } })
     await viteHubNuxtModule({ console: false, env: false, host: "node" }, nuxt)
     await viteHubNuxtModule({ console: false, env: false, host: "node" }, nuxt)
-    if (later) nuxt.options._installedModules.push({ meta: { name: "@nuxt/ui" } })
     runModulesDoneHook()
     const runtime = nuxt.options.plugins.filter(plugin => String(typeof plugin === "string" ? plugin : plugin.src).endsWith("/ui/dist/runtime/nuxt-plugin.js"))
     expect(runtime).toHaveLength(1)
@@ -4045,12 +4031,14 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       expect.objectContaining({
         nitro: expect.objectContaining({ preset: "cloudflare_module" }),
         resolve: {
-          alias: {
-            "#vitehub/env/description": `${tmp}/vitehub-nuxt/.vitehub/env/description.mjs`,
-            "#vitehub/env/public": `${tmp}/vitehub-nuxt/.vitehub/env/public.mjs`,
-            "#vitehub/env/server": `${tmp}/vitehub-nuxt/.vitehub/env/server.mjs`,
-            "~": `${tmp}/vitehub-nuxt/app`,
-          },
+          // The installed @vite-hub/ui runtime adds `shiki/wasm` first, as a list entry.
+          alias: [
+            { find: "shiki/wasm", replacement: expect.stringMatching(/\/@shikijs\/engine-oniguruma\/dist\/wasm-inlined\.mjs$/) },
+            { find: "~", replacement: `${tmp}/vitehub-nuxt/app` },
+            { find: "#vitehub/env/public", replacement: `${tmp}/vitehub-nuxt/.vitehub/env/public.mjs` },
+            { find: "#vitehub/env/server", replacement: `${tmp}/vitehub-nuxt/.vitehub/env/server.mjs` },
+            { find: "#vitehub/env/description", replacement: `${tmp}/vitehub-nuxt/.vitehub/env/description.mjs` },
+          ],
         },
         root: `${tmp}/vitehub-nuxt`,
       }),
