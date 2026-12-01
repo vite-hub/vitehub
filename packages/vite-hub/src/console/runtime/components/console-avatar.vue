@@ -33,9 +33,9 @@ const fallback = computed(() => props.text || (props.alt ?? "").split(" ").map(w
 <template>
   <Avatar class="inline-flex shrink-0 select-none items-center justify-center rounded-full align-middle bg-elevated" :class="sizes[size]">
     <AvatarImage v-if="src" :src="src" :alt="alt" class="h-full w-full rounded-[inherit] object-cover" />
-    <AvatarFallback>
-      <Icon v-if="icon" :name="icon" class="shrink-0 text-muted" />
-      <span v-else class="truncate font-medium text-muted">{{ fallback }}</span>
+    <AvatarFallback v-if="icon">
+      <Icon :name="icon" class="shrink-0 text-muted" />
     </AvatarFallback>
+    <AvatarFallback v-else class="truncate font-medium text-muted">{{ fallback }}</AvatarFallback>
   </Avatar>
 </template>
