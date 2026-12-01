@@ -212,6 +212,7 @@ export interface SyncWireError {
  *   this caller's session. It keeps them for when that account signs in again.
  * - `SYNC_READ_ONLY`, `SYNC_INVALID`, `SYNC_NOT_FOUND`, `SYNC_KEY_EXISTS`, `SYNC_OUT_OF_SCOPE`, `SYNC_ACTION_REFUSED`:
  *   one mutation was refused. `SYNC_OUT_OF_SCOPE` also refuses a pull whose subset is outside `where`.
+ * - `SYNC_UNKNOWN_NAME` (404): the server does not have this Sync definition.
  * - `SYNC_TOO_MANY_MUTATIONS` (413) and `SYNC_BAD_REQUEST` (400): the request itself is wrong.
  */
 export type SyncErrorCode =
@@ -225,6 +226,7 @@ export type SyncErrorCode =
   | "SYNC_OUT_OF_SCOPE"
   | "SYNC_ACTION_REFUSED"
   | "SYNC_TOO_MANY_MUTATIONS"
+  | "SYNC_UNKNOWN_NAME"
   | "SYNC_BAD_REQUEST"
 
 /** The route of the live stream of every Sync definition, below the app's base URL. */

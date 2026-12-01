@@ -18,6 +18,7 @@ const wireCodes = {
   SYNC_OUT_OF_SCOPE: true,
   SYNC_ACTION_REFUSED: true,
   SYNC_TOO_MANY_MUTATIONS: true,
+  SYNC_UNKNOWN_NAME: true,
   SYNC_BAD_REQUEST: true,
 } satisfies Record<SyncErrorCode, true>
 
@@ -387,24 +388,23 @@ const statusCodes: Record<number, SyncErrorCode> = {
   401: "SYNC_UNAUTHORIZED",
   403: "SYNC_FORBIDDEN",
   409: "SYNC_ACCOUNT_CHANGED",
-  413: "SYNC_TOO_MANY_MUTATIONS",
 }
 
 /** The error of a response that is not 2xx, from the ViteHub error body `{ code, message, issues }`. */
-function readError(status: number, body: unknown): SyncError {
+function readError(status: number, body: unknown, fallback: "SYNC_BAD_REQUEST" | "SYNC_SERVER_ERROR" = "SYNC_BAD_REQUEST"): SyncError {
   const fields = body && typeof body === "object" ? body : {}
   const code: unknown = Reflect.get(fields, "code")
   const message: unknown = Reflect.get(fields, "message")
   const fix: unknown = Reflect.get(fields, "fix")
   const issues = readIssues(Reflect.get(fields, "issues"))
-  const known = status >= 500 ? "SYNC_SERVER_ERROR" : isWireCode(code) ? code : statusCodes[status] ?? "SYNC_BAD_REQUEST"
-  return new SyncError(known, typeof message === "string" ? message : `The Sync route answered ${status}.`, { status, ...(issues ? { issues } : {}), ...(typeof fix === "string" ? { fix } : {}) })
+  const text = typeof message === "string" ? message : `The Sync route answered ${status}.`
+  const known = status >= 500 ? "SYNC_SERVER_ERROR" : isWireCode(code) ? code : statusCodes[status]
+  if (!known && fallback === "SYNC_SERVER_ERROR") return new SyncError(fallback, text, { status, fix: syncErrors.SYNC_SERVER_ERROR({ message: text }).fix })
+  return new SyncError(known ?? fallback, text, { status, ...(issues ? { issues } : {}), ...(typeof fix === "string" ? { fix } : {}) })
 }
 
 function readAnswerError(status: number, body: unknown): SyncError {
-  const error = readError(status, body)
-  if (error.code !== "SYNC_BAD_REQUEST" || isWireCode(Reflect.get(Object(body), "code"))) return error
-  return new SyncError("SYNC_SERVER_ERROR", error.message, { status, fix: syncErrors.SYNC_SERVER_ERROR({ message: error.message }).fix })
+  return readError(status, body, status === 413 ? "SYNC_BAD_REQUEST" : "SYNC_SERVER_ERROR")
 }
 
 function retryAfterOf(header: string | null, now: number): number | undefined {
