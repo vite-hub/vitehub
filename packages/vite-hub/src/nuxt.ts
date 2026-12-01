@@ -62,7 +62,7 @@ import type { resolveKVViteConfig } from "@vite-hub/kv/vite"
 import type { WorkflowVitePlugin } from "@vite-hub/workflow/vite"
 import type { ConfigEnv, HookHandler, Plugin, PluginOption, ResolvedConfig, UserConfig } from "vite"
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
-import { assertViteHubOptionKeys } from "./removed-options.ts"
+import { assertViteHubOptions, supportsViteHubOptionTrueWithObject } from "./removed-options.ts"
 import { nuxtServerAutoImportsEnabled, resolveViteHubServerImports } from "./nuxt-server-imports.ts"
 
 const doctorExtensionEntry = fileURLToPath(new URL("./doctor", import.meta.url))
@@ -960,7 +960,7 @@ function mergeOptionLeaves(inline: Record<string, unknown>, config: Record<strin
 function mergeNuxtModuleOptions(inline: unknown, config: unknown): Record<string, unknown> {
   const configured = isPlainObject(config) ? config : {}
   if (!isPlainObject(inline)) return { ...configured }
-  const features = Object.fromEntries(Object.entries(inline).filter(([key, value]) => !(value === true && isPlainObject(configured[key]))))
+  const features = Object.fromEntries(Object.entries(inline).filter(([key, value]) => !(value === true && supportsViteHubOptionTrueWithObject(key) && isPlainObject(configured[key]))))
   return mergeOptionLeaves(features, configured)
 }
 
@@ -979,7 +979,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   await installViteHubUIRuntime(nuxt)
 
   const configuredModuleOptions = mergeNuxtModuleOptions(inlineOptions, nuxt.options.vitehub) as ViteHubNuxtOptions
-  assertViteHubOptionKeys(configuredModuleOptions, "the `vitehub` options of nuxt.config.ts")
+  assertViteHubOptions(configuredModuleOptions, "the `vitehub` options of nuxt.config.ts")
   const moduleOptions = { ...configuredModuleOptions, host: resolveNuxtBuildHost(configuredModuleOptions.host, nuxt.options.nitro) }
   const rootDir = nuxt.options.rootDir || process.cwd()
   const projectRoot = resolveViteHubProjectRoot(rootDir)
@@ -1223,7 +1223,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     // Cloudflare SQLite Definitions default to D1 unless a driver is explicit.
     const defaultD1 = plan.host === "cloudflare" && !("driver" in databaseOptions) && !definitions.onlyPostgres
     let databaseName: string | undefined
-    if (defaultD1 && !definitions.found && databaseOptions.databaseName === undefined && !hasCompleteNitroD1Binding(nuxt.options.nitro, databaseOptions.binding ?? "DB")) {
+    if (defaultD1 && !definitions.found && databaseOptions.databaseName === undefined && !hasNamedNitroD1Binding(nuxt.options.nitro, databaseOptions.binding ?? "DB")) {
       const workersBuildsName = process.env.WRANGLER_CI_OVERRIDE_NAME
       const identity = resolveDeploymentIdentity(viteRoot, options.name, workersBuildsName)
       databaseName = cloudflareResourceScope(resolveCloudflareNames(identity, rootDir, workersBuildsName).resourceScope)
@@ -1773,12 +1773,11 @@ function resolveNuxtBuildHost(host: ViteHubNuxtOptions["host"], nitro: Record<st
 
 export default viteHubNuxtModule
 
-function hasCompleteNitroD1Binding(nitro: unknown, binding: string) {
+function hasNamedNitroD1Binding(nitro: unknown, binding: string) {
   const cloudflare = isRecord(nitro) && isRecord(nitro.cloudflare) ? nitro.cloudflare : undefined
   const bindings = cloudflare && isRecord(cloudflare.wrangler) ? cloudflare.wrangler.d1_databases : undefined
   return Array.isArray(bindings) && bindings.some(entry => isRecord(entry)
     && entry.binding === binding
-    && typeof entry.database_id === "string" && Boolean(entry.database_id.trim())
     && typeof entry.database_name === "string" && Boolean(entry.database_name.trim()))
 }
 

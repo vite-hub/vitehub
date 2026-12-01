@@ -337,7 +337,7 @@ The command runs each host CLI with an argument array and no shell. It runs only
 
 | Host | Deploy |
 | --- | --- |
-| Cloudflare | `wrangler deploy --config ./server/wrangler.json` from `commands.deploy` in `.output/nitro.json`, with `--tag` and `--message` for the commit, and `--secrets-file` when deploy sets env values. With `database.migrateOnDeploy`, it first runs `wrangler d1 migrations apply <binding> --remote` for each D1 binding, and stops when one fails. Without it, deploy reads the migrations table of each D1 binding with `wrangler d1 execute --remote`, and stops with [`SETUP_DEPLOY_D1_MIGRATIONS_PENDING`](/docs/cli/diagnostics/setup_deploy_d1_migrations_pending) when the build has a migration that the table does not list. `--preview` runs `wrangler versions upload` and applies no migrations. |
+| Cloudflare | `wrangler deploy --config ./server/wrangler.json` from `commands.deploy` in `.output/nitro.json`, with `--tag` and `--message` for the commit, and `--secrets-file` when deploy sets env values. A ViteHub-managed D1 binding without `database_id` stops the deploy with [`SETUP_DEPLOY_D1_DATABASE_ID_MISSING`](/docs/cli/diagnostics/setup_deploy_d1_database_id_missing) before Wrangler runs. On production deploys, Wrangler can still resolve project-owned bindings by name. With `database.migrateOnDeploy`, deploy first runs `wrangler d1 migrations apply <binding> --remote` for each D1 binding and stops when one fails. Without it, deploy reads the migrations table with `wrangler d1 execute --remote` and stops with [`SETUP_DEPLOY_D1_MIGRATIONS_PENDING`](/docs/cli/diagnostics/setup_deploy_d1_migrations_pending) when the build has a migration that the table does not list. `--preview` requires IDs for both kinds of binding, runs `wrangler versions upload`, and applies no migrations. |
 | Vercel | `vercel deploy --prebuilt --prod --project <name>`, with `--meta vitehubCommit=<sha>` |
 | Netlify | `netlify deploy --no-build --dir dist --prod`, with `--message` for the commit |
 | Deno | `node .output/deploy.mjs` with `DENO_DEPLOY_ORG` and `DENO_DEPLOY_APP` |
@@ -613,7 +613,10 @@ The app is deployed, and it serves production, but a `deploy.check` path did not
 
 ### `SETUP_DEPLOY_HOST_UNSUPPORTED`
 
-The host is `node`. Start the server in `.output` yourself. The command exits with `3`.
+`vitehub deploy` exits with `3` when the host is `node` or when it cannot determine the host from the project config.
+
+- **Node:** A production build writes `.output/Dockerfile` by default. Build the image with `docker build -t <name> .output`, then start the container with `docker run` as shown in the Dockerfile. Or run `node .output/server/index.mjs` directly. Once the server is reachable at its public URL, run `vitehub apps link <url>` to link the app in the Console. To use `vitehub deploy` instead, set `host` in `vitehub()` to `cloudflare`, `vercel`, `netlify`, or `deno`.
+- **Unresolved host:** Run `vitehub deploy --host <host>` with your intended provider: `cloudflare`, `vercel`, `netlify`, or `deno`.
 
 ### `SETUP_DEPLOY_CREDENTIALS_MISSING`
 

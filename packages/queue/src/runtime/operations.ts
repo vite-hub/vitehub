@@ -9,7 +9,7 @@ import { dynamicQueue } from "./client.ts"
 import type { LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, QueueJobStore } from "../providers/local.ts"
 
 import type { Duration } from "@vite-hub/runtime"
-import type { LocalQueueRules, QueueEnqueueOptions, QueueDriver } from "../types.ts"
+import type { LocalQueueRules, QueueEnqueueOptions, QueueDriver, QueueRetryDeadResult } from "../types.ts"
 
 export interface QueueListResult {
   /** `undefined` when the runtime has not installed a Queue configuration. */
@@ -49,7 +49,7 @@ export interface QueueJobsClearInput {
   state?: "dead" | "pending"
 }
 
-export type { LocalQueueJob, LocalQueueJobDetail }
+export type { LocalQueueJob, LocalQueueJobDetail, QueueRetryDeadResult }
 
 export interface QueueSendOperationResult {
   messageId?: string
@@ -169,6 +169,18 @@ export async function retryQueueJob(id: string): Promise<{ job: LocalQueueJob }>
   if (result === "running") throw failure(queueErrorDiagnostics.QUEUE_JOB_RUNNING())
   if (result === "duplicate") throw failure(queueErrorDiagnostics.QUEUE_JOB_DUPLICATE())
   return { job: result }
+}
+
+export interface QueueJobsRetryInput {
+  /** The message ID of one job. */
+  id?: string
+  /** With `state: "dead"` and no `id`: every dead job of this Queue Definition. */
+  queue?: string
+  state?: "dead"
+}
+
+export async function retryDeadQueueJobs(queue: string): Promise<QueueRetryDeadResult> {
+  return await (await localJobs()).retryDead(queue)
 }
 
 export async function clearQueueJobs(input: QueueJobsClearInput): Promise<{ cleared: number }> {
