@@ -49,11 +49,23 @@ function errorMessage(error: unknown): string | undefined {
   return value == null ? undefined : readQuietly(() => String(value))
 }
 
-const setupErrors = [browserErrorDiagnostics.BROWSER_ATTACH_TIMEOUT, browserErrorDiagnostics.BROWSER_BINDING_MISSING]
+const setupErrors = [
+  browserErrorDiagnostics.BROWSER_ATTACH_TIMEOUT,
+  browserErrorDiagnostics.BROWSER_BINDING_MISSING,
+  browserErrorDiagnostics.BROWSER_CDP_URL_INVALID,
+  browserErrorDiagnostics.BROWSER_CDP_URL_REQUIRED,
+  browserErrorDiagnostics.BROWSER_CHROMIUM_NOT_FOUND,
+  browserErrorDiagnostics.BROWSER_CHROMIUM_SANDBOX_UNAVAILABLE,
+  browserErrorDiagnostics.BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN,
+]
 
 export function toBrowserError(error: unknown): ViteHubError<`BROWSER_${string}`> {
+  const providerCause = error instanceof Error && getViteHubErrorShape(error)?.code === "BROWSER_PROVIDER_ERROR" ? error.cause : undefined
+  const diagnostic = browserErrorDiagnostics.BROWSER_CHROMIUM_SANDBOX_UNAVAILABLE.is(providerCause) ? providerCause : error
   for (const setupError of setupErrors) {
-    if (setupError.is(error)) return new ViteHubError(error.code, error.message, { cause: error, details: { fix: error.fix } })
+    if (!setupError.is(diagnostic)) continue
+    const message = diagnostic.code === "BROWSER_CHROMIUM_NOT_FOUND" ? "The local Browser driver could not find Chromium." : diagnostic.message
+    return new ViteHubError(diagnostic.code, message, { cause: error, details: { fix: diagnostic.fix } })
   }
   if (isBrowserError(error)) return error
   const message = errorMessage(error) ?? readQuietly(() => String(error)) ?? ""
