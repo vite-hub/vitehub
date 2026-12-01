@@ -64,11 +64,13 @@ const guestGrants = computed(() => grants.value.filter(grant => !grant.membersOn
 const members = computed(() => sessions.value.filter(pass => pass.kind === "member"));
 const guests = computed(() => sessions.value.filter(pass => pass.kind === "guest"));
 
-/** `now`, `5 minutes ago`, `3 hours ago`, then `3 days ago`: an app session lasts days after its last use, so days matter. */
-function lastUsed(pass: SiteSession): string {
+/** `now`, `5 minutes ago`, `3 hours ago`, then `3 days ago`: an app session lasts days after its last use, so days matter. `compact` gives `5m ago` and `3d ago`. */
+function lastUsed(pass: SiteSession, compact = false): string {
   const days = Math.floor((now.value - Date.parse(pass.lastSeenAt)) / 86_400_000);
-  if (days >= 1) return new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(-days, "day");
-  return consoleRelativeTime(pass.lastSeenAt, now.value)?.label ?? consoleDateTime(pass.lastSeenAt);
+  if (days >= 1) return compact ? `${days}d ago` : new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(-days, "day");
+  const relative = consoleRelativeTime(pass.lastSeenAt, now.value);
+  if (!relative) return consoleDateTime(pass.lastSeenAt);
+  return compact && relative.short !== "now" ? `${relative.short} ago` : relative.label;
 }
 
 function expiresIn(value: string): string {
@@ -262,7 +264,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-else class="vitehub-console-page grid gap-8">
         <p class="text-pretty text-[13px] text-muted">
-          The Console signs these browsers in to the app, so they get the page tools. Every member of the team opens the site from the Console; guests get only the roles you picked.
+          Browsers that the Console signed in to this site.
         </p>
 
         <section v-for="group in sessionsError ? [] : [{ id: 'members', title: 'Members', rows: members }, { id: 'guests', title: 'Guests', rows: guests }]" :key="group.id" :aria-labelledby="`site-${group.id}`" class="grid gap-2">
@@ -275,7 +277,7 @@ onBeforeUnmount(() => {
               <UAvatar :src="pass.person.image" :alt="pass.person.name" :text="consoleInitials(pass.person.name)" size="sm" />
               <span class="grid min-w-0 flex-1">
                 <span class="truncate text-[13px] font-medium text-highlighted">{{ pass.person.name }}</span>
-                <span class="truncate text-xs text-dimmed">{{ pass.device }} · {{ grantSummary(pass.kind, pass.grants, grants) }}</span>
+                <span class="text-pretty text-xs text-dimmed">{{ pass.device }}<template v-if="pass.kind === 'guest'"> · {{ grantSummary(pass.kind, pass.grants, grants) }}</template><span class="whitespace-nowrap sm:hidden"> · {{ lastUsed(pass, true) }}</span></span>
               </span>
               <UTooltip :text="`Signed in ${consoleDateTime(pass.createdAt)}`">
                 <span class="shrink-0 text-xs tabular-nums text-dimmed max-sm:hidden">Used {{ lastUsed(pass) }}</span>
@@ -283,22 +285,27 @@ onBeforeUnmount(() => {
               <UButton size="xs" variant="ghost" color="neutral" label="Revoke" :aria-label="`Revoke ${pass.person.name} on ${pass.device}`" @click="askRevoke({ kind: 'session', session: pass })" />
             </li>
           </ul>
-          <p v-else class="rounded-lg border border-dashed border-default px-3 py-4 text-center text-xs text-dimmed">
-            {{ group.id === "members" ? "No member browsers yet. Open the site, or link a phone." : "No guests yet. Invite someone to comment on the site." }}
+          <p v-else class="px-3 py-4 text-center text-sm text-pretty text-muted">
+            <template v-if="group.id === 'members'">
+              No member browsers yet. Open the site<span class="pointer-coarse:hidden">, or link a phone</span>.
+            </template>
+            <template v-else>
+              No guests yet. Invite someone to comment on the site.
+            </template>
           </p>
         </section>
 
         <section v-if="invites.length" aria-labelledby="site-invites" class="grid gap-2">
           <h2 id="site-invites" class="flex items-baseline gap-2 text-[13px] font-semibold text-highlighted">
-            Open invites
+            Pending invites
             <span class="font-normal tabular-nums text-dimmed">{{ invites.length }}</span>
           </h2>
           <ul class="divide-y divide-default rounded-lg border border-default">
             <li v-for="item in invites" :key="item.id" class="flex min-w-0 items-center gap-3 px-3 py-2.5">
-              <span class="grid size-8 shrink-0 place-items-center rounded-full bg-elevated text-muted"><Icon name="i-lucide-link" class="size-4" aria-hidden="true" /></span>
+              <span class="grid size-7 shrink-0 place-items-center rounded-full bg-elevated text-muted"><Icon name="i-lucide-link" class="size-3.5" aria-hidden="true" /></span>
               <span class="grid min-w-0 flex-1">
                 <span class="truncate text-[13px] font-medium text-highlighted">{{ item.name }}</span>
-                <span class="truncate text-xs text-dimmed">{{ grantSummary("guest", item.grants, grants) }}</span>
+                <span class="text-pretty text-xs text-dimmed">{{ grantSummary("guest", item.grants, grants) }}<span class="whitespace-nowrap sm:hidden"> · {{ expiresIn(item.expiresAt) }}</span></span>
               </span>
               <span class="shrink-0 text-xs tabular-nums text-dimmed max-sm:hidden">{{ expiresIn(item.expiresAt) }}</span>
               <UButton size="xs" variant="ghost" color="neutral" label="Revoke" :aria-label="`Revoke the invite for ${item.name}`" @click="askRevoke({ kind: 'invite', invite: item })" />
@@ -309,7 +316,7 @@ onBeforeUnmount(() => {
     </main>
   </UDashboardPanel>
 
-  <UModal v-model:open="inviteOpen" :title="invited ? `Invite for ${invited.name}` : 'Invite someone'" :description="invited ? undefined : 'They get the page tools you pick on the site. They never see the Console.'">
+  <UModal v-model:open="inviteOpen" :title="invited ? `Invite for ${invited.name}` : 'Invite'" :description="invited ? undefined : 'They get the page tools you pick on the site. They never see the Console.'">
     <template #body>
       <form v-if="!invited" id="site-invite" class="grid gap-5" @submit.prevent="invite">
         <ConsoleState v-if="inviteError" compact :error="inviteError" title="Couldn't create the invite" />
@@ -349,18 +356,18 @@ onBeforeUnmount(() => {
     <template #footer>
       <div class="flex w-full justify-end gap-2">
         <template v-if="!invited">
-          <UButton variant="ghost" label="Cancel" @click="inviteOpen = false" />
+          <UButton color="neutral" variant="outline" label="Cancel" @click="inviteOpen = false" />
           <UButton type="submit" form="site-invite" label="Create link" :loading="inviting" :disabled="!canInvite" />
         </template>
         <template v-else>
-          <UButton variant="ghost" label="Invite someone else" @click="startInvite" />
+          <UButton color="neutral" variant="outline" label="Invite another" @click="startInvite" />
           <UButton label="Done" @click="inviteOpen = false" />
         </template>
       </div>
     </template>
   </UModal>
 
-  <UModal v-model:open="phoneOpen" title="Link a phone" description="Scan the code with the phone's camera. The phone gets the page tools as you.">
+  <UModal v-model:open="phoneOpen" title="Link phone" description="Scan the code with the phone's camera. The phone gets the page tools as you.">
     <template #body>
       <div class="grid justify-items-center gap-3">
         <USkeleton v-if="phoneLoading || !phone" class="size-52" />
