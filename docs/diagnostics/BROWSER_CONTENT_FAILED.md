@@ -1,5 +1,5 @@
 ---
-description: "Fix BROWSER_CONTENT_FAILED in ViteHub. runBrowserContent() could not read the page HTML from Browser Run."
+description: "Fix BROWSER_CONTENT_FAILED in ViteHub. runBrowserContent() could not read the page HTML from Browser Run or Chromium."
 seo.title: "BROWSER_CONTENT_FAILED: content request failed"
 ---
 
@@ -7,10 +7,12 @@ seo.title: "BROWSER_CONTENT_FAILED: content request failed"
 
 ## Why it happens
 
-- Browser Run answered with an error, such as `422` when the page URL does not resolve.
-- The request did not reach Browser Run. The Browser binding is missing, for example in `vite dev`, or the build does not turn on Browser (`BROWSER_UNAVAILABLE`).
+- On Cloudflare, Browser Run answered with an error, such as `422` when the page URL does not resolve.
+- On Cloudflare, the request did not reach Browser Run, because the Browser binding is missing, for example in `vite dev`.
+- On Node and Vercel, Chromium did not start or the page did not load. The cause is a driver error, such as `BROWSER_CHROMIUM_NOT_FOUND` or `BROWSER_CDP_URL_REQUIRED`.
+- The build does not turn on Browser (`BROWSER_UNAVAILABLE`).
 
-The message has only the HTTP status. The reason is in `error.cause`: the JSON error body from Browser Run, or the error from before the request.
+The message has only the HTTP status, if there is one. The reason is in `error.cause`: the JSON error body from Browser Run, or the error from before the request.
 
 ## Fix it
 

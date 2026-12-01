@@ -78,8 +78,8 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Configure a D1 binding on the `default` or only Database Definition, or set `agent.invocations.databaseUrl` to a remote libSQL URL.",
     },
     VITE_HUB_BROWSER_PROVIDER_FROM_ENV: {
-      why: ({ host }: { host: string }) => `The ${host} host has no built-in Browser provider, so Browser runs only where the server finds one at runtime. Until then, \`isBrowserAvailable()\` returns false and a Browser call throws BROWSER_UNAVAILABLE.`,
-      fix: "Set `BROWSER_CDP_URL` to the WebSocket URL of a remote Chromium, or `BROWSER_EXECUTABLE_PATH` to an installed Chromium, where the server runs. Or build with `host: \"cloudflare\"` to use Cloudflare Browser Run.",
+      why: ({ host }: { host: string }) => `The ${host} host needs a remote Chromium. Without it, \`isBrowserAvailable()\` returns false and opening a Browser Session fails with BROWSER_CDP_URL_REQUIRED.`,
+      fix: "Set `BROWSER_CDP_URL` to a remote Chromium endpoint where the server runs, or build with `host: \"cloudflare\"` to use Cloudflare Browser Run.",
     },
     VITE_HUB_CACHE_STALE_IF_ERROR_INVALID: {
       why: ({ value }: { value: string }) => `\`staleIfError\` is the number of seconds after \`maxAge\` during which a failed call returns the stored value, but it is ${value}.`,

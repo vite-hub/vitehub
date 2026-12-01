@@ -126,7 +126,7 @@ describe("built-in host integration", () => {
     })
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     onTestFinished(() => warn.mockRestore())
-    const plugins = vitehub({ host: "node" })
+    const plugins = vitehub({ host: "netlify" })
     await expect(resolveConfig({ configFile: false, root, plugins }, "build")).rejects.toMatchObject({ code: "VITE_HUB_DEFINITION_ROOT_MISMATCH" })
     await expect(resolveConfig({ configFile: false, root: cwd, plugins }, "build")).resolves.toBeDefined()
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("VITE_HUB_BROWSER_PROVIDER_FROM_ENV"))

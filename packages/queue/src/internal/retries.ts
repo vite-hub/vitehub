@@ -1,0 +1,40 @@
+import { parseDuration } from "@vite-hub/runtime"
+
+import type { QueueRetries } from "../types.ts"
+
+export const defaultQueueRetries = {
+  backoff: "exponential",
+  delay: "10 seconds",
+  limit: 3,
+} as const satisfies Required<QueueRetries>
+
+const cloudflareMaxRetryDelayMs = 12 * 60 * 60 * 1000
+
+export interface QueueRetryPolicy {
+  /** Milliseconds before the next delivery after `attempts` failed deliveries, from 1. */
+  delayMs: (attempts: number) => number
+  /** Retries after the first attempt. A job fails for good after `limit + 1` attempts. */
+  limit: number
+}
+
+export function queueRetryPolicy(retries: QueueRetries | undefined): QueueRetryPolicy {
+  const backoff = retries?.backoff ?? defaultQueueRetries.backoff
+  const first = parseDuration(retries?.delay ?? defaultQueueRetries.delay, "retries.delay")
+  return {
+    delayMs: attempts => Math.min(backoff === "exponential" ? first * 2 ** Math.max(0, attempts - 1) : first, cloudflareMaxRetryDelayMs),
+    limit: retries?.limit ?? defaultQueueRetries.limit,
+  }
+}
+
+/** Returns why `retries` is invalid, or `undefined`. */
+export function invalidQueueRetries(retries: unknown): string | undefined {
+  if (typeof retries !== "object" || retries === null || Array.isArray(retries)) return "`retries` must be an object such as `{ limit: 5, delay: \"30s\" }`."
+  const unknownKey = Object.keys(retries).find(key => key !== "backoff" && key !== "delay" && key !== "limit")
+  if (unknownKey) return `\`retries\` does not support the "${unknownKey}" option.`
+  // SAFETY: `retries` is an object with no other keys, and each value is checked below.
+  const { backoff, delay, limit } = retries as QueueRetries
+  if (limit !== undefined && !(Number.isInteger(limit) && limit >= 0 && limit <= 100)) return "`retries.limit` must be a whole number from 0 to 100."
+  if (backoff !== undefined && backoff !== "constant" && backoff !== "exponential") return "`retries.backoff` must be \"constant\" or \"exponential\"."
+  if (delay !== undefined) parseDuration(delay, "retries.delay")
+  return undefined
+}

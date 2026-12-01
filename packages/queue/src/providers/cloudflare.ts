@@ -5,10 +5,12 @@ import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { getCloudflareQueueDefinitionName } from "../integrations/cloudflare.ts"
 import { isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
+import { queueRetryPolicy } from "../internal/retries.ts"
 
 import { parseDuration } from "@vite-hub/runtime"
 
 import type { Result } from "@vite-hub/runtime"
+import type { QueueRetryPolicy } from "../internal/retries.ts"
 
 import type { CloudflareQueueBatchErrorAction, CloudflareQueueBatchHandlerOptions, CloudflareQueueBinding, CloudflareQueueClient, CloudflareQueueMessage, CloudflareQueueMessageBatch, CloudflareQueueDriverOptions, QueueEnqueueOptions } from "../types.ts"
 
@@ -72,7 +74,11 @@ function toSendOptions(options: QueueEnqueueOptions = {}): Result<CloudflareSend
   }]
 }
 
-function resolveAction(action: CloudflareQueueBatchErrorAction | void, message: CloudflareQueueMessage, fallback: "ack" | "retry") {
+function retryWithDelay(message: CloudflareQueueMessage, retries: QueueRetryPolicy) {
+  message.retry({ delaySeconds: Math.ceil(retries.delayMs(typeof message.attempts === "number" ? Math.max(1, message.attempts) : 1) / 1000) })
+}
+
+function resolveAction(action: CloudflareQueueBatchErrorAction | void, message: CloudflareQueueMessage, fallback: "ack" | "retry", retries: QueueRetryPolicy) {
   if (action && typeof action === "object" && !Array.isArray(action) && Object.hasOwn(action, "retry")) {
     const removed = queueRemovedOptionsError("cloudflare", action.retry)
     if (removed) throw removed
@@ -85,13 +91,14 @@ function resolveAction(action: CloudflareQueueBatchErrorAction | void, message: 
   if (resolvedAction === "ack") {
     message.ack()
   } else {
-    message.retry()
+    retryWithDelay(message, retries)
   }
 }
 
 export function createCloudflareQueueBatchHandler<TPayload = unknown>(options: CloudflareQueueBatchHandlerOptions<TPayload>) {
   const requested = Number(options.concurrency ?? 1)
   const concurrency = Number.isFinite(requested) ? Math.max(1, Math.floor(requested)) : 1
+  const retries = queueRetryPolicy(options.retries)
 
   return async (batch: CloudflareQueueMessageBatch<TPayload>): Promise<void> => {
     const messages = Array.isArray(batch?.messages) ? batch.messages : []
@@ -124,11 +131,11 @@ export function createCloudflareQueueBatchHandler<TPayload = unknown>(options: C
             }
           }
           try {
-            resolveAction(action, message, isNonRetryableQueueError(error) ? "ack" : "retry")
+            resolveAction(action, message, isNonRetryableQueueError(error) ? "ack" : "retry", retries)
           }
           catch (actionError) {
             reportQueueDeliveryError(actionError, reportContext)
-            message.retry()
+            retryWithDelay(message, retries)
           }
         }
       }

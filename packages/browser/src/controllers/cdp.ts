@@ -2,6 +2,7 @@ import { getViteHubErrorShape } from "@vite-hub/runtime"
 
 import { browserProviderError } from "../errors.ts"
 import { isRecord } from "@vite-hub/internal/object"
+import { attachManagedCDP } from "../internal/connections.ts"
 
 import type { BrowserController } from "../types.ts"
 import type { PlaywrightBrowserConnection } from "../internal/connections.ts"
@@ -14,6 +15,8 @@ interface CDPSocket extends EventTarget {
 }
 
 export interface CDPClient {
+  /** The page target that the connection names, such as the page that `cdpBrowser()` opened for this session. */
+  readonly preferredTargetId?: string
   on(method: string, listener: (params: unknown, sessionId?: string) => void): () => void
   send<TResult = unknown>(method: string, params?: object, sessionId?: string): Promise<TResult>
 }
@@ -174,6 +177,7 @@ export function cdp(options: CDPControllerOptions = {}): BrowserController<CDPCl
     features: { attachExistingSession: true },
     name: "cdp",
     async attach(connection) {
+      if (connection.kind === "cdp" && connection[attachManagedCDP]) return connection[attachManagedCDP]()
       const socket = await (options.connect || connect)(connection)
       let nextId = 0
       let releasing = false
@@ -217,6 +221,7 @@ export function cdp(options: CDPControllerOptions = {}): BrowserController<CDPCl
 
       return {
         client: {
+          ...(connection.preferredTargetId ? { preferredTargetId: connection.preferredTargetId } : {}),
           on(method, listener) {
             const methodListeners = listeners.get(method) ?? new Set()
             methodListeners.add(listener)
