@@ -52,6 +52,7 @@ const componentRoot = "components/vitehub";
 const implicitPackages = new Set(["vue"]);
 
 const companionFiles: Record<string, string[]> = {
+  "comments": ["comment-send.css"],
   "filter-search": ["src/headless/choices-input.ts", "src/error-diagnostics.ts"],
   "hold-to-delete": ["src/motion/hold-to-delete.ts", "src/motion/helpers/tween.ts", "src/motion/helpers/visual-copy.ts"],
   "relative-time": ["src/headless/relative-time.ts", "src/internal/describe-time.ts", "src/internal/relative-now.ts", "src/error-diagnostics.ts"],

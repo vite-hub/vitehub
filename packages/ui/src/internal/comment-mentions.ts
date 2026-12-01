@@ -1,7 +1,7 @@
 import type { MarkdownProps } from "@comark/vue";
 import { foldName, type CommentUser } from "@vite-hub/comments/client";
 import type MarkdownIt from "markdown-it";
-import { displayName } from "./comment-person.ts";
+import { displayName } from "../../registry/comments/person.ts";
 
 type ComarkPlugin = NonNullable<MarkdownProps["plugins"]>[number];
 
