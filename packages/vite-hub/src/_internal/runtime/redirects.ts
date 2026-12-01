@@ -75,11 +75,17 @@ export function canonicalRedirect(request: Pick<Request, "headers" | "method" | 
   })
 }
 
-/** Installs `vitehub({ redirects })` on a Nitro app: it wraps `nitroApp.fetch`, the entry of every preset. */
+/**
+ * Installs canonical redirects for requests that enter through a Nitro HTTP adapter. The adapter sets `runtime`
+ * on the request object; in-process requests to `nitroApp.fetch` normally have no such metadata.
+ */
 export function installRedirects(nitroApp: NitroAppLike, policy: RedirectsPolicy): void {
   const fetch = nitroApp.fetch
   if (!(fetch instanceof Function)) return
-  nitroApp.fetch = (request: Request, ...rest: unknown[]) => canonicalRedirect(request, policy) ?? Reflect.apply(fetch, nitroApp, [request, ...rest])
+  nitroApp.fetch = (request: Request & { runtime?: unknown }, ...rest: unknown[]) => {
+    const redirect = request.runtime && canonicalRedirect(request, policy)
+    return redirect || Reflect.apply(fetch, nitroApp, [request, ...rest])
+  }
 }
 
 /**

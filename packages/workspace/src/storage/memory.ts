@@ -3,6 +3,7 @@ import { copyJsonFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { isExcludedWorkspacePath, isWorkspaceBytes, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { provideWorkspaceStoreTarget } from "./target.ts"
+import { replaceStorePath, type WorkspaceReplacement } from "./replacement.ts"
 
 import type {
   DiffOptions,
@@ -122,6 +123,28 @@ class MemoryWorkspaceStore implements WorkspaceStore {
         }
       }
       this.#nodes.set(normalized, { type: "directory", mtime: now() })
+    })
+  }
+
+  async [replaceStorePath]({ path, directories, files, removeTree }: WorkspaceReplacement): Promise<void> {
+    await this.#mutate(() => {
+      if (!removeTree) return this.#writeFile(path, files[0]!)
+      const previous = this.#nodes
+      this.#nodes = new Map(previous)
+      try {
+        for (const key of previous.keys()) {
+          if (key === path || key.startsWith(`${path}/`)) this.#nodes.delete(key)
+        }
+        for (const directory of directories) {
+          this.#ensureParents(directory)
+          this.#nodes.set(directory, { type: "directory", mtime: now() })
+        }
+        for (const file of files) this.#writeFile(file.path, file)
+      }
+      catch (error) {
+        this.#nodes = previous
+        throw error
+      }
     })
   }
 
