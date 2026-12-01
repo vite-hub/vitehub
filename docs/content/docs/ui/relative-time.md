@@ -49,6 +49,8 @@ Under a minute, before or after the clock, reads "now", so a comment that a serv
 
 A date alone, such as `2026-10-12`, is a calendar day. It counts whole days, reads "today" and "yesterday", and no time zone moves it.
 
+An ISO string can have any number of decimal places for the seconds, such as `2026-11-02T09:30:00.123456Z` from a database. `RelativeTime` reads the first 3. A value that it cannot read, such as `""`, shows as text.
+
 Pass `threshold` to change when the label becomes a date, as a number and a unit (`s`, `m`, `h`, `d`, `w`, `mo`, `y`), or `none` to keep the words. `RelativeTime` follows the same rule as comark-time's `:time`, so a page and the Markdown in it agree.
 
 ## The clock

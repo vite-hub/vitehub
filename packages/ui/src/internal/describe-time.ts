@@ -96,7 +96,7 @@ export function describeTime(
   // A date alone is a calendar day (`wall`), and a time with no offset is the zone's.
   const read = (value: string): { at: number; wall: boolean } | undefined => {
     const match =
-      /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i.exec(
+      /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i.exec(
         value,
       );
     if (!match) return undefined;
@@ -110,7 +110,7 @@ export function describeTime(
       hour,
       minute,
       second,
-      Number((match[7] ?? "").padEnd(3, "0")),
+      Number((match[7] ?? "").slice(0, 3).padEnd(3, "0")),
     );
     const check = new Date(stamp);
     // Date.UTC rolls 31 February into March, so a date that doesn't come back as written isn't one.
