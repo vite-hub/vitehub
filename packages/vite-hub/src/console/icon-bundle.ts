@@ -16,6 +16,11 @@ interface IconSet {
   width?: number;
 }
 
+function isIconSet(value: unknown): value is IconSet {
+  if (typeof value !== "object" || value === null || !("icons" in value)) return false;
+  return typeof value.icons === "object" && value.icons !== null;
+}
+
 /** The Lucide names that the Console sources and the contributed sections use, without the `i-lucide-` prefix. */
 export function consoleLucideNames(): string[] {
   const names = new Set<string>();
@@ -42,7 +47,8 @@ export function consoleIcons(): Plugin {
       filter: { id: /^\0virtual:vitehub-console-icons$/ },
       handler() {
         const require = createRequire(import.meta.url);
-        const set = JSON.parse(readFileSync(require.resolve("@iconify-json/lucide/icons.json"), "utf8")) as IconSet;
+        const set: unknown = JSON.parse(readFileSync(require.resolve("@iconify-json/lucide/icons.json"), "utf8"));
+        if (!isIconSet(set)) throw new Error("@iconify-json/lucide/icons.json has no `icons` object.");
         const icons: IconSet["icons"] = {};
         const aliases: Record<string, { parent: string }> = {};
         for (const name of consoleLucideNames()) {
