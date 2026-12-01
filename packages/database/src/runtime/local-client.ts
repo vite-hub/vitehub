@@ -8,7 +8,6 @@ import { markFileBackedWasmSqliteClient } from "./wasm-sqlite-files.ts"
 import type { Client, Config } from "@libsql/client"
 import type { LibsqlClientFactory } from "./drizzle-adapter.ts"
 
-/** The `protocol` that the Node.js `@libsql/client` reports for a URL. */
 function libsqlProtocol(url: string) {
   const scheme = /^([a-z][\w+.-]*):/i.exec(url)?.[1]?.toLowerCase()
   if (scheme === "http" || scheme === "https") return "http"
@@ -16,13 +15,6 @@ function libsqlProtocol(url: string) {
   return "file"
 }
 
-/**
- * Milliseconds that a local `file:` client waits for the SQLite lock that another process holds. Without a wait,
- * SQLite returns `SQLITE_BUSY` at once, and `@libsql/client` 0.18 can lose committed writes when the connection runs
- * more statements after that. The wait blocks the calling thread, because the native client is synchronous, so it
- * stays short. Writes of a server hold the lock for milliseconds. Five seconds is also the default of better-sqlite3.
- * Writes in the same process do not wait here: `withSqliteWriteQueue()` runs them one at a time.
- */
 const localSqliteBusyTimeoutMs = 5_000
 
 /**
@@ -35,19 +27,20 @@ const localSqliteBusyTimeoutMs = 5_000
  */
 export function createLocalSqliteClient(config: Config): Client {
   const protocol = libsqlProtocol(config.url)
-  const deferred = deferLibsqlClient(protocol, async () => {
+  const client = deferLibsqlClient(protocol, async () => {
     if (isWebContainer()) {
       const { createWasmSqliteClient, localSqliteFilePath } = await import("@vite-hub/internal/runtime/sqlite-wasm")
       if (localSqliteFilePath(config.url)) {
         markFileBackedWasmSqliteClient(client)
         // SAFETY: The SQLite WASM client implements the libSQL `Client` methods that Drizzle and ViteHub call.
-        return createWasmSqliteClient({ intMode: config.intMode, url: config.url }) as unknown as Client
+        const wasm = createWasmSqliteClient({ intMode: config.intMode, url: config.url }) as unknown as Client
+        return withSqliteWriteQueue(wasm, config.url)
       }
     }
     const { createClient } = await import("@libsql/client")
-    return createClient(protocol === "file" ? { ...config, timeout: config.timeout ?? localSqliteBusyTimeoutMs } : config)
+    if (protocol !== "file") return createClient(config)
+    return withSqliteWriteQueue(createClient({ ...config, timeout: config.timeout ?? localSqliteBusyTimeoutMs }), config.url)
   })
-  const client = protocol === "file" ? withSqliteWriteQueue(deferred, config.url) : deferred
   return client
 }
 

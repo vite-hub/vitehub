@@ -9,7 +9,7 @@ A write on `db`, or a second `db.transaction()`, throws `DATABASE_WRITE_INSIDE_T
 
 In one server process, writes and transactions on a local SQLite file take turns. A write on `db` inside the callback would wait for the transaction, and the transaction would wait for the write. ViteHub throws instead of letting the server stall.
 
-Reads on `db` inside the callback work, but they do not see the uncommitted rows of `tx`.
+With native SQLite, ordinary reads on `db` inside the callback see only committed rows. In a WebContainer, read on `tx`: the SQLite WASM driver can make a read on `db` wait for the transaction to end.
 
 ## Fix it
 
