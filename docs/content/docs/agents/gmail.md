@@ -14,7 +14,7 @@ Read new mail in one or both ways:
 - [**Poll**](#poll-without-pubsub): a [Schedule](/docs/schedule) calls `pollGmailChannel()`, for example every five minutes. It needs only a Google OAuth client.
 - [**Push**](#add-instant-delivery-with-pubsub): Gmail sends a Pub/Sub notification when mail arrives, so the Channel reads it at once. It also needs a Pub/Sub topic, a push subscription, and a service account.
 
-The Channel handles push authentication, the history cursor, watch renewal, label names, and history replay. It calls the Gmail REST API with `fetch` and a Google OAuth refresh token, and runs on Node.js, Cloudflare Workers, and Vercel.
+The Channel handles push authentication, the history cursor, watch renewal, label names, and history replay. It calls the Gmail REST API with `fetch` and a Google OAuth refresh token, or through a [Connection](#call-gmail-through-a-connection), and runs on Node.js, Cloudflare Workers, and Vercel.
 
 The [`gmail()` Capability](/docs/agents/capabilities/gmail) from `vite-hub/agent/capabilities` is different: it gives an Agent search and draft tools through the `gog` CLI.
 
@@ -143,7 +143,7 @@ You need a Google Cloud project and an OAuth client. Push also needs a Pub/Sub t
 1. Create a Google Cloud project and enable the **Gmail API**, plus the **Cloud Pub/Sub API** for push.
 2. Configure the **OAuth consent screen** with the scope `https://www.googleapis.com/auth/gmail.modify`. For a personal Gmail account, use the External user type and add yourself as a test user. In Testing publishing status, Google expires refresh tokens after seven days, so publish the app.
 3. Create an **OAuth client ID**. Its ID and secret are `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET`.
-4. Get a mailbox refresh token with the `gmail.modify` scope, such as with the [OAuth 2.0 Playground](https://developers.google.com/oauthplayground) and your own client credentials. This is `GMAIL_REFRESH_TOKEN`.
+4. Get a mailbox refresh token with the `gmail.modify` scope, such as with the [OAuth 2.0 Playground](https://developers.google.com/oauthplayground) and your own client credentials. This is `GMAIL_REFRESH_TOKEN`. With a [Connection](#call-gmail-through-a-connection), skip this step: the Connection gets the grant when you connect the account.
 
 To only poll, stop here. For push, continue:
 
@@ -200,6 +200,40 @@ gmail({
 })
 ```
 
+### Call Gmail through a Connection
+
+To keep the Google grant in a [Connection](/docs/connections/get-started) instead of a refresh token in Server Env, pass the Connection name. The Channel then needs no `clientId`, `clientSecret`, or `refreshToken`. Push still needs the `pubsub*` settings.
+
+```ts [server/lib/inbox.ts] fragment
+export const inbox = gmail({
+  connection: 'google',
+  labels: { /* ... */ },
+})
+```
+
+```ts [server/connections/google.ts] fragment
+import { useServerEnv } from 'vite-hub/env'
+import { defineConnection } from 'vite-hub/connections'
+import { google } from 'vite-hub/connections/google'
+
+export default defineConnection({
+  provider: google({
+    clientId: () => useServerEnv().google.clientId,
+    clientSecret: () => useServerEnv().google.clientSecret.unseal(),
+  }),
+  scopes: ['https://www.googleapis.com/auth/gmail.modify'],
+  access: {
+    'agent:labeller': { read: true, write: ['fetch'], approve: false },
+  },
+})
+```
+
+The Agent that uses the Channel is the actor of each Gmail request: in pushes, polls, hooks such as `message.label()`, `gmailClient()`, `syncGmailChannel()`, and replays. The Channel sends Gmail REST requests with `fetch`, so its [access rule](/docs/connections/configure#access-rules) needs `write: ['fetch']`. Agent writes ask for approval by default, and a Channel cannot wait for one, so set `approve: false`. The Connection records each request as activity of the Agent.
+
+A Connection error, such as a denied request or a Connection that needs a reconnect, fails the sync with `AGENT_GMAIL_CONNECTION_FAILED` and the Connection error in `error.cause`. The Channel handles it like a Gmail `401` or `403`: a push answers `503`, the cursor stays, and the failure does not count toward [`maxAttempts`](#failed-messages).
+
+Outside a push, a poll, or an Invocation, such as in `gmailClient()` or `syncGmailChannel()`, the Channel acts as the one Agent of the app that uses it. When more than one Agent uses the same Channel, that call fails with `AGENT_GMAIL_CONNECTION_AGENT_UNRESOLVED`, so give each Agent its own `gmail()` Channel.
+
 ## Poll without Pub/Sub
 
 Call `pollGmailChannel()` from a [Schedule](/docs/schedule). Each call reads new Inbox messages since the stored history cursor and starts one Invocation per message:
@@ -233,6 +267,8 @@ pnpm vitehub channels sync --stage production --channel gmail --apply
 ```
 
 The first command prints the plan: labels to create, labels whose color or visibility changes, unmanaged labels to hide (with `hideUnmanagedLabels`), and the watch. `--apply` makes the changes. No `--url` is needed, because the resources belong to the Gmail account, not the deployment. See [CLI channel synchronization](/docs/cli/agents#synchronize-channel-webhooks).
+
+With `gmail({ connection })`, `channels sync` cannot call Gmail: the CLI runs outside the app, and the Connection's grant is in the app's Database. Run `syncGmailChannel(inbox, { apply: true })` in the app instead, such as from the Schedule below or an Operation.
 
 Gmail allows one active watch per mailbox. `channels sync` reads the mailbox profile first and stops before any change if you select more than one Gmail Channel for the same mailbox, even with different credentials.
 
@@ -268,6 +304,7 @@ A poll runs steps 3 to 5 from a Schedule, without a notification.
 ### Mailbox identity
 
 - The first notification reads the credentials' mailbox before cursor or message changes. Later ones reuse it while credentials stay the same. A custom `client` can rotate credentials, so with `client`, every notification checks.
+- With `connection`, each push and poll reads the current mailbox profile. A push for an old mailbox is rejected even when its history ID was already covered.
 - A notification for another mailbox is rejected with HTTP 400 before any change.
 
 ### State requirements
@@ -304,7 +341,7 @@ import { gmail } from 'vite-hub/channels/adapters'
 gmail({ maxAttempts: 3 })
 ```
 
-During retries, the sync stops at a failed fetch, and the cursor stays at a failed Invocation. OAuth token refresh failures and HTTP 401, 403, and 429 errors are account problems, not message attempts. A failed Invocation is terminal: the next sync does not rerun it, and the Console shows it.
+During retries, the sync stops at a failed fetch, and the cursor stays at a failed Invocation. OAuth token refresh failures and HTTP 401, 403, and 429 errors are account problems, not message attempts. A failed Invocation is normally terminal: the next sync does not rerun it, and the Console shows it. If a Connection error fails an inline Invocation, the next sync retries that Invocation, including its Driver and hooks, without charging a message attempt.
 
 `vitehub channels status` shows sync health and messages:
 

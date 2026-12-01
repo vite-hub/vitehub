@@ -1663,7 +1663,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
         expect(availability.browser).toMatchObject({
           host: "node",
           reason: "The Node host has no built-in Browser Provider.",
-          fix: "Deploy with the Cloudflare host and set `browser: true` in vitehub().",
+          fix: "Set `browser: true` in vitehub() and set `BROWSER_CDP_URL` or `BROWSER_EXECUTABLE_PATH` where the server runs, or deploy with the Cloudflare host.",
         })
       }
     }

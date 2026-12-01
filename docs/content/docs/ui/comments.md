@@ -584,7 +584,7 @@ Renders a `button` with `data-slot="comment-pin"`, with the author's avatar and 
 
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
-| `n` | `number` | | The thread number. A draft has none. |
+| `number` | `number` | | The thread number. A draft has none. |
 | `author` | `CommentUser` | | Whose avatar shows. |
 | `excerpt` | `string` | | The start of the comment, used in the label. |
 | `status` | `"open" \| "resolved"` | `"open"` | A resolved pin is gray. |
@@ -601,7 +601,7 @@ Renders a `button` with `data-slot="comment-pin"`, with the author's avatar and 
 
 ### CommentSelectionBar
 
-The bar over selected text. Renders a `div` with `data-slot="comment-selection-bar"`. Each button has `data-slot="comment-selection-bar-action"` and `data-action="comment"` or `data-action="suggest"`. Each button has a ui-sdk tooltip with its key. When the app passes Nuxt UI's `UTooltip` and the bar is outside `UApp`, the button has a `title` instead.
+The bar over selected text. Renders a `div` with `data-slot="comment-selection-bar"`. Each button has `data-slot="comment-selection-bar-action"` and `data-action="comment"` or `data-action="suggest"`. The package component shows each hint and key in a ui-sdk tooltip by default. The registry item and standalone overlay use a native `title`, as does the package component when a Nuxt UI tooltip is used outside `UApp`. The `comment-icon` and `suggest-icon` slots replace the Lucide icons.
 
 #### Props
 
@@ -619,7 +619,7 @@ The bar over selected text. Renders a `div` with `data-slot="comment-selection-b
 
 ### CommentSend
 
-The Send segment of a comment pill. Renders a `div` with `data-slot="comment-send"` and `data-state` set to the state. Its buttons have `data-action`: `send`, `allow`, `cancel`, `copy-again`, `retry`, and the `open` link. It starts the client when it mounts and stops it when it unmounts. It takes the pill's `--vitehub-pill-*` colors, and else the Nuxt UI tokens around it.
+The Send segment of a comment pill. Renders a `div` with `data-slot="comment-send"` and `data-status` set to the state. Its buttons have `data-action`: `send`, `allow`, `cancel`, `copy-again`, `retry`, and the `open` link. It starts the client when it mounts and stops it when it unmounts. It takes the pill's `--vitehub-pill-*` colors, and else the Nuxt UI tokens around it.
 
 #### Props
 
@@ -811,7 +811,7 @@ Every slot of [CommentThread](#commentthread). `extra`, `mention-item`, and `men
 
 ### CommentToolbar
 
-The comment, "Comment on page", and list buttons, and the people on the page. Its default slot adds your tools after them, such as an Edit link. Renders a `div` with `data-slot="comment-toolbar"`.
+The comment, "Comment on page", and list buttons, and the people on the page. Its default slot adds your tools after them, such as an Edit link. The `mode-icon`, `list-icon`, and `page-icon` slots replace the Lucide icons. Renders a `div` with `data-slot="comment-toolbar"`.
 
 #### Props
 
@@ -835,7 +835,7 @@ The side list of threads. Renders a `section` with `data-slot="comment-list"`. I
 
 | Event | Description |
 | --- | --- |
-| `select` | A row was clicked. Gets the thread. |
+| `select` | A row was clicked. Gets `{ thread }`. |
 
 #### Slots
 

@@ -8,7 +8,7 @@ import { databaseDurabilityUrl } from "./durability.ts"
 import { writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { getHostingProvider, resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
 import { contributeProviderRuntime, createProviderDeploymentOutputGenerationState, resetProviderOutputRuntime, shouldSkipViteProviderBuild, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
-import { createNoExternalAddition, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, markViteConfigPlugin, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { contributeServerEnv, createNoExternalAddition, deferServerEnv, getDeploymentHost, getResolvedFeatureOptions, isServerEnvironment, markViteConfigPlugin, resolveNitroVercelFunctionName, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { normalize } from "pathe"
 import { computePackageDir, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 import { wasmSqliteTraceDeps } from "@vite-hub/internal/runtime/sqlite-wasm"
@@ -16,6 +16,7 @@ import { isWebContainer } from "@vite-hub/web-container/env"
 
 import { createDbCliContributor } from "./cli.ts"
 import { databaseDeploymentEnv } from "./deployment-env.ts"
+import { databaseServerEnv } from "./server-env.ts"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 import { collectDatabaseContributions } from "./contributions.ts"
 import { cloudflareOptions, mergeCloudflareD1Bindings, mergeCloudflareHyperdriveBindings, resolveCloudflareD1Bindings, resolveCloudflareHyperdriveBindings } from "./internal/cloudflare.ts"
@@ -202,12 +203,8 @@ function renderDatabasesModule(config: ResolvedDBViteConfig | undefined, dev: bo
     // `runtime/d1` imports no libSQL client: `runtime/hosted` would add `@libsql/client/http`, which a local app does not use
     // and a WebContainer's `@libsql/client` does not export.
     ...(usesSqlite(config) ? [`import { ${dev ? "resolveDevRemoteConfig, " : ""}resolveRuntimeCloudflareConfig } from ${JSON.stringify(resolveRuntimeModule(computePackageDir(import.meta.url), "runtime/d1"))}`] : []),
-    ...(usesPostgres(config)
-      ? dev
-        ? [`import { createDevPostgresDatabase } from ${JSON.stringify(resolveRuntimeModule(computePackageDir(import.meta.url), "runtime/pglite"))}`]
-        : renderPostgresRuntimeImports(config, module => resolveRuntimeModule(computePackageDir(import.meta.url), module))
-      : []),
     ...imports,
+    ...renderPostgresRuntimeImports(config, module => resolveRuntimeModule(computePackageDir(import.meta.url), module), dev),
     "",
     "export const databases = {",
     ...entries,
@@ -354,20 +351,18 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     return database && database.driver === "cloudflare" ? database.readReplication : undefined
   }
 
-  function databaseRoot() {
-    const database = resolvedOptions()
-    return resolve(resolved?.root ?? process.cwd(), database && "projectRoot" in database ? database.projectRoot ?? "." : ".")
+  function databaseRoot(database = resolvedOptions(), viteRoot = resolved?.root ?? process.cwd()) {
+    return resolve(viteRoot, database && "projectRoot" in database ? database.projectRoot ?? "." : ".")
   }
 
-  function databaseServerDirs() {
-    const database = resolvedOptions()
+  function databaseServerDirs(database = resolvedOptions(), root = databaseRoot(database)) {
     // The Database Nuxt bridge pins `projectRoot` and forwards the server directories of the application and its layers.
     if (database && "nuxtServerDirs" in database) {
       // SAFETY: Only the Database Nuxt bridge sets `nuxtServerDirs`, and it always sets a string array.
       return (database as NuxtDatabaseViteOptions).nuxtServerDirs
     }
     return database && "projectRoot" in database && database.projectRoot !== undefined
-      ? [resolve(databaseRoot(), "server")]
+      ? [resolve(root, "server")]
       : serverDirs
   }
 
@@ -642,6 +637,20 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
       handler(config, env) {
         markViteConfigPlugin(env, DB_VITE_PLUGIN_NAME)
         serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
+        deferServerEnv(config, application => {
+          const database = getResolvedFeatureOptions<DatabaseOptions>(application, "database") ?? options
+          if (database === false) return
+          const root = databaseRoot(database, application.root ?? process.cwd())
+          const implicitDefault = !(database && "nuxtHostResource" in database)
+          let definitions: ResolvedDBViteConfig | undefined
+          try {
+            definitions = resolveDBViteConfig(database, root, { implicitDefault, provisionState: {}, serverDirs: databaseServerDirs(database, root) })
+          }
+          catch {
+          }
+          const nitro = (application as { nitro?: DatabaseNitroHost["options"] }).nitro
+          contributeServerEnv(application, "database", databaseServerEnv(definitions, getDeploymentHost(application) ?? resolveHost({ nitro }), nitro?.cloudflare?.wrangler?.hyperdrive))
+        })
       },
     },
     configResolved(config) {

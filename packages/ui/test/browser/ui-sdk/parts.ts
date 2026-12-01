@@ -9,7 +9,7 @@ import { defineComponent, h, ref, type Component } from "vue";
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentTitle } from "../../../src/components/attachment.ts";
 import { AgentSession } from "../../../src/components/agent-session.ts";
 import { Chat } from "../../../src/components/chat.ts";
-import { CommentList, CommentToolbar } from "../../../src/components/comment-list.ts";
+import { CommentList, CommentToolbar } from "../../../registry/comments/index.ts";
 import { CommentPanel } from "../../../src/components/comment-panel.ts";
 import { CommentSelectionBar } from "../../../src/components/comment-selection-bar.ts";
 import { CommentThread } from "../../../src/components/comment-thread.ts";
