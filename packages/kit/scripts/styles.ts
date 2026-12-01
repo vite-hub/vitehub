@@ -111,9 +111,9 @@ const scopedHeader = `/*
  * class, with the same specificity. The scope root takes the rules of \`:root\` and \`html\`. A scope root holds no Nuxt UI
  * component. See "Next to Nuxt UI" in the README of @vite-hub/kit.
  *
- *   @layer theme, base, ui-sdk, components, utilities;
+ *   @layer theme, base, kit, components, utilities;
  *   @import "@vite-hub/kit/styles/tokens.css";
- *   @import "@vite-hub/kit/styles/default.scoped.css";
+ *   @import "@vite-hub/kit/styles/default.scoped.css" layer(kit);
  */
 `;
 

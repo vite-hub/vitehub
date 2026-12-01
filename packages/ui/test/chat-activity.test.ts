@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import { mount } from "@vue/test-utils";
-import { defineComponent, h } from "vue";
+import { type DefineComponent, defineComponent, h } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UIMessage } from "ai";
 
-import { Chat, chatActivity } from "../src/components/chat.ts";
+import { Chat as ChatSFC, chatActivity, type ChatProps } from "../src/components/chat.ts";
+
+const Chat = ChatSFC as DefineComponent<ChatProps>;
 
 afterEach(async () => {
   // Chat starts async component imports that must finish before the test environment closes.
