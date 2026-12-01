@@ -46,6 +46,25 @@ describe("htmlToMarkdownText", () => {
     for (const [html, text] of cases) await expect(htmlToMarkdownText(html!)).resolves.toBe(text)
   })
 
+  it("writes b, i and s as Markdown and unwraps tags that Markdown has no syntax for", async () => {
+    const cases = [
+      ["<p>Hi <b>Ada</b>, you paid <strong>$40</strong> for <i>Pro</i> and <em>Support</em>.</p>", "Hi **Ada**, you paid **$40** for *Pro* and *Support*."],
+      ["<p>Was <s>$50</s> <strike>$45</strike> <del>$42</del></p>", "Was ~~$50~~ ~~$45~~ ~~$42~~"],
+      ["<p>Plus <u>VAT</u>, <mark>due</mark> on day 1<sup>st</sup> as H<sub>2</sub>O <abbr>ok</abbr></p>", "Plus VAT, due on day 1st as H2O ok"],
+      ["<p>Thanks</p><small>Sent by Docs</small>", "Thanks\n\nSent by Docs"],
+      ["<dl><dt>Plan</dt><dd>Pro</dd></dl><p>End</p>", "Plan\n\nPro\n\nEnd"],
+      ["<p><custom-tag>Kept</custom-tag> text</p>", "Kept text"],
+    ]
+    for (const [html, text] of cases) await expect(htmlToMarkdownText(html!)).resolves.toBe(text)
+  })
+
+  it.each([
+    ["<p>Total<small> (tax included)</small> due Friday.</p>", "Total (tax included) due Friday."],
+    ['<a href="https://example.com">Pay <small>now</small></a>', "[Pay now](https://example.com)"],
+  ])("unwraps small inline in %s", async (html, text) => {
+    await expect(htmlToMarkdownText(html)).resolves.toBe(text)
+  })
+
   it.each([
     ["<p>Replace &lt;name&gt; with your name.</p>", "Replace \\<name> with your name."],
     ["<p>Literal &amp;copy;</p>", "Literal \\&copy;"],

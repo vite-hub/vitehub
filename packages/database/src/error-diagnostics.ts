@@ -15,16 +15,20 @@ interface MisplacedLedger {
 interface MissingD1Resource {
   binding?: string
   databases: readonly string[]
-  missing: string
+  options?: "cloudflare" | "database"
   unsetUrlEnv?: readonly { database: string, names: readonly string[] }[]
 }
 
+function missingD1Name({ options = "cloudflare" }: MissingD1Resource) {
+  return `\`${options}.databaseName\``
+}
+
 function describeMissingD1Resource(problem: MissingD1Resource) {
-  if (problem.binding) return `The Nuxt D1 binding ${JSON.stringify(problem.binding)} needs ${problem.missing}.`
+  if (problem.binding) return `The Nuxt D1 binding ${JSON.stringify(problem.binding)} needs ${missingD1Name(problem)}.`
   const details = (problem.unsetUrlEnv ?? []).map(({ database, names }) =>
     `For ${JSON.stringify(database)}, set ${names.map(name => `\`${name}\``).join(" or ")} for \`connection.url\` in the shell that runs the build to use libSQL instead of D1.`,
   )
-  return [`Cloudflare D1 output needs ${problem.missing} for ${quoteList(problem.databases)}.`, ...details].join(" ")
+  return [`Cloudflare D1 output needs ${missingD1Name(problem)} for ${quoteList(problem.databases)}.`, ...details].join(" ")
 }
 
 function quoteList(values: readonly string[]): string {
@@ -456,8 +460,8 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     DATABASE_MISSING_D1_RESOURCE: {
       why: describeMissingD1Resource,
       fix: (problem: MissingD1Resource) => problem.binding
-        ? "Set `database.databaseId` and `database.databaseName` at build time, or run `vitehub provision run --host cloudflare`. If you do not need this binding, remove the module's D1 settings and configure the connection in a Database Definition."
-        : "Set `cloudflare.databaseId` and `cloudflare.databaseName` at build time, or run `vitehub provision run --host cloudflare`. To use libSQL, the Cloudflare build must see a remote URL in place of a D1 resource. Set the URL variable in the shell that runs the build. For values that resolve only at runtime, use D1 HTTP.",
+        ? "Set `database.databaseName` at build time. If you do not need this binding, remove the module's D1 settings and configure the connection in a Database Definition."
+        : `Set ${missingD1Name(problem)} at build time. The build writes the D1 binding without \`database_id\` until \`vitehub provision run --host cloudflare\` or \`vitehub deploy\` creates the database. To use libSQL, the Cloudflare build must see a remote URL in place of a D1 resource. Set the URL variable in the shell that runs the build. For values that resolve only at runtime, use D1 HTTP.`,
     },
     DATABASE_MISSING_HOSTED_CONNECTION: {
       why: ({ databases }: { databases: readonly string[] }) => `Vercel output needs a hosted connection for ${quoteList(databases)}. A Vercel Function keeps no local SQLite file.`,
@@ -530,7 +534,7 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_NUXT_CONTENT_D1_MISSING: {
       why: "Nuxt Content on Cloudflare requires an explicit content.database configuration or a complete Wrangler D1 binding named DB.",
-      fix: "Set `content: { database: { type: \"d1\", bindingName: \"DB\" } }` in nuxt.config.ts and declare that D1 binding with its `database_id` in the Wrangler config, or add a Database Definition in `server/databases/`.",
+      fix: "Set `content: { database: { type: \"d1\", bindingName: \"DB\" } }` in nuxt.config.ts and declare that D1 binding with its `database_name` in the Wrangler config, or add a Database Definition in `server/databases/`.",
     },
     DATABASE_POSTGRES_DRIVER_MISSING: {
       why: ({ name }: { name: "drizzle-orm" | "pg" | "postgres" }) => `Cannot load the \`${name}\` package from the project. Install it, for example with \`pnpm add ${name}\`.`,
