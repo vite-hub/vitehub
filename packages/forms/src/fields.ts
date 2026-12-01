@@ -84,7 +84,13 @@ function jsonOptions(property: object): (string | number)[] | undefined {
   return values.every(isChoice) ? values : undefined
 }
 
-function fromJsonSchema(schema: unknown): { fields: FormField[], problems: FieldProblem[] } {
+const unrepresentableField = "x-vitehub-unrepresentable"
+
+function hasUnrepresentableSchema(schema: unknown): boolean {
+  return !!schema && typeof schema === "object" && (read(schema, unrepresentableField) === true || Object.values(schema).some(hasUnrepresentableSchema))
+}
+
+function fromJsonSchema(schema: unknown, recovered = false): { fields: FormField[], problems: FieldProblem[] } {
   if (!schema || typeof schema !== "object" || read(schema, "type") !== "object") {
     return { fields: [], problems: [{ field: "", found: schema && typeof schema === "object" ? describeJsonType(schema) : "not a JSON Schema" }] }
   }
@@ -95,6 +101,10 @@ function fromJsonSchema(schema: unknown): { fields: FormField[], problems: Field
   const problems: FieldProblem[] = []
   for (const [name, property] of Object.entries(properties && typeof properties === "object" ? properties : {})) {
     if (!property || typeof property !== "object") continue
+    if (recovered && hasUnrepresentableSchema(property)) {
+      problems.push({ field: name, found: "a field with no JSON Schema" })
+      continue
+    }
     const base = { name, label: readString(property, "title") ?? humanize(name), required: names.includes(name), ...optional({ description: readString(property, "description") }) }
     const options = jsonOptions(property)
     const type = read(property, "type")
@@ -164,26 +174,29 @@ function fromValibot(root: SchemaNode): { fields: FormField[], problems: FieldPr
   return { fields, problems }
 }
 
-const unrepresentableFieldsAsAny = { unrepresentable: "any" }
-
 /** The fields that a surface can draw, and the fields that it cannot. */
 export function collectFields(source: FormSource): { fields: FormField[], problems: FieldProblem[] } {
   const schema = schemaOf(source)
   const standard: StandardSchemaV1.Props & Partial<StandardJSONSchemaV1.Props> = schema["~standard"]
   if (standard.jsonSchema) {
     let json: unknown
+    let recovered = false
     try {
       json = standard.jsonSchema.input({ target: "draft-2020-12" })
     }
     catch (error) {
+      const problem = { field: "", found: `a schema with no JSON Schema (${error instanceof Error ? error.message : String(error)})` }
+      if (standard.vendor !== "zod") return { fields: [], problems: [problem] }
       try {
-        json = standard.jsonSchema.input({ target: "draft-2020-12", libraryOptions: unrepresentableFieldsAsAny })
+        const libraryOptions = { unrepresentable: () => ({ [unrepresentableField]: true }) }
+        json = standard.jsonSchema.input({ target: "draft-2020-12", libraryOptions })
+        recovered = true
       }
       catch {
-        return { fields: [], problems: [{ field: "", found: `a schema with no JSON Schema (${error instanceof Error ? error.message : String(error)})` }] }
+        return { fields: [], problems: [problem] }
       }
     }
-    return fromJsonSchema(json)
+    return fromJsonSchema(json, recovered)
   }
   // SAFETY: the vendor identifies Valibot, whose schemas are plain objects of this shape.
   if (standard.vendor === "valibot") return fromValibot(schema as unknown as SchemaNode)
@@ -225,8 +238,8 @@ export function decodeFieldValue(field: FormField, value: unknown): unknown {
 
 /**
  * Decodes the text of HTML controls to the types of the schema fields, in place: numbers, true or false, and choices.
- * Validation still checks every decoded value. Each field decodes on its own: a field that no surface can draw stays
- * as it is, and the other fields still decode.
+ * Validation still checks every decoded value. Fields that no surface can draw stay as they are. Other fields still
+ * decode when the schema converter provides their field schemas.
  */
 export function coerceFormFields(schema: StandardSchemaV1, values: Record<string, unknown>): void {
   for (const field of collectFields(schema).fields) {
