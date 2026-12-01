@@ -330,7 +330,7 @@ a {
   --trees-focus-ring-color-override: var(--vh-focus);
   --trees-focus-ring-offset-override: -2px;
   --trees-focus-ring-width-override: 2px;
-  --trees-selected-bg-override: var(--ui-bg);
+  --trees-selected-bg-override: var(--ui-bg-elevated);
   --trees-selected-fg-override: var(--ui-text-highlighted);
   --trees-selected-focused-border-color-override: var(--vh-focus);
 }
