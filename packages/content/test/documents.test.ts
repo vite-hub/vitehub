@@ -9,7 +9,7 @@ import * as v from "valibot"
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 import { z } from "zod"
 
-import { isWorkspaceConflict, useWorkspace } from "@vite-hub/workspace"
+import { isWorkspaceConflict, registerWorkspacePlugin, useWorkspace } from "@vite-hub/workspace"
 import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 import { defineCollectionHandler } from "@vite-hub/source/server"
@@ -321,6 +321,14 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect((await posts.status()).map(entry => entry.id)).toEqual(["a", "b", "c", "d", "seed"])
   })
 
+  it("saves 50 different documents at the same time", async () => {
+    const { posts } = await setup()
+    const ids = Array.from({ length: 50 }, (_, index) => `post-${String(index).padStart(2, "0")}`)
+    const results = await Promise.allSettled(ids.map(id => posts.save(id, { ...hello, data: { ...hello.data, title: id } })))
+    expect(results.filter(result => result.status === "rejected")).toEqual([])
+    expect((await posts.status()).map(entry => entry.id)).toEqual(ids)
+  })
+
   it("starts an empty draft from published content on the first save", async () => {
     const { posts, workspace } = await setup()
     const facade = useWorkspace(workspace as never, { mode: "write" })
@@ -330,6 +338,21 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect(await posts.status()).toEqual([expect.objectContaining({ id: "new", state: "draft" }), expect.objectContaining({ id: "old", state: "published" })])
     expect(await (await facade.history.open((await facade.history.head({ ref: "draft" }))!.id)).readFile("readme.md")).toBe("Site")
   })
+
+  it("lets a draft seed hook save another document", async () => {
+    const { posts, workspace } = await setup()
+    const { history } = useWorkspace(workspace as never, { mode: "write" })
+    await history.commit({ ref: "published", ifHead: null, files: { "posts/old.md": "---\ntitle: Old\ndate: 2026-01-01\n---\n" } })
+    cleanup.push(registerWorkspacePlugin(workspace, {
+      id: "save-after-seed",
+      hooks: { "write:after": async ({ ref, path }) => {
+        if (ref === "draft" && path === "posts/old.md") await posts.save("from-hook", hello)
+      } },
+    }))
+
+    await posts.save("new", hello)
+    expect((await posts.list({ ref: "draft" })).items.map(item => item.id)).toEqual(["from-hook", "new", "old"])
+  }, 5_000)
 
   it("keeps the draft revision when the saved content is unchanged", async () => {
     const { posts } = await setup()
