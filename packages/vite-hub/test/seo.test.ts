@@ -107,16 +107,37 @@ describe("/sitemap.xml", () => {
     ])
   })
 
-  it("leaves out the excluded path prefixes from every source", async () => {
+  it("normalizes equivalent origins and encoded base paths without touching sibling URLs", async () => {
     const route = defineSitemapRoute({
       site: "https://shop.example.com",
-      base: "/",
-      pages: ["/admin", "/admin/users", "/administrators", "/about"],
-      exclude: ["/admin"],
-      content: async () => content({ sitemap: async ({ site }) => [{ loc: `${site}/admin/guide` }] }),
-      app: async () => [{ loc: "/admin/orders" }],
+      base: "/café/",
+      pages: [],
+      exclude: [],
+      trailingSlash: "add",
+      content: async () => content({ sitemap: async () => [{ loc: "https://shop.example.com/caf%C3%A9/guide" }] }),
+      app: async () => [{ loc: "https://SHOP.example.com:443/café" }, { loc: "https://shop.example.com/caf%C3%A9-shop" }],
     })
-    expect(locs(await sitemapOf(route))).toEqual(["https://shop.example.com/about", "https://shop.example.com/administrators"])
+    expect(locs(await sitemapOf(route))).toEqual([
+      "https://shop.example.com/caf%C3%A9-shop",
+      "https://shop.example.com/caf%C3%A9/",
+      "https://shop.example.com/caf%C3%A9/guide/",
+    ])
+  })
+
+  it.each([undefined, "add", "remove"] as const)("excludes paths from every source with slash mode %s", async (trailingSlash) => {
+    const route = defineSitemapRoute({
+      site: "https://shop.example.com",
+      base: "/shop/",
+      pages: ["/admin", "/admin/users", "/administrators"],
+      exclude: ["/admin", "/café"],
+      trailingSlash,
+      content: async () => content({ sitemap: async ({ site }) => [{ loc: `${site}/admin/guide` }, { loc: `${site}/caf%c3%a9/guide` }] }),
+      app: async () => [{ loc: "/admin/?tab=stats" }, { loc: "/admin?tab=stats" }, { loc: "/café/menu" }, { loc: "https://shop.example.com/shop-next/admin/" }],
+    })
+    expect(locs(await sitemapOf(route))).toEqual([
+      "https://shop.example.com/shop-next/admin/",
+      `https://shop.example.com/shop/administrators${trailingSlash === "add" ? "/" : ""}`,
+    ])
   })
 
   it("lists Content pages only when a reader without a user may read them", async () => {

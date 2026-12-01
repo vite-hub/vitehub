@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -168,3 +168,23 @@ describe("seo.sitemap with redirects.trailingSlash in a built Nuxt app", () => {
     }
   }, 240_000)
 })
+
+it("keeps the supplied URL of a Netlify prerendered directory index", async () => {
+  const root = await createProject({
+    "package.json": JSON.stringify({ name: "seo-netlify", private: true, type: "module" }),
+    "server/routes/about.ts": `export default () => new Response('<h1>About</h1>', { headers: { 'content-type': 'text/html' } })\n`,
+    "server/sitemap.ts": `export default [{ loc: '/about/' }]\n`,
+  })
+  const { nitro } = (await import("nitro/vite" as string)) as { nitro: () => unknown }
+  const plugins = [vitehub({ host: "netlify", console: false, publicUrl: "https://shop.example.com", redirects: { trailingSlash: "remove" }, seo: { sitemap: { pages: false } } }), nitro()]
+  const builder = await createBuilder({
+    cacheDir: `${root}.vite-cache`,
+    logLevel: "silent",
+    nitro: { prerender: { autoSubfolderIndex: true, routes: ["/about", "/sitemap.xml"] } },
+    plugins,
+    root,
+  } as never)
+  await builder.buildApp()
+  expect(await readFile(join(root, "dist/about/index.html"), "utf8")).toContain("<h1>About</h1>")
+  expect(locs(await readFile(join(root, "dist/sitemap.xml"), "utf8"))).toEqual(["https://shop.example.com/about/"])
+}, 180_000)

@@ -123,12 +123,13 @@ export function viteHubSeoPlugin(options: SeoOptions, publicUrl: string | undefi
       const kit = createNitroServerKit(viteConfig.nitro)
       if (sitemap) {
         const appEntry = serverDirs.flatMap(directory => ["sitemap.ts", "sitemap.mts", "sitemap.js", "sitemap.mjs"].map(name => join(directory, name))).find(file => existsSync(file))
+        const slashRule = env.command === "build" && trailingSlash ? `, trailingSlash: ${JSON.stringify(trailingSlash)}` : ""
         await writePages()
         await writeFileIfChanged(resolve(projectRoot, sitemapModule), [
           `import { defineSitemapRoute } from ${runtime}`,
           `import pages from "./pages.mjs"`,
           "",
-          `export default defineSitemapRoute({ site: ${JSON.stringify(site)}, base: ${JSON.stringify(base)}, pages, exclude: ${JSON.stringify(exclude)}${trailingSlash ? `, trailingSlash: ${JSON.stringify(trailingSlash)}` : ""}${appEntry ? `, app: ${load(appEntry)}` : ""}${contentLoader} })`,
+          `export default defineSitemapRoute({ site: ${JSON.stringify(site)}, base: ${JSON.stringify(base)}, pages, exclude: ${JSON.stringify(exclude)}${slashRule}${appEntry ? `, app: ${load(appEntry)}` : ""}${contentLoader} })`,
           "",
         ].join("\n"))
         kit.addHandler({ handler: resolve(projectRoot, sitemapModule), method: "get", route: "/sitemap.xml" })

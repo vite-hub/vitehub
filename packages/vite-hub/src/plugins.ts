@@ -2060,7 +2060,10 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       assertGitHubStoreAvailable: () => assertFeaturePackages(["forge"]),
     } as WorkspaceOptions))
   }
-  if (options.seo?.sitemap || options.seo?.robots) plugins.push(viteHubSeoPlugin(options.seo, typeof options.publicUrl === "string" ? normalizePublicUrl(options.publicUrl) : undefined, redirects?.trailingSlash))
+  if (options.seo?.sitemap || options.seo?.robots) {
+    const sitemapTrailingSlash = host === "netlify" || host === "vercel" ? undefined : redirects?.trailingSlash
+    plugins.push(viteHubSeoPlugin(options.seo, typeof options.publicUrl === "string" ? normalizePublicUrl(options.publicUrl) : undefined, sitemapTrailingSlash))
+  }
   const sourcePlugin = hubSource({
     ...options.seo?.sitemap || options.seo?.robots ? { appSeo: { sitemap: Boolean(options.seo.sitemap), robots: options.seo.robots !== false } } : {},
     auth: options.auth

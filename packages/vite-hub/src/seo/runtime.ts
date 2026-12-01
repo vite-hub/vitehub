@@ -26,7 +26,7 @@ export interface SitemapRouteOptions {
   pages: readonly string[]
   /** Path prefixes to leave out. */
   exclude: readonly string[]
-  /** The `redirects.trailingSlash` rule. Each URL of the site is listed at the address that the redirect sends it to. */
+  /** The `redirects.trailingSlash` rule, when the build can apply it to page requests. */
   trailingSlash?: "add" | "remove"
   /** Loads the default export of `server/sitemap.ts`. */
   app?: () => Promise<SitemapEntries>
@@ -42,10 +42,12 @@ function siteOf(options: { site: string | null, base: string }, request: Request
   return `${options.site ?? new URL(request.url).origin}${options.base.replace(/\/+$/, "")}`
 }
 
-function excluded(loc: string, site: string, exclude: readonly string[]): boolean {
-  if (!exclude.length || !loc.startsWith(site)) return false
-  const path = loc.slice(site.length) || "/"
-  return exclude.some(prefix => path === prefix || path.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`))
+function normalizedPathname(pathname: string): string {
+  return pathname.replace(/%[\da-f]{2}/gi, escape => escape.toUpperCase())
+}
+
+function matchesPathPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`)
 }
 
 function isHttpUrl(value: string): boolean {
@@ -65,11 +67,22 @@ function appEntry(entry: SitemapEntry, site: string): SitemapUrl {
   return { loc: loc.startsWith("/") ? `${site}${loc}` : loc, ...date ? { lastmod: date.toISOString() } : {} }
 }
 
-function canonicalUrl(url: SitemapUrl, site: string, trailingSlash: "add" | "remove" | undefined): SitemapUrl {
-  if (!url.loc.startsWith(`${site}/`) || !URL.canParse(url.loc)) return url
-  const parsed = new URL(url.loc)
-  parsed.pathname = trailingSlashPath("GET", parsed.pathname, trailingSlash)
-  return { ...url, loc: parsed.href }
+function sitemapPageFilter(site: string, { exclude, trailingSlash }: SitemapRouteOptions): (urls: readonly SitemapUrl[]) => readonly SitemapUrl[] {
+  if (!exclude.length && !trailingSlash) return urls => urls
+  const siteUrl = new URL(site)
+  const base = normalizedPathname(siteUrl.pathname).replace(/\/+$/, "")
+  const prefixes = exclude.map(prefix => normalizedPathname(new URL(`${siteUrl.origin}${prefix}`).pathname))
+  return urls => urls.flatMap(url => {
+    const parsed = URL.parse(url.loc)
+    if (!parsed || parsed.origin !== siteUrl.origin) return [url]
+    const pathname = normalizedPathname(parsed.pathname)
+    if (!matchesPathPrefix(pathname, base)) return [url]
+    const relativePath = pathname.slice(base.length) || "/"
+    if (prefixes.some(prefix => matchesPathPrefix(relativePath, prefix))) return []
+    if (!trailingSlash) return [url]
+    parsed.pathname = trailingSlashPath("GET", parsed.pathname, trailingSlash)
+    return [{ ...url, loc: parsed.href }]
+  })
 }
 
 /** Whether a request without a user may read the published Content, as `authorize` decides. */
@@ -98,12 +111,12 @@ export function defineSitemapRoute(options: SitemapRouteOptions): Fetchable {
           : [],
         options.app ? options.app().then(entries => typeof entries === "function" ? entries() : entries) : [],
       ])
-      const canonical = (urls: readonly SitemapUrl[]) => options.trailingSlash ? urls.map(url => canonicalUrl(url, site, options.trailingSlash)) : urls
+      const filterPages = sitemapPageFilter(site, options)
       const urls = mergeSitemapUrls(
-        canonical(options.pages.map(path => ({ loc: `${site}${path}` }))),
-        canonical(contentUrls),
-        canonical(appEntries.map(entry => appEntry(entry, site))),
-      ).filter(url => !excluded(url.loc, site, options.exclude))
+        filterPages(options.pages.map(path => ({ loc: `${site}${path}` }))),
+        filterPages(contentUrls),
+        filterPages(appEntries.map(entry => appEntry(entry, site))),
+      )
       if (urls.length > sitemapUrlLimit) throw viteHubErrorDiagnostics.SEO_SITEMAP_TOO_LARGE({ count: urls.length, limit: sitemapUrlLimit })
       return new Response(renderSitemap(urls), {
         // An answer that left date work for after the response has the dates of the previous Content head.

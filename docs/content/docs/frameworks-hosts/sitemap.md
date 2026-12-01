@@ -57,9 +57,9 @@ The sitemap gets its pages from:
 | [Content](/docs/content/seo#sitemap-and-robotstxt) | Each published Content page with a URL, with its `lastmod`. When `authorize` blocks readers who are not signed in, Content pages are not listed. |
 | `server/sitemap.ts` | The pages that you return from `defineSitemap()`. |
 
-ViteHub never lists a Nuxt page or prerender route that starts with `/api/` or `/_`, or that has a file extension, such as `/feed.xml`. Content pages and `server/sitemap.ts` entries are listed as they are: you chose them.
+ViteHub never lists a Nuxt page or prerender route that starts with `/api/` or `/_`, or that has a file extension, such as `/feed.xml`. You can still supply those URLs through Content or `server/sitemap.ts`.
 
-With [`redirects: { trailingSlash }`](/docs/frameworks-hosts/redirects), each page of your site is listed at the address that the redirect sends it to, so every URL answers `200`. With `'add'`, `/about` is listed as `/about/`.
+In Node, Deno, and Cloudflare builds, [`redirects: { trailingSlash }`](/docs/frameworks-hosts/redirects) also sets the slash form of your site's page URLs in the sitemap. With `'add'`, `/about` is listed as `/about/` to avoid a redirect from the trailing-slash rule. Other redirect rules still apply. In Netlify and Vercel builds, ViteHub leaves the slash form unchanged because the host can serve pages without running this rule.
 
 ## Add pages from your data
 

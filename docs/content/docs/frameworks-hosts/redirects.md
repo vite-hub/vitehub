@@ -70,7 +70,7 @@ With this config, `http://www.example.com/pricing/?plan=pro` gets one redirect t
 
 - `host` sends every other host, such as `www.example.com`, to `example.com`. Write the host name only, without `https://`.
 - `https: true` sends `http://` requests to `https://`.
-- `trailingSlash: 'remove'` sends `/pricing/` to `/pricing`. `'add'` does the opposite. It changes page paths only: `GET` and `HEAD` requests that are not under `/api/` or `/_` and have no file extension, so API clients and webhooks keep their paths. With `seo: { sitemap: true }`, the [sitemap](/docs/frameworks-hosts/sitemap) lists each page at the address that this rule sends it to.
+- `trailingSlash: 'remove'` sends `/pricing/` to `/pricing`. `'add'` does the opposite. It changes page paths only: `GET` and `HEAD` requests that are not under `/api/` or `/_` and have no file extension, so API clients and webhooks keep their paths. Node, Deno, and Cloudflare builds also apply the slash rule to [sitemap](/docs/frameworks-hosts/sitemap) page URLs.
 - `GET` and `HEAD` requests get `301`. Other methods get `308`, which keeps the method and the body.
 
 ## Requests that keep their address
