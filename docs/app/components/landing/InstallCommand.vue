@@ -1,54 +1,33 @@
 <script setup lang="ts">
-import { CopyButton, MorphText } from "@vite-hub/ui";
+import { CopyButton } from "@vite-hub/ui";
 import { installOptions } from "./content";
 
-const commandTabItems = [
-  { label: "For Agents", value: installOptions.skill.value, icon: installOptions.skill.icon },
-  { label: "For humans", value: "package", icon: "i-lucide-package" },
-];
-const packageManagerItems = installOptions.packages.map((option) => ({ ...option }));
+const { prompt, packages } = installOptions;
+const tabItems = [{ label: prompt.label, value: prompt.value }, ...packages.map(({ label, value }) => ({ label, value }))];
 
-// UTabs emits plain strings, so the lookups below fall back to the first option.
-const activeTab = ref<string>("package");
-const activePackageManager = ref<string>("pnpm");
-
-const selectedPackageManager = computed(
-  () =>
-    installOptions.packages.find((option) => option.value === activePackageManager.value) ??
-    installOptions.packages[0],
-);
-const activeCommand = computed(() =>
-  activeTab.value === "skill" ? installOptions.skill.command : selectedPackageManager.value.command,
-);
+const active = ref<string>(prompt.value);
+const activePackage = computed(() => packages.find((option) => option.value === active.value));
+const copyValue = computed(() => activePackage.value?.command ?? prompt.text);
 </script>
 
 <template>
-  <div class="flex w-full flex-col overflow-hidden rounded-lg border border-default bg-default">
-    <!-- On phones each strip takes its own row, and the first strip's underline divides them. -->
-    <div class="flex flex-wrap items-stretch justify-between border-b border-default">
-      <UTabs v-model="activeTab" :items="commandTabItems" :content="false" class="max-sm:w-full" />
-
-      <UTabs
-        v-show="activeTab === 'package'"
-        v-model="activePackageManager"
-        :items="packageManagerItems"
-        :content="false"
-        class="max-sm:w-full"
-      >
-        <template #default="{ item }">
-          <span class="sr-only">{{ item.label }}</span>
-        </template>
-      </UTabs>
+  <div class="w-full max-w-[35rem] overflow-hidden rounded-lg border border-default">
+    <div class="overflow-x-auto border-b border-default px-2 [scrollbar-width:none]">
+      <UTabs v-model="active" :items="tabItems" :content="false" :ui="{ list: 'min-w-max', trigger: 'font-mono text-xs' }" aria-label="Install" />
     </div>
 
-    <div class="flex min-h-12 w-full items-center gap-2 bg-muted px-4 py-2">
-      <span class="font-mono text-xs text-dimmed select-none sm:text-sm" aria-hidden="true">$</span>
-      <span class="relative min-w-0 flex-1 overflow-hidden font-mono text-xs text-highlighted sm:text-sm">
-        <!-- The command changes letter by letter: a shared start such as "pnpm " stays. -->
-        <code class="block overflow-x-auto whitespace-nowrap py-1 [scrollbar-width:none]"><MorphText :text="activeCommand" /></code>
-      </span>
-      <!-- The key resets the check when the command changes, so it shows only for the command that was copied. -->
-      <CopyButton :key="activeCommand" :value="activeCommand" aria-label="Copy install command" />
+    <div class="flex items-start gap-2 bg-muted py-2.5 pr-1.5 pl-3.5 text-[0.8125rem]/5">
+      <div class="grid min-w-0 flex-1 pt-0.5">
+        <div class="col-start-1 row-start-1 grid gap-1 text-highlighted text-pretty [overflow-wrap:anywhere]" :class="{ invisible: activePackage }" :aria-hidden="!!activePackage">
+          <p>{{ prompt.text }}</p>
+          <p class="text-muted">{{ prompt.hint }}</p>
+        </div>
+        <div class="col-start-1 row-start-1 flex min-w-0 gap-2.5 font-mono" :class="{ invisible: !activePackage }" :aria-hidden="!activePackage">
+          <span class="text-dimmed select-none" aria-hidden="true">$</span>
+          <code class="min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-highlighted [scrollbar-width:none]">{{ activePackage?.command ?? packages[0].command }}</code>
+        </div>
+      </div>
+      <CopyButton :key="copyValue" :value="copyValue" :aria-label="activePackage ? 'Copy install command' : 'Copy prompt'" />
     </div>
   </div>
 </template>
