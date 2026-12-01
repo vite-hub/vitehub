@@ -10,7 +10,7 @@ import type { ViteHubUIIconOptions, ViteHubUIOptions } from "./config.ts";
 import { componentNames } from "./component-names.ts";
 import { viteHubUIIcons } from "./icons.ts";
 
-// Components are not serializable, so the module takes the defaults only. Pass components to `createViteHubUI()` in a plugin.
+// Components are not serializable, so the module takes the motion options only. Pass components to `createViteHubUI()` in a plugin.
 // Icons come from the app config, below.
 export interface ViteHubUINuxtOptions extends Omit<ViteHubUIOptions, "components" | "icons"> {
   /** Prefix for auto-imported component names, for example `Vh` registers `VhTrace`. Use it when the app has its own `Message` or `Trace`. */
@@ -43,7 +43,7 @@ export interface ViteHubUIRuntimeNuxt {
 }
 
 /**
- * Adds what the styled parts need at runtime in a Nuxt app: the plugin that gives them Nuxt UI's Nuxt icon, their
+ * Adds what the styled parts need at runtime in a Nuxt app: the plugin that gives them their icon names, their
  * icons in the `@nuxt/icon` client bundle, because `@nuxt/icon` does not scan dependencies, and Shiki's WebAssembly as a
  * module the server build can bundle. The plugin imports `#app`, which only Nuxt's bundler resolves, so the package is
  * transpiled: Node cannot load the plugin from `node_modules` during server rendering. The module calls it, and so does
@@ -109,11 +109,7 @@ export const viteHubUIIconDependencies = {
 const viteHubUINuxtModule: ViteHubUINuxtModule = defineNuxtModule<ViteHubUINuxtOptions>({
   meta: { configKey: "viteHubUI", name: "@vite-hub/ui" },
   defaults: {},
-  moduleDependencies: {
-    // A module dependency, not `installModule()`, so Nuxt also installs the dependencies of @nuxt/ui, such as @nuxt/icon.
-    "@nuxt/ui": {},
-    ...viteHubUIIconDependencies,
-  },
+  moduleDependencies: viteHubUIIconDependencies,
   async setup({ prefix = "", ...options }, nuxt) {
     const resolver = createResolver(import.meta.url);
     nuxt.options.css.push(resolver.resolve("./styles.css"));
