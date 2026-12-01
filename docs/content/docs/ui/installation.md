@@ -133,42 +133,6 @@ Next, follow the [chat tutorial](/docs/ui/chat-tutorial) to show a chat message,
 or pick a [Console block](/docs/ui/blocks/chat-app). Connecting a model or chat
 endpoint is a separate step.
 
-## Defaults
-
-The package defaults are designed for a Console. Keep them until your product has a reason to change them. If you do need a package-wide override, set it in the Nuxt runtime config or pass it to `createViteHubUI()`.
-
-```ts [nuxt/defaults/nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ["@nuxt/ui", "vite-hub/nuxt"],
-  runtimeConfig: {
-    public: {
-      viteHubUI: {
-        defaults: {
-          messageScroller: { edgeThreshold: 8, previousItemPeek: 64 },
-        },
-      },
-    },
-  },
-});
-```
-
-```ts [vite/defaults/src/main.ts] fragment
-app.use(
-  createViteHubUI({
-    defaults: {
-      messageScroller: { edgeThreshold: 8, previousItemPeek: 64 },
-    },
-  }),
-);
-```
-
-| Default                            | Initial value                | Used by                                |
-| ---------------------------------- | ---------------------------- | -------------------------------------- |
-| `messageScroller.edgeThreshold`    | `8`                          | `Chat` when its prop is not set   |
-| `messageScroller.previousItemPeek` | `64`                         | `Chat` when its prop is not set   |
-
-Read the defaults in your components with `useViteHubUI()`.
-
 ## Nuxt UI components
 
 The parts import the Nuxt UI components that they render, such as `UButton` and `UModal`, from `@nuxt/ui`. They do not look for them by name, so they work when the app registers Nuxt UI per template, as Nuxt does, or not at all. Icons are the exception in Nuxt: `vite-hub/nuxt` gives the parts Nuxt UI's Nuxt icon when the app installs `@vite-hub/ui`, which reads the `@nuxt/icon` client bundle.

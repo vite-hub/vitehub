@@ -126,7 +126,7 @@ The anchor moves up only as far as the content allows. Give the content bottom p
 
 ## Following the Live Edge
 
-At the end, `autoScroll` keeps new content in view. It reacts to new rows, growing text, and size changes. The reader stops following with the wheel, a scrollbar drag, or `ArrowUp`, `Home`, `PageUp`, and `Shift+Space`. New lines then arrive without moving the view. `MessageScrollerButton` returns to the end and follows again.
+At the end, the scroller keeps new content in view. Set `manualScroll` to turn this off. It reacts to new rows, growing text, and size changes. The reader stops following with the wheel, a scrollbar drag, or `ArrowUp`, `Home`, `PageUp`, and `Shift+Space`. New lines then arrive without moving the view. `MessageScrollerButton` returns to the end and follows again.
 
 `edgeThreshold` sets how many pixels from the end still count as the end.
 
@@ -149,7 +149,7 @@ A saved thread with anchored items opens at the last anchor. Set `scrollAnchor` 
 
 ## Loading Earlier Messages
 
-Loading older messages must not move what the reader sees. When `items` gets a new first ID and still holds the previous first ID, `MessageScrollerContent` keeps the visible content in place. `preserveScrollOnPrepend` turns this on by default. While the reader follows the live edge, the view stays at the end.
+Loading older messages must not move what the reader sees. When `items` gets a new first ID and still holds the previous first ID, `MessageScrollerContent` keeps the visible content in place. Set `jumpOnPrepend` to turn this off. While the reader follows the live edge, the view stays at the end.
 
 Scroll up below, then select **Load earlier messages**.
 
@@ -212,10 +212,9 @@ The root. Renders a `div` with `data-slot="message-scroller"` and shares the scr
 
 | Prop                    | Type               | Default | Description                                                     |
 | ----------------------- | ------------------ | ------- | --------------------------------------------------------------- |
-| `as`                    | `string`           | `"div"` | Rendered element.                                               |
-| `autoScroll`            | `boolean`          | `true`  | Follows new content at the end. |
 | `defaultScrollPosition` | `'start' \| 'end'` | `"end"` | Initial position.                                               |
 | `edgeThreshold`         | `number`           | `8`     | Distance in pixels that counts as the end.                      |
+| `manualScroll`          | `boolean`          | `false` | Does not follow new content at the end. |
 | `previousItemPeek`      | `number`           | `64`    | Pixels of the previous item kept visible when an anchor mounts. |
 
 #### Slots
@@ -223,16 +222,18 @@ The root. Renders a `div` with `data-slot="message-scroller"` and shares the scr
 | Slot      | Scope                                                  | Description                         |
 | --------- | ------------------------------------------------------ | ----------------------------------- |
 | `default` | `{ atEnd, isScrollable, scrollToEnd, scrollToMessage }` | The viewport, button, and controls. |
+| `render`  | `{ props, children }`                                  | Renders your own element. Bind `props` to it and render `children()` in it. |
 
 ### MessageScrollerViewport
 
 Renders a `div` with `data-slot="message-scroller-viewport"`, and `data-at-end` at the live edge.
 
-#### Props
+#### Slots
 
-| Prop | Type     | Default | Description       |
-| ---- | -------- | ------- | ----------------- |
-| `as` | `string` | `"div"` | Rendered element. |
+| Slot      | Scope                 | Description                                                         |
+| --------- | --------------------- | ------------------------------------------------------------------- |
+| `default` |                       | The content.                                                        |
+| `render`  | `{ props, children }` | Renders your own element. Bind `props` to it and render `children()` in it. |
 
 ### MessageScrollerContent
 
@@ -242,9 +243,15 @@ Renders a `div` with `data-slot="message-scroller-content"` and `role="log"`.
 
 | Prop                      | Type                | Default | Description                                                  |
 | ------------------------- | ------------------- | ------- | ------------------------------------------------------------ |
-| `as`                      | `string`            | `"div"` | Rendered element.                                            |
 | `items`                   | `readonly string[]` | `[]`    | Item IDs in order. A new first ID means rows were prepended. |
-| `preserveScrollOnPrepend` | `boolean`           | `true`  | Keeps visible content in place on prepend. |
+| `jumpOnPrepend`           | `boolean`           | `false` | Does not keep visible content in place on prepend. |
+
+#### Slots
+
+| Slot      | Scope                 | Description                                                         |
+| --------- | --------------------- | ------------------------------------------------------------------- |
+| `default` |                       | The content.                                                        |
+| `render`  | `{ props, children }` | Renders your own element. Bind `props` to it and render `children()` in it. |
 
 ### MessageScrollerItem
 
@@ -255,8 +262,14 @@ One row. Renders a `div` with `data-slot="message-scroller-item"` and `data-mess
 | Prop           | Type      | Default  | Description                                                       |
 | -------------- | --------- | -------- | ----------------------------------------------------------------- |
 | `messageId`    | `string`  | Required | Stable ID for `scrollToMessage()`. |
-| `as`           | `string`  | `"div"`  | Rendered element.                                                 |
 | `scrollAnchor` | `boolean` | `false`  | On mount, scrolls this item to the top, minus `previousItemPeek`, and stops following. `Chat` sets it on the last user message. |
+
+#### Slots
+
+| Slot      | Scope                 | Description                                                         |
+| --------- | --------------------- | ------------------------------------------------------------------- |
+| `default` |                       | The content.                                                        |
+| `render`  | `{ props, children }` | Renders your own element. Bind `props` to it and render `children()` in it. |
 
 ### MessageScrollerButton
 
@@ -266,7 +279,6 @@ Renders a `button` with `data-slot="message-scroller-button"` and `data-active`.
 
 | Prop       | Type                                 | Default    | Description                         |
 | ---------- | ------------------------------------ | ---------- | ----------------------------------- |
-| `as`       | `string \| Component`                | `"button"` | Rendered element or component.      |
 | `behavior` | `'auto' \| 'instant' \| 'smooth'`    | `"smooth"` | Scroll behavior when selected.      |
 
 #### Slots
@@ -274,6 +286,7 @@ Renders a `button` with `data-slot="message-scroller-button"` and `data-active`.
 | Slot      | Scope             | Description                                |
 | --------- | ----------------- | ------------------------------------------ |
 | `default` | `{ scrollToEnd }` | Button content. Defaults to an arrow.      |
+| `render`  | `{ props, children }` | Renders your own element. Bind `props` to it and render `children()` in it. |
 
 ### useMessageScroller
 
@@ -298,4 +311,3 @@ Call it inside `MessageScroller`. Outside, it throws `UI_R0002`.
 ## Related
 
 - [Chat](/docs/ui/chat) is the styled component on these parts.
-- [Installation](/docs/ui/installation#defaults) sets the default `edgeThreshold` and `previousItemPeek` for `Chat`.

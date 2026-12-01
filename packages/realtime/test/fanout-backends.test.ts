@@ -152,7 +152,7 @@ describe("the Postgres bus on the Default Database", () => {
     url.searchParams.set("max", String(max))
     const definition = defineDatabase({ connection: { url: url.toString() }, dialect: "postgresql", schema: {} })
     const db = createPostgresDatabase(definition, { binding: "DB" })
-    const client = Reflect.get(db, "$client")
+    const client = db.$client as postgres.Sql
     const bus = await createRealtimeNodeBus("auto", { databases: async () => ({ default: { db } }), env: {} })
     expect(bus?.authority).toBe("postgres")
     const documents = Array.from({ length: 4 }, () => `small-pool-${crypto.randomUUID()}`)
@@ -217,7 +217,7 @@ describe("the Postgres bus on the Default Database", () => {
         if (value === undefined) delete process.env[name]
         else process.env[name] = value
       }
-      await Reflect.get(db, "$client").end()
+      await (db.$client as postgres.Sql).end()
     }
   })
 })

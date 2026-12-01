@@ -67,7 +67,7 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
     try {
       const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
       const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
-      const client: { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> } = Reflect.get(db, "$client")
+      const client = db.$client as { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> }
       for (const statement of await journalMigration(prefix)) await client.exec(statement)
       try {
         await shareInvocationBetweenTwoProcesses({ a: db, b: db }, prefix)
@@ -134,7 +134,7 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
       vi.stubEnv("VITEHUB_TEST_AGENT_DATABASE_URL", url!)
       const definition = defineDatabase({ connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_AGENT_DATABASE_URL" } } }, dialect: "postgresql", driver: "node-postgres", schema: {} })
       const db = createNodePostgresDatabase(definition, { binding: "DB" })
-      pools.push(Reflect.get(db, "$client"))
+      pools.push(db.$client as { end: () => Promise<void> })
       return db
     }
     afterAll(async () => {

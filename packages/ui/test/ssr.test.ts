@@ -151,7 +151,7 @@ describe("UI server rendering", () => {
     });
     const html = await renderToString(app);
     expect(html).toContain('data-message-id="assistant-1"');
-    expect(html).toMatch(/data-align="end"[^>]*data-role="user"/);
+    expect(html).toMatch(/data-slot="chat-message"[^>]*data-role="user"[^>]*><div data-slot="message" data-align="end"/);
     expect(html).toContain("<strong>Hello</strong>");
   });
 });
