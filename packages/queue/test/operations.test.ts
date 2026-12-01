@@ -11,7 +11,7 @@ import { closeLocalQueues, createLocalQueueRuntimeClient, startLocalQueue } from
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 import { createVercelQueueClient } from "../src/providers/vercel.ts"
 
-import { operationCliPath } from "@vite-hub/internal/operations"
+import { operationCliPath, parseOperationInput } from "@vite-hub/internal/operations"
 
 import type { OperationContext } from "@vite-hub/internal/operations"
 
@@ -211,6 +211,32 @@ describe("queue job operations", () => {
     const { messageId: id } = await run("queue.send", { delay: "1h", payload: {}, queue: "welcome" }) as { messageId: string }
     await run("queue.jobs-retry", { id })
     await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
+  })
+
+  it("retries every dead job of a queue with `queue` and `state: dead`, and prints the skipped jobs", async () => {
+    let fail = true
+    const handler = vi.fn(async () => {
+      if (fail) throw new Error("boom")
+    })
+    await installDev(handler)
+
+    const ids: string[] = []
+    for (const payload of [1, 2, 3]) ids.push((await run("queue.send", { payload, queue: "welcome" }) as { messageId: string }).messageId)
+    await vi.waitFor(async () => {
+      expect(await run("queue.jobs-list", { state: "dead" })).toMatchObject({ jobs: [{ state: "dead" }, { state: "dead" }, { state: "dead" }] })
+    })
+
+    fail = false
+    const result = await run("queue.jobs-retry", { queue: "welcome", state: "dead" })
+    expect(result).toEqual({ retried: 3, skipped: [] })
+    await vi.waitFor(async () => expect(await run("queue.jobs-list", {})).toMatchObject({ jobs: [] }))
+    const format = (operation("queue.jobs-retry").cli || undefined)?.format as (result: unknown) => string
+    expect(format(result)).toBe("Retried 3 dead jobs.\n")
+    expect(format({ retried: 1, skipped: [ids[0]] })).toBe(`Retried 1 dead job.\nSkipped 1 dead job whose idempotency key a newer job holds:\n${ids[0]}\n`)
+  })
+
+  it.each([{}, { queue: "welcome" }, { state: "dead" }, { id: "job-1", queue: "welcome" }, { id: "job-1", state: "dead" }, { queue: "welcome", state: "pending" }])("rejects the retry input %j", async (input) => {
+    await expect(parseOperationInput(operation("queue.jobs-retry"), input)).rejects.toMatchObject({ status: 400 })
   })
 
   it("fails with a reason on a hosted provider, which does not let the app read its jobs", async () => {
