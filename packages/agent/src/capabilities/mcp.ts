@@ -204,7 +204,10 @@ function createMcpCapability<
     },
     integrityLabel: "mcp({ integrity })",
     invalidServerMessage: "[vitehub] mcp({ servers }) entries must resolve to an MCP client or MCP client config.",
-    metadata: { servers: sanitizeMcpMetadata(options.servers) as Record<string, unknown> },
+    metadata: {
+      servers: sanitizeMcpMetadata(options.servers) as Record<string, unknown>,
+      ...(Object.values(options.servers).some(server => typeof server === "function") ? { mayHoldChannelAuthority: true } : {}),
+    },
     ...(options.unavailableNotice !== undefined
       ? { unavailableNotice: options.unavailableNotice }
       : {}),

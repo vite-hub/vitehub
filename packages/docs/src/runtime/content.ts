@@ -43,7 +43,7 @@ function docsSiteUrl(config: { site: { url: string }, appBase: string }): string
 /** The agent copy of a page from its file. The `rawMarkdown` option runs at build time, and the build keeps each page that it changed. */
 async function docsPageCopy(page: DocsPage, text: string, siteUrl: string): Promise<DocsMarkdownCopy> {
   const rewritten = await readDocsFile("docs-agent", `${docsContentSource(page)}/${page.file}`)
-  return docsAgentCopy(manifest, page, rewritten === null ? text : String(rewritten), siteUrl)
+  return docsAgentCopy(manifest, page, rewritten === null ? text : String(rewritten), siteUrl, agent.report)
 }
 
 async function readDocsPageCopy(page: DocsPage): Promise<string | null> {

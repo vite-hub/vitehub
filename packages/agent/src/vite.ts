@@ -53,7 +53,7 @@ import {
 } from "./cloudflare.ts"
 import { agentStateAuthTokenEnvNames, normalizeAgentOptions } from "./config.ts"
 import { agentDeploymentEnv } from "./deployment-env.ts"
-import { assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverProcessHostAgentNames, isFolderAgentDefinition } from "./discovery.ts"
+import { assertAgentDefaultExport, discoverAgentDefinitions, discoverAgentEvalFiles, discoverAgentOptionsStarts, discoverOpenChannelAuthority, discoverProcessHostAgentNames, isFolderAgentDefinition } from "./discovery.ts"
 import { generatedAgentNameTypes, renderAgentNameTypes } from "./internal/agent-name-types.ts"
 import { removeAgentEvaliteConfig, resolveAgentEvalOptions, writeAgentEvaliteConfig } from "./internal/evalite-config.ts"
 import { resolveProviderRuntimePackages } from "./internal/provider-runtime-packages.ts"
@@ -801,6 +801,19 @@ async function postgresAgentStateDatabase(options: false | ResolvedAgentModuleOp
 /** Fails the build when the Invocation journal would run on Drizzle's own Postgres driver, which it cannot use. */
 export function assertAgentInvocationsPostgresDriver(database: string, driver: string | undefined): void {
   if (driver === "drizzle-postgres") throw agentDiagnostics.AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED({ database })
+}
+
+function warnOpenChannelAuthority(config: ViteHubHintsConfig, serverDirs = [join(config.root, "server")]): void {
+  const definitions = discoverProjectAgentDefinitions(config.root, serverDirs)
+  const channels = new Map(discoverAgentChannelModules(serverDirs).map(({ name, handler }) => [name, handler]))
+  for (const definition of definitions) {
+    const capabilities = discoverOpenChannelAuthority(readFileSync(definition.handler, "utf8"), definition.handler, channels)
+    if (capabilities.length) reportViteHubHint(config, agentDiagnostics.AGENT_CHANNELS_REFUSE_ALL_AUTHORS({
+      agent: definition.name,
+      capabilities: capabilities.map(name => `${name}()`).join(", "),
+      sources: [`${relative(config.root, definition.handler)}:1:1`],
+    }))
+  }
 }
 
 function warnMissingServerlessStateUrl(config: ViteHubHintsConfig, state: GeneratedLibsqlAgentStateOptions | undefined): void {
@@ -3156,6 +3169,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     if (normalized && hasHostedAgents) {
       if (normalized.runtime !== "deno" && config.command === "build" && !Reflect.get(config, VITEHUB_NUXT_HINTS)) {
         warnMissingServerlessStateUrl(config, libsqlState(normalized, config))
+        warnOpenChannelAuthority(config, definitionServerDirs)
       }
       if (normalized.runtime === "deno") {
         await writeAgentDenoServer(generatedRoot, {
@@ -3525,6 +3539,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       if (resolved && hasHostedAgents && !denoOutput && environment?.command === "build" && typeof Reflect.get(config, VITEHUB_NUXT_HINTS) === "function") {
         const buildConfig = { ...config, root, command: environment.command }
         warnMissingServerlessStateUrl(buildConfig, resolveLibsqlAgentState(resolved, buildConfig, stateDatabase))
+        warnOpenChannelAuthority(buildConfig, serverDirs)
       }
       const stateDriver = resolved && resolved.providers.state.driver
       stateDurability = resolved && hasHostedAgents && !denoOutput ? agentStateDurabilityInput(resolved, environment ? { ...config, command: environment.command } : config, installCloudflareState, stateDatabase) : undefined
