@@ -223,7 +223,9 @@ const [error] = await email.send({
 - Import each component and function that the template uses. Email templates
   compile apart from the app, so Nuxt auto-imports do not apply to them.
 - ViteHub removes the Vue comment markers from `html`, and makes `text` from
-  the HTML: headings, bold text, links, and lists keep their Markdown markers.
+  the HTML: headings, bold (`b`, `strong`), italic (`i`, `em`), struck (`s`,
+  `del`) text, links, and lists keep their Markdown markers. Tags that Markdown
+  has no syntax for, such as `u`, `small`, or `sup`, keep only their text.
 
 The build stops with `EMAIL_VUE_MISSING` when the app cannot import `vue`, and
 with `EMAIL_VUE_PLUGIN_MISSING` when the Vite config has no

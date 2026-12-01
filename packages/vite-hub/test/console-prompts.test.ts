@@ -46,7 +46,7 @@ function headingSlugs(file: URL): Set<string> {
     const heading = fenced ? undefined : /^#{2,4}\s+(.+)$/.exec(line)?.[1]
     if (!heading) continue
     const id = /\{#([\w-]+)\}\s*$/.exec(heading)?.[1]
-    slugs.add(id ?? heading.toLowerCase().replace(/[`'"]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))
+    slugs.add(id ?? heading.toLowerCase().replace(/[`'"]/g, "").replace(/[^a-z0-9_]+/g, "-").replace(/^-|-$/g, ""))
   }
   return slugs
 }
@@ -67,6 +67,16 @@ const prompts = await Promise.all(files.map(async (file) => {
 })).then(groups => groups.flat())
 
 describe("Console prompts", () => {
+  it("preserves Console options when linking an app and asks for the Node origin", () => {
+    const linkPrompts = prompts.filter(({ label }) => label.startsWith("connect.ts consoleKeyPrompt"))
+    expect(linkPrompts).toHaveLength(2)
+    for (const { prompt } of linkPrompts) {
+      expect(prompt).toContain("only if off")
+      expect(prompt).toContain("keep existing options")
+      expect(prompt).toContain("linked origin on Node")
+    }
+  })
+
   it("has a prompt file for each group, and each file has samples", () => {
     expect(files).toContain("add.ts")
     expect(prompts.length).toBeGreaterThanOrEqual(files.length)

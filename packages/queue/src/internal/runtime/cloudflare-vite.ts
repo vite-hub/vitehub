@@ -1,5 +1,4 @@
 import { createCloudflareHostedWorker } from "@vite-hub/internal/runtime/cloudflare-hosted"
-import { runInRunScopes } from "@vite-hub/runtime/internal/run-scope"
 
 import { normalizeQueueOptions } from "../../config.ts"
 import { getCloudflareQueueDefinitionName } from "../../integrations/cloudflare.ts"
@@ -8,6 +7,7 @@ import { createCloudflareQueueBatchHandler } from "../../providers/cloudflare.ts
 
 import { createCloudflareRuntimeEvent, createQueueJob, runWithActiveCloudflareEnv, type CloudflareWorkerEnv, type CloudflareWorkerExecutionContext } from "../../runtime/cloudflare-shared.ts"
 import { createCloudflareQueueRuntimeClient } from "./cloudflare-client.ts"
+import { runQueueHandler } from "../run-handler.ts"
 import type { VitehubApp } from "@vite-hub/internal/runtime/app"
 import { loadQueueDefinition, runWithQueueRuntimeEvent, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "./state.ts"
 
@@ -91,9 +91,10 @@ export function createQueueCloudflareWorker(options: QueueCloudflareWorkerOption
         await createCloudflareQueueBatchHandler({
           concurrency: definition.concurrency,
           onError: definition.onError,
+          retries: definition.retries,
           onMessage: async (message, currentBatch) => {
             await runWithQueueRuntimeEvent(runtimeEvent, async () => {
-              await runInRunScopes(() => definition.handler(createQueueJob(message, currentBatch)))
+              await runQueueHandler(definition, createQueueJob(message, currentBatch), definitionName)
             })
           },
           queue: definitionName,

@@ -37,7 +37,9 @@ build your own entry point, your app must:
 The built-in HTTP Chat route does this for you. It stores pending approvals in
 its Chat state, rebuilds the tool call on the server, and uses each response
 once under a session lock. Client chat history and Invocation context cannot
-grant approval. Read [Chat capability](/docs/agents/capabilities/chat) before
+grant approval. When the person sends a new message instead of answering, the
+route denies every approval that is still pending in the history, and the model
+reads that the tool did not run. A later answer to that approval is refused. Read [Chat capability](/docs/agents/capabilities/chat) before
 you show approval controls in your app.
 
 ## Inspect what happened
