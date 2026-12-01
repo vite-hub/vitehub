@@ -1,8 +1,10 @@
 import { globSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { createDocsParser, toRawMarkdown } from "@vite-hub/docs/server";
+import { createDocsManifest, createDocsParser, toRawMarkdown } from "@vite-hub/docs/server";
 import { describe, expect, it } from "vitest";
+import { landingDemos } from "../app/utils/landing-demo";
 import { expandCapabilityTools } from "../modules/vitehub-docs/capability-references";
+import config from "../nuxt.config";
 
 const docsRoot = resolve(import.meta.dirname, "..");
 const siteUrl = "https://vitehub.dev";
@@ -65,8 +67,18 @@ describe("ViteHub raw Markdown", () => {
     expect(expandCapabilityTools(source, {})).toBe("_Agent-visible tool contract is available on the rendered documentation page._");
   });
 
-  it("expands Capability tools in the raw copy through the docs options", () => {
-    const config = readFileSync(resolve(docsRoot, "nuxt.config.ts"), "utf8");
-    expect(config).toContain("rawMarkdown: async (markdown: string) => expandCapabilityTools(markdown, await capabilityReferences()),");
+  it("expands both landing examples and Capability tools through the docs options", async () => {
+    const dir = resolve(docsRoot, "content");
+    const { sections } = await createDocsManifest({ dir, base: "/docs" });
+    const page = sections.find(({ id }) => id === "sync")?.pages.find(({ id }) => id === "index");
+    expect(page).toBeDefined();
+    if (!page) throw new Error("Sync landing page is missing");
+    const source = `${readFileSync(resolve(dir, page.file), "utf8")}\n\n::agent-capability-tools{name="papercuts"}\n::\n`;
+    const raw = toRawMarkdown(await config.docs!.rawMarkdown!(source, page), { siteUrl });
+
+    expect(raw).not.toContain(":landing-demo");
+    for (const { code } of landingDemos.sync.files) expect(raw).toContain(code);
+    expect(raw).not.toContain("agent-capability-tools");
+    expect(raw).toContain("#### `report_papercut`");
   });
 });
