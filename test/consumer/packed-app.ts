@@ -169,12 +169,16 @@ export async function withDevServer<T>(command: string, args: string[], cwd: str
   child.stderr.on("data", chunk => { logs += String(chunk) })
 
   try {
-    for (let attempt = 0; !ready.test(logs); attempt++) {
+    for (let attempt = 0; ; attempt++) {
       if (child.exitCode !== null) throw new Error(`Development server exited early.\n${logs}`)
+      const match = ready.exec(logs)
+      if (match) {
+        const origin = match.groups?.origin ?? `http://127.0.0.1:${port}`
+        return { logs: () => logs, value: await callback(origin) }
+      }
       if (attempt > 2400) throw new Error(`Development server did not start.\n${logs}`)
       await new Promise(resolve => setTimeout(resolve, 100))
     }
-    return { logs: () => logs, value: await callback(`http://127.0.0.1:${port}`) }
   }
   finally {
     await stopProcessGroup(child.pid!)
