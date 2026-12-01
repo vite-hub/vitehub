@@ -416,7 +416,7 @@ describe("Rate Limit refund", () => {
     await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([undefined, { allowed: true, remaining: 0 }])
     await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([undefined, { allowed: false, reason: "limited" }])
     await expect(refundRateLimit(event, "tutor", policy)).resolves.toEqual([undefined, { status: "refunded" }])
-    await expect(peekRateLimit("tutor", "198.51.100.7")).resolves.toMatchObject({ counters: [{ used: 0 }], provider: "cloudflare", scope: "global", status: "known" })
+    await expect(peekRateLimit("tutor", "198.51.100.7")).resolves.toMatchObject({ counters: [{ used: 1 }], provider: "cloudflare", scope: "global", status: "known" })
     deploy("staging")
     await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([undefined, { allowed: true, remaining: 0 }])
     await expect(refundRateLimit(event, "tutor", policy)).resolves.toEqual([undefined, { status: "refunded" }])

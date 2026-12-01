@@ -67,8 +67,11 @@ describe("Forms with Rate Limit on a shared KV store", () => {
     expect(limited.status).toBe(429)
     expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0)
     expect((await send(two.forms)).status).toBe(429)
-    // One counter: the Rate Limit name `forms`, keyed by the form and the address.
-    expect([...storage.values]).toEqual([[expect.stringMatching(/^rate-limit:forms:60000:form%3Acontact%3A203%2E0%2E113%2E9:\d+$/), 4]])
+    // One counter: the Rate Limit name `forms`, keyed by the form and the address. Its `:rejected` key counts the 429s.
+    expect([...storage.values]).toEqual([
+      [expect.stringMatching(/^rate-limit:forms:60000:form%3Acontact%3A203%2E0%2E113%2E9:\d+$/), 4],
+      [expect.stringMatching(/^rate-limit:forms:60000:form%3Acontact%3A203%2E0%2E113%2E9:\d+:rejected$/), 2],
+    ])
   })
 })
 

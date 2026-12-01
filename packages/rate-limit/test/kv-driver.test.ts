@@ -54,7 +54,7 @@ describe("kvRateLimitDriver", () => {
     await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: true, remaining: 0, used: 2 })
     await expect(limiter.consume({ key: "user" })).resolves.toMatchObject({ allowed: false, reason: "limited", remaining: 0, resetAt: windowStart + 60_000, retryAfter: 45, used: 3 })
     expect(limiter.capabilities).toEqual({ enforcement: "strict", rejectedAttempts: "counted", scope: "global" })
-    expect([...kv.ttls]).toEqual([[`rate-limit:uploads:60000:user:${windowStart}`, 60], [`rate-limit:uploads:60000:user:${windowStart}:refunds`, 60]])
+    expect([...kv.ttls]).toEqual([[`rate-limit:uploads:60000:user:${windowStart}`, 60], [`rate-limit:uploads:60000:user:${windowStart}:rejected`, 60]])
   })
 
   it("starts a new counter in the next window", async () => {
@@ -139,7 +139,7 @@ describe("kvRateLimitDriver", () => {
 
     await limiter.consume({ key: "user" })
     await limiter.consume({ key: "user" })
-    expect(get.mock.calls).toEqual([[`${key}:generation`], [`${key}:refunds`], [`${key}:generation`], [`${key}:refunds`]])
+    expect(get.mock.calls).toEqual([[`${key}:generation`], [`${key}:refunds`], [`${key}:rejected`], [`${key}:generation`], [`${key}:refunds`], [`${key}:rejected`]])
     await expect(limiter.refund({ key: "user" })).resolves.toEqual({ status: "refunded" })
     expect(kv.values.get(`${key}:refunds`)).toBe(1)
     expect(kv.ttls.get(`${key}:refunds`)).toBe(86_400)
@@ -189,9 +189,24 @@ describe("kvRateLimitDriver", () => {
     await expect(servers[1]!.consume(input)).resolves.toMatchObject({ allowed: false })
     await expect(servers[0]!.consume(input)).resolves.toMatchObject({ allowed: false })
     await expect(servers[0]!.refund(input)).resolves.toEqual({ status: "refunded" })
-    await expect(servers[1]!.peek(input)).resolves.toMatchObject({ remaining: 1, used: 0 })
+    await expect(servers[1]!.peek(input)).resolves.toMatchObject({ used: 2 })
     await expect(servers[1]!.consume(input)).resolves.toMatchObject({ allowed: true, remaining: 0 })
     await expect(servers[0]!.consume(input)).resolves.toMatchObject({ allowed: false })
+  })
+
+  it("gives back only allowed requests, not rejected ones", async () => {
+    const kv = fakeKV()
+    const limiter = createRateLimiter({ driver: kvRateLimitDriver({ now: () => windowStart, storage: kv }), limit: 1, window: "1m" })
+    const input = { key: "user" }
+
+    await limiter.consume(input)
+    await limiter.consume(input)
+    await limiter.consume(input)
+    await limiter.refund(input)
+    await limiter.refund(input)
+    expect(kv.values.get(`rate-limit:default:60000:user:${windowStart}:refunds`)).toBe(1)
+    await expect(limiter.consume(input)).resolves.toMatchObject({ allowed: true })
+    await expect(limiter.consume(input)).resolves.toMatchObject({ allowed: false })
   })
 
   it("keeps the limit when rejected requests run at the same time", async () => {
@@ -217,7 +232,7 @@ describe("kvRateLimitDriver", () => {
       ...kv,
       async increment(key, ttl) {
         const result = await kv.increment(key, ttl)
-        if (!held && !key.endsWith(":refunds") && result[1] === 2) {
+        if (!held && !key.endsWith(":rejected") && result[1] === 2) {
           held = true
           notifyCounted()
           await resume
@@ -308,7 +323,7 @@ describe("kv provider at runtime", () => {
     await expect(checkRateLimit(event(), "uploads", { key: "user", limit: 1, window: "1m" })).resolves.toMatchObject([undefined, { allowed: true }])
     await expect(checkRateLimit(event(), "uploads", { key: "user", limit: 1, window: "1m" })).resolves.toMatchObject([undefined, { allowed: false }])
     expect([...kv.values.values()]).toEqual([2, 1])
-    await expect(peekRateLimit("uploads", "user")).resolves.toMatchObject({ counters: [{ used: 1 }], provider: "kv", scope: "global", status: "known" })
+    await expect(peekRateLimit("uploads", "user")).resolves.toMatchObject({ counters: [{ used: 2 }], provider: "kv", scope: "global", status: "known" })
     await expect(resetRateLimit("uploads", "user")).resolves.toMatchObject({ scope: "global", status: "reset" })
     expect(info).toHaveBeenCalledTimes(1)
   })
