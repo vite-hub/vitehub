@@ -8,7 +8,7 @@ icon: i-lucide-notebook-pen
 
 `MarkdownEditor` edits Markdown with [comark-ui's editor](https://comark-ui.onmax.me/guide/editor/). Comark syntax stays intact on save. A document it can't save unchanged opens read-only. The ui-sdk parts supply the bubble toolbar, "/" menu, and drag handle unless the app overrides them. The text uses the [Markdown](/docs/ui/markdown) typeset, so editing looks like reading.
 
-::example{name="MarkdownEditorExample" reset height=8}
+::example{name="MarkdownEditorExample" kit reset height=8}
 ::
 
 ## Installation

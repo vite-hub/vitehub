@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import type { ChatStatus, UIMessage } from "ai";
 import { onBeforeUnmount, ref } from "vue";
 
@@ -55,15 +56,15 @@ onBeforeUnmount(() => {
     <Chat :messages="messages" :status="status" />
     <div class="flex items-center justify-between gap-3">
       <span class="font-mono text-xs text-muted">status: {{ status }}</span>
-      <UButton
-        label="Stream a reply"
-        icon="i-lucide-play"
-        color="neutral"
-        variant="outline"
-        size="sm"
+      <Button
+        data-variant="outline"
+        data-size="sm"
         :disabled="status !== 'ready' || messages.length > 1"
         @click="streamReply"
-      />
+      >
+        <Icon name="i-lucide-play" data-slot="leadingIcon" />
+        <span data-slot="label">Stream a reply</span>
+      </Button>
     </div>
   </div>
 </template>

@@ -14,7 +14,7 @@ The package draws the UI. Your app sends and stores data and checks access. Ever
 
 Select a session to read and reply. This example uses the default styles and layouts.
 
-::example{name="ChatAppBlock" flush reset height=36}
+::example{name="ChatAppBlock" kit flush reset height=36}
 ::
 
 [Install the package](/docs/ui/installation) and copy the [Chat app](/docs/ui/blocks/chat-app), [Code review](/docs/ui/blocks/code-review), or [Collaborative editor](/docs/ui/blocks/collaborative-editor) into your app. Each block shows how to connect real data.

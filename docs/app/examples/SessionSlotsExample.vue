@@ -29,7 +29,7 @@ const session: ViteHubUISession = {
           <h2 class="truncate text-sm font-semibold text-highlighted">{{ current.title }}</h2>
           <p class="font-mono text-xs text-muted">{{ current.id }}</p>
         </div>
-        <UBadge label="storefront" color="neutral" variant="outline" />
+        <span data-slot="vh-badge">storefront</span>
       </header>
     </template>
     <template #footer>

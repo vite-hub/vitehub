@@ -1,45 +1,39 @@
+<script setup lang="ts">
+import { homeHero } from "./content";
+</script>
+
 <template>
   <section class="border-b border-default bg-default">
-    <div class="mx-auto max-w-[90rem] px-4 py-12 sm:px-8 sm:py-16 lg:px-12">
-      <!-- Seven columns match the catalog, so the install panel starts on a tile border. -->
-      <div class="grid gap-8 xl:grid-cols-7 xl:items-end xl:gap-0">
-        <div class="min-w-0 xl:col-span-4 xl:pr-12">
-          <h1 class="vh-hero-title max-w-[13ch] font-semibold text-highlighted text-balance">
-            The server layer for Vite apps.
-          </h1>
-          <p class="mt-5 max-w-[42ch] text-lg/7 text-muted text-pretty">
-            Databases, storage, queues, workflows, and more. Use one API in your app and deploy it
-            to your choice of cloud.
-          </p>
-        </div>
-        <div class="w-full min-w-0 max-w-[38rem] xl:col-span-3 xl:max-w-none">
-          <LandingInstallCommand />
-          <div class="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-            <UButton
-              to="/docs/getting-started/first-server-primitive"
-              label="Start building"
-              trailing-icon="i-lucide-arrow-right"
-            />
-            <NuxtLink
-              to="/docs"
-              class="inline-flex min-h-10 items-center gap-1.5 text-muted transition-colors hover:text-highlighted"
-            >
-              Explore the docs
-              <UIcon name="i-lucide-arrow-up-right" class="size-3.5" aria-hidden="true" />
-            </NuxtLink>
-          </div>
+    <!-- Both columns end on one line: the pane stretches to the row, and the actions sit at the foot of the text. -->
+    <div class="mx-auto grid max-w-[78rem] gap-10 px-4 pt-8 pb-10 sm:px-8 lg:grid-cols-2 lg:items-stretch lg:gap-16 lg:pt-10 lg:pb-12">
+      <div class="flex min-w-0 flex-col gap-5">
+        <h1 class="vh-hero-title max-w-[12ch] font-semibold text-highlighted text-balance">
+          {{ homeHero.title }}
+        </h1>
+        <p class="max-w-[36em] text-muted text-pretty">
+          {{ homeHero.description }}
+        </p>
+        <LandingInstallCommand class="mt-1" />
+        <div class="flex flex-wrap items-center gap-4 lg:mt-auto">
+          <UButton :to="homeHero.start.to" :label="homeHero.start.label" trailing-icon="i-lucide-arrow-right" />
+          <UButton :to="homeHero.docs.to" :label="homeHero.docs.label" color="neutral" variant="outline" />
+          <NuxtLink
+            :to="homeHero.nuxthub.to"
+            class="text-highlighted underline decoration-(--ui-border-accented) underline-offset-[3px] transition-colors hover:decoration-current"
+          >
+            {{ homeHero.nuxthub.label }}
+          </NuxtLink>
         </div>
       </div>
-
-      <LandingPrimitives class="mt-10 xl:mt-12" />
+      <LandingPortability />
     </div>
   </section>
 </template>
 
 <style scoped>
 .vh-hero-title {
-  font-size: clamp(3.5rem, 5.6vw, 5.75rem);
-  letter-spacing: -0.065em;
-  line-height: 0.98;
+  font-size: clamp(2.25rem, 4vw, 3.25rem);
+  letter-spacing: -0.035em;
+  line-height: 1.04;
 }
 </style>
