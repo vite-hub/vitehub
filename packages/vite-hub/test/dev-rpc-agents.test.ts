@@ -49,7 +49,10 @@ describe("dev RPC without the Console", () => {
       const target = { env: {}, roots: [root], url: server.resolvedUrls!.local[0]! }
       await expect(callOperation(target, "project.get", {})).resolves.toMatchObject({ ok: true, value: { name: "journal-test" } })
       await expect(callOperation(target, "invocations.list", {})).resolves.toMatchObject({ code: "VITE_HUB_R0047", ok: false })
-      await expect(callOperation(target, "env.get", {})).resolves.toEqual({ ok: true, value: { entries: [] } })
+      await expect(callOperation(target, "env.get", {})).resolves.toMatchObject({
+        ok: true,
+        value: { entries: expect.arrayContaining([expect.objectContaining({ path: "env.server.github.token", names: ["VITEHUB_GITHUB_TOKEN", "FORGES_GITHUB_TOKEN"], required: false, secret: true })]) },
+      })
     }
     finally {
       await server?.close()
