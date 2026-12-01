@@ -18,6 +18,8 @@ import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 interface SchemaLine {
@@ -381,7 +383,7 @@ onBeforeUnmount(() => {
 
       <template #default="{ collapsed }">
         <div v-if="!collapsed && database && database.databases.length > 1" class="px-2 pb-2">
-          <USelect
+          <ConsoleSelect
             :model-value="database.database"
             :items="databaseItems"
             class="w-full"
@@ -442,7 +444,7 @@ onBeforeUnmount(() => {
         class="flex min-h-0 flex-1 flex-col overflow-hidden"
       >
         <ConsolePageToolbar>
-          <UInput
+          <ConsoleInput
             v-model="filter"
             class="w-full sm:w-64"
             @update:model-value="offset = 0"
@@ -451,7 +453,7 @@ onBeforeUnmount(() => {
             aria-label="Filter rows"
           />
           <div class="ms-auto flex items-center gap-1.5">
-            <USelect
+            <ConsoleSelect
               :model-value="sort || defaultSort"
               :items="sortItems"
               class="w-40"

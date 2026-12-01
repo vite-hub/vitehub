@@ -136,7 +136,6 @@
   "packages/vite-hub/src/console/runtime/components/console-rail.vue": 15,
   "packages/vite-hub/src/console/runtime/components/console-rate-limit.vue": 8,
   "packages/vite-hub/src/console/runtime/components/console-relative-time.vue": 5,
-  "packages/vite-hub/src/console/runtime/components/console-schema-date-input.vue": 3,
   "packages/vite-hub/src/console/runtime/components/console-schema-field.vue": 16,
   "packages/vite-hub/src/console/runtime/components/console-schema-form.vue": 5,
   "packages/vite-hub/src/console/runtime/components/console-schema-list.vue": 7,

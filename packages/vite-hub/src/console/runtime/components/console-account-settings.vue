@@ -11,6 +11,7 @@ import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 const projects = useConsoleProjects();
@@ -107,7 +108,7 @@ function added(value: string | undefined): string {
   <ConsoleSettings label="Account settings">
     <ConsoleSettingsCard title="Name">
       <form id="vitehub-settings-name" @submit.prevent="save">
-        <UInput v-model="name" autocomplete="name" aria-label="Name" required size="md" class="w-full max-w-105" :ui="{ base: 'pointer-coarse:min-h-11' }" />
+        <ConsoleInput v-model="name" autocomplete="name" aria-label="Name" required size="md" class="w-full max-w-105" input-class="pointer-coarse:min-h-11" />
       </form>
       <template #action>
         <Button class="pointer-coarse:min-h-11" form="vitehub-settings-name" data-variant="solid" data-size="sm" type="submit" :disabled="(!name.trim() || name.trim() === account?.user.name) || saving" :aria-busy="saving || undefined"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>

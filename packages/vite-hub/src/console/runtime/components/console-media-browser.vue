@@ -20,6 +20,7 @@ import {
 import { consoleBytes } from "../client/format";
 import { useConsoleMediaUploads } from "../client/media-uploads";
 import { useConsoleToast } from "../client/toast";
+import ConsoleCheckbox from "./console-checkbox.vue";
 import ConsoleMediaMove from "./console-media-move.vue";
 import ConsoleMediaUploads from "./console-media-uploads.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
@@ -30,6 +31,9 @@ import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile, ConsoleM
 import ConsoleConfirm from "./console-confirm.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsolePopover from "./console-popover.vue";
+import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
@@ -540,8 +544,8 @@ defineExpose({
           </Button>
         </template>
       </nav>
-      <UInput v-model="search" class="w-full sm:w-56" icon="i-lucide-search" :placeholder="searchPlaceholder ?? 'Search file names…'" :aria-label="searchPlaceholder ?? 'Search file names'" />
-      <USelect v-model="type" class="w-32" :items="typeItems" aria-label="Filter by type" />
+      <ConsoleInput v-model="search" class="w-full sm:w-56" icon="i-lucide-search" :placeholder="searchPlaceholder ?? 'Search file names…'" :aria-label="searchPlaceholder ?? 'Search file names'" />
+      <ConsoleSelect v-model="type" class="w-32" :items="typeItems" aria-label="Filter by type" />
       <!-- Controls of the page that hosts the browser, such as the Blob section's store picker. -->
       <slot name="toolbar" />
       <!-- Icon tabs: the label stays in the accessible name only. -->
@@ -555,11 +559,11 @@ defineExpose({
       <div class="ms-auto flex items-center gap-1.5">
         <!-- The Media page moves its actions into the page header, next to the title, like New on a collection. -->
         <Teleport v-if="canWrite" :to="actionsTarget ?? 'body'" :disabled="!actionsTarget">
-          <UPopover v-if="client.capabilities?.folders !== false" v-model:open="folderOpen" :content="{ align: 'end' }">
+          <ConsolePopover v-if="client.capabilities?.folders !== false" v-model:open="folderOpen" align="end">
             <Button aria-label="New folder" data-variant="outline" data-size="sm" :data-square="(actionsTarget ? 'New folder' : undefined) == null || undefined"><Icon name="i-lucide-folder-plus" data-slot="leadingIcon" /><span v-if="(actionsTarget ? 'New folder' : undefined) != null" data-slot="label">{{ actionsTarget ? 'New folder' : undefined }}</span></Button>
             <template #content>
               <form class="grid w-64 gap-2 p-3" @submit.prevent="createFolder">
-                <UInput v-model="folderName" placeholder="Folder name" aria-label="Folder name" autofocus />
+                <ConsoleInput v-model="folderName" placeholder="Folder name" aria-label="Folder name" autofocus />
                 <p class="text-xs text-dimmed">In {{ folderLabel(folder) }}</p>
                 <div class="flex justify-end gap-2">
                   <Button data-variant="ghost" data-size="xs" @click="folderOpen = false"><span data-slot="label">Cancel</span></Button>
@@ -567,7 +571,7 @@ defineExpose({
                 </div>
               </form>
             </template>
-          </UPopover>
+          </ConsolePopover>
           <Button data-variant="solid" data-size="sm" @click="fileInput?.click()"><Icon name="i-lucide-upload" data-slot="leadingIcon" /><span data-slot="label">Upload</span></Button>
         </Teleport>
         <input ref="fileInput" type="file" multiple class="hidden" :accept="mode === 'picker' && accept?.length ? accept.join(',') : undefined" aria-label="Files to upload" @change="chooseFiles">
@@ -638,7 +642,7 @@ defineExpose({
                 <span class="truncate text-xs text-dimmed tabular-nums">{{ searching ? file.pathname : meta(file) }}</span>
               </span>
             </button>
-            <UCheckbox
+            <ConsoleCheckbox
               v-if="canSelect"
               class="vitehub-media-tile__check"
               :model-value="selectedSet.has(file.pathname)"
@@ -669,7 +673,7 @@ defineExpose({
               @dblclick="activate(file)"
             >
               <td v-if="canSelect" @click.stop>
-                <UCheckbox :model-value="selectedSet.has(file.pathname)" :disabled="!pickable(file)" :aria-label="`Select ${file.name}`" @update:model-value="toggle(file)" />
+                <ConsoleCheckbox :model-value="selectedSet.has(file.pathname)" :disabled="!pickable(file)" :aria-label="`Select ${file.name}`" @update:model-value="toggle(file)" />
               </td>
               <td>
                 <button type="button" class="flex min-w-0 items-center gap-2.5 text-start" :disabled="!pickable(file)" :aria-pressed="mode === 'picker' ? selectedSet.has(file.pathname) : undefined" :aria-current="mode === 'page' && active === file.pathname ? 'true' : undefined" @click.stop="click(file, $event)" @keydown.enter.prevent="mode === 'picker' ? activate(file) : click(file, $event as unknown as MouseEvent)">

@@ -95,7 +95,7 @@ async function mountPage(query: Record<string, string> = { agent: "support", cha
   document.body.append(host)
   const app = createApp(() => h(ConsoleChannels, { agentsBase: "/api/a", channelsBase: "/api/c/channels", definitionsBase: "/api/d", kvBase: "/api/k", searchBase: "/api/s", sectionsBase: "/api/sec" }))
   app.use(router)
-  for (const name of ["ConsoleFrame", "ConsoleSearch", "ConsolePageHeader", "UDashboardPanel", "UAlert", "UTooltip", "UIcon", "UInput"]) app.component(name, passthrough)
+  for (const name of ["ConsoleFrame", "ConsolePageHeader", "ConsoleSearch", "UAlert", "UDashboardPanel", "UIcon", "UTooltip"]) app.component(name, passthrough)
   app.component("UBadge", badge)
   app.mount(host)
   unmounts.push(() => app.unmount())

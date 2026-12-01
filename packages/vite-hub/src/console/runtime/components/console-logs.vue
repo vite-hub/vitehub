@@ -13,12 +13,14 @@ import { consoleClockTime, exactTimestamps } from "../client/format";
 import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
 import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import ConsolePropertyList from "./console-property-list.vue";
 import ConsoleSection from "./console-section.vue";
+import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{ logsBase: string; sectionsBase: string }>();
@@ -243,7 +245,7 @@ onBeforeUnmount(() => {
         <template v-if="phone" #tabs>
           <ViewTabs />
         </template>
-        <UInput
+        <ConsoleInput
           v-model="text"
           icon="i-lucide-search"
           class="min-w-24 flex-1 max-w-80"
@@ -251,7 +253,7 @@ onBeforeUnmount(() => {
           aria-label="Search logs"
           :disabled="!!source && !source.filters.includes('text')"
         />
-        <USelect
+        <ConsoleSelect
           v-model="level"
           :items="levels"
           aria-label="Log level"

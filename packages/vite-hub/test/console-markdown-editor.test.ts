@@ -32,7 +32,7 @@ async function mountEditor() {
     global: {
       stubs: {
         UButton: true, UDropdownMenu: true, UEditorDragHandle: true, UEditorSuggestionMenu: true,
-        UEditorToolbar: true, UIcon: true, UInput: true, UPopover: true,
+        UEditorToolbar: true, UIcon: true,
       },
     },
   })
@@ -174,7 +174,7 @@ describe("Block menu", () => {
       global: {
         stubs: {
           UButton: true, UDropdownMenu: DropdownMenu, UEditorDragHandle: DragHandle, UEditorSuggestionMenu: true,
-          UEditorToolbar: true, UIcon: true, UInput: true, UPopover: true,
+          UEditorToolbar: true, UIcon: true,
         },
       },
     })
@@ -208,7 +208,7 @@ describe("Section links", () => {
       global: {
         stubs: {
           UButton: true, UDropdownMenu: true, UEditorDragHandle: true, UEditorSuggestionMenu: true,
-          UEditorToolbar: true, UIcon: true, UInput: true, UPopover: true,
+          UEditorToolbar: true, UIcon: true,
         },
       },
     })

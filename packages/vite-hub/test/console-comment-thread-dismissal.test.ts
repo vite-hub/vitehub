@@ -65,7 +65,6 @@ async function panel(request?: typeof mocks.request, operationView = false) {
     global: { plugins: [router], components: {
       USlideover: Slideover, UButton: Button, Button: ButtonStub,
       UDashboardPanel: defineComponent({ setup: (_props, { slots }) => () => [slots.header?.(), slots.body?.()] }),
-      UInput: defineComponent({ render: () => null }),
       UModal: defineComponent({ setup: (_props, { slots }) => () => slots.default?.() }),
       UIcon: defineComponent({ setup: () => () => h("span") }),
       UTooltip: defineComponent({ inheritAttrs: false, setup: (_props, { slots }) => () => slots.default?.() }),

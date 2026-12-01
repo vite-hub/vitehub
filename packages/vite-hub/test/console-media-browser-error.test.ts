@@ -29,7 +29,7 @@ it.each([
 ])("shows a $status load failure as the Console state", async ({ status, buttons }) => {
   mocks.request.mockRejectedValue(new ConsoleRequestError(status))
   const app = createApp(ConsoleMediaBrowser, { client: createConsoleBlobMediaClient("/blob", { readOnly: true, store: "default" }), mode: "page" })
-  for (const name of ["UCheckbox", "UDropdownMenu", "UIcon", "UInput", "UModal", "UPopover", "USelect", "UTooltip"]) app.component(name, slot)
+  for (const name of ["UDropdownMenu", "UIcon", "UModal", "UPopover", "UTooltip"]) app.component(name, slot)
   app.component("UTabs", tabs)
   // SAFETY: This test runs in happy-dom, whose window is the global scope.
   const { document } = globalThis as unknown as Pick<Window, "document">

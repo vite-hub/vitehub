@@ -75,8 +75,6 @@ const stubs = {
   RouterLink: passthrough("a"),
   UAlert: passthrough("div"),
   UBadge: passthrough("span"),
-  UInput: defineComponent({ setup(_props, { attrs }) { return () => h("input", attrs) } }),
-  USelect: defineComponent({ setup(_props, { attrs }) { return () => h("div", attrs) } }),
   USlideover: defineComponent({
     props: { open: { default: false, type: Boolean }, title: { default: "", type: String } },
     setup(props, { slots }) { return () => (props.open ? h("div", { "data-test": "slideover", "data-title": props.title }, slots.body?.()) : null) },

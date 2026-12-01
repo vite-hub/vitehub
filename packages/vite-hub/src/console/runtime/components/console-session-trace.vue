@@ -29,6 +29,7 @@ import {
 } from "./console-session-trace-model";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 
 type Observation = AgentInvocationView["observations"][number];
 type SpanStatus = "cancelled" | "completed" | "failed" | "recovered" | "running";
@@ -535,7 +536,7 @@ const selectedAttributesText = () => JSON.stringify(selectedAttributes.value, nu
     <template #waterfall>
       <div class="session-trace__waterfall">
         <div class="session-trace__search">
-          <UInput
+          <ConsoleInput
             v-model="spanQuery"
             icon="i-lucide-search"
             placeholder="Search spans"
@@ -624,7 +625,7 @@ const selectedAttributesText = () => JSON.stringify(selectedAttributes.value, nu
           </ConsoleStatGrid>
         </section>
         <div class="session-trace__field-search">
-          <UInput
+          <ConsoleInput
             v-model="fieldQuery"
             icon="i-lucide-search"
             placeholder="Search fields…"

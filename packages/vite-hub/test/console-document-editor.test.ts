@@ -96,7 +96,7 @@ const stubs = {
   UModal,
   ConsoleTooltip: { template: "<slot />" },
   UFieldGroup: { template: "<slot />" },
-  UDropdownMenu: true, UFormField: true, UInputDate: true, UInputTime: true,
+  UDropdownMenu: true,
 }
 
 async function mountEditor(published: () => Promise<ConsoleDocument | null>, initial = draft) {

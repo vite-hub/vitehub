@@ -28,7 +28,7 @@ function mountSetup() {
       UDashboardPanel: { template: "<div><slot /></div>" },
       UTooltip: { template: "<slot />" },
       Button: ButtonStub,
-      UInput: { props: ["modelValue"], template: "<input :value='modelValue' @input='$emit(\"update:modelValue\", $event.target.value)' />" },
+      ConsoleInput: { props: ["modelValue"], template: "<input :value='modelValue' @input='$emit(\"update:modelValue\", $event.target.value)' />" },
       ULink: true, UAlert: { props: ["title", "description"], template: "<div>{{ title }} {{ description }}</div>" },
     } },
   })

@@ -15,6 +15,8 @@ import ConsoleEmpty from "./console-empty.vue";
 import ConsoleMediaBrowser from "./console-media-browser.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
+import ConsoleSelect from "./console-select.vue";
+import ConsoleSwitch from "./console-switch.vue";
 
 import type { ConsoleMediaFile } from "../client/media-library";
 
@@ -174,8 +176,8 @@ onMounted(async () => {
           @activate="openContents"
         >
           <template #toolbar>
-            <USelect v-if="stores.length > 1" v-model="store" class="w-36" :items="storeItems" aria-label="Blob store" />
-            <USwitch v-model="showVitehub" label="Show ViteHub files" size="xs" />
+            <ConsoleSelect v-if="stores.length > 1" v-model="store" class="w-36" :items="storeItems" aria-label="Blob store" />
+            <ConsoleSwitch v-model="showVitehub" label="Show ViteHub files" size="xs" />
           </template>
         </ConsoleMediaBrowser>
         <ConsoleBlobDetail

@@ -36,6 +36,8 @@ import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleSection from "./console-section.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 const props = defineProps<{ sectionsBase: string }>();
 // The rail's Search button and Cmd+K open the search of the page. Its API routes sit next to the sections route.
@@ -313,14 +315,14 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <ConsolePageToolbar v-if="page === 'users'" width="page">
-          <UInput
+          <ConsoleInput
             v-model="search"
             @update:model-value="offset = 0"
             aria-label="Search users by name or email"
             placeholder="Search name or email…"
             icon="i-lucide-search"
             class="min-w-48 flex-1 sm:max-w-72"
-          /><USelect
+          /><ConsoleSelect
             v-model="filter"
             @update:model-value="offset = 0"
             aria-label="Filter users"

@@ -8,7 +8,10 @@ import { consoleHostedCommentsPrompt } from "../client/prompts/connect";
 import { grantSummary, inviteHostedCommentsGuest, readHostedCommentsAccess, revokeHostedCommentsAccess } from "../client/site-access";
 import { useConsoleToast } from "../client/toast";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
 
 const props = defineProps<{ projectId: string }>();
 const { account, pageOrigin } = useConsoleProjects();
@@ -78,22 +81,22 @@ function opened(event: Event): void {
       <p v-if="!manage" class="mt-3 text-sm text-muted">Owners and admins of the team invite and remove guests.</p>
       <form v-else class="mt-3 grid gap-3" @submit.prevent="invite">
         <div class="flex flex-wrap items-end gap-2">
-          <UFormField label="Guest name" required>
-            <UInput v-model="name" maxlength="64" required />
-          </UFormField>
-          <UFormField label="Permission">
-            <USelect v-model="permission" :items="permissions" />
-          </UFormField>
-          <UFormField label="Expires in">
-            <USelect v-model="days" :items="lifetimes" />
-          </UFormField>
+          <ConsoleField label="Guest name" required>
+            <ConsoleInput v-model="name" maxlength="64" required />
+          </ConsoleField>
+          <ConsoleField label="Permission">
+            <ConsoleSelect v-model="permission" :items="permissions" />
+          </ConsoleField>
+          <ConsoleField label="Expires in">
+            <ConsoleSelect v-model="days" :items="lifetimes" />
+          </ConsoleField>
           <Button data-variant="solid" data-size="sm" type="submit" :disabled="busy || !name.trim()"><span data-slot="label">Create invite</span></Button>
         </div>
         <p v-if="problem" class="text-sm text-error" role="alert">{{ problem }}</p>
         <div v-if="inviteUrl" class="flex items-end gap-2">
-          <UFormField class="min-w-0 flex-1" label="One-time invite link">
-            <UInput class="w-full" :model-value="inviteUrl" readonly />
-          </UFormField>
+          <ConsoleField class="min-w-0 flex-1" label="One-time invite link">
+            <ConsoleInput class="w-full" :model-value="inviteUrl" readonly />
+          </ConsoleField>
           <CodeBlockCopyButton :value="inviteUrl" aria-label="Copy invite link" color="neutral" />
         </div>
       </form>

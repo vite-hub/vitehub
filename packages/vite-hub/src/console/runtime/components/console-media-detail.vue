@@ -11,6 +11,7 @@ import { useConsoleToast } from "../client/toast";
 import { resolveConsoleRouteName } from "../console-route";
 import { consoleSectionRouteName } from "../sections";
 import ConsoleEmpty from "./console-empty.vue";
+import ConsoleField from "./console-field.vue";
 import ConsoleMediaCrops from "./console-media-crops.vue";
 import ConsoleMediaFocal from "./console-media-focal.vue";
 
@@ -18,6 +19,7 @@ import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile, ConsoleM
 import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTextarea from "./console-textarea.vue";
 
 /**
  * The details of one file: a preview, alt text and caption that save as you type, size and format, the served URL,
@@ -199,8 +201,8 @@ const facts = computed(() => [
         <template #actions>
           <span class="text-xs text-dimmed" aria-live="polite">{{ saving ? "Saving…" : saved ? "Saved" : "" }}</span>
         </template>
-        <UFormField label="Alt text" :description="isImage ? 'What the image shows, for people who cannot see it.' : undefined">
-          <UTextarea
+        <ConsoleField label="Alt text" :description="isImage ? 'What the image shows, for people who cannot see it.' : undefined">
+          <ConsoleTextarea
             v-model="alt"
             class="w-full"
             autoresize
@@ -211,9 +213,9 @@ const facts = computed(() => [
             @update:model-value="schedule"
             @blur="flush"
           />
-        </UFormField>
-        <UFormField label="Caption">
-          <UTextarea
+        </ConsoleField>
+        <ConsoleField label="Caption">
+          <ConsoleTextarea
             v-model="caption"
             class="w-full"
             autoresize
@@ -224,7 +226,7 @@ const facts = computed(() => [
             @update:model-value="schedule"
             @blur="flush"
           />
-        </UFormField>
+        </ConsoleField>
       </ConsoleSection>
 
       <section class="grid gap-3 p-4" aria-label="File information">

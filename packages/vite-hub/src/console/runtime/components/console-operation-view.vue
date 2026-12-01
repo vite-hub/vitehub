@@ -14,11 +14,13 @@ import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleConfirm from "./console-confirm.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleSwitch from "./console-switch.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 // The thread panel brings the comment parts of `@vite-hub/ui`, so it loads when a section asks for it.
@@ -203,7 +205,7 @@ onBeforeUnmount(() => controller?.abort());
               @update:model-value="choose(String($event))"
             />
           </template>
-          <UInput
+          <ConsoleInput
             v-model="search"
             class="w-full sm:w-56"
             icon="i-lucide-search"
@@ -259,7 +261,7 @@ onBeforeUnmount(() => controller?.abort());
                       @click="selectThread(itemId(item))"
                     >{{ operationCell(item, column) }}</button>
                     <!-- Above the row button, so a flip does not open the item. The first column names the row. -->
-                    <USwitch
+                    <ConsoleSwitch
                       v-else-if="column.format === 'switch'"
                       class="relative"
                       size="sm"

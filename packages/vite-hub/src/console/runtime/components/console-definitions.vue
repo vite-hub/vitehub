@@ -30,6 +30,8 @@ import { viteHubErrorDiagnostics } from "../../../error-diagnostics";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleSection from "./console-section.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
@@ -351,7 +353,7 @@ onBeforeUnmount(() => request?.abort());
             <div v-for="index in 4" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-11 rounded-md" />
           </template>
           <template v-else-if="entries.length">
-            <UInput
+            <ConsoleInput
               v-if="!collapsed"
               v-model="search"
               class="mb-1 w-full"
@@ -431,7 +433,7 @@ onBeforeUnmount(() => request?.abort());
 
       <!-- The toolbar shows while the records load, so the list does not move down when it arrives. -->
       <ConsolePageToolbar v-if="!catalogView && (records.length || (loading && !content))" width="page">
-        <UInput
+        <ConsoleInput
           v-model="search"
           :disabled="!records.length"
           class="w-full sm:w-64"
@@ -439,7 +441,7 @@ onBeforeUnmount(() => request?.abort());
           :placeholder="`Filter ${sectionDetails.label.toLowerCase()}…`"
           :aria-label="`Filter ${sectionDetails.label}`"
         />
-        <USelect
+        <ConsoleSelect
           v-for="column in filterColumns"
           :key="column.key"
           :model-value="columnFilters[column.key] ?? anyValue"

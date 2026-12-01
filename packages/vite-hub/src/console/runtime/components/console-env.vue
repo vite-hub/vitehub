@@ -21,6 +21,8 @@ import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
 
 const descriptionSchema = v.object({
   entries: v.array(
@@ -198,14 +200,14 @@ onBeforeUnmount(() => request?.abort());
         </template>
       </ConsolePageHeader>
       <ConsolePageToolbar v-if="entries.length" width="page">
-        <UInput
+        <ConsoleInput
           v-model="search"
           class="w-full sm:w-64"
           icon="i-lucide-search"
           placeholder="Filter variables…"
           aria-label="Filter variables"
         />
-        <USelect
+        <ConsoleSelect
           v-if="sourceItems.length > 2"
           v-model="source"
           :items="sourceItems"

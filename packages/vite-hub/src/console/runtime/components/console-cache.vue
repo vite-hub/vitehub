@@ -12,6 +12,7 @@ import { rememberConsoleSection } from "../sections";
 import ConsoleConfirm from "./console-confirm.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
@@ -239,7 +240,7 @@ onBeforeUnmount(() => {
       </ConsolePageHeader>
       <ConsolePageToolbar>
         <form class="flex w-full items-center gap-2 sm:w-auto" @submit.prevent="applyPrefix">
-          <UInput v-model="prefixDraft" class="w-full font-mono sm:w-72" icon="i-lucide-search" placeholder="Key prefix, such as nitrofunctions" aria-label="Key prefix" />
+          <ConsoleInput v-model="prefixDraft" class="w-full font-mono sm:w-72" icon="i-lucide-search" placeholder="Key prefix, such as nitrofunctions" aria-label="Key prefix" />
         </form>
         <Button
           v-if="prefix && entries.length && !readOnly"
