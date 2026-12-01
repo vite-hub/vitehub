@@ -77,11 +77,11 @@ The model sees all tools. The eval runs only tools with `readOnlyHint: true`. Fo
 | `--baseline <file>` | Compare with the `run.json` or the `size.json` of an earlier run. See [Compare with a baseline](#compare-with-a-baseline). |
 | `--traces` | Also write the result text of each executed call to `results.jsonl`. The text can hold private data, so keep the folder out of Git. |
 
-The eval prints its output with [readerly](https://github.com/words-with-agents/readerly), which finds who reads it: a person at a terminal, a coding agent, CI, or a pipe. The output has a verdict line with the counts, one row for each error and warning, and `next:` lines with the command to run next. In GitHub Actions, each error and warning is also an annotation. The readerly flags change the output:
+The eval prints its output with [readerly](https://github.com/words-with-agents/readerly), which finds who reads it: a person at a terminal, a coding agent, CI, or a pipe. The output has a verdict line with the counts, one row for each error and warning, and `next:` lines with the command to run next. In GitHub Actions text mode, eval diagnostics also appear as annotations. Invalid Readerly flags exit with code `2` before the eval starts. The readerly flags change the output:
 
 | Flag | Use |
 | --- | --- |
-| `--format <format>` | `text`, `agent`, `json`, or `jsonl`. `json` prints one document with the status, the diagnostics, and a `result` with the server, the tool and case counts, the size, the tokens, and the time. |
+| `--format <format>` | `text`, `agent`, `json`, or `jsonl`. `json` prints one document with the status, diagnostics, and available run information. `jsonl` streams records and ends with a `result` record, even when the run fails. |
 | `--full` | Show all rows, with no character budget. |
 | `--max-chars <n>` | The character budget of the `agent` format. |
 | `--no-color`, `--quiet`, `--verbose` | Turn off color, hide the sample lines, or explain how the output was chosen. |

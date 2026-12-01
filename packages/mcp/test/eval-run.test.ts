@@ -94,6 +94,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   process.exitCode = undefined
@@ -101,6 +102,71 @@ afterEach(async () => {
 })
 
 describe("runMcpEval", () => {
+  it.each([["--max-chars", "zero"], ["--max-chars"], ["--format"], ["--input"]])("rejects invalid Readerly flags before starting: %s %s", async (...args) => {
+    const fetchMcp = vi.fn(serve)
+    vi.stubGlobal("fetch", fetchMcp)
+    const model = docsModel()
+
+    const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: model }, argv: ["--out", out, "--case", "queue-retries", "--format", "json", ...args] })
+
+    expect(fetchMcp).not.toHaveBeenCalled()
+    expect(model.doGenerateCalls).toHaveLength(0)
+    expect(report.outDir).toBeUndefined()
+    expect(report.exitCode).not.toBe(0)
+    expect(process.exitCode).toBe(report.exitCode)
+    if (args[0] !== "--format") expect(JSON.parse(stdout())).toMatchObject({ status: "failed" })
+  })
+
+  it("annotates dry-run diagnostics without inventing file locations", async () => {
+    vi.stubEnv("GITHUB_ACTIONS", "true")
+    const missingTool = { ...cases[0]!, expect: { calls: [{ tool: "missing-tool" }] } }
+    const check = () => [{ message: "Tool list warning: 50%\r\nCheck the schema." }]
+
+    const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases: [missingTool], models: {}, check, argv: ["--dry-run", "--format", "text"] })
+
+    expect(report.exitCode).toBe(1)
+    expect(stdout()).toMatch(/^::error::.*missing-tool/m)
+    expect(stdout()).toContain("\n::warning::Tool list warning: 50%25%0D%0ACheck the schema.\n")
+  })
+
+  it.each(["json", "jsonl"])("finalizes %s output when eval work throws", async (format) => {
+    vi.stubEnv("GITHUB_ACTIONS", "true")
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init)
+      if (request.method === "POST" && (await request.clone().json()).method === "tools/list") return new Response("Unavailable", { status: 503 })
+      return serve(request)
+    })
+
+    const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: {}, argv: ["--dry-run", "--format", format] })
+
+    expect(report.exitCode).toBe(1)
+    expect(process.exitCode).toBe(1)
+    expect(report.problems).toEqual([expect.stringContaining("503")])
+    const output = format === "json" ? JSON.parse(stdout()) : JSON.parse(stdout().trimEnd().split("\n").at(-1)!)
+    expect(output).toMatchObject(format === "json" ? { status: "failed" } : { type: "result", status: "failed" })
+  })
+
+  it("finalizes JSONL after streaming a diagnostic and hitting a bad output path", async () => {
+    const path = join(out, "file")
+    await writeFile(path, "not a directory")
+    const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: {}, check: () => [{ message: "Tool list warning" }], argv: ["--dry-run", "--format", "jsonl", "--out", path] })
+
+    expect(report.exitCode).toBe(1)
+    const records = stdout().trimEnd().split("\n").map(line => JSON.parse(line))
+    expect(records).toContainEqual(expect.objectContaining({ type: "diagnostic", message: "Tool list warning" }))
+    expect(records.at(-1)).toMatchObject({ type: "result", status: "failed" })
+  })
+
+  it.each(["agent", "jsonl"])("hides sample logs from %s in quiet mode and quotes the summary path", async (format) => {
+    const path = join(out, "model's output")
+    const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: docsModel() }, argv: ["--quiet", "--format", format, "--case", "queue-retries", "--samples", "1", "--out", path] })
+
+    expect(report.exitCode).toBe(0)
+    expect(stdout()).not.toContain("queue-retries #1")
+    const output = format === "agent" ? stdout() : stdout().trimEnd().split("\n").map(line => JSON.parse(line)).find(record => record.type === "next")?.message
+    expect(output).toContain(`cat -- '${out}/model'\\''s output/summary.md'`)
+  })
+
   it("rejects redirects for MCP requests with custom authentication", async () => {
     const fetchMcp = vi.fn(serve)
     vi.stubGlobal("fetch", fetchMcp)
@@ -278,6 +344,10 @@ describe("runMcpEval", () => {
     expect(report.exitCode).toBe(1)
   })
 })
+
+function stdout(): string {
+  return vi.mocked(process.stdout.write).mock.calls.map(([chunk]) => String(chunk)).join("")
+}
 
 describe("runMcpEval with a baseline", () => {
   async function baselineRun(edit: (run: McpEvalRun) => void = () => {}): Promise<string> {
