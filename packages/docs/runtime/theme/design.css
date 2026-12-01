@@ -169,6 +169,21 @@ html:where(.vh-docs).dark .shiki span {
   overflow-wrap: break-word;
 }
 
+/* A guide sits in a `ui-sdk` scope root, where the kit underlines plain links and boxes code. Its prose keeps the docs look. */
+@layer kit {
+  .vh-docs-workspace .vh-ws-guide-content a:not([data-slot]) {
+    color: inherit;
+    text-decoration: inherit;
+  }
+
+  .vh-docs-workspace .vh-ws-guide-content pre code {
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    font-size: inherit;
+  }
+}
+
 /* On a home page, the Markdown between the app's blocks keeps the reading measure and the gutter of a docs page. */
 .vh-docs-home-prose {
   width: 100%;

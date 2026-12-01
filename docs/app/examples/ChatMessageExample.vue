@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import type { UIMessage } from "ai";
 
 const message: UIMessage = {
@@ -14,7 +15,7 @@ const message: UIMessage = {
 <template>
   <ChatMessage :message="message">
     <template #actions>
-      <UButton aria-label="Copy message" icon="i-lucide-copy" color="neutral" variant="ghost" />
+      <Button aria-label="Copy message" data-variant="ghost"><Icon name="i-lucide-copy" /></Button>
     </template>
   </ChatMessage>
 </template>
