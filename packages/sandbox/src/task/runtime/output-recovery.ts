@@ -299,9 +299,10 @@ export async function readExecOutputWithRecovery(
   execution?: ExecutionMeta,
   maxOutputBytes?: number,
   signal?: AbortSignal,
+  readResultFromStdio = true,
 ) {
-  const executionOutput = extractSandboxTaskOutputFromExecution(execution)
-    || extractSandboxTaskOutputFromExecution(error as { stdout?: string, stderr?: string } | undefined)
+  const executionOutput = readResultFromStdio && (extractSandboxTaskOutputFromExecution(execution)
+    || extractSandboxTaskOutputFromExecution(error as { stdout?: string, stderr?: string } | undefined))
   if (executionOutput) {
     assertOutputBytes(executionOutput, maxOutputBytes)
     return executionOutput
