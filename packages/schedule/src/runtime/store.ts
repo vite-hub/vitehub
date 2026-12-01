@@ -440,7 +440,8 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
         return cloneScheduleRunAttempt(attempt)
       }))
     },
-    async createRun(run, { oneShot } = {}) {
+    async createRun(run, runOptions) {
+      const oneShot = runOptions?.oneShot
       await ensureIndexes()
       const key = runKey(run.id)
       const newestKey = newestKeyFor(run)
