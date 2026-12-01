@@ -623,7 +623,7 @@ describe("hubQueue", () => {
     expect(nitroPlugin).toContain('"driver": "postgres"')
     expect(nitroPlugin).toContain('"database": "default"')
     expect(nitroPlugin).toContain('"cache": false')
-    expect(nitroPlugin).toContain("startPostgresQueue(queueConfig, () => import(\"@vite-hub/database/runtime/registry\").then(module => module.databases))")
+    expect(nitroPlugin).toContain("startPostgresQueue(queueConfig, () => import(\"@vite-hub/database/runtime/registry\").then(module => module.databases), queueWorkers)")
     expect(nitroPlugin).toContain("internal/runtime/postgres-client")
     expect(nitroPlugin).toContain("setQueueRuntimeConfig(queueConfig, createPostgresQueueRuntimeClient)")
     expect(nitroPlugin).toContain("nitro.hooks.hook('close', closePostgresQueues)")
@@ -698,7 +698,7 @@ describe("hubQueue", () => {
     await (plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ ...config, command: "build" } as never)
     const nitroPlugin = await readFile(join(root, ".vitehub", "nitro", "queue", "plugin.ts"), "utf8")
-    expect(nitroPlugin).toContain("startPostgresQueue(queueConfig)")
+    expect(nitroPlugin).toContain("startPostgresQueue(queueConfig, undefined, queueWorkers)")
     expect(nitroPlugin).not.toContain('"database"')
   })
 
@@ -924,6 +924,39 @@ describe("hubQueue", () => {
       vi.unstubAllEnvs()
     }
   })
+
+  it("rejects invalid postgres worker mode before Nitro listens with an earlier async plugin", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-postgres-output-"))
+    roots.push(root)
+    await symlink(join(workspaceRoot, "node_modules"), join(root, "node_modules"), "dir")
+    await writeFile(join(root, "package.json"), '{"type":"module"}\n')
+    const asyncPlugin = join(root, "async-plugin.ts")
+    await writeFile(asyncPlugin, "export default async () => {}\n")
+    const listenGuard = join(root, "listen-guard.mjs")
+    await writeFile(listenGuard, `import { Server } from "node:net"
+Server.prototype.listen = () => { process.exit(2) }
+`)
+
+    const config = await createQueueNitroConfig(hubQueue({ driver: "postgres" }), { nitro: { preset: "node-server" }, projectRoot: root, root })
+    const queuePlugin = join(root, ".vitehub/nitro/queue/plugin.ts")
+    expect(config).toHaveProperty("plugins", [queuePlugin])
+    const nitro = await createNitro({ ...config, plugins: [asyncPlugin, queuePlugin], rootDir: root, logLevel: 0 })
+    try {
+      await prepare(nitro)
+      await build(nitro)
+    }
+    finally {
+      await nitro.close()
+    }
+
+    const startServer = (workers: string) => execFileAsync(process.execPath, ["--import", listenGuard, join(nitro.options.output.serverDir, "index.mjs")], {
+      cwd: root,
+      env: { ...process.env, QUEUE_WORKERS: workers },
+      timeout: 5000,
+    })
+    await expect(startServer("no")).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("QUEUE_WORKERS_INVALID") })
+    await expect(startServer("false")).rejects.toMatchObject({ code: 2 })
+  }, 45_000)
 
   it("allows only the trigger-bearing Nitro function to handle Vercel Queue callbacks", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-vercel-output-"))

@@ -15,7 +15,6 @@ export type PostgresQueueDatabasesLoader = () => Promise<PostgresQueueDatabases>
 
 const postgresUrl = /^postgres(?:ql)?:\/\//i
 
-/** A Postgres Database answers this key with a function that returns its connection URL. `@vite-hub/database` sets it. */
 const databaseConnectionUrl = Symbol.for("vitehub.database.postgres.connection-url")
 
 let loadDatabases: PostgresQueueDatabasesLoader | undefined
@@ -132,7 +131,7 @@ export async function createPostgresQueueRuntimeClient(options: QueueRuntimeDriv
   return createPostgresQueueClient(await usePostgresQueueEngine(options), options.queue, () => usePostgresQueueEngine(options))
 }
 
-function readQueueWorkers(): boolean {
+export function readQueueWorkers(): boolean {
   const value = process.env[queueWorkersVariable]?.trim().toLowerCase()
   if (!value || value === "true") return true
   if (value === "false") return false
@@ -145,10 +144,10 @@ function readQueueWorkers(): boolean {
  * than `true` or `false` throws `QUEUE_WORKERS_INVALID`. `databases` loads the Databases of the app, for a build that found
  * its Default Database on Postgres. Logs once where the jobs are.
  */
-export function startPostgresQueue(config: false | QueueRuntimeOptions, databases?: PostgresQueueDatabasesLoader): void {
+export function startPostgresQueue(config: false | QueueRuntimeOptions, databases?: PostgresQueueDatabasesLoader, workers?: boolean): void {
   if (config === false || config.driver !== "postgres") return
   assertOpen()
-  const workers = readQueueWorkers()
+  workers ??= readQueueWorkers()
   loadDatabases = databases
   engineState(config).workers = workers
   setQueueRuntimeJobStore(() => usePostgresQueueEngine(config), workers)
