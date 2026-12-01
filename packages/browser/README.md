@@ -7,7 +7,7 @@
 
 `@vite-hub/browser` runs trusted server-side browser work through named Browser Definitions, stateless actions, or caller-managed sessions.
 
-Browser Definitions and actions currently use Cloudflare Browser Run. Low-level clients can instead start a local Chromium process on a trusted Node host.
+Browser Definitions run on every host with one `browser` config. In Workers they use Cloudflare Browser Run. On other hosts they connect to the remote Chromium of `BROWSER_CDP_URL`, or start the local Chromium of `BROWSER_EXECUTABLE_PATH`. `isBrowserAvailable()` is `true` only when the server has one of these providers. Quick actions need Cloudflare Browser Run.
 
 The package requires Node.js 24.15 or newer.
 

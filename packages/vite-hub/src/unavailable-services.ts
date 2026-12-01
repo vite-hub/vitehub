@@ -16,7 +16,7 @@ const services: Record<OptionalService, { label: string, ownerPlugin: string, fi
     ownerPlugin: "@vite-hub/browser/vite",
     fix: plan => plan.services.browser.supported
       ? "Set `browser: true` in vitehub()."
-      : "Deploy with the Cloudflare host and set `browser: true` in vitehub().",
+      : "Set `browser: true` in vitehub() and set `BROWSER_CDP_URL` or `BROWSER_EXECUTABLE_PATH` where the server runs, or deploy with the Cloudflare host.",
   },
   realtime: {
     label: "Realtime",
