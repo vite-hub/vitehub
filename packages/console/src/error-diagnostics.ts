@@ -81,7 +81,7 @@ export const consoleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     CONSOLE_PROJECT_URL_INVALID: {
       why: ({ value }: { value: string }) => `"${value}" is not a project URL.`,
-      fix: "Use the https:// URL of the app, such as https://app.example.com.",
+      fix: "Use the https:// URL of the app, such as https://app.example.com. Plain http:// works only for private hosts on a Console configured to allow them.",
     },
     CONSOLE_PROJECT_URL_PRIVATE: {
       why: ({ hostname }: { hostname: string }) => `${hostname} is a private address. This Console links only apps that it can reach on the public internet.`,
