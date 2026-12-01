@@ -11,7 +11,7 @@ import { defineMcpTool } from "../src/index.ts"
 import { createMcpHandler } from "../src/runtime.ts"
 
 import type { H3Event } from "h3"
-import type { McpEvalCase, McpEvalRun } from "../src/eval.ts"
+import type { McpEvalCase, McpEvalRun, McpEvalSize } from "../src/eval.ts"
 
 const deleted: string[] = []
 const searchText = "Queue retries: see /docs/queue#retries. ".repeat(10)
@@ -208,6 +208,32 @@ describe("runMcpEval", () => {
 
     expect(run).toMatchObject({ model: "mock", toolCalls: 2, fixedTokens: 100 })
     expect(samples.map(sample => sample.calls.map(call => call.result))).toEqual([[searchText, undefined]])
+  })
+
+  it("writes size.json with the characters the model reads, and compares a dry run with it", async () => {
+    await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: docsModel() }, argv: ["--out", out, "--case", "queue-retries", "--samples", "1"] })
+    const size: McpEvalSize = JSON.parse(await readFile(join(out, "size.json"), "utf8"))
+    const { run } = await readMcpEvalRun(out)
+
+    expect(size.instructionsChars).toBe("Search the docs before you answer.".length)
+    expect(Object.keys(size.tools)).toEqual(["search-docs", "delete-page"])
+    expect(size.chars).toBe(size.instructionsChars + size.tools["search-docs"]! + size.tools["delete-page"]!)
+    expect(run.size).toEqual(size)
+    expect(await readFile(join(out, "summary.md"), "utf8")).toContain(`| Total | ${size.chars} |`)
+
+    const baseline = join(out, "size-baseline.json")
+    await writeFile(baseline, JSON.stringify({ ...size, surface: "0".repeat(64), chars: size.chars + 10, tools: { ...size.tools, "search-docs": size.tools["search-docs"]! + 10, "old-tool": 40 } }))
+    const dry = join(out, "dry")
+    const model = docsModel()
+    const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: model }, argv: ["--dry-run", "--baseline", baseline, "--out", dry] })
+    const summary = await readFile(join(dry, "summary.md"), "utf8")
+
+    expect(model.doGenerateCalls).toHaveLength(0)
+    expect(report.exitCode).toBe(0)
+    expect(JSON.parse(await readFile(join(dry, "size.json"), "utf8"))).toEqual(size)
+    expect(summary).toContain(`| Total | ${size.chars} | -10 |`)
+    expect(summary).toContain(`| \`search-docs\` | ${size.tools["search-docs"]} | -10 |`)
+    expect(summary).toContain("| `old-tool` | removed | -40 |")
   })
 
   it("runs the chosen case with a fixed number of samples", async () => {

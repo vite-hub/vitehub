@@ -71,22 +71,23 @@ The model sees all tools. The eval runs only tools with `readOnlyHint: true`. Fo
 | `--model <key>` | The model to use. The default is the first key of `models`. |
 | `--case <id>` | Run only this case. You can give it more than one time. |
 | `--samples <n>` | Run each case `n` times. |
-| `--dry-run` | Check the cases against the live tool list. Make no model call. |
+| `--dry-run` | Check the cases against the live tool list. Make no model call. With `--out`, write `size.json` and `summary.md`. |
 | `--max-tokens <n>` | Stop before the next model step or sample when the run used more than `n` tokens. |
 | `--out <dir>` | The output folder. The default is `.data/mcp-eval/<time>`. |
-| `--baseline <file>` | Compare with the `run.json` of an earlier run. See [Compare with a baseline](#compare-with-a-baseline). |
+| `--baseline <file>` | Compare with the `run.json` or the `size.json` of an earlier run. See [Compare with a baseline](#compare-with-a-baseline). |
 | `--traces` | Also write the result text of each executed call to `results.jsonl`. The text can hold private data, so keep the folder out of Git. |
 
 ## Read the result
 
 Without `--samples`, each case runs 2 samples, and a 3rd sample when the first two do not agree. A sample with an error does not count in the pass rate, but its completed steps still count toward the token budget. A case fails when its pass rate is 0.5 or less. The script exits with code `1` when a case fails, has only errors, or does not finish within the token budget.
 
-The output folder has four files:
+The output folder has five files:
 
 - `results.jsonl`: one line for each sample, with each tool call, its arguments, the size of its result in characters, the checks, the final text, and the token usage with cache tokens. An executed call also has `ms`, the time the server took to answer, and `isError`. Each sample has `ms`, from the prompt to the final text, and `mcpMs`, the time in which at least one call waited for the server.
 - `tools.json`: the raw `tools/list` result.
+- `size.json`: the characters the model reads, in total and for each tool: the server instructions, and the name, description, and input schema of each tool. Output schemas and annotations do not count, because the model does not get them. The file holds no tool result.
 - `run.json`: the run in one small file, to commit as the baseline.
-- `summary.md`: the commit, the model, the tool count, the surface hash, the pass rate of each case, totals for each kind, and the tokens, tool calls, and time.
+- `summary.md`: the commit, the model, the tool count, the surface hash, the pass rate of each case, totals for each kind, the tokens, tool calls, and time, and the tool list size.
 
 `readMcpEvalRun(dir)` reads `run.json` and `results.jsonl` back from an output folder, for a report of your own.
 
@@ -110,7 +111,8 @@ The summary flags each tool result of more than 50,000 characters. Claude Code m
   ],
   "usage": { "input": 412000, "output": 3100, "cacheRead": 0 },
   "toolCalls": 21,
-  "fixedTokens": 9800
+  "fixedTokens": 9800,
+  "size": { "version": 1, "surface": "3f9c…", "chars": 18400, "instructionsChars": 600, "tools": { "search-docs": 9100, "get-page": 8700 } }
 }
 ```
 
@@ -123,7 +125,9 @@ Copy `run.json` from a full run, without `--case`, to the file you commit. Then 
 
 In a model run, `summary.md` adds a `Baseline` and a `Delta` column next to `Pass rate`. The delta is in points. The summary only compares cases with the same ID and case hash. For a new or edited case, it shows `n/a` in both columns. An unchanged case is a regression when it passed every baseline sample and its pass rate is now 0.5 or less. The summary warns when the model key or ID differs. Compare runs of the same model. The baseline does not change the exit code of a model run.
 
-In a dry run, the eval compares the live surface and the cases with the baseline, with no model call. It reports differences alongside case validation errors. It exits with code `1` when the surface is different, when a case was added, removed, or changed, or when validation fails. It exits with code `0` when both match and validation passes.
+With a baseline, `summary.md` and the dry run show the change in characters of the total and of each tool.
+
+In a dry run with a `run.json` baseline, the eval compares the live surface and the cases with the baseline, with no model call. It reports differences alongside case validation errors. It exits with code `1` when the surface is different, when a case was added, removed, or changed, or when validation fails. It exits with code `0` when both match and validation passes.
 
 ### Run it in CI
 
@@ -141,6 +145,17 @@ node evals/mcp.ts --dry-run --baseline evals/baseline.json
 ```
 
 When the dry run fails, the tools or the cases changed. Run the eval with a model again and commit the new `baseline.json`.
+
+### Track the tool list size
+
+The tool list goes into every model turn, so each character costs tokens on every step. To see what a pull request adds, run the dry run with `--out` against the server of the base branch and of the pull request, and give the base `size.json` to `--baseline`. Here the script reads `server.url` from `MCP_URL`:
+
+```bash [Terminal]
+MCP_URL=http://localhost:3000/mcp node evals/mcp.ts --dry-run --out .data/size-base
+MCP_URL=http://localhost:3001/mcp node evals/mcp.ts --dry-run --out .data/size-pr --baseline .data/size-base/size.json
+```
+
+`.data/size-pr/summary.md` has the change of each tool, to post as a pull request comment. A `size.json` baseline does not make the dry run fail: the size is exact, so every change shows, and you decide whether it is worth its tokens.
 
 ## Check the tool list
 

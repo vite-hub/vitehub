@@ -34,6 +34,32 @@ export interface McpEvalRun {
   toolCalls: number
   /** The fewest input tokens of a first model step: the system prompt, the tool list, and the shortest case prompt. */
   fixedTokens?: number
+  size?: McpEvalSize
+}
+
+/**
+ * The `size.json` of a run: the characters of what the model reads, which are the server instructions and the name,
+ * description, and input schema of each tool. Output schemas and annotations do not count. It holds no tool result,
+ * so you can commit it and pass it to `--baseline`.
+ */
+export interface McpEvalSize {
+  version: 1
+  surface: string
+  chars: number
+  instructionsChars: number
+  tools: Record<string, number>
+}
+
+interface SizedTool {
+  name: string
+  description?: string
+  inputSchema?: unknown
+}
+
+export function measureSize(tools: SizedTool[], instructions: string | undefined, surface: string): McpEvalSize {
+  const sizes = Object.fromEntries(tools.map(tool => [tool.name, tool.name.length + (tool.description?.length ?? 0) + JSON.stringify(tool.inputSchema ?? {}).length]))
+  const instructionsChars = instructions?.length ?? 0
+  return { version: 1, surface, chars: instructionsChars + Object.values(sizes).reduce((total, chars) => total + chars, 0), instructionsChars, tools: sizes }
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -64,15 +90,22 @@ function isRunCase(value: unknown): value is McpEvalRunCase {
     && (value.passRate === undefined || typeof value.passRate === "number")
 }
 
+function isSize(value: unknown): value is McpEvalSize {
+  return isRecord(value) && value.version === 1 && typeof value.surface === "string" && typeof value.chars === "number"
+    && typeof value.instructionsChars === "number" && isRecord(value.tools) && Object.values(value.tools).every(chars => typeof chars === "number")
+}
+
 function isRun(value: unknown): value is McpEvalRun {
   return isRecord(value) && value.version === 1 && typeof value.surface === "string" && typeof value.model === "string"
     && Array.isArray(value.cases) && value.cases.every(isRunCase)
 }
 
-export async function readBaseline(path: string): Promise<{ run: McpEvalRun } | { problem: string }> {
+export async function readBaseline(path: string): Promise<{ run: McpEvalRun } | { size: McpEvalSize } | { problem: string }> {
   try {
     const value: unknown = JSON.parse(await readFile(path, "utf8"))
-    return isRun(value) ? { run: value } : { problem: `--baseline ${path}: the file is not the run.json of an MCP eval run (version 1).` }
+    if (isRun(value)) return { run: value }
+    if (isSize(value)) return { size: value }
+    return { problem: `--baseline ${path}: the file is not the run.json or the size.json of an MCP eval run (version 1).` }
   }
   catch (error) {
     return { problem: `--baseline ${path}: ${error instanceof Error ? error.message : String(error)}` }
