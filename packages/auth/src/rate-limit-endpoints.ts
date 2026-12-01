@@ -1,73 +1,59 @@
 import type { Auth, BetterAuthOptions } from "better-auth"
+import { getBaseURL, isDynamicBaseURLConfig, resolveBaseURL, trimTrailingSlashes } from "better-auth"
+import { addRoute, createRouter, findRoute } from "better-auth-rou3"
 
 type CustomRules = NonNullable<NonNullable<BetterAuthOptions["rateLimit"]>["customRules"]>
 type CustomRule = CustomRules[string]
+type EndpointMatch = "static" | "pattern" | undefined
 
 const binders = new WeakMap<CustomRules, (auth: Auth) => void>()
 
-function trimTrailingSlashes(path: string): string {
-  return path.replace(/\/+$/, "") || "/"
-}
-
-function endpointPath(url: string, basePath: string): string {
-  const pathname = trimTrailingSlashes(new URL(url).pathname)
-  const base = basePath.replace(/\/+$/, "")
-  if (!base) return pathname
-  if (pathname === base) return "/"
-  return pathname.startsWith(`${base}/`) ? trimTrailingSlashes(pathname.slice(base.length)) : pathname
-}
-
-function isServerOnly(options: unknown): boolean {
-  const metadata: unknown = options && typeof options === "object" ? Reflect.get(options, "metadata") : undefined
-  return Boolean(metadata && typeof metadata === "object" && Reflect.get(metadata, "SERVER_ONLY"))
-}
-
-function staticEndpointPaths(api: object): Set<string> {
-  const paths = new Set<string>()
+function endpointRouter(api: Auth["api"]) {
+  const router = createRouter<string>()
   for (const endpoint of Object.values(api)) {
-    const path: unknown = endpoint && Reflect.get(endpoint, "path")
-    if (typeof path !== "string" || /[:*]/.test(path) || isServerOnly(Reflect.get(endpoint, "options"))) continue
-    paths.add(trimTrailingSlashes(path))
+    const { path, options } = endpoint
+    if (!path || !options) continue
+    const metadata: Record<string, unknown> | undefined = "metadata" in options ? options.metadata : undefined
+    if (metadata?.SERVER_ONLY) continue
+    const methods = Array.isArray(options.method) ? options.method : [options.method]
+    for (const method of methods) addRoute(router, method, path, path)
   }
-  return paths
+  return router
 }
 
-function pathOf(url: unknown): string | undefined {
-  return typeof url === "string" && URL.canParse(url) ? new URL(url).pathname : undefined
-}
-
-function basePaths(auth: Auth, baseURL: string | undefined): string[] {
-  const resolved = pathOf(baseURL)
-  if (resolved) return [resolved]
-  const configured: unknown = auth.options.baseURL
-  const fallback = pathOf(configured && typeof configured === "object" ? Reflect.get(configured, "fallback") : configured)
-  const basePath = new URL(auth.options.basePath || "/api/auth", "http://localhost").pathname
-  return [basePath, ...(fallback && fallback !== "/" ? [fallback] : [])]
-}
-
-function servesStaticEndpoint(auth: Auth): (request: Request) => Promise<boolean> {
-  let paths: Set<string> | undefined
+function matchEndpoint(auth: Auth): (request: Request) => Promise<EndpointMatch> {
+  let router: ReturnType<typeof endpointRouter> | undefined
   return async (request) => {
-    if (!URL.canParse(request.url)) return true
-    const { baseURL } = await auth.$context
-    paths ??= staticEndpointPaths(auth.api)
-    const endpoints = paths
-    return basePaths(auth, baseURL).some(basePath => endpoints.has(endpointPath(request.url, basePath)))
+    const context = await auth.$context
+    const { advanced, baseURL } = context.options
+    const basePath = context.options.basePath || "/api/auth"
+    const resolved = isDynamicBaseURLConfig(auth.options.baseURL)
+      ? resolveBaseURL(baseURL, basePath, request, undefined, advanced?.trustedProxyHeaders ?? false)
+      : context.baseURL || getBaseURL(undefined, basePath, request, undefined, advanced?.trustedProxyHeaders)
+    if (!resolved) return
+    const mount = trimTrailingSlashes(new URL(resolved).pathname)
+    const pathname = new URL(request.url).pathname
+    if (mount && !pathname.startsWith(`${mount}/`)) return
+    const path = pathname.slice(mount.length)
+    if (!path || path.includes("//")) return
+    router ??= endpointRouter(auth.api)
+    const route = findRoute(router, request.method, path, { params: false })?.data
+    if (!route || (!auth.options.advanced?.skipTrailingSlashes && path.endsWith("/") !== route.endsWith("/"))) return
+    return !/[:*(){\\]/.test(route) && trimTrailingSlashes(route) === trimTrailingSlashes(path) ? "static" : "pattern"
   }
 }
 
 /**
  * These rules count a request only when its path is a static endpoint path of the instance, so that each client
- * address has a fixed set of counters. Exact rules of the app apply as declared; wildcard rules apply to endpoint paths only. Each
+ * address has a fixed set of counters. Exact rules of the app apply as declared; wildcard rules also match parameterized endpoints. Each
  * wildcard rule object also stays under a key that no request path matches, because Better Auth reads the windows of
  * rule objects to decide which stored counters have expired.
  * {@link withEndpointRateLimits} gives the rules the endpoints of the instance; until then, every request counts.
  */
 export function endpointRateLimitRules(rules: CustomRules | undefined): CustomRules {
-  let serves: ((request: Request) => Promise<boolean>) | undefined
-  const counts = async (request: Request) => serves ? serves(request) : true
+  let match: ((request: Request) => Promise<EndpointMatch>) | undefined
   const guard = (rule: CustomRule): CustomRule => async (request, current) => {
-    if (!await counts(request)) return false
+    if (match && !await match(request)) return false
     return typeof rule === "function" ? rule(request, current) : rule
   }
   const guarded: CustomRules = {}
@@ -79,9 +65,9 @@ export function endpointRateLimitRules(rules: CustomRules | undefined): CustomRu
     guarded[path] = guard(rule)
     if (rule && typeof rule === "object") guarded[`vitehub:window:${rule.window}`] = rule
   }
-  if (!Object.hasOwn(guarded, "**")) guarded["**"] = async (request, current) => await counts(request) ? current : false
+  if (!Object.hasOwn(guarded, "**")) guarded["**"] = async (request, current) => !match || await match(request) === "static" ? current : false
   binders.set(guarded, (auth) => {
-    serves ??= servesStaticEndpoint(auth)
+    match ??= matchEndpoint(auth)
   })
   return guarded
 }

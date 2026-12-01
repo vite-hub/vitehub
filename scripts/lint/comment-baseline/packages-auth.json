@@ -98,7 +98,6 @@
   "packages/auth/test/password.test.ts": 1,
   "packages/auth/test/presets.test.ts": 11,
   "packages/auth/test/published-types.test.ts": 1,
-  "packages/auth/test/rate-limit.test.ts": 7,
   "packages/auth/test/request-event.ts": 1,
   "packages/auth/test/request-instance.test.ts": 2,
   "packages/auth/test/require-auth.test.ts": 1,

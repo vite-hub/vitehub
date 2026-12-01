@@ -12,13 +12,11 @@ const secret = "abcdefghijklmnopqrstuvwxyz0123456789"
 const definition = defineAuth(() => ({ database: "memory" as const, emailAndPassword: { enabled: true }, secret }))
 let ipCounter = 0
 
-/** A fresh client address, because Better Auth keeps memory counters in one module-level map. */
 function nextAddress(): string {
   ipCounter += 1
   return `198.51.100.${ipCounter}`
 }
 
-/** A Cloudflare Worker: no `NODE_ENV`, and the Auth Vite plugin marked the bundle as a build. */
 function workerRuntime() {
   vi.stubGlobal("__VITEHUB_AUTH_DEV__", false)
   vi.stubEnv("NODE_ENV", "")
@@ -32,7 +30,6 @@ function signIn(headers: Record<string, string> = {}): Request {
   })
 }
 
-/** srvx adds `ip` to the Request of a Cloudflare Worker from `cf-connecting-ip`. */
 function cloudflareRequest(address: string, headers: Record<string, string> = {}): Request {
   const request = signIn({ "cf-connecting-ip": address, ...headers })
   Object.defineProperty(request, "ip", { get: () => request.headers.get("cf-connecting-ip") })
@@ -40,7 +37,11 @@ function cloudflareRequest(address: string, headers: Record<string, string> = {}
 }
 
 function cloudflareGet(address: string, path: string): Request {
-  const request = new Request(`https://app.example.com/api/auth${path}`, { headers: { "cf-connecting-ip": address, origin: "https://app.example.com" } })
+  return cloudflareRequestAt(address, `https://app.example.com/api/auth${path}`)
+}
+
+function cloudflareRequestAt(address: string, url: string, method = "GET"): Request {
+  const request = new Request(url, { method, headers: { "cf-connecting-ip": address, origin: new URL(url).origin } })
   Object.defineProperty(request, "ip", { get: () => address })
   return request
 }
@@ -51,7 +52,6 @@ async function storedKeys(definition: AuthDefinition, address: string): Promise<
   return rows.map(row => row.key).filter(key => key.startsWith(`${address}|`)).sort()
 }
 
-/** An event with Standard Context, as ViteHub installs it for each Nitro request. */
 function standardEvent(request: Request, clientAddress?: string) {
   return requestEvent(Object.assign(request, { context: { clientAddress } }))
 }
@@ -95,7 +95,6 @@ describe("Auth rate limiting", () => {
     const send = (address: string) => () => handleAuthRequest(definition, cloudflareRequest(address))
 
     expect(await statuses([send(first), send(first), send(first), send(first)])).toEqual([401, 401, 401, 429])
-    // Another client still signs in: the first address did not fill a shared bucket.
     expect(await statuses([send(second)])).toEqual([401])
   })
 
@@ -174,7 +173,6 @@ describe("Auth rate limiting", () => {
       body: { email: "api@example.com", name: "Ada", password: "correct-horse-battery" },
       headers: { "x-vitehub-client-address": "203.0.113.51" },
     })
-    // Better Auth falls back to 127.0.0.1 in tests when it finds no address.
     expect(await ipOf(viaApi.token!)).not.toBe("203.0.113.51")
   })
 
@@ -204,6 +202,59 @@ describe("Auth rate limiting", () => {
     for (let index = 0; index < 5; index++) await handleAuthRequest(ruled, cloudflareGet(address, `/get-made-up-${index}`))
     for (let index = 0; index < 5; index++) await handleAuthRequest(ruled, cloudflareGet(address, "/ok"))
     expect(await storedKeys(ruled, address)).toEqual([`${address}|/get-session`, `${address}|/sign-in/email`])
+  })
+
+  it("preserves app wildcard limits on parameterized endpoints", async () => {
+    workerRuntime()
+    const ruled = defineAuth(() => ({
+      database: "memory" as const,
+      rateLimit: { storage: "database" as const, customRules: { "/callback/*": { window: 60, max: 1 } } },
+      secret,
+    }))
+    const address = nextAddress()
+    const send = (path: string) => handleAuthRequest(ruled, cloudflareGet(address, path))
+    expect((await send("/callback/github/extra")).status).toBe(404)
+    expect((await send("/callback/github")).status).toBe(302)
+    expect((await send("/callback/github")).status).toBe(429)
+    expect((await send("/callback/google")).status).toBe(302)
+    expect(await storedKeys(ruled, address)).toEqual([`${address}|/callback/github`, `${address}|/callback/google`])
+  })
+
+  it.each([false, true])("matches the endpoint method and skipTrailingSlashes=%s", async (skipTrailingSlashes) => {
+    workerRuntime()
+    const stored = defineAuth(() => ({
+      advanced: { skipTrailingSlashes },
+      database: "memory" as const,
+      rateLimit: { storage: "database" as const, max: 1 },
+      secret,
+    }))
+    const address = nextAddress()
+    const send = (path: string, method = "GET") => handleAuthRequest(stored, cloudflareRequestAt(address, `https://app.example.com${path}`, method))
+    expect((await send("/api/auth/ok", "POST")).status).toBe(404)
+    expect((await send("/ok")).status).toBe(404)
+    expect((await send("/api/auth/ok//")).status).toBe(404)
+    expect(await storedKeys(stored, address)).toEqual([])
+    expect((await send("/api/auth/ok/")).status).toBe(skipTrailingSlashes ? 200 : 404)
+    expect((await send("/api/auth/ok")).status).toBe(skipTrailingSlashes ? 429 : 200)
+    expect(await storedKeys(stored, address)).toEqual([`${address}|/ok`])
+  })
+
+  it("uses only the selected mount when a dynamic base URL has a fallback", async () => {
+    workerRuntime()
+    const dynamic = defineAuth(() => ({
+      baseURL: { allowedHosts: ["app.example.com"], fallback: "https://fallback.example.com/api/auth/fallback" },
+      database: "memory" as const,
+      rateLimit: { storage: "database" as const, max: 1 },
+      secret,
+    }))
+    const address = nextAddress()
+    const send = (url: string) => handleAuthRequest(dynamic, cloudflareRequestAt(address, url))
+    expect((await send("https://app.example.com/api/auth/fallback/ok")).status).toBe(404)
+    expect((await send("https://fallback.example.com/api/auth/ok")).status).toBe(404)
+    expect(await storedKeys(dynamic, address)).toEqual([])
+    expect((await send("https://app.example.com/api/auth/ok")).status).toBe(200)
+    expect((await send("https://fallback.example.com/api/auth/fallback/ok")).status).toBe(429)
+    expect(await storedKeys(dynamic, address)).toEqual([`${address}|/ok`])
   })
 
   it("counts only requests to the endpoints of an instance with a dynamic base URL", async () => {
@@ -272,7 +323,6 @@ describe("Auth rate limiting", () => {
   it("keeps an explicit storage and a secondary storage", () => {
     expect(createBetterAuthOptions(defineAuth(() => ({ database: authDatabase(), rateLimit: { storage: "memory" }, secret }))).rateLimit?.storage).toBe("memory")
     const store: SecondaryStorage = { delete: async () => {}, get: async () => null, getAndDelete: async () => null, increment: async () => 1, set: async () => {} }
-    // Better Auth keeps the counters in a secondary storage by default.
     expect(createBetterAuthOptions(defineAuth(() => ({ database: authDatabase(), secondaryStorage: store, secret }))).rateLimit?.storage).toBeUndefined()
   })
 
