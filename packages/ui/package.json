@@ -28,6 +28,7 @@
   "type": "module",
   "sideEffects": [
     "./dist/comment-marks.css",
+    "./dist/comment-send.css",
     "./dist/styles.css",
     "./dist/theme.css"
   ],
@@ -111,6 +112,7 @@
     "./package.json": "./package.json",
     "./styles.css": "./dist/styles.css",
     "./comment-marks.css": "./dist/comment-marks.css",
+    "./comment-send.css": "./dist/comment-send.css",
     "./theme.css": "./dist/theme.css"
   },
   "scripts": {

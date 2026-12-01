@@ -2448,6 +2448,86 @@
       ]
     },
     {
+      "name": "comments",
+      "type": "registry:component",
+      "title": "Comments",
+      "description": "The comment parts: a pin, the selection bar, the agent send panel, the filters, the list of threads, and the toolbar. They read the state of useComments() from @vite-hub/ui/headless.",
+      "dependencies": [
+        "@lucide/vue",
+        "@vite-hub/comments",
+        "@vite-hub/ui@^0.6.1"
+      ],
+      "registryDependencies": [
+        "@vitehub/avatar-stack",
+        "@vitehub/copy-button",
+        "@vitehub/core",
+        "@vitehub/motion",
+        "@vitehub/relative-time"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/comments/CommentFilters.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/CommentList.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/CommentPin.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/CommentRow.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/CommentSelectionBar.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/CommentSend.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/CommentToolbar.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/agent-logos.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/comments.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/person.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/row.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/status.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/types.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/comment-send.css",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
       "name": "example-status",
       "type": "registry:block",
       "title": "Status example",
@@ -3414,6 +3494,25 @@
       "files": [
         {
           "path": "components/vitehub/example-markdown-editor/MarkdownEditorExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-comments",
+      "type": "registry:block",
+      "title": "Comments example",
+      "description": "A pin, the selection bar, and the toolbar and list of one thread in memory.",
+      "dependencies": [
+        "@vite-hub/comments",
+        "@vite-hub/ui@^0.6.1"
+      ],
+      "registryDependencies": [
+        "@vitehub/comments"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-comments/CommentsExample.vue",
           "type": "registry:component"
         }
       ]

@@ -166,7 +166,7 @@ The route returns:
 { "pixels": 786432, "format": "webp" }
 ```
 
-This JSON is the response body, not a file that the Sandbox writes. If the run takes more than 30 seconds, the route answers 504, and `error.data.code` is `SANDBOX_TASK_TIMEOUT`. In dev, the container can access the network directly, but Docker does not mount your host filesystem. If the Docker CLI cannot reach the daemon, the route answers 500. The response's `why` field names `SANDBOX_TASK_DOCKER_UNAVAILABLE`, which is also available on the server as `error.data.code`. In a deployed app, the provider decides what the code can reach.
+This JSON is the response body, not a file that the Sandbox writes. If staging and execution take more than 30 seconds, the route answers 504, and `error.data.code` is `SANDBOX_TASK_TIMEOUT`. The package install does not count against the 30 seconds; it has its own limit of 5 minutes. In dev, the container can access the network directly, but Docker does not mount your host filesystem. If the Docker CLI cannot reach the daemon, the route answers 500. The response's `why` field names `SANDBOX_TASK_DOCKER_UNAVAILABLE`, which is also available on the server as `error.data.code`. In a deployed app, the provider decides what the code can reach.
 
 ::
 
