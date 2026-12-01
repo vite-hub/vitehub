@@ -201,6 +201,16 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
         const refresh = async () => {
           if (!localNitroConfig || closed) return
           const runtime = await installNitroLocalDatabaseRuntime(localNitroConfig, root, provisionRoot, generatedRoot, runtimeOptions, serverDirs, d1, contributions, undefined, true)
+          if (runtime) {
+            await writeGeneratedDatabaseArtifacts(runtime, {
+              alias: nuxtOptions.alias,
+              dev: true,
+              onFallback: message => console.warn(message),
+            })
+          }
+          else {
+            await removeGeneratedDatabaseTypes(root)
+          }
           const migrateOnStart = resolveMigrateOnStart(resolvedOptions)
           const ownRegistry = isRecord(localNitroConfig.alias) && localNitroConfig.alias[databaseRegistryImport] === resolve(generatedRoot, generatedNitroLocalDatabaseRuntime)
           if (runtime && migrateOnStart && ownRegistry) {

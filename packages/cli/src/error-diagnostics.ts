@@ -39,6 +39,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Run the command again. If the error stays, check the status page of the host and update `@vite-hub/cli`.",
       why: ({ host }: { host: string }) => `[vitehub] The ${host} API returned an unexpected response.`,
     },
+    CLI_OPERATIONS_LOAD_FAILED: {
+      fix: "Fix the error in the module or in a module that it imports, and make the export hold defineOperation() results. The CLI loads the module with Vite outside the server build, so import server-only modules, such as Nitro virtual modules, inside `run`.",
+      why: ({ export: name, module, plugin, reason }: { export?: unknown, module?: unknown, plugin?: unknown, reason?: unknown }) => `The CLI could not read the operations of ${String(plugin)} from the \`${String(name)}\` export of ${String(module)}, so their commands are missing. ${String(reason)}`,
+    },
     CLI_R0001: { ...dynamicError, fix: "Install `nuxt` in the project, such as with `pnpm add nuxt`, then run the command again." },
     CLI_R0002: { ...dynamicError, fix: "Install `@vite-hub/cli` again, such as with `pnpm add -D @vite-hub/cli`." },
     CLI_R0003: {
