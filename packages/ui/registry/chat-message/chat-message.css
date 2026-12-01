@@ -1,0 +1,6 @@
+@layer components {
+  [data-slot="chat-message"] > [data-slot="message"] > [data-slot="message-content"] > [data-slot="bubble"][data-variant="soft"] > [data-slot="bubble-content"] {
+    background: var(--vh-bg-elevated);
+    color: var(--vh-highlighted);
+  }
+}

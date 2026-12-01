@@ -28,8 +28,9 @@ import { AgentInvocationTimeline, invocationTimeline } from "./agent-invocation-
 export { invocationActivities } from "./internal/invocation-activity.ts";
 import { buildInvocationConversation, type InvocationConversation } from "./internal/invocation-conversation.ts";
 import { payloadText } from "./internal/payload-text.ts";
+import { renderToolList } from "./internal/tool-list.ts";
 import { isSafeExternalUrl } from "./internal/url.ts";
-import { Markdown, ToolList, useCopy } from "@vite-hub/ui";
+import { Markdown, useCopy } from "@vite-hub/ui";
 
 const InvocationPatchDiff = defineAsyncComponent(() => import("../console-lazy-views.ts").then(module => module.PatchDiff));
 
@@ -1320,7 +1321,7 @@ function inspectorTools(
       h("strong", "Tools"),
       h("small", `${used} of ${rows.length} used`),
     ]),
-    h(ToolList, { calls: Object.fromEntries(counts), onSelect: selectTool, tools: rows }),
+    renderToolList(rows, Object.fromEntries(counts), selectTool),
   ]);
 }
 
@@ -1405,7 +1406,7 @@ function renderConfiguration(
                   h("small", tools.length ? `${tools.length} tool${tools.length === 1 ? "" : "s"}` : "Configuration"),
                   renderDisclosureChevron("vh-invocation-inspector__chevron"),
                 ]),
-                tools.length ? h(ToolList, { tools, calls: Object.fromEntries(invocationToolUsage(invocation)), onSelect: selectTool }) : null,
+                tools.length ? renderToolList(tools, Object.fromEntries(invocationToolUsage(invocation)), selectTool) : null,
                 capability.metadata ? h("details", { class: "vh-invocation-inspector__settings" }, [
                   h("summary", "Configuration"),
                   h("pre", payloadText(capability.metadata)),
