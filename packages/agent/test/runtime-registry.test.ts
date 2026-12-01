@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { H3 } from 'h3'
-import { createServer, mergeConfig } from 'vite'
+import { createServer, mergeConfig, normalizePath } from 'vite'
 import { afterEach, expect, it, vi } from 'vitest'
 import { VITEHUB_NITRO_CONFIG_CONTEXT } from '@vite-hub/internal/build/vite'
 import { hubAgent } from '../src/vite.ts'
@@ -544,13 +544,20 @@ it('refreshes discovered agents and their first instructions when files are adde
   const server = await createServer({ root, configFile: false, appType: 'custom', logLevel: 'silent', plugins: [hubAgent({ models: { emulate: false } })], server: { middlewareMode: true, watch: null, hmr: false } })
   const registryPath = join(root, '.vitehub/agent/registry.mjs')
   const catalogPath = join(root, '.vitehub/agent/registry-agents.mjs')
-  const hot = server.environments.ssr.hot
+  const registryId = normalizePath(registryPath)
+  const graph = server.environments.ssr.moduleGraph
+  const invalidateModule = graph.invalidateModule.bind(graph)
   async function refresh(event: 'add' | 'unlink', path: string) {
-    const reload = vi.spyOn(hot, 'send')
+    let resolveRefresh!: () => void
+    const refreshed = new Promise<void>(resolve => { resolveRefresh = resolve })
+    const spy = vi.spyOn(graph, 'invalidateModule').mockImplementation((module, ...args) => {
+      invalidateModule(module, ...args)
+      if (module.id === registryId) resolveRefresh()
+    })
     try {
       server.watcher.emit(event, path)
-      await vi.waitFor(() => expect(reload).toHaveBeenCalledWith({ type: 'full-reload' }), { timeout: 10_000 })
-    } finally { reload.mockRestore() }
+      await refreshed
+    } finally { spy.mockRestore() }
   }
   try {
     expect((await server.ssrLoadModule(registryPath)).default).toEqual({})
