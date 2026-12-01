@@ -251,7 +251,7 @@ describe("docs in an existing app", () => {
     // Absolute files, so they resolve from a template outside the app and in an app that lists neither package.
     expect(docsCss()).toMatch(/@import "\/.+\/tailwindcss\/index\.css";/)
     expect(docsCss()).toMatch(/@import "\/.+\/@nuxt\/ui\/dist\/runtime\/index\.css";/)
-    expect(docsCss()).toMatch(/@layer theme, base, comark, components, utilities;[\s\S]*@import "[^"]+\/tailwindcss\/index\.css";/)
+    expect(docsCss()).toMatch(/@layer theme, base, kit, comark, components, utilities;[\s\S]*@import "[^"]+\/tailwindcss\/index\.css";/)
     for (const [, file] of docsCss().matchAll(/@import "([^"]+(?:tailwindcss|@nuxt\/ui)[^"]+)";/g)) expect(existsSync(file!)).toBe(true)
   })
 
@@ -448,7 +448,7 @@ describe("docs Nuxt setup", () => {
     onTestFinished(() => { comarkApp.root = "" })
     const options = await setupDocs({})
     const [file] = readdirSync(join(options.buildDir, "docs/styles"))
-    expect(readFileSync(join(options.buildDir, "docs/styles", file!), "utf8")).toBe("@layer theme, base, comark, components, utilities;\n.cz{}\n.ctm{}\n.cmm{}")
+    expect(readFileSync(join(options.buildDir, "docs/styles", file!), "utf8")).toBe("@layer theme, base, kit, comark, components, utilities;\n.cz{}\n.ctm{}\n.cmm{}")
     expect(templates.get("docs/comark-css.mjs")?.()).toBe(`export default ${JSON.stringify(file)}\nexport const names = ["zoom","include","mermaid","issues"]\n`)
   })
 

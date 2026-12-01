@@ -8,7 +8,7 @@ icon: i-lucide-wrench
 
 `ToolList` shows a list of tool contracts (what each tool takes and returns). Use it to show which tools an Agent had and which it used. The inspectors and the Capability reference pages in these docs use it.
 
-::example{name="ToolListExample" height=20}
+::example{name="ToolListExample" kit height=20}
 ::
 
 ## Installation
@@ -41,7 +41,7 @@ import { ToolList, type AgentToolInspection } from "vite-hub/ui";
 
 Leave out `calls` to show only the contracts, such as for a build-time reference.
 
-::example{name="ToolListContractsExample" height=16}
+::example{name="ToolListContractsExample" kit height=16}
 ::
 
 ## Call Counts
@@ -101,7 +101,7 @@ interface AgentToolInspection {
 }
 ```
 
-`ToolList` does not draw icon names itself. Pass an `icon` slot, such as `<template #icon="{ icon }"><UIcon :name="icon" /></template>`.
+`ToolList` does not draw icon names itself. Pass an `icon` slot, such as `<template #icon="{ icon }"><UIcon :name="icon" /></template>`, with an icon component from your app.
 
 ## Related
 

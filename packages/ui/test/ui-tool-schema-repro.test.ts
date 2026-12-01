@@ -3,7 +3,7 @@ import { mount } from "@vue/test-utils";
 import { createSSRApp, h } from "vue";
 import { renderToString } from "@vue/server-renderer";
 import { describe, expect, it } from "vitest";
-import { ToolList } from "../src/components/tool-list.ts";
+import { ToolList, type ToolListSlots } from "../src/components/tool-list.ts";
 import type { AgentInspectionValue } from "../src/types.ts";
 
 const cyclic: Record<string, AgentInspectionValue> = { type: "object" };
@@ -18,6 +18,24 @@ const throwingGetter = Object.defineProperty({ type: "object" }, "properties", {
 });
 
 describe("ToolList schema display", () => {
+  it("renders configured icons in both row types without global components", async () => {
+    const slots = { icon: ({ icon }) => h("svg", { "data-icon": icon }) } satisfies ToolListSlots;
+    const app = createSSRApp({
+      render: () => h(ToolList, {
+        tools: [
+          { name: "upload", icon: "i-lucide-hard-drive-upload", description: "Upload a file" },
+          { name: "search", icon: "i-lucide-search" },
+          { name: "remove" },
+        ],
+      }, slots),
+    });
+    const html = await renderToString(app);
+    expect([...html.matchAll(/data-icon="([^"]*)"/g)].map(match => match[1])).toEqual([
+      "i-lucide-hard-drive-upload",
+      "i-lucide-search",
+    ]);
+  });
+
   it.each([
     { name: "cyclic", schema: cyclic, expected: '"self": "[Circular]"' },
     { name: "bigint", schema: { type: "object", count: 1n }, expected: '"count": "1n"' },
@@ -25,7 +43,6 @@ describe("ToolList schema display", () => {
     { name: "throwing getter", schema: throwingGetter, expected: "[Unable to display payload: cannot read schema]" },
     { name: "null prototype", schema: nullPrototype, expected: '"description": "A repeated field"' },
   ])("preserves both schema displays for $name", ({ schema, expected }) => {
-    // Runtime callers can supply values outside the recorded JSON contract.
     const value = schema as AgentInspectionValue;
     const wrapper = mount({ render: () => h(ToolList, { tools: [{ name: "tool", inputSchema: value, outputSchema: value }] }) });
     expect(wrapper.findAll("pre").map(pre => pre.text())).toEqual([expect.stringContaining(expected), expect.stringContaining(expected)]);
