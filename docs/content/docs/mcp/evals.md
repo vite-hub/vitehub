@@ -88,7 +88,7 @@ The output folder has four files:
 - `run.json`: the run in one small file, to commit as the baseline.
 - `summary.md`: the commit, the model, the tool count, the surface hash, the pass rate of each case, totals for each kind, and the tokens, tool calls, and time.
 
-`readMcpEvalRun(dir)` reads `run.json` and `results.jsonl` back from an output folder, for a report of your own.
+`readMcpEvalRun(dir)` reads `run.json` and `results.jsonl` back from an output folder, for a report of your own. Older runs do not have `ms` or `mcpMs`.
 
 The summary flags each tool result of more than 50,000 characters. Claude Code moves a result of that size to a file, so the model does not read it in full.
 
@@ -117,7 +117,7 @@ The summary flags each tool result of more than 50,000 characters. Claude Code m
 - `surface` is the sha256 of the `tools` of `tools/list` and the server instructions. It changes when a tool name, description, schema, or annotation changes.
 - `hash` is the sha256 of the case's `id`, `kind`, `prompt`, `expect`, and `maxSteps`. `origin` and `notes` do not count.
 - `samples` counts the samples without an error, and `passed` counts the samples that passed.
-- `fixedTokens` is the fewest input tokens of a first model step: the system prompt, the tool list, and the shortest case prompt. It shows what the tool list costs each turn.
+- `fixedTokens` is the smallest input token count reported for the first model step of a sample. It is absent when no first step reports a count.
 
 Copy `run.json` from a full run, without `--case`, to the file you commit. Then give that file to `--baseline`.
 
