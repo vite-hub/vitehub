@@ -47,7 +47,7 @@ export default defineDatabase({
 | [`'drizzle-postgres'`](#use-drizzles-postgres-driver) | `drizzle-orm` | A `Pool` from `drizzle-orm/postgres/client`. |
 | `'pglite'` | `@electric-sql/pglite` | PGlite, also when a URL is set. Production builds fail. |
 
-The generated types give `db.$client` the type of the selected driver. You do not need `pg` to use postgres.js. In development, the type also allows for PGlite when the connection can be absent. A Postgres [`DatabaseSeed`](/docs/database/manage-data#seed-data) gets an `unknown` `$client` because the seed target selects the client separately from the server driver.
+The generated types give `db.$client` the type shown for the selected driver. You do not need `pg` to use postgres.js. In development, the type also allows for PGlite when the connection can be absent. A Postgres [`DatabaseSeed`](/docs/database/manage-data#seed-data) gets an `unknown` `$client` because the seed target selects the client separately from the server driver.
 
 Other options, such as `remote` or `cloudflare.databaseId`, fail with `DATABASE_UNKNOWN_OPTION`.
 

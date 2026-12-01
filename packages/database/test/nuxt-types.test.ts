@@ -133,7 +133,7 @@ describe("Database types in a Nuxt app", () => {
       "export const unchecked = () => client`select 1`",
       "export const rows = () => typeof client === 'function' ? client`select 1` : client.query('select 1')",
     ] },
-    { dev: false, name: "node-postgres with the documented declarations", packages: ["pg", "@types/pg"], checks: [
+    { dev: false, driver: "node-postgres", name: "node-postgres with the documented declarations", packages: ["pg", "@types/pg"], checks: [
       "export const total: number = useDatabase().db.$client.totalCount",
       "// @ts-expect-error A Pool has no unsafe method.",
       "export const missing = () => db.$client.unsafe('select 1')",
@@ -147,19 +147,19 @@ describe("Database types in a Nuxt app", () => {
       "// @ts-expect-error A Drizzle Pool has no totalCount.",
       "export const total = () => db.$client.totalCount",
     ] },
-    { dev: true, name: "node-postgres with a PGlite fallback", packages: ["pg", "@types/pg", "@electric-sql/pglite"], checks: [
+    { dev: true, driver: "node-postgres", name: "node-postgres with a PGlite fallback", packages: ["pg", "@types/pg", "@electric-sql/pglite"], checks: [
       "import { Pool } from 'pg'",
       "const client = db.$client",
       "// @ts-expect-error A PGlite client has no totalCount.",
       "export const unchecked = () => client.totalCount",
       "export const count = () => client instanceof Pool ? client.totalCount : client.closed",
     ] },
-  ] as Array<{ checks: string[], dev: boolean, driver?: string, name: string, packages: string[] }>)("types db.$client for $name", async ({ dev, driver, packages, checks }) => {
+  ])("types db.$client for $name", async ({ dev, driver, packages, checks }) => {
     const root = await createApp()
     await writeModule(join(root, "server/databases/default.ts"), [
       "import { defineDatabase } from '@vite-hub/database'",
       "import { pgTable, serial } from 'drizzle-orm/pg-core'",
-      `export default defineDatabase({ dialect: 'postgresql', ${driver ? `driver: '${driver}', ` : packages.includes("pg") ? "driver: 'node-postgres', " : ""}schema: { notes: pgTable('notes', { id: serial('id').primaryKey() }) } })`,
+      `export default defineDatabase({ dialect: 'postgresql', ${driver ? `driver: '${driver}', ` : ""}schema: { notes: pgTable('notes', { id: serial('id').primaryKey() }) } })`,
     ])
     for (const pkg of packages) {
       const destination = join(root, "node_modules", pkg)
