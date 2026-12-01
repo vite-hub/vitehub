@@ -43,7 +43,7 @@ Chat (MessageScroller)
 │       └── MessageScrollerItem, one for each message
 │           └── ChatMessage, or the message slot
 │               └── MessageParts
-├── MessageScrollerButton, with the scroll-button slot
+├── MessageScrollerButton, with the scroll-button-icon and scroll-button slots
 ├── composer slot
 └── default slot
 ```
@@ -119,7 +119,7 @@ The `message` slot replaces the default `ChatMessage` and receives `{ message, i
 
 ### Chat
 
-Renders a scrollable log with one `ChatMessage` per message.
+Renders a scrollable log with one `ChatMessage` per message. The root has `data-slot="chat"`.
 
 #### Props
 
@@ -127,8 +127,8 @@ Renders a scrollable log with one `ChatMessage` per message.
 | ------------------- | ---------------------- | ----------------- | ---------------------------------------------------------------------------- |
 | `messages`          | `readonly UIMessage[]` | `[]`              | Messages to render, in order.                                                |
 | `status`            | `ChatStatus`           | `"ready"`         | AI SDK chat status. `submitted` and `streaming` mark the last message as streaming. |
-| `edgeThreshold`     | `number`               |                   | Pixels from the end that count as the end. Global default `8`. |
-| `previousItemPeek`  | `number`               |                   | Pixels of the previous message kept visible when a new user message scrolls in. Global default `64`. |
+| `edgeThreshold`     | `number`               | `8`               | Pixels from the end that count as the end. |
+| `previousItemPeek`  | `number`               | `64`              | Pixels of the previous message kept visible when a new user message scrolls in. |
 | `scrollButtonLabel` | `string`               | `"Scroll to end"` | Scroll button name and default text. |
 
 Other attributes go to the root element.
@@ -139,7 +139,8 @@ Other attributes go to the root element.
 | --------------- | -------------------- | ------------------------------------------------------------------- |
 | `message`       | `{ message, index }` | Replaces the default `ChatMessage`. |
 | `composer`      |                      | Content under the messages, such as `PromptInput`. |
-| `scroll-button` |                      | Content of the scroll button.                                       |
+| `scroll-button` |                      | Text of the scroll button. Defaults to `scrollButtonLabel`.         |
+| `scroll-button-icon` |                 | Icon of the scroll button. Defaults to a chevron.                   |
 | `status`        | `{ label }`          | Replaces the `Working` line. |
 | `default`       |                      | Extra content inside the scroller root.                             |
 | Other slots     |                      | Passed to each `ChatMessage`, such as `actions` or `tool`. |

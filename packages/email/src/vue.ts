@@ -1,4 +1,4 @@
-import { defineComponent, useSSRContext } from "vue"
+import { Comment, defineComponent, useSSRContext } from "vue"
 
 import type { DefineComponent, VNodeArrayChildren, VNodeChild } from "vue"
 
@@ -12,7 +12,7 @@ export interface EmailVueContext {
 function vnodeText(children: VNodeChild | VNodeArrayChildren): string {
   if (typeof children === "string" || typeof children === "number") return String(children)
   if (Array.isArray(children)) return children.map(child => vnodeText(child)).join("")
-  if (!children || typeof children !== "object") return ""
+  if (!children || typeof children !== "object" || children.type === Comment) return ""
   const content = children.children
   return typeof content === "string" ? content : Array.isArray(content) ? vnodeText(content) : ""
 }
