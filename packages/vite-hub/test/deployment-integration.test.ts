@@ -12,6 +12,7 @@ import { createSetupSession } from "@vite-hub/cli/setup"
 import { collectViteHubProviderOutputEntries } from "@vite-hub/internal/inspect"
 import { env, hubEnv } from "@vite-hub/env/vite"
 import type { EnvRuntimeConfigOptions } from "@vite-hub/env"
+import { checkDeployEnv } from "../../cli/src/setup/env.ts"
 import { vitehub } from "../src/index.ts"
 
 
@@ -123,9 +124,12 @@ describe("built-in host integration", () => {
       workingDirectory.mockRestore()
       await Promise.all([cwd, root].map(path => rm(path, { force: true, recursive: true })))
     })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    onTestFinished(() => warn.mockRestore())
     const plugins = vitehub({ host: "node" })
     await expect(resolveConfig({ configFile: false, root, plugins }, "build")).rejects.toMatchObject({ code: "VITE_HUB_DEFINITION_ROOT_MISMATCH" })
-    await expect(resolveConfig({ configFile: false, root: cwd, plugins }, "build")).rejects.toMatchObject({ code: "VITE_HUB_R0088" })
+    await expect(resolveConfig({ configFile: false, root: cwd, plugins }, "build")).resolves.toBeDefined()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("VITE_HUB_BROWSER_PROVIDER_FROM_ENV"))
   })
 
   it("requires a restart when Setup adds or removes the only Queue Definition", async () => {
@@ -648,9 +652,11 @@ describe("built-in host integration", () => {
     try {
       await mkdir(join(root, "server", "routes"), { recursive: true })
       await mkdir(join(root, "server", "databases"), { recursive: true })
+      await mkdir(join(root, "server", "realtime"), { recursive: true })
       await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
       await writeFile(join(root, "index.html"), "<main>ok</main>\n")
       await writeFile(join(root, "server", "routes", "index.ts"), "export default () => 'ok'\n")
+      await writeFile(join(root, "server", "realtime", "lobby.ts"), 'import { defineRealtime } from "vite-hub/realtime"\nexport default defineRealtime({ access: "public", document: false })\n')
       await writeFile(join(root, "server", "databases", "default.ts"), [
         "import { defineDatabase } from \"vite-hub/database\"",
         "import { sqliteTable, text } from \"drizzle-orm/sqlite-core\"",
@@ -665,18 +671,50 @@ describe("built-in host integration", () => {
       const builder = await createBuilder({
         logLevel: "silent",
         root,
-        plugins: [vitehub({ blob: true, database: true, host: "vercel", queue: false, rateLimit: false }), nitro() as never],
+        plugins: [vitehub({ blob: true, database: true, host: "vercel", queue: false, rateLimit: false, realtime: true }), nitro() as never],
       } as Parameters<typeof createBuilder>[0])
       await builder.buildApp()
 
       const text = await readFile(join(root, ".vercel", "output", "deployment.json"), "utf8")
-      expect(JSON.parse(text).env).toEqual([
+      const { env: entries } = JSON.parse(text)
+      expect(entries).toHaveLength(6)
+      expect(entries).toEqual(expect.arrayContaining([
         { names: ["TURSO_DATABASE_URL"], required: true, secret: true, hasDefault: false, owners: ["database"] },
         { names: ["TURSO_AUTH_TOKEN"], required: true, secret: true, hasDefault: false, owners: ["database"] },
         { names: ["VITEHUB_SECRET"], required: false, secret: true, hasDefault: false, owners: ["env"] },
         { names: ["BLOB_STORE_ID", "BLOB_READ_WRITE_TOKEN"], required: true, secret: true, hasDefault: false, owners: ["blob"] },
-      ])
+        { names: ["REDIS_URL", "KV_URL", "REALTIME_POSTGRES_URL"], required: true, secret: true, hasDefault: false, owners: ["realtime"] },
+        { names: ["REALTIME_NAMESPACE"], required: false, secret: false, hasDefault: true, owners: ["realtime"] },
+      ]))
       expect(text).not.toContain(canary)
+      const deploy = await checkDeployEnv({
+        context: {
+          cwd: root,
+          env: { REDIS_URL: "redis://shell.example.invalid" },
+          rootDir: root,
+          async spawn(command) { throw new Error(`Unexpected spawn: ${command}`) },
+          stderr: { write() {} },
+          stdout: { write() {} },
+        },
+        entries,
+        envDir: false,
+        host: "vercel",
+        interactive: false,
+        link: { host: "vercel", account: { id: "team_1" }, project: { id: "prj_1", name: "app" }, verified: true, linkedAt: "" },
+        outputDir: join(root, ".vercel", "output"),
+        preview: false,
+        pushEnv: false,
+        root,
+        async run(_command, args) {
+          expect(args.slice(0, 4)).toEqual(["--yes", "vercel", "env", "ls"])
+          const envs = ["TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "BLOB_READ_WRITE_TOKEN", "REALTIME_POSTGRES_URL"].map(key => ({ key }))
+          return { exitCode: 0, stderr: "", stdout: JSON.stringify({ envs }) }
+        },
+        secrets: [],
+        yes: false,
+      })
+      await deploy.apply()
+      expect(deploy.output.pushed).toEqual([])
     }
     finally {
       for (const [name, value] of Object.entries(previous)) {
