@@ -1812,18 +1812,13 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         }
       }
       for (let attempt = 1; ; attempt++) {
+        if (baseRef !== undefined) await syncDraft()
+        else if (!await retained.head({ ref: "draft" })) await seedDraft(retained)
+
         const release = await acquireMutation()
         let revision: WorkspaceRevision | undefined
         try {
-          // Published content that moved since the draft last merged it comes in first, so the write is based on it.
-          if (baseRef !== undefined) await syncDraft()
-          let head = await retained.head({ ref: "draft" })
-          if (!head && baseRef === undefined) {
-            await seedDraft(retained)
-            head = await retained.head({ ref: "draft" })
-          }
-          // The base of a write is the draft, or the published ref while the draft does not exist. The new draft starts
-          // from exactly that revision, so `ifDigest` is checked against the files that the draft begins with.
+          const head = await retained.head({ ref: "draft" })
           const base = head ?? (baseRef === undefined ? null : await retained.head({ ref: baseRef }))
           const opened = base ? await openRevision(base) : undefined
           const current = opened?.files.get(path) ?? null
@@ -1842,7 +1837,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           }
           if ("delete" in change && current === null) throw contentNotFound(name, id)
           if (!("delete" in change) && current === change.digest && opened && writeOptions.ifPublishedDigest === undefined) {
-            // Unchanged content keeps the current draft revision.
             const parsed = await parseEntry(opened, { path, digest: current })
             if (!parsed.malformed) return documentOf(id, { path, digest: current }, parsed, opened.revision, (await updatedAtOf(opened, [path])).get(path) ?? null, locale)
           }
@@ -1859,7 +1853,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             }))
           }
           catch (error) {
-            // Another process moved the draft head. Retry unless this document changed, which the digest check catches.
             if (!isWorkspaceConflict(error) || conflictRef(error) !== "draft" || attempt >= maxCommitAttempts) throw error
           }
         }
