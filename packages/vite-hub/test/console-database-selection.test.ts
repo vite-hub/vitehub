@@ -23,6 +23,7 @@ interface DatabaseState {
   direction: string
   offset: number
   loading: boolean
+  paged: boolean
   database: ConsoleDatabase
   tableRows: Array<Record<string, string>>
   rowOpen: boolean
@@ -35,17 +36,17 @@ interface DatabaseState {
   openTable: (name: string) => Promise<void>
 }
 
-async function mountDatabase() {
+async function mountDatabase(path = "/databases/main/users", total = 200) {
   mocks.request.mockReset().mockImplementation(async (_url, { query }) => ({
     database: "main", databases: ["main"], direction: query.direction,
-    limit: 50, offset: query.offset, total: 200, search: query.search ?? "",
-    table: query.table, relationships: [], rows: [{ id: { kind: "text", value: `${query.search ?? "all"}:${query.offset}` } }],
+    limit: 50, offset: query.offset, total, search: query.search ?? "",
+    table: query.table, relationships: [], rows: query.offset < total ? [{ id: { kind: "text", value: `${query.search ?? "all"}:${query.offset}` } }] : [],
     tables: ["users", "orders"].map(name => ({ name, columns: [{ key: "id", name: "id", type: "integer" }] })),
   }))
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { name: "vitehub-console-databases", path: "/databases/:database/:table?", component: {} },
   ] })
-  await router.push("/databases/main/users")
+  await router.push(path)
   const app = renderer.createApp({ ...Database, render: () => null }, {
     agentsBase: "/agents", databaseBase: "/database", definitionsBase: "/definitions",
     kvBase: "/kv", searchBase: "/search", sectionsBase: "/sections", view: "data",
@@ -59,6 +60,22 @@ async function mountDatabase() {
 }
 
 describe("Console database table selection", () => {
+  it.each([[8, 0], [120, 100], [0, 0]])("recovers a stale offset with %i rows", async (total, lastOffset) => {
+    const { app, state } = await mountDatabase("/databases/main/users?offset=500", total)
+    try {
+      await vi.waitFor(() => expect(state.database.offset).toBe(500))
+      expect(state.paged).toBe(true)
+      expect(state.tableRows).toEqual([])
+      state.movePage(-1)
+      await vi.waitFor(() => expect(state.database.offset).toBe(lastOffset))
+      expect(state.tableRows).toEqual(total ? [{ id: `all:${lastOffset}` }] : [])
+      expect(state.paged).toBe(total > 50)
+    }
+    finally {
+      app.unmount()
+    }
+  })
+
   it("clears the previous database while the new default table loads", async () => {
     const { app, router, state } = await mountDatabase()
     try {

@@ -223,7 +223,6 @@
   "peerDependencies": {
     "@floating-ui/dom": "^1.0.0",
     "@iconify-json/lucide": "catalog:ui",
-    "@nuxt/ui": "^4.11.0",
     "@tiptap/core": "catalog:realtime",
     "@tiptap/extension-drag-handle": "^3.23.6",
     "@tiptap/extension-drag-handle-vue-3": "^3.23.6",
@@ -242,9 +241,6 @@
       "optional": true
     },
     "@iconify-json/lucide": {
-      "optional": true
-    },
-    "@nuxt/ui": {
       "optional": true
     },
     "@tiptap/core": {

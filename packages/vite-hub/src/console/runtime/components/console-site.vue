@@ -20,11 +20,6 @@ import ConsoleTooltip from "./console-tooltip.vue";
 import type { ConsoleRequestError } from "../client/request";
 import type { SiteGrant, SiteInvite, SiteSession } from "../client/site-access";
 
-/**
- * Site access: who the Console signs in to the app for the page tools. Members of the team open the site from here, or
- * scan a QR code with a phone. Guests get a one-time link with a name and the roles a member picked; they never see the
- * Console. Each browser with a Console pass is one row. Revoking it stops new sign-ins of that browser.
- */
 defineProps<{
   agentsBase: string;
   definitionsBase: string;
@@ -70,11 +65,12 @@ const guestGrants = computed(() => grants.value.filter(grant => !grant.membersOn
 const members = computed(() => sessions.value.filter(pass => pass.kind === "member"));
 const guests = computed(() => sessions.value.filter(pass => pass.kind === "guest"));
 
-/** `now`, `5 minutes ago`, `3 hours ago`, then `3 days ago`: an app session lasts days after its last use, so days matter. */
-function lastUsed(pass: SiteSession): string {
+function lastUsed(pass: SiteSession, compact = false): string {
   const days = Math.floor((now.value - Date.parse(pass.lastSeenAt)) / 86_400_000);
-  if (days >= 1) return new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(-days, "day");
-  return consoleRelativeTime(pass.lastSeenAt, now.value)?.label ?? consoleDateTime(pass.lastSeenAt);
+  if (days >= 1) return compact ? `${days}d ago` : new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(-days, "day");
+  const relative = consoleRelativeTime(pass.lastSeenAt, now.value);
+  if (!relative) return consoleDateTime(pass.lastSeenAt);
+  return compact && relative.short !== "now" ? `${relative.short} ago` : relative.label;
 }
 
 function expiresIn(value: string): string {
@@ -84,7 +80,6 @@ function expiresIn(value: string): string {
   return hours >= 24 ? "Expires tomorrow" : `Expires in ${hours} ${hours === 1 ? "hour" : "hours"}`;
 }
 
-// Open site: the new tab is signed in as you, then opens the app's home page.
 const opening = ref(false);
 function showLinkError(cause: unknown, title: string): void {
   if (isSiteAccessProblem(cause)) linkError.value = { title, cause };
@@ -106,7 +101,6 @@ async function open(): Promise<void> {
   }
 }
 
-// Link a phone: a QR code of a link that lasts 10 minutes.
 const phoneOpen = ref(false);
 const phone = ref<{ url: string, expiresAt: string }>();
 const phoneLoading = ref(false);
@@ -133,11 +127,9 @@ async function linkPhone(): Promise<void> {
 watch(phoneOpen, (value) => {
   if (value) return;
   phone.value = undefined;
-  // The phone may have opened the link while the dialog was open.
   void load();
 });
 
-// Invite someone: a name, the grants, and how long the link stays open, then the link itself, once.
 const inviteOpen = ref(false);
 const inviteName = ref("");
 const inviteGrants = ref<string[]>([]);
@@ -152,7 +144,6 @@ const canInvite = computed(() => inviteName.value.trim().length > 0 && inviteGra
 function startInvite(): void {
   inviteError.value = undefined;
   inviteName.value = "";
-  // Most guests come to comment: they read and write.
   inviteGrants.value = guestGrants.value.filter(grant => grant.id === "comments-read" || grant.id === "comments-write").map(grant => grant.id);
   inviteDays.value = "7";
   invited.value = undefined;
@@ -188,7 +179,6 @@ async function copyInvite(): Promise<void> {
   if (!copied.value) toast.error("Couldn't copy the link. Select it and copy it yourself.");
 }
 
-// Revoke a browser or an open invite.
 const revoking = ref<{ kind: "session", session: SiteSession } | { kind: "invite", invite: SiteInvite }>();
 const revokeOpen = ref(false);
 const revokeBusy = ref(false);
@@ -268,7 +258,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-else class="vitehub-console-page grid gap-8">
         <p class="text-pretty text-[13px] text-muted">
-          The Console signs these browsers in to the app, so they get the page tools. Every member of the team opens the site from the Console; guests get only the roles you picked.
+          Browsers that the Console signed in to this site.
         </p>
 
         <section v-for="group in sessionsError ? [] : [{ id: 'members', title: 'Members', rows: members }, { id: 'guests', title: 'Guests', rows: guests }]" :key="group.id" :aria-labelledby="`site-${group.id}`" class="grid gap-2">
@@ -281,7 +271,7 @@ onBeforeUnmount(() => {
               <UAvatar :src="pass.person.image" :alt="pass.person.name" :text="consoleInitials(pass.person.name)" size="sm" />
               <span class="grid min-w-0 flex-1">
                 <span class="truncate text-[13px] font-medium text-highlighted">{{ pass.person.name }}</span>
-                <span class="truncate text-xs text-dimmed">{{ pass.device }} · {{ grantSummary(pass.kind, pass.grants, grants) }}</span>
+                <span class="text-pretty text-xs text-dimmed">{{ pass.device }}<template v-if="pass.kind === 'guest'"> · {{ grantSummary(pass.kind, pass.grants, grants) }}</template><span class="whitespace-nowrap sm:hidden"> · {{ lastUsed(pass, true) }}</span></span>
               </span>
               <ConsoleTooltip :text="`Signed in ${consoleDateTime(pass.createdAt)}`">
                 <span class="shrink-0 text-xs tabular-nums text-dimmed max-sm:hidden">Used {{ lastUsed(pass) }}</span>
@@ -289,22 +279,27 @@ onBeforeUnmount(() => {
               <Button :aria-label="`Revoke ${pass.person.name} on ${pass.device}`" data-variant="ghost" data-size="xs" @click="askRevoke({ kind: 'session', session: pass })"><span data-slot="label">Revoke</span></Button>
             </li>
           </ul>
-          <p v-else class="rounded-lg border border-dashed border-default px-3 py-4 text-center text-xs text-dimmed">
-            {{ group.id === "members" ? "No member browsers yet. Open the site, or link a phone." : "No guests yet. Invite someone to comment on the site." }}
+          <p v-else class="px-3 py-4 text-center text-sm text-pretty text-muted">
+            <template v-if="group.id === 'members'">
+              No member browsers yet. Open the site<span class="pointer-coarse:hidden">, or link a phone</span>.
+            </template>
+            <template v-else>
+              No guests yet. Invite someone to comment on the site.
+            </template>
           </p>
         </section>
 
         <section v-if="invites.length" aria-labelledby="site-invites" class="grid gap-2">
           <h2 id="site-invites" class="flex items-baseline gap-2 text-[13px] font-semibold text-highlighted">
-            Open invites
+            Pending invites
             <span class="font-normal tabular-nums text-dimmed">{{ invites.length }}</span>
           </h2>
           <ul class="divide-y divide-default rounded-lg border border-default">
             <li v-for="item in invites" :key="item.id" class="flex min-w-0 items-center gap-3 px-3 py-2.5">
-              <span class="grid size-8 shrink-0 place-items-center rounded-full bg-elevated text-muted"><Icon name="i-lucide-link" class="size-4" aria-hidden="true" /></span>
+              <span class="grid size-7 shrink-0 place-items-center rounded-full bg-elevated text-muted"><Icon name="i-lucide-link" class="size-3.5" aria-hidden="true" /></span>
               <span class="grid min-w-0 flex-1">
                 <span class="truncate text-[13px] font-medium text-highlighted">{{ item.name }}</span>
-                <span class="truncate text-xs text-dimmed">{{ grantSummary("guest", item.grants, grants) }}</span>
+                <span class="text-pretty text-xs text-dimmed">{{ grantSummary("guest", item.grants, grants) }}<span class="whitespace-nowrap sm:hidden"> · {{ expiresIn(item.expiresAt) }}</span></span>
               </span>
               <span class="shrink-0 text-xs tabular-nums text-dimmed max-sm:hidden">{{ expiresIn(item.expiresAt) }}</span>
               <Button :aria-label="`Revoke the invite for ${item.name}`" data-variant="ghost" data-size="xs" @click="askRevoke({ kind: 'invite', invite: item })"><span data-slot="label">Revoke</span></Button>
@@ -315,7 +310,7 @@ onBeforeUnmount(() => {
     </main>
   </UDashboardPanel>
 
-  <UModal v-model:open="inviteOpen" :title="invited ? `Invite for ${invited.name}` : 'Invite someone'" :description="invited ? undefined : 'They get the page tools you pick on the site. They never see the Console.'">
+  <UModal v-model:open="inviteOpen" :title="invited ? `Invite for ${invited.name}` : 'Invite'" :description="invited ? undefined : 'They get the page tools you pick on the site. They never see the Console.'">
     <template #body>
       <form v-if="!invited" id="site-invite" class="grid gap-5" @submit.prevent="invite">
         <ConsoleState v-if="inviteError" compact :error="inviteError" title="Couldn't create the invite" />
@@ -355,18 +350,18 @@ onBeforeUnmount(() => {
     <template #footer>
       <div class="flex w-full justify-end gap-2">
         <template v-if="!invited">
-          <Button data-variant="ghost" data-size="sm" @click="inviteOpen = false"><span data-slot="label">Cancel</span></Button>
+          <Button data-color="neutral" data-variant="outline" data-size="sm" @click="inviteOpen = false"><span data-slot="label">Cancel</span></Button>
           <Button form="site-invite" data-variant="solid" data-size="sm" type="submit" :disabled="!canInvite || inviting" :aria-busy="inviting || undefined"><Icon v-if="inviting" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create link</span></Button>
         </template>
         <template v-else>
-          <Button data-variant="ghost" data-size="sm" @click="startInvite"><span data-slot="label">Invite someone else</span></Button>
+          <Button data-color="neutral" data-variant="outline" data-size="sm" @click="startInvite"><span data-slot="label">Invite another</span></Button>
           <Button data-variant="solid" data-size="sm" @click="inviteOpen = false"><span data-slot="label">Done</span></Button>
         </template>
       </div>
     </template>
   </UModal>
 
-  <UModal v-model:open="phoneOpen" title="Link a phone" description="Scan the code with the phone's camera. The phone gets the page tools as you.">
+  <UModal v-model:open="phoneOpen" title="Link phone" description="Scan the code with the phone's camera. The phone gets the page tools as you.">
     <template #body>
       <div class="grid justify-items-center gap-3">
         <p class="sr-only" role="status">{{ phoneLoading || !phone ? 'Creating the QR code…' : '' }}</p>
