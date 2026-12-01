@@ -6,7 +6,9 @@ vi.mock("@ui-sdk/vue/shortcuts", async importOriginal => ({
   ...await importOriginal<typeof import("@ui-sdk/vue/shortcuts")>(),
   useShortcut: mocks.shortcuts,
 }))
-vi.mock("@vite-hub/auth/vue", () => ({ createAuthClient: vi.fn() }))
+vi.mock("../src/console/runtime/client/project-session", () => ({
+  useConsoleProjects: () => ({ mode: "embedded" }),
+}))
 vi.mock("../src/console/runtime/components/console-section-icon.vue", () => ({ default: { render: () => null } }))
 const route = reactive({ name: "vitehub-console", params: {}, fullPath: "/" })
 vi.mock("../src/console/runtime/client/sidebar", async (importOriginal) => ({
