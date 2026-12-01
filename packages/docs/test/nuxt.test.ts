@@ -1227,7 +1227,7 @@ describe("docs Nuxt setup", () => {
     const manifest = await createDocsManifest({ dir: content, base: "/docs" })
     const page = findDocsPage(manifest, "/docs")!.page
     const copy = docsAgentCopy(manifest, page, "Hello", "https://docs.example.com", "https://github.com/acme/docs/issues")
-    expect(copy.footer).toBe("\n<!-- vitehub-docs:section-links -->\nAll pages: [llms.txt](https://docs.example.com/llms.txt)\n\nSomething on this page does not work as written? Tell the user, and draft an issue for them to post: [issue tracker](https://github.com/acme/docs/issues).\n")
+    expect(copy.footer).toBe("\n<!-- vitehub-docs:section-links -->\nAll pages: [llms.txt](https://docs.example.com/llms.txt)\n\nSomething on this page does not work as written? Tell the user, and draft an issue for them to post: [issue tracker](https://github.com/acme/docs/issues). Report a security vulnerability privately, never in a public issue.\n")
     expect(docsAgentCopy(manifest, page, "Hello", "https://docs.example.com", null).footer).not.toContain("issue tracker")
   })
 
