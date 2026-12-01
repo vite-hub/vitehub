@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
+import { useMediaQuery } from "@vueuse/core";
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 
 import type { DropdownMenuItem } from "@nuxt/ui";
@@ -37,6 +38,7 @@ const teamName = computed(() => team.value?.name ?? "This team");
 const apps = computed(() => account.value?.projects ?? []);
 const manage = computed(() => account.value ? canManageConsoleProjects(account.value) : false);
 const filter = ref("");
+const query = computed(() => filter.value.trim().toLowerCase());
 const failedAvatars = ref(new Set<string>());
 function markAvatarFailed(url: string | undefined) {
   if (url) failedAvatars.value.add(url);
@@ -56,10 +58,10 @@ const rows = computed(() => apps.value.map((app) => {
   };
 }));
 const shownRows = computed(() => {
-  const query = filter.value.trim().toLowerCase();
-  return query ? rows.value.filter(row => `${row.identity.name} ${row.identity.host}`.toLowerCase().includes(query)) : rows.value;
+  const match = query.value;
+  return match ? rows.value.filter(row => `${row.identity.name} ${row.identity.host}`.toLowerCase().includes(match)) : rows.value;
 });
-const firstName = computed(() => account.value?.user.name.split(/\s+/)[0] ?? "");
+const phone = useMediaQuery("(max-width: 639px)");
 const shared = ref(false);
 
 const unlinking = shallowRef<ConsoleAccountProject>();
@@ -94,9 +96,28 @@ async function copySiteEntry(app: ConsoleAccountProject): Promise<void> {
   else toast.error("Couldn't copy the link.");
 }
 
-function appActions(app: ConsoleAccountProject): DropdownMenuItem[][] {
+type AppRow = (typeof rows.value)[number];
+
+function commentsOf(row: AppRow): AppRow["comments"] {
+  return props.status[row.app.id] === "connected" ? row.comments : undefined;
+}
+
+function commentLabel(row: AppRow): string {
+  const open = commentsOf(row)?.open;
+  return open === undefined ? `Comment on ${row.identity.name}` : `Comment on ${row.identity.name}, ${open} open`;
+}
+
+function appActions(row: AppRow): DropdownMenuItem[][] {
+  const { app } = row;
+  const comments = commentsOf(row);
   const copy: DropdownMenuItem = { icon: "i-lucide-copy", label: app.publicKey === null ? "Copy site URL" : "Copy the /_vitehub link", onSelect: () => void copySiteEntry(app) };
-  return [[copy], ...(manage.value ? [[{ icon: "i-lucide-pencil", label: "Rename app", onSelect: () => askRename(app) }], [{ icon: "i-lucide-unlink", label: "Unlink app", color: "error" as const, onSelect: () => askUnlink(app) }]] : [])];
+  const open: DropdownMenuItem[] = phone.value
+    ? [
+        { icon: "i-lucide-external-link", label: "Visit", to: siteEntry(app), target: "_blank" },
+        ...(comments ? [{ icon: "i-lucide-message-square-plus", label: comments.open ? `Comment (${comments.open} open)` : "Comment", to: comments.url, target: "_blank" }] : []),
+      ]
+    : [];
+  return [[...open, copy], ...(manage.value ? [[{ icon: "i-lucide-pencil", label: "Rename app", onSelect: () => askRename(app) }], [{ icon: "i-lucide-unlink", label: "Unlink app", color: "error" as const, onSelect: () => askUnlink(app) }]] : [])];
 }
 
 const url = ref("");
@@ -110,11 +131,9 @@ const connected = computed(() => apps.value.some(app => app.publicKey === null |
 const checking = computed(() => apps.value.some(app => props.status[app.id] === "checking"));
 const setupApp = computed(() => apps.value.find(app => ["setup", "unconfigured", "unreachable"].includes(props.status[app.id] ?? "checking")));
 const steps = computed(() => [
-  { id: "account", done: true },
   { id: "link", done: linked.value },
   { id: "connect", done: connected.value },
 ] as const);
-const doneCount = computed(() => steps.value.filter(step => step.done).length);
 const active = computed(() => steps.value.find(step => !step.done)?.id);
 const doneKey = computed(() => `vitehub-console:setup-done:${account.value?.teamId ?? ""}`);
 const finished = ref(readFinished());
@@ -174,29 +193,23 @@ async function link(): Promise<void> {
 <template>
   <div class="grid gap-10" :class="{ 'max-w-2xl': !setupDone }">
     <header v-if="!setupDone" class="grid gap-1">
-      <div class="flex items-baseline justify-between gap-4">
-        <h2 class="text-xl font-semibold text-balance text-highlighted">{{ firstName ? `Welcome, ${firstName}` : "Welcome" }}</h2>
-        <span class="shrink-0 text-xs tabular-nums text-muted">{{ doneCount }} of {{ steps.length }} done</span>
-      </div>
-      <p class="text-sm text-pretty text-muted">
-        <template v-if="linked">One step left. When the app accepts its token, its Console opens here for everyone in {{ teamName }}.</template>
-        <template v-else-if="manage">{{ teamName }} is ready. Link an app to open its Console here, for everyone in the team, in any browser.</template>
-        <template v-else>{{ teamName }} has no apps yet. Ask an owner or admin of the team to link one. It then opens here for you.</template>
-      </p>
+      <h2 class="text-xl font-semibold text-balance text-highlighted">{{ linked ? "Connect your first app" : "Link your first app" }}</h2>
+      <p v-if="linked" class="text-sm text-pretty text-muted">When the app accepts its token, its Console opens here for everyone in {{ teamName }}.</p>
+      <p v-else-if="!manage" class="text-sm text-pretty text-muted">{{ teamName }} has no apps yet. Ask an owner or admin of the team to link one. It then opens here for you.</p>
     </header>
 
     <section v-if="setupDone" class="grid grid-cols-1 gap-4" aria-labelledby="vitehub-account-title">
-      <div class="flex items-center gap-2">
-        <ConsoleInput v-model="filter" type="search" icon="i-lucide-search" placeholder="Filter apps" aria-label="Filter apps" class="min-w-0 flex-1 sm:w-64 sm:flex-none" />
-        <Button v-if="manage" class="ms-auto" data-variant="solid" data-size="sm" @click="projects.linkOpen.value = true"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Link app</span></Button>
-      </div>
+      <Teleport v-if="manage" defer to="#vitehub-account-actions">
+        <Button data-variant="solid" data-size="sm" @click="projects.linkOpen.value = true"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Link app</span></Button>
+      </Teleport>
+      <ConsoleInput v-if="apps.length >= 8 || query" v-model="filter" type="search" icon="i-lucide-search" placeholder="Filter apps" aria-label="Filter apps" class="w-full sm:w-64" />
       <div v-if="shownRows.length" class="overflow-x-auto rounded-lg border border-default">
         <table class="vitehub-apps">
           <thead>
             <tr>
               <th scope="col">App</th>
               <th scope="col" class="max-sm:hidden">Last deploy</th>
-              <th scope="col">Status</th>
+              <th scope="col" class="max-sm:hidden">Status</th>
               <th scope="col"><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
@@ -207,8 +220,12 @@ async function link(): Promise<void> {
                 <a :href="accountProjectPath(row.app.id)" class="vitehub-apps__open" data-focus-inset @click="openApp($event, row.app.id)">
                   <ConsoleAppLogo :app="row.identity" class="vitehub-apps__logo" />
                   <span class="grid min-w-0">
-                    <span class="truncate font-medium text-highlighted">{{ row.identity.name }}</span>
-                    <span v-if="row.identity.host !== row.identity.name" class="truncate font-mono text-xs text-muted">{{ row.identity.host }}</span>
+                    <span class="font-medium text-highlighted" :class="row.identity.name === row.identity.host ? 'max-sm:wrap-anywhere sm:truncate' : 'truncate'">{{ row.identity.name }}</span>
+                    <span v-if="row.identity.host !== row.identity.name" class="font-mono text-xs text-muted max-sm:wrap-anywhere sm:truncate">{{ row.identity.host }}</span>
+                    <span class="inline-flex items-center gap-1.5 text-xs text-muted sm:hidden">
+                      <span class="vitehub-account-shell__dot" :data-status="status[row.app.id] ?? 'checking'" aria-hidden="true" />
+                      {{ accountAppStatusLabels[status[row.app.id] ?? "checking"] }}
+                    </span>
                   </span>
                 </a>
               </td>
@@ -226,7 +243,7 @@ async function link(): Promise<void> {
                 </span>
                 <span v-else class="text-dimmed">{{ status[row.app.id] === "connected" ? "No build recorded" : "" }}</span>
               </td>
-              <td class="whitespace-nowrap">
+              <td class="whitespace-nowrap max-sm:hidden">
                 <span class="inline-flex items-center gap-1.5 text-muted">
                   <span class="vitehub-account-shell__dot" :data-status="status[row.app.id] ?? 'checking'" aria-hidden="true" />
                   {{ accountAppStatusLabels[status[row.app.id] ?? "checking"] }}
@@ -234,28 +251,18 @@ async function link(): Promise<void> {
               </td>
               <td>
                 <span class="vitehub-apps__actions">
-                  <span class="vitehub-apps__hover">
-                    <ConsoleTooltip :text="`Open ${row.identity.host} with your tools`">
-                      <a data-slot="button" :aria-label="`Open ${row.identity.host} with your tools`" data-variant="ghost" data-size="sm" :href="siteEntry(row.app)" target="_blank" rel="noopener"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit</span></a>
+                  <span v-if="!phone" class="vitehub-apps__hover">
+                    <ConsoleTooltip v-if="commentsOf(row)" :text="commentLabel(row)">
+                      <a data-slot="button" data-size="sm" data-variant="ghost" :href="commentsOf(row)?.url" target="_blank" rel="noreferrer" :aria-label="commentLabel(row)">
+                        <Icon name="i-lucide-message-square-plus" data-slot="leadingIcon" />
+                        <span v-if="commentsOf(row)?.open" class="vitehub-apps__count">{{ commentsOf(row)?.open }}</span>
+                      </a>
                     </ConsoleTooltip>
-                    <UDropdownMenu :items="appActions(row.app)" :content="{ align: 'end' }">
-                      <Button :aria-label="`More actions for ${row.identity.name}`" data-variant="ghost" data-size="sm" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
-                    </UDropdownMenu>
+                    <a data-slot="button" data-size="sm" data-variant="ghost" :href="siteEntry(row.app)" target="_blank" rel="noopener" :aria-label="`Visit ${row.identity.host}`"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit</span></a>
                   </span>
-                  <a
-                    v-if="row.comments && status[row.app.id] === 'connected'"
-                    data-slot="button"
-                    :aria-label="row.comments.open === undefined ? `Comment on ${row.identity.name}` : `Comment on ${row.identity.name}, ${row.comments.open} open`"
-                    data-variant="outline"
-                    data-size="sm"
-                    :href="row.comments.url"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    <Icon name="i-lucide-message-square-plus" data-slot="leadingIcon" />
-                    <span class="max-sm:sr-only">Comment</span>
-                    <span v-if="row.comments.open" class="vitehub-apps__count">{{ row.comments.open }}</span>
-                  </a>
+                  <UDropdownMenu :items="appActions(row)" :content="{ align: 'end' }">
+                    <Button data-variant="ghost" data-size="sm" class="justify-center pointer-coarse:size-11" :aria-label="`More actions for ${row.identity.name}`"><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
+                  </UDropdownMenu>
                 </span>
               </td>
             </tr>
@@ -277,51 +284,45 @@ async function link(): Promise<void> {
 
     <section v-if="!setupDone" aria-label="Setup steps">
       <ol class="vitehub-account-steps">
-        <li class="vitehub-account-step" data-done>
+        <li class="vitehub-account-step" :data-done="steps[0].done || undefined" :data-active="active === 'link' || undefined" :aria-current="active === 'link' ? 'step' : undefined">
           <div class="vitehub-account-step__track" aria-hidden="true">
-            <span class="vitehub-account-step__mark"><Icon name="i-lucide-check" class="size-3.5" /></span>
+            <span class="vitehub-account-step__mark"><Icon v-if="steps[0].done" name="i-lucide-check" class="size-3.5" /><template v-else>1</template></span>
             <span class="vitehub-account-step__line" />
           </div>
           <div class="vitehub-account-step__body">
-            <h3 class="vitehub-account-step__title"><span class="sr-only">{{ stepLabel(0, true) }} </span>Create your account</h3>
-          </div>
-        </li>
-
-        <li class="vitehub-account-step" :data-done="steps[1].done || undefined" :data-active="active === 'link' || undefined" :aria-current="active === 'link' ? 'step' : undefined">
-          <div class="vitehub-account-step__track" aria-hidden="true">
-            <span class="vitehub-account-step__mark"><Icon v-if="steps[1].done" name="i-lucide-check" class="size-3.5" /><template v-else>2</template></span>
-            <span class="vitehub-account-step__line" />
-          </div>
-          <div class="vitehub-account-step__body">
-            <h3 class="vitehub-account-step__title"><span class="sr-only">{{ stepLabel(1, steps[1].done) }} </span>Link an app</h3>
-            <p v-if="!steps[1].done" class="vitehub-account-step__text">
-              <template v-if="manage">{{ kind === "site" ? "Enter the URL of the site you want to review. The Console then shows the script for its pages." : "Turn on the Console in your app and deploy it, then enter its URL." }}</template>
+            <h3 class="vitehub-account-step__title"><span class="sr-only">{{ stepLabel(0, steps[0].done) }} </span>{{ kind === "site" ? "Register your site" : "Add the Console to your config" }}</h3>
+            <p v-if="!steps[0].done" class="vitehub-account-step__text">
+              <template v-if="manage">{{ kind === "site" ? "Enter the URL of the site you want to review. The Console then shows the script for its pages." : "Deploy, then enter the app's URL." }}</template>
               <template v-else>Only owners and admins of {{ teamName }} link apps. Ask one of them to link yours.</template>
             </p>
             <template v-if="active === 'link' && manage">
-              <ConsoleAccountLinkKind v-model="kind" class="vitehub-account-step__wide sm:max-w-sm" />
-              <ConsoleCopyPrompt v-if="kind === 'app'" :prompt="linkPrompt" class="vitehub-account-step__wide">
-                <ConsoleAccountSnippet />
-              </ConsoleCopyPrompt>
-              <form class="vitehub-account-step__wide grid gap-1.5" @submit.prevent="link">
-                <div class="flex flex-wrap gap-2">
-                  <ConsoleInput v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" :aria-label="kind === 'site' ? 'Site URL' : 'App URL'" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="min-w-0 flex-1 basis-56" />
-                  <Button class="justify-center max-sm:w-full" data-variant="solid" data-size="sm" type="submit" :disabled="busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-link" data-slot="leadingIcon" /><span data-slot="label">{{ kind === 'site' ? 'Register site' : 'Link app' }}</span></Button>
-                </div>
-                <p v-if="problem" id="vitehub-home-link-problem" role="alert" class="text-[13px] text-error">{{ problem }}</p>
-              </form>
+              <div class="vitehub-account-step__wide grid gap-4">
+                <ConsoleAccountLinkKind v-model="kind" class="sm:max-w-sm" />
+                <ConsoleCopyPrompt v-if="kind === 'app'" :prompt="linkPrompt">
+                  <ConsoleAccountSnippet />
+                </ConsoleCopyPrompt>
+                <form class="grid gap-3" @submit.prevent="link">
+                  <div class="grid gap-1.5">
+                    <label for="vitehub-home-link-url" class="text-[13px] font-medium text-highlighted">{{ kind === 'site' ? 'Site URL' : 'App URL' }}</label>
+                    <ConsoleInput id="vitehub-home-link-url" v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="w-full" input-class="pointer-coarse:h-11" />
+                    <p v-if="problem" id="vitehub-home-link-problem" role="alert" class="text-[13px] text-error">{{ problem }}</p>
+                  </div>
+                  <Button data-variant="solid" data-size="sm" type="submit" class="justify-center justify-self-start max-sm:w-full pointer-coarse:h-11" :disabled="busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-link" data-slot="leadingIcon" /><span data-slot="label">{{ kind === 'site' ? 'Register site' : 'Link app' }}</span></Button>
+                </form>
+              </div>
             </template>
           </div>
         </li>
 
-        <li class="vitehub-account-step" :data-done="steps[2].done || undefined" :data-active="active === 'connect' || undefined" :aria-current="active === 'connect' ? 'step' : undefined">
+        <li class="vitehub-account-step" :data-done="steps[1].done || undefined" :data-active="active === 'connect' || undefined" :aria-current="active === 'connect' ? 'step' : undefined">
           <div class="vitehub-account-step__track" aria-hidden="true">
-            <span class="vitehub-account-step__mark"><Icon v-if="steps[2].done" name="i-lucide-check" class="size-3.5" /><template v-else>3</template></span>
+            <span class="vitehub-account-step__mark"><Icon v-if="steps[1].done" name="i-lucide-check" class="size-3.5" /><template v-else>2</template></span>
           </div>
           <div class="vitehub-account-step__body">
-            <h3 class="vitehub-account-step__title"><span class="sr-only">{{ stepLabel(2, steps[2].done) }} </span>Connect your app</h3>
-            <p v-if="!steps[2].done" class="vitehub-account-step__text">
+            <h3 class="vitehub-account-step__title"><span class="sr-only">{{ stepLabel(1, steps[1].done) }} </span>Connect your app</h3>
+            <p v-if="!steps[1].done" class="vitehub-account-step__text">
               <template v-if="active === 'connect' && checking">Checking the app…</template>
+              <template v-else-if="kind === 'site'">Add the Comments script to your pages.</template>
               <template v-else>Set one environment variable on the app, then redeploy.</template>
             </p>
             <Button v-if="active === 'connect' && setupApp" class="justify-self-start" data-variant="solid" data-size="sm" @click="openAccountProject(setupApp.id)"><Icon name="i-lucide-key-round" data-slot="leadingIcon" /><span data-slot="label">{{ status[setupApp.id] === 'setup' ? `Show the variable for ${name(setupApp)}` : `Open ${name(setupApp)}` }}</span></Button>
@@ -332,7 +333,7 @@ async function link(): Promise<void> {
 
       <div v-if="!shared" class="vitehub-account-invite">
         <Icon name="i-lucide-user-plus" class="vitehub-account-icon shrink-0 text-muted" aria-hidden="true" />
-        <p class="min-w-0 flex-1 text-[13px] leading-5 text-muted"><span class="font-medium text-highlighted">Invite your team.</span> Optional. People in {{ teamName }} open the same apps.</p>
+        <p class="min-w-0 flex-1 text-[13px] leading-5 text-muted"><span class="font-medium text-highlighted">Invite your team.</span> People in {{ teamName }} open the same apps.</p>
         <Button data-variant="outline" data-size="sm" @click="showConsoleAccountPage('team')"><span data-slot="label">Invite people</span></Button>
       </div>
     </section>
@@ -416,10 +417,24 @@ async function link(): Promise<void> {
   margin-top: 2rem;
 }
 
+@media (max-width: 639px) {
+  .vitehub-account-invite {
+    align-items: start;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .vitehub-account-invite > :last-child {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
+
 /* On a phone, the code and the form use the width under the step number too, so the open step has no rail. */
 @media (max-width: 639px) {
   .vitehub-account-step__wide {
     margin-inline-start: -2.5rem;
+    width: calc(100% + 2.5rem);
   }
 
   .vitehub-account-step[data-active] .vitehub-account-step__line {
@@ -457,7 +472,7 @@ async function link(): Promise<void> {
 /* Rows, not a table: one bordered list, a hairline between rows. Members and Settings use it too. */
 .vitehub-account-list {
   border: 1px solid var(--border);
-  border-radius: 0.625rem;
+  border-radius: 0.5rem;
   overflow: hidden;
 }
 
@@ -512,6 +527,12 @@ a.vitehub-account-list__row:hover {
   vertical-align: middle;
 }
 
+@media (max-width: 639px) {
+  .vitehub-apps td {
+    padding-block: 0.5rem;
+  }
+}
+
 .vitehub-apps tbody tr {
   position: relative;
 }
@@ -528,7 +549,6 @@ a.vitehub-account-list__row:hover {
   align-items: center;
   display: flex;
   gap: 0.625rem;
-  min-width: 9rem;
 }
 
 .vitehub-apps__open::after {
@@ -576,14 +596,13 @@ a.vitehub-account-list__row:hover {
   font-variant-numeric: tabular-nums;
 }
 
-/* Visit and the menu show on the row that the pointer or the focus is on. A touch screen always shows them. */
+/* Comment and Visit show on the row that the pointer or the focus is on. A touch screen always shows them. */
 @media (hover: hover) and (pointer: fine) {
   .vitehub-apps__hover {
     opacity: 0;
   }
 
-  .vitehub-apps tbody tr:hover .vitehub-apps__hover,
-  .vitehub-apps__hover:focus-within,
+  .vitehub-apps tbody tr:is(:hover, :focus-within) .vitehub-apps__hover,
   .vitehub-apps__hover:has([data-state="open"]) {
     opacity: 1;
   }

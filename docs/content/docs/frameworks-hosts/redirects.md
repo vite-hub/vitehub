@@ -70,7 +70,7 @@ With this config, `http://www.example.com/pricing/?plan=pro` gets one redirect t
 
 - `host` sends every other host, such as `www.example.com`, to `example.com`. Write the host name only, without `https://`.
 - `https: true` sends `http://` requests to `https://`.
-- `trailingSlash: 'remove'` sends `/pricing/` to `/pricing`. `'add'` does the opposite. It changes page paths only: `GET` and `HEAD` requests that are not under `/api/` or `/_` and have no file extension, so API clients and webhooks keep their paths.
+- `trailingSlash: 'remove'` sends `/pricing/` to `/pricing`. `'add'` does the opposite. It changes page paths only: `GET` and `HEAD` requests that are not under `/api/` or `/_` and have no file extension, so API clients and webhooks keep their paths. Node, Deno, and Cloudflare builds also apply the slash rule to [sitemap](/docs/frameworks-hosts/sitemap) page URLs.
 - `GET` and `HEAD` requests get `301`. Other methods get `308`, which keeps the method and the body.
 
 ## Requests that keep their address
@@ -78,6 +78,8 @@ With this config, `http://www.example.com/pricing/?plan=pro` gets one redirect t
 These requests keep their host and scheme:
 
 - `vite dev` and `nuxt dev`. They never redirect.
+- The prerender build, so a prerendered page such as `/about` holds the page and not a redirect.
+- Requests that the app sends to itself, such as `useFetch('/data')` during server rendering or `serverFetch('/data')` from a scheduled task. They keep their path too.
 - Local names, such as `localhost`, `app.localhost`, or a container name without a dot, and IP addresses, such as a health check to `10.0.0.5`.
 - Preview hosts: `*.workers.dev`, `*.pages.dev`, `*.vercel.app`, `*.netlify.app`, `*.deno.dev`, and `*.deno.net`.
 

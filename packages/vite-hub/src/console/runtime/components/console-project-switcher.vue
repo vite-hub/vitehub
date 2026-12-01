@@ -12,25 +12,18 @@ import ConsoleAppLogo from "./console-app-logo.vue";
 import Icon from "./console-icon.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
-// Only an `account` Console shows it, so it loads with the Better Auth client.
 const ConsoleAccountLink = defineAsyncComponent(() => import("./console-account-link.vue"));
 
-/**
- * The app tile of the sidebar: the logo of the open app, and its name and host when the sidebar is open. In an `account`
- * Console it opens the app switcher, as the organization switcher of Executor: a menu under the tile with every app of
- * the team, then All apps and Link app. An embedded Console has one app, so the tile only names it.
- */
 const props = defineProps<{ app: ConsoleAppIdentity }>();
 
 const projects = useConsoleProjects();
 const switcher = computed(() => projects.mode === "account");
-// Only owners and admins link apps.
 const manage = computed(() => projects.account.value ? canManageConsoleProjects(projects.account.value) : false);
 const current = computed(() => projects.current.value);
 
-const statusLabels: Partial<Record<ConsoleProjectStatus, string>> = {
-  "sign-in": "Sign-in needed",
-  unreachable: "Unreachable",
+const statusLabels: Partial<Record<ConsoleProjectStatus, { text: string, tone: "error" | "warning" }>> = {
+  "sign-in": { text: "Sign-in needed", tone: "warning" },
+  unreachable: { text: "Unreachable", tone: "error" },
 };
 
 function status(project: ConsoleLinkedProject): ConsoleProjectStatus {
@@ -71,7 +64,7 @@ function identityOf(item: DropdownMenuItem): ConsoleAppIdentity {
   return project ? consoleAppIdentity(project) : props.app;
 }
 
-function attention(item: DropdownMenuItem): string | undefined {
+function attention(item: DropdownMenuItem): { text: string, tone: "error" | "warning" } | undefined {
   const project = projectOf(item);
   return project ? statusLabels[status(project)] : undefined;
 }
@@ -84,7 +77,7 @@ const label = computed(() => `Switch app. Current: ${props.app.name}${props.app.
     v-if="switcher"
     :items="items"
     :content="{ side: 'bottom', align: 'start', sideOffset: 4 }"
-    :ui="{ content: consoleSidebarOpen ? 'vitehub-app-menu w-(--reka-dropdown-menu-trigger-width)' : 'vitehub-app-menu w-62', itemDescription: 'truncate' }"
+    :ui="{ content: consoleSidebarOpen ? 'vitehub-app-menu w-(--reka-dropdown-menu-trigger-width)' : 'vitehub-app-menu w-62', item: 'items-center pointer-coarse:min-h-11', itemLeadingIcon: 'mx-[3px]', itemDescription: 'grid text-xs text-dimmed' }"
     @update:open="onOpen"
   >
     <ConsoleTooltip text="Switch app" side="right" :side-offset="10" :disabled="consoleSidebarOpen">
@@ -101,11 +94,13 @@ const label = computed(() => `Switch app. Current: ${props.app.name}${props.app.
     <template #app-leading="{ item }">
       <ConsoleAppLogo :app="identityOf(item)" />
     </template>
+    <template #app-description="{ item }">
+      <span v-if="item.description" class="truncate">{{ item.description }}</span>
+      <span v-if="attention(item)" class="vitehub-app-menu__status" :data-tone="attention(item)?.tone">
+        <span class="vitehub-app-menu__dot" aria-hidden="true" />{{ attention(item)?.text }}
+      </span>
+    </template>
     <template #app-trailing="{ item }">
-      <ConsoleTooltip v-if="attention(item)" :text="attention(item)">
-        <span class="vitehub-app-menu__dot" aria-hidden="true" />
-      </ConsoleTooltip>
-      <span v-if="attention(item)" class="sr-only">{{ attention(item) }}</span>
       <span class="vitehub-app-menu__check">
         <template v-if="projectOf(item)?.id === current?.id">
           <Icon name="i-lucide-check" class="size-4 text-highlighted" aria-hidden="true" />
@@ -197,12 +192,39 @@ button.vitehub-app-tile:hover,
   }
 }
 
+.vitehub-app-menu__status {
+  align-items: center;
+  color: var(--vh-text-warning);
+  display: flex;
+  gap: 0.375rem;
+}
+
+.vitehub-app-menu__status[data-tone="error"] {
+  color: var(--vh-text-error);
+}
+
 .vitehub-app-menu__dot {
-  background: var(--ui-warning);
+  background: currentColor;
   border-radius: 999px;
-  display: block;
+  flex: none;
   height: 0.375rem;
   width: 0.375rem;
+}
+
+:root.dark .vitehub-app-menu {
+  background-image: linear-gradient(var(--ui-bg-elevated), var(--ui-bg-elevated));
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light):not(.dark) .vitehub-app-menu {
+    background-image: linear-gradient(var(--ui-bg-elevated), var(--ui-bg-elevated));
+  }
+}
+
+@media (pointer: coarse) {
+  .vitehub-app-tile {
+    height: 2.75rem;
+  }
 }
 
 .vitehub-app-menu__check {

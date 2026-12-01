@@ -11,6 +11,8 @@ import { requestConsole } from "../client/request";
 import { queryChoice, querySelection, queryText, useConsoleQuery } from "../client/route-query";
 import { consoleClockTime, exactTimestamps } from "../client/format";
 import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
+import { consoleFixPrompt } from "../client/prompts/problem";
+import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
@@ -24,10 +26,8 @@ import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{ logsBase: string; sectionsBase: string }>();
-// The rail's Search button and Cmd+K open the search of the page. Its API routes sit next to the sections route.
 const apiBase = props.sectionsBase.replace(/\/sections$/, "");
 const levelValues = ["all", "debug", "info", "warn", "error"] as const;
-// The view, search, level, and open event live in the URL, so a reload or a shared link opens the same view.
 const { entry: selectedId, level, q: text, view: mode } = useConsoleQuery({
   entry: querySelection(),
   level: queryChoice(levelValues, "all"),
@@ -43,7 +43,6 @@ function clearFilters(): void {
   text.value = "";
   level.value = "all";
 }
-// The row shows the day without the year; the title of the time shows the exact timestamp.
 const logDateFormat = new Intl.DateTimeFormat("en", { day: "numeric", month: "short" });
 function logDate(timestamp: string) {
   const time = Date.parse(timestamp);
@@ -83,7 +82,6 @@ const detailOpen = computed({
 });
 const structuredData = computed(() => JSON.stringify(selected.value?.data, null, 2));
 const cursor = ref<string>();
-// The first load starts on mount, so the page opens in its loading state instead of the empty state.
 const loading = ref(true);
 const error = ref<unknown>();
 const following = ref(false);
@@ -108,7 +106,6 @@ const levels = [
   { label: "Warn", value: "warn" },
   { label: "Error", value: "error" },
 ];
-/** The color of a level in the event list and in the event details. */
 const modeItems = [
   { label: "Explorer", value: "explorer" },
   { label: "Stream", value: "stream" },
@@ -132,6 +129,7 @@ const docs = computed(() => {
     return undefined;
   }
 });
+const fixPrompt = computed(() => diagnostic.value ? consoleFixPrompt({ code: diagnostic.value.code, fix: diagnostic.value.fix, docs: docs.value }) : undefined);
 function exactTitle(value: string): string | undefined {
   const exact = exactTimestamps(value);
   return exact && `${exact.local}\n${exact.utc}`;
@@ -358,17 +356,23 @@ onBeforeUnmount(() => {
                 {{ field(diagnostic.code ?? diagnostic.name) }}
               </p>
               <p v-if="diagnostic.why">{{ field(diagnostic.why) }}</p>
-              <p v-if="diagnostic.fix">
-                <span class="text-muted">Fix </span>{{ field(diagnostic.fix) }}
-              </p>
-              <a
-                v-if="docs"
-                :href="docs"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="text-primary underline"
-                >Documentation</a
-              >
+              <ConsoleCopyPrompt v-if="fixPrompt" :prompt="fixPrompt">
+                <p><span class="text-muted">Fix </span>{{ field(diagnostic.fix) }}</p>
+                <a :href="docs" target="_blank" rel="noopener noreferrer" class="text-primary underline">Documentation</a>
+              </ConsoleCopyPrompt>
+              <template v-else>
+                <p v-if="diagnostic.fix">
+                  <span class="text-muted">Fix </span>{{ field(diagnostic.fix) }}
+                </p>
+                <a
+                  v-if="docs"
+                  :href="docs"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="text-primary underline"
+                  >Documentation</a
+                >
+              </template>
             </div>
             <ConsoleSection :level="3" title="Structured data">
               <template #actions>

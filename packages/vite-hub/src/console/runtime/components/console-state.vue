@@ -14,33 +14,17 @@ import ConsoleDocsButton from "./console-docs-button.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
-/**
- * One Console state: an error, an empty list, or a primitive that is not configured.
- * - With `error`, it shows the why, the fix, the code, and one next step. A retry button appears only when `retry`
- *   is set and a retry can succeed. `401` asks to sign in again. A fix that only repeats the main button is left out.
- * - While the browser is offline, a failure to reach the server says so. When the browser is back online, a state with
- *   `retry` tries again once.
- * - Without `error`, it shows `title` and `description`, and links the setup guide of `section`.
- * - When the fix is a change to the app, or `prompt` is set, a Copy prompt for a coding agent comes first. The fix and
- *   the docs link move into its "Do it by hand" part.
- * A full state grows to fill its parent and centers in it. Put it in a flex column, such as the pane's scroll container
- * with `flex flex-col`, or it stays at the top of the pane.
- */
 const props = withDefaults(
   defineProps<{
-    /** Extra buttons, such as "Clear filters". They come after the main action. */
     actions?: ConsoleAction[];
-    /** An inline alert for sidebars and detail panels instead of a centered state. */
     compact?: boolean;
     description?: string;
-    /** A docs link for an empty state. Defaults to the setup guide of `section`. */
     docs?: string;
     error?: unknown;
     fix?: string;
     icon?: string;
     prompt?: string;
     retry?: () => unknown;
-    /** The Console section. An empty state links its setup guide. */
     section?: string;
     title: string;
   }>(),
@@ -64,8 +48,6 @@ const stateIcon = computed(() => {
   return props.icon ?? "i-lucide-inbox";
 });
 
-// A compact state takes the color of its status: red for a failure, amber for access that the person must fix by
-// signing in or asking for a role, and neutral for an empty or unconfigured state.
 const alertColor = computed(() => {
   if (!problem.value) return "neutral";
   return problem.value.action === "sign-in" || problem.value.status === 401 || problem.value.status === 403 ? "warning" : "error";
@@ -78,7 +60,6 @@ function reload(): void {
 const docsAction = computed<ConsoleAction | undefined>(() =>
   docsURL.value
     ? {
-        // A compact state sits in a narrow sidebar, so its docs link stays short enough to share a row.
         label: problem.value || prompt.value ? (props.compact ? "Docs" : "Read the docs") : "Get started",
         to: docsURL.value,
         target: "_blank",
@@ -95,9 +76,7 @@ const stateActions = computed<ConsoleAction[]>(() => {
   }
   else if (action === "reload") main.push({ label: "Reload", icon: "i-lucide-refresh-cw", onClick: reload });
   else if (action === "retry" && props.retry) main.push({ label: "Try again", icon: "i-lucide-refresh-cw", onClick: () => void props.retry?.() });
-  // A full state replaces the page, so its first button is the main action of the view. A compact state sits beside
-  // other content, so its first button is an outline button. Later buttons are ghost buttons.
-  const lead: Partial<ConsoleAction> = props.compact ? { variant: "outline", size: "xs" } : prompt.value ? { color: "neutral", variant: "outline" } : {};
+  const lead: Partial<ConsoleAction> = props.compact ? { variant: "outline", size: "xs" } : {};
   const rest: Partial<ConsoleAction> = props.compact ? { variant: "ghost", size: "xs" } : { variant: "ghost" };
   const first = main[0];
   const buttons: ConsoleAction[] = first ? [{ ...lead, ...first }] : [];
@@ -106,7 +85,6 @@ const stateActions = computed<ConsoleAction[]>(() => {
   return buttons;
 });
 
-// A fix that only names the main button, such as "Sign in again.", says the same thing twice. The button says it once.
 const fix = computed(() => {
   const text = problem.value ? problem.value.fix : props.fix;
   return text && text.replace(/\.$/, "") === stateActions.value[0]?.label ? undefined : text;

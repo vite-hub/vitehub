@@ -12,6 +12,7 @@ import { canManageConsoleProjects, useConsoleProjects } from "../client/project-
 import { loadConsoleNavigation, resolveConsoleSectionDetails, subscribeConsoleNavigation } from "../client/sections";
 import { consoleAddPrimitiveOpen } from "../client/sidebar";
 import { consoleUpdatePrompt } from "../client/prompts/empty";
+import { consoleUnlinkDocs, consoleUnlinkPrompt } from "../client/prompts/link";
 import { hostedCommentsInstallInstructions } from "../client/site-access";
 import { resolveConsoleRouteName } from "../console-route";
 import { consoleSectionGroupLabels, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
@@ -250,9 +251,9 @@ onBeforeUnmount(() => unsubscribe?.());
 
           <template v-else-if="section === 'danger' && link">
             <ConsoleSettingsCard title="Unlink app" :description="`Unlink ${app.name} for the whole team and permanently delete its hosted comments. The site keeps running.`" danger>
-              <template #footer>
-                <template v-if="link.keyVariable">After this, <code class="break-all">{{ link.keyVariable }}</code> stops working. Remove it from the app.</template>
-              </template>
+              <ConsoleCopyPrompt v-if="link.keyVariable" :prompt="consoleUnlinkPrompt(link.keyVariable)">
+                <p class="text-sm text-pretty text-muted">After unlinking, remove <code class="break-all">{{ link.keyVariable }}</code> from the host. Follow the <a class="text-primary underline" :href="consoleUnlinkDocs">unlink steps</a> to deploy without linking the app again.</p>
+              </ConsoleCopyPrompt>
               <template #action>
                 <Button data-variant="outline" data-size="sm" @click="unlinking = true"><Icon name="i-lucide-unlink" data-slot="leadingIcon" /><span data-slot="label">Unlink app</span></Button>
               </template>

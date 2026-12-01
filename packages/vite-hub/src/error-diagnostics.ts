@@ -1,5 +1,8 @@
 import { defineDiagnostics } from "nostics"
 
+/** The values that a top-level `vitehub()` option accepts, for `VITE_HUB_INVALID_OPTION`. */
+export type ViteHubOptionValueForm = "boolean" | "feature" | "object" | "off-or-object" | "string" | "string-or-function"
+
 const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
 }
@@ -124,6 +127,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_DOCKERFILE_NATIVE_PACKAGES_NOT_LINUX: {
       why: ({ os, packages }: { os: string, packages: string }) => `The build ran on ${os}, so these native packages in \`.output\` hold ${os} code: ${packages}. The Linux image of \`.output/Dockerfile\` cannot load them.`,
       fix: "Install dependencies and build the app in the Linux Node image for the target CPU. Use that same base for the generated Dockerfile with `docker build --build-arg VITEHUB_NODE_IMAGE=<image>`. Or set `docker: false` in `vitehub()` and use a Dockerfile with compatible build and runtime stages.",
+    },
+    VITE_HUB_EVENT_LOOP_WARNING_INVALID: {
+      why: ({ value }: { value: string }) => `\`node.eventLoopWarning.afterMs\` is ${value}, and must be a whole number of milliseconds of 100 or more.`,
+      fix: "Set `afterMs` to a whole number of milliseconds of 100 or more, such as 10000, or set `node.eventLoopWarning` to `false`.",
     },
     VITE_HUB_HEALTH_CHECK_DISABLED: {
       why: ({ check }: { check: string }) => `\`health.checks\` lists "${check}", but the app does not turn on \`${check}\` in \`vitehub()\`, so the health route has nothing to check.`,
@@ -572,6 +579,27 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_CONSOLE_NUMBER_REQUIRED: {
       why: "Enter a number.",
       fix: "Enter a number in the field before you save it.",
+    },
+    VITE_HUB_INVALID_OPTION: {
+      why: ({ form, key, value, where }: { form: ViteHubOptionValueForm, key: string, value: string, where: string }) => `\`${key}\` in ${where} is ${value}, but it must be ${
+        form === "feature" ? "`true`, `false`, or an object of options"
+        : form === "off-or-object" ? "`false` or an object of options"
+        : form === "boolean" ? "`true` or `false`"
+        : form === "object" ? "an object of options"
+        : form === "string" ? "a string"
+        : "a URL string or a function that returns one"
+      }.`,
+      fix: ({ form, key }: { form: ViteHubOptionValueForm, key: string, value: string, where: string }) => form === "feature"
+        ? `Pass an options object to configure \`${key}\`, or set \`${key}: false\` to turn it off. Use \`${key}: true\` only if the feature's requirements are met and a default is available for your host and mode. See https://vitehub.dev/docs/reference/config-options#vite-integration-options for the option's requirements.`
+        : form === "off-or-object"
+          ? `Pass an object to set the options of \`${key}\`, or set \`${key}: false\` to turn it off. The options of each key are listed in https://vitehub.dev/docs/reference/config-options#vite-integration-options.`
+          : form === "boolean"
+            ? `Set \`${key}: true\` or \`${key}: false\`.`
+            : form === "object"
+              ? `Pass an object to set the options of \`${key}\`, or remove \`${key}\`. The options of each key are listed in https://vitehub.dev/docs/reference/config-options#vite-integration-options.`
+              : form === "string"
+                ? `Set \`${key}\` to a string, such as \`${key}: "shop"\`, or remove it.`
+                : `Set \`${key}\` to the public URL of the app, such as \`${key}: "https://shop.example.com"\`, to a function that returns it, or remove it.`,
     },
     VITE_HUB_LOGS_FILTER_UNSUPPORTED: {
       why: ({ filter }: { filter: "level" | "service" | "text" }) => `The source does not support ${filter} filters.`,

@@ -161,7 +161,7 @@ What the name sets:
 
 In production, separate names and bindings do not guarantee separate databases:
 
-- For native D1, give `analytics` a distinct `cloudflare.databaseName`, such as `'app-analytics'`. Set the matching `cloudflare.databaseId` or provision that Definition to record its ID before building. Without either field, a named Definition can inherit the top-level D1 resource under its own binding. Setting either field stops inheritance of both. An active D1 binding takes precedence over `connection.url`.
+- For native D1, give `analytics` a distinct `cloudflare.databaseName`, such as `'app-analytics'`. Before deploying, set the matching `cloudflare.databaseId` or provision that Definition and build with its recorded ID. Without either field, a named Definition can inherit the top-level D1 resource under its own binding. Setting either field stops inheritance of both. An active D1 binding takes precedence over `connection.url`.
 - For libSQL, give each Definition its own `connection.url`. Without one, it uses `database.connection`. A libSQL URL does not override D1 over HTTP or an active D1 binding.
 - For Postgres, give each Definition its own `connection.url`, or its own `cloudflare.hyperdriveId` when using Hyperdrive. Without a URL or Hyperdrive, the Definitions read the same `PG*` variables.
 
@@ -197,11 +197,11 @@ A Vite app can keep Definitions in `src/` with `database: true`.
 | `cloudflare.readReplication` | `boolean` | No | Reads from [D1 read replicas](/docs/database/hosts#read-from-d1-replicas). Inherits `database.readReplication`. |
 
 ::details{summary="D1 resource inheritance and static analysis"}
+A Definition that owns a native D1 resource needs a nonblank database name at build time. The build can omit the ID until you provision the database and rebuild for deployment. For a native D1 binding, write the `cloudflare` block as a literal that ViteHub can read. An opaque expression, such as an identifier or a top-level spread, fails the Cloudflare build when no D1 HTTP or remote libSQL connection is known, even if the block would inherit. With such a connection, opaque Definitions work.
+
 - Without `cloudflare.databaseId` or `databaseName`, a Definition uses the top-level D1 resource. With either, it owns its resource and inherits no ID, name, or preview ID.
 - HTTP URL and token inherit per field. HTTP access needs both.
 - Without `cloudflare.binding`, a named Definition uses its per-name binding and the default one keeps the top-level binding. Binding names must be unique.
-- A Definition that owns a native resource needs a database name and either a configured or provisioned ID at build time.
-- For a native binding, write `cloudflare` as a literal. An opaque value fails the Cloudflare build unless a D1 HTTP or libSQL connection is known.
 - For a fully opaque Definition, set `database: { driver: 'cloudflare' }`, or ViteHub writes no native D1 output. An opaque Definition with its own resource uses HTTP or libSQL and gets no top-level provisioned IDs.
 - Provisioned IDs fill unset runtime env values. Provision State is read from the Vite root, even with `projectRoot`.
 ::
