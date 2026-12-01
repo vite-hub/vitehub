@@ -137,6 +137,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
       "nuxt-og-image",
       "nuxt-site-config",
       "@takumi-rs/core",
+      "@vite-hub/kit",
     ],
   },
   env: { ignoreDependencies: ["nuxt"] },
