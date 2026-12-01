@@ -150,7 +150,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   sandbox: { ignoreDependencies: ["@cloudflare/sandbox"] },
   schedule: { ignoreBinaries: ["systemd-analyze"] },
   ui: {
-    entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts"],
+    entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts", "registry/chat-app/index.ts"],
     ignoreBinaries: ["ffmpeg", "ffprobe"],
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [

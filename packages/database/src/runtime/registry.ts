@@ -10,16 +10,17 @@ import type { DatabaseD1Binding } from "./agent.ts"
 import type { AnyRelations } from "drizzle-orm"
 import type { DatabaseDialect, MergeDatabaseRelations, RuntimeDrizzleDatabase, RuntimePostgresDatabase, SchemaRelations } from "../types.ts"
 
-type DrizzleRuntimeDatabase<TSchema extends Record<string, unknown>, TDialect extends DatabaseDialect, TRelations extends AnyRelations> = TDialect extends "postgresql"
-  ? RuntimePostgresDatabase<TSchema, TRelations>
+type DrizzleRuntimeDatabase<TSchema extends Record<string, unknown>, TDialect extends DatabaseDialect, TRelations extends AnyRelations, TClient> = TDialect extends "postgresql"
+  ? RuntimePostgresDatabase<TSchema, TRelations, TClient>
   : RuntimeDrizzleDatabase<TSchema, TRelations>
 
 export interface RuntimeDatabaseEntry<
   TSchema extends Record<string, unknown>,
   TDialect extends DatabaseDialect = "sqlite",
   TRelations extends AnyRelations = SchemaRelations<TSchema>,
+  TClient = unknown,
 > {
-  db: DrizzleRuntimeDatabase<TSchema, TDialect, TRelations>
+  db: DrizzleRuntimeDatabase<TSchema, TDialect, TRelations, TClient>
   /** Every table of the schema, with the relations of the Definition, its Nuxt layers, and contributed tables. */
   relations: TRelations
   schema: TSchema
@@ -36,6 +37,8 @@ type RegisteredDatabaseDialect<Name extends keyof DatabaseRegistry> = DatabaseRe
   dialect: infer TDialect extends DatabaseDialect
 } ? TDialect : "sqlite"
 
+type RegisteredDatabaseClient<Name extends keyof DatabaseRegistry> = DatabaseRegistry[Name] extends { client: infer TClient } ? TClient : unknown
+
 /**
  * A registry entry sets `relations` to one relations object, or to a list of parts that merge like Nuxt layers, lowest
  * precedence first. The generated registry lists the parts of contributed tables and of each layer.
@@ -47,7 +50,7 @@ type RegisteredDatabaseRelations<Name extends keyof DatabaseRegistry> = Database
   : SchemaRelations<RegisteredDatabaseSchema<Name>>
 
 type RuntimeDatabaseRegistry = {
-  [Name in keyof DatabaseRegistry]: RuntimeDatabaseEntry<RegisteredDatabaseSchema<Name>, RegisteredDatabaseDialect<Name>, RegisteredDatabaseRelations<Name>>
+  [Name in keyof DatabaseRegistry]: RuntimeDatabaseEntry<RegisteredDatabaseSchema<Name>, RegisteredDatabaseDialect<Name>, RegisteredDatabaseRelations<Name>, RegisteredDatabaseClient<Name>>
 }
 
 type DefaultDatabaseEntry = RuntimeDatabaseRegistry extends { default: infer TEntry }
@@ -69,7 +72,7 @@ function deferred<T extends object>(resolve: () => T, bindMethods = false): T {
       const target = resolve()
       const value: unknown = Reflect.get(target, property, target)
       // A Drizzle method reads its own instance through `this`.
-      return bindMethods && typeof value === "function" ? value.bind(target) : value
+      return bindMethods && property !== "$client" && typeof value === "function" ? value.bind(target) : value
     },
     getOwnPropertyDescriptor: (_, property) => {
       const descriptor = Reflect.getOwnPropertyDescriptor(resolve(), property)
@@ -105,12 +108,17 @@ type DefaultDatabaseName = "default" extends keyof RuntimeDatabaseRegistry
   ? "default"
   : true extends IsUnion<keyof RuntimeDatabaseRegistry> ? never : keyof RuntimeDatabaseRegistry
 
+type SeedDatabase<TDatabase> = TDatabase extends { readonly $client: unknown }
+  ? Omit<TDatabase, "$client"> & { readonly $client: unknown }
+  : TDatabase
+
 /**
  * The default export of a seed file, which `vitehub seed` runs. Name the database for its tables:
  * `export default (async ({ db, schema }) => { ... }) satisfies DatabaseSeed<"analytics">`.
+ * A Postgres seed's raw client is `unknown` because the seed target, not the server driver, selects it.
  */
 export type DatabaseSeed<Name extends keyof RuntimeDatabaseLookup = "default"> = (
-  context: Pick<RuntimeDatabaseLookup[Name], "db" | "schema">,
+  context: { db: SeedDatabase<RuntimeDatabaseLookup[Name]["db"]>, schema: RuntimeDatabaseLookup[Name]["schema"] },
 ) => Promise<void> | void
 
 /** Returns the default or only Database without a name; unknown or ambiguous names throw with the available choices. */
