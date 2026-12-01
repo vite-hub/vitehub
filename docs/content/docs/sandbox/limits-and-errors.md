@@ -8,10 +8,11 @@ icon: i-lucide-circle-alert
 
 ## Timeouts
 
-- A timeout limits one attempt after the provider starts. It covers package setup, staging, and execution. Queueing, Sandbox startup, and retry delays can make the full `runSandboxTask()` call take longer.
+- A timeout limits one attempt after the provider starts. It covers staging and execution. Queueing, Sandbox startup, and retry delays can make the full `runSandboxTask()` call take longer.
+- The package install of a task with a `package.json` does not count against the timeout. It has its own limit of 5 minutes. An install that reaches it returns HTTP 504 with `SANDBOX_TASK_PREPARATION_TIMEOUT`. A later run of the same project can reuse its installed packages only in the same Sandbox, for example with a named Cloudflare `sandboxId`.
 - A task without a `timeout` stops after 5 minutes (`300_000` milliseconds) on Vercel and on Cloudflare.
 - A run that reaches its timeout returns HTTP 504 with `SANDBOX_TASK_TIMEOUT` on every provider.
-- On Vercel, the Sandbox session gets the task timeout plus 30 seconds. The session clock starts before Sandbox setup, so this extra time lets ViteHub end the run at the task timeout.
+- On Vercel, the Sandbox session gets the task timeout plus 30 seconds because its clock starts before Sandbox setup. For tasks that install packages, ViteHub asks for 5 more minutes. If the plan does not allow that extra time, ViteHub retries with less time for the install without lowering the task timeout. The plan limit can still end the session before the task finishes.
 
 | Provider | Default | Maximum task timeout |
 | --- | --- | --- |
