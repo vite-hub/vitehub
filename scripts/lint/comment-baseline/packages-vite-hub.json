@@ -91,7 +91,6 @@
   "packages/vite-hub/src/console/runtime/components/console-connection.ts": 3,
   "packages/vite-hub/src/console/runtime/components/console-content-heads.vue": 1,
   "packages/vite-hub/src/console/runtime/components/console-database-model.ts": 1,
-  "packages/vite-hub/src/console/runtime/components/console-database.vue": 12,
   "packages/vite-hub/src/console/runtime/components/console-definitions.vue": 21,
   "packages/vite-hub/src/console/runtime/components/console-document-dashboard.vue": 12,
   "packages/vite-hub/src/console/runtime/components/console-document-diff.vue": 4,
