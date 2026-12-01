@@ -1,7 +1,7 @@
 import type { ConsoleDatabaseEntry, ConsoleDatabaseInspection } from "../../console/internal.ts"
 import { asc, count, desc, getTableColumns, is, or, sql } from "drizzle-orm"
 import { DrizzleD1Database } from "drizzle-orm/d1"
-import { getTableConfig as getPgTableConfig, PgTable } from "drizzle-orm/pg-core"
+import { getTableConfig as getPgTableConfig, PgDate, PgTable, PgTimestamp } from "drizzle-orm/pg-core"
 import { getTableConfig as getSQLiteTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core"
 
 import { consoleHttpError } from "../../console/runtime/server/http-error.ts"
@@ -200,7 +200,11 @@ function cell(value: unknown): ConsoleDatabaseCell {
   if (typeof value === "number") return { kind: "number", value: String(value) }
   if (typeof value === "boolean") return { kind: "boolean", value: value ? "true" : "false" }
   if (typeof value === "bigint") return { kind: "bigint", value: String(value) }
-  if (isDateValue(value)) return { kind: "date", value: Date.prototype.toISOString.call(value) }
+  if (isDateValue(value)) {
+    return Number.isNaN(Date.prototype.getTime.call(value))
+      ? { kind: "text", value: "Invalid Date" }
+      : { kind: "date", value: Date.prototype.toISOString.call(value) }
+  }
   if (isUint8ArrayValue(value)) {
     const byteLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "byteLength")!.get!.call(value) as number
     const bytes = Uint8Array.prototype.subarray.call(value, 0, maximumBlobBytes)
@@ -351,7 +355,13 @@ export async function browseConsoleDatabase(query: ConsoleDatabaseQuery): Promis
     const databaseDriver = database.db
     const db = databaseDriver as SQLiteDatabase
     const table = entry.table as SQLiteTable
-    let rowsQuery = db.select().from(table).$dynamic()
+    const dateText = new Map(entry.columns
+      .filter(([, column]) => postgres && (is(column, PgTimestamp) || is(column, PgDate)))
+      .map(([key, column]) => [key, { alias: `${key}\u0000text`, field: sql<string | null>`cast(${column} as text)` }]))
+    let rowsQuery = db.select({
+      ...getTableColumns(table),
+      ...Object.fromEntries(Array.from(dateText.values(), ({ alias, field }) => [alias, field])),
+    }).from(table).$dynamic()
     let countQuery = db.select({ value: count() }).from(table).$dynamic()
     if (conditions) {
       rowsQuery = rowsQuery.where(conditions)
@@ -379,7 +389,15 @@ export async function browseConsoleDatabase(query: ConsoleDatabaseQuery): Promis
       }
       throw error
     })
-    rows = selectedRows
+    rows = selectedRows.map((row: Record<string, unknown>) => {
+      const result = { ...row }
+      for (const [key, { alias }] of dateText) {
+        const value = result[key]
+        if (isDateValue(value) && Number.isNaN(Date.prototype.getTime.call(value))) result[key] = result[alias]
+        delete result[alias]
+      }
+      return result
+    })
     total = totals[0]?.value ?? 0
   }
 
