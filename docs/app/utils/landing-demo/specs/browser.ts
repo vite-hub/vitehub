@@ -4,7 +4,7 @@ const spec: CodeResultSpec = {
   "key": "browser",
   "type": "code-result",
   "label": "Cloudflare · Browser Run",
-  "summary": "The page-html Browser renders https://example.com on Cloudflare. Switching to Node without configuring a Browser provider makes the same request fail with BROWSER_UNAVAILABLE.",
+  "summary": "The page-html Browser renders https://example.com on Cloudflare. The same request fails with BROWSER_UNAVAILABLE on a Node build with Browser turned off.",
   "files": [
     {
       "path": "server/browsers/page-html.ts",
@@ -52,7 +52,7 @@ const spec: CodeResultSpec = {
       "status": "unavailable",
       "tone": "err",
       "body": "BROWSER_UNAVAILABLE",
-      "note": "Switch to host: 'node' with no Browser provider. To run on Node, configure Chromium and use browser.open() instead of browser.content()."
+      "note": "Build with host: 'node' and browser: false. To run the same code on Node, set browser: true and provide Chromium."
     }
   ],
   "steps": [
