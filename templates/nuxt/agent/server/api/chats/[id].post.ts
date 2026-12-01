@@ -1,5 +1,4 @@
-import { createUIMessageStream, createUIMessageStreamResponse } from "ai"
-import type { UIMessage, UIMessageChunk } from "ai"
+import type { UIMessage } from "ai"
 import { defineEventHandler, getRouterParam, HTTPError, readValidatedBody } from "h3"
 import { streamAgentTrigger } from "vite-hub/agent"
 import { requireAuth } from "vite-hub/auth/server"
@@ -54,12 +53,8 @@ export default defineEventHandler(async (event) => {
         }
       }),
     })),
-  }, { output: "ui-message-stream" })
-  if (!(reply instanceof ReadableStream)) throw new HTTPError({ status: 500, message: "The assistant did not stream a reply." })
-
-  const stream = createUIMessageStream({
+  }, {
     originalMessages: messages,
-    execute: ({ writer }) => writer.merge(reply as ReadableStream<UIMessageChunk>),
     onFinish: async ({ messages }) => {
       const [error] = await kv.set(chatKey(user, id), {
         id,
@@ -71,5 +66,7 @@ export default defineEventHandler(async (event) => {
       if (error) throw error
     },
   })
-  return createUIMessageStreamResponse({ stream, headers: { "cache-control": "no-store", "x-accel-buffering": "no" } })
+  reply.headers.set("cache-control", "no-store")
+  reply.headers.set("x-accel-buffering", "no")
+  return reply
 })
