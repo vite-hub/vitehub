@@ -7,6 +7,7 @@ import { contentToBytes, isExcludedWorkspacePath, normalizeSafeWorkspacePath, no
 import { createWorkspaceGlobMatcher } from "../../core/glob.ts"
 import { workspaceStoreDiscard } from "../../storage/discard.ts"
 import { MemoryFS } from "../../storage/memory-fs.ts"
+import { replaceStorePath, type WorkspaceReplacement } from "../../storage/replacement.ts"
 import { createSnapshotFromEntries, diffSnapshots } from "../../storage/utils.ts"
 
 import type {
@@ -293,6 +294,35 @@ class CloudflareArtifactsWorkspaceStore implements WorkspaceStore {
     const normalized = normalizeSafeWorkspacePath(path)
     await this.#ensure()
     await this.#mutate(() => this.#fs!.promises.mkdir(this.#absolute(normalized), { recursive: options.recursive ?? true }))
+  }
+
+  async [replaceStorePath]({ path, directories, files, removeTree }: WorkspaceReplacement): Promise<void> {
+    await this.#ensure()
+    await this.#mutate(async () => {
+      const previous = this.#fs!
+      const metadata = this.#files
+      const staged = this.#staged
+      this.#fs = previous.fork()
+      this.#files = new Map(metadata)
+      try {
+        if (removeTree) {
+          this.#fs.deleteTree(this.#absolute(path))
+          for (const key of this.#files.keys()) {
+            if (key === path || key.startsWith(`${path}/`)) this.#files.delete(key)
+          }
+          for (const directory of directories) await this.#fs.promises.mkdir(this.#absolute(directory), { recursive: true })
+          this.#staged = true
+        }
+        for (const file of files) await this.#writeFile(file.path, file)
+        if (!files.length) await this.#writeFileMetadata()
+      }
+      catch (error) {
+        this.#fs = previous
+        this.#files = metadata
+        this.#staged = staged
+        throw error
+      }
+    })
   }
 
   async removeEmptyDirectory(path: string): Promise<void> {
