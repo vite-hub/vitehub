@@ -14,6 +14,7 @@ export const entrySources: Readonly<Record<string, string>> = {
   "./highlight": "src/highlight.ts",
   "./markdown": "src/markdown.ts",
   "./markdown-editor": "src/markdown-editor.ts",
+  "./message-parts": "src/message-parts.ts",
   "./motion": "src/motion.ts",
   "./motion/core": "src/motion-core.ts",
   "./nuxt": "src/nuxt.ts",
@@ -81,7 +82,7 @@ export function buildReport(packageRoot: string): ApiReport {
       exportedNames.add(exported.getName())
       const symbol = exported.flags & ts.SymbolFlags.Alias ? typeChecker.getAliasedSymbol(exported) : exported
       const declaration = symbol.valueDeclaration
-      if (!declaration) continue
+      if (!declaration || program.isSourceFileFromExternalLibrary(declaration.getSourceFile())) continue
       const fileName = declaration.getSourceFile().fileName
       if (!(ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name))
         && !(fileName.endsWith(".vue") && ts.isExportAssignment(declaration))) continue
