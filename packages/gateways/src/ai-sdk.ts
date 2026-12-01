@@ -37,7 +37,6 @@ const packages = {
 
 type ModelPackage = typeof packages[AiGatewayModelApi]
 
-/** The AI SDK provider package of one model API on one gateway. */
 function packageOf(gateway: AiGateway, api: AiGatewayModelApi): ModelPackage {
   return api === "chat" && Reflect.get(gateway, aiGatewayOpenAIChat) === true ? "@ai-sdk/openai" : packages[api]
 }
@@ -69,7 +68,6 @@ function headerRecord(route: AiGatewayModelRoute): Record<string, string> {
 
 const sdkChatFields = new Set(["messages", "tools", "tool_choice", "stream", "stream_options"])
 
-/** Keeps raw Chat Completions parameters that the compatible SDK used to send. */
 function openAIChatFetch(providerOptions: LanguageModelV4CallOptions["providerOptions"], fetch = globalThis.fetch): typeof fetch {
   const overrides = Object.entries(providerOptions?.openai ?? {}).filter(([key, value]) =>
     /^[a-z][a-z0-9_]*$/.test(key) && !sdkChatFields.has(key) && !(key === "logprobs" && typeof value === "number"),
@@ -86,9 +84,16 @@ type JsonFormat = Extract<NonNullable<LanguageModelV4CallOptions["responseFormat
 function withSchema(prompt: LanguageModelV4CallOptions["prompt"], schema: NonNullable<JsonFormat["schema"]>): LanguageModelV4CallOptions["prompt"] {
   const instruction = `Answer with a JSON object that matches this JSON schema:\n${JSON.stringify(schema)}`
   const [first, ...rest] = prompt
-  return first?.role === "system"
-    ? [{ ...first, content: `${first.content}\n\n${instruction}` }, ...rest]
-    : [{ content: instruction, role: "system" }, ...prompt]
+  if (first?.role === "system") return [{ ...first, content: `${first.content}\n\n${instruction}` }, ...rest]
+  const lastUser = prompt.findLastIndex(message => message.role === "user")
+  return prompt.map((message, index) => {
+    if (index !== lastUser || message.role !== "user") return message
+    const lastPart = message.content.at(-1)
+    const content = lastPart?.type === "text"
+      ? [...message.content.slice(0, -1), { ...lastPart, text: `${lastPart.text}\n\n${instruction}` }]
+      : [...message.content, { text: instruction, type: "text" as const }]
+    return { ...message, content }
+  })
 }
 
 async function createModel(name: string, modelId: string, api: AiGatewayModelApi, provider: ModelPackage, route: AiGatewayModelRoute, fetch?: typeof globalThis.fetch, structuredOutputs = false): Promise<LanguageModelV4> {
@@ -121,7 +126,6 @@ async function createModel(name: string, modelId: string, api: AiGatewayModelApi
         return await (fetch ?? globalThis.fetch)(input, { ...init, headers })
       } : fetch,
     })
-    // Chat Completions of `@ai-sdk/openai` ask for token counts in streamed responses by default.
     return api === "chat" ? openai.chat(modelId) : openai.responses(modelId)
   }
   const { createAnthropic } = await import("@ai-sdk/anthropic").catch(missingProvider(api, "@ai-sdk/anthropic"))
@@ -170,10 +174,6 @@ export function languageModel<const TRoutes extends AiGatewayRoute, const TApis 
     const fetch = nativeChat ? openAIChatFetch(providerOptions, options.fetch) : options.fetch
     return await createModel(gateway.name, id, api, provider, resolved, fetch, structuredOutputs)
   }
-  /**
-   * Keeps JSON mode on Chat, so optional fields work, and puts the schema in the system message, so the model knows the
-   * field names. The caller still validates the answer with its schema.
-   */
   function request(callOptions: LanguageModelV4CallOptions): LanguageModelV4CallOptions {
     const format = callOptions.responseFormat
     if (api !== "chat" || format?.type !== "json" || (structuredOutputs && !nativeChat)) return callOptions

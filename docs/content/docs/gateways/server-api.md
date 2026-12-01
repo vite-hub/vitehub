@@ -36,7 +36,7 @@ The default `api` is `'chat'` with an `openai-compatible` URL, else `'messages'`
 - The gateway rereads its URL, key, and headers per request, so a rotated key applies at once.
 - `languageModel()` reads `process.env`, like a direct `ask()` call. Pass `fetch` for a custom implementation.
 - Put `providerOptions` under the gateway name for compatible Chat (such as `{ openrouter: { ... } }`), `openai` for `openai()` Chat and Responses, and `anthropic` for Messages. Compatible Chat passes request fields to the gateway. `openai()` Chat reads native SDK options and still sends raw Chat Completions fields such as `parallel_tool_calls`. A raw field takes precedence over its SDK option.
-- Chat keeps JSON mode for schema output and sends the JSON schema in the system message, so the model knows the field names, `ask()` validates the result locally, and schemas with optional fields work. `emulate()` sends the schema as a structured output instead.
+- Chat keeps JSON mode for schema output. It adds the JSON schema to the system instructions if you supply them, or to the user message if you do not. `ask()` validates the result locally and accepts schemas with optional fields. `emulate()` sends the schema as a structured output instead.
 
 ## Get typed data from a model
 
