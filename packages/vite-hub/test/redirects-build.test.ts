@@ -15,6 +15,7 @@ const files = {
   "package.json": JSON.stringify({ name: "redirects-build", private: true, type: "module" }),
   "server/routes/__vitehub_fixture_ready.ts": "export default () => 'ok'\n",
   "server/routes/docs.ts": "export default () => 'docs'\n",
+  "server/routes/data.ts": "export default () => 'data'\n",
   "server/routes/api/name.get.ts": "export default () => ({ name: 'Nitro' })\n",
   "server/routes/api/notes.post.ts": "export default () => ({ ok: true })\n",
   "public/robots.txt": "User-agent: *\n",
@@ -44,6 +45,27 @@ describe("redirects in a built Node server", () => {
       // 127.0.0.1 keeps its host and scheme, and the path still becomes canonical.
       expect(await (await server.fetch("/docs", { redirect: "manual" })).text()).toBe("docs")
       expect(where(await server.fetch("/docs/", { redirect: "manual" }))).toEqual([301, `http://127.0.0.1:${server.port}/docs`])
+    }
+    finally {
+      server.close()
+    }
+  }, 180_000)
+
+  it("keeps in-process requests made while streaming the response", async () => {
+    const root = await build({ host: "node", redirects: { trailingSlash: "add" } }, {
+      "server/routes/report.ts": `import { serverFetch } from "nitro"
+        export default () => new Response(new ReadableStream({
+          async pull(controller) {
+            const response = await serverFetch("/data")
+            controller.enqueue(new TextEncoder().encode(await response.text()))
+            controller.close()
+          },
+        }, { highWaterMark: 0 }))`,
+    })
+    const server = await startBuiltServer(root, {})
+    try {
+      expect(await (await server.fetch("/report/", { redirect: "manual" })).text()).toBe("data")
+      expect(where(await server.fetch("/data", { redirect: "manual" }))).toEqual([301, `http://127.0.0.1:${server.port}/data/`])
     }
     finally {
       server.close()
@@ -88,6 +110,37 @@ describe("redirects on Cloudflare", () => {
       expect(await (await fetch("https://example.com/docs")).text()).toBe("docs")
       expect(await (await fetch("https://example.com/api/name")).json()).toEqual({ name: "Nitro" })
       expect(await (await fetch("https://redirects-build.acme.workers.dev/docs")).text()).toBe("docs")
+    }
+    finally {
+      await worker.dispose()
+    }
+  }, 300_000)
+
+  it("keeps in-process requests after an await without Node compatibility", async () => {
+    const root = await build({ host: "cloudflare", redirects: { trailingSlash: "add" } }, {
+      "server/routes/report.ts": `import { serverFetch } from "nitro"
+        export default async () => {
+          await Promise.resolve()
+          return await serverFetch("/data")
+        }`,
+    }, { cloudflare: { wrangler: { compatibility_flags: ["no_nodejs_compat"] } } })
+    const server = join(root, ".output/server")
+    const wrangler = JSON.parse(await readFile(join(server, "wrangler.json"), "utf8")) as { compatibility_flags: string[] }
+    expect(wrangler.compatibility_flags).toContain("no_nodejs_compat")
+    expect(wrangler.compatibility_flags).not.toContain("nodejs_compat")
+    const modules = (await readdir(server, { recursive: true })).filter(file => file.endsWith(".mjs"))
+    const worker = new Miniflare({
+      compatibilityDate: "2026-04-20",
+      compatibilityFlags: wrangler.compatibility_flags,
+      modules: ["index.mjs", ...modules.filter(file => file !== "index.mjs")].map(file => ({ path: join(server, file), type: "ESModule" as const })),
+      modulesRoot: server,
+    })
+    try {
+      const report = await worker.dispatchFetch("https://example.com/report/", { redirect: "manual" })
+      expect(report.status).toBe(200)
+      expect(await report.text()).toBe("data")
+      const visitor = await worker.dispatchFetch("https://example.com/data", { redirect: "manual" })
+      expect([visitor.status, visitor.headers.get("location")]).toEqual([301, "https://example.com/data/"])
     }
     finally {
       await worker.dispose()

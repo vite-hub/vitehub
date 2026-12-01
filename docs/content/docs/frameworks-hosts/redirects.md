@@ -79,7 +79,7 @@ These requests keep their host and scheme:
 
 - `vite dev` and `nuxt dev`. They never redirect.
 - The prerender build, so a prerendered page such as `/about` holds the page and not a redirect.
-- Requests that the app sends to itself while it answers a request, such as `useFetch('/data')` during server rendering. They keep their path too.
+- Requests that the app sends to itself, such as `useFetch('/data')` during server rendering or `serverFetch('/data')` from a scheduled task. They keep their path too.
 - Local names, such as `localhost`, `app.localhost`, or a container name without a dot, and IP addresses, such as a health check to `10.0.0.5`.
 - Preview hosts: `*.workers.dev`, `*.pages.dev`, `*.vercel.app`, `*.netlify.app`, `*.deno.dev`, and `*.deno.net`.
 
