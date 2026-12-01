@@ -205,7 +205,7 @@ ViteHub generates the message ID; an `id` option returns `QUEUE_UNSUPPORTED_OPTI
 
 `deferQueue()` does not wait for provider acceptance. It schedules enqueue work through the current request's `waitUntil`, logs dispatch failures, and calls the Queue Definition's `onDispatchError` hook when present.
 
-One attempt runs for at most `timeout` (`defineQueue({ timeout: "30s", handler })`, default `"15 minutes"`). At the limit `job.signal` aborts and the attempt fails with `QUEUE_JOB_TIMEOUT`, so the job retries and the next job gets the slot. A handler that ignores the signal keeps running and can overlap its retry. Pass `signal` to `fetch()` and other calls.
+Set ViteHub's limit for one attempt with `defineQueue({ timeout: "30s", handler })` (default `"15 minutes"`). When ViteHub enforces the limit, `job.signal` aborts and the attempt fails with `QUEUE_JOB_TIMEOUT`, freeing its slot and applying the provider's retry policy. A Vercel function or Cloudflare batch can reach its host limit first, with no abort notification or `QUEUE_JOB_TIMEOUT`. Choose a shorter timeout that leaves time for setup, other messages in the batch, and retry handling. A handler that ignores the signal keeps running and can overlap its retry. Pass `signal` to `fetch()` and other calls.
 
 Providers, the local one included, can retry failed delivery, so handlers must tolerate another invocation after a partial side effect. ViteHub does not expose an exactly-once delivery guarantee. Vercel sends an idempotency key, using the generated message ID by default; pass a stable application key when repeated enqueue attempts should share one key. Cloudflare does not accept `idempotencyKey`, so protect non-repeatable side effects inside the handler.
 
