@@ -8,7 +8,7 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/api/settings.get.ts",
-      "code": "import { defineEventHandler } from 'h3'\nimport { kv } from 'vite-hub/kv'\n\n// Read the value saved under \"settings\"\nexport default defineEventHandler(async () => {\n  const [error, settings] = await kv.get('settings')\n  if (error) throw error\n  return settings\n})"
+      "code": "import { defineEventHandler } from 'h3'\nimport { kv } from 'vite-hub/kv'\n\n// Read the value saved under \"settings\"\nexport default defineEventHandler(async () => {\n  const [error, settings] = await kv.get('settings')\n  if (error) throw error\n  return Response.json(settings)\n})"
     },
     {
       "path": "server/api/settings.put.ts",
@@ -26,7 +26,7 @@ const spec: CodeResultSpec = {
       "lines": [
         "const [error, settings] = await kv.get('settings')",
         "if (error) throw error",
-        "return settings"
+        "return Response.json(settings)"
       ]
     },
     {

@@ -66,7 +66,7 @@ import { kv } from 'vite-hub/kv'
 export default defineEventHandler(async () => {
   const [error, settings] = await kv.get('settings')
   if (error) throw error
-  return settings
+  return Response.json(settings)
 })
 ```
 

@@ -11,6 +11,8 @@ icon: i-lucide-list-ordered
   :landing-demo{name="queue"}
 ::
 
+Playback shortens the 10-minute reminder delay and simulates a failure on Ben's first attempt. The sample consumer logs the payload instead of sending email.
+
 ::code-tree{feature="queue"}
 ```ts [server/api/signup.post.ts]
 import { defineEventHandler, readValidatedBody } from 'h3'

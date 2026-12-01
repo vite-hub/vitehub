@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { toRawMarkdown } from "@vite-hub/docs/server";
 import { describe, expect, it } from "vitest";
 import { MAX_DEMO_MS, MAX_DEMO_TABS, demoState, demoTabs, landingDemos, lastStepAt, rowAt, rowStates } from "../app/utils/landing-demo";
 import type { DemoStep, ResultRow, RowPatch } from "../app/utils/landing-demo";
-import { queuePlan } from "../app/utils/landing-demo/queue";
+import { queueFrame, queuePlan } from "../app/utils/landing-demo/queue";
+import { expandLandingDemos } from "../modules/vitehub-docs/landing-demo-markdown";
 
 const docsRoot = resolve(import.meta.dirname, "../content/docs");
 const keys = Object.keys(landingDemos) as (keyof typeof landingDemos)[];
@@ -29,6 +31,28 @@ describe("landing demos", () => {
 
   it.each(keys)("%s: shows at most 3 file tabs", (key) => {
     expect(demoTabs(landingDemos[key]).tabs.length).toBeLessThanOrEqual(MAX_DEMO_TABS);
+  });
+
+  it.each(keys)("%s: omits the demo directive from plain Markdown", (key) => {
+    expect(toRawMarkdown(expandLandingDemos(pageOf(key)))).not.toContain(":landing-demo");
+  });
+
+  it("includes both Sync files in plain Markdown", () => {
+    const raw = toRawMarkdown(expandLandingDemos(pageOf("sync")));
+    for (const { code } of landingDemos.sync.files) expect(raw).toContain(code);
+  });
+
+  it("highlights the delayed send when the reminder route replies", () => {
+    const spec = landingDemos.queue;
+    const plan = queuePlan(spec);
+    const reminder = plan.jobs.find((job) => spec.routes[job.route]?.path === "POST /api/reminder")!;
+    const { at, tabs } = demoTabs(spec);
+    const [tab, line] = at[queueFrame(spec, plan, reminder.req).lines[0]!]!;
+    expect(tabs[tab]).toMatchObject({ kind: "file", path: "server/api/reminder.post.ts" });
+    expect(spec.files[tab]?.code.split("\n")[line]).toContain("{ delay: '10m' }");
+    const visit = plan.visits.find(({ job }) => job === reminder)!;
+    expect(visit.ready).toBeGreaterThan(visit.entry);
+    expect(queueFrame(spec, plan, visit.ready - 1).jobs[plan.jobs.indexOf(reminder)]?.state).toBe("waiting");
   });
 
   it.each(keys)("%s: lights only lines of the page's code", (key) => {
