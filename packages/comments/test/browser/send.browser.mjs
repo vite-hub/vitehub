@@ -77,7 +77,7 @@ test("Send in the ViteHub pill walks every state", { timeout: 180_000 }, async (
   }
   const waitState = (page, value, reason) => page.waitForFunction(([value, reason]) => {
     const element = document.querySelector("vitehub-tool").shadowRoot?.querySelector("[data-slot='comment-send']")
-    return element?.dataset.state === value && (reason === undefined || element.dataset.reason === reason)
+    return element?.dataset.status === value && (reason === undefined || element.dataset.reason === reason)
   }, [value, reason], { timeout: 10_000 })
 
   const ana = await open("ana")
