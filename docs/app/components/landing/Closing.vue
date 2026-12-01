@@ -1,88 +1,63 @@
 <script setup lang="ts">
-import { NuxtLink } from "#components";
-import { closingFacts, closingHosts } from "./content";
-
-const hostNames = closingHosts.map((host) => host.name).join(", ");
+import { closing } from "./content";
 </script>
 
 <template>
-  <section class="bg-default">
-    <div class="mx-auto max-w-[90rem] px-4 py-16 sm:px-8 sm:py-20 lg:px-12 lg:py-24">
-      <div class="flex flex-col items-center text-center">
-        <h2 class="max-w-[16ch] text-4xl/10 font-semibold tracking-[-0.04em] text-highlighted text-balance sm:text-5xl/12 lg:text-6xl/14">
-          Ship the server part with your Vite app.
+  <section class="bg-default" aria-labelledby="closing-title">
+    <div class="mx-auto grid max-w-[78rem] items-start gap-6 px-4 py-16 sm:px-8 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-16 lg:py-20">
+      <div class="grid gap-3">
+        <h2 id="closing-title" class="max-w-[12em] text-[1.625rem]/[1.15] font-semibold tracking-[-0.02em] text-highlighted text-balance sm:text-[2rem]/[1.15]">
+          {{ closing.title }}
         </h2>
-
-        <div class="mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm">
-          <UButton
-            to="/docs/getting-started/first-server-primitive"
-            label="Build your first primitive"
-            trailing-icon="i-lucide-arrow-right"
-          />
-          <NuxtLink
-            to="/docs/getting-started/first-agent"
-            class="inline-flex min-h-10 items-center gap-1.5 text-muted transition-colors hover:text-highlighted"
-          >
-            Build your first Agent
-            <UIcon name="i-lucide-arrow-up-right" class="size-3.5" aria-hidden="true" />
-          </NuxtLink>
-        </div>
+        <p class="font-mono text-xs/[1.6] text-muted">
+          {{ closing.release }} ·
+          <NuxtLink :to="closing.license.to" class="closing-link">{{ closing.license.label }}</NuxtLink> ·
+          <NuxtLink :to="closing.matrix.to" class="closing-link">{{ closing.matrix.label }}</NuxtLink>
+        </p>
       </div>
-
-      <ul class="closing-facts mt-12 grid sm:grid-cols-2 lg:mt-16 lg:grid-cols-4" aria-label="Before you start">
-        <li v-for="fact in closingFacts" :key="fact.id" class="min-w-0">
-          <component
-            :is="'to' in fact ? NuxtLink : 'div'"
-            v-bind="'to' in fact ? { to: fact.to } : {}"
-            class="closing-fact"
-            :class="{ 'is-link': 'to' in fact }"
-          >
-            <UIcon name="i-lucide-check" class="size-4 shrink-0 text-muted" aria-hidden="true" />
-            <span>{{ fact.label }}</span>
-            <span v-if="fact.id === 'hosts'" class="flex items-center gap-2 text-muted">
-              <UIcon v-for="host in closingHosts" :key="host.name" :name="host.icon" class="size-4" aria-hidden="true" />
-              <span class="sr-only">{{ hostNames }}</span>
-            </span>
-            <UIcon v-if="'to' in fact" name="i-lucide-arrow-up-right" class="closing-arrow ml-auto size-3.5 shrink-0" aria-hidden="true" />
-          </component>
-        </li>
-      </ul>
+      <nav class="closing-links grid sm:grid-cols-2" :aria-label="closing.title">
+        <NuxtLink v-for="link in closing.links" :key="link.to" :to="link.to" data-focus-inset class="closing-card group">
+          {{ link.label }}
+          <UIcon name="i-lucide-arrow-right" class="size-3.5 text-muted" aria-hidden="true" />
+        </NuxtLink>
+      </nav>
     </div>
   </section>
 </template>
 
 <style scoped>
-.closing-facts {
+.closing-link {
+  color: var(--ui-text-highlighted);
+  text-decoration: underline;
+  text-decoration-color: var(--ui-border-accented);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 150ms ease;
+}
+
+.closing-links {
   border-top: 1px solid var(--ui-border);
   border-left: 1px solid var(--ui-border);
 }
 
-.closing-fact {
+.closing-card {
   display: flex;
-  height: 100%;
-  min-height: 3.5rem;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.5rem;
+  padding: 1rem;
   border-right: 1px solid var(--ui-border);
   border-bottom: 1px solid var(--ui-border);
-  padding: 0.75rem 1.25rem;
   color: var(--ui-text-highlighted);
-  font-size: 0.875rem;
-  transition: background-color 200ms ease;
-}
-
-.closing-arrow {
-  color: var(--ui-text-muted);
-  transition: color 180ms ease;
+  font-weight: 500;
+  transition: background-color 150ms ease;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .closing-fact.is-link:hover {
-    background: color-mix(in srgb, var(--ui-bg-muted) 45%, transparent);
+  .closing-link:hover {
+    text-decoration-color: currentcolor;
   }
 
-  .closing-fact.is-link:hover .closing-arrow {
-    color: var(--ui-text-highlighted);
+  .closing-card:hover {
+    background: var(--ui-bg-elevated);
   }
 }
 </style>
