@@ -77,13 +77,10 @@ function move(index: number, step: number) {
             <span :key="activeNote.file" class="min-w-0 truncate">{{ activeNote.file }}</span>
           </Transition>
           <NuxtLink :to="activeNote.doc.to" class="ml-auto inline-flex shrink-0 items-center gap-1.5 transition-colors hover:text-highlighted">
-            <Transition name="agent-swap" mode="out-in">
-              <span :key="activeNote.doc.label">{{ activeNote.doc.label }} docs</span>
-            </Transition>
+            <span :key="activeNote.doc.label" class="agent-doc-label">{{ activeNote.doc.label }} docs</span>
             <UIcon name="i-lucide-arrow-right" class="size-3.5" aria-hidden="true" />
           </NuxtLink>
         </div>
-        <!-- Both files share one grid cell, so the frame keeps the longer file's height and a switch crossfades in place. -->
         <div id="agent-code" class="agent-code grid bg-muted">
           <pre
             v-for="file in files"
@@ -128,7 +125,6 @@ function move(index: number, step: number) {
   }
 }
 
-/* Blue marks focus only, so the picked note and its lines use the selected-item surface and a highlighted bar. */
 .agent-note[aria-pressed="true"] {
   background: var(--ui-bg-elevated);
   color: var(--ui-text-highlighted);
@@ -139,7 +135,6 @@ function move(index: number, step: number) {
   color: var(--ui-text-muted);
 }
 
-/* The hidden file fades out first and then leaves the accessibility tree; the shown file fades in at once. */
 .agent-file {
   visibility: hidden;
   opacity: 0;
@@ -165,31 +160,26 @@ function move(index: number, step: number) {
   box-shadow: inset 2px 0 0 var(--ui-text-highlighted);
 }
 
-/* The lines that the note does not mention step back, so the eye lands on the lit ones. */
-.agent-line-text {
-  transition: opacity 200ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-.agent-line:not(.is-lit) .agent-line-text {
-  opacity: 0.55;
-}
-
 .agent-swap-enter-active {
-  transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1), transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
+  transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 .agent-swap-leave-active {
-  transition: opacity 100ms ease-out, transform 100ms ease-out;
+  transition: opacity 100ms ease-out;
 }
 
-.agent-swap-enter-from {
-  opacity: 0;
-  transform: translateY(0.25rem);
-}
-
+.agent-swap-enter-from,
 .agent-swap-leave-to {
   opacity: 0;
-  transform: translateY(-0.25rem);
+}
+
+.agent-doc-label {
+  animation: agent-doc-fade-in 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@keyframes agent-doc-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .agent-line-number {
@@ -201,7 +191,6 @@ function move(index: number, step: number) {
   user-select: none;
 }
 
-/* A long line wraps under its own indent, so the frame never scrolls sideways. */
 .agent-line-text {
   min-width: 0;
   padding-left: 4ch;
@@ -227,10 +216,13 @@ function move(index: number, step: number) {
   .agent-note,
   .agent-file,
   .agent-line,
-  .agent-line-text,
   .agent-swap-enter-active,
   .agent-swap-leave-active {
     transition: none;
+  }
+
+  .agent-doc-label {
+    animation: none;
   }
 }
 </style>
