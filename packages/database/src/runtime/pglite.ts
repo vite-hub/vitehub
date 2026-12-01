@@ -117,7 +117,7 @@ function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelation
   }
 }
 
-export type DevPostgresDriver = "node-postgres" | "postgres"
+export type DevPostgresDriver = "drizzle-postgres" | "node-postgres" | "postgres"
 
 export type CreateDevPostgresDatabase = <TSchema extends Record<string, unknown>, TRelations extends AnyRelations>(
   definition: PostgresDatabaseDefinition<TSchema, TRelations>,

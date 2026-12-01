@@ -1,3 +1,4 @@
+import frontmatter from "comark/plugins/frontmatter"
 import { comarkContent, memory, type ContentPlugin } from "comark-content"
 import sqlite from "comark-content/database/sqlite-node"
 import json from "comark-content/plugins/json"
@@ -104,6 +105,56 @@ describe("contentSource", () => {
       markdown: { plugins: [{ name: "alert", post: state => { state.tree.nodes = [["p", {}, "Custom callout"]] } }] },
     })
     expect((await custom.get("/"))?.nodes).toEqual(expect.arrayContaining([["p", {}, "Custom callout"]]))
+  })
+
+  it("renders empty frontmatter after a byte order mark", async () => {
+    const markdown = "\uFEFF---\r\n---\r\n\r\n---\r\n\r\n# Rule\r\n"
+    const source = { keys: () => ["index.markdown"], getItem: () => markdown, getItemRaw: () => markdown }
+    const content = defineContent({ source, markdown: { preset: false }, logger: false })
+    try {
+      expect((await content.get("/"))?.nodes).toEqual([["hr", {}], ["h1", { id: "rule" }, "Rule"]])
+    } finally {
+      await content.dispose()
+    }
+  })
+
+  it("normalizes empty frontmatter with default plugins off only when explicitly registered", async () => {
+    const markdown = "---\n---\n\n# Rule\n"
+    const source = { keys: () => ["index.md"], getItem: () => markdown, getItemRaw: () => markdown }
+    const content = defineContent({ source, markdown: { preset: false, registerDefaultPlugins: false }, logger: false })
+    const withFrontmatter = defineContent({ source, markdown: { preset: false, registerDefaultPlugins: false, plugins: [frontmatter()] }, logger: false })
+    try {
+      expect((await content.get("/"))?.nodes).toEqual([["hr", {}], ["hr", {}], ["h1", { id: "rule" }, "Rule"]])
+      expect((await withFrontmatter.get("/"))?.nodes).toEqual([["h1", { id: "rule" }, "Rule"]])
+    } finally {
+      await content.dispose()
+      await withFrontmatter.dispose()
+    }
+  })
+
+  it("renders empty frontmatter containing a blank line", async () => {
+    const markdown = "---\n\n---\n\n# Rule\n"
+    const source = { keys: () => ["index.md"], getItem: () => markdown, getItemRaw: () => markdown }
+    const content = defineContent({ source, markdown: { preset: false }, logger: false })
+    try {
+      expect((await content.get("/"))?.nodes).toEqual([["h1", { id: "rule" }, "Rule"]])
+    } finally {
+      await content.dispose()
+    }
+  })
+
+  it("gives custom parsers the original text", async () => {
+    const text = "---\n---\n\nBody\n"
+    const source = { keys: () => ["custom.txt"], getItem: () => text, getItemRaw: () => text }
+    const plugin = testPlugin("custom-parser", context => {
+      context.addParser([".md", ".txt"], async ({ read }) => ({ data: { text: await read() } }))
+    })
+    const content = defineContent({ source, plugins: [plugin], logger: false })
+    try {
+      expect((await content.get("/custom"))?.data).toEqual({ text })
+    } finally {
+      await content.dispose()
+    }
   })
 
   it("parses with the caller's plugins alone when the preset is off", async () => {
@@ -1106,6 +1157,32 @@ describe("renderContentHtml", () => {
     expect(html).toContain("<h1 id=\"launch\">Launch</h1>")
     expect(html).not.toContain("Ada")
     expect(await renderContentHtml((await content.get("/review"))!)).toContain("Ada")
+  })
+
+  it("reparses empty frontmatter cached under the previous parser version", async () => {
+    const driver = memory()
+    const legacyDriver = {
+      getItem: (key: string) => driver.getItem(`vitehub-content-v2:${key}`, {}),
+      setItem: (key: string, value: string) => driver.setItem?.(`vitehub-content-v2:${key}`, value, {}),
+      async getKeys(base: string) {
+        return (await driver.getKeys(`vitehub-content-v2:${base}`, {})).map(key => key.slice("vitehub-content-v2:".length))
+      },
+    }
+    const markdown = "---\n---\n\n# Rule\n"
+    const source = { keys: () => ["index.md"], getItem: () => markdown, getItemRaw: () => markdown }
+    const legacy = comarkContent("default", { cache: { driver: legacyDriver }, source })
+    try {
+      expect((await legacy.get("/"))?.nodes).toEqual([["hr", {}], ["hr", {}], ["h1", { id: "rule" }, "Rule"]])
+    } finally {
+      await legacy.dispose()
+    }
+
+    const content = defineContent({ source, cache: { driver }, markdown: { preset: false }, logger: false })
+    try {
+      expect((await content.get("/"))?.nodes).toEqual([["h1", { id: "rule" }, "Rule"]])
+    } finally {
+      await content.dispose()
+    }
   })
 
   it("reparses documents cached before the properties box became opt-in", async () => {
