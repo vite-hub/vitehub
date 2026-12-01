@@ -2043,6 +2043,86 @@
       ]
     },
     {
+      "name": "comments",
+      "type": "registry:component",
+      "title": "Comments",
+      "description": "The comment parts: a pin, the selection bar, the agent send panel, the filters, the list of threads, and the toolbar. They read the state of useComments() from @vite-hub/ui/headless.",
+      "dependencies": [
+        "@lucide/vue",
+        "@vite-hub/comments",
+        "@vite-hub/ui@^0.6.1"
+      ],
+      "registryDependencies": [
+        "@vitehub/avatar-stack",
+        "@vitehub/copy-button",
+        "@vitehub/core",
+        "@vitehub/motion",
+        "@vitehub/relative-time"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/comments/CommentFilters.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/CommentList.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/CommentPin.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/CommentRow.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/CommentSelectionBar.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/CommentSend.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/CommentToolbar.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/agent-logos.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/comments.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/person.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/row.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/status.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/types.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/comments/comment-send.css",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
       "name": "example-status",
       "type": "registry:block",
       "title": "Status example",
@@ -2843,6 +2923,341 @@
       "files": [
         {
           "path": "components/vitehub/example-markdown-editor/MarkdownEditorExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-comments",
+      "type": "registry:block",
+      "title": "Comments example",
+      "description": "A pin, the selection bar, and the toolbar and list of one thread in memory.",
+      "dependencies": [
+        "@vite-hub/comments",
+        "@vite-hub/ui@^0.6.1"
+      ],
+      "registryDependencies": [
+        "@vitehub/comments"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-comments/CommentsExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "chat",
+      "type": "registry:component",
+      "title": "Chat",
+      "description": "A conversation that follows new messages, with the Message Scroller parts, a status line, a jump-to-end button, and a slot for the composer.",
+      "dependencies": [
+        "@lucide/vue",
+        "ai",
+        "nostics"
+      ],
+      "registryDependencies": [
+        "@vitehub/chat-message",
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/chat/Chat.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat/MessageScroller.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat/MessageScrollerButton.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat/MessageScrollerContent.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat/MessageScrollerItem.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat/MessageScrollerViewport.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat/activity.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat/chat.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat/types.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat/message-scroller.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat/error-diagnostics.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "chat-message",
+      "type": "registry:component",
+      "title": "Chat message",
+      "description": "One AI SDK message: a user bubble or assistant parts, with slots for the avatar, header, actions, and each part.",
+      "dependencies": [
+        "ai"
+      ],
+      "registryDependencies": [
+        "@vitehub/bubble",
+        "@vitehub/core",
+        "@vitehub/message",
+        "@vitehub/message-parts"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/chat-message/ChatMessage.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat-message/chat-message.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat-message/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat-message/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "message-parts",
+      "type": "registry:component",
+      "title": "Message parts",
+      "description": "The parts of an AI SDK message: streaming Markdown, reasoning, tools, sources, and images, drawn by comark-chat.",
+      "dependencies": [
+        "@vite-hub/ui@>=0.6.2 <1.0.0",
+        "ai"
+      ],
+      "registryDependencies": [
+        "@vitehub/core",
+        "@vitehub/markdown"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/message-parts/MessageParts.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/message-parts/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/message-parts/message-parts.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/message-parts/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "tool-list",
+      "type": "registry:component",
+      "title": "Tool list",
+      "description": "The tools an Agent can call, with call counts and the input and output schema of each tool.",
+      "dependencies": [
+        "@lucide/vue"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/tool-list/ToolList.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/tool-list/ToolListSchema.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/tool-list/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/tool-list/schema.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/tool-list/tool-list.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/tool-list/types.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/tool-list/payload-text.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "chat-session",
+      "type": "registry:component",
+      "title": "Chat session",
+      "description": "A titled chat with header and footer slots.",
+      "dependencies": [
+        "ai"
+      ],
+      "registryDependencies": [
+        "@vitehub/chat",
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/chat-session/ChatSession.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat-session/chat-session.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat-session/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat-session/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-chat",
+      "type": "registry:block",
+      "title": "Chat example",
+      "description": "A short conversation with a prompt input as the composer.",
+      "dependencies": [
+        "ai"
+      ],
+      "registryDependencies": [
+        "@vitehub/chat",
+        "@vitehub/prompt-input"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-chat/ChatExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-chat-message",
+      "type": "registry:block",
+      "title": "Chat message example",
+      "description": "A user message and an assistant reply with Markdown and a tool call.",
+      "dependencies": [
+        "ai"
+      ],
+      "registryDependencies": [
+        "@vitehub/chat-message"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-chat-message/ChatMessageExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-message-parts",
+      "type": "registry:block",
+      "title": "Message parts example",
+      "description": "Text, reasoning, a tool call, and a source in one assistant message.",
+      "dependencies": [
+        "ai"
+      ],
+      "registryDependencies": [
+        "@vitehub/message-parts"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-message-parts/MessagePartsExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-tool-list",
+      "type": "registry:block",
+      "title": "Tool list example",
+      "description": "Two tools with schemas and call counts.",
+      "registryDependencies": [
+        "@vitehub/tool-list"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-tool-list/ToolListExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-chat-session",
+      "type": "registry:block",
+      "title": "Chat session example",
+      "description": "A titled session with two messages.",
+      "registryDependencies": [
+        "@vitehub/chat-session"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-chat-session/ChatSessionExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "chat-app",
+      "type": "registry:block",
+      "title": "Chat app",
+      "description": "A chat screen: a list of sessions next to the open session and a prompt input.",
+      "dependencies": [
+        "ai"
+      ],
+      "registryDependencies": [
+        "@vitehub/button",
+        "@vitehub/chat-session",
+        "@vitehub/prompt-input"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/chat-app/ChatApp.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat-app/chat-app.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/chat-app/index.ts",
           "type": "registry:component"
         }
       ]

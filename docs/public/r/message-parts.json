@@ -1,0 +1,37 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "message-parts",
+  "type": "registry:component",
+  "title": "Message parts",
+  "description": "The parts of an AI SDK message: streaming Markdown, reasoning, tools, sources, and images, drawn by comark-chat.",
+  "dependencies": [
+    "@vite-hub/ui@>=0.6.2 <1.0.0",
+    "ai"
+  ],
+  "registryDependencies": [
+    "@vitehub/core",
+    "@vitehub/markdown"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/message-parts/MessageParts.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./message-parts.css\";\nimport { MessagePartsRenderer } from \"@vite-hub/ui/message-parts\";\nimport { Markdown, MarkdownImage } from \"../markdown/index.ts\";\nimport type { MessagePartsProps, MessagePartsSlots } from \"./types.ts\";\n\ndefineOptions({ name: \"MessageParts\" });\nconst { parts, streaming = false } = defineProps<MessagePartsProps>();\nconst slots = defineSlots<MessagePartsSlots>();\nconst slotNames = () => Object.keys(slots) as (keyof MessagePartsSlots)[];\n\nfunction imageOf({ image, mediaType, part }: Parameters<NonNullable<MessagePartsSlots[\"file\"]>>[0]): string | undefined {\n  if (image) return image;\n  const url = \"url\" in part ? part.url : undefined;\n  if (typeof url === \"string\" && url && !URL.canParse(url) && (mediaType === \"image\" || mediaType.startsWith(\"image/\"))) return url;\n  return undefined;\n}\n</script>\n\n<template>\n  <MessagePartsRenderer data-slot=\"message-parts\" :parts=\"parts\" :streaming=\"streaming\">\n    <template v-if=\"!$slots.markdown\" #markdown=\"scope\">\n      <Markdown :value=\"scope.value\" :streaming=\"scope.streaming\" />\n    </template>\n    <template v-if=\"!$slots.file\" #file=\"scope\">\n      <MarkdownImage v-if=\"imageOf(scope)\" :src=\"imageOf(scope)\" :alt=\"scope.name\" />\n    </template>\n    <template v-for=\"name in slotNames()\" #[name]=\"scope\">\n      <slot :name=\"name as never\" v-bind=\"scope\" />\n    </template>\n  </MessagePartsRenderer>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/message-parts/index.ts",
+      "type": "registry:component",
+      "content": "export { default as MessageParts } from \"./MessageParts.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/message-parts/message-parts.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  [data-slot=\"message-parts\"] {\n    --comark-accent: var(--vh-bg-elevated);\n    --comark-background: var(--vh-bg);\n    --comark-border: var(--vh-border);\n    --comark-font: inherit;\n    --comark-foreground: var(--vh-text);\n    --comark-muted: var(--vh-muted);\n    --comark-ring: var(--vh-ring);\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/message-parts/types.ts",
+      "type": "registry:component",
+      "content": "import type { UIMessage } from \"ai\";\nimport type { Block, MessagePart, Step } from \"@vite-hub/ui/message-parts\";\n\ntype Of<Union, Kind> = Extract<Union, { kind: Kind }>;\n\nexport interface MessagePartsProps {\n  parts: UIMessage[\"parts\"];\n  streaming?: boolean;\n}\n\nexport interface MessagePartsSlots {\n  markdown?: (props: { value: string; streaming: boolean }) => unknown;\n  part?: (props: { index: number; part: MessagePart }) => unknown;\n  text?: (props: Of<Block, \"text\">) => unknown;\n  reasoning?: (props: Of<Step, \"reasoning\">) => unknown;\n  tool?: (props: Of<Step, \"tool\">) => unknown;\n  source?: (props: Of<Step, \"source\">) => unknown;\n  file?: (props: Of<Block, \"file\">) => unknown;\n  step?: (props: Of<Block, \"step-start\">) => unknown;\n  fallback?: (props: Of<Block, \"other\">) => unknown;\n}\n"
+    }
+  ]
+}
