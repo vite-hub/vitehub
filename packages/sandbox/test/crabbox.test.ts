@@ -161,6 +161,7 @@ describe("createCrabboxRuntime", () => {
       const sandbox = await resolveSandbox({ runtime: createCrabboxRuntime({ profile: "babysitter" }), cwd: workspace }, {})
       const session = await sandbox.open()
       try {
+        await expect(session.exec("cat", [], { stdin: "input" })).rejects.toMatchObject({ code: "SANDBOX_EXEC_STDIN_UNSUPPORTED" })
         const child = await session.spawn!("sh", ["-c", "while read -r line; do printf 'got:%s\\n' \"$line\"; done"])
         const writer = child.stdin!.getWriter()
         await writer.write(new TextEncoder().encode("one\ntwo\n"))

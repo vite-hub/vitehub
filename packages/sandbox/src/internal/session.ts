@@ -9,6 +9,7 @@ import type {
   SandboxSpawnOptions,
 } from "../index.ts";
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
+import { writeCommandInput } from "./command-input.ts";
 import { shellQuote } from "./shell-quote.ts";
 
 export interface RuntimeProcess {
@@ -60,6 +61,7 @@ export interface RuntimeSession {
     stderr: string;
     stdout: string;
   }>;
+  runWithInput?(options: RuntimeCommandOptions, input: Uint8Array): ReturnType<RuntimeSession["run"]>;
   spawn?(options: RuntimeCommandOptions): Promise<RuntimeProcess>;
   stop(): Promise<void>;
   /** Set by the shared toolchain step before requirement checks. */
@@ -260,41 +262,36 @@ export function createSandboxSession(
       };
       const result = options?.stdin === undefined
         ? await runtime.run(commandOptions)
-        : await runWithInput(runtime, commandOptions, options.stdin);
+        : await runWithInput(options.stdin);
       return {
         code: result.exitCode,
         ok: result.exitCode === 0,
         stderr: result.stderr,
         stdout: result.stdout,
       };
+
+      async function runWithInput(input: string | Uint8Array) {
+        if (!runtime.runWithInput) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+        return await runtime.runWithInput(commandOptions, typeof input === "string" ? new TextEncoder().encode(input) : input);
+      }
     },
   };
   return Object.freeze(session);
 }
 
-async function runWithInput(runtime: RuntimeSession, options: RuntimeCommandOptions, input: string | Uint8Array) {
-  if (!runtime.spawn) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
-  const process = await runtime.spawn({ ...options, stdin: true });
-  if (!process.stdin) {
-    await process.kill();
-    throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
-  }
-  const [stdout, stderr, { exitCode }] = await Promise.all([
-    new Response(process.stdout).text(),
-    new Response(process.stderr).text(),
-    process.wait(),
-    writeInput(process.stdin, typeof input === "string" ? new TextEncoder().encode(input) : input),
-  ]);
-  return { exitCode, stderr, stdout };
-}
-
-async function writeInput(stdin: WritableStream<Uint8Array>, input: Uint8Array) {
-  const writer = stdin.getWriter();
+export async function collectProcessWithInput(process: RuntimeProcess, input: Uint8Array) {
   try {
-    await writer.write(input);
-    await writer.close();
+    if (!process.stdin) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+    const [stdout, stderr, { exitCode }] = await Promise.all([
+      new Response(process.stdout).text(),
+      new Response(process.stderr).text(),
+      process.wait(),
+      writeCommandInput(process.stdin, input),
+    ]);
+    return { exitCode, stderr, stdout };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EPIPE") throw error;
+    await process.kill("KILL").catch(() => undefined);
+    throw error;
   }
 }
 

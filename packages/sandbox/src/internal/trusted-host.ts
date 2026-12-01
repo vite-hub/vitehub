@@ -51,7 +51,7 @@ import {
 } from "./requirements.ts";
 import { markBuiltInSandboxRuntime } from "./runtime.ts";
 import { acquireFileLock } from "./file-lock.ts";
-import { createSandboxSession, type RuntimeSession } from "./session.ts";
+import { collectProcessWithInput, createSandboxSession, type RuntimeSession } from "./session.ts";
 
 type HostChildProcess = ChildProcessByStdio<Writable | null, Readable, Readable>;
 
@@ -588,6 +588,9 @@ async function createTrustedHostSession(options: {
         child.wait(),
       ]);
       return { exitCode, stderr, stdout };
+    },
+    async runWithInput(runOptions, input) {
+      return await collectProcessWithInput(await this.spawn!({ ...runOptions, stdin: true }), input);
     },
     async spawn(runOptions: {
       abortSignal?: AbortSignal;

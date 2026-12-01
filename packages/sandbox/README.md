@@ -99,7 +99,7 @@ try {
 
 Binary file reads and writes, directory operations, recursive listing, removal, and command execution are required across runtimes. Long-running processes and exposed ports are explicit optional capabilities through `session.spawn` and `session.ports`. `close()` is idempotent, and every operation rejects after closure.
 
-`exec()` never waits for input. Without `stdin`, the command reads an empty, closed input, so `cat`, `wc -l`, or `rg auth` finish at once. To send input, pass it as text or bytes: `session.exec("wc", ["-l"], { stdin: "a\nb\n" })`. ViteHub writes it and closes the input. `stdin` content needs a runtime with `spawn()`; otherwise `exec()` throws `SANDBOX_EXEC_STDIN_UNSUPPORTED`.
+`exec()` does not leave stdin open for interactive input. Without `stdin`, built-in runtimes start the command with empty input. To send input, pass text or bytes: `session.exec("wc", ["-l"], { stdin: "a\nb\n" })`. Trusted-host, container, Vercel, and the built-in Cloudflare runtime write the input and close stdin. Built-in sessions that cannot forward input, such as Crabbox, throw `SANDBOX_EXEC_STDIN_UNSUPPORTED`. A custom Cloudflare `getSandbox` stub needs a `startProcess()` that exposes stdin. Other custom runtimes implement input in their own `session.exec()`.
 
 Spawned `vercel` processes stream `stdout` and `stderr` while they run. Consume both streams concurrently, or cancel unused output. Each channel buffers up to 1 MiB; if a log entry would exceed that limit, that stream errors with `SANDBOX_R0159` and discards its queued and subsequent output. The other channel continues streaming. Cancelling both channels stops log streaming without killing the process.
 
