@@ -22,9 +22,11 @@ export function defineForm<const TSchema extends StandardSchemaV1>(options: Defi
     throw invalid("`schema` must be a Standard Schema, such as a Valibot or Zod object schema.")
   }
   const { rateLimit, honeypot, maxBytes, notify } = options
-  const rateLimitIssue = rateLimit === undefined || rateLimit === false ? undefined : clientRateLimitIssue(rateLimit)
+  const rateLimitIssue = rateLimit === undefined || typeof rateLimit === "boolean" ? undefined : clientRateLimitIssue(rateLimit)
   if (rateLimitIssue) throw invalid(rateLimitIssue)
-  if (honeypot !== undefined && honeypot !== false && !fieldPattern.test(honeypot)) throw invalid("`honeypot` must be a field name, such as `website`.")
+  if (typeof honeypot === "string" ? !fieldPattern.test(honeypot) : honeypot !== undefined && typeof honeypot !== "boolean") throw invalid("`honeypot` must be a field name, such as `website`.")
+  const { authorize } = options
+  if (authorize !== undefined && authorize !== true && typeof authorize !== "function") throw invalid("`authorize` must be `true` or a function.")
   if (maxBytes !== undefined && (!Number.isInteger(maxBytes) || maxBytes < 1024)) throw invalid("`maxBytes` must be a whole number of 1024 or more.")
   for (const origin of options.origins ?? []) {
     if (!URL.canParse(origin) || new URL(origin).origin !== origin) throw invalid(`\`origins\` must hold origins such as \`https://example.com\`, not ${JSON.stringify(origin)}.`)

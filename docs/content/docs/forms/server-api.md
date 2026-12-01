@@ -13,9 +13,9 @@ icon: i-lucide-code
 | Option | Default | Does |
 | --- | --- | --- |
 | `schema` | required | A Standard Schema of the fields. |
-| `authorize` | anyone | `({ request, user }) => boolean`. The user comes from [Auth](/docs/auth) when the app has it. |
-| `rateLimit` | `{ limit: 5, window: "1m" }` | A budget for each sender address. `false` turns it off. |
-| `honeypot` | `"website"` | A field that bots fill. A filled field gets a fake success and is not stored. `false` turns it off. |
+| `authorize` | anyone | `true` lets only signed-in users send. A function `({ request, user, session }) => boolean \| Response` decides each request. See [Protect a form](#protect-a-form). |
+| `rateLimit` | `{ limit: 5, window: "1m" }` | A budget for each sender address. `true` keeps the default. `false` turns it off. |
+| `honeypot` | `"website"` | A field that bots fill. A filled field gets a fake success and is not stored. `true` keeps the default. `false` turns it off. |
 | `maxBytes` | 64 KB | The largest body. |
 | `origins` | the app's origin | Other origins that may post an HTML form. The route sends no CORS headers, so `fetch` works only from the app's origin. Behind a TLS proxy, the app's origin comes from `X-Forwarded-Proto` and `X-Forwarded-Host`. |
 | `store` | `true` | Keep messages in the Database. With `false`, set `notify` or `onSubmit`. |
@@ -30,6 +30,46 @@ export default defineForm({
 })
 ```
 
+### Protect a form
+
+`authorize: true` lets only signed-in users send the form. To check more, such as a role, pass a function. It gets the whole [Auth](/docs/auth) user, with every field of your Auth Definition, and the Auth Session:
+
+```ts [server/forms/art.ts] fragment
+import { hasRole } from 'vite-hub/auth'
+
+export default defineForm({
+  schema: ArtSchema,
+  authorize: ({ user }) => hasRole(user, 'admin'),
+})
+```
+
+The function also runs for a signed-out caller, with `user` and `session` set to `null`, so a form can accept guests and members. Return `false` to answer 403, or 401 when the caller is signed out. Return a `Response` to answer with it. A stored message keeps only the `id`, `name`, and `email` of the user.
+
+To protect many forms with one rule, add an [access route](/docs/auth/server-api#authorize-access-routes) for the form routes in `server/auth.ts`. A form that you add later gets the same rule, so you cannot forget it:
+
+```ts [server/auth.ts] fragment
+access: { routes: [{ route: '/_vitehub/forms/**', role: 'admin' }] },
+```
+
+### Share options
+
+To give many forms the same options, export them from one file and spread them into each form. Write `as const`, so `true` and `false` keep their types:
+
+```ts [server/utils/forms.ts] fragment
+export const adminForm = { authorize: true, rateLimit: false, maxBytes: 256 * 1024 } as const
+```
+
+```ts [server/forms/art.ts] fragment
+export default defineForm({
+  ...adminForm,
+  schema: ArtSchema,
+  store: false,
+  onSubmit: async ({ data }) => { /* save the draft */ },
+})
+```
+
+Write `store` in the form file itself. The build reads it there to know if the app needs a Database, and it does not follow a spread.
+
 ## The request
 
 The route takes JSON, URL-encoded, or multipart bodies. Two fields are not form data:
@@ -43,7 +83,7 @@ The route takes JSON, URL-encoded, or multipart bodies. Two fields are not form 
 | `202` | A JSON response: the honeypot is filled. |
 | `303` | A URL-encoded or multipart form that accepts HTML: back to the page with `?form=<name>.sent` after success or a filled honeypot, or `?form=<name>.error` after a size, access, rate-limit, parsing, or validation failure. |
 | `400 { message, issues }` | A JSON response: the body does not match the schema. Each issue has `message` and `path`. `400 { message }` when the `Idempotency-Key` is not a UUID. |
-| `401`, `403` | A JSON response: `authorize` refused. A rejected `Origin` always gets `403` JSON. Requests without `Origin` may pass. |
+| `401`, `403` | A JSON response: `authorize` refused. A rejected `Origin` always gets `403` JSON. Requests without `Origin` may pass. A `Response` that `authorize` returns is sent as it is. |
 | `413`, `415`, `429` | A JSON response: too large, not a form body, or over the rate limit. An unsupported content type always gets `415` JSON. |
 | `409` | A JSON response: the store holds a reservation for the `Idempotency-Key` but has no completed submission. Try again in a moment. |
 | `422` | A JSON response: the `Idempotency-Key` belongs to a stored message with other values, or of another form. |
@@ -56,7 +96,7 @@ The store reserves the key before running `onSubmit`, even when requests go to d
 
 Pass `idempotencyKey` to `submitForm()` to choose the key, such as one key for each time a dialog opens.
 
-The method, content type, and origin checks run before HTML redirects are enabled. A response returned by `onSubmit` is sent as it is.
+The method, content type, and origin checks run before HTML redirects are enabled. A `Response` that `authorize` or `onSubmit` returns is sent as it is, also to a browser form.
 
 The rate limit counts in each server process, or in Rate Limit when its KV store is shared. See [Limits](/docs/forms/limits-and-errors#limits).
 
@@ -145,7 +185,7 @@ import { guardRequest } from '@vite-hub/forms/guard'
 const [stopped, guarded] = await guardRequest(request, {
   key: 'votes',
   rateLimit: { limit: 10, window: '1h' },
-  // Runs before the rate limit and the body, with a copy of the request. Return a status and a message to stop it.
+  // Runs before the rate limit and the body, with a copy of the request. Return a status and a message, or a Response, to stop it.
   check: async request => await signedIn(request) ? undefined : { status: 401, message: 'Sign in to vote.' },
 }, { rateLimit: countRequests })
 if (stopped) return stopped

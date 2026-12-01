@@ -124,9 +124,8 @@ export function renderFormsHandler(forms: readonly DiscoveredForm[], options: Hu
     ...options.auth && imports.auth
       ? [
           "  session: async (request) => {",
-          "    const session = await useAuth(request).api.getSession({ headers: request.headers })",
-          "    const user = session?.user",
-          "    return user && typeof user.id === \"string\" ? { id: user.id, ...(user.name ? { name: user.name } : {}), ...(user.email ? { email: user.email } : {}) } : null",
+          "    const result = await useAuth(request).api.getSession({ headers: request.headers })",
+          "    return result?.user && typeof result.user.id === \"string\" ? { user: result.user, session: result.session } : null",
           "  },",
         ]
       : [],

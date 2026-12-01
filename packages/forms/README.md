@@ -27,7 +27,7 @@ For each `POST`, `handleFormRequest()`:
 1. Accepts JSON, URL-encoded, and multipart bodies. It answers 415 for other bodies.
 2. Answers 403 when the `Origin` is not the app's origin or one of `origins`. Behind a proxy that ends TLS, the app's origin comes from `X-Forwarded-Proto` and `X-Forwarded-Host`. `origins` is for HTML forms on other sites: the route sends no CORS headers, so `fetch` works only from the app's own origin.
 3. Reads at most `maxBytes`, 64 KB by default. It answers 413 above the limit, before `identify` or `authorize` can read the body.
-4. Checks `authorize` with the user that `identify` returns. It answers 401 or 403. A refused request uses no rate budget.
+4. Checks `authorize` with the user and Auth Session that `identify` returns. `authorize: true` requires a user. A function gets `{ request, user, session }`, with `null` for a signed-out caller. It answers 401 or 403, or with the Response that the function returns. A refused request uses no rate budget.
 5. Asks `rateLimit` with the key `form:<name>`. The default policy is 5 a minute. It answers 429 with `retry-after`.
 6. Answers 202 and stores nothing when the honeypot field, `website` by default, is filled.
 7. Validates the other fields with `schema`. It answers 400 with `{ message, issues: [{ message, path }] }`. Schema output must be JSON data: plain objects, arrays, strings, finite numbers, booleans, or `null`. Transforms that return `Date`, `Map`, `bigint`, `undefined`, or cycles get 400 before `onSubmit`, email, or storage. Convert these values in the schema, for example a date to an ISO string. Accepted output uses its JSON representation in every step.
@@ -51,7 +51,7 @@ Two fields are not form data: `_page`, the app path of the form (default: the `R
 | `store` | Keeps submissions. `createDrizzleFormsStore(db)` from `@vite-hub/forms/database`, or `createMemoryFormsStore()`. In a ViteHub app, the Database is the store. Without it, a development server keeps submissions in memory, and a build fails with `FORMS_B0002` when a form stores submissions. | The request gets 503 before `onSubmit` or email, unless the form sets `store: false`. With `store: false`, set `onSubmit` or `notify` to handle submissions. |
 | `email` | Sends `notify.email`. | A stored submission is kept; without `store` the request gets 503. |
 | `rateLimit` | Decides each request. | No rate limit. |
-| `identify` | Returns the signed-in user. | Every sender is anonymous. |
+| `identify` | Returns `{ user, session }` of the signed-in caller, or `null`. | Every sender is anonymous. |
 | `waitUntil` | Sends the email after the response. | The response waits for the email. |
 | `log` | Reports failures that do not change the response. | They are silent. |
 

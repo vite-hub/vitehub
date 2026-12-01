@@ -149,7 +149,7 @@ describe("createFormsHandler", () => {
 
   it("registers the submissions of a signed-in user for Auth deleteAccount", async () => {
     const app = {}
-    const handler = createFormsHandler({ forms: { contact }, memory: true, session: async () => ({ id: "user-1", email: "ana@example.com" }) })
+    const handler = createFormsHandler({ forms: { contact }, memory: true, session: async () => ({ user: { id: "user-1", email: "ana@example.com" }, session: {} }) })
     handler.registerUserData(app)
     expect((await handler.fetch(post("contact").request)).status).toBe(201)
     const forms = viteHubUserData(app).find(data => data.owner === "forms")
@@ -158,6 +158,12 @@ describe("createFormsHandler", () => {
     await forms!.delete("user-1")
     const [, listed] = await installedForms()!.inbox.list()
     expect(listed).toEqual([])
+  })
+
+  it("refuses `authorize: true` in an app without Auth", () => {
+    const admin = defineForm({ schema: v.object({ text: v.string() }), authorize: true })
+    expect(() => createFormsHandler({ forms: { admin }, memory: true })).toThrow(/sets `authorize: true`, but the app has no ViteHub Auth/)
+    expect(() => createFormsHandler({ forms: { admin }, memory: true, session: async () => null })).not.toThrow()
   })
 
   it("answers 503 without a Database or memory, and stores nothing", async () => {

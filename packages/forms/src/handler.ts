@@ -4,7 +4,13 @@ import { isFormsDiagnostic } from "./errors.ts"
 import { checkForm, coerceFormFields } from "./fields.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import type { FormDefinition, FormEmailMessage, FormServices, FormSubmission, FormUser } from "./types.ts"
+import type { FormAuthUser, FormDefinition, FormEmailMessage, FormIdentity, FormServices, FormSubmission, FormUser } from "./types.ts"
+
+function storedUser(user: FormAuthUser): FormUser {
+  const name: unknown = Reflect.get(user, "name")
+  const email: unknown = Reflect.get(user, "email")
+  return { id: user.id, ...(typeof name === "string" && name ? { name } : {}), ...(typeof email === "string" && email ? { email } : {}) }
+}
 
 function emailText(name: string, submission: FormSubmission): string {
   const lines = Object.entries(submission.data && typeof submission.data === "object" ? submission.data : { value: submission.data })
@@ -40,23 +46,30 @@ const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
  */
 export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: string, definition: FormDefinition<TSchema>, request: Request, services: FormServices = {}): Promise<Response> {
   const { options } = definition
-  const caller: { user: FormUser | null } = { user: null }
+  const caller: { identity: FormIdentity | null } = { identity: null }
   const [stopped, guarded] = await guardRequest(request, {
     key: `form:${name}`,
     name,
     ...(options.origins ? { origins: options.origins } : {}),
-    ...(options.honeypot !== undefined ? { honeypot: options.honeypot } : {}),
+    ...(options.honeypot !== undefined && options.honeypot !== true ? { honeypot: options.honeypot } : {}),
     ...(options.maxBytes ? { maxBytes: options.maxBytes } : {}),
-    ...(options.rateLimit !== undefined ? { rateLimit: options.rateLimit } : {}),
+    ...(options.rateLimit !== undefined && options.rateLimit !== true ? { rateLimit: options.rateLimit } : {}),
     check: async (incoming) => {
-      caller.user = services.identify ? await services.identify(incoming) : null
-      if (!options.authorize || await options.authorize({ request: incoming, user: caller.user })) return undefined
-      return caller.user ? { status: 403, message: "You may not send this form." } : { status: 401, message: "Sign in to send this form." }
+      const identity = services.identify ? await services.identify(incoming) : null
+      caller.identity = identity
+      const { authorize } = options
+      if (!authorize) return undefined
+      const allowed = authorize === true
+        ? identity !== null
+        : await authorize({ request: incoming, user: identity?.user ?? null, session: identity?.session ?? null })
+      if (allowed instanceof Response) return allowed
+      if (allowed === true) return undefined
+      return identity ? { status: 403, message: "You may not send this form." } : { status: 401, message: "Sign in to send this form." }
     },
   }, services)
   if (stopped) return stopped
   const { body: fields, page, anchor, html } = guarded
-  const { user } = caller
+  const user = caller.identity ? storedUser(caller.identity.user) : null
   const stop = (status: number, message: string) => html ? back(request, page, "error", name) : fail(status, message)
   const key = request.headers.get("idempotency-key")
   if (key !== null && !uuid.test(key)) return stop(400, "The Idempotency-Key header must be a UUID.")

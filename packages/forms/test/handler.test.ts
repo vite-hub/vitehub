@@ -206,11 +206,50 @@ describe("handleFormRequest", () => {
     const anonymous = services({ rateLimit })
     expect((await handleFormRequest("issue", form, post({ text: "x" }), anonymous.all)).status).toBe(401)
     expect(rateLimit).not.toHaveBeenCalled()
-    const grace = services({ identify: () => ({ id: "grace" }) })
+    const grace = services({ identify: () => ({ user: { id: "grace" }, session: {} }) })
     expect((await handleFormRequest("issue", form, post({ text: "x" }), grace.all)).status).toBe(403)
-    const ada = services({ identify: () => ({ id: "ada", name: "Ada" }) })
+    const ada = services({ identify: () => ({ user: { id: "ada", name: "Ada", role: "admin", banned: false }, session: { id: "s1" } }) })
     expect((await handleFormRequest("issue", form, post({ text: "x" }), ada.all)).status).toBe(201)
     expect((await ada.store.list())[0]?.user).toEqual({ id: "ada", name: "Ada" })
+  })
+
+  it("passes the whole Auth user and session to authorize", async () => {
+    const authorize = vi.fn(({ user }: { user: Record<string, unknown> | null }) => user?.role === "admin")
+    const form = defineForm({ schema: v.object({ text: v.string() }), authorize })
+    const admin = services({ identify: () => ({ user: { id: "ada", role: "admin" }, session: { id: "s1" } }) })
+    expect((await handleFormRequest("issue", form, post({ text: "x" }), admin.all)).status).toBe(201)
+    expect(authorize).toHaveBeenCalledWith({ request: expect.any(Request), user: { id: "ada", role: "admin" }, session: { id: "s1" } })
+    const member = services({ identify: () => ({ user: { id: "grace", role: "user" }, session: { id: "s2" } }) })
+    expect((await handleFormRequest("issue", form, post({ text: "x" }), member.all)).status).toBe(403)
+  })
+
+  it("requires sign-in with `authorize: true`", async () => {
+    const form = defineForm({ schema: v.object({ text: v.string() }), authorize: true })
+    expect((await handleFormRequest("issue", form, post({ text: "x" }), services().all)).status).toBe(401)
+    const ada = services({ identify: () => ({ user: { id: "ada" }, session: {} }) })
+    expect((await handleFormRequest("issue", form, post({ text: "x" }), ada.all)).status).toBe(201)
+  })
+
+  it("answers with the Response that authorize returns, also to a browser form", async () => {
+    const form = defineForm({ schema: v.object({ text: v.string() }), authorize: () => Response.json({ message: "Closed for today." }, { status: 423 }) })
+    const rateLimit = vi.fn(async () => ({ allowed: true }))
+    const { store, all } = services({ rateLimit })
+    const json = await handleFormRequest("issue", form, post({ text: "x" }), all)
+    expect(json.status).toBe(423)
+    expect(await json.json()).toEqual({ message: "Closed for today." })
+    const page = await handleFormRequest("issue", form, post({ text: "x" }, { type: "application/x-www-form-urlencoded", headers: { accept: "text/html" } }), all)
+    expect(page.status).toBe(423)
+    expect(rateLimit).not.toHaveBeenCalled()
+    expect(await store.list()).toEqual([])
+  })
+
+  it("keeps the default rate limit and honeypot with `true`", async () => {
+    const form = defineForm({ schema: v.object({ text: v.string() }), rateLimit: true, honeypot: true })
+    const rateLimit = vi.fn(async () => ({ allowed: true }))
+    const { store, all } = services({ rateLimit })
+    expect((await handleFormRequest("issue", form, post({ text: "x", website: "spam" }), all)).status).toBe(202)
+    expect(rateLimit).toHaveBeenCalledWith(expect.any(Request), "form:issue", { limit: 5, window: "1m" })
+    expect(await store.list()).toEqual([])
   })
 
   it.each(["identify", "authorize"])("bounds the body before %s can read it, without using rate budget", async (consumer) => {

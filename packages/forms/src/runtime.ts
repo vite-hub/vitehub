@@ -12,7 +12,7 @@ import { formsTableNames } from "./table-names.ts"
 import type { FormsDatabase } from "./database.ts"
 import type { FormsInbox } from "./inbox.ts"
 import type { SharedRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
-import type { FormDefinition, FormEmailMessage, FormServices, FormsStore, FormUser } from "./types.ts"
+import type { FormDefinition, FormEmailMessage, FormIdentity, FormServices, FormsStore } from "./types.ts"
 
 /**
  * `useDatabase()` of `@vite-hub/database/runtime/registry`, as the generated handler passes it. Without a name it returns
@@ -34,8 +34,8 @@ export interface FormsRuntimeOptions {
   memory?: boolean
   /** `email.send` of ViteHub Email. */
   sendEmail?: (message: FormEmailMessage) => Promise<[unknown, unknown]>
-  /** The signed-in user of a request. */
-  session?: (request: Request) => Promise<FormUser | null>
+  /** The signed-in user and Auth Session of a request. */
+  session?: (request: Request) => Promise<FormIdentity | null>
   /** The Standard Context of a request, from `getStandardContext()`: the client address in `runtime`, and `waitUntil`. */
   context?: (request: Request) => { runtime?: { clientAddress?: string, cloudflare?: object }, waitUntil?: (promise: Promise<unknown>) => void }
   /**
@@ -91,6 +91,7 @@ export function createFormsHandler(options: FormsRuntimeOptions): { fetch: (requ
   const forms = new Map<string, FormDefinition>()
   for (const [name, form] of Object.entries(options.forms)) {
     if (!isFormDefinition(form)) throw formsDiagnostics.FORMS_C0001({ message: `[vitehub] server/forms/${name} must default-export defineForm({ schema }).` })
+    if (form.options.authorize === true && !options.session) throw formsDiagnostics.FORMS_C0001({ message: `[vitehub] server/forms/${name} sets \`authorize: true\`, but the app has no ViteHub Auth, so nobody could sign in to send it. Turn on \`auth\` in \`vitehub()\`, or pass a function to \`authorize\`.` })
     forms.set(name, form)
   }
   const { useDatabase } = options
