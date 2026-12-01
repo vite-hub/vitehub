@@ -23,6 +23,12 @@ afterEach(async () => {
 const old = "old post"
 const draft = "a draft that is longer than twenty bytes"
 
+function deferred<T = void>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 async function definition(driver: "memory" | "local"): Promise<WorkspaceDefinitionInput> {
   const root = await mkdtemp(join(tmpdir(), "vitehub-copy-refused-"))
   roots.push(root)
@@ -145,8 +151,8 @@ it("restores the original Local tree when the Store refuses the prepared write",
 })
 
 it("does not replay the destination through write policy or leave a pending write", async () => {
-  const entered = Promise.withResolvers<void>()
-  const release = Promise.withResolvers<void>()
+  const entered = deferred()
+  const release = deferred()
   let copying = false
   registerWorkspace("copy-refused", defineWorkspace({
     hooks: { "write:before": async ({ path }) => {
