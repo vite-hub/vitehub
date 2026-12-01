@@ -52,4 +52,7 @@ Then run `npx shadcn-vue@2.9 add @vitehub/<item>`, or pass the item URL. Install
 - `@vitehub/chat-session`: `ChatSession`, a titled `Chat` for one saved session.
 - `@vitehub/tool-list`: `ToolList`, with `tools` and `calls`. It emits `select` with `{ tool }` and draws icons only through its `#icon` slot.
 - `@vitehub/chat-app`: a block with a session list, `ChatSession`, and `PromptInput`.
+- `@vitehub/trace`: `Trace`, `TraceLine`, `TraceIcon`, `TraceTitle`, `TraceDescription`, and the `TraceCollapsible` parts. It installs no CodeMirror and no `@vite-hub/ui`.
+- `@vitehub/trace-run`: `TraceRun`, which shows a run and its steps. It adds `@vitehub/trace` and `@vitehub/code-block` for the step attributes.
+- `@vitehub/agent-session`: `AgentSession`, `AgentSessionTitle`, `AgentSessionTimeline`, `AgentSessionWorkGroup`, `AgentSessionDetailsSection`, and `AgentSessionDetailsRow`. Each surface gives `icon` as a component, such as a Lucide icon. A row's icon goes in its `#icon` slot. It adds `@vitehub/markdown` for the assistant turns.
 - `@vitehub/example-<item>`: one usage example for each component.
