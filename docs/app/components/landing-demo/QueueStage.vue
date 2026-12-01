@@ -31,7 +31,7 @@ const routeParts = (path: string) => {
       </svg>
       <template v-for="(route, index) in spec.routes" :key="route.path">
         <span class="vq-stop" :style="{ '--x': QUEUE_LANE.routeX, '--y': route.y }" />
-        <span class="vq-route" :class="{ 'is-hot': frame.jobs[index]?.state === 'calling' }" :style="{ '--x': QUEUE_LANE.routeX, '--y': route.y }">
+        <span class="vq-route" :class="{ 'is-hot': frame.callingRoute === index }" :style="{ '--x': QUEUE_LANE.routeX, '--y': route.y }">
           <span v-if="routeParts(route.path).method" class="vq-m">{{ routeParts(route.path).method }} </span>{{ routeParts(route.path).path }}
           <small class="vq-ok" :class="{ 'is-on': frame.replied[index] }">{{ reply }}</small>
         </span>

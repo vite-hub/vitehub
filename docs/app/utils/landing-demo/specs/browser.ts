@@ -4,7 +4,7 @@ const spec: CodeResultSpec = {
   "key": "browser",
   "type": "code-result",
   "label": "Cloudflare · Browser Run",
-  "summary": "The page-html Browser opens https://example.com on Cloudflare and returns the rendered HTML. Building the same app for Node fails with VITE_HUB_R0088 because Browser Definitions require the Cloudflare host.",
+  "summary": "The page-html Browser renders https://example.com on Cloudflare. Switching to Node without configuring a Browser provider makes the same request fail with BROWSER_UNAVAILABLE.",
   "files": [
     {
       "path": "server/browsers/page-html.ts",
@@ -48,11 +48,11 @@ const spec: CodeResultSpec = {
     {
       "id": "node",
       "who": "node",
-      "req": "Build with host: 'node'",
-      "status": "failed",
+      "req": "POST /api/page-html",
+      "status": "unavailable",
       "tone": "err",
-      "body": "VITE_HUB_R0088",
-      "note": "Browser Definitions need the Cloudflare host."
+      "body": "BROWSER_UNAVAILABLE",
+      "note": "Switch to host: 'node' with no Browser provider. To run on Node, configure Chromium and use browser.open() instead of browser.content()."
     }
   ],
   "steps": [
@@ -74,7 +74,7 @@ const spec: CodeResultSpec = {
     },
     {
       "at": 3900,
-      "line": 0,
+      "line": 1,
       "show": "node",
       "hot": "node"
     }
@@ -83,14 +83,17 @@ const spec: CodeResultSpec = {
     [
       "Cloudflare",
       "Browser Run"
+    ],
+    [
+      "Node, Docker",
+      "local or remote Chromium"
+    ],
+    [
+      "Vercel",
+      "remote Chromium"
     ]
   ],
-  "off": [
-    "Node",
-    "Vercel",
-    "Netlify",
-    "Deno"
-  ]
+  "off": []
 };
 
 export default spec;

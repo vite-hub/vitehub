@@ -12,6 +12,8 @@ icon: i-lucide-bot
   :landing-demo{name="agents"}
 ::
 
+Run the demo example on Node or Docker with [Codex credentials](/docs/guides/codex-sdk). Install a [GitHub App](/docs/agents/github-pull-requests) on the repository and set its App ID, private key, and webhook secret in [Server Env](/docs/forge/configure). The reply shown is a sample conversation comment.
+
 ## Define and run
 
 ::copy-prompt

@@ -2,12 +2,12 @@
 title: Browser
 layout: landing
 navigation.title: Overview
-description: Load and control web pages in a Cloudflare browser from your server code, with no browser setup in your app.
+description: Load and control web pages from server code with Cloudflare Browser Run or local or remote Chromium.
 navigation.order: 1
 icon: i-lucide-monitor
 ---
 
-::product-hero{headline="Open and control web pages from server code." tagline="Use Cloudflare Browser Run from `server/browsers` for HTML, screenshots, or PDFs." hosts="Cloudflare"}
+::product-hero{headline="Open and control web pages from server code." tagline="Use `server/browsers` with Cloudflare Browser Run or Chromium. Quick actions such as screenshots and PDFs use Browser Run." hosts="Cloudflare, Node, Docker, Vercel"}
   :landing-demo{name="browser"}
 ::
 
@@ -122,12 +122,12 @@ Pick Browser to render JavaScript pages or take screenshots. Pick Sandbox to run
   Call `runBrowserAction()` for HTML, Markdown, links, screenshots, or PDFs.
   :::
 
-  :::product-feature-item{title="Cloudflare host or local Chromium" icon="i-lucide-cloud-cog" to="/docs/browser/hosts#providers"}
-  `browser: true` builds only on Cloudflare, experimental in CI. Trusted Node hosts can use `localBrowser()` with `createBrowser()`, not `server/browsers`.
+  :::product-feature-item{title="Choose a Browser provider" icon="i-lucide-cloud-cog" to="/docs/browser/hosts#providers"}
+  Set `browser: true`. Workers use Browser Run. Other hosts use remote Chromium, or local Chromium on Node and Docker.
   :::
 
   :::product-feature-item{title="Check URLs and availability" icon="i-lucide-shield-alert" to="/docs/browser/limits-and-errors#production-checks"}
-  Treat pages as untrusted. Check URLs, redirects, and subresources. Guard builds with `isBrowserAvailable()`.
+  Treat pages as untrusted. Check URLs, redirects, and subresources. Check the runtime provider with `isBrowserAvailable()`.
   :::
 ::
 
@@ -142,11 +142,11 @@ Use Browser for provider-backed browser actions that need a remote session. Brow
 
 Check [Hosts](https://vitehub.dev/raw/docs/browser/hosts.md) before choosing a provider.
 
-Browser Definitions currently use Cloudflare Browser Run. Keep credentials and session authority in the host configuration. Do not treat a browser screenshot or page as trusted application data without validation.
+Use `browser.open()` for portable Browser Definitions. `browser.content()` and other quick actions require Cloudflare Browser Run. Keep credentials and session authority in the host configuration. Do not treat a browser screenshot or page as trusted application data without validation.
 
 Remote pages are untrusted input and may leave the allowed origin or change
 between runs. Validate URLs, extracted data, and side effects in application
 code.
 
-Prove one complete run, including session cleanup and the provider binding in generated output.
+Prove one complete run, including session cleanup. For Cloudflare, inspect the provider binding in generated output.
 ::

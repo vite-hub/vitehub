@@ -7,7 +7,7 @@ const spec: CodeResultSpec = {
   "summary": "A POST adds note 1, Buy milk, and returns the row. A GET reads it back by id. A POST with no title fails validation.",
   "files": [
     {
-      "path": "src/database.ts",
+      "path": "server/databases/default.ts",
       "code": "import { defineDatabase } from 'vite-hub/database'\nimport {\n  integer,\n  sqliteTable,\n  text,\n} from 'drizzle-orm/sqlite-core'\n\n// Your tables, written with Drizzle\nexport default defineDatabase({\n  schema: {\n    notes: sqliteTable('notes', {\n      id: integer('id').primaryKey(),\n      title: text('title').notNull(),\n    }),\n  },\n})"
     },
     {
@@ -22,7 +22,7 @@ const spec: CodeResultSpec = {
   },
   "code": [
     {
-      "path": "src/database.ts",
+      "path": "server/databases/default.ts",
       "lines": [
         "notes: sqliteTable('notes', {",
         "  id: integer('id').primaryKey(),",

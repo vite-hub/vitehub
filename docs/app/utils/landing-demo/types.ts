@@ -103,10 +103,9 @@ export interface PinsSpec extends DemoBase {
 export interface QueueSpec extends DemoBase {
   type: "queue";
   scale: number;
-  routes: { path: string; y: number }[];
+  routes: { path: string; y: number; callLines: number[]; waitMs?: number }[];
   heads: { routes: [string, string]; queue: string; consumer: string };
   finalNote: [string, string];
-  callLines: number[];
   runLines: number[];
   retryLines: number[];
   finalLines: number[];

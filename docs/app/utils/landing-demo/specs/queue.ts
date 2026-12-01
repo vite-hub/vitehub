@@ -4,7 +4,7 @@ const spec: QueueSpec = {
   "key": "queue",
   "type": "queue",
   "label": "Node · local driver",
-  "summary": "Each route returns as soon as the queue accepts the job. The consumer runs the three welcome emails later. Ben's job fails once and runs again with attempts 2.",
+  "summary": "Each route returns when the queue accepts the job. Playback compresses the reminder's 10-minute delay and simulates a failure on Ben's first attempt. The sample consumer logs the payload instead of sending email.",
   "files": [
     {
       "path": "server/api/signup.post.ts",
@@ -37,13 +37,16 @@ const spec: QueueSpec = {
         "  },",
         "})"
       ]
+    },
+    {
+      "path": "server/api/reminder.post.ts",
+      "lines": [
+        "const [error, result] = await sendQueue('welcome-email', { email }, { delay: '10m' })",
+        "return result"
+      ]
     }
   ],
   "scale": 0.5,
-  "callLines": [
-    0,
-    2
-  ],
   "runLines": [
     4,
     5
@@ -69,15 +72,14 @@ const spec: QueueSpec = {
   "routes": [
     {
       "path": "POST /api/signup",
-      "y": -56
-    },
-    {
-      "path": "POST /api/invite",
-      "y": 0
+      "y": -40,
+      "callLines": [0, 2]
     },
     {
       "path": "POST /api/reminder",
-      "y": 56
+      "y": 40,
+      "callLines": [8, 9],
+      "waitMs": 2800
     }
   ],
   "hosts": [

@@ -12,7 +12,7 @@ icon: i-lucide-database
 ::
 
 ::code-tree{feature="database"}
-```ts [src/database.ts]
+```ts [server/databases/default.ts]
 import { defineDatabase } from 'vite-hub/database'
 import {
   integer,
@@ -131,8 +131,8 @@ export default defineEventHandler(async (event) => {
 Pick Database for SQL tables. Pick KV for keyed values, Sync for offline browser rows, or Blob for files.
 
 ::product-features
-  :::product-feature-item{title="Migrations, named databases" icon="i-lucide-arrow-right-left" to="/docs/database/configure#apply-migrations"}
-  One dialect per `server/databases` file. `vitehub database migrate` blocks data-loss SQL without `--allow-data-loss`, except D1 bindings.
+  :::product-feature-item{title="Tables, migrations, and named databases" icon="i-lucide-arrow-right-left" to="/docs/database/migrations#apply-migrations"}
+  Define tables in `server/databases/default.ts`, or isolate data in named databases. Use one dialect per file. Migrations block data-loss SQL without `--allow-data-loss`, except D1 bindings.
   :::
 
   :::product-feature-item{title="Typed Drizzle queries in routes" icon="i-lucide-code-2" to="/docs/database/server-api#use-it-at-runtime"}
@@ -140,11 +140,11 @@ Pick Database for SQL tables. Pick KV for keyed values, Sync for offline browser
   :::
 
   :::product-feature-item{title="Local SQLite, D1, or Postgres" icon="i-lucide-database" to="/docs/database/hosts#providers"}
-  Use SQLite or dev-only PGlite locally. Replicas use `db.$replica` on Postgres (not Hyperdrive).
+  Use SQLite or dev-only PGlite locally. Move SQLite to Turso or D1 with the same routes. Postgres supports replicas through `db.$replica`, except with Hyperdrive.
   :::
 
   :::product-feature-item{title="CLI tools and host limits" icon="i-lucide-terminal-square" to="/docs/database/limits-and-errors#d1-limits"}
-  CLI commands touch local databases without `--remote`. D1 caps 100 parameters.
+  Seed, query, or reset local data unless you pass `--remote`. D1 caps 100 parameters.
   :::
 ::
 
@@ -153,6 +153,9 @@ Pick Database for SQL tables. Pick KV for keyed values, Sync for offline browser
 - [Save a row](/docs/database/get-started)
 - [Read the server API](/docs/database/server-api)
 - [Compare hosts](/docs/database/hosts)
+- [Configure named databases](/docs/database/configure#named-databases)
+- [Define a Postgres database](/docs/database/postgres#define-a-postgres-database)
+- [Seed, query, and reset data](/docs/database/manage-data#seed-data)
 
 ::agent-only{skill="database"}
 Use Database for relational data with Drizzle. Define tables in a Database Definition and query through the generated `useDatabase()` handle.

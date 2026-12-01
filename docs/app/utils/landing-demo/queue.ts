@@ -17,8 +17,8 @@ const REQUESTS = [600, 1750, 2950];
 
 export const QUEUE_JOBS = [
   { email: "ada@example.com", name: "ada", route: 0, fails: false },
-  { email: "ben@example.com", name: "ben", route: 1, fails: true },
-  { email: "cy@example.com", name: "cy", route: 2, fails: false },
+  { email: "ben@example.com", name: "ben", route: 0, fails: true },
+  { email: "cy@example.com", name: "cy", route: 1, fails: false },
 ] as const;
 type Job = (typeof QUEUE_JOBS)[number] & { req: number };
 
@@ -30,6 +30,7 @@ export interface JobFrame { state: JobState; x: number; y: number; dx: number; a
 
 export interface QueueFrame {
   jobs: JobFrame[];
+  callingRoute: number | undefined;
   replied: boolean[];
   loop: boolean;
   retry: { long: string; short: string } | null;
@@ -65,7 +66,10 @@ export function queuePlan(spec: QueueSpec) {
   const T = { call: k(300), travel: k(900), move: k(700), run: k(1000), show: k(700), failShow: k(500), back: k(1400), retry: k(2000), leave: k(900), advance: k(500) };
   const jobs: Job[] = QUEUE_JOBS.map((job, index) => ({ ...job, req: k(REQUESTS[index] ?? 0) }));
   const visits: Visit[] = [];
-  const pending: Omit<Visit, "start">[] = jobs.map((job) => ({ job, entry: job.req + T.call + T.travel, ready: job.req + T.call + T.travel, attempt: 1 }));
+  const pending: Omit<Visit, "start">[] = jobs.map((job) => {
+    const entry = job.req + T.call + T.travel;
+    return { job, entry, ready: entry + k(spec.routes[job.route]?.waitMs ?? 0), attempt: 1 };
+  });
   let free = 0;
   for (;;) {
     pending.sort((x, y) => Math.max(x.ready, free) - Math.max(y.ready, free) || x.entry - y.entry);
@@ -140,14 +144,16 @@ export function queueFrame(spec: QueueSpec, plan: QueuePlan, time: number): Queu
   const retry = final
     ? { long: spec.finalNote[0], short: spec.finalNote[1] }
     : retryIn === null ? null : { long: `Retry in ${retryIn}s`, short: `Retry in ${retryIn}s` };
+  const callingRoute = plan.jobs.find((_, index) => jobs[index]?.state === "calling")?.route;
   const lines = final ? spec.finalLines
-    : jobs.some((job) => job.state === "calling") ? spec.callLines
+    : callingRoute !== undefined ? spec.routes[callingRoute]!.callLines
     : jobs.some((job) => job.state === "running") ? spec.runLines
     : jobs.some((job) => job.state === "failed" || job.state === "retrying") ? spec.retryLines
     : [];
   return {
     jobs,
-    replied: plan.jobs.map((job) => t >= job.req + plan.T.call),
+    callingRoute,
+    replied: spec.routes.map((_, route) => route !== callingRoute && plan.jobs.some((job) => job.route === route && t >= job.req + plan.T.call)),
     loop: final ? Boolean(plan.retry) : jobs.some((job) => job.loop),
     retry,
     waiting: retryIn === null ? plan.visits.filter((visit) => t >= visit.entry && t < visit.start).length : 0,

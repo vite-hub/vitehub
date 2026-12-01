@@ -18,6 +18,7 @@ import {
   shouldSkipViteProviderBuild,
   VITEHUB_SERVER_DIRS,
 } from "@vite-hub/internal/build/vite"
+import { resolveHost } from "@vite-hub/internal/hosting"
 import { mergeNitroExternal } from "@vite-hub/internal/nitro-kit"
 
 import { discoverBrowserDefinitions } from "./discovery.ts"
@@ -142,6 +143,8 @@ function renderBrowserRegistryTypes(definitions: ReturnType<typeof discoverBrows
 export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin {
   let enabled = options !== false
   let resolvedOptions = resolveOptions(options)
+  let host: string | undefined
+  let building = false
   let resolved: ResolvedConfig | undefined
   let providerOutput: ReturnType<typeof useProviderOutputCatalog> | undefined
   const providerOutputGenerations = createProviderDeploymentOutputGenerationState()
@@ -175,12 +178,17 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
       binding: resolvedOptions.binding,
       driver: "cloudflare",
       engine: resolvedOptions.engine,
+      ...(host ? { host } : {}),
     } : {}
+    const workerBuild = enabled && building && host === "cloudflare"
     return [
+      ...(workerBuild ? ['import { env } from "cloudflare:workers"'] : []),
       ...(enabled && resolvedOptions.engine === "chromium"
         ? ["export const loadCloudflarePlaywright = () => import(\"@cloudflare/playwright\")"]
         : ["export const loadCloudflarePlaywright = undefined"]),
-      `export default ${JSON.stringify(config, null, 2)}`,
+      workerBuild
+        ? `export default { ...${JSON.stringify(config, null, 2)}, getWorkerEnv: () => env }`
+        : `export default ${JSON.stringify(config, null, 2)}`,
       "",
     ].join("\n")
   }
@@ -207,6 +215,7 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
     // SAFETY: ViteHub decorates resolved config with this symbol and only stores server-directory strings.
     serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
     config.nitro = configureNitroBrowser(config.nitro, resolvedOptions, enabled)
+    host = resolveHost({ nitro: config.nitro })
   }
 
   return {
@@ -230,7 +239,8 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
         }
       },
     },
-    config(config) {
+    config(config, env) {
+      building = env?.command === "build"
       applyConfig(config)
     },
     async configResolved(config) {
@@ -318,4 +328,3 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
     },
   }
 }
-

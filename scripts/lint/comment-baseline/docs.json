@@ -59,7 +59,6 @@
   "docs/modules/vitehub-docs/index.ts": 2,
   "docs/modules/vitehub-docs/redirects.ts": 11,
   "docs/modules/vitehub-docs/skill-references.ts": 5,
-  "docs/nuxt.config.ts": 20,
   "docs/scripts/bench-worker.mjs": 27,
   "docs/scripts/check-snippets.mjs": 63,
   "docs/scripts/check-worker-size.mjs": 5,

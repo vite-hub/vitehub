@@ -64,15 +64,17 @@ function replay() {
 }
 
 const code = useTemplateRef<HTMLElement>("code");
-watch(litLines, async () => {
-  await nextTick();
-  const place = litLines.value.map((index) => at[index]).find((item) => item && item[1] >= 0);
-  const pane = place && code.value?.querySelector<HTMLElement>(`.vh-demo-pane.is-on`);
-  const line = place && pane?.querySelector<HTMLElement>(`[data-line="${place[1]}"]`);
+const activeLine = computed(() => litLines.value.map((index) => at[index]).find((place) => place?.[0] === openTab.value && place[1] >= 0)?.[1]);
+watch([code, openTab, activeLine], ([container, , index]) => {
+  if (index === undefined) return;
+  const pane = container?.querySelector<HTMLElement>(".vh-demo-pane.is-on");
+  const line = pane?.querySelector<HTMLElement>(`[data-line="${index}"]`);
   if (!pane || !line || pane.scrollHeight <= pane.clientHeight + 1) return;
-  if (line.offsetTop >= pane.scrollTop + 12 && line.offsetTop + line.offsetHeight <= pane.scrollTop + pane.clientHeight - 12) return;
-  pane.scrollTo({ top: Math.max(0, line.offsetTop - pane.clientHeight / 3), behavior: player.still.value || player.time.value === Number.POSITIVE_INFINITY ? "auto" : "smooth" });
-});
+  const bounds = pane.getBoundingClientRect();
+  const highlight = line.getBoundingClientRect();
+  if (highlight.top >= bounds.top && highlight.bottom <= bounds.bottom) return;
+  pane.scrollTo({ top: pane.scrollTop + highlight.top - bounds.top - pane.clientHeight / 3, behavior: player.still.value || player.time.value === Number.POSITIVE_INFINITY ? "instant" : "smooth" });
+}, { flush: "post" });
 
 const isShown = (id: string) => steps.value?.shown.has(id) ?? true;
 const isHot = (id: string) => steps.value?.hot.has(id) ?? false;
@@ -135,7 +137,9 @@ const hostRows = computed(() => {
             class="vh-demo-pane"
             :class="[highlightedPreClass, { 'is-on': paneOn(pane) }]"
             :aria-hidden="!paneOn(pane)"
-            tabindex="-1"
+            :tabindex="paneOn(pane) ? 0 : undefined"
+            role="region"
+            :aria-label="pane.path"
           ><code><span
             v-for="(line, index) in linesOf(pane.id, pane.code)"
             :key="index"

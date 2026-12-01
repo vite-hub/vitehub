@@ -16,11 +16,11 @@ import { generatedFile, viteHubPackage } from "./imports.ts"
 const docs = "https://vitehub.dev/docs"
 
 const builtIns = {
-  generate: { name: "`vitehub database generate`", url: `${docs}/database/configure#apply-migrations` },
-  migrate: { name: "`vitehub database migrate`", url: `${docs}/database/configure#apply-migrations` },
-  migrateOnDeploy: { name: "`database.migrateOnDeploy`", url: `${docs}/database/configure#migrate-when-you-deploy` },
-  backup: { name: "`database.migrateOnStart: { backup: true }`", url: `${docs}/database/configure#back-up-sqlite-before-migrations` },
-  export: { name: "`vitehub database export`", url: `${docs}/database/configure#export-a-database` },
+  generate: { name: "`vitehub database generate`", url: `${docs}/database/migrations#apply-migrations` },
+  migrate: { name: "`vitehub database migrate`", url: `${docs}/database/migrations#apply-migrations` },
+  migrateOnDeploy: { name: "`database.migrateOnDeploy`", url: `${docs}/database/migrations#migrate-when-you-deploy` },
+  backup: { name: "`database.migrateOnStart: { backup: true }`", url: `${docs}/database/migrations#back-up-sqlite-before-migrations` },
+  export: { name: "`vitehub database export`", url: `${docs}/database/manage-data#export-a-database` },
   forwardAuth: { name: "`forwardAuth()` from `vite-hub/auth/forward`", url: `${docs}/auth/configure#sign-in-through-a-trusted-proxy` },
   chunkParameters: { name: "`chunkParameters()` from `vite-hub/database`", url: `${docs}/database/server-api#stay-under-the-bound-parameter-limit` },
   deploy: { name: "`vitehub deploy`", url: `${docs}/cli/project#check-env-before-a-deploy` },
