@@ -109,11 +109,22 @@ export async function contentStreamToBytes(stream: WorkspaceContentStream): Prom
   return bytes
 }
 
+const storedFileRead = Symbol.for("vitehub.workspace.stored-file-read")
+const storedFileReadOptions = { encoding: "binary", [storedFileRead]: true } as const
+
+export async function readStoredFile<Path extends string>(reader: {
+  readFile(path: Path, options: { encoding: "binary" }): Promise<WorkspaceContent>
+}, path: Path): Promise<WorkspaceContent> {
+  return await reader.readFile(path, storedFileReadOptions)
+}
+
 export function decodeFile<TOptions extends ReadFileOptions | undefined>(
   content: WorkspaceContent,
   options?: TOptions,
 ): ReadFileResult<TOptions> {
-  if (options?.encoding === "binary") return contentToBytes(content) as ReadFileResult<TOptions>
+  if (options?.encoding === "binary") {
+    return (Object.hasOwn(options, storedFileRead) ? content : contentToBytes(content)) as ReadFileResult<TOptions>
+  }
   return (typeof content === "string" ? content : new TextDecoder().decode(content)) as ReadFileResult<TOptions>
 }
 

@@ -1145,7 +1145,7 @@ describe("sources and loaders", () => {
     setWorkspaceRuntimeAssetsRegistry({
       support: createWorkspaceAssets({
         "docs/README.md": {
-          load: async () => "# Bundled Docs\n",
+          load: async () => "\uFEFF# Bundled Docs\n",
           mediaType: "text/markdown",
           metadata: { source: "docs" },
         },
@@ -1171,7 +1171,7 @@ describe("sources and loaders", () => {
     }, store)
 
     await expect(store.readFile("docs/README.md")).resolves.toMatchObject({
-      content: new TextEncoder().encode("# Bundled Docs\n"),
+      content: "\uFEFF# Bundled Docs\n",
       mediaType: "text/markdown",
       metadata: { source: "docs" },
     })
@@ -1305,7 +1305,7 @@ describe("sources and loaders", () => {
     }, store)
 
     await expect(store.readFile("skills/agent-browser/SKILL.md")).resolves.toMatchObject({
-      content: new TextEncoder().encode("# Browser\n"),
+      content: "# Browser\n",
     })
     await expect(store.readFile("AGENTS.md")).resolves.toMatchObject({
       content: "# Instructions\n",

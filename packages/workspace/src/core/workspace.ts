@@ -16,6 +16,7 @@ import type {
   WorkspaceSession,
 } from "./types.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
+import { workspaceReplacementWrites } from "../fs-ops.ts"
 
 type WorkspaceWithDefinitionSync = Workspace & {
   __workspaceDefinitionSyncKey?: object
@@ -104,6 +105,7 @@ export function createWorkspace(definition: WorkspaceDefinition, options: { reus
     },
   }
 
+  workspaceReplacementWrites.set(workspace, files)
   attachWorkspaceMetadataTarget(workspace, () => metadata)
   forwardWorkspaceStoreTarget(store, workspace)
   if (!normalizeWorkspaceSources(definition.sources).some(source => source.requestDescriptor || source.livePaths)) {

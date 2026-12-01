@@ -1,6 +1,6 @@
 import { noExecutionAuthority } from "@vite-hub/runtime"
 import { workspaceError } from "../core/errors.ts"
-import { decodeFile, matchesAny, normalizeSafeWorkspacePath } from "../core/path.ts"
+import { decodeFile, matchesAny, normalizeSafeWorkspacePath, readStoredFile } from "../core/path.ts"
 import { searchText } from "../core/search.ts"
 import { createMemoryWorkspaceStore } from "../storage/memory.ts"
 import { assertDiffInsideSessionPaths, assertPathInSessionScope, filterSessionDiff, filterSessionEntries, scopedSearchQuery } from "./scope.ts"
@@ -31,7 +31,7 @@ export async function createBasicWorkspaceSession(workspace: Workspace, options?
     await overlay.mkdir(entry.path, { recursive: true })
   for (const entry of initialEntries.filter(entry => entry.type === "file")) {
     await overlay.writeFile(entry.path, {
-      content: await workspace.readFile(entry.path, { encoding: "binary" }),
+      content: await readStoredFile(workspace, entry.path),
       mediaType: entry.mediaType,
       metadata: entry.metadata,
       path: entry.path,

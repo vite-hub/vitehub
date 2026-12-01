@@ -105,11 +105,13 @@ function isMissingWorkspacePath(error: unknown) {
   return error instanceof Error && /Workspace (?:path|file) does not exist:/.test(error.message)
 }
 
+const storedFileReadOptions = { encoding: "binary", [Symbol.for("vitehub.workspace.stored-file-read")]: true } as const
+
 async function copyWorkspacePath(workspace: WritableShellWorkspace, from: string, to: string, missingDirectory?: () => Error) {
   const source = await workspace.stat(from)
   if (source.type === "file") {
     if (missingDirectory) throw missingDirectory()
-    await workspace.writeFile(to, await workspace.readFile(from, { encoding: "binary" }))
+    await workspace.writeFile(to, await workspace.readFile(from, storedFileReadOptions))
     return
   }
 
@@ -125,7 +127,7 @@ async function copyWorkspacePath(workspace: WritableShellWorkspace, from: string
 
   for (const entry of files) {
     const relativePath = from ? entry.path.slice(from.length + 1) : entry.path
-    await workspace.writeFile(posix.join(to, relativePath), await workspace.readFile(entry.path, { encoding: "binary" }))
+    await workspace.writeFile(posix.join(to, relativePath), await workspace.readFile(entry.path, storedFileReadOptions))
   }
 }
 

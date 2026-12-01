@@ -24,6 +24,7 @@ import {
 import { resolveWorkspacePath } from "./resolver.ts"
 import { readWorkspaceSourceSyncState, sourceSyncMetaKey } from "./sync-state.ts"
 import { withWorkspaceStoreMutation } from "../storage/mutation.ts"
+import { isReplacedWorkspacePath, type WorkspaceReplacementWrites } from "../fs-ops.ts"
 
 import type {
   GlobOptions,
@@ -74,7 +75,7 @@ class WorkspaceSourceWriteGrant {
 
 export type { WorkspaceSourceWriteGrant }
 
-export interface WorkspaceSourceView {
+export interface WorkspaceSourceView extends WorkspaceReplacementWrites {
   requireHistoryGrants(history: WorkspaceStoreHistory, apply?: WorkspaceStoreHistory["commit"]): (grants: readonly WorkspaceSourceWriteGrant[], options: Parameters<WorkspaceStoreHistory["commit"]>[0]) => ReturnType<WorkspaceStoreHistory["commit"]>
   readFile<TOptions extends ReadFileOptions | undefined = undefined>(path: string, options?: TOptions): Promise<ReadFileResult<TOptions>>
   writeFile(path: string, content: WorkspaceContent, options?: WriteFileOptions): Promise<string>
@@ -835,6 +836,9 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       return decodeFile(file.content, options)
     },
     async writeFile(path, content, options) {
+      return await (await this.prepareFileWrite(path, content, options))()
+    },
+    async prepareFileWrite(path, content, options, replacing?: string) {
       const metadata = assertPublicFileMetadata(path, options?.metadata)
       const requested = await grantWritablePath(path)
       const input = await writePolicy.before({
@@ -843,7 +847,7 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
         metadata,
         operation: "writeFile",
         path: requested.path,
-        previous: await previousStat(requested.path),
+        previous: isReplacedWorkspacePath(requested.path, replacing) ? undefined : await previousStat(requested.path),
         workspace: definition.name,
       })
       try {
@@ -851,13 +855,22 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
           throw workspaceError(`[vitehub] Workspace validator cannot rewrite preserved path: ${requested.path} -> ${input.path}.`)
         }
         const grant = await grantPolicyPath(input.path)
-        await grantedStore.writeFile(grant, input.path, {
+        const file = {
           content: input.content ?? content,
           mediaType: input.mediaType,
           metadata: assertPublicFileMetadata(input.path, input.metadata),
-        }, options?.ifDigest)
-        await writePolicy.after(input)
-        return grant.path
+        }
+        return async () => {
+          try {
+            await grantedStore.writeFile(grant, input.path, file, options?.ifDigest)
+            await writePolicy.after(input)
+            return grant.path
+          }
+          catch (error) {
+            await writePolicy.error(input, error)
+            throw error
+          }
+        }
       }
       catch (error) {
         await writePolicy.error(input, error)
@@ -955,16 +968,28 @@ export function createWorkspaceSourceView(definition: WorkspaceDefinition, store
       return Boolean(await store.stat(resolution.workspacePath))
     },
     async mkdir(path, options) {
+      await (await this.prepareMkdir(path, options))()
+    },
+    async prepareMkdir(path, options, replacing?: string) {
       const requested = await grantWritablePath(path)
       const input = await writePolicy.before({
         operation: "mkdir",
         path: requested.path,
-        previous: await previousStat(requested.path),
+        previous: isReplacedWorkspacePath(requested.path, replacing) ? undefined : await previousStat(requested.path),
         workspace: definition.name,
       })
       try {
-        await grantedStore.mkdir(await grantPolicyPath(input.path), input.path, options)
-        await writePolicy.after(input)
+        const grant = await grantPolicyPath(input.path)
+        return async () => {
+          try {
+            await grantedStore.mkdir(grant, input.path, options)
+            await writePolicy.after(input)
+          }
+          catch (error) {
+            await writePolicy.error(input, error)
+            throw error
+          }
+        }
       }
       catch (error) {
         await writePolicy.error(input, error)

@@ -12,7 +12,7 @@ import type { ExecutionBudget } from "@vite-hub/runtime"
 
 import { workspaceError } from "./errors.ts"
 import { deleteWorkspaceHistoryRef, historyConflict, normalizeHistoryRef, rejectHistoryHead, requireWorkspaceHistory, validateHistoryMessage } from "./history.ts"
-import { appendWorkspaceFile, copyWorkspacePath } from "../fs-ops.ts"
+import { appendWorkspaceFile, copyWorkspacePath, workspaceReplacementWrites } from "../fs-ops.ts"
 import { normalizeSafeWorkspacePath, normalizeSafeWorkspacePattern, sha256 } from "./path.ts"
 import { useRegisteredWorkspace } from "./registry.ts"
 import { createWorkspace } from "./workspace.ts"
@@ -416,6 +416,20 @@ function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDe
       return await (await resolveSyncedWorkspace()).startSession(options)
     },
   } as Workspace
+  workspaceReplacementWrites.set(workspace, {
+    async prepareFileWrite(path, content, options, replacing) {
+      const target = await resolveSyncedWorkspace()
+      const normalized = normalizePath(path)
+      return await workspaceReplacementWrites.get(target)?.prepareFileWrite(normalized, content, options, replacing)
+        ?? (async () => await target.writeFile(normalized, content, options))
+    },
+    async prepareMkdir(path, options, replacing) {
+      const target = await resolveSyncedWorkspace()
+      const normalized = normalizePath(path)
+      return await workspaceReplacementWrites.get(target)?.prepareMkdir(normalized, options, replacing)
+        ?? (async () => await target.mkdir(normalized, options))
+    },
+  })
   provideWorkspaceStoreTarget(workspace, async () => await resolveWorkspaceStoreTarget(await resolveWorkspace()))
   attachWorkspaceMetadataTarget(workspace, async () => await resolveWorkspaceMetadataTarget(await resolveWorkspace()))
 
@@ -430,7 +444,7 @@ function createLazyWorkspace(name: WorkspaceLookupName, definition?: WorkspaceDe
 }
 
 function createWritableFs<Name extends WorkspaceLookupName>(name: Name, workspace: Workspace): WritableWorkspaceFs<Name> {
-  return attachWorkspaceSourceRequestExecution({
+  const fs: WritableWorkspaceFs<Name> = attachWorkspaceSourceRequestExecution({
     readFile: async (path, options) => await workspace.readFile(normalizePath(path), options as never),
     writeFile: async (path, content, options) => await workspace.writeFile(normalizePath(path), content, options),
     appendFile: async (path, content) => await appendWorkspaceFile(workspace, normalizePath(path), content),
@@ -452,6 +466,9 @@ function createWritableFs<Name extends WorkspaceLookupName>(name: Name, workspac
     },
     copyPath: async (from, to, options) => await copyWorkspacePath(workspace, normalizePath(from), normalizePath(to), options?.overwrite),
   }, getWorkspaceSourceRequestExecution(workspace))
+  const replacement = workspaceReplacementWrites.get(workspace)
+  if (replacement) workspaceReplacementWrites.set(fs, replacement)
+  return fs
 }
 
 function useOptionalWorkspaceAssets<Name extends WorkspaceLookupName>(name: Name): WorkspaceAssets<WorkspaceAssetPath<Name>> | undefined {

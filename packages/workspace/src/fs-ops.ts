@@ -2,13 +2,22 @@ import { posix } from "node:path"
 
 import { resolveWorkspaceStoreTarget } from "./storage/target.ts"
 import { isWorkspaceError, workspaceError } from "./core/errors.ts"
+import { readStoredFile } from "./core/path.ts"
 
-import type { Workspace } from "./core/types.ts"
+import type { MkdirOptions, Workspace, WorkspaceContent, WriteFileOptions } from "./core/types.ts"
 
-async function ensureMissingOrReplaceable(workspace: Workspace, path: string, overwrite = false): Promise<void> {
-  if (!await workspace.exists(path)) return
-  if (!overwrite) throw workspaceError(`[vitehub] Workspace path already exists: ${path}.`)
-  await workspace.rm(path, { recursive: true, force: true })
+type PreparedWrite = () => Promise<string>
+type PreparedMkdir = () => Promise<void>
+
+export interface WorkspaceReplacementWrites {
+  prepareFileWrite(path: string, content: WorkspaceContent, options?: WriteFileOptions, replacing?: string): Promise<PreparedWrite>
+  prepareMkdir(path: string, options?: MkdirOptions, replacing?: string): Promise<PreparedMkdir>
+}
+
+export const workspaceReplacementWrites = new WeakMap<object, WorkspaceReplacementWrites>()
+
+export function isReplacedWorkspacePath(path: string, replacing?: string): boolean {
+  return replacing !== undefined && (path === replacing || path.startsWith(`${replacing}/`))
 }
 
 export async function copyWorkspacePath(workspace: Workspace, from: string, to: string, overwrite = false): Promise<void> {
@@ -26,26 +35,40 @@ export async function copyWorkspacePath(workspace: Workspace, from: string, to: 
     throw workspaceError("[vitehub] Destination cannot contain the source.")
   }
 
-  await ensureMissingOrReplaceable(workspace, to, overwrite)
+  const replace = await workspace.exists(to)
+  if (replace && !overwrite) throw workspaceError(`[vitehub] Workspace path already exists: ${to}.`)
+  const replacement = replace ? workspaceReplacementWrites.get(workspace) : undefined
+  const writes: Array<() => Promise<unknown>> = []
 
+  async function copyFile(from: string, path: string, mediaType?: string) {
+    const content = await readStoredFile(workspace, from)
+    const options = { mediaType }
+    if (replacement) writes.push(await replacement.prepareFileWrite(path, content, options, to))
+    else await workspace.writeFile(path, content, options)
+  }
+
+  async function copyDirectory(path: string) {
+    const options = { recursive: true }
+    if (replacement) writes.push(await replacement.prepareMkdir(path, options, to))
+    else await workspace.mkdir(path, options)
+  }
+
+  if (replace && !replacement) await workspace.rm(to, { recursive: true, force: true })
   if (source.type === "file") {
-    const content = await workspace.readFile(from, { encoding: "binary" })
-    await workspace.writeFile(to, content, { mediaType: source.mediaType })
-    return
+    await copyFile(from, to, source.mediaType)
+  }
+  else {
+    const entries = await workspace.list(from, { recursive: true })
+    await copyDirectory(to)
+    const directories = entries.filter(entry => entry.type === "directory").sort((left, right) => left.path.length - right.path.length)
+    for (const entry of directories) await copyDirectory(posix.join(to, posix.relative(from, entry.path)))
+    for (const entry of entries) {
+      if (entry.type === "file") await copyFile(entry.path, posix.join(to, posix.relative(from, entry.path)), entry.mediaType)
+    }
   }
 
-  const entries = await workspace.list(from, { recursive: true })
-  await workspace.mkdir(to, { recursive: true })
-
-  const directories = entries.filter(entry => entry.type === "directory").sort((left, right) => left.path.length - right.path.length)
-  for (const entry of directories) {
-    await workspace.mkdir(posix.join(to, posix.relative(from, entry.path)), { recursive: true })
-  }
-
-  await Promise.all(entries.filter(entry => entry.type === "file").map(async (entry) => {
-    const content = await workspace.readFile(entry.path, { encoding: "binary" })
-    await workspace.writeFile(posix.join(to, posix.relative(from, entry.path)), content, { mediaType: entry.mediaType })
-  }))
+  if (replacement) await workspace.rm(to, { recursive: true, force: true })
+  for (const write of writes) await write()
 }
 
 export async function appendWorkspaceFile(workspace: Workspace, path: string, content: string): Promise<void> {
