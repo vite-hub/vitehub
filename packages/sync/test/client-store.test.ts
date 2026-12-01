@@ -1061,6 +1061,57 @@ describe("actions across stores", () => {
     expect(shown.slice(shown.indexOf(true))).not.toContain(false)
   })
 
+  it("replays a linked insert when the target first learns its key column", async () => {
+    const h = setup()
+    const comments = createFakeSyncServer("comments")
+    comments.live = false
+    let releasePull!: () => void
+    let releasePush!: () => void
+    let markPushing!: () => void
+    const pull = new Promise<void>(resolve => { releasePull = resolve })
+    const push = new Promise<void>(resolve => { releasePush = resolve })
+    const pushing = new Promise<void>(resolve => { markPushing = resolve })
+    const target = h.open({ name: "comments", fetch: async (input, init) => {
+      await pull
+      return comments.fetch(input, init)
+    } }).store
+    h.server.actions.add = () => undefined
+    const source = h.open({ actions: { add: (local) => {
+      local.sync("comments").insert({ id: "c1", todoId: "t1", body: "First" })
+    } }, fetch: async (input, init) => {
+      if (init?.method === "POST") {
+        markPushing()
+        await push
+      }
+      return h.server.fetch(input, init)
+    } }).store
+    try {
+      await source.refresh()
+      void source.actions.add({ title: "First" })
+      await pushing
+      expect(target.getState().rows).toHaveLength(1)
+      expect(target.getState().complete).toBe(false)
+      releasePull()
+      await target.refresh()
+      expect(target.get("c1")).toMatchObject({ id: "c1" })
+      expect(target.pending("c1")).toBe(true)
+    }
+    finally {
+      releasePull()
+      releasePush()
+    }
+  })
+
+  it("edits a new row by its visible id before the first pull", async () => {
+    const harness = setup()
+    const { store } = harness.open()
+    const write = store.insert({ title: "Milk" })
+    const [row] = store.getState().rows
+    expect(row?.id).toBe(write.key)
+    const edit = store.update(row!.id, { title: "Tea" })
+    await expect(edit).resolves.toMatchObject({ id: write.key, title: "Tea" })
+  })
+
   /**
    * The todos store, whose `complete` changes the comment `c1` of todo `t1` with `optimistic` in the browser and with
    * `apply` on the comments server, and a comments store for each subset.
@@ -1881,8 +1932,8 @@ describe("persistence and tabs", () => {
     h.server.offline = true
     const { store } = h.open()
     const write = store.insert({ title: "Milk" })
-    expect(store.getState().rows).toEqual([{ title: "Milk" }])
-    expect(store.get(write.key)).toEqual({ title: "Milk" })
+    expect(store.getState().rows).toEqual([{ id: write.key, title: "Milk" }])
+    expect(store.get(write.key)).toEqual({ id: write.key, title: "Milk" })
     h.server.offline = false
     await store.refresh()
     expect(await write).toEqual({ id: write.key, ownerId: "ada", title: "Milk" })

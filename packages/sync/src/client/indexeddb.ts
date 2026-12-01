@@ -166,25 +166,22 @@ function createIndexedDBStorage(fallback: () => SyncStorage): SyncStorage {
         else finish()
       }
       for (const seq of change.remove ?? []) outbox.delete(seq)
-      // A write that a push or another tab removed meanwhile stays removed.
-      for (const write of change.update ?? []) {
-        const existing = outbox.get(write.seq)
+      const updated = new Map(change.update?.map(write => [write.seq, write]))
+      const claim = change.claim
+      const claimable = new Set(claim?.seqs)
+      const claimed: number[] = []
+      if (claim) result.claimed = claimed
+      for (const seq of new Set([...updated.keys(), ...claimable])) {
+        const existing = outbox.get(seq)
         existing.onsuccess = () => {
-          if (existing.result) outbox.put({ ...write, store: id } satisfies OutboxRecord)
-        }
-      }
-      if (change.claim) {
-        const { from, to, seqs } = change.claim
-        const claimed: number[] = []
-        result.claimed = claimed
-        for (const seq of seqs) {
-          const existing = outbox.get(seq)
-          existing.onsuccess = () => {
-            const write = existing.result as OutboxRecord | undefined
-            if (write?.account !== from || write.store !== id) return
-            outbox.put({ ...write, account: to })
+          const write = existing.result as OutboxRecord | undefined
+          if (!write || write.store !== id) return
+          const update = updated.get(seq)
+          if (claim && claimable.has(seq) && write.account === claim.from) {
+            outbox.put({ ...update ?? write, account: claim.to, store: id } satisfies OutboxRecord)
             claimed.push(seq)
           }
+          else if (update) outbox.put({ ...update, store: id } satisfies OutboxRecord)
         }
       }
       for (const [index, write] of (change.add ?? []).entries()) {

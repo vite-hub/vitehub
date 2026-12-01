@@ -40,7 +40,7 @@ Components that use one name share one store. It stops when the last of them unm
 | --- | --- |
 | `get(key)` | The row with this key, or `undefined`. |
 | `pending(key)` | `true` while a write that waits changes this row. |
-| `insert(value)` | Adds a row. It makes the key with `crypto.randomUUID()`, unless `value` has one in the primary key column, and adds the defaults of the table and the `where` values. Before the first pull, the browser does not know the key column yet: the row shows without it, and gets its key when the pull tells the column. |
+| `insert(value)` | Adds a row. It makes the key with `crypto.randomUUID()`, unless `value` has one in the primary key column, and adds the defaults of the table and the `where` values. Before the first pull, the row can show a temporary `id`. Use `write.key` to edit the row while the insert is queued. After the first pull, `write.key` holds the final key. |
 | `update(key, patch)` | Changes the columns in `patch`. The other columns stay as the server has them. |
 | `delete(key)` | Deletes the row. |
 | `actions.<name>(args)` | Calls a server action. See [Actions](#actions). |

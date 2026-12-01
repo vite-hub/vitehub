@@ -16,6 +16,8 @@ interface SyncMeta {
   after?: SyncKey
 }
 
+type SyncKeySource = { id: string, value: SyncRow }
+
 /**
  * A write in the outbox. `seq` is its place in the queue. `account` is the account of the pull when it was made, or
  * `null` before the first pull. Writes of another account wait in the outbox until that account comes back. An insert
@@ -31,7 +33,7 @@ type SyncQueuedWrite = {
   key: SyncKey
   /** Set when the server refused the write. It then stays out of `rows` and is not sent. */
   error?: SyncWireError
-} & ({ op: "insert", value: SyncRow, unkeyed?: true } | { op: "update", patch: SyncRow } | { op: "delete" } | { op: "action", name: string, args: unknown })
+} & ({ op: "insert", value: SyncRow, unkeyed?: true } | { op: "update", patch: SyncRow, keySource?: SyncKeySource } | { op: "delete", keySource?: SyncKeySource } | { op: "action", name: string, args: unknown })
 
 /** A write before the storage gave it a `seq`. */
 type SyncNewWrite = SyncQueuedWrite extends infer TWrite ? TWrite extends unknown ? Omit<TWrite, "seq"> : never : never
@@ -115,8 +117,8 @@ function applyQueueChange(writes: readonly SyncQueuedWrite[], change: SyncStorag
   const claimed = new Set(result.claimed)
   return [
     ...writes.filter(write => !removed.has(write.seq)).map(write => {
-      if (change.claim && claimed.has(write.seq)) return { ...write, account: change.claim.to }
-      return updated.get(write.seq) ?? write
+      const next = updated.get(write.seq) ?? write
+      return change.claim && claimed.has(write.seq) ? { ...next, account: change.claim.to } : next
     }),
     ...addedWrites(change, result),
   ]
@@ -185,4 +187,4 @@ function createMemoryStorage(): SyncStorage {
 }
 
 export { addedWrites, applyQueueChange, applyRowChange, createMemoryStorage, resultLifetime, storageLost }
-export type { SyncMeta, SyncNewWrite, SyncQueuedWrite, SyncStorage, SyncStorageChange, SyncStored, SyncWriteResult }
+export type { SyncKeySource, SyncMeta, SyncNewWrite, SyncQueuedWrite, SyncStorage, SyncStorageChange, SyncStored, SyncWriteResult }

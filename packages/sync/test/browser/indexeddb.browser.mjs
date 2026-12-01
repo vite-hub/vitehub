@@ -112,6 +112,26 @@ for (const [origin, secure] of [["http://localhost:4871", true], ["http://sync.t
       return page
     }
 
+    await t.test("IndexedDB applies a claim and key update together", async () => {
+      const page = await open(await serve(await browser.newContext()))
+      try {
+        const writes = await page.evaluate(async () => {
+          const db = window.storage.createIndexedDBStorage(() => { throw new Error("unexpected fallback") })
+          const write = { id: "m1", account: "provisional", key: "m1", op: "insert", value: { slug: "about" } }
+          const { seqs: [seq] } = await db.write("/pages", { add: [{ ...write, unkeyed: true }] })
+          await db.write("/pages", {
+            update: [{ ...write, seq, key: "about" }],
+            claim: { from: "provisional", to: "account", seqs: [seq] },
+          })
+          return (await db.readQueue("/pages")).writes
+        })
+        assert.deepEqual(writes.map(({ account, key, unkeyed }) => ({ account, key, unkeyed })), [{ account: "account", key: "about", unkeyed: undefined }])
+      }
+      finally {
+        await page.context().close()
+      }
+    })
+
     await t.test("the storage keeps order, resets, and gives the outbox in order", async () => {
       const page = await open()
       const result = await page.evaluate(async () => {

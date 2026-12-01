@@ -4,7 +4,7 @@ import { provisionalAccount } from "./account.ts"
 import { SyncError } from "./types.ts"
 
 import type { SyncErrorCode, SyncKey, SyncMutation, SyncMutationResult, SyncPullResponse, SyncRow, SyncValues, SyncWireError } from "../protocol.ts"
-import type { SyncMeta, SyncNewWrite, SyncQueuedWrite, SyncStorageChange } from "./storage.ts"
+import type { SyncKeySource, SyncMeta, SyncNewWrite, SyncQueuedWrite, SyncStorageChange } from "./storage.ts"
 import type { SyncClientErrorCode, SyncLocal } from "./types.ts"
 
 const wireCodes = {
@@ -30,16 +30,21 @@ function keyColumnOf(meta: SyncMeta | undefined): string | undefined {
   return meta?.key
 }
 
-function insertKey(write: Extract<SyncNewWrite, { op: "insert" }>, column: string | undefined): SyncKey {
-  if (!write.unkeyed || column === undefined) return write.key
-  const given = write.value[column]
-  return typeof given === "string" && given ? given : write.id
+function resolvedKey(source: SyncKeySource, column: string): SyncKey {
+  const given = source.value[column]
+  return typeof given === "string" && given ? given : source.id
+}
+
+function keySourceOf(write: SyncNewWrite): SyncKeySource | undefined {
+  if (write.op === "insert" && write.unkeyed) return { id: write.id, value: write.value }
+  if (write.op === "update" || write.op === "delete") return write.keySource
 }
 
 function keyedWrite<TWrite extends SyncNewWrite>(write: TWrite, column: string | undefined): TWrite {
-  if (write.op !== "insert" || !write.unkeyed || column === undefined) return write
-  const keyed: TWrite = { ...write, key: insertKey(write, column) }
-  Reflect.deleteProperty(keyed, "unkeyed")
+  const source = column === undefined ? undefined : keySourceOf(write)
+  if (!source || column === undefined) return write
+  const keyed: TWrite = { ...write, key: resolvedKey(source, column) }
+  Reflect.deleteProperty(keyed, write.op === "insert" ? "unkeyed" : "keySource")
   return keyed
 }
 
@@ -97,7 +102,7 @@ function generationOf(value: { account: string, scope: { id: string }, version: 
 /** The row of an insert on the wire: the single scope values, then the caller's value, then the key. */
 function wireRow(write: Extract<SyncNewWrite, { op: "insert" }>, meta: SyncMeta | undefined): SyncRow {
   const column = keyColumnOf(meta)
-  return { ...singleValues(meta?.scope.values), ...write.value, ...(column === undefined ? {} : { [column]: insertKey(write, column) }) }
+  return { ...singleValues(meta?.scope.values), ...write.value, ...(column === undefined ? {} : { [column]: write.key }) }
 }
 
 /**
@@ -106,7 +111,7 @@ function wireRow(write: Extract<SyncNewWrite, { op: "insert" }>, meta: SyncMeta 
  */
 function insertedRow(value: SyncRow, key: SyncKey, meta: SyncMeta | undefined, where: SyncValues): SyncRow {
   const column = keyColumnOf(meta)
-  return { ...meta?.defaults, ...where, ...singleValues(meta?.scope.values), ...value, ...(column === undefined ? {} : { [column]: key }) }
+  return { ...meta?.defaults, ...where, ...singleValues(meta?.scope.values), ...(column === undefined ? { id: key } : {}), ...value, ...(column === undefined ? {} : { [column]: key }) }
 }
 
 /**
@@ -312,6 +317,7 @@ function linkWrites(view: SyncView, writes: readonly SyncLinkedWrite[], where: S
 
 /** The mutation that goes on the wire for a queued write. */
 function toMutation(write: SyncNewWrite, meta: SyncMeta | undefined): SyncMutation {
+  write = keyedWrite(write, meta?.key)
   if (write.op === "insert") return { id: write.id, op: "insert", value: wireRow(write, meta) }
   if (write.op === "update") return { id: write.id, op: "update", key: write.key, patch: write.patch }
   if (write.op === "action") return { id: write.id, op: "action", name: write.name, args: write.args }
@@ -430,5 +436,5 @@ function toWireError(error: SyncError): SyncWireError {
   return { code, message: error.message, ...(error.issues ? { issues: error.issues } : {}) }
 }
 
-export { buildView, cleanWhere, clientError, generationOf, insertedRow, insertKey, isActive, isOwnFailure, isPull, keyColumnOf, keyedWrite, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readError, singleValues, toMutation, toWireError, whereKey }
+export { buildView, cleanWhere, clientError, generationOf, insertedRow, isActive, isOwnFailure, isPull, keyColumnOf, keyedWrite, keySourceOf, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readError, resolvedKey, singleValues, toMutation, toWireError, whereKey }
 export type { SyncLinkedWrite, SyncView, SyncViewContext, SyncViewPage }

@@ -5,12 +5,12 @@ import { syncPushLimit } from "../protocol.ts"
 import { isProvisionalAccount, knownAccount } from "./account.ts"
 import { addedWrites, applyQueueChange, applyRowChange, storageLost } from "./storage.ts"
 import { SyncError } from "./types.ts"
-import { buildView, clientError, generationOf, isActive, isOwnFailure, isPull, keyColumnOf, keyedWrite, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readError, toMutation, toWireError, whereKey } from "./view.ts"
+import { buildView, clientError, generationOf, isActive, isOwnFailure, isPull, keyColumnOf, keyedWrite, keySourceOf, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readError, resolvedKey, toMutation, toWireError, whereKey } from "./view.ts"
 
 import type { SyncKey, SyncPullResponse, SyncPushRequest, SyncPushResponse, SyncRow, SyncValues } from "../protocol.ts"
 import type { SyncEnvironment } from "./environment.ts"
 import type { SyncLive, SyncLiveEntry } from "./live.ts"
-import type { SyncMeta, SyncNewWrite, SyncQueuedWrite, SyncStorage, SyncStorageChange } from "./storage.ts"
+import type { SyncKeySource, SyncMeta, SyncNewWrite, SyncQueuedWrite, SyncStorage, SyncStorageChange } from "./storage.ts"
 import type { SyncActionCalls, SyncFailure, SyncLocal, SyncState, SyncStatus, SyncStore, SyncWrite } from "./types.ts"
 import type { SyncLinkedWrite, SyncView, SyncViewPage } from "./view.ts"
 
@@ -78,6 +78,7 @@ type Answer = { ok: true, body: unknown, response: Response } | { ok: false, err
 
 interface PendingWrite {
   key: SyncKey
+  source: SyncKeySource | undefined
   op: SyncNewWrite["op"]
   settle: (state: "applied" | "rejected", value: unknown) => void
 }
@@ -409,7 +410,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
   function publish(): void {
     dirty = true
     baseDirty = true
-    if (pending.size) settleHandles(pending, writes, confirmed, new Set(local.map(write => write.id)))
+    if (pending.size) settleHandles(pending, writes, confirmed, new Set(local.map(write => write.id)), meta?.key)
     for (const listener of listeners) listener()
     changePage()
   }
@@ -434,6 +435,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       return undefined
     },
     key(target) {
+      readsPage = true
       for (const other of page?.stores ?? []) {
         const column = other.name === target ? other.key() : undefined
         if (column) return column
@@ -470,18 +472,18 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     return true
   }
 
-  function settleHandles(handlesById: Map<string, PendingWrite[]>, queue: readonly SyncQueuedWrite[], rows: ReadonlyMap<SyncKey, SyncRow>, waiting: ReadonlySet<string>, actionResults = results): void {
+  function settleHandles(handlesById: Map<string, PendingWrite[]>, queue: readonly SyncQueuedWrite[], rows: ReadonlyMap<SyncKey, SyncRow>, waiting: ReadonlySet<string>, column: string | undefined, actionResults = results): void {
     if (!handlesById.size) return
     const stored = new Map(queue.map(write => [write.id, write]))
     // Actions that another tab sent. Their results wait in storage.
     const sentElsewhere: [string, PendingWrite[]][] = []
     for (const [mutationId, handles] of handlesById) {
-      if (waiting.has(mutationId)) continue
       const queued = stored.get(mutationId)
-      if (queued) {
-        const key = queued.op === "insert" ? keyedWrite(queued, meta?.key).key : queued.key
-        for (const handle of handles) handle.key = key
+      for (const handle of handles) {
+        if (queued) handle.key = keyedWrite(queued, column).key
+        else if (handle.source && column !== undefined) handle.key = resolvedKey(handle.source, column)
       }
+      if (waiting.has(mutationId)) continue
       if (queued?.error) {
         handlesById.delete(mutationId)
         for (const handle of handles) handle.settle("rejected", new SyncError(queued.error.code, queued.error.message, queued.error.issues ? { issues: queued.error.issues } : {}))
@@ -510,8 +512,8 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     })
   }
 
-  function settleParked(queue: readonly SyncQueuedWrite[], rows: ReadonlyMap<SyncKey, SyncRow>): void {
-    settleHandles(parked, queue, rows, storing)
+  function settleParked(queue: readonly SyncQueuedWrite[], rows: ReadonlyMap<SyncKey, SyncRow>, snapshot: SyncMeta | undefined): void {
+    settleHandles(parked, queue, rows, storing, snapshot?.key)
     if (stopped && !parked.size) stopMessages()
   }
 
@@ -534,7 +536,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
         else reject(value)
       }
     })
-    const handle: PendingWrite = { key: write.key, op: write.op, settle }
+    const handle: PendingWrite = { key: write.key, source: keySourceOf(write), op: write.op, settle }
     pending.set(write.id, [...pending.get(write.id) ?? [], handle])
     return thenable(() => handle.key, promise, () => current)
   }
@@ -676,6 +678,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       return
     }
     const priorWrites = writes
+    const priorMeta = meta
     const priorRows = confirmed
     const actionResults = change.remove?.length && results.size ? new Map(results) : undefined
     const result = await storage.write(id, { ...change, epoch: passEpoch })
@@ -689,7 +692,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
           parked.delete(write.id)
           completed.set(write.id, handles)
         }
-        if (completed.size) settleHandles(completed, applyQueueChange(priorWrites, change, result), applyRowChange(priorRows, change), storing, actionResults)
+        if (completed.size) settleHandles(completed, applyQueueChange(priorWrites, change, result), applyRowChange(priorRows, change), storing, (change.meta ?? priorMeta)?.key, actionResults)
         if (stopped && !parked.size) stopMessages()
       }
       throw cancelled
@@ -700,7 +703,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
     release(released)
     if (!change.reset) changedKeys.push(...change.put?.map(([key]) => key) ?? [])
     writes = applyQueueChange(writes, change, result)
-    settleParked(writes, confirmed)
+    settleParked(writes, confirmed, meta)
     version++
     followGeneration()
     publish()
@@ -716,7 +719,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       if (at !== version || from !== storage.epoch) continue
       const lost = from !== epoch
       if (lost) lose()
-      if (parked.size) settleParked(stored.writes, new Map(stored.rows))
+      if (parked.size) settleParked(stored.writes, new Map(stored.rows), stored.meta)
       if (paused) return
       epoch = from
       if (!lost) {
@@ -939,7 +942,7 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
         }
         return
       }
-      if (!(await push(sentMeta, sendable.slice(0, syncPushLimit)))) return
+      if (!(await push(sentMeta, sendable.slice(0, syncPushLimit).map(write => keyedWrite(write, sentMeta.key))))) return
     }
   }
 
@@ -1201,6 +1204,13 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       || (!meta && !write.error && pending.has(write.id) && write.account === knownAccount())
   }
 
+  function insertSource(key: SyncKey): SyncKeySource | undefined {
+    if (meta) return undefined
+    const matches = (write: SyncNewWrite) => write.op === "insert" && write.key === key && visibleWrite(write)
+    const insert = local.findLast(matches) ?? writes.findLast(matches)
+    return insert && keySourceOf(insert)
+  }
+
   return {
     // SAFETY: the rows are the JSON rows of the table of `TRow`.
     getState: () => current() as SyncState<TRow>,
@@ -1223,7 +1233,8 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       // A later patch of the same row in the same tick merges into the update that waits, so one push sends one update.
       const account = owner()
       const target = mergeTarget(local, key, account, storing)
-      const write: SyncNewWrite = { id: randomUUID(), account, key, op: "update", patch: { ...target?.patch, ...patch } }
+      const keySource = target?.keySource ?? insertSource(key)
+      const write: SyncNewWrite = { id: randomUUID(), account, key, op: "update", patch: { ...target?.patch, ...patch }, ...(keySource ? { keySource } : {}) }
       if (target) {
         local = local.filter(item => item !== target)
         moveHandles(target.id, write.id)
@@ -1231,7 +1242,8 @@ function createSyncStore<TRow, TArgs = Record<string, unknown>>(name: string, op
       return enqueue(write)
     },
     delete(key) {
-      return enqueue({ id: randomUUID(), account: owner(), key, op: "delete" })
+      const keySource = insertSource(key)
+      return enqueue({ id: randomUUID(), account: owner(), key, op: "delete", ...(keySource ? { keySource } : {}) })
     },
     actions: actionCalls<TArgs>((action, args) => {
       // The key of an action is its id, so the rows that its optimistic function inserts keep their keys on a replay.
