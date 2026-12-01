@@ -6,7 +6,7 @@ navigation.group: AI components
 icon: i-lucide-layout-grid
 ---
 
-`@vite-hub/ui` gives you the Vue and Nuxt components of the ViteHub Console. They are built on Nuxt UI. Start with a full Console block, then connect your data.
+`@vite-hub/ui` gives you the Vue and Nuxt components of the ViteHub Console. They render ui-sdk components by default, and a Nuxt UI app can pass its own. Start with a full Console block, then connect your data.
 
 The package draws the UI. Your app sends and stores data and checks access. Every example uses fake data, makes no network requests, and shows its source below.
 
@@ -14,7 +14,7 @@ The package draws the UI. Your app sends and stores data and checks access. Ever
 
 Select a session to read and reply. This example uses the default styles and layouts.
 
-::example{name="ChatAppBlock" flush reset height=36}
+::example{name="ChatAppBlock" kit flush reset height=36}
 ::
 
 [Install the package](/docs/ui/installation) and copy the [Chat app](/docs/ui/blocks/chat-app), [Code review](/docs/ui/blocks/code-review), or [Collaborative editor](/docs/ui/blocks/collaborative-editor) into your app. Each block shows how to connect real data.
@@ -37,7 +37,7 @@ Select a session to read and reply. This example uses the default styles and lay
 | ------- | ----- |
 | Message contracts and transport | AI SDK or your ViteHub Agent route |
 | Scroll intent and message jumps | ViteHub headless Vue primitives |
-| Tokens and basic controls | Nuxt UI |
+| Tokens and basic controls | ui-sdk and `@vite-hub/kit`, or the Nuxt UI components that the app passes |
 | Chat, sessions, Agent views, Markdown, attachments | ViteHub UI |
 | Diffs and path-first file trees | Pierre |
 
@@ -53,8 +53,8 @@ The package does not send messages. Use `useChat()` from `@ai-sdk/vue` or from `
 | `vite-hub/ui/workspace` | The workspace parts and `Workspace` with the `webContainer()` and `render()` runners, for tutorials and playgrounds. `WorkspaceShell` puts the output at the side of the code (`side`), the guide over the code (`guide-top`), or the guide in a column on the left (`guide-side`). It has its own entry, so pages without it never load CodeMirror or xterm. |
 | `vite-hub/ui/playground` | Share links and zips for a playground, with no UI. They run in Node too. |
 | `vite-hub/ui/theme` and `vite-hub/ui/theme.css` | `vitehubTheme`, the Nuxt UI app config, and the design tokens. Import the theme from `nuxt.config`. |
-| `vite-hub/ui/vite`       | Vite plugin for Vue apps. Configures Nuxt UI and Comark. |
-| `vite-hub/ui/styles.css` | Stylesheet. Load it after Tailwind CSS and Nuxt UI. |
+| `vite-hub/ui/vite`       | Vite plugin for Vue apps. Configures Comark. |
+| `vite-hub/ui/styles.css` | Stylesheet. Load it after the kit styles, or after Tailwind CSS and Nuxt UI. |
 
 Each `vite-hub/ui/*` path re-exports the same path of `@vite-hub/ui`.
 
