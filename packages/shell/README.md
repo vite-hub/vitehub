@@ -81,7 +81,7 @@ Shell policy can bound calls, processes, output size, and timeouts. A declared b
 
 Custom drivers can return Shell Observations as class instances. Sessions preserve every declared observation field, including fields exposed through getters.
 
-The Workspace filesystem has a virtual root at `/workspace`. Root existence checks return true. On a writable filesystem, recursive directory creation at the root succeeds without changing the Workspace. Creating the root without `recursive` fails because it already exists.
+The Workspace filesystem has a virtual root at `/workspace`. Root existence checks return true. On a writable filesystem, recursive directory creation at the root succeeds without changing the Workspace. Creating the root without `recursive` fails because it already exists. `/dev/null` is the only path outside `/workspace` that commands can use: reads return nothing, writes are discarded on read-only and writable filesystems, and directory operations on it fail with `SHELL_R0013`.
 
 Directory paths may end in `/`. Listing or copying `models/` preserves each child's full name, just as `models` does.
 
