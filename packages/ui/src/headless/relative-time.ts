@@ -66,7 +66,7 @@ export function useRelativeTime(options: () => RelativeTimeOptions): RelativeTim
   };
   const date = computed(() => {
     const { at, locale } = options();
-    const time = describeTime(at, { locale, now: at, threshold: "none", timeZone: "UTC" });
+    const time = describeTime(at, { locale, now: 0, threshold: "none", timeZone: "UTC" });
     if (!time) return undefined;
     const label = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" })
       .format(Date.parse(time.datetime));
