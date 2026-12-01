@@ -148,7 +148,7 @@ A single-file Workflow, such as `server/workflows/remind-user.ts`, runs as one r
 
 In a folder `index.ts`, a `catch` around a step gets the error of the last attempt, after the retries. On OpenWorkflow, an earlier attempt can still reach the `catch`, but every step, `context.sleep()`, and signal `wait()` after it throws again until the handler ends, and the step then retries. So a step in the `catch`, such as a refund, runs only after the last attempt fails. The same is true of a `sleep()` or `wait()` inside `try`: the run waits even when the `catch` ignores the error. Keep other side effects in steps, because the code of `index.ts` runs again on each replay.
 
-The last error is stored as the result of the step, so each replay gets a new `Error` with the same `name`, `message`, and `code`, and the step does not run again. `getWorkflowRun()` reports the step as `failed` with the message.
+On OpenWorkflow, the last error is stored as the result of the step. Each replay gets a new `Error` with the same `name`, `message`, and `code`, and the step does not run again. `getWorkflowRun()` reports the step as `failed` with the message.
 
 ## Wait for a signal
 
