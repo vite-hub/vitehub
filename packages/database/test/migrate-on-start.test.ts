@@ -13,6 +13,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { build } from "esbuild"
+import { loadOptions } from "nitro/builder"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createD1QueryAt } from "../src/internal/d1-ledger.ts"
@@ -86,6 +87,8 @@ const selectUsers = [
 ]
 
 /** Runs the Nuxt module and bundles a production or prerender entry that imports Nitro's plugins first, then runs `body`. */
+const postgresShutdownPlugin = expect.stringMatching(/runtime[\\/]postgres-shutdown\.js$/)
+
 async function buildNodeServer(root: string, options: DatabaseNuxtIntegrationOptions, plugins: unknown[] = [], prerender = false, body = selectUsers) {
   const hooks: Array<(config: Record<string, unknown>) => Promise<void> | void> = []
   await hubDatabase(options)(undefined, {
@@ -123,8 +126,12 @@ async function buildNodeServer(root: string, options: DatabaseNuxtIntegrationOpt
 }
 
 /** Runs the Nitro modules that the hooks added, like Nitro does after it resolves the preset. */
+async function nitroEntry(preset: string) {
+  return (await loadOptions({ compatibilityDate: "2026-10-01", preset, rootDir: packageRoot })).entry
+}
+
 async function runNitroModules(config: Record<string, unknown> & { plugins?: string[] }, preset = "node-server") {
-  const options: { plugins?: string[], preset: string } = { plugins: config.plugins, preset }
+  const options: { entry?: string, plugins?: string[], preset: string } = { entry: await nitroEntry(preset), plugins: config.plugins, preset }
   for (const module of Array.isArray(config.modules) ? config.modules : []) {
     if (typeof module === "function") await module({ hooks: { hook: () => {} }, options })
   }
@@ -1330,9 +1337,9 @@ describe("migrate on start defaults", () => {
       'import { integer, pgTable } from "drizzle-orm/pg-core"',
       'export default defineDatabase({ dialect: "postgresql", schema: { users: pgTable("users", { id: integer("id").primaryKey() }) } })',
     ].join("\n"))
-    expect((await buildNodeServer(root, {})).config.plugins).toBeUndefined()
+    expect((await buildNodeServer(root, {})).config.plugins).toEqual([postgresShutdownPlugin])
     await writeMigrations(root, [init])
-    expect((await buildNodeServer(root, {})).config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    expect((await buildNodeServer(root, {})).config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs"), postgresShutdownPlugin])
   })
 
   it("lets Nitro's resolved preset decide for a Nuxt build without a preset", async () => {
@@ -1356,7 +1363,7 @@ describe("migrate on start defaults", () => {
       await runNitroModules(config, preset)
       return config.plugins
     }
-    expect(await configFor("node-server")).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    expect(await configFor("node-server")).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs"), postgresShutdownPlugin])
     expect(await configFor("vercel")).toBeUndefined()
   })
 
@@ -1371,11 +1378,11 @@ describe("migrate on start defaults", () => {
     const setup = async (options: { preset?: string }) => {
       const plugin = hubDatabaseVite({})
       await (plugin.configResolved as (config: unknown) => Promise<void>)({ plugins: [], root })
-      const nitroOptions: Parameters<typeof plugin.nitro.setup>[0]["options"] = { ...options, output: { serverDir: join(root, ".output/server") } }
+      const nitroOptions: Parameters<typeof plugin.nitro.setup>[0]["options"] = { ...options, entry: options.preset && await nitroEntry(options.preset), output: { serverDir: join(root, ".output/server") } }
       plugin.nitro.setup({ hooks: { hook: () => {} }, options: nitroOptions })
       return nitroOptions.plugins
     }
-    expect(await setup({ preset: "node-server" })).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    expect(await setup({ preset: "node-server" })).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs"), postgresShutdownPlugin])
     expect(await setup({})).toBeUndefined()
     expect(await setup({ preset: "cloudflare-module" })).toBeUndefined()
   })
