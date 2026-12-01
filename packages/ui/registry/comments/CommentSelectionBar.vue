@@ -1,0 +1,46 @@
+<script setup lang="ts">
+import "../core/vitehub.css";
+import "./comments.css";
+import { MessageCircle, Pencil } from "@lucide/vue";
+import { computed } from "vue";
+import type { CommentSelectionBarEmits, CommentSelectionBarProps, CommentSelectionBarSlots } from "./types.ts";
+
+defineOptions({ name: "CommentSelectionBar" });
+const { suggest = false, side = "top" } = defineProps<CommentSelectionBarProps>();
+const emit = defineEmits<CommentSelectionBarEmits>();
+defineSlots<CommentSelectionBarSlots>();
+
+const actions = computed(() => [
+  { name: "comment" as const, label: "Comment", hint: "Comment on the selected text", key: "C", icon: MessageCircle },
+  ...(suggest ? [{ name: "suggest" as const, label: "Suggest", hint: "Suggest new words", key: "E", icon: Pencil }] : []),
+]);
+
+function run(name: "comment" | "suggest") {
+  if (name === "comment") emit("comment");
+  else emit("suggest");
+}
+</script>
+
+<template>
+  <div
+    data-slot="comment-selection-bar"
+    data-motion-appear=""
+    :data-side="side"
+    role="group"
+    aria-label="Selected text"
+    @mousedown.prevent
+  >
+    <button
+      v-for="action in actions"
+      :key="action.name"
+      type="button"
+      data-slot="comment-selection-bar-action"
+      :data-action="action.name"
+      :aria-keyshortcuts="action.key"
+      :title="`${action.hint} (${action.key})`"
+      @click="run(action.name)"
+    >
+      <slot :name="`${action.name}-icon`"><component :is="action.icon" data-slot="comment-icon" aria-hidden="true" /></slot>{{ action.label }}
+    </button>
+  </div>
+</template>

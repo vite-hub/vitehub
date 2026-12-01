@@ -1450,13 +1450,12 @@ describe("review regressions", () => {
 
   it("closes deleted threads and restores focus to the toolbar", async () => {
     const { wrapper } = await layer([thread(1)]);
-    const state = wrapper.getComponent(CommentToolbar).props("comments")!;
     await vi.waitFor(() => expect(wrapper.find("[data-slot=comment-pin]").exists()).toBe(true));
     await wrapper.get("[data-slot=comment-pin]").trigger("click");
     await wrapper.get("[aria-label=Delete]").trigger("click");
     await wrapper.get("[data-slot=comment-reply-confirm]").findAll("button").find(button => button.text() === "Delete thread")!.trigger("click");
     await flushPromises();
-    expect(state.openId.value).toBeNull();
+    expect(wrapper.find("[data-slot=comment-thread]:not([data-preview])").exists()).toBe(false);
     expect(document.activeElement).toBe(wrapper.get("[data-slot=comment-toolbar-mode]").element);
   });
 });
