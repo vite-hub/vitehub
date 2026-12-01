@@ -361,7 +361,6 @@
   "packages/agent/test/routes.test.ts": 2,
   "packages/agent/test/run-agent-discovered-workflow.test.ts": 2,
   "packages/agent/test/run-agent-options.test.ts": 1,
-  "packages/agent/test/runtime-registry.test.ts": 10,
   "packages/agent/test/runtime.test.ts": 26,
   "packages/agent/test/schedule-colocated-skills.test.ts": 3,
   "packages/agent/test/schedule-discovered-workflow.test.ts": 2,
