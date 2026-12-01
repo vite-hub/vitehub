@@ -3228,11 +3228,14 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     name: "@vite-hub/agent/vite",
     api: {
       deploymentEnv(context) {
-        // Without hosted Agent Definitions, the server reads nothing for Agents.
-        if (!resolved || !hasHostedAgentDefinitions(resolved.root, serverDirs ?? [join(resolved.root, "server")])) return []
+        if (!resolved) return []
         const normalized = normalizeAgentOptions(agent)
+        if (!normalized) return []
+        const channels = discoverHostedChannels(resolved, serverDirs)
+        if (!hasHostedAgentDefinitions(resolved.root, serverDirs, channels)) return []
         return agentDeploymentEnv(normalized, context, {
           processDiscordGateway: Boolean(frameworkOptions?.processDiscordGateway),
+          requiresState: channels.some(channel => channel.inbound),
           stateDatabase: Boolean(stateDatabase),
         })
       },
