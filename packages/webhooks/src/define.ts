@@ -126,13 +126,13 @@ export interface ResolvedWebhooksRetention {
 const defaultRetention = { sent: "7 days", dead: "30 days" } as const satisfies Required<WebhooksRetention>
 
 /** Reads `webhooks.retention` of `vitehub()`. A value of the wrong shape throws `WEBHOOKS_RETENTION_INVALID`. */
-export function resolveWebhooksRetention(retention: WebhooksRetention | undefined): ResolvedWebhooksRetention {
-  const value: unknown = retention ?? {}
+export function resolveWebhooksRetention(value: unknown = {}): ResolvedWebhooksRetention {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw webhooksErrors.WEBHOOKS_RETENTION_INVALID({ problem: `it is ${JSON.stringify(value)}, not an object` })
   const unknown = Object.keys(value).find(key => key !== "sent" && key !== "dead")
   if (unknown !== undefined) throw webhooksErrors.WEBHOOKS_RETENTION_INVALID({ problem: `it has the key ${JSON.stringify(unknown)}` })
   const read = (key: "sent" | "dead"): number | null => {
-    const duration: unknown = Reflect.get(value, key) ?? defaultRetention[key]
+    const configured: unknown = Reflect.get(value, key)
+    const duration = configured === undefined ? defaultRetention[key] : configured
     if (duration === false) return null
     if (typeof duration !== "string") throw webhooksErrors.WEBHOOKS_RETENTION_INVALID({ problem: `\`${key}\` is ${JSON.stringify(duration)}` })
     // SAFETY: parseDuration() checks the text and throws RUNTIME_DURATION_INVALID for a string that is not a Duration.

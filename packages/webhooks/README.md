@@ -104,7 +104,7 @@ Agent, Workflow, and Schedule send the event when a run fails with no retry left
 
 Errors and stored fields never hold the URL, its query, or the secret. A delivery is one of `pending`, `sending`, `sent`, `dead`, or `cancelled`.
 
-Webhooks deletes finished deliveries after a time: `sent`, `cancelled`, and inbox deliveries after 7 days, `dead` ones after 30 days. Change it with `vitehub({ webhooks: { retention: { sent: '7 days', dead: '30 days' } } })`, where `false` keeps that kind. Each wake and each member send deletes up to 100 old deliveries. Pending and sending deliveries always stay.
+Webhooks prunes finished deliveries after a time: `sent`, `cancelled`, and inbox deliveries after 7 days, `dead` ones after 30 days. Change it with `vitehub({ webhooks: { retention: { sent: '7 days', dead: '30 days' } } })`, where `false` keeps that kind. Each wake and each member send prunes up to 100 old deliveries. Pending and sending deliveries always stay. For a successful member send with a key, pruning removes the payload and hides the delivery from history but keeps its result and key for Comments Send and deduplication.
 
 ## Member endpoints
 

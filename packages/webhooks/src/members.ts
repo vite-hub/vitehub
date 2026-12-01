@@ -362,7 +362,7 @@ export async function getMemberDeliveryState(id: string): Promise<WebhookDeliver
  * the member removes the endpoint, so it tells where an old delivery went.
  */
 export async function getMemberDelivery(id: string): Promise<{ state: WebhookDeliveryState, inbox: boolean } | undefined> {
-  const row = await requireMemberEndpoints().store.get(id)
+  const row = await requireMemberEndpoints().store.get(id, { includeExpired: true })
   if (!row?.webhook.startsWith(memberWebhookPrefix)) return undefined
   return { state: row.state, inbox: row.state === "sent" && row.lastStatus === null }
 }

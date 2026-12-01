@@ -132,4 +132,6 @@ export default defineConfig({
 
 Each value is a duration, such as `'12 hours'` or `'90 days'`, counted from when the delivery finished. Set `false` to keep that kind of delivery. A value that is not valid fails the build with [`WEBHOOKS_RETENTION_INVALID`](/docs/webhooks/diagnostics/webhooks_retention_invalid).
 
-Each wake of the `vitehub-webhooks` Queue and each `sendToMemberEndpoint()` deletes up to 100 old deliveries. An app with many old deliveries gets back to its retention over the next sends, not at once.
+Each wake of the `vitehub-webhooks` Queue and each `sendToMemberEndpoint()` prunes up to 100 old deliveries. An app with many old deliveries gets back to its retention over the next sends, not at once.
+
+When a successful member send with a key expires, Webhooks removes its payload and hides it from delivery history. It keeps the result for Comments Send and the key so another send with the same key to the same endpoint won't post again. Other expired deliveries are deleted.

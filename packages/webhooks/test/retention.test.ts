@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { createDrizzleWebhookEndpointStore, createDrizzleWebhookStore, webhooksTables } from "../src/database.ts"
 import { createMemberEndpoint, defineWebhook, sendToMemberEndpoint } from "../src/index.ts"
-import { deliverWebhookWake, installWebhooks } from "../src/runtime.ts"
+import { deliverWebhookWake, getWebhookDelivery, installWebhooks } from "../src/runtime.ts"
 
 import type { Client } from "@libsql/client"
 import type { WebhookDeliveryState } from "../src/database.ts"
@@ -39,7 +39,7 @@ function install(retention?: WebhooksRetention) {
     webhooks: { orders: defineWebhook({ url: "WEBHOOK_ORDERS_URL", secret: "WEBHOOK_ORDERS_SECRET" }) },
     store,
     endpoints: createDrizzleWebhookEndpointStore(db),
-    ...retention ? { retention } : {},
+    retention,
   })
   return store
 }
@@ -66,6 +66,7 @@ it("deletes old sent, cancelled and dead deliveries on a wake, and keeps pending
   await insert("whd_sent_old", "sent", 8)
   await insert("whd_sent_new", "sent", 6)
   await insert("whd_cancelled_old", "cancelled", 8)
+  await client.execute({ sql: "UPDATE vitehub_webhook_deliveries SET due_at = ? WHERE id = 'whd_cancelled_old'", args: [now + day] })
   await insert("whd_dead_mid", "dead", 8)
   await insert("whd_dead_old", "dead", 31)
   await insert("whd_pending_old", "pending", 90)
@@ -108,4 +109,20 @@ it("rejects a retention that is not valid", () => {
   expect(() => install({ sent: "soon" as "7 days" })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID" }))
   expect(() => install({ dead: 30 as unknown as "30 days" })).toThrow(expect.objectContaining({ code: "WEBHOOKS_RETENTION_INVALID" }))
   expect(() => install({ keep: "1 day" } as WebhooksRetention)).toThrow(expect.objectContaining({ code: "WEBHOOKS_RETENTION_INVALID" }))
+  for (const invalid of [false, 0, "", null, { sent: null }, { dead: null }]) {
+    expect(() => install(invalid as WebhooksRetention)).toThrow(expect.objectContaining({ code: "WEBHOOKS_RETENTION_INVALID" }))
+  }
+})
+
+it("keeps a member send's key without retaining the payload or exposing it in history", async () => {
+  const store = install()
+  await createMemberEndpoint({ owner: "user_mei", name: "Claude Code", agent: "claude-code", kind: "inbox" })
+  const options = { event: "comments.send", key: "inbox" }
+  const [, sent] = await sendToMemberEndpoint("user_mei", { threads: ["thr_1"] }, options)
+  vi.spyOn(Date, "now").mockReturnValue(now + 8 * day)
+
+  expect(await sendToMemberEndpoint("user_mei", { threads: ["thr_2"] }, options)).toEqual([undefined, sent])
+  expect(await store.list()).toEqual([])
+  expect((await getWebhookDelivery(sent!.id))[0]?.code).toBe("WEBHOOKS_DELIVERY_NOT_FOUND")
+  expect((await client.execute("SELECT length(body) AS size FROM vitehub_webhook_deliveries")).rows.map(row => row.size)).toEqual([0])
 })

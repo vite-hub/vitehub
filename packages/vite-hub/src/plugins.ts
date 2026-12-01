@@ -11,7 +11,6 @@ import frameworkPackageManifest from "../package.json" with { type: "json" }
 import { defaultServerConditions, loadEnv } from "vite"
 
 import type { HubCommentsOptions } from "@vite-hub/comments/vite"
-import type { WebhooksRetention } from "@vite-hub/webhooks/vite"
 import { describeServerEnv } from "@vite-hub/env/server"
 import { deploymentServerEnvRegistry, hubEnv } from "@vite-hub/env/vite"
 import { hubBundle } from "@vite-hub/bundle/vite"
@@ -111,7 +110,7 @@ import type { WebContainerOptions } from "@vite-hub/web-container/vite"
 import type { WorkflowOptions } from "@vite-hub/workflow"
 import type { WorkspaceOptions } from "@vite-hub/workspace"
 import type { I18nOptions } from "@vite-hub/i18n"
-import type { PublicUrlConfig } from "@vite-hub/runtime"
+import type { Duration, PublicUrlConfig } from "@vite-hub/runtime"
 import type { QueueOptions } from "@vite-hub/queue"
 import type { Plugin, PluginOption, ResolvedConfig, UserConfig } from "vite"
 import type { DoctorPluginApi } from "vite-doctor/extension"
@@ -727,7 +726,7 @@ export interface ViteHubOptions {
    * Database: `{ sent: "7 days", dead: "30 days" }` by default. `sent` also covers cancelled and inbox deliveries, and
    * `false` keeps that kind. Pending and sending deliveries always stay.
    */
-  webhooks?: { retention?: WebhooksRetention }
+  webhooks?: { retention?: { sent?: Duration | false, dead?: Duration | false } }
   workflow?: boolean | WorkflowOptions
   workspace?: boolean | WorkspaceOptions
 }
@@ -2135,7 +2134,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (ownerModules.webhooksVite) plugins.push(ownerModules.webhooksVite.hubWebhooks({
     database: Boolean(options.database),
     queue: Boolean(options.queue) && plan.services.queue.supported,
-    ...options.webhooks?.retention ? { retention: options.webhooks.retention } : {},
+    retention: options.webhooks?.retention,
     imports: {
       ...options.auth ? { auth: "#vitehub/auth/server" } : {},
       runtime: "vite-hub/webhooks/runtime",
