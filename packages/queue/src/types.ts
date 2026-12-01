@@ -244,7 +244,7 @@ export interface QueueJob<TPayload = unknown> {
   /** Delivery metadata of the provider, when it gives some. */
   metadata?: unknown
   payload: TPayload
-  /** Aborts when the attempt reaches the `timeout` of the Queue Definition. Pass it to `fetch()` and other calls. */
+  /** Aborts when ViteHub enforces the attempt's `timeout`. A host can stop the attempt first. Pass it to `fetch()` and other calls. */
   signal: AbortSignal
 }
 
@@ -280,9 +280,9 @@ export interface QueueDefinitionOptions {
   /** When a failed job runs again. Every provider uses it. See `QueueRetries` for the defaults. */
   retries?: QueueRetries
   /**
-   * The longest time one attempt may run, such as `"30s"` or `"5 minutes"`. Default `"15 minutes"`. At the limit,
-   * `job.signal` aborts and the attempt fails with `QUEUE_JOB_TIMEOUT`, so the provider retries it. A handler that
-   * ignores the signal keeps running and can overlap its retry.
+   * ViteHub's time limit for one attempt, such as `"30s"` or `"5 minutes"`. Default `"15 minutes"`. When enforced,
+   * `job.signal` aborts and the attempt fails with `QUEUE_JOB_TIMEOUT`. A host can stop the attempt before either
+   * occurs. A handler that ignores the signal keeps running and can overlap its retry.
    */
   timeout?: Duration
 }
