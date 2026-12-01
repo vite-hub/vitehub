@@ -14,6 +14,7 @@ import { drizzle as drizzleNodePostgres } from "drizzle-orm/node-postgres"
 import { drizzle } from "drizzle-orm/postgres-js"
 import { migrate } from "drizzle-orm/postgres-js/migrator"
 import { build } from "esbuild"
+import { loadOptions } from "nitro/builder"
 import pg from "pg"
 import postgres from "postgres"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -109,7 +110,8 @@ async function buildNodeServer(root: string, options: DatabaseNuxtIntegrationOpt
   const config: Record<string, unknown> & { alias: Record<string, string>, plugins?: string[] } = { alias: {} }
   for (const hook of hooks) await hook(config)
   // Nitro runs modules after it resolves the preset.
-  const nitroOptions: { plugins?: string[], preset: string } = { plugins: config.plugins, preset: "node-server" }
+  const { entry: nitroEntry } = await loadOptions({ compatibilityDate: "2026-10-01", preset: "node-server", rootDir: packageRoot })
+  const nitroOptions: { entry?: string, plugins?: string[], preset: string } = { entry: nitroEntry, plugins: config.plugins, preset: "node-server" }
   for (const module of Array.isArray(config.modules) ? config.modules : []) {
     if (typeof module === "function") await module({ hooks: { hook: () => {} }, options: nitroOptions })
   }
@@ -215,7 +217,7 @@ describe.skipIf(!adminUrl)("ensureMigrations on Postgres", () => {
       'await Promise.all([ensureMigrations(), ensureMigrations("default")])',
       "await ensureMigrations()",
     ])
-    expect(server.config.plugins).toBeUndefined()
+    expect(server.config.plugins).toEqual([join(packageRoot, "src/runtime/postgres-shutdown.js")])
 
     const runs = await Promise.all(Array.from({ length: 4 }, () => server.start(url)))
     const lines = runs.flatMap(run => run.stdout.trim().split("\n"))
@@ -286,7 +288,7 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
     const url = await createDatabase()
     // Postgres on Node migrates on start without the option.
     const server = await buildNodeServer(root, {})
-    expect(server.config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs")])
+    expect(server.config.plugins).toEqual([join(root, ".vitehub/nitro/database/migrate-on-start.mjs"), join(packageRoot, "src/runtime/postgres-shutdown.js")])
 
     const runs = await Promise.all(Array.from({ length: 4 }, () => server.start(url)))
     const lines = runs.flatMap(run => run.stdout.trim().split("\n"))
@@ -368,7 +370,7 @@ describe.skipIf(!adminUrl)("database.migrateOnStart on Postgres", () => {
   it("does not migrate with migrateOnStart: false", async () => {
     const { root } = await createProject([init])
     const server = await buildNodeServer(root, { migrateOnStart: false })
-    expect(server.config.plugins).toBeUndefined()
+    expect(server.config.plugins).toEqual([join(packageRoot, "src/runtime/postgres-shutdown.js")])
   })
 
   it("waits for the lock that `vitehub db migrate` and a starting server share", { timeout: 60_000 }, async () => {
