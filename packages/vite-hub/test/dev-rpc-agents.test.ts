@@ -51,7 +51,12 @@ describe("dev RPC without the Console", () => {
       await expect(callOperation(target, "invocations.list", {})).resolves.toMatchObject({ code: "VITE_HUB_R0047", ok: false })
       await expect(callOperation(target, "env.get", {})).resolves.toMatchObject({
         ok: true,
-        value: { entries: [{ path: "env.server.vitehub.trustProxy", names: ["VITEHUB_TRUST_PROXY"], required: false }] },
+        value: {
+          entries: expect.arrayContaining([
+            expect.objectContaining({ path: "env.server.vitehub.trustProxy", names: ["VITEHUB_TRUST_PROXY"], required: false }),
+            expect.objectContaining({ path: "env.server.github.token", names: ["VITEHUB_GITHUB_TOKEN", "FORGES_GITHUB_TOKEN"], required: false, secret: true }),
+          ]),
+        },
       })
     }
     finally {
