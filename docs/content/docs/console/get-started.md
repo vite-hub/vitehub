@@ -29,10 +29,10 @@ The Console calls each app from its own server, so it cannot reach a `vite dev` 
 ## Link a deployed app
 
 ::copy-prompt
-Turn on the ViteHub Console in this app with `console: true`, then deploy it with `vitehub deploy`. Follow https://vitehub.dev/docs/console/get-started#link-a-deployed-app
+Set `console: true` only if the Console is off; keep existing options, configure the linked origin on Node, and deploy with `vitehub deploy`. Follow https://vitehub.dev/docs/console/get-started#link-a-deployed-app
 ::
 
-Set `console: true` in your app:
+If the Console is off, set `console: true` in your app. If it is already on, keep its options, including `authorize`:
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -74,6 +74,8 @@ export default defineConfig({
 :::
 ::
 
+On Node, signed requests need the public origin of the app. Use the scheme, host, and port of the URL you link, without its base path. For example, use `https://app.example.com` for `https://app.example.com/portal`. Keep an existing `publicUrl` or `VITEHUB_PUBLIC_URL` setting that already matches. Otherwise, set `publicUrl` in the ViteHub config, or set `VITEHUB_PUBLIC_URL` on the host if the build does not set `publicUrl`.
+
 Then sign in once and deploy:
 
 ```bash [Terminal]
@@ -91,7 +93,7 @@ VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC=<public key>
 
 The Console names each app by the **Name** that you give it when you link it. Without one, it uses the name that the app reports, from its `package.json`. Owners and admins can rename an app from the menu of its row on Home.
 
-The Console keeps the private key of each link encrypted and [signs](/docs/console/signed-requests) every call with it. Your app and the browser never see it. Each link has its own variable, so the app can keep other keys beside it, such as the key of the CLI. To unlink, unlink the app in the Console and remove its variable.
+The Console keeps the private key of each link encrypted and [signs](/docs/console/signed-requests) every call with it. Your app and the browser never see it. Each link has its own variable, so the app can keep other keys beside it, such as the key of the CLI.
 
 On the Node.js host, set `VITEHUB_PUBLIC_URL` on the server and restart it, or set `vitehub({ publicUrl })` and build again. Use the app origin (scheme, host, and port), without the base path. See [Link the server in the Console](/docs/frameworks-hosts/node-self-hosted#link-the-server-in-the-console).
 
@@ -102,6 +104,12 @@ When your app uses a base path from Nuxt `app.baseURL` or a root-relative Vite `
 ::note
 The Console does not turn on [Comments](/docs/comments). Add `server/comments.ts` or set `comments: true` to get the Comments section. To limit who can use each section, see [Console access](/docs/console/access).
 ::
+
+### Unlink an app
+
+Unlink the app under **Danger zone** in its Console settings, or run `vitehub apps unlink <id> --delete-hosted-comments`. The key of the link stops working and the hosted comments of the app are deleted. The site keeps running.
+
+Remove the `VITEHUB_CONSOLE_KEY_*` variable for that link from the host. If no Console key remains in the deployment, set `console: false` in `vitehub()` before you build again. Then run `vitehub deploy --no-console` so the CLI does not link the app again.
 
 ## Teams and members
 
