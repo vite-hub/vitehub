@@ -131,8 +131,10 @@ const valibotKinds: Record<string, string> = {
   blob: "a file",
 }
 
+const valibotObjects = new Set(["object", "strict_object", "loose_object", "object_with_rest"])
+
 function fromValibot(root: SchemaNode): { fields: FormField[], problems: FieldProblem[] } {
-  if (root.type !== "object" || !root.entries) return { fields: [], problems: [{ field: "", found: valibotKinds[root.type] ?? `a ${root.type} schema` }] }
+  if (!valibotObjects.has(root.type) || !root.entries) return { fields: [], problems: [{ field: "", found: valibotKinds[root.type] ?? `a ${root.type} schema` }] }
   const fields: FormField[] = []
   const problems: FieldProblem[] = []
   for (const [name, entry] of Object.entries(root.entries)) {
@@ -162,6 +164,8 @@ function fromValibot(root: SchemaNode): { fields: FormField[], problems: FieldPr
   return { fields, problems }
 }
 
+const unrepresentableFieldsAsAny = { unrepresentable: "any" }
+
 /** The fields that a surface can draw, and the fields that it cannot. */
 export function collectFields(source: FormSource): { fields: FormField[], problems: FieldProblem[] } {
   const schema = schemaOf(source)
@@ -172,7 +176,12 @@ export function collectFields(source: FormSource): { fields: FormField[], proble
       json = standard.jsonSchema.input({ target: "draft-2020-12" })
     }
     catch (error) {
-      return { fields: [], problems: [{ field: "", found: `a schema with no JSON Schema (${error instanceof Error ? error.message : String(error)})` }] }
+      try {
+        json = standard.jsonSchema.input({ target: "draft-2020-12", libraryOptions: unrepresentableFieldsAsAny })
+      }
+      catch {
+        return { fields: [], problems: [{ field: "", found: `a schema with no JSON Schema (${error instanceof Error ? error.message : String(error)})` }] }
+      }
     }
     return fromJsonSchema(json)
   }
@@ -216,7 +225,8 @@ export function decodeFieldValue(field: FormField, value: unknown): unknown {
 
 /**
  * Decodes the text of HTML controls to the types of the schema fields, in place: numbers, true or false, and choices.
- * Validation still checks every decoded value. Fields that no surface can draw stay as they are.
+ * Validation still checks every decoded value. Each field decodes on its own: a field that no surface can draw stays
+ * as it is, and the other fields still decode.
  */
 export function coerceFormFields(schema: StandardSchemaV1, values: Record<string, unknown>): void {
   for (const field of collectFields(schema).fields) {
