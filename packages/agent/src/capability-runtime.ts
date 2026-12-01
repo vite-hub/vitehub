@@ -294,6 +294,8 @@ export function defineCapability<
   return capability
 }
 
+export const baseAgentCapabilitiesResolver: unique symbol = Symbol.for("vitehub.baseAgentCapabilitiesResolver")
+
 export function normalizeMode(value: unknown, label: string): AgentCapabilityMode {
   if (value === undefined) return "read"
   if (value === "read" || value === "write") return value

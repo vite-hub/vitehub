@@ -206,7 +206,7 @@ recap))`,
   it("keeps bindings beside parentheses and in code as before", async () => {
     const data = { url: "https://prs.onmax.me/recap/2026-09" }
     await expect(renderMarkdownTemplate("See the recap ({{ data.url }}).", { data }))
-      .resolves.toBe("See the recap (https://prs.onmax.me/recap/2026-09).")
+      .resolves.toBe("See the recap (<https://prs.onmax.me/recap/2026-09>).")
     await expect(renderMarkdownTemplate("Write `[Open]({{ data.url }})` to link.", { data }))
       .resolves.toBe("Write `[Open]({{ data.url }})` to link.")
     await expect(renderMarkdownTemplate("```md\n[Open]({{ data.url }})\n```", { data }))
@@ -252,6 +252,23 @@ recap))`,
     ].join("\n"), { data: { enabled: false } })).resolves.toBe("No recap")
   })
 
+  it("prints a whole URL binding as an autolink, and as text inside a link label or authored HTML", async () => {
+    const url = "https://app.example.com/reset?token=abc_-def"
+    await expect(renderMarkdownTemplate("Reset: {{ data.url }}", { data: { url } }))
+      .resolves.toBe("Reset: <https://app.example.com/reset?token=abc_-def>")
+    await expect(renderMarkdownTemplate("Write to {{ data.url }}", { data: { url: "mailto:ada_l@example.com" } }))
+      .resolves.toBe("Write to <mailto:ada_l@example.com>")
+    await expect(renderMarkdownTemplate("[{{ data.url }}](){:href=\"data.url\"}", { data: { url } }))
+      .resolves.toBe("[https://app.example.com/reset?token=abc\\_-def](https://app.example.com/reset?token=abc_-def)")
+    await expect(renderMarkdownTemplate("[Open **{{ data.url }}**](https://example.com)", { data: { url } }))
+      .resolves.toBe("[Open **https://app.example.com/reset?token=abc\\_-def**](https://example.com)")
+    await expect(renderMarkdownTemplate("<p>Reset: {{ data.url }}</p>\n\nHi <span>{{ data.url }}</span>", { data: { url } }))
+      .resolves.toBe("<p>\nReset: <https://app.example.com/reset?token=abc_-def>\n</p>\n\nHi <span><https://app.example.com/reset?token=abc_-def></span>")
+    for (const value of ["javascript:alert(1)", "https://example.com/a b", "https://example.com/a\\b", "https://example.com/a|b", "web+demo://a_b_", "example.com/a_b_"]) {
+      await expect(renderMarkdownTemplate("Go: {{ data.value }}", { data: { value } })).resolves.not.toContain("<")
+    }
+  })
+
   it("keeps scalar bindings in other Markdown destinations unchanged", async () => {
     await expect(renderMarkdownTemplate("[Open item](/items/{{ data.id }})", {
       data: { id: "abc" },
@@ -259,11 +276,11 @@ recap))`,
 
     await expect(renderMarkdownTemplate("![Preview]({{ data.url }})", {
       data: { url: "https://example.com/preview.png" },
-    })).resolves.toBe("!\\[Preview\\](https://example.com/preview.png)")
+    })).resolves.toBe("!\\[Preview\\](<https://example.com/preview.png>)")
 
     await expect(renderMarkdownTemplate("[Open item][item]\n\n[item]: {{ data.url }}", {
       data: { url: "https://example.com/item" },
-    })).resolves.toBe("\\[Open item\\][item]\n\n[item]: https://example.com/item")
+    })).resolves.toBe("\\[Open item\\][item]\n\n[item]: <https://example.com/item>")
   })
 
   it("renders Markdown fragments without recursively evaluating template syntax", async () => {
