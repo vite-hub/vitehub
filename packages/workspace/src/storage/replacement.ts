@@ -44,7 +44,8 @@ export function prepareWorkspaceReplacement(context: {
     async function prepare(input: Omit<WorkspaceWriteInput, "workspace" | "previous" | "rule">) {
       await context.grant(input.path)
       const path = normalizeWorkspacePath(input.path)
-      const next = await context.policy.before({ ...input, path, workspace: context.name, previous: await context.stat(path) })
+      const previous = !replacement.removeTree || input.operation === "rm" ? await context.stat(path) : undefined
+      const next = await context.policy.before({ ...input, path, workspace: context.name, previous })
       prepared.push(next)
       if (next.path !== path) throw workspaceError(`[vitehub] Workspace validator cannot rewrite preserved path: ${path} -> ${next.path}.`)
       await context.grant(path)

@@ -105,6 +105,18 @@ describe.each(["memory", "local"] as const)("%s Workspace refused overwrite", (d
     await expect(fs.readFile("published/site/nested/a.md")).resolves.toBe("new a")
   })
 
+  it("checks incoming tree writes as creates after removal", async () => {
+    const fs = await createFs(driver)
+    await fs.writeFile("published/site/a.md", old)
+    await fs.writeFile("drafts/site/a.md", "new a")
+    const unregister = registerWorkspacePlugin("copy-refused", { id: "create-only", rules: { "published/site/a.md": { write: "create" } } })
+    try {
+      await fs.copyPath("drafts/site", "published/site", { overwrite: true })
+      await expect(fs.readFile("published/site/a.md")).resolves.toBe("new a")
+    }
+    finally { unregister() }
+  })
+
   it("movePath tool keeps the old destination file", async () => {
     const workspace = createWorkspace(registerWorkspace("copy-refused-tool", await definition(driver)))
     await workspace.writeFile("published/post.md", old)
@@ -166,12 +178,13 @@ it("does not replay the destination through write policy or leave a pending writ
   }))
   const fs = useWorkspace("copy-refused", { mode: "write" }).fs
   await fs.writeFile("published/site/a.md", old)
-  const unregister = registerWorkspacePlugin("copy-refused", { id: "update-only", rules: { "published/site/a.md": { write: "update" } } })
+  await fs.writeFile("published/site/archive.md", "old archive")
+  const unregister = registerWorkspacePlugin("copy-refused", { id: "update-only", rules: { "published/site/archive.md": { write: "update" } } })
   await fs.writeFile("drafts/site/a.md", "new a")
   await fs.writeFile("drafts/site/b.md", draft)
   copying = true
 
-  const rejected = expect(fs.copyPath("drafts/site", "published/site", { overwrite: true })).rejects.toThrow()
+  const rejected = expect(fs.copyPath("drafts/site", "published/site", { overwrite: true })).rejects.toThrow("limits writes to 20 bytes")
   await entered.promise
   try {
     await expect(fs.readFile("published/site/a.md")).resolves.toBe(old)
@@ -182,4 +195,5 @@ it("does not replay the destination through write policy or leave a pending writ
     finally { unregister() }
   }
   await expect(fs.readFile("published/site/a.md")).resolves.toBe(old)
+  await expect(fs.readFile("published/site/archive.md")).resolves.toBe("old archive")
 })
