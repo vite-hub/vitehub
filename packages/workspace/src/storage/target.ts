@@ -3,6 +3,7 @@ import { defineGrant } from "@vite-hub/runtime/internal/grant"
 export interface WorkspaceStoreTarget {
   provider: string
   containsPath?(ancestor: string, path: string): Promise<boolean>
+  hasFileDescendants?(path: string): Promise<boolean>
 }
 
 export type WorkspaceStoreTargetResolver = () => Promise<WorkspaceStoreTarget | undefined> | WorkspaceStoreTarget | undefined
