@@ -21,7 +21,7 @@ import type { QueueDefinition, QueueJob } from "../src/types.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
-  return { ...actual, rm: vi.fn(actual.rm), writeFile: vi.fn(actual.writeFile) }
+  return { ...actual, readFile: vi.fn(actual.readFile), rm: vi.fn(actual.rm), writeFile: vi.fn(actual.writeFile) }
 })
 
 let base: string
@@ -61,6 +61,12 @@ function engineFor(definitions: Record<string, QueueDefinition>, retryDelayMs = 
     missing: missingQueueDefinitionError,
     retryDelayMs,
   })
+}
+
+function gate<T = void>() {
+  let release!: (value: T) => void
+  const promise = new Promise<T>(resolve => { release = resolve })
+  return { promise, release }
 }
 
 function install(definitions: Record<string, QueueDefinition>) {
@@ -371,6 +377,46 @@ describe("local queue client", () => {
 })
 
 describe("local queue inspection", () => {
+  it("reserves dead jobs and their keys against concurrent retries and sends", async () => {
+    const handler = vi.fn<(job: QueueJob) => unknown>(() => { throw new Error("offline") })
+    const engine = engineFor({ welcome: { handler } })
+    await engine.enqueue("welcome", [{ id: "dead", idempotencyKey: "same", payload: "original" }])
+    await vi.waitFor(async () => expect((await engine.jobs())[0]?.state).toBe("dead"))
+    const entered = gate()
+    const write = gate()
+    const delivery = gate()
+    const delivered = gate<unknown>()
+    handler.mockImplementation(async (job) => {
+      delivered.release(job.payload)
+      await delivery.promise
+    })
+    const actual = (await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")).writeFile
+    vi.mocked(writeFile).mockImplementationOnce(async (path, data, options) => {
+      entered.release()
+      await write.promise
+      return actual(path, data, options)
+    })
+    const first = engine.retryDead("welcome")
+    await entered.promise
+    const readCount = vi.mocked(readFile).mock.calls.length
+    const second = engine.retryDead("welcome")
+    const sent = engine.enqueue("welcome", [{ delaySeconds: 3600, id: "duplicate", idempotencyKey: "same", payload: "duplicate" }])
+    const results = Promise.all([first, second, sent])
+    try {
+      await setImmediate()
+      write.release()
+      await expect(results).resolves.toEqual([{ retried: 1, skipped: [] }, { retried: 0, skipped: [] }, ["dead"]])
+      await expect(delivered.promise).resolves.toBe("original")
+      expect(vi.mocked(readFile).mock.calls.length).toBeGreaterThan(readCount)
+    }
+    finally {
+      write.release()
+      delivery.release()
+      await results.catch(() => {})
+    }
+    await vi.waitFor(async () => expect(await readdir(base)).toEqual([]))
+  })
+
   it("retries every dead job of a queue and skips a dead job whose idempotency key a live job or a newer dead job holds", async () => {
     let fail = true
     const ran: unknown[] = []
@@ -778,7 +824,8 @@ describe("local queue delivery with hosted provider rules", () => {
   })
 
   it("rejects what Cloudflare rejects, with the Cloudflare provider in the error", async () => {
-    const client = createLocalQueueClient(rulesEngine("cloudflare", { welcome: { handler: async () => {} } }), "welcome")
+    const engine = rulesEngine("cloudflare", { welcome: { handler: async () => {} } })
+    const client = createLocalQueueClient(engine, "welcome")
 
     const [unsupported] = await client.send({}, { idempotencyKey: "once" })
     expect(unsupported).toMatchObject({ code: "QUEUE_UNSUPPORTED_OPTION", why: "The cloudflare queue provider does not support the enqueue option `idempotencyKey`." })
@@ -798,6 +845,7 @@ describe("local queue delivery with hosted provider rules", () => {
     expect(causeMessage(batch)).toBe("Cloudflare accepts up to 100 jobs in one `sendBatch()`, got 101.")
     const [bytes] = await client.sendBatch([{ body: "x".repeat(100 * 1024) }, { body: "x".repeat(100 * 1024) }, { body: "x".repeat(100 * 1024) }])
     expect(causeMessage(bytes)).toContain("bytes in one `sendBatch()`")
+    await vi.waitFor(async () => expect(await readdir(base)).toEqual([]))
   })
 
   it("follows the Vercel defaults: a retry after 60 seconds and no attempt limit", async () => {

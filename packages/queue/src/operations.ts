@@ -112,7 +112,9 @@ const jobsRetry = defineQueueOperation<QueueJobsRetryInput, { job: LocalQueueJob
   invoke: true,
   kind: "write",
   name: "queue.jobs-retry",
-  run: async input => (await runtime()).retryQueueJobs(input),
+  run: async input => input.id === undefined
+    ? (await runtime()).retryDeadQueueJobs(input.queue!)
+    : (await runtime()).retryQueueJob(input.id),
 })
 
 const jobsClear = defineQueueOperation<QueueJobsClearInput, { cleared: number }>({

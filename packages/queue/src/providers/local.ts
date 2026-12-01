@@ -37,11 +37,13 @@ interface StoredJob {
   id: string
   idempotencyKey?: string
   key: string
-  payload?: unknown
   queue: string
   retentionMs?: number
   state: "dead" | "done" | "pending"
 }
+
+type JobPayload = { payload?: unknown }
+type StoredJobFile = StoredJob & JobPayload
 
 /** One job for the engine. `vite dev` and the clients read `delay` and `retention` into seconds first. */
 export interface LocalQueueEntry {
@@ -129,7 +131,7 @@ export const localQueueDeliveryRules: Readonly<Record<LocalQueueRules, LocalQueu
   },
 }
 
-function isStoredJob(value: unknown): value is StoredJob {
+function isStoredJob(value: unknown): value is StoredJobFile {
   if (!value || typeof value !== "object") return false
   const job = value as Record<string, unknown>
   return typeof job.key === "string" && typeof job.id === "string" && typeof job.queue === "string"
@@ -211,7 +213,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   const expiringKeys = new Set<string>()
   const concurrency = new Map<string, number>()
   const storeFailures = new WeakMap<StoredJob, number>()
-  let enqueueTail = Promise.resolve()
+  let mutationTail = Promise.resolve()
   let started: Promise<void> | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let closed = false
@@ -219,9 +221,15 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   const file = (job: Pick<StoredJob, "key">) => join(base, `${job.key}.json`)
   const attemptInFlight = (job: Pick<StoredJob, "key">) => runningKeys.has(job.key) || expiringKeys.has(job.key)
 
-  async function persist(job: StoredJob) {
+  function mutate<T>(run: () => Promise<T>): Promise<T> {
+    const result = mutationTail.then(run)
+    mutationTail = result.then(() => undefined, () => undefined)
+    return result
+  }
+
+  async function persist(job: StoredJob, payload: JobPayload) {
     const target = file(job)
-    await writeFile(`${target}.tmp`, JSON.stringify(job), "utf8")
+    await writeFile(`${target}.tmp`, JSON.stringify({ ...job, ...payload }), "utf8")
     await rename(`${target}.tmp`, target)
   }
 
@@ -258,9 +266,10 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   }
 
   async function pruneDead(queue: string) {
-    const dead = [...jobs.values()].filter(job => job.queue === queue && job.state === "dead")
+    const dead = [...jobs.values()].filter(job => job.queue === queue && job.state === "dead" && !writingKeys.has(job.key))
       .sort((a, b) => (a.failedAt ?? 0) - (b.failedAt ?? 0))
     for (const job of dead.slice(0, Math.max(0, dead.length - localQueueDeadLimit))) {
+      if (writingKeys.has(job.key) || jobs.get(job.key) !== job) continue
       jobs.delete(job.key)
       await unlink(job).catch((error: unknown) => {
         console.error(`[vitehub:queue] The local provider cannot delete the dead job file ${file(job)}.`, error)
@@ -268,21 +277,20 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     }
   }
 
-  async function markDead(job: StoredJob, error: DeliveryError, reason = `after ${job.attempts} attempts`) {
+  async function markDead(job: StoredJob, payload: JobPayload, error: DeliveryError, reason = `after ${job.attempts} attempts`) {
     storeFailures.delete(job)
     job.state = "dead"
     job.error = error
     job.failedAt = Date.now()
     console.error(`[vitehub:queue] The local provider stopped delivery of a "${job.queue}" job ${reason}. The job stays in ${file(job)}.`)
-    await persist(job)
-    delete job.payload
+    await persist(job, payload)
     await pruneDead(job.queue)
   }
 
   async function expire(job: StoredJob) {
     expiringKeys.add(job.key)
     try {
-      await markDead(job, { message: "[vitehub] The job expired at the end of its retention period.", name: "Error" }, "because its retention period ended")
+      await mutate(async () => markDead(job, await readPayload(job), { message: "[vitehub] The job expired at the end of its retention period.", name: "Error" }, "because its retention period ended"))
     }
     catch (error) {
       console.error(`[vitehub:queue] The local provider cannot update the job file in ${base}.`, error)
@@ -292,7 +300,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     }
   }
 
-  async function complete(job: StoredJob) {
+  async function complete(job: StoredJob, payload: JobPayload) {
     job.state = "done"
     try {
       await unlink(job)
@@ -300,7 +308,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     }
     catch (error) {
       console.error(`[vitehub:queue] The local provider ran a job, but cannot delete ${file(job)}.`, error)
-      await persist(job).catch((persistError: unknown) => console.error(`[vitehub:queue] The local provider cannot mark ${file(job)} done either. The job runs again after a restart.`, persistError))
+      await persist(job, payload).catch((persistError: unknown) => console.error(`[vitehub:queue] The local provider cannot mark ${file(job)} done either. The job runs again after a restart.`, persistError))
     }
   }
 
@@ -308,12 +316,13 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     runningKeys.add(job.key)
     running.set(job.queue, (running.get(job.queue) ?? 0) + 1)
     try {
+      const payload = await readPayload(job)
       if (job.attempts >= rules.maxAttempts) {
-        await markDead(job, { message: "[vitehub] The process stopped during the last attempt of this job.", name: "Error" })
+        await markDead(job, payload, { message: "[vitehub] The process stopped during the last attempt of this job.", name: "Error" })
         return
       }
       const attempts = job.attempts + 1
-      await persist({ ...job, attempts })
+      await persist({ ...job, attempts }, payload)
       storeFailures.delete(job)
       job.attempts = attempts
       let handled = false
@@ -324,7 +333,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         concurrency.set(job.queue, Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1)
         schedule()
         await runInRunScopes(async () => {
-          checkQueueHandlerResponse(await definition.handler({ attempts: job.attempts, id: job.id, payload: job.payload }))
+          checkQueueHandlerResponse(await definition.handler({ attempts: job.attempts, id: job.id, payload: payload.payload }))
         })
         handled = true
       }
@@ -332,15 +341,15 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         const context = { attempts: job.attempts, development: options.development, id: job.id, provider: "local", queue: job.queue } as const
         reportQueueDeliveryError(error, context)
         if (isNonRetryableQueueError(error) || job.attempts >= rules.maxAttempts) {
-          await markDead(job, createQueueDeliveryErrorReport(error, context).error)
+          await markDead(job, payload, createQueueDeliveryErrorReport(error, context).error)
         }
         else {
           job.availableAt = Date.now() + retryDelayMs(job.attempts)
           job.error = createQueueDeliveryErrorReport(error, context).error
-          await persist(job)
+          await persist(job, payload)
         }
       }
-      if (handled) await complete(job)
+      if (handled) await complete(job, payload)
     }
     catch (storeError) {
       if (job.state === "pending") {
@@ -374,9 +383,9 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         }
         if (options.development !== true && job.error && !job.error.code) {
           job.error = { message: "[vitehub] Queue Delivery failed.", name: "Error" }
-          await persist(job)
+          await persist(job, {})
         }
-        if (job.state === "dead") delete job.payload
+        delete job.payload
         recovered.push(job)
       }
       catch (error) {
@@ -398,8 +407,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   }
 
   async function revive(job: StoredJob, now: number): Promise<StoredJob> {
-    const { payload } = await readPayload(job)
-    const retry: StoredJob = { ...job, attempts: 0, ...(payload === undefined ? {} : { payload }), state: "pending" }
+    const retry: StoredJob = { ...job, attempts: 0, state: "pending" }
     delete retry.error
     delete retry.failedAt
     if (job.expiresAt !== undefined) {
@@ -407,13 +415,12 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       retry.expiresAt = now + retry.retentionMs
     }
     retry.availableAt = now
-    await persist(retry)
+    await persist(retry, await readPayload(job))
     jobs.set(job.key, retry)
     return retry
   }
 
-  async function readPayload(job: StoredJob): Promise<{ payload?: unknown }> {
-    if (job.state !== "dead") return Object.hasOwn(job, "payload") ? { payload: job.payload } : {}
+  async function readPayload(job: StoredJob): Promise<JobPayload> {
     const stored: unknown = JSON.parse(await readFile(file(job), "utf8"))
     return isStoredJob(stored) && Object.hasOwn(stored, "payload") ? { payload: stored.payload } : {}
   }
@@ -422,16 +429,18 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     base,
     async clear(filter = {}) {
       await this.start()
-      let cleared = 0
-      for (const job of [...jobs.values()]) {
-        if (job.state === "done" || runningKeys.has(job.key) || writingKeys.has(job.key) || expiringKeys.has(job.key)) continue
-        if (filter.queue !== undefined && job.queue !== filter.queue) continue
-        if (filter.state !== undefined && job.state !== filter.state) continue
-        jobs.delete(job.key)
-        await unlink(job)
-        cleared++
-      }
-      return cleared
+      return await mutate(async () => {
+        let cleared = 0
+        for (const job of jobs.values()) {
+          if (job.state === "done" || attemptInFlight(job)) continue
+          if (filter.queue !== undefined && job.queue !== filter.queue) continue
+          if (filter.state !== undefined && job.state !== filter.state) continue
+          jobs.delete(job.key)
+          await unlink(job)
+          cleared++
+        }
+        return cleared
+      })
     },
     close() {
       closed = true
@@ -439,9 +448,9 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     },
     async enqueue(queue, entries) {
       await this.start()
-      const enqueued = enqueueTail.then(async () => {
+      return await mutate(async () => {
         const now = Date.now()
-        const created: StoredJob[] = []
+        const created: StoredJobFile[] = []
         const ids: string[] = []
         const prepared = entries.map((entry) => {
           const { bytes, stored } = toStoredPayload(entry.payload)
@@ -459,7 +468,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
             ids.push(duplicate.id)
             continue
           }
-          const job: StoredJob = {
+          const job: StoredJobFile = {
             attempts: 0,
             availableAt,
             enqueuedAt: now,
@@ -474,23 +483,19 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
           created.push(job)
           ids.push(job.id)
         }
-        for (const job of created) {
-          jobs.set(job.key, job)
-          writingKeys.add(job.key)
-        }
-        const written = await Promise.allSettled(created.map(persist))
-        for (const job of created) writingKeys.delete(job.key)
+        const written = await Promise.allSettled(created.map(job => persist(job, {})))
         const failed = written.find(result => result.status === "rejected")
         if (failed) {
-          for (const job of created) jobs.delete(job.key)
           await Promise.allSettled(created.map(unlink))
           throw failed.reason
+        }
+        for (const job of created) {
+          delete job.payload
+          jobs.set(job.key, job)
         }
         schedule()
         return ids
       })
-      enqueueTail = enqueued.then(() => undefined, () => undefined)
-      return enqueued
     },
     async job(id) {
       await this.start()
@@ -512,44 +517,64 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     },
     async retry(id) {
       await this.start()
-      const job = findJob(id)
-      if (!job) return "missing"
-      if (attemptInFlight(job)) return "running"
-      if (job.state === "dead") {
-        const retry = await revive(job, Date.now())
-        schedule()
+      return await mutate(async () => {
+        const job = findJob(id)
+        if (!job) return "missing"
+        if (attemptInFlight(job)) return "running"
+        writingKeys.add(job.key)
+        let retry: StoredJob
+        try {
+          if (job.state === "dead") retry = await revive(job, Date.now())
+          else {
+            retry = { ...job, availableAt: Date.now() }
+            await persist(retry, await readPayload(job))
+            jobs.set(job.key, retry)
+          }
+        }
+        finally {
+          writingKeys.delete(job.key)
+          schedule()
+        }
         return toJobSummary(retry, attemptInFlight(retry))
-      }
-      job.availableAt = Date.now()
-      await persist(job)
-      schedule()
-      return toJobSummary(job, attemptInFlight(job))
+      })
     },
     async retryDead(queue) {
       await this.start()
-      const now = Date.now()
-      const held = new Set<string>()
-      for (const job of jobs.values()) {
-        if (job.queue === queue && job.idempotencyKey !== undefined && (job.state === "pending" || attemptInFlight(job))) held.add(job.idempotencyKey)
-      }
-      const dead = [...jobs.values()].filter(job => job.queue === queue && job.state === "dead" && !attemptInFlight(job))
-        .sort((a, b) => (b.failedAt ?? 0) - (a.failedAt ?? 0))
-      const result: QueueRetryDeadResult = { retried: 0, skipped: [] }
-      for (let start = 0; start < dead.length; start += retryDeadBatchSize) {
-        const batch: StoredJob[] = []
-        for (const job of dead.slice(start, start + retryDeadBatchSize)) {
+      return await mutate(async () => {
+        const now = Date.now()
+        const held = new Set<string>()
+        for (const job of jobs.values()) {
+          if (job.queue === queue && job.idempotencyKey !== undefined && (job.state === "pending" || attemptInFlight(job))) held.add(job.idempotencyKey)
+        }
+        const dead = [...jobs.values()].filter(job => job.queue === queue && job.state === "dead" && !attemptInFlight(job))
+          .sort((a, b) => (b.failedAt ?? 0) - (a.failedAt ?? 0) || b.enqueuedAt - a.enqueuedAt)
+        const result: QueueRetryDeadResult = { retried: 0, skipped: [] }
+        const selected: StoredJob[] = []
+        for (const job of dead) {
           if (job.idempotencyKey !== undefined && held.has(job.idempotencyKey)) {
             result.skipped.push(job.id)
             continue
           }
           if (job.idempotencyKey !== undefined) held.add(job.idempotencyKey)
-          batch.push(job)
+          selected.push(job)
+          writingKeys.add(job.key)
         }
-        await Promise.all(batch.map(job => revive(job, now)))
-        result.retried += batch.length
-      }
-      if (result.retried) schedule()
-      return result
+        try {
+          for (let start = 0; start < selected.length; start += retryDeadBatchSize) {
+            for (const job of selected.slice(start, start + retryDeadBatchSize)) {
+              await revive(job, now)
+              writingKeys.delete(job.key)
+              result.retried++
+            }
+            schedule()
+          }
+        }
+        finally {
+          for (const job of selected) writingKeys.delete(job.key)
+          if (result.retried) schedule()
+        }
+        return result
+      })
     },
     provider: "local",
     rules,

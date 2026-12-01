@@ -366,12 +366,14 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     return error instanceof postgres.PostgresError && error.code === "23505"
   }
 
+  const keyHeld = sql`job.idempotency_key is not null and exists (
+    select 1 from ${t} as other where other.queue = job.queue and other.idempotency_key = job.idempotency_key and other.id <> job.id
+      and (other.status <> 'dead' or (coalesce(other.failed_at, '-infinity'), other.id) > (coalesce(job.failed_at, '-infinity'), job.id)))`
+
   async function reviveDead(ids: readonly string[]): Promise<string[]> {
     const rows = await sql<{ id: string }[]>`update ${t} as job set status = 'pending', attempts = 0, last_error = null, failed_at = null,
         run_at = now(), updated_at = now()
-      where job.id in ${sql(ids)} and job.status = 'dead' and (job.idempotency_key is null or not exists (
-        select 1 from ${t} as other where other.queue = job.queue and other.idempotency_key = job.idempotency_key and other.id <> job.id
-          and (other.status <> 'dead' or (coalesce(other.failed_at, '-infinity'), other.id) > (coalesce(job.failed_at, '-infinity'), job.id))))
+      where job.id in ${sql(ids)} and job.status = 'dead' and not (${keyHeld})
       returning job.id`
     return rows.map(row => row.id)
   }
@@ -476,6 +478,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     },
     async retryDead(queue): Promise<QueueRetryDeadResult> {
       await ensureTable()
+      const initiallyBlocked = new Set((await sql<{ id: string }[]>`select job.id from ${t} as job
+        where job.queue = ${queue} and job.status = 'dead' and ${keyHeld}`).map(row => row.id))
       const result: QueueRetryDeadResult = { retried: 0, skipped: [] }
       let after: string | undefined
       for (;;) {
@@ -484,14 +488,14 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
           order by id limit ${retryDeadBatchSize}`
         if (!batch.length) break
         after = batch.at(-1)!.id
-        let revived: Set<string>
+        const eligible = batch.filter(row => !initiallyBlocked.has(row.id))
+        const revived = new Set<string>()
         try {
-          revived = new Set(await reviveDead(batch.map(row => row.id)))
+          if (eligible.length) for (const id of await reviveDead(eligible.map(row => row.id))) revived.add(id)
         }
         catch (error) {
           if (!isDuplicateKey(error)) throw error
-          revived = new Set()
-          for (const row of batch) {
+          for (const row of eligible) {
             try {
               for (const id of await reviveDead([row.id])) revived.add(id)
             }

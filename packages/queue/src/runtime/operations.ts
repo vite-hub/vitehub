@@ -1,5 +1,4 @@
 import { redactInspectionText } from "@vite-hub/internal/inspect"
-import { invariant } from "@vite-hub/internal/invariant"
 import { runtimeErrorDiagnostics } from "@vite-hub/runtime/internal/error-diagnostics"
 
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
@@ -180,14 +179,8 @@ export interface QueueJobsRetryInput {
   state?: "dead"
 }
 
-/**
- * Runs one job now, by message ID, or gives every dead job of `queue` a new set of attempts. `skipped` lists the dead
- * jobs whose idempotency key a newer job holds.
- */
-export async function retryQueueJobs(input: QueueJobsRetryInput): Promise<{ job: LocalQueueJob } | QueueRetryDeadResult> {
-  if (input.id !== undefined) return await retryQueueJob(input.id)
-  invariant(input.queue !== undefined && input.state === "dead", "the queue.jobs-retry schema accepts an `id`, or a `queue` with `state: dead`")
-  return await (await localJobs()).retryDead(input.queue)
+export async function retryDeadQueueJobs(queue: string): Promise<QueueRetryDeadResult> {
+  return await (await localJobs()).retryDead(queue)
 }
 
 export async function clearQueueJobs(input: QueueJobsClearInput): Promise<{ cleared: number }> {

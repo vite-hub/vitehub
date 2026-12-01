@@ -402,7 +402,6 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       await closePostgresQueues()
       setQueueRuntimeConfig(undefined)
       setQueueRuntimeRegistry(undefined)
-      // The Database owns its Pool. Queue leaves it open.
       await expect(db.execute("select 1")).resolves.toBeDefined()
       await Reflect.get(db, "$client").end()
       vi.unstubAllEnvs()
@@ -517,6 +516,34 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     await until(async () => ran, values => values.includes("old"))
     await expect(consumer.retryDead("missing")).resolves.toEqual({ retried: 0, skipped: [] })
   }, 90_000)
+
+  it("keeps an older dead job skipped when its key holder disappears between pages", async () => {
+    const name = table()
+    const consumer = engine({ table: name })
+    await consumer.status()
+    const jobs = sql!(name)
+    const complete = sql!(`${name}_complete`)
+    await sql!`insert into ${jobs} (id, message_id, queue, status, attempts, failed_at, idempotency_key)
+      select lpad(to_hex(n), 32, '0')::uuid, 'job-' || n, 'jobs', 'dead', 4,
+        now() - make_interval(secs => n), case when n in (1, 501) then 'shared' end
+      from generate_series(1, 501) as n`
+    await sql!`create function ${complete}() returns trigger language plpgsql as $$
+      begin
+        delete from ${jobs} where id = new.id;
+        return null;
+      end;
+    $$`
+    try {
+      await sql!`create trigger complete_first_job after update on ${jobs} for each row
+        when (new.message_id = 'job-1' and new.status = 'pending') execute function ${complete}()`
+      await expect(consumer.retryDead("jobs")).resolves.toEqual({ retried: 500, skipped: ["job-501"] })
+      await expect(consumer.job("job-1")).resolves.toBeUndefined()
+      await expect(consumer.job("job-501")).resolves.toMatchObject({ state: "dead" })
+    }
+    finally {
+      await sql!`drop function ${complete}() cascade`
+    }
+  })
 
   it("clears pending and dead jobs, and keeps running jobs", async () => {
     const name = table()
