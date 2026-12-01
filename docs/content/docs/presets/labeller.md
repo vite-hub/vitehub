@@ -59,6 +59,8 @@ vitehub channels sync --stage production --channel gmail --apply
 
 Set `hideUnmanagedLabels: true` in `options` to also hide undeclared Gmail labels from the sidebar. Messages keep those labels.
 
+Set `connection: 'google'` in `options` to call Gmail through a [Connection](/docs/agents/gmail#call-gmail-through-a-connection) instead of a refresh token. Its access rule names your Agent, such as `'agent:inbox': { read: true, write: ['fetch'], approve: false }`. With a Connection, `channels sync` cannot reach Gmail from the CLI, so call `syncGmailChannel()` in the app.
+
 ## Defaults
 
 The defaults are `dryRun: true`, `minConfidence: 0.6`, `hideUnmanagedLabels: false`, `relabel: false`, and `trashEnabled: false`. Set `dryRun: false` only when you want Gmail writes. Trash needs `trashEnabled: true` and a rule or label action with `trash: true`, or a `cleanup` rule.

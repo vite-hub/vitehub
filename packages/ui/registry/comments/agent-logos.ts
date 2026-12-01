@@ -1,10 +1,8 @@
 import type { CommentSendLogo } from "@vite-hub/comments/client";
 
-/** How a Send segment draws an agent: its mark, and the words for the place where the member pastes the setup prompt. */
 export interface AgentLogo {
   viewBox: string;
   path: string;
-  /** Where the setup prompt goes, as in "Paste it in the T3 thread". */
   thread: string;
 }
 
