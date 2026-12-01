@@ -16,6 +16,7 @@ import type { VNode } from "vue";
 import ConsoleToaster from "../../../../vite-hub/src/console/runtime/components/console-toaster.vue";
 import { useConsoleToast } from "../../../../vite-hub/src/console/runtime/client/toast.ts";
 import { createViteHubUI } from "../../../src/config.ts";
+import { nuxtUIComponents } from "../nuxt-ui-components.ts";
 import { forceReducedMotion, getMotionSlowFactor, prefersReducedMotion, setMotionSlowFactor } from "../../../src/motion.ts";
 import "./appear.css";
 
@@ -155,7 +156,7 @@ const app = createApp({
 });
 const { default: ui } = await import("@nuxt/ui/vue-plugin");
 app.component("UButton", UButton);
-app.use(ui).use(createViteHubUI({ motion: !today })).mount("#app");
+app.use(ui).use(createViteHubUI({ components: nuxtUIComponents, motion: !today })).mount("#app");
 await nextTick();
 await document.fonts.ready;
 Object.assign(window, { ready: true, consoleToast: useConsoleToast() });

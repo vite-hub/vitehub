@@ -170,6 +170,17 @@ test("CommentThread resolves with Enter", async () => {
   await page.waitForFunction(() => window.events.includes("thread:resolve"))
 })
 
+test("CommentSelectionBar shows each hint in a ui-sdk tooltip on focus and comments with Enter", async () => {
+  const comment = part("CommentSelectionBar").getByRole("button", { name: "Comment" })
+  assert.equal(await comment.getAttribute("title"), null)
+  await comment.focus()
+  const tooltip = page.locator("[data-slot=tooltip-content]:popover-open")
+  await tooltip.waitFor()
+  assert.match(await tooltip.innerText(), /Comment on the selected text\s*C/)
+  await page.keyboard.press("Enter")
+  await page.waitForFunction(() => window.events.includes("selection:comment"))
+})
+
 test("CommentPanel filters are a radio group that arrow keys move", async () => {
   const filters = part("CommentPanel").locator("[data-part=comment-panel-filter]")
   assert.ok(await filters.count() >= 2)
