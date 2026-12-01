@@ -4,6 +4,8 @@ export interface SchemaNode {
   wrapped?: SchemaNode
   pipe?: readonly SchemaNode[]
   entries?: Record<string, SchemaNode>
+  /** The item of an array schema. */
+  item?: SchemaNode
   options?: readonly unknown[]
   requirement?: unknown
   title?: string

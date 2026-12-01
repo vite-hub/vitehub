@@ -31,6 +31,20 @@ interface FieldProblem {
   found: string
 }
 
+type FieldBase = Pick<FormField, "name" | "label" | "required" | "description">
+
+interface ListField {
+  name: string
+  required: boolean
+  item: FormField
+}
+
+interface CollectedFields {
+  fields: FormField[]
+  lists: ListField[]
+  problems: FieldProblem[]
+}
+
 const formats = new Set(["email", "uri", "date", "date-time"])
 const longTextKeys = /^(message|details|description|text|body|comment|feedback|workflow|notes?)$/i
 
@@ -84,36 +98,41 @@ function jsonOptions(property: object): (string | number)[] | undefined {
   return values.every(isChoice) ? values : undefined
 }
 
-function fromJsonSchema(schema: unknown): { fields: FormField[], problems: FieldProblem[] } {
+function jsonField(property: object, base: FieldBase): FormField | undefined {
+  const options = jsonOptions(property)
+  const type = read(property, "type")
+  if (options) return { ...base, type: choiceType(options), options }
+  if (type === "string") {
+    const format = readString(property, "format")
+    return { ...base, type, ...optional({ format: format && formats.has(format) ? format as FormField["format"] : undefined, minLength: readNumber(property, "minLength"), maxLength: readNumber(property, "maxLength") }) }
+  }
+  if (type === "number" || type === "integer") return { ...base, type, ...optional({ minimum: readNumber(property, "minimum"), maximum: readNumber(property, "maximum") }) }
+  if (type === "boolean") return { ...base, type }
+  return undefined
+}
+
+function fromJsonSchema(schema: unknown): CollectedFields {
   if (!schema || typeof schema !== "object" || read(schema, "type") !== "object") {
-    return { fields: [], problems: [{ field: "", found: schema && typeof schema === "object" ? describeJsonType(schema) : "not a JSON Schema" }] }
+    return { fields: [], lists: [], problems: [{ field: "", found: schema && typeof schema === "object" ? describeJsonType(schema) : "not a JSON Schema" }] }
   }
   const properties = read(schema, "properties")
   const required = read(schema, "required")
   const names = Array.isArray(required) ? required : []
-  const fields: FormField[] = []
-  const problems: FieldProblem[] = []
+  const collected: CollectedFields = { fields: [], lists: [], problems: [] }
   for (const [name, property] of Object.entries(properties && typeof properties === "object" ? properties : {})) {
     if (!property || typeof property !== "object") continue
     const base = { name, label: readString(property, "title") ?? humanize(name), required: names.includes(name), ...optional({ description: readString(property, "description") }) }
-    const options = jsonOptions(property)
-    const type = read(property, "type")
-    if (options) {
-      fields.push({ ...base, type: choiceType(options), options })
+    const field = jsonField(property, base)
+    if (field) {
+      collected.fields.push(field)
+      continue
     }
-    else if (type === "string") {
-      const format = readString(property, "format")
-      fields.push({ ...base, type, ...optional({ format: format && formats.has(format) ? format as FormField["format"] : undefined, minLength: readNumber(property, "minLength"), maxLength: readNumber(property, "maxLength") }) })
-    }
-    else if (type === "number" || type === "integer") {
-      fields.push({ ...base, type, ...optional({ minimum: readNumber(property, "minimum"), maximum: readNumber(property, "maximum") }) })
-    }
-    else if (type === "boolean") {
-      fields.push({ ...base, type })
-    }
-    else problems.push({ field: name, found: describeJsonType(property) })
+    const items = read(property, "type") === "array" ? read(property, "items") : undefined
+    const item = items && typeof items === "object" ? jsonField(items, { ...base, required: true }) : undefined
+    if (item) collected.lists.push({ name, required: base.required, item })
+    collected.problems.push({ field: name, found: describeJsonType(property) })
   }
-  return { fields, problems }
+  return collected
 }
 
 const valibotKinds: Record<string, string> = {
@@ -133,41 +152,48 @@ const valibotKinds: Record<string, string> = {
 
 const valibotObjects = new Set(["object", "strict_object", "loose_object", "object_with_rest"])
 
-function fromValibot(root: SchemaNode): { fields: FormField[], problems: FieldProblem[] } {
-  if (!valibotObjects.has(root.type) || !root.entries) return { fields: [], problems: [{ field: "", found: valibotKinds[root.type] ?? `a ${root.type} schema` }] }
-  const fields: FormField[] = []
-  const problems: FieldProblem[] = []
-  for (const [name, entry] of Object.entries(root.entries)) {
-    const { node, required, actions } = unwrap(entry)
-    const action = (type: string) => actions.find(item => item.type === type)
-    const requirement = (type: string) => {
-      const value = action(type)?.requirement
-      return typeof value === "number" ? value : undefined
-    }
-    const base = { name, label: action("title")?.title ?? humanize(name), required, ...optional({ description: action("description")?.description }) }
-    if (node.type === "boolean") {
-      fields.push({ ...base, type: "boolean" })
-    }
-    else if (node.type === "number") {
-      fields.push({ ...base, type: action("integer") ? "integer" : "number", ...optional({ minimum: requirement("min_value"), maximum: requirement("max_value") }) })
-    }
-    else if (node.type === "picklist" || node.type === "enum") {
-      const options = (node.options ?? []).filter(isChoice)
-      fields.push({ ...base, type: choiceType(options), options })
-    }
-    else if (node.type === "string") {
-      const format = action("email") ? "email" : action("url") ? "uri" : action("iso_date") ? "date" : action("iso_timestamp") ? "date-time" : undefined
-      fields.push({ ...base, type: "string", ...optional({ format, minLength: requirement("min_length"), maxLength: requirement("max_length") }) })
-    }
-    else problems.push({ field: name, found: valibotKinds[node.type] ?? `a ${node.type} schema` })
+function valibotField(name: string, entry: SchemaNode): FormField | undefined {
+  const { node, required, actions } = unwrap(entry)
+  const action = (type: string) => actions.find(item => item.type === type)
+  const requirement = (type: string) => {
+    const value = action(type)?.requirement
+    return typeof value === "number" ? value : undefined
   }
-  return { fields, problems }
+  const base = { name, label: action("title")?.title ?? humanize(name), required, ...optional({ description: action("description")?.description }) }
+  if (node.type === "boolean") return { ...base, type: "boolean" }
+  if (node.type === "number") return { ...base, type: action("integer") ? "integer" : "number", ...optional({ minimum: requirement("min_value"), maximum: requirement("max_value") }) }
+  if (node.type === "picklist" || node.type === "enum") {
+    const options = (node.options ?? []).filter(isChoice)
+    return { ...base, type: choiceType(options), options }
+  }
+  if (node.type === "string") {
+    const format = action("email") ? "email" : action("url") ? "uri" : action("iso_date") ? "date" : action("iso_timestamp") ? "date-time" : undefined
+    return { ...base, type: "string", ...optional({ format, minLength: requirement("min_length"), maxLength: requirement("max_length") }) }
+  }
+  return undefined
+}
+
+function fromValibot(root: SchemaNode): CollectedFields {
+  if (!valibotObjects.has(root.type) || !root.entries) return { fields: [], lists: [], problems: [{ field: "", found: valibotKinds[root.type] ?? `a ${root.type} schema` }] }
+  const collected: CollectedFields = { fields: [], lists: [], problems: [] }
+  for (const [name, entry] of Object.entries(root.entries)) {
+    const field = valibotField(name, entry)
+    if (field) {
+      collected.fields.push(field)
+      continue
+    }
+    const { node, required } = unwrap(entry)
+    const item = node.type === "array" && node.item ? valibotField(name, node.item) : undefined
+    if (item) collected.lists.push({ name, required, item: { ...item, required: true } })
+    collected.problems.push({ field: name, found: valibotKinds[node.type] ?? `a ${node.type} schema` })
+  }
+  return collected
 }
 
 const unrepresentableFieldsAsAny = { unrepresentable: "any" }
 
 /** The fields that a surface can draw, and the fields that it cannot. */
-export function collectFields(source: FormSource): { fields: FormField[], problems: FieldProblem[] } {
+export function collectFields(source: FormSource): CollectedFields {
   const schema = schemaOf(source)
   const standard: StandardSchemaV1.Props & Partial<StandardJSONSchemaV1.Props> = schema["~standard"]
   if (standard.jsonSchema) {
@@ -180,14 +206,14 @@ export function collectFields(source: FormSource): { fields: FormField[], proble
         json = standard.jsonSchema.input({ target: "draft-2020-12", libraryOptions: unrepresentableFieldsAsAny })
       }
       catch {
-        return { fields: [], problems: [{ field: "", found: `a schema with no JSON Schema (${error instanceof Error ? error.message : String(error)})` }] }
+        return { fields: [], lists: [], problems: [{ field: "", found: `a schema with no JSON Schema (${error instanceof Error ? error.message : String(error)})` }] }
       }
     }
     return fromJsonSchema(json)
   }
   // SAFETY: the vendor identifies Valibot, whose schemas are plain objects of this shape.
   if (standard.vendor === "valibot") return fromValibot(schema as unknown as SchemaNode)
-  return { fields: [], problems: [{ field: "", found: `a ${standard.vendor} schema with no JSON Schema` }] }
+  return { fields: [], lists: [], problems: [{ field: "", found: `a ${standard.vendor} schema with no JSON Schema` }] }
 }
 
 /** Throws `FORMS_FIELD_NOT_DRAWABLE` for a field that `surface` cannot draw. */
@@ -225,14 +251,24 @@ export function decodeFieldValue(field: FormField, value: unknown): unknown {
 
 /**
  * Decodes the text of HTML controls to the types of the schema fields, in place: numbers, true or false, and choices.
- * Validation still checks every decoded value. Each field decodes on its own: a field that no surface can draw stays
+ * A list of these, such as a checkbox group, becomes an array: one value is `[value]`, and no value of a required
+ * list is `[]`. Validation still checks every decoded value. Each field decodes on its own: a field that no surface can draw stays
  * as it is, and the other fields still decode.
  */
 export function coerceFormFields(schema: StandardSchemaV1, values: Record<string, unknown>): void {
-  for (const field of collectFields(schema).fields) {
+  const { fields, lists } = collectFields(schema)
+  for (const field of fields) {
     const value = decodeFieldValue(field, values[field.name])
     if (value === undefined) delete values[field.name]
     else values[field.name] = value
+  }
+  for (const { name, required, item } of lists) {
+    const value = values[name]
+    if (value === undefined) {
+      if (required) values[name] = []
+      continue
+    }
+    values[name] = (Array.isArray(value) ? value : [value]).map(entry => decodeFieldValue(item, entry)).filter(entry => entry !== undefined)
   }
 }
 

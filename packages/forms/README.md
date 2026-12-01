@@ -42,6 +42,8 @@ For the fields that `formFields()` reads, from a Valibot object or a schema with
 
 Each field decodes on its own. A field that no surface can draw, such as a date, stays as it is, and the other fields still decode. A Valibot `strictObject` or `looseObject` decodes like `object`.
 
+An array of these values, such as a checkbox group or a `<select multiple>`, decodes too, although no surface draws it: each control sends the same `name`, one value becomes `[value]`, and no value of a required array becomes `[]`. Each item decodes like a field of its type.
+
 Two fields are not form data: `_page`, the app path of the form (default: the `Referer`), and `_anchor`, the part of the page that the sender pointed at: `{ selector, exact, prefix, suffix }`, the same text quote as a Comments text anchor, so `resolveAnchor({ kind: "text", ...anchor })` from `@vite-hub/comments/client` finds the sentence again.
 
 ## Services
