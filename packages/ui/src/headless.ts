@@ -1,4 +1,20 @@
-export * from "./headless/message-scroller.ts";
+export { default as MessageScroller } from "../registry/chat/MessageScroller.vue";
+export { default as MessageScrollerButton } from "../registry/chat/MessageScrollerButton.vue";
+export { default as MessageScrollerContent } from "../registry/chat/MessageScrollerContent.vue";
+export { default as MessageScrollerItem } from "../registry/chat/MessageScrollerItem.vue";
+export { default as MessageScrollerViewport } from "../registry/chat/MessageScrollerViewport.vue";
+export type {
+  MessageScrollerButtonProps,
+  MessageScrollerButtonSlots,
+  MessageScrollerContentProps,
+  MessageScrollerItemProps,
+  MessageScrollerPartSlots,
+  MessageScrollerProps,
+  MessageScrollerScope,
+  MessageScrollerSlots,
+} from "../registry/chat/types.ts";
+export { calculatePrependScrollTop, useMessageScroller } from "./headless/message-scroller.ts";
+export type { MessageScrollBehavior, MessageScrollerContext, MessageScrollPosition } from "./headless/message-scroller.ts";
 export * from "./headless/comments.ts";
 export * from "./headless/comment-visibility.ts";
 export * from "./headless/choices-input.ts";
