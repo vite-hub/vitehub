@@ -10,6 +10,7 @@ import pg from "pg"
 import postgres from "postgres"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
+import { createCloudflareD1HttpResolver } from "../../database/src/runtime/d1-http.ts"
 import { normalizeKVOptions } from "../src/config.ts"
 import { kvResult } from "../src/errors.ts"
 import { kvTable } from "../src/runtime/database.ts"
@@ -124,6 +125,18 @@ const targets: Target[] = [
       }]
     : [],
 ]
+
+it("rejects D1 over HTTP before sending SQL", async () => {
+  const request = vi.fn(async () => Response.json({ success: true, result: [] }))
+  const getDatabase = createCloudflareD1HttpResolver({
+    name: "default",
+    cloudflare: { databaseId: "test", http: { authToken: "test", url: "https://d1.example.com/query" } },
+  }, {}, request)
+  const [storage] = await databaseStores(1, getDatabase, database => database)
+
+  await expect(storage!.clear()).rejects.toMatchObject({ code: "KV_DATABASE_UNAVAILABLE" })
+  expect(request).not.toHaveBeenCalled()
+})
 
 for (const target of targets) describe(target.name, { ...target.options }, () => {
   it("reads, writes, lists, and clears keys", async () => {

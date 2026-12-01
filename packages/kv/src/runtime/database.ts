@@ -63,6 +63,7 @@ function isLibsqlClient(value: unknown): value is LibsqlClient {
 
 function isNodePostgresOrPgliteClient(value: unknown): value is NodePostgresOrPgliteClient {
   return hasMethod(value, "query")
+    && (hasMethod(value, "connect") || (hasMethod(value, "exec") && hasMethod(value, "transaction")))
 }
 
 type SqlClient =
