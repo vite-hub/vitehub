@@ -1,6 +1,7 @@
-import { createSSRApp, defineComponent } from "vue"
-import { renderToString } from "vue/server-renderer"
-import { describe, expect, it, vi } from "vitest"
+// @vitest-environment happy-dom
+import { Window } from "happy-dom"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { createApp, defineComponent, h, nextTick } from "vue"
 
 vi.mock("@vite-hub/ui", async () => {
   const { defineComponent, h } = await import("vue")
@@ -16,29 +17,46 @@ vi.mock("@vite-hub/ui", async () => {
 vi.mock("../src/console/runtime/client/toast", () => ({ useConsoleToast: () => ({ show: vi.fn() }) }))
 import AccountSnippet from "../src/console/runtime/components/console-account-snippet.vue"
 
-async function renderSnippet(): Promise<{ html: string, tabs: string[] }> {
-  const tabs: string[] = []
-  const app = createSSRApp(AccountSnippet)
+let app: ReturnType<typeof createApp> | undefined
+
+function mountSnippet() {
+  const root = new Window().document.createElement("div")
+  app = createApp(AccountSnippet)
   app.component("UTabs", defineComponent({
-    props: { items: { type: Array, default: () => [] } },
-    setup(props) {
-      for (const item of props.items) tabs.push(String(Reflect.get(Object(item), "label")))
-      return () => null
-    },
+    props: { items: { type: Array as () => { label: string, value: string }[], default: () => [] } },
+    emits: ["update:modelValue"],
+    setup: (props, { emit }) => () => props.items.map(item =>
+      h("button", { onClick: () => emit("update:modelValue", item.value) }, item.label)),
   }))
-  return { html: await renderToString(app), tabs }
+  app.mount(root)
+  return root
 }
 
+afterEach(() => app?.unmount())
+
 describe("Link app snippet", () => {
-  it("shows the config for Nuxt, Vite and Nitro", async () => {
-    const { html, tabs } = await renderSnippet()
-    expect(tabs).toEqual(["Nuxt", "Vite", "Nitro"])
-    expect(html).toContain("import { nitro } from &#39;nitro/vite&#39;")
-    expect(html).toContain("}), nitro()],")
+  it("renders only the selected Nuxt, Vite or Nitro config", async () => {
+    const root = mountSnippet()
+    const tabs = [...root.querySelectorAll("button")]
+    expect(tabs.map(tab => tab.textContent)).toEqual(["Nuxt", "Vite", "Nitro"])
+    const config = () => {
+      const blocks = root.querySelectorAll(".vitehub-account-snippet__code")
+      expect(blocks).toHaveLength(1)
+      return blocks[0]?.textContent
+    }
+    expect(config()).toContain("defineNuxtConfig")
+    tabs[1]?.click()
+    await nextTick()
+    expect(config()).toContain("import { defineConfig } from 'vite'")
+    expect(config()).not.toContain("nitro/vite")
+    tabs[2]?.click()
+    await nextTick()
+    expect(config()).toContain("import { nitro } from 'nitro/vite'")
+    expect(config()).toContain("}), nitro()],")
   })
 
-  it("tells Node.js users to configure the origin and link the full URL", async () => {
-    const { html } = await renderSnippet()
+  it("tells Node.js users to configure the origin and link the full URL", () => {
+    const html = mountSnippet().innerHTML
     expect(html).toMatch(/On Node\.js, set <code[^>]*>publicUrl<\/code> to the app origin \(for example, <code[^>]*>https:\/\/app\.example\.com<\/code>\) and build again\./)
     expect(html).toMatch(/Keep the base path in the App URL you link \(for example, <code[^>]*>https:\/\/app\.example\.com\/portal<\/code>\)\./)
   })
