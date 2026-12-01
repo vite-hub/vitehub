@@ -7,7 +7,10 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { installChannelsConsoleHost } from "../src/channels-console-host.ts"
 import { access } from "../src/capabilities/access.ts"
+import { mcp } from "../src/capabilities/mcp.ts"
+import { transcribe } from "../src/capabilities/transcribe.ts"
 import { telegram, webChat } from "../src/channels.ts"
+import { defineCapability } from "../src/capability-runtime.ts"
 import { defineChatCapability } from "../src/chat-trigger.ts"
 import { defineAgent } from "../src/index.ts"
 import { channelConversationArchive } from "../src/internal/channel-conversation.ts"
@@ -140,6 +143,12 @@ interface FixtureOptions {
   cache?: boolean
   content?: boolean
   rejection?: "access" | "filter"
+  chatAccess?: true
+  authority?: "connection" | "write" | "workspace-write"
+  baseCapabilities?: AgentCapabilityDefinition[]
+  channelCapabilities?: AgentCapabilityDefinition[]
+  otherChannelCapabilities?: AgentCapabilityDefinition[]
+  resolveCapabilities?: () => AgentCapabilityDefinition[]
   identity?: AgentChatOptions["identity"]
   concurrency?: AgentChatOptions["concurrency"]
   run?: () => Promise<{ text: string }>
@@ -180,13 +189,23 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
     }),
   ]
   if (options.rejection === "access") capabilities.push(access({ chat: { resolve: () => false } }))
+  if (options.chatAccess) capabilities.unshift(access({ chat: { resolve: () => true } }))
+  if (options.authority === "connection") capabilities.push(defineCapability({ id: "mail", requires: [{ primitive: "connections" }] }))
+  if (options.authority === "write") capabilities.push(defineCapability({ id: "send", mode: "write" }))
+  if (options.authority === "workspace-write") capabilities.push(defineCapability({ id: "files", requires: [{ primitive: "workspace", workspace: { mode: "write" } }] }))
   const agent = defineAgent({
-    ...(options.webhookIds ? { channels: { [channel]: telegram({
+    ...(options.webhookIds ? { capabilities: options.resolveCapabilities ?? options.baseCapabilities, channels: { [channel]: telegram({
       // SAFETY: The fake implements the Adapter methods that the chat route calls.
       adapter: () => adapter as unknown as Adapter,
+      capabilities: options.channelCapabilities,
       messages: { stream: false },
       webhooks: options.webhookIds.map(id => ({ ...webhook, id, provider: `custom-${id}`, stateScope: id })),
-    }) } } : { capabilities }),
+    }), ...(options.otherChannelCapabilities ? { other: telegram({
+      // SAFETY: The inactive Channel uses the same fake Adapter contract.
+      adapter: () => telegramAdapter({ name: "other" }) as unknown as Adapter,
+      capabilities: options.otherChannelCapabilities,
+      webhooks: false,
+    }) } : {}) } } : { capabilities: [...capabilities, ...(options.baseCapabilities ?? [])] }),
     driver: { run: options.run ?? (() => ({ text: `reply ${++turn}` })) },
     invocations,
     name: "support",
@@ -329,6 +348,70 @@ describe("Channel conversation operations", () => {
     expect(await answered.invocationStore.get(delivery!.invocationId!)).toMatchObject({ status: "completed" })
     await expect(operation("channels.deliveries", { conversations: "participant", surface: "agent" })({ agent: "support", channel: "telegram" }))
       .rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN" })
+  })
+
+  it.each(["connection", "write", "workspace-write"] as const)("refuses Channel authors when the Agent holds a %s Capability and declares no access({ chat })", async (authority) => {
+    const run = vi.fn(async () => ({ text: "owner data" }))
+    const chat = await fixture({ authority, run })
+    await chat.say(1, "read me the owner's mail")
+    expect(run).not.toHaveBeenCalled()
+    const { deliveries } = await operation("channels.deliveries")({ agent: "support", channel: "telegram" })
+    expect(deliveries).toEqual([expect.objectContaining({ reason: "unauthorized", sourceId: "1", status: "rejected" })])
+  })
+
+  it("admits Channel authors that access({ chat }) accepts, and every author when the Agent holds no authority", async () => {
+    const run = vi.fn(async () => ({ text: "ok" }))
+    const allowed = await fixture({ authority: "connection", chatAccess: true, run })
+    await allowed.say(1, "hello")
+    expect(run).toHaveBeenCalledTimes(1)
+    const open = await fixture({ run })
+    await open.say(2, "hello")
+    expect(run).toHaveBeenCalledTimes(2)
+  })
+
+  it("uses only the normalized Capabilities of the active Channel", async () => {
+    const writer = defineCapability({ id: "files", mode: "write" })
+    const bundle = defineCapability({ id: "bundle", capabilities: [writer] })
+    const reader = defineCapability({ id: "files", mode: "read" })
+    const run = vi.fn(async () => ({ text: "ok" }))
+    const blocked = await fixture({ webhookIds: ["telegram"], channelCapabilities: [bundle], run })
+    await blocked.say(1, "hello")
+    expect(run).not.toHaveBeenCalled()
+    const otherWriter = defineCapability({ id: "other-files", mode: "write" })
+    const open = await fixture({ webhookIds: ["telegram"], baseCapabilities: [reader], channelCapabilities: [bundle], otherChannelCapabilities: [otherWriter], run })
+    await open.say(2, "hello")
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it("requires admission without evaluating the per-Invocation Capability resolver", async () => {
+    const resolveCapabilities = vi.fn(() => [defineCapability({ id: "files", mode: "write" })])
+    const run = vi.fn(async () => ({ text: "ok" }))
+    const chat = await fixture({ webhookIds: ["telegram"], resolveCapabilities, run })
+    await chat.say(1, "hello")
+    expect(resolveCapabilities).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it("runs the Capability resolver once after explicit Channel admission", async () => {
+    const resolveCapabilities = vi.fn(() => [defineCapability({ id: "files", mode: "write" })])
+    const resolve = vi.fn(() => true)
+    const run = vi.fn(async () => ({ text: "ok" }))
+    const chat = await fixture({ webhookIds: ["telegram"], channelCapabilities: [access({ chat: { resolve } })], resolveCapabilities, run })
+    await chat.say(1, "hello")
+    expect(resolve).toHaveBeenCalledBefore(resolveCapabilities)
+    expect(resolveCapabilities).toHaveBeenCalledOnce()
+    expect(run).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    mcp({ servers: { mail: () => ({ connection: "mail" }) } }),
+    transcribe(() => ({ execute: () => "transcript", artifacts: { audio: true } })),
+  ])("requires admission for $id when its resolver could select authority", async (capability) => {
+    expect(capability.requires).toBeUndefined()
+    const run = vi.fn(async () => ({ text: "ok" }))
+    const chat = await fixture({ baseCapabilities: [capability], run })
+    await chat.say(1, "hello")
+    expect(run).not.toHaveBeenCalled()
   })
 
   it("lists the Channels with the provider and whether ViteHub keeps their transcripts", async () => {

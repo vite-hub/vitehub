@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from "@vue/test-utils"
-import { defineComponent, h } from "vue"
+import { defineComponent, h, ref } from "vue"
 import { describe, expect, it, vi } from "vitest"
 
 import { contentHeadStatus, contentWebhookResult } from "../src/console/runtime/client/content-heads"
@@ -13,7 +13,9 @@ vi.mock("../src/console/runtime/client/request", async importOriginal => ({
   ...await importOriginal<typeof import("../src/console/runtime/client/request")>(),
   requestConsoleOperation: operation,
 }))
-vi.mock("@vite-hub/ui", () => ({
+vi.mock("@vite-hub/ui", async () => ({
+  ...await import("../../ui/src/agent-prompt.ts"),
+  useCopy: () => ({ copied: ref(false), copy: async () => true }),
   RollNumber: defineComponent({ props: { value: Number }, setup: props => () => h("span", String(props.value)) }),
   Status: defineComponent({ props: { label: String, tone: String }, setup: props => () => h("span", { "data-tone": props.tone }, props.label) }),
 }))
@@ -54,7 +56,18 @@ describe("Content Source heads", () => {
     expect(first).toContain("Last push 2026-11-18T10:00:00.000Z: Kept the pin, ignored 9a8b7c6")
     expect(second).toContain("Held back")
     expect(second).toContain("No push webhook yet")
-    expect(second).toContain("Commit 1234567 failed validation. Fix the document and push again.")
+    expect(second).toContain("Commit 1234567 failed validation.")
+    expect(second).toContain("Fix the document and push again.")
+    expect(wrapper.find("[data-slot=copy-prompt-text]").exists()).toBe(false)
+  })
+
+  it("leads a diagnostic with its docs link with a Copy prompt", async () => {
+    const fix = "Fix the document in the repository and push a new commit, then run `vitehub content advance` or call `content.sources.advance()`; for the rejection reason, use `vitehub content head` or `content.sources.head()`."
+    const docsLink = "https://vitehub.dev/docs/content/diagnostics/content_r0019"
+    const blog: ConsoleContentHead = { ...docs, source: "blog", pinned: false, webhook: null, diagnostic: { code: "CONTENT_R0019", message: "Commit 1234567 failed validation.", fix, docs: docsLink } }
+    const wrapper = await render(() => ({ heads: [blog] }))
+    expect(wrapper.find("[data-slot=copy-prompt-text]").text()).toBe(`Fix \`CONTENT_R0019\` in this app: ${fix} Follow ${docsLink}`)
+    expect(wrapper.find("[data-slot=copy-prompt-by-hand]").text()).toContain(fix)
   })
 
   it("stays hidden for an app without a github() Source", async () => {
