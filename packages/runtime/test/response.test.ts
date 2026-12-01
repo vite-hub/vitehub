@@ -299,6 +299,15 @@ describe("toResponse with a ResultError", () => {
     expect(text).not.toMatch(/secret/)
   })
 
+  it("answers the status of a ViteHubError", async () => {
+    const error = Object.defineProperty(new ViteHubError("EXAMPLE_CONFLICT", "Someone else saved first."), "status", { value: 409 })
+    const response = toResponse(error)
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ code: "EXAMPLE_CONFLICT", why: "Someone else saved first." })
+    expect(toResponse(Object.assign(new ViteHubError("EXAMPLE_PUBLIC", "Failed."), { status: 200 })).status).toBe(500)
+  })
+
   const errors = defineErrors({
     docs: "https://vitehub.dev/docs/example",
     codes: {

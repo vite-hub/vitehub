@@ -92,7 +92,6 @@ const errorStatus = new Map([
   ["CONTENT_R0022", 424],
   // A check that cannot run, such as for an unknown Source or a SHA of a Source without commits.
   ["CONTENT_R0069", 400],
-  ["WORKSPACE_CONFLICT", 409],
 ])
 
 function errorCode(error: unknown): string | undefined {

@@ -107,7 +107,7 @@ const jsonHeaders = { "content-type": "application/json; charset=utf-8" }
  * Normalize a primitive value into the native Web Response contract.
  * An error answers with `{ code, why, fix }` and never with its `stack`, `cause`, or `data`:
  * - A ResultError or other Nostics diagnostic answers its `status`, or 500, so a route can `return toResponse(error)`.
- * - A `ViteHubError` answers 500 with its `code` and its message as `why`.
+ * - A `ViteHubError` answers its `status`, or 500, with its `code` and its message as `why`.
  * - Any other `Error` answers 500 with `RUNTIME_HIDDEN_ERROR`, because its message can hold server details.
  */
 export function toResponse(value: unknown): Response {
@@ -139,7 +139,10 @@ function errorResponse(error: Error): Response {
   }
   else {
     const shape = getViteHubErrorShape(error)
-    if (shape) body = { code: shape.code, why: shape.message, fix: undefined }
+    if (shape) {
+      body = { code: shape.code, why: shape.message, fix: undefined }
+      status = Reflect.get(error, "status")
+    }
   }
   if (!body || typeof body.code !== "string" || typeof body.why !== "string" || (body.fix !== undefined && typeof body.fix !== "string")) {
     const hidden = runtimeErrorDiagnostics.RUNTIME_HIDDEN_ERROR()

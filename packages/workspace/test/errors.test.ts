@@ -1,4 +1,4 @@
-import { ViteHubError } from "@vite-hub/runtime"
+import { toResponse, ViteHubError } from "@vite-hub/runtime"
 import { describe, expect, it } from "vitest"
 
 import { isWorkspaceError, workspaceConflictError, workspaceError, workspaceNotFoundError, workspacePathError, workspaceSourceReadOnlyError } from "../src/core/errors.ts"
@@ -64,6 +64,13 @@ describe("Workspace public errors", () => {
       message: "[vitehub] Workspace path changed before the conditional write: a.md.",
       why: "Workspace path changed before the conditional write: a.md.",
     })
+  })
+
+  it("answers a conditional write conflict with 409", () => {
+    const error = workspaceConflictError("a.md", "old", "new")
+    expect(error).toMatchObject({ status: 409 })
+    expect(Object.keys(error)).not.toContain("status")
+    expect(toResponse(error).status).toBe(409)
   })
 
   it("bounds invalid Workspace paths", () => {

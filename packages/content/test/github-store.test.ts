@@ -172,7 +172,7 @@ describe("Content on the GitHub store", () => {
     expect(saved.digest).toBe(textSha(raw.text))
     expect(saved.digest).toBe(fake.tree("vitehub/content").find(entry => entry.path === "content/posts/b.md")!.sha)
     expect(raw.digest).toBe(saved.digest)
-    await expect(posts.save("b", { data: { title: "B2" }, body: "" }, { ifDigest: textSha("old") })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT" })
+    await expect(posts.save("b", { data: { title: "B2" }, body: "" }, { ifDigest: textSha("old") })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", status: 409 })
     const again = await posts.save("b", { data: { title: "B2" }, body: "" }, { ifDigest: saved.digest })
     expect(again.digest).toBe(textSha((await posts.raw("b", { ref: "draft" }))!.text))
     // The same content keeps the draft revision.
@@ -365,7 +365,7 @@ describe("Content on the GitHub store", () => {
       await posts.save("b", { data: { title: "B again" }, body: "" })
       vi.advanceTimersByTime(6_000)
       expect((await posts.raw("a", { ref: "draft" }))?.text).toContain("with oil")
-      await expect(content.publish()).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { ref: "published", documents: [{ id: "a", expected: textSha(merged) }] } })
+      await expect(content.publish()).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", status: 409, details: { ref: "published", documents: [{ id: "a", expected: textSha(merged) }] } })
     })
 
     it("keeps an unresolved field conflict across later syncs of the same JSON document", async () => {

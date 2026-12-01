@@ -30,6 +30,14 @@ export default defineForm({
 })
 ```
 
+`onSubmit` does not need a `try`/`catch`. A thrown error answers as it does in any server route:
+
+- h3 `createError({ status: 400, message })` answers that status and message.
+- A ViteHub error answers its status and `code`, such as 409 for `WORKSPACE_CONFLICT` when a Content save loses a race.
+- Any other error answers 500 and hides its message.
+
+To show a message under a field, return `Response.json({ message, issues: [{ message, path: ['title'] }] }, { status: 400 })`.
+
 ## The request
 
 The route takes JSON, URL-encoded, or multipart bodies. Two fields are not form data:

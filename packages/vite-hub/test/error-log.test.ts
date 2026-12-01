@@ -152,6 +152,13 @@ describe("generated result error Nitro handler", () => {
     expect(await response?.json()).toEqual({ code: "EXAMPLE_BROKEN" })
   })
 
+  it("answers a ViteHubError with its status", async () => {
+    const conflict = Object.defineProperty(new ViteHubError("WORKSPACE_CONFLICT", "Changed."), "status", { value: 409 })
+    const response = await resultErrorHandler(false)(unhandled(conflict), json())
+    expect(response?.status).toBe(409)
+    expect(await response?.json()).toEqual({ code: "WORKSPACE_CONFLICT" })
+  })
+
   it("leaves an HTTPError that the app made from a ViteHub error to the next handler", async () => {
     const explicit = Object.assign(new Error("Server Error"), { name: "HTTPError", status: 409, cause: errors.EXAMPLE_CONFLICT() })
     expect(await resultErrorHandler(false)(explicit, json())).toBeUndefined()
