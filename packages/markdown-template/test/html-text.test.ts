@@ -46,6 +46,15 @@ describe("htmlToMarkdownText", () => {
     for (const [html, text] of cases) await expect(htmlToMarkdownText(html!)).resolves.toBe(text)
   })
 
+  it.each([
+    ["<p>Replace &lt;name&gt; with your name.</p>", "Replace \\<name> with your name."],
+    ["<p>Literal &amp;copy;</p>", "Literal \\&copy;"],
+    ["<p>1&#46; First line</p>", "1\\. First line"],
+    ["<p>Refund &#32; total: $40</p>", "Refund total: $40"],
+  ])("normalizes and escapes text across entity boundaries in %s", async (html, text) => {
+    await expect(htmlToMarkdownText(html)).resolves.toBe(text)
+  })
+
   it("keeps the text of tags inside preformatted text", async () => {
     await expect(htmlToMarkdownText("<pre><code>a <b>bold</b> &amp;lt; c</code></pre>")).resolves.toBe("```\na bold &lt; c\n```")
   })

@@ -19,7 +19,10 @@ function parseHtml(source: string): Node[] {
       open.push(element)
     },
     ontext(text) {
-      open.at(-1)!.push(text)
+      const parent = open.at(-1)!
+      const last = parent.at(-1)
+      if (typeof last === "string") parent[parent.length - 1] = last + text
+      else parent.push(text)
     },
     onclosetag() {
       open.pop()
