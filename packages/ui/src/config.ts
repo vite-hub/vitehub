@@ -8,13 +8,6 @@ import { installMotion } from "./motion/install.ts";
 export type { ViteHubUIComponentName, ViteHubUIComponents } from "./internal/ui-components.ts";
 export type { MotionPressMode } from "./motion/effects/press.ts";
 
-export interface ViteHubUIDefaults {
-  messageScroller?: {
-    edgeThreshold?: number;
-    previousItemPeek?: number;
-  };
-}
-
 /**
  * The icons that the parts render, by name. The names from `arrowLeft` to `stop` are Nuxt UI's `appConfig.ui.icons`
  * names. The others are ViteHub names, for actions that Nuxt UI has no icon for. In Nuxt, the module reads both from
@@ -47,11 +40,11 @@ export interface ViteHubUIIconOptions {
   reload?: string;
   /** The stop button of a prompt while it streams. */
   stop?: string;
-  /** The comment mode button of `CommentToolbar`. */
+  /** No part. `CommentToolbar` draws a Lucide icon; its `mode-icon` slot replaces it. */
   comment?: string;
-  /** The thread list button of `CommentToolbar`. */
+  /** No part. `CommentToolbar` draws a Lucide icon; its `list-icon` slot replaces it. */
   commentList?: string;
-  /** The page comment button of `CommentToolbar`. */
+  /** The page comment button of the page island. `CommentToolbar` draws a Lucide icon; its `page-icon` slot replaces it. */
   commentPage?: string;
   /** Delete a comment. */
   delete?: string;
@@ -73,8 +66,7 @@ export interface ViteHubUIMotionOptions {
 }
 
 export interface ViteHubUIOptions {
-  defaults?: ViteHubUIDefaults;
-  /** Components that the parts render instead of Nuxt UI's, by name, such as `{ UIcon: MyIcon }`. */
+  /** Components that the parts render instead of the ui-sdk ones, by name, such as `{ UIcon: MyIcon }`. */
   components?: ViteHubUIComponents;
   /** Icons by name, such as `vitehubTheme.icons` from `@vite-hub/ui/theme`. A ref or a getter keeps them reactive. */
   icons?: MaybeRefOrGetter<ViteHubUIIconOptions | undefined>;
@@ -85,18 +77,6 @@ export interface ViteHubUIOptions {
   motion?: boolean | ViteHubUIMotionOptions;
 }
 
-export interface ResolvedViteHubUIDefaults {
-  messageScroller: {
-    edgeThreshold: number;
-    previousItemPeek: number;
-  };
-}
-
-const defaultOptions: ResolvedViteHubUIDefaults = {
-  messageScroller: { edgeThreshold: 8, previousItemPeek: 64 },
-};
-
-export const ViteHubUIInjectionKey: InjectionKey<ResolvedViteHubUIDefaults> = Symbol("ViteHubUI");
 const iconsKey: InjectionKey<MaybeRefOrGetter<ViteHubUIIconOptions | undefined>> = Symbol("ViteHubUIIcons");
 const motionEnabledKey: InjectionKey<boolean> = Symbol("ViteHubUIMotionEnabled");
 
@@ -123,18 +103,6 @@ const defaultIcons: Required<ViteHubUIIconOptions> = {
   reopen: "i-lucide-rotate-ccw",
 };
 
-export function resolveViteHubUIDefaults(
-  options: ViteHubUIOptions = {},
-): ResolvedViteHubUIDefaults {
-  return {
-    messageScroller: { ...defaultOptions.messageScroller, ...options.defaults?.messageScroller },
-  };
-}
-
-export function useViteHubUI(): ResolvedViteHubUIDefaults {
-  return inject(ViteHubUIInjectionKey, defaultOptions);
-}
-
 export function useViteHubUIMotionEnabled(): boolean {
   return inject(motionEnabledKey, true);
 }
@@ -153,7 +121,6 @@ export function createViteHubUI(options: ViteHubUIOptions = {}): Plugin {
     install(app: App) {
       if (options.components) app.provide(uiComponentsKey, options.components);
       if (options.icons) app.provide(iconsKey, options.icons);
-      app.provide(ViteHubUIInjectionKey, resolveViteHubUIDefaults(options));
       const motionEnabled = options.motion !== false;
       app.provide(motionEnabledKey, motionEnabled);
       if (motionEnabled && typeof document !== "undefined") {
@@ -161,7 +128,7 @@ export function createViteHubUI(options: ViteHubUIOptions = {}): Plugin {
         if (press !== undefined) setMotionPressMode(press);
         app.onUnmount(installMotion());
       }
-      app.directive("ring", vRing);
+      if (!app.directive("ring")) app.directive("ring", vRing);
     },
   };
 }
