@@ -146,25 +146,37 @@ describe("Agent chat route Stop", () => {
     effect.stop()
   })
 
-  it("keeps a process resumable run going when the client only disconnects", async () => {
+  it("keeps a process run resumable when the Vue chat scope is disposed", async () => {
+    vi.stubGlobal("window", {})
     const { agent, sent } = emailAgent()
-    const api = await serveLikeSrvx(createChannelChatRouteHandler(
+    const handler = createChannelChatRouteHandler(
       // SAFETY: The minimal Agent definition exercises only the route.
       agent as never,
       { resumable: { owner: () => "user-1", scope: "process" } },
-    ))
-    const disconnect = new AbortController()
-    const response = await fetch(api, {
-      body: JSON.stringify({ id: "chat-1", messageId: "message-1", submissionId: "submission-1", messages: [{ id: "message-1", parts: [{ text: "Email everyone.", type: "text" }], role: "user" }] }),
-      headers: { "content-type": "application/json" },
-      method: "POST",
-      signal: disconnect.signal,
+    )
+    const api = "https://example.com/chat"
+    const requests: Request[] = []
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      requests.push(request)
+      return await handler(request, { agentName: "support" })
     })
-    await response.body!.getReader().read()
+    const effect = effectScope()
+    const chat = effect.run(() => useChat(useAgent("support"), { api, id: "chat-1", resume: true }))!
+    const sending = chat.sendMessage({ text: "Email everyone." })
     await vi.waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(1), { interval: 5, timeout: 5000 })
-    disconnect.abort()
+    effect.stop()
+    await sending
+    expect(requests.find(request => request.method === "POST")?.signal.aborted).toBe(true)
+    expect(requests.some(request => request.method === "DELETE")).toBe(false)
 
-    await vi.waitFor(() => expect(sent).toHaveLength(stepLimit), { interval: 20, timeout: 10_000 })
+    const replay = await fetch(`${api}?id=chat-1`)
+    expect(replay.status).toBe(200)
+    expect(replay.headers.get("x-vitehub-message-id")).toBe(chat.messages.value[0]?.id)
+    expect(replay.headers.get("x-vitehub-submission-id")).toBe(requests.find(request => request.method === "POST")?.headers.get("x-vitehub-submission-id"))
+    await replay.text()
+
+    expect(sent).toHaveLength(stepLimit)
   })
 
   it("stops a run without resumable when the client disconnects", async () => {

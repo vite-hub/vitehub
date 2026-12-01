@@ -4807,7 +4807,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_RESUMABLE_CHAT_SUBMISSION_ID_MISSING: {
       why: "[vitehub] A resumable web chat route keys each stream on the `submissionId` of one user action, such as a send, a regenerate, an edit or an approval. This request has no `submissionId`.",
-      fix: "Use `useChat()` from `vite-hub/agent/vue`. A custom client sends a new `submissionId` in the POST body for each user action, the same one when it retries that request, and the same one in the `submissionId` query parameter of the DELETE that stops it.",
+      fix: "Use `useChat()` from `vite-hub/agent/vue`. A custom client sends a new `submissionId` in the POST body or `x-vitehub-submission-id` header for each user action, reuses it on retries, and sends it in the `submissionId` query parameter of the DELETE that stops it.",
     },
     AGENT_ROUTE_NOT_STATIC: {
       why: ({ label }: { label: string }) => `[vitehub] Agent ${label} requires a static route path.`,

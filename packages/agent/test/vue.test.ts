@@ -1,6 +1,5 @@
 import { effectScope, nextTick, ref } from "vue"
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai"
-import { object, parse, string } from "valibot"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { updateAgentChatStreamedParts } from "../src/internal/chat-data.ts"
@@ -423,8 +422,8 @@ describe("Agent Vue clients", () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
       if (init?.method === "GET") return await reconnectResponse
       if (init?.method === "DELETE") return new Response(null, { status: 204 })
-      const body = parse(object({ submissionId: string() }), JSON.parse(String(init?.body)))
-      submittedSubmissionId = body.submissionId
+      submittedSubmissionId = new Headers(init?.headers).get("x-vitehub-submission-id") || undefined
+      expect(submittedSubmissionId).toBeTruthy()
       return createUIMessageStreamResponse({
         headers: { "x-vitehub-invocation-id": "invocation-fresh" },
         stream: createUIMessageStream({
@@ -473,6 +472,41 @@ describe("Agent Vue clients", () => {
     expect(chat.messages.value).not.toContainEqual(expect.objectContaining({ id: "stale" }))
     await chat.stop()
     expect(fetch).toHaveBeenLastCalledWith(`/_vitehub/agents/support/chat?id=chat-1&submissionId=${submittedSubmissionId}`, {
+      credentials: "same-origin",
+      method: "DELETE",
+    })
+    scope.stop()
+  })
+
+  it("stops the submission selected by the pending replay, not the latest submission", async () => {
+    vi.stubGlobal("window", {})
+    const replay = Promise.withResolvers<Response>()
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+      if (init?.method === "DELETE") return new Response(null, { status: 204 })
+      const response = await replay.promise
+      init?.signal?.throwIfAborted()
+      return response
+    })
+    vi.stubGlobal("fetch", fetch)
+    const scope = effectScope()
+    const chat = scope.run(() => useChat(useAgent("support"), {
+      id: "chat-1",
+      messages: [{ id: "user-1", parts: [{ text: "Hello", type: "text" }], role: "user" }],
+      resume: true,
+    }))!
+
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    const stopping = chat.stop()
+    expect(chat.status.value).toBe("ready")
+    expect(fetch).toHaveBeenCalledOnce()
+    replay.resolve(createUIMessageStreamResponse({
+      headers: { "x-vitehub-submission-id": "submission-replayed" },
+      stream: createUIMessageStream({ execute() {} }),
+    }))
+    await stopping
+
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenLastCalledWith("/_vitehub/agents/support/chat?id=chat-1&submissionId=submission-replayed", {
       credentials: "same-origin",
       method: "DELETE",
     })
@@ -569,7 +603,8 @@ describe("Agent Vue clients", () => {
     let submissionId: string | undefined
     const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
       if (init?.method !== "POST") return new Response(null, { status: 204 })
-      submissionId = parse(object({ submissionId: string() }), JSON.parse(String(init.body))).submissionId
+      submissionId = new Headers(init.headers).get("x-vitehub-submission-id") || undefined
+      expect(submissionId).toBeTruthy()
       return createUIMessageStreamResponse({ stream: createUIMessageStream({ execute() {} }) })
     })
     vi.stubGlobal("fetch", fetch)
@@ -602,8 +637,10 @@ describe("Agent Vue clients", () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
       if (init?.method === "DELETE") return new Response(null, { status: 204 })
       const body: unknown = JSON.parse(String(init?.body))
-      expect(body).toMatchObject({ messageId, submissionId: expect.any(String), trigger })
-      submissionId = parse(object({ submissionId: string() }), body).submissionId
+      expect(body).toMatchObject({ messageId, trigger })
+      expect(body).not.toHaveProperty("submissionId")
+      submissionId = new Headers(init?.headers).get("x-vitehub-submission-id") || undefined
+      expect(submissionId).toBeTruthy()
       return createUIMessageStreamResponse({ stream: createUIMessageStream({ execute() {} }) })
     })
     vi.stubGlobal("fetch", fetch)

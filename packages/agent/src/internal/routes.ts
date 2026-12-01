@@ -2,6 +2,7 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 
 export const defaultAgentChatRoute = "/_vitehub/agents/[agent]/chat"
 export const agentChatInvocationIdHeader = "x-vitehub-invocation-id"
+export const agentChatSubmissionIdHeader = "x-vitehub-submission-id"
 export const defaultAgentDiscordGatewayRoute = "/_vitehub/agents/[agent]/discord/gateway"
 export const defaultAgentInspectionRoute = "/_vitehub/agents/[agent]/inspection"
 export const defaultAgentWebhookRoute = "/_vitehub/agents/[agent]/webhooks/[webhook]"

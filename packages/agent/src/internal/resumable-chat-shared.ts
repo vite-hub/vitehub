@@ -2,6 +2,7 @@ import { invariant } from "@vite-hub/internal/invariant"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { chatStreamSqlSource } from "./chat-stream-sql.ts"
+import { agentChatSubmissionIdHeader } from "./routes.ts"
 
 import type { ChatStreamSql, ChatStreamSqlValue } from "./chat-stream-sql.ts"
 import type { ResumableChatClaim, ResumableChatClaimResult, ResumableChatSession } from "./resumable-chat.ts"
@@ -337,7 +338,7 @@ export function createSharedChatStreams(options: SharedChatStreamsOptions): { se
         const headers = new Headers(response.headers)
         headers.set("x-vitehub-message-id", completion.messageId || "")
         headers.set("x-vitehub-run-id", completion.runId || "")
-        headers.set("x-vitehub-submission-id", completion.submissionId || "")
+        if (completion.submissionId) headers.set(agentChatSubmissionIdHeader, completion.submissionId)
         headers.delete("content-length")
         const init = { headers, status: response.status, statusText: response.statusText }
         if (!response.body) {

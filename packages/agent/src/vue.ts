@@ -2,7 +2,7 @@ import { useChat as useAiChat } from "@ai-sdk/vue"
 import { DefaultChatTransport, generateId } from "ai"
 import { computed, onScopeDispose, shallowRef, toValue, watch } from "vue"
 
-import { agentChatInvocationIdHeader, defaultAgentChatRoute, resolveAgentRoutePath } from "./internal/routes.ts"
+import { agentChatInvocationIdHeader, agentChatSubmissionIdHeader, defaultAgentChatRoute, resolveAgentRoutePath } from "./internal/routes.ts"
 import { updateAgentChatStreamedParts } from "./internal/chat-data.ts"
 import { createAgentChatData } from "./messages.ts"
 
@@ -61,6 +61,10 @@ function isBrowserRuntime(): boolean {
   return "window" in globalThis
 }
 
+function createReplayTarget() {
+  return { ...Promise.withResolvers<string | undefined>(), stopRequested: false }
+}
+
 export function useChat<UI_MESSAGE extends UIMessage = UIMessage>(
   agent: AgentClient,
   options?: AgentChatInit<UI_MESSAGE>,
@@ -82,22 +86,34 @@ export function useChat<UI_MESSAGE extends UIMessage = UIMessage>(
   const reconnecting = shallowRef(false)
   const stopped = shallowRef(false)
   let resumableSubmissionId: string | undefined
+  let pendingReplay: ReturnType<typeof createReplayTarget> | undefined
   let reconnectGeneration = 0
   let reconnectStatusGeneration = 0
   let chat!: UseChatHelpers<UI_MESSAGE>
-  const resolveTransport = (generation?: number) => {
-    if (latestOptions.value.transport) return latestOptions.value.transport
+  const defaultTransport = (generation: number, replay?: ReturnType<typeof createReplayTarget>) => {
     const route = latestOptions.value.api ?? agentChatRoute(agent.name)
     return new DefaultChatTransport<UI_MESSAGE>({
       api: route,
       ...(page ? { headers: page.headers } : {}),
       async fetch(input, init) {
+        if (replay && init?.signal) {
+          const signal = init.signal
+          const controller = new AbortController()
+          const abort = () => {
+            if (!replay.stopRequested) controller.abort(signal.reason)
+          }
+          if (signal.aborted) abort()
+          else signal.addEventListener("abort", abort, { once: true })
+          init = { ...init, signal: controller.signal }
+        }
         const response = await globalThis.fetch(input, init)
+        const submissionId = response.headers.get(agentChatSubmissionIdHeader) || undefined
+        replay?.resolve(submissionId)
         if (init?.method !== "GET" || generation === reconnectGeneration) {
           invocationId.value = response.headers.get(agentChatInvocationIdHeader) || invocationId.value
         }
         if (init?.method === "GET" && generation === reconnectGeneration) {
-          resumableSubmissionId = response.headers.get("x-vitehub-submission-id") || undefined
+          resumableSubmissionId = submissionId
         }
         return response
       },
@@ -112,27 +128,42 @@ export function useChat<UI_MESSAGE extends UIMessage = UIMessage>(
   }
   const transport = {
     async reconnectToStream(...args: Parameters<NonNullable<ChatInit<UI_MESSAGE>["transport"]>["reconnectToStream"]>) {
-      const ownsReplay = !latestOptions.value.transport
+      const custom = latestOptions.value.transport
       const generation = ++reconnectGeneration
-      const stream = await resolveTransport(generation).reconnectToStream(...args)
-      if (ownsReplay && generation !== reconnectGeneration) return null
-      if (stream && ownsReplay && chat.messages.value.at(-1)?.role === "assistant") {
-        chat.messages.value = chat.messages.value.slice(0, -1)
+      if (custom) return await custom.reconnectToStream(...args)
+      const replay = createReplayTarget()
+      pendingReplay = replay
+      try {
+        const stream = await defaultTransport(generation, replay).reconnectToStream(...args)
+        if (generation !== reconnectGeneration) {
+          void stream?.cancel().catch(() => undefined)
+          return null
+        }
+        if (stream && chat.messages.value.at(-1)?.role === "assistant") {
+          chat.messages.value = chat.messages.value.slice(0, -1)
+        }
+        return stream
+      } finally {
+        replay.resolve(undefined)
+        if (pendingReplay === replay) pendingReplay = undefined
       }
-      return stream
     },
     sendMessages: async (...args: Parameters<NonNullable<ChatInit<UI_MESSAGE>["transport"]>["sendMessages"]>) => {
-      reconnectGeneration++
+      const generation = ++reconnectGeneration
       reconnectStatusGeneration++
       reconnecting.value = false
       stopped.value = false
       invocationId.value = undefined
+      pendingReplay = undefined
+      const custom = latestOptions.value.transport
       const submissionId = generateId()
-      resumableSubmissionId = submissionId
-      // The Agent's first page call must find the page in its room.
+      resumableSubmissionId = custom ? undefined : submissionId
       await page?.ready
-      const [request, ...rest] = args
-      return await resolveTransport().sendMessages({ ...request, body: { ...request.body, submissionId } }, ...rest)
+      if (custom) return await custom.sendMessages(...args)
+      const [request] = args
+      const headers = new Headers(request.headers)
+      headers.set(agentChatSubmissionIdHeader, submissionId)
+      return await defaultTransport(generation).sendMessages({ ...request, headers })
     },
   }
   chat = useAiChat<UI_MESSAGE>(() => {
@@ -160,6 +191,7 @@ export function useChat<UI_MESSAGE extends UIMessage = UIMessage>(
       streamedParts.value = []
       invocationId.value = undefined
       resumableSubmissionId = undefined
+      pendingReplay = undefined
       const shouldReconnect = Boolean(next.resume && isBrowserRuntime() && next.messages?.length)
       reconnecting.value = shouldReconnect
       if (shouldReconnect) queueMicrotask(reconnect)
@@ -179,17 +211,27 @@ export function useChat<UI_MESSAGE extends UIMessage = UIMessage>(
   })
   if (initialOptions.resume && isBrowserRuntime()) queueMicrotask(reconnect)
   onScopeDispose(() => {
-    void stop()
+    void detach()
   }, true)
 
-  async function stop(): Promise<void> {
+  function detach(): Promise<void> {
     stopped.value = true
     reconnectGeneration++
-    await chat.stop()
-    if (!latestOptions.value.resume || latestOptions.value.transport || !isBrowserRuntime()) return
-    if (!resumableSubmissionId) return
-    const route = latestOptions.value.api ?? agentChatRoute(agent.name)
-    await fetch(`${route}${route.includes("?") ? "&" : "?"}id=${encodeURIComponent(chat.id.value)}&submissionId=${encodeURIComponent(resumableSubmissionId)}`, {
+    return chat.stop()
+  }
+
+  async function stop(): Promise<void> {
+    const options = latestOptions.value
+    if (!options.resume || options.transport || !isBrowserRuntime()) return await detach()
+    const id = chat.id.value
+    const route = options.api ?? agentChatRoute(agent.name)
+    const replay = pendingReplay
+    const activeSubmissionId = resumableSubmissionId
+    if (replay) replay.stopRequested = true
+    await detach()
+    const submissionId = replay ? await replay.promise : activeSubmissionId
+    if (!submissionId) return
+    await fetch(`${route}${route.includes("?") ? "&" : "?"}id=${encodeURIComponent(id)}&submissionId=${encodeURIComponent(submissionId)}`, {
       credentials: "same-origin",
       method: "DELETE",
     }).then(() => undefined, () => undefined)

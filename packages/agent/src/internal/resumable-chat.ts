@@ -1,6 +1,7 @@
 import { invariant } from "@vite-hub/internal/invariant"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { createSharedChatStreams } from "./resumable-chat-shared.ts"
+import { agentChatSubmissionIdHeader } from "./routes.ts"
 
 interface ResumableChatConfig<TContext> {
   owner: (context: TContext) => string | Promise<string>
@@ -261,11 +262,15 @@ export function createResumableChatProcessCustody<TContext>(
       kind: "claimed",
       signal: run.abort.signal,
       complete(response, completion) {
+        if (run.abort.signal.aborted) {
+          void response.body?.cancel(run.abort.signal.reason).catch(() => undefined)
+          return new Response(null, { status: 204 })
+        }
         invariant(!run.setupSettled, "the web chat route calls complete() once, before it settles the Resumable Chat claim in another way")
         const headers = new Headers(response.headers)
         headers.set("x-vitehub-message-id", completion.messageId || "")
         headers.set("x-vitehub-run-id", completion.runId || "")
-        headers.set("x-vitehub-submission-id", completion.submissionId || "")
+        if (completion.submissionId) headers.set(agentChatSubmissionIdHeader, completion.submissionId)
         headers.delete("content-length")
         run.headers = headers
         run.status = response.status
@@ -329,12 +334,15 @@ export function createResumableChatProcessCustody<TContext>(
         async stop(invocationId) {
           const run = invocationRuns.get(resumableChatKey(latestKey, invocationId))
           if (!run) return
-          await run.ready
-          if (run.setupFailed) throw run.setupError
           removeRun(run)
           closeResumableChatRun(run)
+          if (!run.setupSettled) {
+            run.status = 204
+            run.setupSettled = true
+            run.resolveReady()
+          }
           run.abort.abort(resumableChatCancellationReason)
-          await run.reader?.cancel(resumableChatCancellationReason).catch(() => undefined)
+          void run.reader?.cancel(resumableChatCancellationReason).catch(() => undefined)
         },
       }
     },

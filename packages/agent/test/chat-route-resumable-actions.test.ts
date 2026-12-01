@@ -3,7 +3,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
-import { lastAssistantMessageIsCompleteWithApprovalResponses } from "ai"
+import { DefaultChatTransport, lastAssistantMessageIsCompleteWithApprovalResponses } from "ai"
+import { optional, strictObject, string, unknown } from "valibot"
 import { effectScope } from "vue"
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
 
@@ -114,7 +115,10 @@ function harness(scope: "off" | "process" | "shared") {
     // SAFETY: The test passes only the route options that these chat actions read.
     agent as never,
     {
-      admission: { authenticate: () => "user-1" },
+      admission: {
+        authenticate: () => "user-1",
+        ...(scope === "off" ? { body: strictObject({ id: string(), messageId: optional(string()), messages: unknown(), trigger: string() }) } : {}),
+      },
       ...(scope === "off" ? {} : { resumable: { owner: () => "user-1", scope } }),
     },
   )
@@ -137,6 +141,15 @@ function openChat(id: string, sendAutomaticallyWhen?: typeof lastAssistantMessag
   const chat = scope.run(() => useChat(useAgent("support"), { api, id, ...(sendAutomaticallyWhen ? { sendAutomaticallyWhen } : {}) }))!
   return { chat, close: () => scope.stop() }
 }
+
+it("keeps a custom transport's request compatible with strict admission", async () => {
+  harness("off")
+  const scope = effectScope()
+  const chat = scope.run(() => useChat(useAgent("support"), { transport: new DefaultChatTransport({ api }) }))!
+  await chat.sendMessage({ text: "Hello" })
+  expect(answer(chat.messages.value)).toBe("Answer 1: France")
+  scope.stop()
+})
 
 describe.each(["off", "process", "shared"] as const)("web chat actions with resumable %s", (scope) => {
   it("regenerates an answer with a new model call", async () => {
