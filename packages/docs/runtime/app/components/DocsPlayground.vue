@@ -48,7 +48,7 @@ function exampleHref(id: string) {
 </script>
 
 <template>
-  <div class="vh-docs-workspace" :data-path="page.path">
+  <div class="vh-docs-workspace ui-sdk" :data-path="page.path">
     <Workspace
       v-model:open="open"
       :examples="examples"
@@ -71,9 +71,9 @@ function exampleHref(id: string) {
 
       <!-- Without the workspace, such as on a phone, the page shows its own text and the examples. -->
       <template #fallback>
-        <UPageBody prose class="docs-content !px-0 !pb-0">
+        <div class="docs-content mt-8">
           <DocsMarkdown :document="response.document" />
-        </UPageBody>
+        </div>
         <h2 class="mt-10 text-lg font-semibold text-highlighted">Examples</h2>
         <ul class="vh-docs-playground-list">
           <li v-for="item in examples" :key="item.id">
