@@ -36,6 +36,7 @@ export type {
   QueueHandler,
   QueueJob,
   QueueJobStore,
+  QueueRetryDeadResult,
   QueueOptions,
   QueueModuleDriverOptions,
   QueueDriver,
