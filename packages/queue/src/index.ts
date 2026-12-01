@@ -29,6 +29,8 @@ export type {
   QueueName,
   QueuePayload,
   QueueRegistry,
+  QueueRetries,
+  QueueRetryBackoff,
   QueueEnqueueOptions,
   QueueErrorCode,
   QueueHandler,
