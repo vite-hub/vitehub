@@ -1,24 +1,49 @@
 ---
-title: ViteHub
-description: ViteHub is an open-source Vite plugin. Use one API for databases, storage, queues, workflows, and AI Agents, and deploy to Cloudflare, Vercel, Netlify, or Node.
+title: "ViteHub: The server layer for Vite apps"
+description: Add databases, KV, uploads, queues, auth, and AI Agents to Vite or Nuxt. Deploy to Cloudflare, Vercel, or Node. Netlify and Deno are experimental.
 ---
 
-# The server layer for Vite apps
+# The server layer for Vite apps.
 
-ViteHub gives Vite apps one API for databases, storage, queues, workflows, schedules, and more. Each Server Primitive works alone or with the others.
+Add databases, KV, uploads, queues, auth, and AI Agents with one API. Deploy Vite or Nuxt to Cloudflare, Vercel, or Node.
 
-## Write once. Deploy anywhere.
+Add ViteHub to this app, create one KV route that saves and reads a value, and test it. Follow https://vitehub.dev/docs/getting-started/first-server-primitive
 
-Your code stays the same on every host. The host picks the provider, such as Workers KV or Upstash Redis for KV, R2 or Vercel Blob for Blob, and Cloudflare Queues or Vercel Queues for Queue. Support differs per primitive and provider, so check the [support matrix](/docs/frameworks-hosts/support-matrix).
+- [Start building](/docs/getting-started/first-server-primitive)
+- [Read the docs](/docs)
+- [Coming from NuxtHub?](/docs/compare/nuxthub#migrate-from-nuxthub)
+
+The route stays the same on each host. Some hosts pick a default provider; others need app configuration.
+
+- **KV:** Cloudflare defaults to Workers KV, Vercel to Upstash (with credentials), and Deno to Deno KV. Node and Netlify use an existing Postgres Database or fall back to fs-lite. To use Redis or Upstash on Node or Netlify, configure the store or set Upstash credentials.
+- **Database:** Cloudflare defaults to D1 and Node to SQLite. On Node you can configure libSQL or Postgres. On Vercel, Netlify, and Deno, configure hosted libSQL, D1, or Postgres.
+- **Blob:** Cloudflare defaults to R2, Vercel to Vercel Blob, Node to fs, and Netlify to Netlify Blobs. To use S3 on Node or Deno, configure an S3 store. Deno has no built-in Blob provider.
+- **Queue:** Cloudflare defaults to Queues and Vercel to Vercel Queues. Node uses an existing Postgres Database or falls back to the local driver. Queue is not supported on Netlify or Deno.
+
+Netlify and Deno are experimental. Check the [support matrix](/docs/frameworks-hosts/support-matrix).
+
+## Primitives
+
+- Data: [KV](/docs/kv), [Database](/docs/database), [Blob](/docs/blob), [Sync](/docs/sync), [Device](/docs/device), [Workspace](/docs/workspace)
+- Background work: [Queue](/docs/queue), [Workflow](/docs/workflows), [Schedule](/docs/schedule), [Webhooks](/docs/webhooks), [Email](/docs/email)
+- Users and access: [Auth](/docs/auth), [Connections](/docs/connections), [Rate Limit](/docs/rate-limit), [Forms](/docs/forms)
+- Agents: [Agent](/docs/agents), [Channels](/docs/channels), [AI Gateways](/docs/gateways), [Choices](/docs/choices), [MCP server](/docs/mcp), [UI](/docs/ui)
+- Content: [Content](/docs/content), [Source](/docs/source), [CMS](/docs/cms), [i18n](/docs/i18n), [Comments](/docs/comments), [Realtime](/docs/realtime)
+- Operate: [Env](/docs/env), [Logs](/docs/logs), [Sandbox](/docs/sandbox), [Browser](/docs/browser), [Shell](/docs/shell), [Forge](/docs/forge)
 
 ## Define an Agent in one file.
 
-Your Agents live in your app, not beside it. A file in `server/agents/` sets the Agent's Channels, Driver, Workspace, and Capabilities, which are its tools. Capabilities use the same primitives as your routes, so a route can read the KV store that an Agent writes.
+An Agent is one server file that uses the same primitives as your routes.
 
-ViteHub builds on UnJS. Use TypeScript, native responses, and your usual Vite and Nuxt tools.
+1. A new GitHub pull request starts it.
+2. Uses Codex. Claude Code and AI models work.
+3. A writable folder of files.
+4. A browser and the app's KV.
+5. Reads the same KV store the Agent writes.
 
-- [Build your first Server Primitive](/docs/getting-started/first-server-primitive)
+## Start with one route or one Agent.
+
+0.x, APIs can change · Apache-2.0 · [Support matrix](/docs/frameworks-hosts/support-matrix)
+
+- [Save your first KV value](/docs/getting-started/first-server-primitive)
 - [Build your first Agent](/docs/getting-started/first-agent)
-- [Migrate from NuxtHub](/docs/compare/nuxthub#migrate-from-nuxthub)
-- [Choose a host](/docs/frameworks-hosts)
-- [Browse docs](/docs)
