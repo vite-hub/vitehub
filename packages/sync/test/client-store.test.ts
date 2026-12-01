@@ -651,6 +651,27 @@ describe("writes", () => {
     await expect(write).rejects.toMatchObject({ code: "SYNC_BAD_REQUEST" })
     expect(tab.store.getState()).toMatchObject({ queued: 0, failures: [{ error: { code: "SYNC_BAD_REQUEST" } }] })
   })
+
+  it.each([
+    ["Request Entity Too Large", "SYNC_BAD_REQUEST"],
+    [JSON.stringify({ code: "SYNC_TOO_MANY_MUTATIONS" }), "SYNC_TOO_MANY_MUTATIONS"],
+  ])("uses the right failure code for a 413 with body %s", async (body, code) => {
+    const harness = setup()
+    const { store, browser } = harness.open({
+      fetch: async (input, init) => init?.method === "POST" && String(init.body).length > 300_000
+        ? new Response(body, { status: 413 })
+        : harness.server.fetch(input, init),
+    })
+    await store.refresh()
+    browser.emit("offline")
+    const big = store.insert({ id: "big", title: "x".repeat(350_000) })
+    const small = store.insert({ id: "small", title: "Milk" })
+    browser.emit("online")
+    await store.refresh()
+    expect(store.getState()).toMatchObject({ queued: 0, failures: [{ key: "big", error: { code } }] })
+    await expect(big).rejects.toMatchObject({ code })
+    await expect(small).resolves.toMatchObject({ id: "small" })
+  })
 })
 
 describe("accounts", () => {
