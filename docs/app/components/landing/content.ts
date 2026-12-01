@@ -17,8 +17,7 @@ export const installOptions = {
   prompt: {
     label: "Prompt",
     value: "prompt",
-    text: "Add ViteHub to this app, create one KV route that saves and reads a value, and test it. Follow https://vitehub.dev/docs/getting-started/first-server-primitive",
-    hint: "Paste into Claude Code, Codex, or Cursor.",
+    text: "Add ViteHub to this app. Read https://vitehub.dev, then suggest which parts of the app could use ViteHub: for a new project, the primitives to start with; for an existing app, the server code to migrate and how. Tell me your plan before you change code.",
   },
   packages: [
     { label: "pnpm", value: "pnpm", command: "pnpm add vite-hub nitro h3 vite" },

@@ -15,11 +15,11 @@ import { getQueueRuntimeJobStore, setQueueRuntimeConfig, setQueueRuntimeRegistry
 import { createLocalQueueRuntimeClient } from "../src/internal/runtime/local-client.ts"
 import { dynamicQueue, loadQueueClient } from "../src/runtime/client.ts"
 import { createQueueClient } from "../src/runtime/create-client.ts"
-import { createPostgresQueueClient, createPostgresQueueEngine } from "../src/providers/postgres.ts"
+import { createPostgresQueueClient, createPostgresQueueEngine, isPostgresQueueSql } from "../src/providers/postgres.ts"
 
 import type { ChildProcess } from "node:child_process"
 import type { PostgresQueueEngine, PostgresQueueEngineOptions } from "../src/providers/postgres.ts"
-import type { QueueDefinition, QueueJob } from "../src/types.ts"
+import type { QueueDefinition, QueueJob, QueueTransaction } from "../src/types.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 const workerFile = resolve(import.meta.dirname, "fixtures/postgres-queue-worker.ts")
@@ -28,6 +28,13 @@ const sql = url ? postgres(url, { max: 4, onnotice: () => {} }) : undefined
 const engines: PostgresQueueEngine[] = []
 const children: ChildProcess[] = []
 const tables: string[] = []
+
+async function closeDatabaseClient(client: unknown) {
+  if ((!client || (typeof client !== "function" && typeof client !== "object")) || !("end" in client) || typeof client.end !== "function") {
+    throw new Error("Expected a Postgres client with end()")
+  }
+  await client.end()
+}
 
 function createGate() {
   let resolve!: () => void
@@ -458,7 +465,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       setQueueRuntimeConfig(undefined)
       setQueueRuntimeRegistry(undefined)
       await expect(db.execute("select 1")).resolves.toBeDefined()
-      await (db.$client as { end: () => Promise<void> }).end()
+      await closeDatabaseClient(db.$client)
       vi.unstubAllEnvs()
     }
   })
@@ -721,4 +728,167 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       { attempts: 2, phase: "done", worker: "second" },
     ])
   }, 60_000)
+})
+
+describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
+  const otherDatabase = `queue_other_${randomUUID().replaceAll("-", "").slice(0, 8)}`
+  const otherUrl = () => {
+    const other = new URL(url!)
+    other.pathname = `/${otherDatabase}`
+    return other.href
+  }
+
+  afterAll(async () => {
+    if (sql) await sql.unsafe(`drop database if exists ${otherDatabase} with (force)`)
+  })
+
+  function createTestDatabase(driver: "node-postgres" | "postgres-js") {
+    const definition = defineDatabase({ connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_QUEUE_DATABASE_URL" } } }, dialect: "postgresql", ...(driver === "node-postgres" ? { driver } : {}), schema: {} })
+    return driver === "node-postgres" ? createNodePostgresDatabase(definition, { binding: "DB" }) : createPostgresDatabase(definition, { binding: "DB" })
+  }
+
+  async function withRuntime(driver: Parameters<typeof createTestDatabase>[0], run: (db: ReturnType<typeof createTestDatabase>, queue: string, ran: unknown[]) => Promise<void>, workers = true) {
+    tables.push("vitehub_queue_jobs")
+    vi.stubEnv("VITEHUB_TEST_QUEUE_DATABASE_URL", url!)
+    const db = createTestDatabase(driver)
+    const queue = `tx_${randomUUID()}`
+    const ran: unknown[] = []
+    const config = { database: "default", driver: "postgres" } as const
+    setQueueRuntimeRegistry({ [queue]: async () => ({ handler: (job: QueueJob) => void ran.push(job.payload) }) })
+    setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
+    try {
+      if (workers) startPostgresQueue(config, async () => ({ default: { db } }))
+      await run(db, queue, ran)
+    }
+    finally {
+      await closePostgresQueues()
+      setQueueRuntimeConfig(undefined)
+      setQueueRuntimeRegistry(undefined)
+      await closeDatabaseClient(db.$client)
+      vi.unstubAllEnvs()
+    }
+  }
+
+  const jobsOf = (queue: string) => sql!<{ status: string }[]>`select status from vitehub_queue_jobs where queue = ${queue}`
+
+  it.each(["postgres-js", "node-postgres"] as const)("adds no job when the %s transaction rolls back, and runs it after a commit", async (driver) => {
+    vi.stubEnv("QUEUE_POSTGRES_URL", undefined)
+    await withRuntime(driver, async (db, queue, ran) => {
+      const orders = `orders_${randomUUID().replaceAll("-", "").slice(0, 8)}`
+      tables.push(orders)
+      await db.execute(`create table ${orders} (id text primary key)`)
+
+      await expect(db.transaction(async (tx) => {
+        await tx.execute(`insert into ${orders} values ('rolled-back')`)
+        expect((await dynamicQueue.send(queue, "rolled-back", { transaction: tx }))[0]).toBeUndefined()
+        throw new Error("rollback")
+      })).rejects.toThrow("rollback")
+      expect(await sql!`select id from ${sql!(orders)}`).toEqual([])
+      expect(await jobsOf(queue)).toEqual([])
+
+      await db.transaction(async (tx) => {
+        await tx.execute("set local time zone 'America/New_York'")
+        await tx.execute(`insert into ${orders} values ('committed')`)
+        expect((await dynamicQueue.send(queue, "committed", { transaction: tx }))[0]).toBeUndefined()
+        expect(await jobsOf(queue)).toEqual([])
+      })
+      await until(async () => ran, values => values.includes("committed"), 8000)
+      expect(ran).toEqual(["committed"])
+    })
+  }, 20_000)
+
+  it.each([false, true])("sends with an exhausted app pool before any prior enqueue (table exists: %s)", async (warm) => {
+    await withRuntime("postgres-js", async (db) => {
+      const name = table()
+      const app = db.$client
+      if (!isPostgresQueueSql(app)) throw new Error("Expected a postgres.js client")
+      if (warm) await engine({ table: name }).status()
+      const producer = engine({ table: name, connection: { client: app } })
+      const client = createPostgresQueueClient(producer, "jobs")
+      const gate = createGate()
+      let entered = 0
+      let timeout: ReturnType<typeof setTimeout> | undefined
+      const deadline = new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("Transactional sends waited for a slot in the app pool")), 5_000)
+      })
+      try {
+        const sends = await Promise.allSettled(Array.from({ length: app.options.max }, (_, index) => db.transaction(async (tx) => {
+          if (++entered === app.options.max) gate.resolve()
+          await Promise.race([gate.promise, deadline])
+          return await Promise.race([client.send(index, { transaction: tx }), deadline])
+        })))
+        expect(sends).toEqual(Array.from({ length: app.options.max }, () => ({ status: "fulfilled", value: [undefined, expect.objectContaining({ status: "queued" })] })))
+        expect(await producer.jobs()).toHaveLength(app.options.max)
+      }
+      finally {
+        clearTimeout(timeout)
+      }
+    }, false)
+  }, 15_000)
+
+  it.each(["postgres-js", "node-postgres"] as const)("rejects retained and in-flight %s sends after rollback", async (driver) => {
+    await withRuntime(driver, async (db) => {
+      const producer = engine({ table: table() })
+      const ready = createGate()
+      const waiting = createGate()
+      const client = createPostgresQueueClient(producer, "jobs", async () => {
+        waiting.resolve()
+        await ready.promise
+        return producer
+      })
+      let retained!: QueueTransaction
+      let pending!: ReturnType<typeof client.send>
+      await expect(db.transaction(async (tx) => {
+        retained = tx
+        pending = client.send("in-flight", { transaction: tx })
+        await waiting.promise
+        throw new Error("rollback")
+      })).rejects.toThrow("rollback")
+
+      await db.transaction(async () => {
+        ready.resolve()
+        const error = { code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("callback has already ended") }
+        await expect(pending).resolves.toMatchObject([error, undefined])
+        await expect(client.send("retained", { transaction: retained })).resolves.toMatchObject([error, undefined])
+      })
+      expect(await producer.jobs()).toEqual([])
+    }, false)
+  })
+
+  it.each(["postgres-js", "node-postgres"] as const)("measures delay from the %s send, not the transaction start", async (driver) => {
+    await withRuntime(driver, async (db) => {
+      const name = table()
+      const client = createPostgresQueueClient(engine({ table: name }), "jobs")
+      await db.transaction(async (tx) => {
+        await tx.execute("select pg_sleep(0.05)")
+        await expect(client.send("delayed", { delay: "1h", transaction: tx })).resolves.toMatchObject([undefined, { status: "queued" }])
+      })
+      expect(await sql!`select run_at - created_at > interval '1 hour' as delayed from ${sql!(name)}`).toEqual([{ delayed: true }])
+    }, false)
+  })
+
+  it("fails with QUEUE_TRANSACTION_DATABASE_MISMATCH and adds no job when the jobs are in another database", async () => {
+    await sql!.unsafe(`create database ${otherDatabase}`)
+    vi.stubEnv("QUEUE_POSTGRES_URL", otherUrl())
+    await withRuntime("postgres-js", async (db, queue) => {
+      await db.transaction(async (tx) => {
+        const [error] = await dynamicQueue.send(queue, "lost", { transaction: tx })
+        expect(error).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("another database") })
+        await expect(tx.execute("select 1")).resolves.toBeDefined()
+      })
+      // SAFETY: a JavaScript caller can pass the Database, which is not a transaction, in place of `tx`.
+      const [driverError] = await dynamicQueue.send(queue, "no-transaction", { transaction: db as unknown as QueueTransaction })
+      expect(driverError).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("not a Drizzle transaction") })
+      await expect(dynamicQueue.send(queue, "outside", { delay: "1h" })).resolves.toMatchObject([undefined, { status: "queued" }])
+      const other = postgres(otherUrl(), { onnotice: () => {} })
+      try {
+        expect(await other`select payload from vitehub_queue_jobs where queue = ${queue}`).toEqual([{ payload: "outside" }])
+      }
+      finally {
+        await other.end()
+      }
+      const mainTable = await sql!`select 1 from pg_tables where tablename = 'vitehub_queue_jobs'`
+      expect(mainTable.length ? [...await jobsOf(queue)] : []).toEqual([])
+    })
+  }, 20_000)
 })

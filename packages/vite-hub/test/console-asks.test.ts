@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { parse } from "vue/compiler-sfc";
 
@@ -13,6 +14,7 @@ interface TemplateNode {
   props?: Array<{
     type: number;
     name: string;
+    arg?: { content?: string };
     value?: { content: string };
     exp?: { content?: string };
   }>;
@@ -39,6 +41,8 @@ const cliCommand =
   /((?:vitehub|npx|pnpm)(?:[ \t]+(?:@[\w.-]+\/[\w.-]+|--?[\w][\w-]*|[a-z][\w:-]*)){1,2})/;
 const templateCommand = new RegExp(`(?:^|[\\s\u0060"'(>])${cliCommand.source}`, "g");
 const scriptCommand = new RegExp(`["'\u0060]${cliCommand.source}`, "g");
+const fixValue = /[\w$]+(?:\??\.[\w$]+)*\??\.fix\b/;
+const shownProps = new Set(["bind", "text", "html"]);
 
 const parts: Record<string, string> = {
   "components/console-account-snippet.vue":
@@ -154,10 +158,59 @@ function nodeTexts(node: TemplateNode): string[] {
   );
 }
 
+function shownFix(node: TemplateNode): string | undefined {
+  const shown =
+    node.type === 5 && typeof node.content === "object"
+      ? [node.content.content as string]
+      : (node.props ?? []).flatMap((prop) =>
+          prop.type === 7 && shownProps.has(prop.name) ? [prop.exp?.content ?? ""] : [],
+        );
+  return shown.map((text) => fixValue.exec(text)?.[0]).find(Boolean);
+}
+
+function directive(node: TemplateNode, name: string, arg?: string): string | undefined {
+  return (node.props ?? [])
+    .find((prop) => prop.type === 7 && prop.name === name && prop.arg?.content === arg)
+    ?.exp?.content?.trim();
+}
+
+function isPrompt(node: TemplateNode | undefined): boolean {
+  return node?.type === 1 && !!node.tag && tagName(node.tag) === promptName;
+}
+
+function excludesPrompt(expression: ts.Expression, prompts: string[]): boolean {
+  if (ts.isParenthesizedExpression(expression)) return excludesPrompt(expression.expression, prompts);
+  if (ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+    return excludesPrompt(expression.left, prompts) || excludesPrompt(expression.right, prompts);
+  }
+  return ts.isPrefixUnaryExpression(expression) && expression.operator === ts.SyntaxKind.ExclamationToken &&
+    prompts.includes(expression.operand.getText());
+}
+
+function withoutPrompt(node: TemplateNode, prompts: string[], previous: TemplateNode | undefined): boolean {
+  const condition = directive(node, "if") ?? directive(node, "else-if");
+  if (condition) {
+    const [statement] = ts.createSourceFile("condition.ts", `(${condition})`, ts.ScriptTarget.Latest, true).statements;
+    if (statement && ts.isExpressionStatement(statement) && excludesPrompt(statement.expression, prompts)) return true;
+  }
+  if (!(node.props ?? []).some((prop) => prop.type === 7 && prop.name === "else")) return false;
+  if (!previous || !isPrompt(previous)) return false;
+  const shown = directive(previous, "bind", "prompt");
+  return !!shown && directive(previous, "if") === shown;
+}
+
 function templateAsks(file: string, root: TemplateNode, tags: Set<string>): Ask[] {
   const asks: Ask[] = [];
-  const visit = (node: TemplateNode, covered: boolean): void => {
+  const prompts: string[] = [];
+  const collect = (node: TemplateNode): void => {
+    const prompt = isPrompt(node) ? directive(node, "bind", "prompt") : undefined;
+    if (prompt) prompts.push(prompt);
+    for (const child of node.children ?? []) collect(child);
+  };
+  collect(root);
+  const visit = (node: TemplateNode, covered: boolean, fixCovered: boolean, previous?: TemplateNode): void => {
     const tag = node.type === 1 && node.tag ? tagName(node.tag) : undefined;
+    fixCovered ||= covered || withoutPrompt(node, prompts, previous);
     if (tag && (askTags.has(tag) || tags.has(tag))) {
       if (!covered) asks.push({ file, line: node.loc.start.line, ask: `<${tag}>` });
       return;
@@ -169,9 +222,20 @@ function templateAsks(file: string, root: TemplateNode, tags: Set<string>): Ask[
         }
       }
     }
-    for (const child of node.children ?? []) visit(child, covered || tag === promptName);
+    if (!fixCovered) {
+      const fix = shownFix(node);
+      if (fix) asks.push({ file, line: node.loc.start.line, ask: fix });
+    }
+    const inside = covered || tag === promptName;
+    let sibling: TemplateNode | undefined;
+    for (const child of node.children ?? []) {
+      visit(child, inside, fixCovered || inside, sibling);
+      if (child.type !== 3 && (child.type !== 2 || typeof child.content !== "string" || child.content.trim())) {
+        sibling = child;
+      }
+    }
   };
-  visit(root, false);
+  visit(root, false, false);
   return asks;
 }
 
@@ -221,6 +285,9 @@ function unexempted(asks: Ask[]): Ask[] {
 }
 
 function instruction(ask: Ask): string {
+  if (fixValue.test(ask.ask)) {
+    return `${ask.file}:${ask.line} shows the fix ${ask.ask} without a Copy prompt. Build the prompt with consoleFixPrompt() from client/prompts/problem.ts and show the fix inside <ConsoleCopyPrompt :prompt="...">. Show it alone only where no prompt exists: under v-if="!<prompt>", or in the v-else of <ConsoleCopyPrompt v-if="<prompt>" :prompt="<prompt>">. If the fix is not a step for the app, record it with a reason in notAsks in packages/vite-hub/test/console-asks.test.ts.`;
+  }
   return `${ask.file}:${ask.line} shows ${ask.ask} without a Copy prompt. If the user must run or paste it, add a prompt to the right client/prompts/<group>.ts with a sample in promptSamples that links the exact docs heading. Put the ask (including script command literals) in the template inside <ConsoleCopyPrompt :prompt="...">. If it is not an ask (a value viewer, or a step the Console does itself), record it with a reason in notAsks in packages/vite-hub/test/console-asks.test.ts.`;
 }
 
@@ -238,7 +305,7 @@ describe("Console asks", () => {
     );
   });
 
-  it("leads every code or command the user must run with a Copy prompt", () => {
+  it("leads every code, command, or fix the user must apply with a Copy prompt", () => {
     expect(unexempted(asks).map(instruction)).toEqual([]);
   });
 
@@ -317,6 +384,41 @@ describe("ask detection", () => {
       ["vitehub deploy"],
     );
   });
+
+  it("finds a fix that a template shows, but not a fix in a condition", () => {
+    expect(
+      check(
+        `<p>{{ head.diagnostic.fix }}</p><UAlert :description="[error.why, error?.fix].join(' ')" /><ConsoleCodeText v-if="problem.fix" :text="why" />`,
+      ),
+    ).toEqual(["head.diagnostic.fix", "error?.fix"]);
+  });
+
+  it("accepts a fix inside the Copy prompt, or where no prompt exists", () => {
+    expect(
+      check(
+        `<div><p v-if="problem.fix && !fixPrompt">{{ problem.fix }}</p></div><ConsoleCopyPrompt v-if="fixPrompt" :prompt="fixPrompt"><p>{{ problem.fix }}</p></ConsoleCopyPrompt><p v-else>{{ problem.fix }}</p>`,
+      ),
+    ).toEqual([]);
+  });
+
+  it("rejects a fix beside a Copy prompt that does not hide it", () => {
+    expect(
+      check(
+        `<div><p v-if="problem.fix">{{ problem.fix }}</p></div><ConsoleCopyPrompt :prompt="fixPrompt" />`,
+      ),
+    ).toEqual(["problem.fix"]);
+    expect(
+      check(`<ConsoleCopyPrompt v-if="ready" :prompt="fixPrompt" /><p v-else>{{ problem.fix }}</p>`),
+    ).toEqual(["problem.fix"]);
+  });
+
+  it.each(["", 'v-if="!fixPrompt || forceShow"', 'v-if="!fixPromptExtra"'])(
+    "rejects a fix after the prompt without a fallback guard: %s",
+    (guard) => {
+      expect(check(`<ConsoleCopyPrompt v-if="fixPrompt" :prompt="fixPrompt" /><p ${guard}>{{ problem.fix }}</p>`))
+        .toEqual(["problem.fix"]);
+    },
+  );
 
   it("ignores prose that names ViteHub", () => {
     expect(check(`<p>ViteHub runs vite-hub here. The vitehub CLI reads it.</p>`)).toEqual([]);
