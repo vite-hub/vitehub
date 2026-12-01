@@ -5,15 +5,14 @@ import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { useCommentAttachments } from "../internal/comment-attachments.ts";
 import { consumedPointerEvents } from "../internal/comment-outside.ts";
 import { CommentPageIsland, type CommentPageIslandComposerScope, isPageIslandThread } from "../internal/comment-page-island.ts";
-import { excerpt } from "../internal/comment-person.ts";
-import { threadRow } from "../internal/comment-row.ts";
+import { excerpt } from "../../registry/comments/person.ts";
+import CommentRow from "../../registry/comments/CommentRow.vue";
 import { commentThreadKey } from "../internal/comment-selection.ts";
-import { commentTitle, deliveryAttributes } from "../internal/comment-status.ts";
+import { commentTitle, deliveryAttributes } from "../../registry/comments/status.ts";
 import { createMotionList, type MotionList } from "../motion/list.ts";
 import type { AvatarStackPerson } from "./avatar-stack.ts";
 import { CommentComposer, type CommentComposerSize, type CommentComposerSubmit } from "./comment-composer.ts";
-import { CommentList, CommentToolbar } from "./comment-list.ts";
-import { CommentPin } from "./comment-pin.ts";
+import { CommentList, CommentPin, CommentToolbar } from "../../registry/comments/index.ts";
 import type { CommentUpload } from "./comment-panel.ts";
 import { type CommentAttachmentUrl, CommentThread } from "./comment-thread.ts";
 
@@ -480,7 +479,7 @@ export const CommentLayer = defineComponent({
             style: { top: `${tops[index]}px` },
             type: "button",
           },
-          threadRow(thread),
+          [h(CommentRow, { thread })],
         )];
       });
       return { at, node: h("div", { "data-slot": "comment-margin" }, cards) };
@@ -527,7 +526,7 @@ export const CommentLayer = defineComponent({
                 "data-thread-id": thread.id,
                 ...deliveryAttributes(thread.delivery),
                 excerpt: excerpt(thread.messages[0]?.body ?? ""),
-                ...(thread.n ? { n: thread.n } : {}),
+                ...(thread.n ? { number: thread.n } : {}),
                 onHover: () => {
                   if (!open && !restoring && !state.draft.value) state.hoverId.value = thread.id;
                 },

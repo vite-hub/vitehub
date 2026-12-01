@@ -9,6 +9,8 @@
     "src/components/file-tree.ts",
     "src/components/markdown.ts",
     "src/markdown-editor.ts",
+    "registry/comments/index.ts",
+    "registry/example-comments/CommentsExample.vue",
     "test/file-tree.test.ts",
     "test/imperative-adapters.test.ts",
     "test/lazy-code-view-real.test.ts"
