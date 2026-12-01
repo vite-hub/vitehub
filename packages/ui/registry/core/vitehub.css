@@ -12,7 +12,7 @@
  * this file loads first, as in a Nuxt page whose item stylesheet is in an async chunk, it keeps `components` after
  * `base`, so Tailwind's preflight does not reset the items.
  */
-@layer theme, base, components, utilities;
+@layer theme, base, comark, components, utilities;
 
 /*
  * web.css goes in a sublayer of `components`. The item stylesheets are in `components` itself, so they win over

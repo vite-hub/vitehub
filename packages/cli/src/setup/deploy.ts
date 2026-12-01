@@ -18,7 +18,7 @@ import { createDeployRun, readDeployCommit } from "./deploy/host.ts"
 import { readLiveDeployment } from "./deployments.ts"
 import { netlifyAdapter } from "./deploy/netlify.ts"
 import { provisionForDeploy } from "./deploy/provision.ts"
-import { hasVercelLogin, vercelAdapter, vercelDeployLink } from "./deploy/vercel.ts"
+import { hasVercelLogin, resolveVercelTarget, vercelAdapter, vercelDeployLink } from "./deploy/vercel.ts"
 import { setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { checkDeployEnv, hostEnvs } from "./env.ts"
 import { addSetupLink, ensureViteHubGitignore, hostRequired, readSetupLinks, selectSetupLink, writeSeparateResourcesNote } from "./link.ts"
@@ -271,13 +271,14 @@ async function pushCheckouts(checkouts: DeployCheckouts, deployed: SetupDeployOu
 async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Promise<number> {
   const project = await readSetupProject(context.rootDir, context.env)
   const links = await readSetupLinks(project.root)
-  const { host, link } = deployTarget(project, links, args.host, context.env)
+  const { host, link: savedLink } = deployTarget(project, links, args.host, context.env)
   if (args.preview && host === "deno") throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_PREVIEW_UNSUPPORTED({ host }), setupExitCodes.conflict)
   const credentials = await resolveHostCredentials(host, { cwd: project.root, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
   const vercelLogin = host === "vercel" && !credentials.ok && await hasVercelLogin(project.root, context)
   if (args.temporary && vercelLogin) throw temporaryUnsupported("It is for a machine without a vercel login, and a saved CLI login was found.")
   if (args.temporary) assertTemporary(host, args, credentials, project, context.env)
   else if (!credentials.ok && !vercelLogin) throw credentialsMissing(host, credentials, args)
+  const link = host === "vercel" && !args.temporary ? await resolveVercelTarget(project.root, context.env, savedLink) : savedLink
 
   const interactive = !args.json && !!process.stdin.isTTY && !!process.stderr.isTTY
   if (!args.yes) {
@@ -298,9 +299,9 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
   if (args.build) await build(project, host, context)
   const output = await readBuildOutput(project.root, host)
   const projectName = link?.project.name ?? output.identityName
-  if (!args.temporary && link && output.identityName && output.identityName !== link.project.name) writeLinkedNameNote(context, host, link, output.identityName)
+  if (!args.temporary && savedLink && link && output.identityName && output.identityName !== link.project.name) writeLinkedNameNote(context, host, link, output.identityName)
   if (!projectName) throw setupFailure(cliErrorDiagnostics.SETUP_LINK_NAME_REQUIRED(), setupExitCodes.inputNeeded, { missing: [{ field: "project" }], rerun: "vitehub link --project <name>" })
-  const deployLink = host === "vercel" && !args.temporary ? await vercelDeployLink(project.root, projectName, link, context.env) : link
+  const deployLink = host === "vercel" && !args.temporary ? link ?? vercelDeployLink(projectName, context.env) : link
   const secrets = credentials.ok ? [credentials.token] : []
   const run = createDeployRun(context.stderr, secrets)
   const consoleStep = args.console && !args.temporary && readsConsoleKey(output.env) ? await openDeployConsole(context) : undefined
@@ -343,7 +344,7 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
   const previous = checkPaths.length && !args.preview && !args.temporary ? await previousDeployment(project.root, link, credentials, context, run) : undefined
   let result = await adapter.deploy()
   if (!args.temporary) {
-    if (!link) await recordLink(project.root, host, result, projectName)
+    if (!savedLink) await recordLink(project.root, host, result, projectName)
     await ensureViteHubGitignore(project.root, host)
   }
   const consoleDeploy = availableConsole && !args.preview ? await deployConsole(availableConsole, result, { context, deployContext, host, onHost: env.onHost, projectName }) : undefined

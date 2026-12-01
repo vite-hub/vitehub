@@ -337,7 +337,7 @@ The command runs each host CLI with an argument array and no shell. It runs only
 
 | Host | Deploy |
 | --- | --- |
-| Cloudflare | `wrangler deploy --config ./server/wrangler.json` from `commands.deploy` in `.output/nitro.json`, with `--tag` and `--message` for the commit, and `--secrets-file` when deploy sets env values. With `database.migrateOnDeploy`, it first runs `wrangler d1 migrations apply <binding> --remote` for each D1 binding, and stops when one fails. Without it, deploy reads the migrations table of each D1 binding with `wrangler d1 execute --remote`, and stops with [`SETUP_DEPLOY_D1_MIGRATIONS_PENDING`](/docs/cli/diagnostics/setup_deploy_d1_migrations_pending) when the build has a migration that the table does not list. `--preview` runs `wrangler versions upload` and applies no migrations. |
+| Cloudflare | `wrangler deploy --config ./server/wrangler.json` from `commands.deploy` in `.output/nitro.json`, with `--tag` and `--message` for the commit, and `--secrets-file` when deploy sets env values. A ViteHub-managed D1 binding without `database_id` stops the deploy with [`SETUP_DEPLOY_D1_DATABASE_ID_MISSING`](/docs/cli/diagnostics/setup_deploy_d1_database_id_missing) before Wrangler runs. On production deploys, Wrangler can still resolve project-owned bindings by name. With `database.migrateOnDeploy`, deploy first runs `wrangler d1 migrations apply <binding> --remote` for each D1 binding and stops when one fails. Without it, deploy reads the migrations table with `wrangler d1 execute --remote` and stops with [`SETUP_DEPLOY_D1_MIGRATIONS_PENDING`](/docs/cli/diagnostics/setup_deploy_d1_migrations_pending) when the build has a migration that the table does not list. `--preview` requires IDs for both kinds of binding, runs `wrangler versions upload`, and applies no migrations. |
 | Vercel | `vercel deploy --prebuilt --prod --project <name>`, with `--meta vitehubCommit=<sha>` |
 | Netlify | `netlify deploy --no-build --dir dist --prod`, with `--message` for the commit |
 | Deno | `node .output/deploy.mjs` with `DENO_DEPLOY_ORG` and `DENO_DEPLOY_APP` |
@@ -364,7 +364,7 @@ Provisioned 1 resource on cloudflare. Ids are in .vitehub/provision.json.
 ```
 
 - Provision uses the credentials of the deploy: environment variables first, then a `wrangler login`. A Cloudflare login with several accounts needs `CLOUDFLARE_ACCOUNT_ID`, or the account of the link.
-- Vercel Blob needs `VERCEL_TOKEN` and the project id of the link, or `VERCEL_PROJECT_ID`. A saved `vercel login` can deploy but cannot create resources.
+- Vercel deploy uses the same project for provisioning, Env checks, and upload. It uses the `vitehub link` for Vercel, then `VERCEL_PROJECT_ID`, then the `.vercel/project.json` of `vercel link`. If the ViteHub link has only a name and the folder link matches the name and any specified team, ViteHub uses the folder link's project id. Vercel Blob needs a project id and `VERCEL_TOKEN`. If the id is still missing, run `vitehub link --host vercel` with the token to store it. A saved `vercel login` can deploy but cannot create resources.
 - When a step cannot check its resources, the deploy stops before it builds or deploys, with `SETUP_DEPLOY_PROVISION_UNCHECKED`.
 - The deploy asks before it creates or changes a resource. `--yes` skips the question. A preview deploy also provisions, because it binds the same resources. A temporary deploy does not.
 - `--json` returns the result in `provision`: `changed` lists what the deploy created or changed, and `ids` the ids of the host resources. It is missing when the app declares no host resource, or with `--no-provision`.
@@ -613,7 +613,10 @@ The app is deployed, and it serves production, but a `deploy.check` path did not
 
 ### `SETUP_DEPLOY_HOST_UNSUPPORTED`
 
-The host is `node`. Start the server in `.output` yourself. The command exits with `3`.
+`vitehub deploy` exits with `3` when the host is `node` or when it cannot determine the host from the project config.
+
+- **Node:** A production build writes `.output/Dockerfile` by default. Build the image with `docker build -t <name> .output`, then start the container with `docker run` as shown in the Dockerfile. Or run `node .output/server/index.mjs` directly. Once the server is reachable at its public URL, run `vitehub apps link <url>` to link the app in the Console. To use `vitehub deploy` instead, set `host` in `vitehub()` to `cloudflare`, `vercel`, `netlify`, or `deno`.
+- **Unresolved host:** Run `vitehub deploy --host <host>` with your intended provider: `cloudflare`, `vercel`, `netlify`, or `deno`.
 
 ### `SETUP_DEPLOY_CREDENTIALS_MISSING`
 
@@ -700,11 +703,11 @@ The API key expires on 13 Feb 2027. Saved in /home/ada/.config/vitehub/credentia
 2. In the browser, you sign in, check the machine name and the code, choose a team, and click **Approve** or **Deny**.
 3. The CLI gets an API key for that team, valid for 90 days. The Console keeps only a SHA-256 hash of the key, and the CLI never prints it.
 
-The CLI saves the key in `$XDG_CONFIG_HOME/vitehub/credentials.json`, else `~/.config/vitehub/credentials.json`, with mode `600`, one entry for each Console origin. `--console` and `VITEHUB_CONSOLE_URL` name the Console. Plain `http://` works only for `localhost`.
+The CLI saves the key in `$XDG_CONFIG_HOME/vitehub/credentials.json`, else `~/.config/vitehub/credentials.json`, with mode `600`, one entry for each Console origin. Console commands use `--console` where supported, else `VITEHUB_CONSOLE_URL`, else a literal `console.url` in the ViteHub options of the app in the current folder. If none is set, `vitehub login` uses `https://console.vitehub.dev`. Other commands use the only saved Console if there is one, else `https://console.vitehub.dev`. `vitehub deploy` does not accept `--console`; use `--no-console` to skip linking. Plain `http://` works only for `localhost`.
 
 - `vitehub whoami` shows the person, the team, the role, and the projects of the key.
 - `vitehub logout` revokes the key on the Console and removes it from the file.
-- In CI, set `VITEHUB_CONSOLE_TOKEN` to an API key from **Account settings** > **API keys** in the Console. It wins over the saved key.
+- In CI, set `VITEHUB_CONSOLE_TOKEN` to an API key from **Account settings** > **API keys** in the Console. The token wins over a saved key only for its Console: `--console` where supported, else `VITEHUB_CONSOLE_URL`, else `https://console.vitehub.dev`. App config can select a saved login, but cannot change where the CLI sends the token.
 
 A key acts as you in one team. A key made in the Console can name some projects of the team: it then opens only those and cannot link or unlink projects. Revoke a key in **Account settings** > **API keys**.
 
@@ -714,7 +717,7 @@ The device flow did not finish: the Console did not answer, the person denied th
 
 ### `CLI_CONSOLE_SIGNED_OUT`
 
-The CLI has no valid key for the Console: there is no saved key, or the Console answered `401` because the key expired or was revoked. Run `vitehub login`, or set `VITEHUB_CONSOLE_TOKEN`.
+The CLI has no valid key for the Console: there is no saved key, or the Console answered `401` because the key expired or was revoked. Run `vitehub login` for that Console, or set `VITEHUB_CONSOLE_TOKEN` and name its Console with `VITEHUB_CONSOLE_URL` if it is self-hosted.
 
 ## Link an app to a Console
 

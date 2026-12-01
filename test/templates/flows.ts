@@ -1,3 +1,4 @@
+import { dashboard } from "./flows/dashboard.ts"
 import { jobs } from "./flows/jobs.ts"
 
 export interface TemplateApp {
@@ -21,26 +22,6 @@ export const flows: Record<string, Record<string, Flow>> = {
     source: "pending",
     workspace: "pending",
   },
-  dashboard: {
-    agent: "pending",
-    auth: "pending",
-    blob: "pending",
-    cache: "pending",
-    choices: "pending",
-    cms: "pending",
-    comments: "pending",
-    content: "pending",
-    database: "pending",
-    device: "pending",
-    env: "pending",
-    forms: "pending",
-    i18n: "pending",
-    kv: "pending",
-    mcp: "pending",
-    observability: "pending",
-    "rate-limit": "pending",
-    sync: "pending",
-    webhooks: "pending",
-  },
+  dashboard,
   jobs,
 }

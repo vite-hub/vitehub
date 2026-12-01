@@ -146,12 +146,12 @@
 }
 
 @media (max-width: 600px) {
-  [data-slot="comment-send"]:is([data-state="pairing"], [data-state="confirm"]) {
+  [data-slot="comment-send"]:is([data-status="pairing"], [data-status="confirm"]) {
     flex-shrink: 1;
     max-inline-size: calc(100vw - 64px);
   }
 
-  [data-slot="comment-send"]:is([data-state="pairing"], [data-state="confirm"]) [data-slot="comment-send-content"],
+  [data-slot="comment-send"]:is([data-status="pairing"], [data-status="confirm"]) [data-slot="comment-send-content"],
   [data-slot="comment-send-status"]:has([data-slot="comment-send-message"]) {
     flex: 0 1 auto;
     min-inline-size: 0;

@@ -6,13 +6,19 @@
       "entries": [
         "."
       ],
-      "source": "src/components/agent-session.ts",
+      "source": "registry/agent-session/AgentSession.vue",
       "props": [
         {
-          "name": "defaultDetailsOpen",
+          "name": "defaultDetailsClosed",
           "type": "boolean | undefined",
           "required": false,
-          "default": "true"
+          "default": "false"
+        },
+        {
+          "name": "defaultMaximized",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
         },
         {
           "name": "defaultPanelOpen",
@@ -22,8 +28,9 @@
         },
         {
           "name": "defaultSurface",
-          "type": "string | undefined",
-          "required": false
+          "type": "string | null | undefined",
+          "required": false,
+          "default": "null"
         },
         {
           "name": "defaultWidth",
@@ -76,15 +83,15 @@
       "events": [
         {
           "name": "update:maximized",
-          "type": "[_maximized: boolean]"
+          "type": "[maximized: boolean]"
         },
         {
           "name": "update:panelOpen",
-          "type": "[_open: boolean]"
+          "type": "[open: boolean]"
         },
         {
           "name": "update:surface",
-          "type": "[_id: string | null]"
+          "type": "[surface: string | null]"
         }
       ],
       "slots": [
@@ -97,20 +104,43 @@
         "surface-*"
       ],
       "dataSlots": [
+        "agent-session",
         "agent-session-body",
+        "agent-session-controls",
         "agent-session-details",
+        "agent-session-details-card",
+        "agent-session-details-toggle",
         "agent-session-header",
+        "agent-session-heading",
+        "agent-session-kbd",
         "agent-session-lane",
         "agent-session-launcher",
+        "agent-session-launcher-inner",
+        "agent-session-launcher-item",
+        "agent-session-launcher-label",
+        "agent-session-launcher-list",
+        "agent-session-launcher-title",
         "agent-session-main",
+        "agent-session-maximize",
+        "agent-session-new-tab",
         "agent-session-panel",
         "agent-session-panel-body",
         "agent-session-panel-header",
+        "agent-session-panel-toggle",
         "agent-session-provider",
+        "agent-session-provider-logo",
         "agent-session-resizer",
-        "agent-session-scroll"
+        "agent-session-scroll",
+        "agent-session-subtitle",
+        "agent-session-tab",
+        "agent-session-tab-button",
+        "agent-session-tab-close",
+        "agent-session-tab-icon",
+        "agent-session-tabs"
       ],
-      "rootDataSlots": [],
+      "rootDataSlots": [
+        "agent-session"
+      ],
       "dataAttributes": [
         "data-active",
         "data-closable",
@@ -119,22 +149,21 @@
         "data-panel-open",
         "data-provider"
       ],
-      "types": []
+      "types": [
+        "AgentSessionProps",
+        "AgentSessionEmits",
+        "AgentSessionSlots"
+      ]
     },
     {
       "name": "AgentSessionDetailsRow",
       "entries": [
         "."
       ],
-      "source": "src/components/agent-session.ts",
+      "source": "registry/agent-session/AgentSessionDetailsRow.vue",
       "props": [
         {
           "name": "href",
-          "type": "string | undefined",
-          "required": false
-        },
-        {
-          "name": "icon",
           "type": "string | undefined",
           "required": false
         },
@@ -150,16 +179,16 @@
         },
         {
           "name": "tone",
-          "type": "\"default\" | \"error\" | \"success\" | \"info\" | \"muted\" | undefined",
+          "type": "AgentSessionDetailsRowTone | undefined",
           "required": false,
           "values": [
-            "default",
             "error",
             "info",
-            "muted",
-            "success"
+            "neutral",
+            "success",
+            "warning"
           ],
-          "default": "\"default\""
+          "default": "\"neutral\""
         },
         {
           "name": "value",
@@ -174,7 +203,10 @@
         "value"
       ],
       "dataSlots": [
-        "agent-session-details-row"
+        "agent-session-details-row",
+        "agent-session-row-icon",
+        "agent-session-row-label",
+        "agent-session-row-value"
       ],
       "rootDataSlots": [
         "agent-session-details-row"
@@ -183,14 +215,17 @@
         "data-interactive",
         "data-tone"
       ],
-      "types": []
+      "types": [
+        "AgentSessionDetailsRowProps",
+        "AgentSessionDetailsRowSlots"
+      ]
     },
     {
       "name": "AgentSessionDetailsSection",
       "entries": [
         "."
       ],
-      "source": "src/components/agent-session.ts",
+      "source": "registry/agent-session/AgentSessionDetailsSection.vue",
       "props": [
         {
           "name": "title",
@@ -204,20 +239,26 @@
         "default"
       ],
       "dataSlots": [
-        "agent-session-details-section"
+        "agent-session-details-section",
+        "agent-session-section-actions",
+        "agent-session-section-heading",
+        "agent-session-section-rows"
       ],
       "rootDataSlots": [
         "agent-session-details-section"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "AgentSessionDetailsSectionProps",
+        "AgentSessionDetailsSectionSlots"
+      ]
     },
     {
       "name": "AgentSessionTimeline",
       "entries": [
         "."
       ],
-      "source": "src/components/agent-session.ts",
+      "source": "registry/agent-session/AgentSessionTimeline.vue",
       "props": [
         {
           "name": "items",
@@ -236,20 +277,48 @@
       ],
       "dataSlots": [
         "agent-session-assistant",
+        "agent-session-divider",
+        "agent-session-item",
         "agent-session-timeline"
       ],
       "rootDataSlots": [
         "agent-session-timeline"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "AgentSessionTimelineProps",
+        "AgentSessionTimelineSlots"
+      ]
+    },
+    {
+      "name": "AgentSessionTitle",
+      "entries": [
+        "."
+      ],
+      "source": "registry/agent-session/AgentSessionTitle.vue",
+      "props": [],
+      "events": [],
+      "slots": [
+        "default"
+      ],
+      "dataSlots": [
+        "agent-session-title"
+      ],
+      "rootDataSlots": [
+        "agent-session-title"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "AgentSessionTitleProps",
+        "AgentSessionTitleSlots"
+      ]
     },
     {
       "name": "AgentSessionWorkGroup",
       "entries": [
         "."
       ],
-      "source": "src/components/agent-session.ts",
+      "source": "registry/agent-session/AgentSessionWorkGroup.vue",
       "props": [
         {
           "name": "defaultOpen",
@@ -274,8 +343,19 @@
       ],
       "dataSlots": [
         "agent-session-work",
+        "agent-session-work-chevron",
+        "agent-session-work-count",
         "agent-session-work-detail",
-        "agent-session-work-row"
+        "agent-session-work-failed",
+        "agent-session-work-icon",
+        "agent-session-work-label",
+        "agent-session-work-line",
+        "agent-session-work-list",
+        "agent-session-work-preview",
+        "agent-session-work-row",
+        "agent-session-work-summary",
+        "agent-session-work-title",
+        "agent-session-work-trailing"
       ],
       "rootDataSlots": [
         "agent-session-work"
@@ -285,7 +365,10 @@
         "data-open",
         "data-status"
       ],
-      "types": []
+      "types": [
+        "AgentSessionWorkGroupProps",
+        "AgentSessionWorkGroupSlots"
+      ]
     },
     {
       "name": "Attachment",
@@ -782,7 +865,7 @@
         },
         {
           "name": "side",
-          "type": "\"bottom\" | \"top\" | undefined",
+          "type": "\"top\" | \"bottom\" | undefined",
           "required": false,
           "values": [
             "bottom",
@@ -815,23 +898,25 @@
       "entries": [
         "."
       ],
-      "source": "src/components/chat.ts",
+      "source": "registry/chat/Chat.vue",
       "props": [
         {
           "name": "edgeThreshold",
           "type": "number | undefined",
-          "required": false
+          "required": false,
+          "default": "8"
         },
         {
           "name": "messages",
-          "type": "readonly UIMessage<unknown, UIDataTypes, UITools>[] | undefined",
+          "type": "readonly xs<unknown, bs, Ts>[] | undefined",
           "required": false,
           "default": "[]"
         },
         {
           "name": "previousItemPeek",
           "type": "number | undefined",
-          "required": false
+          "required": false,
+          "default": "64"
         },
         {
           "name": "scrollButtonLabel",
@@ -841,7 +926,7 @@
         },
         {
           "name": "status",
-          "type": "ChatStatus | undefined",
+          "type": "ta | undefined",
           "required": false,
           "values": [
             "error",
@@ -867,6 +952,7 @@
         "part",
         "reasoning",
         "scroll-button",
+        "scroll-button-icon",
         "source",
         "status",
         "step",
@@ -874,23 +960,31 @@
         "tool"
       ],
       "dataSlots": [
+        "chat",
         "chat-composer",
-        "chat-status"
+        "chat-status",
+        "chat-status-dot",
+        "chat-status-label"
       ],
-      "rootDataSlots": [],
+      "rootDataSlots": [
+        "chat"
+      ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "ChatProps",
+        "ChatSlots"
+      ]
     },
     {
       "name": "ChatMessage",
       "entries": [
         "."
       ],
-      "source": "src/components/chat-message.ts",
+      "source": "registry/chat-message/ChatMessage.vue",
       "props": [
         {
           "name": "message",
-          "type": "UIMessage<unknown, UIDataTypes, UITools>",
+          "type": "xs<unknown, bs, Ts>",
           "required": true
         },
         {
@@ -917,28 +1011,35 @@
         "text",
         "tool"
       ],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "chat-message"
+      ],
+      "rootDataSlots": [
+        "chat-message"
+      ],
       "dataAttributes": [
         "data-role"
       ],
-      "types": []
+      "types": [
+        "ChatMessageProps",
+        "ChatMessageSlots"
+      ]
     },
     {
       "name": "ChatSession",
       "entries": [
         "."
       ],
-      "source": "src/components/chat-session.ts",
+      "source": "registry/chat-session/ChatSession.vue",
       "props": [
         {
           "name": "session",
-          "type": "ViteHubUISession<UIMessage<unknown, UIDataTypes, UITools>>",
+          "type": "ChatSessionValue",
           "required": true
         },
         {
           "name": "status",
-          "type": "ChatStatus | undefined",
+          "type": "ta | undefined",
           "required": false,
           "values": [
             "error",
@@ -965,18 +1066,28 @@
         "part",
         "reasoning",
         "scroll-button",
+        "scroll-button-icon",
         "source",
         "status",
         "step",
         "text",
         "tool"
       ],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "chat-session",
+        "chat-session-header",
+        "chat-session-title"
+      ],
+      "rootDataSlots": [
+        "chat-session"
+      ],
       "dataAttributes": [
         "data-session-id"
       ],
-      "types": []
+      "types": [
+        "ChatSessionProps",
+        "ChatSessionSlots"
+      ]
     },
     {
       "name": "ChoicesInput",
@@ -1530,7 +1641,7 @@
         },
         {
           "name": "layout",
-          "type": "\"row\" | \"box\" | undefined",
+          "type": "\"box\" | \"row\" | undefined",
           "required": false,
           "values": [
             "box",
@@ -1662,11 +1773,11 @@
       "entries": [
         "."
       ],
-      "source": "src/components/comment-list.ts",
+      "source": "registry/comments/CommentFilters.vue",
       "props": [
         {
           "name": "comments",
-          "type": "CommentsState | undefined",
+          "type": "s | undefined",
           "required": false
         }
       ],
@@ -1680,9 +1791,14 @@
         "comment-filters"
       ],
       "dataAttributes": [
-        "data-state"
+        "data-active",
+        "data-comment-button",
+        "data-size",
+        "data-variant"
       ],
-      "types": []
+      "types": [
+        "CommentFiltersProps"
+      ]
     },
     {
       "name": "CommentLayer",
@@ -1838,11 +1954,11 @@
       "entries": [
         "."
       ],
-      "source": "src/components/comment-list.ts",
+      "source": "registry/comments/CommentList.vue",
       "props": [
         {
           "name": "comments",
-          "type": "CommentsState | undefined",
+          "type": "s | undefined",
           "required": false
         },
         {
@@ -1854,7 +1970,7 @@
       "events": [
         {
           "name": "select",
-          "type": "any[]"
+          "type": "[event: { thread: T; }]"
         }
       ],
       "slots": [
@@ -1874,12 +1990,19 @@
         "comment-list"
       ],
       "dataAttributes": [
+        "data-comment-button",
         "data-comments-ui",
         "data-detached",
         "data-focus-inset",
-        "data-status"
+        "data-size",
+        "data-status",
+        "data-variant"
       ],
-      "types": []
+      "types": [
+        "CommentListProps",
+        "CommentListEmits",
+        "CommentListSlots"
+      ]
     },
     {
       "name": "CommentPanel",
@@ -2066,7 +2189,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/comment-pin.ts",
+      "source": "registry/comments/CommentPin.vue",
       "props": [
         {
           "name": "active",
@@ -2076,7 +2199,7 @@
         },
         {
           "name": "author",
-          "type": "CommentUser | undefined",
+          "type": "D | undefined",
           "required": false
         },
         {
@@ -2091,13 +2214,13 @@
           "required": false
         },
         {
-          "name": "n",
+          "name": "number",
           "type": "number | undefined",
           "required": false
         },
         {
           "name": "status",
-          "type": "CommentStatus | undefined",
+          "type": "S | undefined",
           "required": false,
           "values": [
             "open",
@@ -2109,15 +2232,15 @@
       "events": [
         {
           "name": "hover",
-          "type": "unknown[]"
+          "type": "[]"
         },
         {
           "name": "leave",
-          "type": "unknown[]"
+          "type": "[]"
         },
         {
           "name": "select",
-          "type": "unknown[]"
+          "type": "[]"
         }
       ],
       "slots": [],
@@ -2133,7 +2256,10 @@
         "data-draft",
         "data-status"
       ],
-      "types": []
+      "types": [
+        "CommentPinProps",
+        "CommentPinEmits"
+      ]
     },
     {
       "name": "CommentReply",
@@ -2278,35 +2404,37 @@
       "events": [
         {
           "name": "comment",
-          "type": "unknown[]"
+          "type": "[]"
         },
         {
           "name": "suggest",
-          "type": "unknown[]"
+          "type": "[]"
         }
       ],
-      "slots": [],
+      "slots": [
+        "*",
+        "comment-icon",
+        "suggest-icon"
+      ],
       "dataSlots": [
-        "comment-selection-bar",
-        "comment-selection-bar-action",
-        "comment-selection-bar-kbd"
+        "comment-selection-bar"
       ],
       "rootDataSlots": [
         "comment-selection-bar"
       ],
-      "dataAttributes": [
-        "data-action",
-        "data-motion-appear",
-        "data-side"
-      ],
-      "types": []
+      "dataAttributes": [],
+      "types": [
+        "CommentSelectionBarProps",
+        "CommentSelectionBarEmits",
+        "CommentSelectionBarSlots"
+      ]
     },
     {
       "name": "CommentSend",
       "entries": [
         "."
       ],
-      "source": "src/components/comment-send.ts",
+      "source": "registry/comments/CommentSend.vue",
       "props": [
         {
           "name": "client",
@@ -2336,12 +2464,14 @@
         "data-icon",
         "data-logo",
         "data-reason",
-        "data-state",
+        "data-status",
         "data-tone",
         "data-variant",
         "data-wide"
       ],
-      "types": []
+      "types": [
+        "CommentSendProps"
+      ]
     },
     {
       "name": "CommentThread",
@@ -2520,11 +2650,11 @@
       "entries": [
         "."
       ],
-      "source": "src/components/comment-list.ts",
+      "source": "registry/comments/CommentToolbar.vue",
       "props": [
         {
           "name": "comments",
-          "type": "CommentsState | undefined",
+          "type": "s | undefined",
           "required": false
         },
         {
@@ -2536,9 +2666,13 @@
       ],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "list-icon",
+        "mode-icon",
+        "page-icon"
       ],
       "dataSlots": [
+        "comment-icon",
         "comment-toolbar",
         "comment-toolbar-list",
         "comment-toolbar-mode",
@@ -2548,9 +2682,16 @@
         "comment-toolbar"
       ],
       "dataAttributes": [
-        "data-comments-ui"
+        "data-comment-button",
+        "data-comments-ui",
+        "data-size",
+        "data-square",
+        "data-variant"
       ],
-      "types": []
+      "types": [
+        "CommentToolbarProps",
+        "CommentToolbarSlots"
+      ]
     },
     {
       "name": "ConnectPanel",
@@ -3468,7 +3609,9 @@
         "filter-search-status",
         "filter-search-trailing"
       ],
-      "rootDataSlots": [],
+      "rootDataSlots": [
+        "filter-search"
+      ],
       "dataAttributes": [
         "data-leading",
         "data-size"
@@ -3963,11 +4106,11 @@
       "entries": [
         "."
       ],
-      "source": "src/components/message-parts.ts",
+      "source": "registry/message-parts/MessageParts.vue",
       "props": [
         {
           "name": "parts",
-          "type": "UIMessagePart<UIDataTypes, UITools>[]",
+          "type": "Ss<bs, Ts>[]",
           "required": true
         },
         {
@@ -3979,6 +4122,7 @@
       ],
       "events": [],
       "slots": [
+        "*",
         "fallback",
         "file",
         "markdown",
@@ -3996,7 +4140,10 @@
         "message-parts"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "MessagePartsProps",
+        "MessagePartsSlots"
+      ]
     },
     {
       "name": "MessageScroller",
@@ -4004,20 +4151,8 @@
         ".",
         "./headless"
       ],
-      "source": "src/headless/message-scroller.ts",
+      "source": "registry/chat/MessageScroller.vue",
       "props": [
-        {
-          "name": "as",
-          "type": "string | undefined",
-          "required": false,
-          "default": "\"div\""
-        },
-        {
-          "name": "autoScroll",
-          "type": "boolean | undefined",
-          "required": false,
-          "default": "true"
-        },
         {
           "name": "defaultScrollPosition",
           "type": "MessageScrollPosition | undefined",
@@ -4035,6 +4170,12 @@
           "default": "8"
         },
         {
+          "name": "manualScroll",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
           "name": "previousItemPeek",
           "type": "number | undefined",
           "required": false,
@@ -4043,7 +4184,8 @@
       ],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "message-scroller"
@@ -4052,7 +4194,10 @@
         "message-scroller"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "MessageScrollerProps",
+        "MessageScrollerSlots"
+      ]
     },
     {
       "name": "MessageScrollerButton",
@@ -4060,14 +4205,8 @@
         ".",
         "./headless"
       ],
-      "source": "src/headless/message-scroller.ts",
+      "source": "registry/chat/MessageScrollerButton.vue",
       "props": [
-        {
-          "name": "as",
-          "type": "string | Component | undefined",
-          "required": false,
-          "default": "\"button\""
-        },
         {
           "name": "behavior",
           "type": "MessageScrollBehavior | undefined",
@@ -4082,7 +4221,8 @@
       ],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "message-scroller-button"
@@ -4090,10 +4230,11 @@
       "rootDataSlots": [
         "message-scroller-button"
       ],
-      "dataAttributes": [
-        "data-active"
-      ],
-      "types": []
+      "dataAttributes": [],
+      "types": [
+        "MessageScrollerButtonProps",
+        "MessageScrollerButtonSlots"
+      ]
     },
     {
       "name": "MessageScrollerContent",
@@ -4101,14 +4242,8 @@
         ".",
         "./headless"
       ],
-      "source": "src/headless/message-scroller.ts",
+      "source": "registry/chat/MessageScrollerContent.vue",
       "props": [
-        {
-          "name": "as",
-          "type": "string | undefined",
-          "required": false,
-          "default": "\"div\""
-        },
         {
           "name": "items",
           "type": "readonly string[] | undefined",
@@ -4116,15 +4251,16 @@
           "default": "[]"
         },
         {
-          "name": "preserveScrollOnPrepend",
+          "name": "jumpOnPrepend",
           "type": "boolean | undefined",
           "required": false,
-          "default": "true"
+          "default": "false"
         }
       ],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "message-scroller-content"
@@ -4133,7 +4269,9 @@
         "message-scroller-content"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "MessageScrollerContentProps"
+      ]
     },
     {
       "name": "MessageScrollerItem",
@@ -4141,14 +4279,8 @@
         ".",
         "./headless"
       ],
-      "source": "src/headless/message-scroller.ts",
+      "source": "registry/chat/MessageScrollerItem.vue",
       "props": [
-        {
-          "name": "as",
-          "type": "string | undefined",
-          "required": false,
-          "default": "\"div\""
-        },
         {
           "name": "messageId",
           "type": "string",
@@ -4163,7 +4295,8 @@
       ],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "message-scroller-item"
@@ -4171,10 +4304,10 @@
       "rootDataSlots": [
         "message-scroller-item"
       ],
-      "dataAttributes": [
-        "data-message-id"
-      ],
-      "types": []
+      "dataAttributes": [],
+      "types": [
+        "MessageScrollerItemProps"
+      ]
     },
     {
       "name": "MessageScrollerViewport",
@@ -4182,18 +4315,12 @@
         ".",
         "./headless"
       ],
-      "source": "src/headless/message-scroller.ts",
-      "props": [
-        {
-          "name": "as",
-          "type": "string | undefined",
-          "required": false,
-          "default": "\"div\""
-        }
-      ],
+      "source": "registry/chat/MessageScrollerViewport.vue",
+      "props": [],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "render"
       ],
       "dataSlots": [
         "message-scroller-viewport"
@@ -4201,9 +4328,7 @@
       "rootDataSlots": [
         "message-scroller-viewport"
       ],
-      "dataAttributes": [
-        "data-at-end"
-      ],
+      "dataAttributes": [],
       "types": []
     },
     {
@@ -4802,7 +4927,7 @@
         },
         {
           "name": "variant",
-          "type": "\"outline\" | \"ghost\" | undefined",
+          "type": "\"ghost\" | \"outline\" | undefined",
           "required": false,
           "values": [
             "ghost",
@@ -5284,7 +5409,7 @@
       "entries": [
         "."
       ],
-      "source": "src/components/tool-list.ts",
+      "source": "registry/tool-list/ToolList.vue",
       "props": [
         {
           "name": "calls",
@@ -5293,30 +5418,46 @@
         },
         {
           "name": "tools",
-          "type": "readonly AgentToolInspection[]",
+          "type": "readonly ToolListTool[]",
           "required": true
         }
       ],
       "events": [
         {
           "name": "select",
-          "type": "[name: string]"
+          "type": "[{ tool: ToolListTool; }]"
         }
       ],
-      "slots": [],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "slots": [
+        "chevron",
+        "icon"
+      ],
+      "dataSlots": [
+        "tool-list",
+        "tool-list-body",
+        "tool-list-chevron",
+        "tool-list-count",
+        "tool-list-icon",
+        "tool-list-row"
+      ],
+      "rootDataSlots": [
+        "tool-list"
+      ],
       "dataAttributes": [
         "data-used"
       ],
-      "types": []
+      "types": [
+        "ToolListProps",
+        "ToolListEmits",
+        "ToolListSlots"
+      ]
     },
     {
       "name": "Trace",
       "entries": [
         "."
       ],
-      "source": "src/components/trace.ts",
+      "source": "registry/trace/Trace.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -5329,14 +5470,16 @@
         "trace"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "TraceSlots"
+      ]
     },
     {
       "name": "TraceCollapsible",
       "entries": [
         "."
       ],
-      "source": "src/components/trace.ts",
+      "source": "registry/trace/TraceCollapsible.vue",
       "props": [
         {
           "name": "defaultOpen",
@@ -5353,7 +5496,7 @@
       "events": [
         {
           "name": "update:open",
-          "type": "[_open: boolean]"
+          "type": "[open: boolean]"
         }
       ],
       "slots": [
@@ -5366,14 +5509,18 @@
         "trace-collapsible"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "TraceCollapsibleProps",
+        "TraceCollapsibleEmits",
+        "TraceCollapsibleSlots"
+      ]
     },
     {
       "name": "TraceCollapsibleContent",
       "entries": [
         "."
       ],
-      "source": "src/components/trace.ts",
+      "source": "registry/trace/TraceCollapsibleContent.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -5387,18 +5534,21 @@
         "trace-collapsible-content"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "TraceCollapsibleContentSlots"
+      ]
     },
     {
       "name": "TraceCollapsibleTrigger",
       "entries": [
         "."
       ],
-      "source": "src/components/trace.ts",
+      "source": "registry/trace/TraceCollapsibleTrigger.vue",
       "props": [],
       "events": [],
       "slots": [
-        "default"
+        "default",
+        "icon"
       ],
       "dataSlots": [
         "trace-collapsible-trigger",
@@ -5410,14 +5560,16 @@
       "dataAttributes": [
         "data-trace-chevron"
       ],
-      "types": []
+      "types": [
+        "TraceCollapsibleTriggerSlots"
+      ]
     },
     {
       "name": "TraceDescription",
       "entries": [
         "."
       ],
-      "source": "src/components/trace.ts",
+      "source": "registry/trace/TraceDescription.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -5430,14 +5582,16 @@
         "trace-description"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "TraceDescriptionSlots"
+      ]
     },
     {
       "name": "TraceIcon",
       "entries": [
         "."
       ],
-      "source": "src/components/trace.ts",
+      "source": "registry/trace/TraceIcon.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -5450,14 +5604,16 @@
         "trace-icon"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "TraceIconSlots"
+      ]
     },
     {
       "name": "TraceLine",
       "entries": [
         "."
       ],
-      "source": "src/components/trace.ts",
+      "source": "registry/trace/TraceLine.vue",
       "props": [
         {
           "name": "status",
@@ -5483,14 +5639,17 @@
       "dataAttributes": [
         "data-status"
       ],
-      "types": []
+      "types": [
+        "TraceLineProps",
+        "TraceLineSlots"
+      ]
     },
     {
       "name": "TraceRun",
       "entries": [
         "."
       ],
-      "source": "src/components/trace-run.ts",
+      "source": "registry/trace-run/TraceRun.vue",
       "props": [
         {
           "name": "defaultOpen",
@@ -5500,7 +5659,7 @@
         },
         {
           "name": "run",
-          "type": "TraceRunView",
+          "type": "(unknown extends Run ? keyof Run extends never ? IfAny<Run, Run, Run> : Run : Run) | undefined",
           "required": true
         }
       ],
@@ -5509,20 +5668,27 @@
         "step",
         "title"
       ],
-      "dataSlots": [],
-      "rootDataSlots": [],
+      "dataSlots": [
+        "trace-run"
+      ],
+      "rootDataSlots": [
+        "trace-run"
+      ],
       "dataAttributes": [
         "data-run-status",
         "data-trace-step"
       ],
-      "types": []
+      "types": [
+        "TraceRunProps",
+        "TraceRunSlots"
+      ]
     },
     {
       "name": "TraceTitle",
       "entries": [
         "."
       ],
-      "source": "src/components/trace.ts",
+      "source": "registry/trace/TraceTitle.vue",
       "props": [],
       "events": [],
       "slots": [
@@ -5535,7 +5701,9 @@
         "trace-title"
       ],
       "dataAttributes": [],
-      "types": []
+      "types": [
+        "TraceTitleSlots"
+      ]
     },
     {
       "name": "UnresolvedFile",
@@ -5602,7 +5770,7 @@
         },
         {
           "name": "guide",
-          "type": "\"top\" | \"side\" | undefined",
+          "type": "\"side\" | \"top\" | undefined",
           "required": false,
           "values": [
             "side",
@@ -5987,7 +6155,7 @@
       "props": [
         {
           "name": "edited",
-          "type": "readonly string[] | ReadonlySet<string> | undefined",
+          "type": "ReadonlySet<string> | readonly string[] | undefined",
           "required": false,
           "default": "[]"
         },

@@ -57,9 +57,15 @@ type ViteHubCliEntrypointStream =
   | { flush: () => unknown, write: (chunk: string | Uint8Array) => unknown }
   | { flush?: never, write: (chunk: string | Uint8Array) => void | PromiseLike<unknown> }
 
+interface OperationResolveConfig {
+  alias?: Readonly<Record<string, string>> | readonly { find: string | RegExp, replacement: string }[]
+  tsconfigPaths?: boolean
+}
+
 interface ViteHubCliLoadedConfig {
   nitro?: unknown
   plugins: readonly unknown[]
+  resolve?: OperationResolveConfig
   root: string
   vitehubConfigResolved?: true
 }
@@ -126,7 +132,7 @@ export interface RunViteHubCliOptions {
   /** Replaces how `vitehub deploy` loads the Provision Steps of the project config for a host. */
   loadProvision?: (host: ProvisionProvider) => Promise<ViteHubCliProvision>
   loadConfig?: (rootDir: string, command: "build" | "serve", mode?: string) => Promise<ViteHubCliLoadedConfig>
-  loadNuxtViteConfig?: (rootDir: string, command: "build" | "serve", mode?: string) => Promise<{ nitro?: unknown, plugins: readonly unknown[], root?: string } | undefined>
+  loadNuxtViteConfig?: (rootDir: string, command: "build" | "serve", mode?: string) => Promise<{ nitro?: unknown, plugins: readonly unknown[], resolve?: OperationResolveConfig, root?: string } | undefined>
   spawn?: ViteHubCliSpawn
   stderr?: ViteHubCliStreams["stderr"]
   stdout?: ViteHubCliStreams["stdout"]
@@ -137,7 +143,7 @@ export interface RunViteHubCliEntrypointOptions extends Omit<RunViteHubCliOption
   stdout?: ViteHubCliEntrypointStream
 }
 
-async function loadNuxtViteConfig(rootDir: string, command: "build" | "serve", mode?: string): Promise<{ nitro?: unknown, plugins: readonly unknown[], root?: string } | undefined> {
+async function loadNuxtViteConfig(rootDir: string, command: "build" | "serve", mode?: string): Promise<{ nitro?: unknown, plugins: readonly unknown[], resolve?: OperationResolveConfig, root?: string } | undefined> {
   const hasNuxtConfig = ["nuxt.config.ts", "nuxt.config.mts", "nuxt.config.cts", "nuxt.config.js", "nuxt.config.mjs", "nuxt.config.cjs"]
     .some(file => existsSync(resolve(rootDir, file)))
   if (!hasNuxtConfig) return
@@ -193,6 +199,7 @@ async function loadNuxtViteConfig(rootDir: string, command: "build" | "serve", m
         }, nuxt.options.rootDir || rootDir),
       ] },
       plugins: config.plugins,
+      resolve: config.resolve,
       root: config.root,
     }
   }
@@ -384,12 +391,14 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
       ? undefined
       : await (stage ? loadNuxtConfig(cwd, command, stage) : loadNuxtConfig(cwd, command))
     const plugins = nuxtConfig?.plugins ?? config.plugins
+    const rootDir = resolve(nuxtConfig?.root || config.root || cwd)
+    const { alias, tsconfigPaths } = (nuxtConfig ?? config).resolve ?? {}
     return {
       contribution: await collectViteHubCliContribution(plugins),
       handlers: resolveRouteHandlers(nuxtConfig ? nuxtConfig.nitro : config.nitro, nuxtConfig?.root || config.root || cwd),
-      operations: await loadCliOperations(plugins, stderr),
+      operations: await loadCliOperations(plugins, { alias, root: rootDir, tsconfigPaths }, stderr),
       plugins,
-      rootDir: resolve(nuxtConfig?.root || config.root || cwd),
+      rootDir,
     }
   }, stderr)
   const loadProvision: LoadProvision = options.loadProvision ?? (async (host) => {
@@ -412,7 +421,7 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
     return await runNamespace(provisionNamespace, args, { cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), rootDir: cwd, ...(options.runHostCli ? { runHostCli: options.runHostCli } : {}), spawn, stderr, stdout })
   }
   const runtimeNamespace = options.runtimeNamespaces?.find(namespace => namespace.name === args[0] && !BUILTIN_NAMESPACE_NAMES.has(namespace.name))
-  const consoleRoute: ViteHubCliContext["consoleRoute"] = async (url, signal) => await throughConsole(url, { env, ...(options.fetch ? { fetch: options.fetch } : {}), stderr }, signal)
+  const consoleRoute: ViteHubCliContext["consoleRoute"] = async (url, signal) => await throughConsole(url, { cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), stderr }, signal)
   if (runtimeNamespace) return await runNamespace(runtimeNamespace, args, { consoleRoute, cwd, env, rootDir: cwd, spawn, stderr, stdout })
   const runtimeFeatures = [...options.runtimeFeatures ?? [], hostEnvFeatures].find(namespace => !BUILTIN_NAMESPACE_NAMES.has(namespace.name) && namespace.name === args[0] && namespace.features.some(feature => feature.name === args[1]))
   if (runtimeFeatures && (await options.runtimeFeatureGuard?.(args[0]!, args[1]!, cwd) ?? true)) {

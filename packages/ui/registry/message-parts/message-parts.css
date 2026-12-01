@@ -1,0 +1,11 @@
+@layer components {
+  [data-slot="message-parts"] {
+    --comark-accent: var(--vh-bg-elevated);
+    --comark-background: var(--vh-bg);
+    --comark-border: var(--vh-border);
+    --comark-font: inherit;
+    --comark-foreground: var(--vh-text);
+    --comark-muted: var(--vh-muted);
+    --comark-ring: var(--vh-ring);
+  }
+}

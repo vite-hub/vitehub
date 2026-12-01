@@ -80,7 +80,12 @@ VERCEL_TOKEN=... VERCEL_PROJECT_ID=... VERCEL_TEAM_ID=... pnpm vitehub provision
 
 Vercel Blob needs `VERCEL_PROJECT_ID` to connect the store to the project. The
 connection adds `BLOB_STORE_ID`, which the driver uses for OIDC on Vercel.
-`VERCEL_TEAM_ID` or `VERCEL_ORG_ID` sets an optional team scope.
+Deploy, `provision run`, and `provision status` use the Vercel target from
+`vitehub link`, even with `--host vercel`. Without a ViteHub link, they use
+`VERCEL_PROJECT_ID`, then the `.vercel/project.json` that `vercel link` writes.
+`VERCEL_TEAM_ID` or `VERCEL_ORG_ID` sets the team when the ViteHub link does not
+name an account. When the project comes from `.vercel/project.json` and neither
+variable is set, the CLI uses the file's `team_` id.
 
 After a successful apply, the CLI writes non-secret ids to `.vitehub/provision.json` in the Vite root. In a Nuxt app, the Vite root is the `srcDir`, so the file is `app/.vitehub/provision.json`. The CLI prints the path from the current folder, and `--json` output gives it in `stateFile`.
 Vite Integrations may read that file as a binding-id source during dev or build.
