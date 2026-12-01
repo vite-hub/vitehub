@@ -1,0 +1,20 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-message-parts",
+  "type": "registry:block",
+  "title": "Message parts example",
+  "description": "Text, reasoning, a tool call, and a source in one assistant message.",
+  "dependencies": [
+    "ai"
+  ],
+  "registryDependencies": [
+    "@vitehub/message-parts"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-message-parts/MessagePartsExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport type { UIMessage } from \"ai\";\nimport { MessageParts } from \"../message-parts/index.ts\";\n\nconst parts: UIMessage[\"parts\"] = [\n  { type: \"reasoning\", state: \"done\", text: \"Read the build log before answering.\" },\n  { type: \"tool-read_file\", toolCallId: \"call-1\", state: \"output-available\", input: { path: \"build.log\" }, output: \"FATAL ERROR: Reached heap limit\" },\n  { type: \"text\", state: \"done\", text: \"The build ran out of memory. Raise the limit with `NODE_OPTIONS=--max-old-space-size=4096`.\" },\n  { type: \"source-url\", sourceId: \"source-1\", url: \"https://nodejs.org/api/cli.html#--max-old-space-sizesize-in-mib\", title: \"Node.js CLI options\" },\n];\n</script>\n\n<template>\n  <div data-slot=\"example-message-parts\" style=\"max-width: 36rem\">\n    <MessageParts :parts=\"parts\" />\n  </div>\n</template>\n"
+    }
+  ]
+}
