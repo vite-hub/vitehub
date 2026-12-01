@@ -259,7 +259,7 @@ Native D1 output requires a Cloudflare block that ViteHub can read as a literal.
 
 Keep an explicit `cloudflare` property in the Definition when its value is opaque. If the whole Definition hides that property in an identifier or spread, set `hubDatabase({ driver: 'cloudflare' })` to declare D1 intent. Without that declaration, a wholly hidden Definition does not project native D1 output. Opaque local SQLite Definitions remain supported.
 
-An owned native resource must resolve a nonblank database ID and name at build time. Its own provisioned ID can supply the ID. Use D1 HTTP or remote libSQL access when the resource values become available only at runtime.
+An owned native resource must resolve a nonblank database name at build time. Its ID comes from `databaseId` or its own provisioned ID. Without one, the build writes the binding without `database_id`, and `vitehub deploy` provisions the database before the build. Use D1 HTTP or remote libSQL access when the resource values become available only at runtime.
 
 Named Definitions without an explicit binding use their per-name binding, such as `DB_ANALYTICS`. A default Definition retains the integration binding. Named Definitions can inherit the integration resource through different binding names. Generated native D1 bindings must have unique names, including bindings for identical resources. Set distinct `cloudflare.binding` values when explicit bindings or normalized names collide.
 
@@ -305,6 +305,8 @@ Before changing the ledger schema of an existing database, verify which migratio
 
 `driver: "node-postgres"` uses `pg` and its Pool instead of postgres.js, with the same connection rules. Install `pg` in the app. The app loads only the drivers that its Definitions use, and `migrateOnStart` and `vitehub database migrate` use the Pool too.
 
+`driver: "drizzle-postgres"` uses Drizzle's own driver from `drizzle-orm/postgres`, so the app needs no driver package. It is opt-in and runs on Node only: a Cloudflare build fails with `DATABASE_DRIVER_HOST_UNSUPPORTED` (drizzle-orm#6735). The build keeps the transport that a bundler drops (drizzle-orm#6715). KV, Agent State, and the Agent Invocation journal cannot use it and fail the build.
+
 `connection.replicas` takes read replica URLs, like `[process.env.DATABASE_REPLICA_URL]`. ViteHub opens one client of the Definition's driver for each one and returns Drizzle's `withReplicas()` database. `db.$replica` reads from one replica, picked at random. Other queries, writes, and transactions use `connection.url`. Empty entries are skipped. A Hyperdrive binding and PGlite ignore the replicas, and then `db.$replica` is `db`. Inspection shows their number, not their URLs.
 
 `connection.max` caps connections in each query pool, for postgres.js and node-postgres. It defaults to 10, and each replica pool gets the same limit. Dedicated listeners and separate service pools do not count toward it. Inside a Cloudflare request, each query pool keeps its limit of 5. A value outside the whole-number range of 1 to 4,294,967,295 fails with `DATABASE_INVALID_POOL_SIZE`.
@@ -341,7 +343,7 @@ export default defineNuxtConfig({
 })
 ```
 
-`driver` takes only `"cloudflare"`; any other value, such as the former `"d1"`, fails with `DATABASE_UNKNOWN_DRIVER`. Run `vitehub provision run --host cloudflare` once to create or resolve the database and write its non-secret id to `.vitehub/provision.json`. `vite-hub/nuxt` reads that state, configures Nuxt Content, merges the D1 binding into `nitro.cloudflare.wrangler.d1_databases`, and stages discovered migrations. Set `databaseId` explicitly when the build cannot access provision state; a complete matching binding already present in Nitro Wrangler config is also preserved.
+`driver` takes only `"cloudflare"`; any other value, such as the former `"d1"`, fails with `DATABASE_UNKNOWN_DRIVER`. Run `vitehub provision run --host cloudflare` once to create or resolve the database and write its non-secret id to `.vitehub/provision.json`. `vite-hub/nuxt` reads that state, configures Nuxt Content, merges the D1 binding into `nitro.cloudflare.wrangler.d1_databases`, and stages discovered migrations. Without `databaseId` or provision state, the build writes the binding with `database_name` only, and `vitehub deploy` provisions the database before it builds. A matching binding with a `database_name` that is already in Nitro Wrangler config is kept.
 
 A Definition that owns a different D1 resource must use a binding that differs from the Nuxt host's `vitehub.database.binding`. Nuxt rejects native bindings that would point Content and the Definition at different resources through the same binding. One Definition with statically fixed database ID and name values that match the host can share that binding. Generated binding names must remain distinct between Definitions. Env declarations require a distinct binding, including declarations with a provisioned default.
 
