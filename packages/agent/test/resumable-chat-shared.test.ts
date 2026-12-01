@@ -286,7 +286,7 @@ describe.skipIf(!url)("shared resumable chat on a Postgres server", () => {
   const nodePostgres = (track = true) => {
     const definition = defineDatabase({ connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_SHARED_CHAT_DATABASE_URL" } } }, dialect: "postgresql", driver: "node-postgres", schema: {} })
     const db = createNodePostgresDatabase(definition, { binding: "DB" })
-    if (track) pools.push(Reflect.get(db, "$client"))
+    if (track) pools.push(db.$client as { end: () => Promise<void> })
     return db
   }
   const scopedUrl = (name: string) => {
@@ -343,7 +343,7 @@ describe.skipIf(!url)("shared resumable chat on a Postgres server", () => {
     await expect(first.query("SELECT current_schema() AS schema")).resolves.toEqual([{ schema }])
     process.env.VITEHUB_TEST_SHARED_CHAT_DATABASE_URL = scopedUrl("pg_catalog")
     try {
-      pools.push(Reflect.get(proxy, "$client"))
+      pools.push(proxy.$client as { end: () => Promise<void> })
       const second = databaseChatStreamSql()
       expect(second).not.toBe(first)
       await expect(second.query("SELECT current_schema() AS schema")).resolves.toEqual([{ schema: "pg_catalog" }])
