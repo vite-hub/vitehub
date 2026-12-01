@@ -254,6 +254,10 @@ Generated Process Runtime wiring selects this adapter automatically. Application
 The KV store keeps a run and its attempts for `retention` after a newer run of the same Schedule and source replaces it. The source is the part of the run id after `srun_`, such as `static` or `manual`. The default is `"30 days"`. The store writes the time as the KV TTL of each record, so the KV backend deletes old runs and the history does not grow without limit. The newest run of each Schedule and source has no TTL, so catch-up and restart recovery always find it.
 
 ```ts
+import { createKVScheduleRunStore } from "@vite-hub/schedule/runtime"
+import { scheduleKVStorage } from "@vite-hub/schedule/runtime/kv"
+import { hubSchedule } from "@vite-hub/schedule/vite"
+
 hubSchedule({ retention: "7 days", runtime: { driver: "process" } })
 createKVScheduleRunStore({ kvStore: scheduleKVStorage, retention: "7 days" })
 ```

@@ -97,8 +97,19 @@ The Process Runtime loads the discovered registry and runs each Static Schedule 
 
 The KV run history keeps a run and its attempts for `retention` after a newer run of the same Schedule and source, such as `static` or `manual`, replaces it. The default is `"30 days"`. Each old run gets this time as its KV TTL, so the KV backend deletes it. The newest run of each Schedule and source has no TTL, so catch-up and restart recovery always find it. `listRuns({ limit: 1 })` reads two KV entries, whatever the size of the history.
 
-```ts
-hubSchedule({ retention: "7 days", runtime: { driver: "process" } })
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      host: 'node',
+      kv: true,
+      schedule: { retention: '7 days' },
+    }),
+  ],
+})
 ```
 
 `retention` must be longer than zero and not shorter than `runtime.catchUpMs`. Otherwise the build fails with `SCHEDULE_RETENTION_TOO_SHORT`. A new value applies to runs that become old after the change. A custom `ScheduleKVStorage` that ignores the `ttl` option of `set()` keeps every run.
