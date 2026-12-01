@@ -422,6 +422,7 @@ describe("Rate Limit refund", () => {
     await expect(refundRateLimit(event, "tutor", policy)).resolves.toEqual([undefined, { status: "refunded" }])
     await resetRateLimit("tutor", "198.51.100.7")
     deploy("production")
+    await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([undefined, { allowed: true, remaining: 0 }])
     await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([undefined, { allowed: false, reason: "limited" }])
     expect(limit).not.toHaveBeenCalled()
   })
