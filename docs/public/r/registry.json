@@ -2043,6 +2043,411 @@
       ]
     },
     {
+      "name": "select",
+      "type": "registry:component",
+      "title": "Select",
+      "description": "A field that opens a list to pick one value, with descriptions, sizes, a ghost look and an invalid state.",
+      "dependencies": [
+        "@lucide/vue",
+        "@ui-sdk/vue@0.1.0-beta.20"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/select/Select.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/select/SelectContent.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/select/SelectItem.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/select/SelectTrigger.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/select/SelectValue.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/select/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/select/select.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/select/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "combobox",
+      "type": "registry:component",
+      "title": "Combobox",
+      "description": "A text field that filters a list, for one value or several as chips, with an option to create a new item.",
+      "dependencies": [
+        "@lucide/vue",
+        "@ui-sdk/vue@0.1.0-beta.20"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/combobox/Combobox.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/combobox/ComboboxContent.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/combobox/ComboboxCreate.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/combobox/ComboboxEmpty.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/combobox/ComboboxInput.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/combobox/ComboboxItem.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/combobox/ComboboxList.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/combobox/combobox.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/combobox/context.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/combobox/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/combobox/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "switch",
+      "type": "registry:component",
+      "title": "Switch",
+      "description": "A toggle for an on or off setting, with a label and a small size.",
+      "dependencies": [
+        "@ui-sdk/vue@0.1.0-beta.20"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/switch/Switch.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/switch/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/switch/switch.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/switch/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "checkbox",
+      "type": "registry:component",
+      "title": "Checkbox",
+      "description": "A checkbox with a label, a description and an indeterminate state.",
+      "dependencies": [
+        "@lucide/vue",
+        "@ui-sdk/vue@0.1.0-beta.20"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/checkbox/Checkbox.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/checkbox/checkbox.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/checkbox/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/checkbox/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "radio-group",
+      "type": "registry:component",
+      "title": "Radio group",
+      "description": "A set of choices where one is picked, as a list, a row or outline cards, with descriptions.",
+      "dependencies": [
+        "@ui-sdk/vue@0.1.0-beta.20"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/radio-group/RadioGroup.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/radio-group/RadioGroupItem.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/radio-group/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/radio-group/radio-group.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/radio-group/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "popover",
+      "type": "registry:component",
+      "title": "Popover",
+      "description": "A floating panel opened from a trigger, which any element such as a Button can be.",
+      "dependencies": [
+        "@ui-sdk/vue@0.1.0-beta.20"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/popover/Popover.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/popover/PopoverClose.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/popover/PopoverContent.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/popover/PopoverTrigger.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/popover/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/popover/popover.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/popover/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "calendar",
+      "type": "registry:component",
+      "title": "Calendar",
+      "description": "A month grid to pick one date, with keyboard navigation and a minimum and maximum.",
+      "dependencies": [
+        "@lucide/vue",
+        "@ui-sdk/vue@0.1.0-beta.20"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/calendar/Calendar.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/calendar/calendar.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/calendar/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/calendar/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "date-input",
+      "type": "registry:component",
+      "title": "Date input",
+      "description": "A date typed one part at a time in the order of the locale, as an ISO string.",
+      "dependencies": [
+        "@ui-sdk/vue@0.1.0-beta.20"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/date-input/DateInput.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/date-input/date-input.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/date-input/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/date-input/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "time-input",
+      "type": "registry:component",
+      "title": "Time input",
+      "description": "A time typed one part at a time, as a string like 14:30, with a 12 or 24 hour cycle.",
+      "dependencies": [
+        "@ui-sdk/vue@0.1.0-beta.20"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/time-input/TimeInput.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/time-input/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/time-input/time-input.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/time-input/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "number-input",
+      "type": "registry:component",
+      "title": "Number input",
+      "description": "A number field with Decrease and Increase buttons, a minimum, a maximum and a step.",
+      "dependencies": [
+        "@lucide/vue",
+        "@ui-sdk/vue@0.1.0-beta.20"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/number-input/NumberInput.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/number-input/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/number-input/number-input.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/number-input/types.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "tags-input",
+      "type": "registry:component",
+      "title": "Tags input",
+      "description": "Free text as a list of tags: Enter or a comma adds one, Backspace removes the last.",
+      "dependencies": [
+        "@lucide/vue",
+        "@ui-sdk/core@0.1.0-beta.20",
+        "@ui-sdk/vue@0.1.0-beta.20"
+      ],
+      "registryDependencies": [
+        "@vitehub/core"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/tags-input/TagsInput.vue",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/tags-input/index.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/tags-input/parts.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/tags-input/tags-input.css",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/tags-input/types.ts",
+          "type": "registry:component"
+        },
+        {
+          "path": "components/vitehub/tags-input/tags-input.ts",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
       "name": "example-status",
       "type": "registry:block",
       "title": "Status example",
@@ -2731,6 +3136,172 @@
       "files": [
         {
           "path": "components/vitehub/example-file-tree/FileTreeExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-select",
+      "type": "registry:block",
+      "title": "Select example",
+      "description": "Selects with v-model, item descriptions, a disabled item, a small size, the ghost look and an invalid state.",
+      "registryDependencies": [
+        "@vitehub/select"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-select/SelectExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-combobox",
+      "type": "registry:block",
+      "title": "Combobox example",
+      "description": "A searchable person picker and a multiple label picker that creates new labels.",
+      "registryDependencies": [
+        "@vitehub/combobox"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-combobox/ComboboxExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-switch",
+      "type": "registry:block",
+      "title": "Switch example",
+      "description": "Switches with v-model, a small size, a disabled state and an aria-label only.",
+      "registryDependencies": [
+        "@vitehub/switch"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-switch/SwitchExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-checkbox",
+      "type": "registry:block",
+      "title": "Checkbox example",
+      "description": "Checkboxes with v-model, a description, the indeterminate state and a disabled state.",
+      "registryDependencies": [
+        "@vitehub/checkbox"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-checkbox/CheckboxExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-radio-group",
+      "type": "registry:block",
+      "title": "Radio group example",
+      "description": "Radio groups as a list with descriptions, a horizontal row and outline cards.",
+      "registryDependencies": [
+        "@vitehub/radio-group"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-radio-group/RadioGroupExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-popover",
+      "type": "registry:block",
+      "title": "Popover example",
+      "description": "A popover opened from a Button, closed by a Done button.",
+      "registryDependencies": [
+        "@vitehub/button",
+        "@vitehub/popover"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-popover/PopoverExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-calendar",
+      "type": "registry:block",
+      "title": "Calendar example",
+      "description": "A calendar with v-model and a minimum date.",
+      "registryDependencies": [
+        "@vitehub/calendar"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-calendar/CalendarExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-date-input",
+      "type": "registry:block",
+      "title": "Date input example",
+      "description": "Date inputs with v-model, a small size and an invalid state.",
+      "registryDependencies": [
+        "@vitehub/date-input"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-date-input/DateInputExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-time-input",
+      "type": "registry:block",
+      "title": "Time input example",
+      "description": "Time inputs with v-model, a 24 hour cycle and seconds.",
+      "registryDependencies": [
+        "@vitehub/time-input"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-time-input/TimeInputExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-number-input",
+      "type": "registry:block",
+      "title": "Number input example",
+      "description": "Number inputs with v-model and limits, a decimal step and an invalid state.",
+      "registryDependencies": [
+        "@vitehub/number-input"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-number-input/NumberInputExample.vue",
+          "type": "registry:component"
+        }
+      ]
+    },
+    {
+      "name": "example-tags-input",
+      "type": "registry:block",
+      "title": "Tags input example",
+      "description": "Tags inputs with v-model, paste support and a small size.",
+      "registryDependencies": [
+        "@vitehub/tags-input"
+      ],
+      "files": [
+        {
+          "path": "components/vitehub/example-tags-input/TagsInputExample.vue",
           "type": "registry:component"
         }
       ]

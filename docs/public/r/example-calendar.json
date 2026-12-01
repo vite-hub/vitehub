@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-calendar",
+  "type": "registry:block",
+  "title": "Calendar example",
+  "description": "A calendar with v-model and a minimum date.",
+  "registryDependencies": [
+    "@vitehub/calendar"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-calendar/CalendarExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { Calendar } from \"../calendar/index.ts\";\nimport { ref } from \"vue\";\n\nconst day = ref<string | null>(\"2026-11-16\");\n</script>\n\n<template>\n  <div data-slot=\"example-calendar\" style=\"display: flex; gap: 0.75rem\">\n    <Calendar v-model=\"day\" min=\"2026-11-02\" />\n  </div>\n</template>\n"
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+@layer components {
+  /* The segments share one field frame that turns blue while a segment has focus, with no ring outside. */
+  [data-slot="date-input"] {
+    background: var(--vh-bg);
+    border-color: var(--vh-border-accented);
+    border-radius: var(--vh-radius);
+    color: var(--vh-text);
+    font-size: 0.875rem;
+    height: 2rem;
+  }
+
+  [data-slot="date-input"]:has(:focus-visible) {
+    border-color: var(--vh-ring);
+    box-shadow: 0 0 0 1px var(--vh-ring);
+    outline: none;
+  }
+
+  [data-slot="date-input"]:is([data-invalid], [aria-invalid="true"]) {
+    border-color: var(--vh-error);
+  }
+
+  [data-slot="date-input"]:is([data-invalid], [aria-invalid="true"]):has(:focus-visible) {
+    box-shadow: 0 0 0 1px var(--vh-error);
+  }
+
+  [data-slot="date-input"][data-variant="ghost"] {
+    background: transparent;
+    border-color: transparent;
+  }
+
+  @media (hover: hover) {
+    [data-slot="date-input"][data-variant="ghost"]:hover:not([data-disabled]) {
+      background: var(--vh-bg-muted);
+    }
+  }
+
+  [data-slot="date-input-segment"]:not([data-type="literal"]):focus {
+    background: var(--vh-bg-muted);
+    color: var(--vh-highlighted);
+  }
+
+  [data-slot="date-input-segment"][data-type="literal"] {
+    color: var(--vh-muted);
+  }
+
+  [data-slot="date-input"][data-size="xs"] {
+    font-size: 0.75rem;
+    height: 1.5rem;
+    padding-inline: 0.5rem;
+  }
+
+  [data-slot="date-input"][data-size="sm"] {
+    height: 1.75rem;
+  }
+
+  [data-slot="date-input"][data-size="lg"] {
+    height: 2.25rem;
+    padding-inline: 0.75rem;
+  }
+}

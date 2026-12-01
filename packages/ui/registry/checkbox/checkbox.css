@@ -1,0 +1,33 @@
+@layer components {
+  [data-slot="checkbox"]:focus-visible {
+    outline: 2px solid var(--vh-ring);
+    outline-offset: 2px;
+  }
+
+  [data-slot="checkbox-indicator"] > svg {
+    height: 0.75rem;
+    stroke-width: 3;
+    width: 0.75rem;
+  }
+
+  [data-slot="checkbox-label"] {
+    color: var(--vh-text);
+    cursor: pointer;
+  }
+
+  [data-slot="checkbox-label"][data-disabled] {
+    cursor: not-allowed;
+    opacity: 0.75;
+  }
+
+  [data-slot="checkbox-text"] {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+
+  [data-slot="checkbox-description"] {
+    color: var(--vh-muted);
+    font-size: 0.75rem;
+  }
+}

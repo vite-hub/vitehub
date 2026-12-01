@@ -1,0 +1,18 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-popover",
+  "type": "registry:block",
+  "title": "Popover example",
+  "description": "A popover opened from a Button, closed by a Done button.",
+  "registryDependencies": [
+    "@vitehub/button",
+    "@vitehub/popover"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-popover/PopoverExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { Button } from \"../button/index.ts\";\nimport { Popover, PopoverClose, PopoverContent, PopoverTrigger } from \"../popover/index.ts\";\nimport { ref } from \"vue\";\n\nconst open = ref(false);\n</script>\n\n<template>\n  <div data-slot=\"example-popover\" style=\"display: flex; gap: 0.75rem\">\n    <Popover v-model:open=\"open\">\n      <PopoverTrigger>\n        <template #render=\"{ props, children }\">\n          <Button v-bind=\"props\" data-slot=\"button\" variant=\"outline\"><component :is=\"children\" /></Button>\n        </template>\n        Share\n      </PopoverTrigger>\n      <PopoverContent>\n        <p style=\"margin: 0 0 0.5rem\">Anyone with the link can view this deployment.</p>\n        <PopoverClose>\n          <template #render=\"{ props, children }\">\n            <Button v-bind=\"props\" data-slot=\"button\" size=\"sm\"><component :is=\"children\" /></Button>\n          </template>\n          Done\n        </PopoverClose>\n      </PopoverContent>\n    </Popover>\n  </div>\n</template>\n"
+    }
+  ]
+}

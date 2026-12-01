@@ -1,0 +1,35 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "time-input",
+  "type": "registry:component",
+  "title": "Time input",
+  "description": "A time typed one part at a time, as a string like 14:30, with a 12 or 24 hour cycle.",
+  "dependencies": [
+    "@ui-sdk/vue@0.1.0-beta.20"
+  ],
+  "registryDependencies": [
+    "@vitehub/core"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/time-input/TimeInput.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./time-input.css\";\nimport { TimeInput as TimeInputPart } from \"@ui-sdk/vue/time-input\";\nimport type { TimeInputEmits, TimeInputProps } from \"./types.ts\";\n\nconst model = defineModel<string | null | undefined>({ default: undefined });\nconst {\n  defaultValue,\n  min,\n  max,\n  granularity,\n  hourCycle,\n  locale,\n  size = \"md\",\n  variant = \"outline\",\n  invalid = false,\n  disabled = false,\n  readOnly = false,\n  required = false,\n  name,\n} = defineProps<TimeInputProps>();\ndefineEmits<TimeInputEmits>();\n</script>\n\n<template>\n  <TimeInputPart\n    v-model:value=\"model\"\n    :default-value=\"defaultValue ?? undefined\"\n    :min=\"min\"\n    :max=\"max\"\n    :granularity=\"granularity\"\n    :hour-cycle=\"hourCycle\"\n    :locale=\"locale\"\n    :disabled=\"disabled || undefined\"\n    :read-only=\"readOnly || undefined\"\n    :required=\"required || undefined\"\n    :name=\"name\"\n    :data-size=\"size\"\n    :data-variant=\"variant\"\n    v-bind=\"invalid ? { 'aria-invalid': 'true', 'data-invalid': '' } : {}\"\n  />\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/time-input/index.ts",
+      "type": "registry:component",
+      "content": "export { default as TimeInput } from \"./TimeInput.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/time-input/time-input.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  /* The segments share one field frame that turns blue while a segment has focus, with no ring outside. */\n  [data-slot=\"time-input\"] {\n    background: var(--vh-bg);\n    border-color: var(--vh-border-accented);\n    border-radius: var(--vh-radius);\n    color: var(--vh-text);\n    font-size: 0.875rem;\n    height: 2rem;\n  }\n\n  [data-slot=\"time-input\"]:has(:focus-visible) {\n    border-color: var(--vh-ring);\n    box-shadow: 0 0 0 1px var(--vh-ring);\n    outline: none;\n  }\n\n  [data-slot=\"time-input\"]:is([data-invalid], [aria-invalid=\"true\"]) {\n    border-color: var(--vh-error);\n  }\n\n  [data-slot=\"time-input\"]:is([data-invalid], [aria-invalid=\"true\"]):has(:focus-visible) {\n    box-shadow: 0 0 0 1px var(--vh-error);\n  }\n\n  [data-slot=\"time-input\"][data-variant=\"ghost\"] {\n    background: transparent;\n    border-color: transparent;\n  }\n\n  @media (hover: hover) {\n    [data-slot=\"time-input\"][data-variant=\"ghost\"]:hover:not([data-disabled]) {\n      background: var(--vh-bg-muted);\n    }\n  }\n\n  [data-slot=\"time-input-segment\"]:not([data-type=\"literal\"]):focus {\n    background: var(--vh-bg-muted);\n    color: var(--vh-highlighted);\n  }\n\n  [data-slot=\"time-input-segment\"][data-type=\"literal\"] {\n    color: var(--vh-muted);\n  }\n\n  [data-slot=\"time-input\"][data-size=\"xs\"] {\n    font-size: 0.75rem;\n    height: 1.5rem;\n    padding-inline: 0.5rem;\n  }\n\n  [data-slot=\"time-input\"][data-size=\"sm\"] {\n    height: 1.75rem;\n  }\n\n  [data-slot=\"time-input\"][data-size=\"lg\"] {\n    height: 2.25rem;\n    padding-inline: 0.75rem;\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/time-input/types.ts",
+      "type": "registry:component",
+      "content": "export type TimeInputSize = \"xs\" | \"sm\" | \"md\" | \"lg\";\nexport type TimeInputVariant = \"outline\" | \"ghost\";\nexport type TimeInputGranularity = \"hour\" | \"minute\" | \"second\";\nexport type TimeInputHourCycle = 12 | 24;\n\nexport interface TimeInputProps {\n  modelValue?: string | null;\n  defaultValue?: string | null;\n  min?: string;\n  max?: string;\n  granularity?: TimeInputGranularity;\n  hourCycle?: TimeInputHourCycle;\n  locale?: string;\n  size?: TimeInputSize;\n  variant?: TimeInputVariant;\n  invalid?: boolean;\n  disabled?: boolean;\n  readOnly?: boolean;\n  required?: boolean;\n  name?: string;\n}\n\nexport interface TimeInputEmits {\n  \"update:modelValue\": [value: string | null];\n}\n"
+    }
+  ]
+}
