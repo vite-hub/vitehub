@@ -47,6 +47,8 @@ export default defineDatabase({
 | `'node-postgres'` | `pg` | A `pg` Pool. |
 | `'pglite'` | `@electric-sql/pglite` | PGlite, also when a URL is set. Production builds fail. |
 
+The generated types give `db.$client` the type of the driver: `Sql` from `postgres`, `Pool` from `pg`, or `PGlite`. You do not need `pg` to use postgres.js. In development, the type also allows for PGlite when the connection can be absent. A Postgres [`DatabaseSeed`](/docs/database/manage-data#seed-data) gets an `unknown` `$client` because the seed target selects the client separately from the server driver.
+
 Other options, such as `remote` or `cloudflare.databaseId`, fail with `DATABASE_UNKNOWN_OPTION`.
 
 ViteHub connects in this order:
@@ -60,10 +62,11 @@ The client drops server notices and prints warnings with `console.warn`. Read [H
 
 ### Use node-postgres
 
-Set `driver: 'node-postgres'` and install `pg`:
+Set `driver: 'node-postgres'` and install `pg` and its TypeScript declarations:
 
 ```bash
 pnpm add pg
+pnpm add -D @types/pg
 ```
 
 ```ts [server/databases/default.ts] fragment
@@ -76,7 +79,7 @@ export default defineDatabase({
 ```
 
 - The connection order does not change.
-- `db.$client` is a `pg` Pool. Each Cloudflare request gets its own Pool with at most 5 connections.
+- When connected through `pg`, `db.$client` is a Pool. Each Cloudflare request gets its own Pool with at most 5 connections.
 - The app loads only the drivers that its Definitions use.
 - Migrations use `pg` with the same advisory lock.
 - A failed idle connection prints an error and does not stop the process.
@@ -177,6 +180,7 @@ Leave `DATABASE_URL` and `PG*` unset on your computer. Development then runs on 
 - The data goes in `.vitehub/data/database/pglite`, or `.vitehub/data/database/<name>.pglite` for a named database.
 - The CLI and `vitehub inspect definitions` use the same folder.
 - App tests with `vite-hub/test` get an empty in-memory PGlite with the Definition's migrations applied, again after each reset.
+- With the fallback, `db.$client` is a PGlite instance. Use Drizzle queries with either client. For driver methods, narrow the client first: use `typeof client === 'function'` for postgres.js or `client instanceof Pool` for node-postgres.
 
 > [!NOTE]
 > PGlite opens its folder in one process only. Stop the dev server before you migrate.

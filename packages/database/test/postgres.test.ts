@@ -234,6 +234,24 @@ describe("Postgres build configuration", () => {
     expect(types).toContain("dialect: \"postgresql\"")
   })
 
+  it.each([
+    [undefined, "import(\"postgres\").Sql"],
+    ["node-postgres", "import(\"pg\").Pool"],
+    ["pglite", "import(\"@electric-sql/pglite\").PGlite"],
+  ])("types `db.$client` for the %s driver in the generated registry", async (driver, client) => {
+    const rootDir = await createLoadableProject()
+    await writePostgresDefinition(rootDir, "server/databases/default.ts", [
+      "  dialect: 'postgresql',",
+      ...(driver ? [`  driver: '${driver}',`] : []),
+    ])
+    const config = resolveDBViteConfig(undefined, rootDir)!
+
+    await writeGeneratedDatabaseArtifacts(config)
+
+    const types = await readFile(join(rootDir, ".vitehub/types/database.d.ts"), "utf8")
+    expect(types).toContain(`      client: ${client}\n      dialect: "postgresql"\n`)
+  })
+
   it("gives Drizzle Kit the PG* environment variables, else the PGlite folder, when a Postgres Definition has no URL", async () => {
     const rootDir = await createLoadableProject()
     await writePostgresDefinition(rootDir, "server/databases/default.ts", ["  dialect: 'postgresql',"])

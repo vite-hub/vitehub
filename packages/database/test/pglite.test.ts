@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 
+import type { PGlite } from "@electric-sql/pglite"
 import { defineRelations, sql } from "drizzle-orm"
 import { integer, pgSchema, pgTable, serial, text } from "drizzle-orm/pg-core"
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -186,7 +187,7 @@ describe("a Postgres Database without a server in development", () => {
     })
     expect(await db.execute(sql`select 1 as one`)).toMatchObject({ rows: [{ one: 1 }] })
     expect(existsSync(join(root, "pglite/PG_VERSION"))).toBe(true)
-    await Reflect.get(db, "$client").close()
+    await (db.$client as PGlite).close()
   }, 60_000)
 
   it("counts the Drizzle queries on PGlite in the request stats, also in transactions and when they fail", async () => {
@@ -230,7 +231,7 @@ describe("a Postgres Database without a server in development", () => {
     expect(await after.select().from(notes)).toEqual([{ id: 1, title: "before the change" }])
     expect(Reflect.get(after, "$client")).toBe(Reflect.get(before, "$client"))
     expect(info).toHaveBeenCalledTimes(1)
-    await Reflect.get(after, "$client").close()
+    await (after.$client as PGlite).close()
   }, 60_000)
 
   it.each([false, true])("queries Definition relations on PGlite (app test mode: %s)", async (inMemory) => {
@@ -266,7 +267,7 @@ describe("a Postgres Database without a server in development", () => {
         await mode.reset()
         Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
       }
-      else await Reflect.get(db, "$client").close()
+      else await (db.$client as PGlite).close()
     }
   }, 60_000)
 
