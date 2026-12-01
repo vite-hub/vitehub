@@ -35,7 +35,7 @@ import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, isPack
 import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
 import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsPresetPlugins } from "./internal/cms-preset-features.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
-import { assertViteHubOptionKeys } from "./removed-options.ts"
+import { assertViteHubOptions } from "./removed-options.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { disabledRedisDriver, disabledUpstashDriver, hasRedisStore, hasUpstashStore, redisDriverSpecifier, upstashDriverSpecifier } from "./internal/kv-runtime.ts"
 import { generatedModules } from "./internal/generated-modules.ts"
@@ -2059,7 +2059,10 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       assertGitHubStoreAvailable: () => assertFeaturePackages(["forge"]),
     } as WorkspaceOptions))
   }
-  if (options.seo?.sitemap || options.seo?.robots) plugins.push(viteHubSeoPlugin(options.seo, typeof options.publicUrl === "string" ? normalizePublicUrl(options.publicUrl) : undefined))
+  if (options.seo?.sitemap || options.seo?.robots) {
+    const sitemapTrailingSlash = host === "netlify" || host === "vercel" ? undefined : redirects?.trailingSlash
+    plugins.push(viteHubSeoPlugin(options.seo, typeof options.publicUrl === "string" ? normalizePublicUrl(options.publicUrl) : undefined, sitemapTrailingSlash))
+  }
   const sourcePlugin = hubSource({
     ...options.seo?.sitemap || options.seo?.robots ? { appSeo: { sitemap: Boolean(options.seo.sitemap), robots: options.seo.robots !== false } } : {},
     auth: options.auth
@@ -2178,7 +2181,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
  * are, because Nuxt runs its own Nitro, so it never loads `nitro/vite`.
  */
 export function viteHubPlugins(options: ViteHubOptions, reportVersionError = true): PluginOption[] {
-  assertViteHubOptionKeys(options, "`vitehub()`")
+  assertViteHubOptions(options, "`vitehub()`")
   // Wrap each plugin list before the CMS preset variants switch between them, so every selected variant prints.
   const create = (resolved: ViteHubOptions) => withCmsPresetPlugins(withComments(resolved), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError)))
   // A framework integration that knows the project root, such as Nuxt, resolves the Definition features itself.

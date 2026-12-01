@@ -1,9 +1,10 @@
 import { runInNewContext } from "node:vm"
+import { H3 } from "h3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Response as ForeignResponse } from "undici"
 
 import { defineAuth } from "../src/index.ts"
-import { createAuthAccessHandler, requireAuthAccessRoutes, setAuthAccessIdentityResolver } from "../src/internal/server.ts"
+import { createAuthAccessHandler, requireAuthAccessRoutes, setAuthAccessIdentityResolver, withAuthorization } from "../src/internal/server.ts"
 import { requestEvent } from "./request-event.ts"
 import { returnHeaders } from "./session-result.ts"
 
@@ -335,8 +336,6 @@ describe("Auth access handlers", () => {
       return handler(new Request("https://app.example/"))
     }
 
-    // A Response of this runtime passes the native `status` getter of `Response.prototype`.
-    // ViteHub sends it as the rejection and does not copy or inspect it.
     it.each([
       ["a Response with separate Set-Cookie headers", () => new Response("Policy rejected", {
         status: 409,
@@ -366,7 +365,6 @@ describe("Auth access handlers", () => {
       await expect(result?.text()).resolves.toBe("Policy rejected")
     })
 
-    // Only `true` grants access. Every value that is not a Response of this runtime gets the default 403.
     it.each([
       ["false", () => false],
       ["undefined", () => undefined],
@@ -412,6 +410,49 @@ describe("Auth access handlers", () => {
       await expect(run(Object.create(prototype))).resolves.toMatchObject({ status: 403 })
       expect(status).not.toHaveBeenCalled()
       expect(headers).not.toHaveBeenCalled()
+    })
+  })
+
+  describe.each(["access.routes", "withAuthorization"] as const)("%s refusals over H3", (guard) => {
+    function serve(authorize: () => Response) {
+      const protectedHandler = vi.fn(() => "Allowed")
+      const app = new H3()
+      const route = "/private"
+      if (guard === "access.routes") {
+        const definition = defineAuth({ access: { routes: [{ route, authorize }] } })
+        app.use(createAuthAccessHandler([{ route, authorize: true }], definition))
+        app.get(route, protectedHandler)
+      }
+      else {
+        app.get(route, withAuthorization(authorize, protectedHandler, defineAuth({})))
+      }
+      return { protectedHandler, response: app.fetch(new Request(`https://app.example${route}`)) }
+    }
+
+    it("sends the status, Location, and body of a runtime Response", async () => {
+      const { protectedHandler, response } = serve(() => new Response("Choose an account.", {
+        status: 302,
+        headers: { location: "/choose-account" },
+      }))
+
+      const result = await response
+      expect(result.status).toBe(302)
+      expect(result.headers.get("location")).toBe("/choose-account")
+      await expect(result.text()).resolves.toBe("Choose an account.")
+      expect(protectedHandler).not.toHaveBeenCalled()
+    })
+
+    it("sends the default 403 for a Response from another Fetch implementation", async () => {
+      const { protectedHandler, response } = serve(() => new ForeignResponse("Choose an account.", {
+        status: 302,
+        headers: { location: "/choose-account" },
+      }) as unknown as Response)
+
+      const result = await response
+      expect(result.status).toBe(403)
+      expect(result.headers.get("location")).toBeNull()
+      await expect(result.json()).resolves.toMatchObject({ data: { code: "FORBIDDEN" } })
+      expect(protectedHandler).not.toHaveBeenCalled()
     })
   })
 

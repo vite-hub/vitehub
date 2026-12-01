@@ -644,7 +644,7 @@ export function readDatabaseDefinitionDriver(file: string): PostgresDatabaseDriv
   const expression = readObjectPropertyValue(readDefinitionObjectBody(file), "driver")
   if (expression === undefined) return
   const driver = readStaticStringLiteral(expression)
-  if (driver === "pglite" || driver === "node-postgres") return driver
+  if (driver === "pglite" || driver === "node-postgres" || driver === "drizzle-postgres") return driver
   throw databaseErrorDiagnostics.DATABASE_INVALID_DRIVER({ file })
 }
 

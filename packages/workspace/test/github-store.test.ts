@@ -1275,6 +1275,21 @@ describe("GitHub workspace store", () => {
     expect(fake.tree("main")).toContainEqual(expect.objectContaining({ mode: "100755", path: ".vitehub/workspaces/docs/bin/tool.sh" }));
   });
 
+  it("publishes a regular copy over an executable without inheriting its mode", async () => {
+    seedRemote(".vitehub/workspaces/docs/tool.sh", "same bytes", "100755");
+    const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
+    const { createWorkspace } = await import("../src/core/workspace.ts");
+    const { copyWorkspacePath } = await import("../src/fs-ops.ts");
+    const store = createGitHubWorkspaceStore({ driver: "github", repo: "onmax/repo", root: ".vitehub/workspaces/<workspace>", token: "token" }, "docs");
+    const workspace = createWorkspace({ name: "docs", store });
+    await workspace.writeFile("draft.sh", "same bytes");
+
+    await copyWorkspacePath(workspace, "draft.sh", "tool.sh", true);
+    await workspace.snapshot({ name: "copy tool" });
+
+    expect(fake.tree("main")).toContainEqual(expect.objectContaining({ mode: "100644", path: ".vitehub/workspaces/docs/tool.sh" }));
+  });
+
   it("keeps writes that start during a snapshot for the next checkpoint", async () => {
     const { createGitHubWorkspaceStore } = await import("../src/providers/github/store.ts");
     const store = createGitHubWorkspaceStore(
