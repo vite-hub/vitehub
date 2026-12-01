@@ -305,6 +305,8 @@ Before changing the ledger schema of an existing database, verify which migratio
 
 `driver: "node-postgres"` uses `pg` and its Pool instead of postgres.js, with the same connection rules. Install `pg` in the app. The app loads only the drivers that its Definitions use, and `migrateOnStart` and `vitehub database migrate` use the Pool too.
 
+`driver: "drizzle-postgres"` uses Drizzle's own driver from `drizzle-orm/postgres`, so the app needs no driver package. It is opt-in and runs on Node only: a Cloudflare build fails with `DATABASE_DRIVER_HOST_UNSUPPORTED` (drizzle-orm#6735). The build keeps the transport that a bundler drops (drizzle-orm#6715). KV, Agent State, and the Agent Invocation journal cannot use it and fail the build.
+
 `connection.replicas` takes read replica URLs, like `[process.env.DATABASE_REPLICA_URL]`. ViteHub opens one client of the Definition's driver for each one and returns Drizzle's `withReplicas()` database. `db.$replica` reads from one replica, picked at random. Other queries, writes, and transactions use `connection.url`. Empty entries are skipped. A Hyperdrive binding and PGlite ignore the replicas, and then `db.$replica` is `db`. Inspection shows their number, not their URLs.
 
 Outside a Cloudflare request, when `connection.url` is not set or its environment variable is empty, postgres.js reads the standard PG* environment variables: `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` (or `PGUSERNAME`), and `PGPASSWORD`. Use them for container deploys that give discrete credentials instead of a URL. A URL always takes precedence. Vercel Functions read them too. Workers ignore PG* variables.
