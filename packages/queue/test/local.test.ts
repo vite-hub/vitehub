@@ -122,6 +122,31 @@ describe("local queue delivery", () => {
     await vi.waitFor(() => expect(events).toEqual(["enter", "handler", "leave"]))
   })
 
+  it("fails the run scope when the handler's HTTP response or its timeout fails the attempt", async () => {
+    const failed: unknown[] = []
+    registerRunScope(async (run) => {
+      try {
+        await run()
+      }
+      catch (error) {
+        failed.push(error)
+        throw error
+      }
+    })
+    const engine = engineFor({
+      retry: { handler: () => new Response(null, { status: 503 }) },
+      stuck: { handler: () => new Promise(() => {}), timeout: "50ms" },
+    }, () => 60_000)
+
+    await engine.enqueue("retry", [{ id: "retry-1", payload: {} }])
+    await engine.enqueue("stuck", [{ id: "stuck-1", payload: {} }])
+
+    await vi.waitFor(() => expect(failed).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: 503 }),
+      expect.objectContaining({ code: "QUEUE_JOB_TIMEOUT" }),
+    ])))
+  })
+
   it("runs the Queue Definition after sendQueue() accepts the job", async () => {
     const handler = vi.fn(async (_job: QueueJob) => {})
     install({ welcome: { handler } })

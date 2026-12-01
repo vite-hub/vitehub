@@ -8,8 +8,7 @@ import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
-import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
-import { runQueueHandler } from "../internal/run-handler.ts"
+import { runQueueJob } from "../internal/run-handler.ts"
 import { delayMs, localQueueDeadLimit, localQueueDeliveryRules } from "./local.ts"
 
 import type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, PostgresQueueClient, QueueDefinition, QueueDeliveryErrorDetails, QueueJobsFilter, QueueJobStore } from "../types.ts"
@@ -315,7 +314,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     try {
       const definition = await options.load(row.queue)
       if (!definition) throw options.missing(row.queue)
-      checkQueueHandlerResponse(await runQueueHandler(definition, { attempts: row.attempts, id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue))
+      await runQueueJob(definition, { attempts: row.attempts, id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue)
     }
     catch (error) {
       failure = { error }

@@ -7,8 +7,7 @@ import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { cloudflareUnsupportedEnqueueOptions, localUnsupportedEnqueueOptions, postgresUnsupportedEnqueueOptions, queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
-import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
-import { runQueueHandler } from "../internal/run-handler.ts"
+import { runQueueJob } from "../internal/run-handler.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 
 import type { Duration } from "@vite-hub/runtime"
@@ -320,7 +319,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         const limit = Number(definition.concurrency ?? 1)
         concurrency.set(job.queue, Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1)
         schedule()
-        checkQueueHandlerResponse(await runQueueHandler(definition, { attempts: job.attempts, id: job.id, payload: job.payload }, job.queue))
+        await runQueueJob(definition, { attempts: job.attempts, id: job.id, payload: job.payload }, job.queue)
         handled = true
       }
       catch (error) {
