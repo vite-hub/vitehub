@@ -81,6 +81,16 @@ function openAIChatFetch(providerOptions: LanguageModelV4CallOptions["providerOp
   }
 }
 
+type JsonFormat = Extract<NonNullable<LanguageModelV4CallOptions["responseFormat"]>, { type: "json" }>
+
+function withSchema(prompt: LanguageModelV4CallOptions["prompt"], schema: NonNullable<JsonFormat["schema"]>): LanguageModelV4CallOptions["prompt"] {
+  const instruction = `Answer with a JSON object that matches this JSON schema:\n${JSON.stringify(schema)}`
+  const [first, ...rest] = prompt
+  return first?.role === "system"
+    ? [{ ...first, content: `${first.content}\n\n${instruction}` }, ...rest]
+    : [{ content: instruction, role: "system" }, ...prompt]
+}
+
 async function createModel(name: string, modelId: string, api: AiGatewayModelApi, provider: ModelPackage, route: AiGatewayModelRoute, fetch?: typeof globalThis.fetch, structuredOutputs = false): Promise<LanguageModelV4> {
   const headers = headerRecord(route)
   const shared = { headers, name, ...(fetch ? { fetch } : {}) }
@@ -160,11 +170,18 @@ export function languageModel<const TRoutes extends AiGatewayRoute, const TApis 
     const fetch = nativeChat ? openAIChatFetch(providerOptions, options.fetch) : options.fetch
     return await createModel(gateway.name, id, api, provider, resolved, fetch, structuredOutputs)
   }
-  /** Keeps JSON mode on Chat; the caller still has its schema for local validation. */
+  /**
+   * Keeps JSON mode on Chat, so optional fields work, and puts the schema in the system message, so the model knows the
+   * field names. The caller still validates the answer with its schema.
+   */
   function request(callOptions: LanguageModelV4CallOptions): LanguageModelV4CallOptions {
-    return nativeChat && callOptions.responseFormat?.type === "json"
-      ? { ...callOptions, responseFormat: { type: "json" } }
-      : callOptions
+    const format = callOptions.responseFormat
+    if (api !== "chat" || format?.type !== "json" || (structuredOutputs && !nativeChat)) return callOptions
+    return {
+      ...callOptions,
+      prompt: format.schema === undefined ? callOptions.prompt : withSchema(callOptions.prompt, format.schema),
+      responseFormat: { type: "json" },
+    }
   }
   const languageModel: LanguageModelV4 = {
     specificationVersion: "v4",
