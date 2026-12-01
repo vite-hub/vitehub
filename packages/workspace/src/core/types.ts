@@ -188,7 +188,7 @@ export interface WorkspaceSessionOptions {
   materializeSources?: false
   onProgress?: (event: WorkspacePrepareSessionProgressEvent) => void | Promise<void>
   paths?: readonly string[]
-  /** Host directory of the Session. Defaults to `host.cwd` on a host with `isolation: "none"`, such as `trusted-host`, else to `/workspace`. */
+  /** Host directory of the Session. Defaults to `host.workspaceTarget`, then `/workspace`. */
   target?: string
   writeBack?: false | {
     exclude?: readonly string[]
@@ -214,10 +214,10 @@ export interface WorkspaceSessionHostFiles {
 export interface WorkspaceSessionHost {
   /** Maximum compressed archive bytes accepted by `files.write`, after allowing for transport overhead. Omit to copy files individually. */
   readonly archiveMaxBytes?: number
-  /** Working directory of the host. A host with `isolation: "none"` uses it as the default Session `target`. */
-  readonly cwd?: string
   readonly executionAuthority: ExecutionAuthority
   readonly inspectionConcurrency?: number
+  /** Absolute default target that a Workspace Session may empty and populate. */
+  readonly workspaceTarget?: string
   /** Maximum independent workspace files copied into this host concurrently. Defaults to 1. */
   readonly materializationConcurrency?: number
   detachAbortSignal?(): void

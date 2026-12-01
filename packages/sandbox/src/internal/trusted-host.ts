@@ -490,6 +490,7 @@ async function createTrustedHostSession(options: {
     ports: [0],
     processes,
     root: options.root,
+    workspaceTarget: options.workspace ? undefined : workspace,
     async destroy() {
       closing = true;
       const cleanup = async () => {

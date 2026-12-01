@@ -6,6 +6,7 @@ export interface TestSession {
   readonly home: string;
   readonly id: string;
   readonly root: string;
+  readonly workspaceTarget?: string;
   destroy(): Promise<void>;
   getPortUrl(options: { port: number; protocol?: "http" | "https" | "ws" }): Promise<string>;
   readBinaryFile(options: { abortSignal?: AbortSignal; path: string }): Promise<Uint8Array | null>;
@@ -85,6 +86,7 @@ async function adaptSession(session: SandboxSession): Promise<TestSession> {
   const root = home.slice(0, -"/home".length);
   return {
     defaultWorkingDirectory: session.cwd,
+    ...(session.workspaceTarget === undefined ? {} : { workspaceTarget: session.workspaceTarget }),
     env,
     home,
     id: session.id,

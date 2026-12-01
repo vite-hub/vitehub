@@ -25,6 +25,7 @@ export interface RuntimeSession {
   readonly id: string;
   readonly inspectionConcurrency?: number;
   readonly ports?: readonly number[];
+  readonly workspaceTarget?: string;
   destroy?(): Promise<void>;
   existsFile(options: { abortSignal?: AbortSignal; path: string }): Promise<boolean>;
   getPortUrl?(options: {
@@ -154,6 +155,7 @@ export function createSandboxSession(
 
   const session: SandboxSession = {
     cwd,
+    ...(runtime.workspaceTarget === undefined ? {} : { workspaceTarget: runtime.workspaceTarget }),
     executionAuthority: openOptions.executionAuthority,
     files: {
       async exists(path, options) {

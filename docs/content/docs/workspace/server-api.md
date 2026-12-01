@@ -419,7 +419,7 @@ export async function testDocs() {
 
 - `host` is required to run commands.
 - `paths` limits what is copied in and committed.
-- `target` is the host directory of the Session. On a host with `isolation: "none"`, such as a `trusted-host` or `crabbox` Sandbox, it defaults to `host.cwd`, so the Session never needs a real `/workspace` folder. On other hosts it defaults to `/workspace`.
+- `target` is the host directory of the Session. If omitted, Workspace uses `host.workspaceTarget`, a directory the host lets Workspace replace, or `/workspace` if the host does not provide one. `trusted-host` and Crabbox Sandboxes provide their temporary workspace directory only when `cwd` is not configured.
 - `abortSignal` cancels setup. `onProgress` reports copy phases.
 
 Closing the Workspace Session does not close the Sandbox host. A Session can copy 32 or more files in one `tar.gz` archive on a host that declares `archiveMaxBytes`. Set it to the compressed upload size the host accepts after transport overhead. Workspace also caps the uncompressed archive at that limit or 64 MiB, whichever is smaller. If the archive is too large, the upload fails, or `tar` is unavailable, the Session copies files individually. Hosts copy one file at a time unless they declare a positive `materializationConcurrency`. The local Node host declares `8` and a 64 MiB archive limit.
