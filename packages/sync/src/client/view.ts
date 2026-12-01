@@ -387,7 +387,6 @@ const statusCodes: Record<number, SyncErrorCode> = {
   401: "SYNC_UNAUTHORIZED",
   403: "SYNC_FORBIDDEN",
   409: "SYNC_ACCOUNT_CHANGED",
-  413: "SYNC_TOO_MANY_MUTATIONS",
 }
 
 /** The error of a response that is not 2xx, from the ViteHub error body `{ code, message, issues }`. */
