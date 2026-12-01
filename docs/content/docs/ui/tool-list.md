@@ -8,7 +8,7 @@ icon: i-lucide-wrench
 
 `ToolList` shows a list of tool contracts (what each tool takes and returns). Use it to show which tools an Agent had and which it used. The inspectors and the Capability reference pages in these docs use it.
 
-::example{name="ToolListExample" height=20}
+::example{name="ToolListExample" kit height=20}
 ::
 
 ## Installation
@@ -27,7 +27,7 @@ import { ToolList, type AgentToolInspection } from "vite-hub/ui";
 
 ```vue
 <template>
-  <ToolList :tools="configuration.tools" :calls="{ search_meals: 3 }" @select="showFirstCall" />
+  <ToolList :tools="configuration.tools" :calls="{ search_meals: 3 }" @select="({ tool }) => showFirstCall(tool.name)" />
 </template>
 ```
 
@@ -41,7 +41,7 @@ import { ToolList, type AgentToolInspection } from "vite-hub/ui";
 
 Leave out `calls` to show only the contracts, such as for a build-time reference.
 
-::example{name="ToolListContractsExample" height=16}
+::example{name="ToolListContractsExample" kit height=16}
 ::
 
 ## Call Counts
@@ -68,11 +68,18 @@ Renders tool contracts with optional call counts.
 | `tools` | `readonly AgentToolInspection[]`     | Required | The tool contracts. |
 | `calls` | `Readonly<Record<string, number>>`   |          | Call counts by tool name.                    |
 
+#### Slots
+
+| Slot      | Scope      | Description                                                   |
+| --------- | ---------- | ------------------------------------------------------------- |
+| `icon`    | `{ tool, icon }` | Draws the icon of a tool that has `icon`. Without it, rows show no icon. |
+| `chevron` |            | Replaces the chevron of an expandable row.                    |
+
 #### Events
 
 | Event    | Payload        | Description                                       |
 | -------- | -------------- | ------------------------------------------------- |
-| `select` | `name: string` | The call count of a used tool was selected. |
+| `select` | `{ tool }`     | The call count of a used tool was selected. |
 
 #### Types
 
@@ -94,7 +101,7 @@ interface AgentToolInspection {
 }
 ```
 
-Icons use Nuxt UI's `UIcon`. To replace it, see [Nuxt UI components](/docs/ui/installation#nuxt-ui-components).
+`ToolList` does not draw icon names itself. Pass an `icon` slot, such as `<template #icon="{ icon }"><UIcon :name="icon" /></template>`, with an icon component from your app.
 
 ## Related
 

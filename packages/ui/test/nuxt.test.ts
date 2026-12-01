@@ -9,7 +9,7 @@ import { componentNames } from "../src/component-names.ts";
 import { viteHubUIIcons } from "../src/icons.ts";
 
 describe("ViteHub UI Nuxt module", () => {
-  it("registers Nuxt UI, styles, runtime defaults, and public components", { timeout: 30_000 }, async () => {
+  it("registers icons, styles, runtime defaults, and public components without Nuxt UI", { timeout: 30_000 }, async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-ui-nuxt-"));
     let nuxt: Awaited<ReturnType<typeof loadNuxt>> | undefined;
     try {
@@ -22,20 +22,20 @@ describe("ViteHub UI Nuxt module", () => {
           dev: false,
           devtools: { enabled: false },
           telemetry: false,
-          modules: [[viteHubUI, { defaults: { messageScroller: { edgeThreshold: 12 } } }]],
+          modules: [[viteHubUI, { motion: { press: "opt-in" } }]],
         },
         ready: false,
       });
       await nuxt.ready();
 
-      expect(nuxt.options._installedModules.map((module) => module.meta?.name)).toEqual(
-        expect.arrayContaining(["@vite-hub/ui", "@nuxt/ui", "@nuxt/icon"]),
-      );
+      const modules = nuxt.options._installedModules.map((module) => module.meta?.name);
+      expect(modules).toContain("@vite-hub/ui");
+      expect(modules).not.toContain("@nuxt/ui");
       expect(nuxt.options.css).toEqual(
         expect.arrayContaining([expect.stringMatching(/\/dist\/styles\.css$/)]),
       );
       expect(nuxt.options.runtimeConfig.public.viteHubUI).toMatchObject({
-        defaults: { messageScroller: { edgeThreshold: 12 } },
+        motion: { press: "opt-in" },
       });
       expect(
         nuxt.options.plugins.some((plugin) =>

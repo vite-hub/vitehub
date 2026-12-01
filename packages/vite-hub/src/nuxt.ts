@@ -523,7 +523,7 @@ interface NuxtConsoleInstallOptions {
   siteAccess: boolean
   hostedComments: boolean
   /** Writes the generated Console app module. The `nitro:config` hook writes it with the same writer. */
-  writeApp: (file: string, catalog: ConsoleBuildCatalog) => Promise<void>
+  writeApp: (file: string, catalog: ConsoleBuildCatalog) => Promise<unknown>
 }
 
 async function installConsole({
@@ -898,14 +898,11 @@ type ViteHubNuxtModule = {
  * they must not receive a plugin that imports it.
  */
 async function installViteHubUIRuntime(nuxt: NuxtLike): Promise<void> {
-  if (!nuxt.hook || !isPackageInstalled("@nuxt/ui")) return
+  if (!nuxt.hook) return
   const ui = await importOptionalOwner("@vite-hub/ui", () => import("@vite-hub/ui/nuxt"))
   if (!ui) return
   const hook = nuxt.hook
   nuxt.hook("modules:done", () => {
-    // The package can be present for the Console alone. Only Nuxt UI's module generates its component themes.
-    // Wait until every module has installed, including modules that enable Nuxt UI after vite-hub/nuxt.
-    if (!nuxt.options._installedModules?.some(({ meta }) => meta.name === "@nuxt/ui")) return
     ui.addViteHubUIRuntime({
       hook: (name, callback) => Reflect.apply(hook, nuxt, [name, callback]),
       options: {
@@ -1746,7 +1743,6 @@ viteHubNuxtModule.getModuleDependencies = async (nuxt) => {
   startPackageChecks()
   const image = nuxtImageProviderDependency((nuxt as { options?: Parameters<typeof nuxtImageProviderDependency>[0] } | undefined)?.options ?? {})
   const content = await resolveNuxtContentDatabaseDependencies(nuxt)
-  if (!isPackageInstalled("@nuxt/ui")) return { ...content, ...image }
   const ui = await importOptionalOwner("@vite-hub/ui", () => import("@vite-hub/ui/nuxt"))
   return { ...ui?.viteHubUIIconDependencies, ...content, ...image }
 }
