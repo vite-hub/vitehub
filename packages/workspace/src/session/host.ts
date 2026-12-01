@@ -1011,7 +1011,7 @@ export async function createHostedWorkspaceSession(
   if (options.attach && options.disposableTarget) {
     throw workspaceError("[vitehub] Workspace Session attach and disposableTarget cannot be combined.")
   }
-  const root = normalizeTarget(options.target)
+  const root = normalizeTarget(options.target ?? (executionAuthority.isolation === "none" ? host.cwd : undefined))
   const sessionPaths = normalizeSessionPaths(options)
   const excludedWriteBackPaths = [
     ...defaultExcludedSessionPaths,
