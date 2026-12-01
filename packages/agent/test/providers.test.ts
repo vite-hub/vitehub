@@ -23374,9 +23374,12 @@ describe("server helpers", () => {
     const { telegram } = await import("../src/channels.ts")
     const { createChannelWebhookRouteHandler } = await import("../src/server/internal.ts")
     const adapter = createTestChatAdapter()
+    const tailoredPostStarted = Promise.withResolvers<void>()
+    const tailoredPostFinished = Promise.withResolvers<void>()
     adapter.postMessage.mockImplementation(async (threadId: string, message: unknown) => {
       if (message === "Tailored fallback.") {
-        await new Promise((resolve) => setTimeout(resolve, 2_000))
+        tailoredPostStarted.resolve()
+        await tailoredPostFinished.promise
         return { id: "late-tailored", raw: { message }, threadId }
       }
       return { id: "default-fallback", raw: { message }, threadId }
@@ -23407,14 +23410,17 @@ describe("server helpers", () => {
       }).catch((error) => error)
       await vi.waitFor(() => expect(run).toHaveBeenCalledOnce(), { interval: 0 })
       await vi.advanceTimersByTimeAsync(28_000)
+      await tailoredPostStarted.promise
       await vi.advanceTimersByTimeAsync(1_000)
 
       await responseError
       expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", "Sorry, I couldn't process that message.")
 
-      await vi.advanceTimersByTimeAsync(1_000)
-      expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "late-tailored")
+      expect(adapter.deleteMessage).not.toHaveBeenCalled()
+      tailoredPostFinished.resolve()
+      await vi.waitFor(() => expect(adapter.deleteMessage).toHaveBeenCalledWith("telegram:456", "late-tailored"))
     } finally {
+      tailoredPostFinished.resolve()
       consoleError.mockRestore()
       vi.useRealTimers()
     }
