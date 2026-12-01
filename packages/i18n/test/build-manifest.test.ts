@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -152,6 +152,11 @@ describe("build message snapshots", () => {
       ...(includeRemoved ? [`import removed from './removed'`] : []),
       `console.log(createI18n, retained, ${includeRemoved ? "removed, " : ""}t\`${message}\`)`,
     ].join("\n")
+    const replaceEntry = async (message: string, includeRemoved: boolean) => {
+      const temporary = `${main}.tmp`
+      await writeFile(temporary, entry(message, includeRemoved))
+      await rename(temporary, main)
+    }
     await writeFile(main, entry("Old message", true))
     await writeFile(removed, source("Removed module"))
     await writeFile(retained, source("Cached message"))
@@ -171,11 +176,11 @@ describe("build message snapshots", () => {
       const snapshot = async () => JSON.parse(await readFile(join(root, ".vitehub/i18n/manifest.json"), "utf8")) as I18nManifest
       expect(Object.keys((await snapshot()).environments.client!)).toHaveLength(3)
       complete = deferred()
-      await writeFile(main, entry("New message", true))
+      await replaceEntry("New message", true)
       await complete.promise
       expect(Object.values((await snapshot()).environments.client!).map(message => message.message).sort()).toEqual(["Cached message", "New message", "Removed module"])
       complete = deferred()
-      await writeFile(main, entry("New message", false))
+      await replaceEntry("New message", false)
       await complete.promise
       const manifest = await snapshot()
       expect(Object.values(manifest.environments.client!).map(message => message.message).sort()).toEqual(["Cached message", "New message"])
