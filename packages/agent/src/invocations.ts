@@ -218,7 +218,7 @@ export interface AgentInvocationStoreUpdateInput {
   observation?: TraceEventLogEntry
   observationsTruncated?: boolean
   /** Returns a `failed` record to `pending` for another attempt of the same run. Other records ignore it. */
-  reopen?: true
+  reopen?: true | "retry-pending"
   /** Whether a failed queued attempt has another retry. Cleared when the record is reopened. */
   retryPending?: boolean
   status?: AgentInvocationRecordStatus
@@ -402,9 +402,9 @@ interface AgentInvocationBindOptions {
   enforcement?: AgentInvocationsOptions["enforcement"]
   terminalTakeover?: boolean
   /** Reopens the record when an earlier attempt of the same run left it `failed`. */
-  reopenFailed?: boolean
-  /** The webhook queue has another attempt available after this one. */
-  retryPending?: boolean
+  reopenFailed?: boolean | "retry-pending"
+  /** The queue or Channel can retry this failure. */
+  retryPending?: boolean | ((error: unknown) => boolean)
   requireNew?: boolean
   /** Binds only an existing record; queue cleanup must not recreate deleted records. */
   existingOnly?: boolean
@@ -1746,9 +1746,9 @@ export function applyAgentInvocationStoreUpdate(
     }
   }
   if (input.reopen) {
-    if (record.status !== "failed") return record
+    if (record.status !== "failed" || (input.reopen === "retry-pending" && !record.retryPending)) return record
     const { error: _error, failedAt: _failedAt, retryPending: _retryPending, ...reopened } = record
-    return { ...reopened, status: "pending", updatedAt: input.timestamp > record.updatedAt ? input.timestamp : record.updatedAt }
+    return { ...reopened, ...(input.annotations ? { annotations: input.annotations } : {}), status: "pending", updatedAt: input.timestamp > record.updatedAt ? input.timestamp : record.updatedAt }
   }
   if (terminalStatus(record.status) && input.observation && !recoverableOutcomeObservation(input.observation)) return record
   if (terminalStatus(record.status) && !input.observation && !input.observationsTruncated) return record
@@ -2362,10 +2362,11 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
                 truncationPersisted = result.record.observationsTruncated === true
                 observationSequence = Math.max(observationSequence, ...result.record.observations.map(observation => observation.sequence))
                 invocationCapabilityIds(result.record).forEach(capabilityId => observedCapabilityIds.add(capabilityId))
-                reopenFailed = bindOptions.reopenFailed === true && result.record.status === "failed"
+                reopenFailed = result.record.status === "failed"
+                  && (bindOptions.reopenFailed === true || (bindOptions.reopenFailed === "retry-pending" && result.record.retryPending === true))
                 finished = terminalStatus(result.record.status) && !reopenFailed
                 boundToTerminalRecord = finished
-                workflowDispatchAllowed = result.created || (result.record.status === "pending" && result.record.annotations?.[pendingAgentInvocationAnnotation] === true)
+                workflowDispatchAllowed = result.created || reopenFailed || (result.record.status === "pending" && result.record.annotations?.[pendingAgentInvocationAnnotation] === true)
                 createdNew = result.created
                 // startedAt survives terminal transitions and error redaction. A failed Workflow
                 // attempt that reached running must not enter the reused-terminal dispatch path.
@@ -2442,7 +2443,11 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         claimUnavailable = claim !== true && claim !== false
         ownsRecord = claim === true
         if (ownsRecord && reopenFailed) {
-          reopenTask ??= Promise.resolve().then(() => store.update(recordId, { reopen: true, timestamp: new Date().toISOString() }, claimId))
+          reopenTask ??= Promise.resolve().then(() => store.update(recordId, {
+            ...(bindOptions.recoverPending ? { annotations: pendingAgentInvocationAnnotations(context.run?.annotations) } : {}),
+            reopen: bindOptions.reopenFailed === "retry-pending" ? "retry-pending" : true,
+            timestamp: new Date().toISOString(),
+          }, claimId))
           const reopened = await boundedStore(() => reopenTask!)
           if (!reopened || reopened === storeOperationTimedOut) {
             // A timed-out write may still commit. Keep it and reconcile on the next renewal;
@@ -2866,7 +2871,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             ...(terminalOutcome ? { observation: terminalOutcome } : {}),
             cancelNotEnforcedBy: cancelNotEnforcedBy ?? null,
             cancelWarningPending: false,
-            retryPending: outcome.status === "failed" && bindOptions.retryPending === true,
+            retryPending: outcome.status === "failed" && (bindOptions.retryPending === true || (typeof bindOptions.retryPending === "function" && bindOptions.retryPending(error))),
             ...outcome,
             timestamp: new Date().toISOString(),
           }

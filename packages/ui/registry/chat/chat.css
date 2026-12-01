@@ -1,0 +1,180 @@
+@layer components {
+  [data-slot="message-scroller"] {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    position: relative;
+    width: 100%;
+  }
+
+  [data-slot="message-scroller-viewport"] {
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    width: 100%;
+  }
+
+  [data-slot="message-scroller-content"] {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    height: max-content;
+    min-height: 100%;
+  }
+
+  [data-slot="message-scroller-item"] {
+    flex-shrink: 0;
+    min-width: 0;
+  }
+
+  [data-slot="message-scroller-button"] {
+    align-items: center;
+    background: var(--vh-bg);
+    border: 1px solid var(--vh-border);
+    border-radius: var(--vh-radius);
+    bottom: 1rem;
+    color: var(--vh-highlighted);
+    cursor: pointer;
+    display: flex;
+    height: 2rem;
+    justify-content: center;
+    left: 50%;
+    position: absolute;
+    transition: background-color 150ms ease;
+    transform: translateX(-50%);
+    width: 2rem;
+  }
+
+  @media (hover: hover) {
+    [data-slot="message-scroller-button"]:hover {
+      background: var(--vh-bg-elevated);
+    }
+  }
+
+  [data-slot="message-scroller-button"][hidden] {
+    display: none;
+  }
+
+  [data-slot="chat"] {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+    position: relative;
+    width: 100%;
+  }
+
+  [data-slot="chat"] > [data-slot="message-scroller-viewport"] {
+    overscroll-behavior-y: contain;
+  }
+
+  [data-slot="chat"] > [data-slot="message-scroller-viewport"] > [data-slot="message-scroller-content"] {
+    gap: 1.25rem;
+    margin-inline: auto;
+    max-width: 48rem;
+    padding: var(--vh-chat-content-padding, 1.5rem 1rem 6rem);
+  }
+
+  [data-slot="chat"] > [data-slot="message-scroller-button"] {
+    background: var(--vh-bg-elevated);
+    border: 0;
+    border-radius: 999px;
+    box-shadow: var(--vh-shadow-floating, 0 0 0 1px var(--vh-border));
+    color: var(--vh-muted);
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 500;
+    gap: 0.375rem;
+    letter-spacing: normal;
+    line-height: 1rem;
+    padding: 0.25rem 0.75rem;
+    transition: color 150ms ease-out, background-color 150ms ease-out, box-shadow 150ms ease-out;
+    white-space: nowrap;
+    width: auto;
+    z-index: 2;
+  }
+
+  [data-slot="chat"] > [data-slot="message-scroller-button"] > svg {
+    flex: none;
+    height: 0.875rem;
+    width: 0.875rem;
+  }
+
+  @media (hover: hover) {
+    [data-slot="chat"] > [data-slot="message-scroller-button"]:hover {
+      background: var(--vh-bg-elevated);
+      color: var(--vh-text);
+    }
+  }
+
+  [data-slot="chat"]:has(> [data-slot="chat-composer"]) > [data-slot="message-scroller-button"] {
+    bottom: var(--vh-chat-scroll-button-offset, 7rem);
+  }
+
+  [data-slot="chat-composer"] {
+    bottom: 0;
+    inset-inline: 0;
+    padding: var(--vh-chat-composer-padding, 1rem);
+    pointer-events: none;
+    position: absolute;
+    z-index: 3;
+  }
+
+  [data-slot="chat-composer"]::before {
+    background: color-mix(in oklab, var(--vh-bg) 96%, transparent);
+    border-block-start: 1px solid var(--vh-border);
+    content: "";
+    inset: 0;
+    pointer-events: none;
+    position: absolute;
+  }
+
+  [data-slot="chat-composer"] > * {
+    margin-inline: auto;
+    max-width: 48rem;
+    pointer-events: auto;
+    position: relative;
+    width: 100%;
+  }
+
+  [data-slot="chat-status"] {
+    align-items: center;
+    color: var(--vh-muted);
+    display: flex;
+    font-size: 0.875rem;
+    gap: 0.5rem;
+    line-height: 1.25rem;
+    margin: -0.75rem 0 0;
+    min-width: 0;
+  }
+
+  [data-slot="chat-status-dot"] {
+    background: currentColor;
+    border-radius: 50%;
+    flex: none;
+    height: 0.375rem;
+    opacity: 0.5;
+    width: 0.375rem;
+  }
+
+  [data-slot="chat-status-label"] {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-slot="chat"] > [data-slot="message-scroller-viewport"] {
+      scroll-behavior: auto;
+    }
+  }
+}
