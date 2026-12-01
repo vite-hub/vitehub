@@ -56,7 +56,7 @@ vitehub database migrate
 
 With `database: false`, the dev server stores messages in memory, and a production build fails with [`FORMS_B0002`](/docs/forms/diagnostics/forms_b0002) unless every form sets `store: false`.
 
-Schema changes need no migration because `data`, `anchor`, and `user` store JSON. See [`store`](/docs/forms/server-api#defineform) in the server API reference.
+For production, [apply the migration to the deployed database](/docs/database/migrations#migrate-when-you-deploy). Later form schema changes need no migration because `data`, `anchor`, and `user` store JSON. See [`store`](/docs/forms/server-api#defineform) in the server API reference.
 
 ### Skip the store
 

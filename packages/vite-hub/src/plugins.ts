@@ -2093,7 +2093,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       database: "vite-hub/forms/database",
       databases: "@vite-hub/database/runtime/registry",
       email: "vite-hub/email",
-      auth: "vite-hub/auth/server",
       standard: "vite-hub/runtime",
       rateLimit: "vite-hub/rate-limit",
     },

@@ -51,11 +51,11 @@ ID                                    FORM     STATUS  SENT AT                  
 | `--limit <n>` | `list` | Number of messages to return (`1` to `500`). |
 | `--json` | `list`, `get`, `mark` | Print machine-readable JSON. |
 
-## Triage in the Console
+## Browse in the Console
 
 Open the **Forms** section in the Console to browse stored messages. The view lists each message's form, status, text excerpt, sender, page link, and timestamp, with filters for Open, Done, Spam, and All.
 
-Console access to the `forms` section decides who can read and triage messages.
+The view is read-only. Use the [CLI](#read-from-the-cli) or the `forms.mark` operation to change a message's status.
 
 ## Read from an Agent or MCP
 
@@ -67,7 +67,7 @@ Forms registers three [Operations](/docs/console/operations) under the `forms` s
 | `forms.get` | `read` | Read one submission by `id`. |
 | `forms.mark` | `write` | Mark one submission `open`, `done`, or `spam`. |
 
-The Console, `vitehub forms`, Agents with the operations capability, and the Console MCP server all call these operations. Console access to the `forms` section decides who may call them.
+The Console view calls only `forms.list`. The CLI, Agents with the operations capability, and the Console MCP server can also call `forms.get` and `forms.mark`. For calls authorized through Console access, the `forms:read` grant allows `forms.list` and `forms.get`; `forms.mark` requires the full `forms` grant.
 
 ## Read from server code
 

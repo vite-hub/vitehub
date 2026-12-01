@@ -90,7 +90,7 @@ Each file at `server/forms/<name>.ts` mounts `POST <base>_vitehub/forms/<name>`.
 
 ### Responses
 
-A `Response` returned by `authorize` or `onSubmit` is sent as is, also to HTML forms.
+The method, content type, and origin checks run before HTML redirects are enabled. A `Response` that `authorize` or `onSubmit` returns is sent to the caller. A native browser form follows a redirect. `submitForm()` does not follow it or report the message as sent.
 
 | Status | Body or headers | When |
 | --- | --- | --- |

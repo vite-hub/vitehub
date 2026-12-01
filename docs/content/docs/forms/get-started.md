@@ -77,7 +77,7 @@ A valid message answers `201` with `{ "id": "..." }`. An invalid message answers
 ::tutorial-step{title="Read and triage it"}
 ## Read and triage it
 
-Open **Forms** in the Console, or run the CLI:
+Open **Forms** in the Console to browse messages. Use the CLI to read a message and mark it done:
 
 ```bash [commands/list]
 vitehub forms list
@@ -138,7 +138,7 @@ See [Forms in Vue](/docs/forms/vue) to style `AutoForm` or use custom markup.
 ## What happens when you deploy
 
 - A production build fails with [`FORMS_B0002`](/docs/forms/diagnostics/forms_b0002) if the app has no Database and any form stores messages.
-- Run `vitehub database migrate` on the host so the `vitehub_form_submissions` table exists before requests arrive.
+- [Apply the migration to the deployed database](/docs/database/migrations#migrate-when-you-deploy) before the app accepts submissions. For a native Cloudflare D1 binding, use Wrangler or set `migrateOnDeploy: true`; the local migration command does not update the Worker's database.
 - Each server instance counts the rate limit in memory by default. See [Limit messages per address](/docs/forms/protect#limit-messages-per-address) to share one count across instances.
 
 ## Next steps
@@ -149,7 +149,7 @@ Require sign-in, check roles, tune rate limits, and set allowed origins.
 :::
 
 :::card{title="Inbox" icon="i-lucide-mail-open" to="/docs/forms/inbox"}
-Read and triage stored messages from the CLI, Console, MCP, or server code.
+Browse stored messages in the Console. Change their status from the CLI, MCP, or server code.
 :::
 
 :::card{title="Vue" icon="i-lucide-panels-top-left" to="/docs/forms/vue"}

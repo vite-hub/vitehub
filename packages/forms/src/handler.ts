@@ -56,6 +56,7 @@ export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: 
     ...(options.rateLimit !== undefined && options.rateLimit !== true ? { rateLimit: options.rateLimit } : {}),
     check: async (incoming) => {
       const identity = services.identify ? await services.identify(incoming) : null
+      if (identity instanceof Response) return identity
       caller.identity = identity
       const { authorize } = options
       if (!authorize) return undefined

@@ -53,7 +53,9 @@ export default defineForm({
 
 ### Check a role
 
-Pass a callback to `authorize` for role or custom checks. The callback receives the full Auth `user`, with every field from your Auth Definition, and the Auth `session`. Use `hasRole()` from `vite-hub/auth` to check roles:
+Pass a callback to `authorize` for role or custom checks. The callback receives the full Auth `user`, with every field from your Auth Definition, and the Auth `session`.
+
+For the role examples on this page, add Better Auth's `admin()` plugin to your Auth Definition, migrate the Auth tables, and [give a user the `admin` role](/docs/auth/configure#give-the-first-admin-role). Without a role in the Auth user, `hasRole()` denies access even when the caller is signed in.
 
 ```ts [server/forms/art.ts]
 import { hasRole } from 'vite-hub/auth'
@@ -88,14 +90,10 @@ Returning `false` answers `403`, or `401` when signed out. Returning a `Response
 
 ### Guard every form with one rule
 
-Add an [access route](/docs/auth/server-api#authorize-access-routes) in `server/auth.ts` to protect every form with one rule. New form files get the same rule automatically:
+Add an [access route](/docs/auth/server-api#authorize-access-routes) to your existing role-enabled Auth Definition in `server/auth.ts`. New form files get the same rule automatically. Keep your existing providers, plugins, and access rules:
 
-```ts [server/auth.ts]
-import { defineAuth } from 'vite-hub/auth'
-
-export default defineAuth({
-  access: { routes: [{ route: '/_vitehub/forms/**', role: 'admin' }] },
-})
+```ts [server/auth.ts] fragment
+access: { routes: [{ route: '/_vitehub/forms/**', role: 'admin' }] },
 ```
 
 ### What is stored about the sender

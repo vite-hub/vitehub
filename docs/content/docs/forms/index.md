@@ -45,11 +45,13 @@ import { ContactSchema } from '../../shared/schemas'
 ```
 
 ```bash [terminal]
-# Read and close messages from the CLI or Console
+# Read and close messages from the CLI
 vitehub forms list --status open
 vitehub forms mark 3f2c... done
 ```
 ::
+
+## What you get
 
 ::product-features
   :::product-feature-item{title="Spam guard by default" icon="i-lucide-shield" to="/docs/forms/protect#the-checks-in-order"}
@@ -65,7 +67,7 @@ vitehub forms mark 3f2c... done
   :::
 
   :::product-feature-item{title="Inbox and email alerts" icon="i-lucide-inbox" to="/docs/forms/inbox"}
-  Store submissions in `vitehub_form_submissions`, triage them in the Console or CLI, and send email alerts.
+  Store submissions in `vitehub_form_submissions`, browse them in the Console, mark them from the CLI, and send email alerts.
   :::
 
   :::product-feature-item{title="One schema, every surface" icon="i-lucide-panels-top-left" to="/docs/forms/mcp-and-chat"}
@@ -93,7 +95,7 @@ Require sign-in, check roles, tune rate limits, and set allowed origins.
 :::
 
 :::card{title="Inbox" icon="i-lucide-mail-open" to="/docs/forms/inbox"}
-Read and triage messages from the CLI, Console, MCP, or server code.
+Browse messages in the Console. Change their status from the CLI, MCP, or server code.
 :::
 
 :::card{title="Vue" icon="i-lucide-panels-top-left" to="/docs/forms/vue"}

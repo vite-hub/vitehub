@@ -54,7 +54,12 @@ import { fieldErrors, submitForm } from 'vite-hub/forms/client'
 
 export async function sendContact(email: string, message: string) {
   const [error, data] = await submitForm('contact', { email, message })
-  if (error) return { ok: false as const, fields: fieldErrors(error), message: error.message }
+  if (error) return {
+    ok: false as const,
+    fields: fieldErrors(error),
+    formIssues: error.issues.filter(issue => issue.path.length === 0).map(issue => issue.message),
+    message: error.message,
+  }
   return { ok: true as const, id: data.id }
 }
 ```
@@ -77,9 +82,9 @@ Pass a plain object to send `application/json`, or pass `FormData` to send `appl
 
 On failure, `submitForm()` returns a `FormSubmitError` with `error.code`, `error.status`, `error.issues`, `error.message`, and `error.fix`:
 
-- `error.code` is [`FORMS_SUBMIT_INVALID`](/docs/forms/diagnostics/forms_submit_invalid) for `400` validation errors, or [`FORMS_SUBMIT_FAILED`](/docs/forms/diagnostics/forms_submit_failed) for any other HTTP error or network failure.
-- `error.status` is the HTTP status code, or `0` when the request got no answer.
-- `fieldErrors(error)` maps dot-joined field paths (such as `email` or `address.city`) to their first message. Whole-form issues stay on `error.message`.
+- `error.code` is [`FORMS_SUBMIT_INVALID`](/docs/forms/diagnostics/forms_submit_invalid) for any HTTP `400`, even without field issues. [`FORMS_SUBMIT_FAILED`](/docs/forms/diagnostics/forms_submit_failed) covers other failures, including redirects (which `submitForm()` does not follow).
+- `error.status` is the HTTP status code, or `0` if the request got no answer or the browser hid a redirect's status.
+- `fieldErrors(error)` maps dot-joined field paths (such as `email` or `address.city`) to their first message. Read whole-form issues from `error.issues` where `path` is empty. Keep `error.message` for failures without issues, such as a malformed `Idempotency-Key`.
 
 ```ts [app/lib/handle-contact.ts]
 import { fieldErrors, submitForm } from 'vite-hub/forms/client'
@@ -88,10 +93,12 @@ export async function submitWithErrors(form: HTMLFormElement) {
   const [error, data] = await submitForm('contact', new FormData(form))
   if (!error) return { id: data.id }
 
-  if (error.code === 'FORMS_SUBMIT_INVALID') {
-    return { status: error.status, fields: fieldErrors(error), issues: error.issues }
+  return {
+    status: error.status,
+    fields: fieldErrors(error),
+    formIssues: error.issues.filter(issue => issue.path.length === 0).map(issue => issue.message),
+    message: error.message,
   }
-  return { status: error.status, message: error.message }
 }
 ```
 

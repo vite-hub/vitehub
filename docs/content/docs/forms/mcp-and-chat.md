@@ -45,7 +45,9 @@ export async function askFeedback(elicit: (params: FormElicitation) => Promise<E
 
 ## Ask in Slack or Teams
 
-`toChatModal()` returns a Chat SDK modal with each input `id` set to the field name, which Slack uses as `block_id`. Booleans render as Yes or No choices. Open the modal with `event.openModal()`, validate in `bot.onModalSubmit()` with `readChatModal()`, and return `chatModalErrors(error, form)` on error. Pass `form` to `chatModalErrors()` so whole-form errors show under the first input:
+`toChatModal()` returns a Chat SDK modal with each input `id` set to the field name, which Slack uses as `block_id`. Booleans render as Yes or No choices. Open the modal with `event.openModal()`, validate in `bot.onModalSubmit()` with `readChatModal()`, and return `chatModalErrors(error, form)` on error.
+
+Slack shows errors next to the existing inputs. Pass the schema to `chatModalErrors()` to place whole-form errors under the first input. Teams replaces the dialog with a text-only error card; it has no inputs to correct or resubmit.
 
 ```ts [server/utils/feedback-modal.ts]
 import * as v from 'valibot'
