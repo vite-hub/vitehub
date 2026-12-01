@@ -74,6 +74,8 @@ It draws plain elements with `data-*` attributes, so the app owns the styles. Ke
 
 For your own markup, use a native `<form>` and `useFormAction()`. It sends the controls of the form by their `name`, and the server decodes them to the types of the schema. For an array field, such as a checkbox group or a `<select multiple>`, give each control the same `name`: one checked box decodes to `[value]`, and no checked box to `[]` when the field is required. A 400 puts the error of each field in `errors`, under the control's `name`, and moves focus to the first field with an error after it renders. A success resets the form. Nuxt imports it for you.
 
+For controls that share a name, `errors[name]` shows the first item error, and `error.issues` keeps the item indexes.
+
 With [ui-sdk](https://ui-sdk.dev), a `Field` shows the error of its control. `:invalid` shows the server's error, and `clear()` removes it when the person edits the field, so the browser's own checks run again:
 
 ```vue [app/components/ContactForm.vue] fragment

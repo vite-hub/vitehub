@@ -45,6 +45,20 @@ function firstControl(form: HTMLFormElement, names: FormFieldErrors): HTMLElemen
   return undefined
 }
 
+function nativeFieldErrors(form: HTMLFormElement, failure: FormSubmitError): FormFieldErrors {
+  const names = new Set<string>()
+  for (const control of form.elements) {
+    if ("name" in control && typeof control.name === "string") names.add(control.name)
+  }
+  const issues = failure.issues.map((issue) => {
+    const [name, index] = issue.path
+    return typeof name === "string" && typeof index === "number" && names.has(name) && !names.has(issue.path.join("."))
+      ? { ...issue, path: [name] }
+      : issue
+  })
+  return fieldErrors({ issues })
+}
+
 /**
  * Sends a native `<form>` to `server/forms/<name>.ts`. The server validates the form schema and answers a 400 with the
  * error of each field, which `errors` holds by the control's `name`. Focus moves to the first field with an error,
@@ -88,7 +102,7 @@ function formSender(name: string, options: SubmitFormOptions) {
       return true
     }
     error.value = failure
-    errors.value = fieldErrors(failure)
+    errors.value = nativeFieldErrors(form, failure)
     await nextTick()
     firstControl(form, errors.value)?.focus()
     return false

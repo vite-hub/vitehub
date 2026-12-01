@@ -111,7 +111,13 @@ function jsonField(property: object, base: FieldBase): FormField | undefined {
   return undefined
 }
 
-function fromJsonSchema(schema: unknown): CollectedFields {
+const unrepresentableField = "x-vitehub-unrepresentable"
+
+function hasUnrepresentableSchema(schema: unknown): boolean {
+  return !!schema && typeof schema === "object" && (read(schema, unrepresentableField) === true || Object.values(schema).some(hasUnrepresentableSchema))
+}
+
+function fromJsonSchema(schema: unknown, recovered = false): CollectedFields {
   if (!schema || typeof schema !== "object" || read(schema, "type") !== "object") {
     return { fields: [], lists: [], problems: [{ field: "", found: schema && typeof schema === "object" ? describeJsonType(schema) : "not a JSON Schema" }] }
   }
@@ -121,13 +127,17 @@ function fromJsonSchema(schema: unknown): CollectedFields {
   const collected: CollectedFields = { fields: [], lists: [], problems: [] }
   for (const [name, property] of Object.entries(properties && typeof properties === "object" ? properties : {})) {
     if (!property || typeof property !== "object") continue
+    if (recovered && hasUnrepresentableSchema(property)) {
+      collected.problems.push({ field: name, found: "a field with no JSON Schema" })
+      continue
+    }
     const base = { name, label: readString(property, "title") ?? humanize(name), required: names.includes(name), ...optional({ description: readString(property, "description") }) }
     const field = jsonField(property, base)
     if (field) {
       collected.fields.push(field)
       continue
     }
-    const items = read(property, "type") === "array" ? read(property, "items") : undefined
+    const items = read(property, "type") === "array" && !Array.isArray(read(property, "prefixItems")) ? read(property, "items") : undefined
     const item = items && typeof items === "object" ? jsonField(items, { ...base, required: true }) : undefined
     if (item) collected.lists.push({ name, required: base.required, item })
     collected.problems.push({ field: name, found: describeJsonType(property) })
@@ -151,6 +161,7 @@ const valibotKinds: Record<string, string> = {
 }
 
 const valibotObjects = new Set(["object", "strict_object", "loose_object", "object_with_rest"])
+const valibotOmittableKeys = new Set(["optional", "exact_optional", "nullish"])
 
 function valibotField(name: string, entry: SchemaNode): FormField | undefined {
   const { node, required, actions } = unwrap(entry)
@@ -182,15 +193,14 @@ function fromValibot(root: SchemaNode): CollectedFields {
       collected.fields.push(field)
       continue
     }
-    const { node, required } = unwrap(entry)
+    const { node } = unwrap(entry)
     const item = node.type === "array" && node.item ? valibotField(name, node.item) : undefined
+    const required = !valibotOmittableKeys.has(entry.type) && entry.fallback === undefined
     if (item) collected.lists.push({ name, required, item: { ...item, required: true } })
     collected.problems.push({ field: name, found: valibotKinds[node.type] ?? `a ${node.type} schema` })
   }
   return collected
 }
-
-const unrepresentableFieldsAsAny = { unrepresentable: "any" }
 
 /** The fields that a surface can draw, and the fields that it cannot. */
 export function collectFields(source: FormSource): CollectedFields {
@@ -198,18 +208,23 @@ export function collectFields(source: FormSource): CollectedFields {
   const standard: StandardSchemaV1.Props & Partial<StandardJSONSchemaV1.Props> = schema["~standard"]
   if (standard.jsonSchema) {
     let json: unknown
+    let recovered = false
     try {
       json = standard.jsonSchema.input({ target: "draft-2020-12" })
     }
     catch (error) {
+      const problem = { field: "", found: `a schema with no JSON Schema (${error instanceof Error ? error.message : String(error)})` }
+      if (standard.vendor !== "zod") return { fields: [], lists: [], problems: [problem] }
       try {
-        json = standard.jsonSchema.input({ target: "draft-2020-12", libraryOptions: unrepresentableFieldsAsAny })
+        const libraryOptions = { unrepresentable: () => ({ [unrepresentableField]: true }) }
+        json = standard.jsonSchema.input({ target: "draft-2020-12", libraryOptions })
+        recovered = true
       }
       catch {
-        return { fields: [], lists: [], problems: [{ field: "", found: `a schema with no JSON Schema (${error instanceof Error ? error.message : String(error)})` }] }
+        return { fields: [], lists: [], problems: [problem] }
       }
     }
-    return fromJsonSchema(json)
+    return fromJsonSchema(json, recovered)
   }
   // SAFETY: the vendor identifies Valibot, whose schemas are plain objects of this shape.
   if (standard.vendor === "valibot") return fromValibot(schema as unknown as SchemaNode)
@@ -252,8 +267,8 @@ export function decodeFieldValue(field: FormField, value: unknown): unknown {
 /**
  * Decodes the text of HTML controls to the types of the schema fields, in place: numbers, true or false, and choices.
  * A list of these, such as a checkbox group, becomes an array: one value is `[value]`, and no value of a required
- * list is `[]`. Validation still checks every decoded value. Each field decodes on its own: a field that no surface can draw stays
- * as it is, and the other fields still decode.
+ * list is `[]`. Validation still checks every decoded value. Other fields that no surface can draw stay as they are,
+ * and each supported field decodes when the schema converter provides its field schema.
  */
 export function coerceFormFields(schema: StandardSchemaV1, values: Record<string, unknown>): void {
   const { fields, lists } = collectFields(schema)

@@ -31,4 +31,10 @@ describe("native posts decode each field on its own (#5949)", () => {
   it("still names the field that a surface cannot draw", () => {
     expect(() => formFields(z.object({ seats: z.number(), from: z.coerce.date() }))).toThrow(expect.objectContaining({ code: "FORMS_FIELD_NOT_DRAWABLE", message: expect.stringContaining("from") }))
   })
+
+  it("leaves a lossy literal untouched while decoding its sibling", async () => {
+    const schema = z.object({ choice: z.literal([1n, "1"]), seats: z.number() })
+    expect(await nativePost(schema, new URLSearchParams({ choice: "1", seats: "3" }))).toEqual({ status: 201, data: { choice: "1", seats: 3 } })
+    expect(() => formFields(schema)).toThrow(expect.objectContaining({ code: "FORMS_FIELD_NOT_DRAWABLE", message: expect.stringContaining("choice") }))
+  })
 })
