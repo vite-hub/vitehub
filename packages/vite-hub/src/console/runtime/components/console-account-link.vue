@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMediaQuery } from "@vueuse/core";
 import { computed, ref, watch } from "vue";
 
 import { linkAccountProject } from "../client/project-session";
@@ -7,12 +8,7 @@ import ConsoleAccountLinkKind from "./console-account-link-kind.vue";
 import ConsoleAccountSnippet from "./console-account-snippet.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 
-/**
- * Link an app to the active team of an `account` Console. The Console server makes the token, and the Console then
- * opens the project, which shows the variable to set on the app until the app accepts the token.
- */
 const open = defineModel<boolean>("open", { required: true });
-/** The app URL that the form starts with, such as the app of a `/_vitehub` link. */
 const props = defineProps<{ url?: string }>();
 const url = ref("");
 const label = ref("");
@@ -21,6 +17,14 @@ const prompt = consoleLinkPrompt();
 const description = computed(() => kind.value === "app" ? "Turn on the Console in your app, then enter its URL." : "Enter the URL of the site you want to review.");
 const busy = ref(false);
 const problem = ref<string>();
+const host = computed(() => URL.parse(url.value.trim())?.host || "app.example.com");
+const touch = useMediaQuery("(pointer: coarse)");
+
+function focusDialogOnTouch(event: Event): void {
+  if (!touch.value || !(event.target instanceof HTMLElement)) return;
+  event.preventDefault();
+  event.target.focus();
+}
 
 watch(open, (value) => {
   if (value) {
@@ -49,35 +53,43 @@ async function link(): Promise<void> {
 </script>
 
 <template>
-  <UModal v-model:open="open" title="Link an app" :description="description" :ui="{ content: 'sm:max-w-[440px]' }">
+  <UModal v-model:open="open" title="Link app" :description="description" :content="{ onOpenAutoFocus: focusDialogOnTouch }" :ui="{ content: 'vitehub-account-link' }">
     <template #body>
-      <form id="vitehub-account-link" class="grid gap-6" @submit.prevent="link">
-        <div class="grid gap-4">
-          <ConsoleAccountLinkKind v-model="kind" />
-          <ConsoleCopyPrompt v-if="kind === 'app'" :prompt="prompt">
-            <ConsoleAccountSnippet />
-          </ConsoleCopyPrompt>
-          <p v-else class="text-sm text-pretty text-muted">Hosted Comments adds page review to any site. After you register it, the Console shows the script for its pages.</p>
-        </div>
-        <div class="grid gap-4">
-          <UFormField :label="kind === 'app' ? 'App URL' : 'Site URL'" name="url" required :error="problem" :ui="{ error: problem ? undefined : 'mt-0' }">
-            <!-- Nuxt UI renders the error without a live region, so the message announces itself here. -->
-            <template #error="{ error }">
-              <span role="alert">{{ error }}</span>
-            </template>
-            <UInput v-model="url" required type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" class="w-full" />
-          </UFormField>
-          <UFormField label="Name" name="label" hint="Optional">
-            <UInput v-model="label" class="w-full" />
-          </UFormField>
-        </div>
+      <form id="vitehub-account-link" class="grid gap-4" @submit.prevent="link">
+        <UFormField :label="kind === 'app' ? 'App URL' : 'Site URL'" name="url" :error="problem" :ui="{ error: problem ? undefined : 'mt-0' }">
+          <!-- Nuxt UI renders the error without a live region, so the message announces itself here. -->
+          <template #error="{ error }">
+            <span role="alert">{{ error }}</span>
+          </template>
+          <UInput v-model="url" required type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" class="w-full" :ui="{ base: 'pointer-coarse:h-11' }" :autofocus="!touch" />
+        </UFormField>
+        <UFormField label="Name" name="label" hint="Optional">
+          <UInput v-model="label" :placeholder="host" class="w-full" :ui="{ base: 'pointer-coarse:h-11' }" />
+        </UFormField>
+        <ConsoleAccountLinkKind v-model="kind" />
+        <ConsoleCopyPrompt v-if="kind === 'app'" :prompt="prompt">
+          <ConsoleAccountSnippet />
+        </ConsoleCopyPrompt>
+        <p v-else class="text-sm text-pretty text-muted">Hosted Comments adds page review to any site. After you register it, the Console shows the script for its pages.</p>
       </form>
     </template>
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton color="neutral" variant="ghost" label="Cancel" @click="open = false" />
-        <UButton type="submit" form="vitehub-account-link" :label="kind === 'site' ? 'Register site' : 'Link app'" :loading="busy" />
+        <UButton color="neutral" variant="outline" label="Cancel" class="pointer-coarse:h-11" @click="open = false" />
+        <UButton type="submit" form="vitehub-account-link" :label="kind === 'site' ? 'Register site' : 'Link app'" :loading="busy" class="pointer-coarse:h-11" />
       </div>
     </template>
   </UModal>
 </template>
+
+<style>
+:root.dark .vitehub-account-link {
+  background-color: var(--ui-bg-muted);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light):not(.dark) .vitehub-account-link {
+    background-color: var(--ui-bg-muted);
+  }
+}
+</style>
