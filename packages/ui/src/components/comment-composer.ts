@@ -23,7 +23,7 @@ import {
 } from "../internal/comment-outside.ts";
 import { mentionQuery, rankPeople } from "../internal/comment-mentions.ts";
 import { shake as shakeBox } from "../motion/helpers/shake.ts";
-import { displayName, toPerson } from "../internal/comment-person.ts";
+import { displayName, toPerson } from "../../registry/comments/person.ts";
 import { injectComments } from "../internal/comments-context.ts";
 import { matchesAccept } from "../internal/prompt-files.ts";
 import { CommentImageStack, type CommentStackImage } from "../internal/comment-image-stack.ts";
