@@ -10,6 +10,7 @@ import { AgentSession } from "../../../src/components/agent-session.ts";
 import { Chat } from "../../../src/components/chat.ts";
 import { CommentList, CommentToolbar } from "../../../registry/comments/index.ts";
 import { CommentPanel } from "../../../src/components/comment-panel.ts";
+import { CommentSelectionBar } from "../../../src/components/comment-selection-bar.ts";
 import { CommentThread } from "../../../src/components/comment-thread.ts";
 import { provideComments, useComments } from "../../../src/headless/comments.ts";
 import { CopyButton } from "../../../src/components/copy-button.ts";
@@ -141,6 +142,7 @@ export const Parts: Component = defineComponent({
       section("AgentSession", () => h("div", { style: "height: 320px" }, h(AgentSession, { surfaces: [{ icon: "i-lucide-files", id: "workspace", label: "Workspace" }], title: "Session" }))),
       section("CommentThread", () => h(CommentThread, { thread, user: ana, onResolve: () => record("thread:resolve") })),
       section("CommentPanel", () => h(CommentPanel, { client: commentsClient, subject: pricing })),
+      section("CommentSelectionBar", () => h("div", { style: "padding-top: 48px" }, h(CommentSelectionBar, { suggest: true, onComment: () => record("selection:comment") }))),
       section("CommentList", () => h("div", { style: "height: 360px; overflow: hidden; position: relative; transform: translateZ(0)" }, h(Comments))),
       section("Chat", () => h("div", { style: "height: 320px; display: flex; flex-direction: column" }, h(Chat, { messages }))),
       section("ConnectPanel", () => h(ConnectPanel, { connect })),
