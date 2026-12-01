@@ -55,7 +55,7 @@
   "packages/vite-hub/src/console/runtime/client/presence.ts": 11,
   "packages/vite-hub/src/console/runtime/client/preview.ts": 2,
   "packages/vite-hub/src/console/runtime/client/project-link.ts": 3,
-  "packages/vite-hub/src/console/runtime/client/project-session.ts": 71,
+  "packages/vite-hub/src/console/runtime/client/project-session.ts": 67,
   "packages/vite-hub/src/console/runtime/client/project.ts": 1,
   "packages/vite-hub/src/console/runtime/client/projects.ts": 4,
   "packages/vite-hub/src/console/runtime/client/request.ts": 13,
