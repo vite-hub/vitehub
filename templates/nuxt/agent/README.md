@@ -13,7 +13,7 @@ A personal assistant that chats on the web, in Slack and in Discord, reads your 
 - **Channels**: the same assistant answers in Slack, in Discord and on a signed inbox webhook.
 - **Presets**: a Gmail labeller (`server/agents/labeller.ts`) sorts new mail into labels.
 - **Workspace**, **Source** and **Shell**: the assistant searches the read-only `docs/` folder and writes notes in `notes/`. `server/workspaces/assistant.ts` defines the Workspace.
-- **Browser**: Browser runs on Cloudflare only. There, the assistant reads a page on a host that `READ_PAGE_HOSTS` lists, through Browser Run. On Docker and Vercel, the `read_page` tool reports that the host has no Browser.
+- **Browser**: Browser runs on Cloudflare only. There, the assistant reads a page on a host that `READ_PAGE_HOSTS` lists, through Browser Run. In dev, on Docker, and on Vercel, `read_page` reports that the host has no Browser.
 - **Blob**: file and image attachments in the chat.
 - **Rate Limit**: 20 messages and 20 uploads a minute for each user.
 
