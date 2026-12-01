@@ -106,6 +106,31 @@ describe("contentSource", () => {
     expect((await custom.get("/"))?.nodes).toEqual(expect.arrayContaining([["p", {}, "Custom callout"]]))
   })
 
+  it("renders empty frontmatter after a byte order mark", async () => {
+    const markdown = "\uFEFF---\r\n---\r\n\r\n---\r\n\r\n# Rule\r\n"
+    const source = { keys: () => ["index.markdown"], getItem: () => markdown, getItemRaw: () => markdown }
+    const content = defineContent({ source, markdown: { preset: false }, logger: false })
+    try {
+      expect((await content.get("/"))?.nodes).toEqual([["hr", {}], ["h1", { id: "rule" }, "Rule"]])
+    } finally {
+      await content.dispose()
+    }
+  })
+
+  it("gives custom parsers the original text", async () => {
+    const text = "---\n---\n\nBody\n"
+    const source = { keys: () => ["custom.txt"], getItem: () => text, getItemRaw: () => text }
+    const plugin = testPlugin("custom-parser", context => {
+      context.addParser([".md", ".txt"], async ({ read }) => ({ data: { text: await read() } }))
+    })
+    const content = defineContent({ source, plugins: [plugin], logger: false })
+    try {
+      expect((await content.get("/custom"))?.data).toEqual({ text })
+    } finally {
+      await content.dispose()
+    }
+  })
+
   it("parses with the caller's plugins alone when the preset is off", async () => {
     const markdown = "A [link](https://example.com).\n"
     const source = { keys: () => ["index.md"], getItem: () => markdown, getItemRaw: () => markdown }

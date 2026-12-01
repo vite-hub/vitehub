@@ -939,7 +939,7 @@ export function parseDocumentFile(text: string, format: ContentFormat = "markdow
  * before Comark parses the file, so the page shows only the body.
  */
 export function withComarkFrontmatter(text: string): string {
-  return text.replace(/^(﻿?---)(\r?\n)(---[ \t]*(?:\r?\n|$))/, "$1$2{}$2$3")
+  return text.replace(/^\uFEFF?(---)(\r?\n)(---[ \t]*(?:\r?\n|$))/, "$1$2{}$2$3")
 }
 
 /**

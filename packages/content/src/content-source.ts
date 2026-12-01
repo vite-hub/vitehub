@@ -459,7 +459,7 @@ export function createContentInstance(name: string, input: ContentSourceInput, o
   options = {
     ...options,
     cache,
-    plugins: [markdownFrontmatter, ...options.plugins ?? []].map(plugin => plugin && ({
+    plugins: [...options.plugins ?? [], markdownFrontmatter].map(plugin => plugin && ({
       ...plugin,
       setup(context) {
         const methods = plugin.setup?.(context)
