@@ -101,7 +101,7 @@ interface AgentToolInspection {
 }
 ```
 
-`ToolList` does not draw icon names itself. Pass an `icon` slot, such as `<template #icon="{ icon }"><UIcon :name="icon" /></template>`.
+`ToolList` does not draw icon names itself. Pass an `icon` slot, such as `<template #icon="{ icon }"><UIcon :name="icon" /></template>`, with an icon component from your app.
 
 ## Related
 
