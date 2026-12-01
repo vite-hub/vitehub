@@ -246,13 +246,13 @@ function renderConsoleAppModule(
   ].join("\n")
 }
 
-/** Write the generated Console app module. */
-export async function writeConsoleAppModule(options: ConsoleAppModuleOptions): Promise<void> {
+/** Write the generated Console app module. Returns whether its contents changed. */
+export async function writeConsoleAppModule(options: ConsoleAppModuleOptions): Promise<boolean> {
   const { file, active = () => true } = options
-  if (!active()) return
+  if (!active()) return false
   const contents = renderConsoleAppModule(options, options.development ? undefined : { ...await consoleBuildOf(options.projectRoot), ...options.target })
-  if (await readFile(file, "utf8").catch(() => undefined) !== contents) {
-    await mkdir(resolve(file, ".."), { recursive: true })
-    await writeFile(file, contents, "utf8")
-  }
+  if (await readFile(file, "utf8").catch(() => undefined) === contents) return false
+  await mkdir(resolve(file, ".."), { recursive: true })
+  await writeFile(file, contents, "utf8")
+  return true
 }
