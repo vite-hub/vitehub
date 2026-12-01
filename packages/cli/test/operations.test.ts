@@ -1,7 +1,9 @@
+import { spawnSync } from "node:child_process"
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
+import { pathToFileURL } from "node:url"
 import * as v from "valibot"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { type ViteHubCliContext, writeViteHubDevServerFile } from "@vite-hub/internal/cli"
@@ -777,4 +779,127 @@ describe("generated operation commands", () => {
     expect(result.code).toBe(0)
     expect(JSON.parse(result.stdout).definitions[0].definitions.map((definition: { name: string }) => definition.name)).toEqual(["digest.get", "reports.delete", "reports.fail", "reports.list", "reports.rich"])
   })
+})
+
+describe("operation modules", () => {
+  function appConfig(options: { plugins?: string[], resolve?: string } = {}): string {
+    return [
+      "import { fileURLToPath } from 'node:url'",
+      "",
+      "const reports = {",
+      "  name: 'reports-app',",
+      "  vitehub: { operations: [{ module: fileURLToPath(new URL('./server/operations/reports.ts', import.meta.url)) }] },",
+      "}",
+      "",
+      ...options.plugins ?? [],
+      "export default {",
+      `  resolve: ${options.resolve ?? "{ alias: [{ find: /^~\\//, replacement: fileURLToPath(new URL('./', import.meta.url)) }] }"},`,
+      `  plugins: [reports${options.plugins ? ", digest" : ""}],`,
+      "}",
+      "",
+    ].join("\n")
+  }
+
+  const reportsModule = [
+    "import * as v from 'valibot'",
+    "import { defineOperation } from '@vite-hub/runtime/operations'",
+    "import { listReports } from './lib/reports'",
+    "",
+    "export default defineOperation({",
+    "  name: 'reports.list',",
+    "  description: 'List the reports of a team.',",
+    "  section: 'reports',",
+    "  kind: 'read',",
+    "  input: v.object({ team: v.string() }),",
+    "  run: ({ team }) => listReports(team),",
+    "})",
+    "",
+  ].join("\n")
+
+  async function app(files: Record<string, string>): Promise<string> {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-cli-operation-modules-"))
+    cleanup.push(root)
+    await symlink(join(import.meta.dirname, "../node_modules"), join(root, "node_modules"), "junction")
+    for (const [file, contents] of Object.entries({ "package.json": "{\"type\":\"module\"}\n", "vite.config.ts": appConfig(), ...files })) {
+      await mkdir(dirname(join(root, file)), { recursive: true })
+      await writeFile(join(root, file), contents)
+    }
+    return root
+  }
+
+  function runBuiltCli(root: string, args: string[]) {
+    const cli = pathToFileURL(join(import.meta.dirname, "../dist/index.js")).href
+    const script = `import { runViteHubCli } from ${JSON.stringify(cli)}\nprocess.exitCode = await runViteHubCli({ args: ${JSON.stringify(args)} })\n`
+    const result = spawnSync(process.execPath, ["--input-type=module", "--eval", script], { cwd: root, encoding: "utf8", env: { ...process.env, XDG_CONFIG_HOME: join(root, ".config") } })
+    return { code: result.status, stderr: result.stderr, stdout: result.stdout }
+  }
+
+  it("loads a module whose imports have no extension or use a Vite alias", async () => {
+    const root = await app({
+      "server/operations/reports.ts": reportsModule,
+      "server/operations/lib/reports.ts": "import { teams } from '~/server/utils/teams'\n\nexport const listReports = (team: string) => teams.includes(team) ? [{ team, title: 'Weekly sales' }] : []\n",
+      "server/utils/teams.ts": "export const teams = ['acme']\n",
+    })
+
+    const result = runBuiltCli(root, ["reports", "--help"])
+
+    expect(result.stderr).toBe("")
+    expect(result.code).toBe(0)
+    expect(result.stdout).toMatch(/^ {2}list\b.*List the reports of a team\./m)
+  }, 60_000)
+
+  it("reports a module that fails to load with CLI_OPERATIONS_LOAD_FAILED", async () => {
+    const root = await app({ "server/operations/reports.ts": "import { listReports } from './lib/missing'\n\nexport default listReports\n" })
+
+    const result = runBuiltCli(root, ["reports", "--help"])
+
+    expect(result.stderr).toContain("CLI_OPERATIONS_LOAD_FAILED")
+    expect(result.stderr).toContain(`The CLI could not read the operations of reports-app from the \`default\` export of ${join(root, "server/operations/reports.ts")}, so their commands are missing.`)
+    expect(result.stderr).toContain("lib/missing")
+    expect(result.stderr).toContain("import server-only modules, such as Nitro virtual modules, inside `run`")
+  }, 60_000)
+
+  it("loads a CommonJS module that a plugin contributes next to a TypeScript module", async () => {
+    const root = await app({
+      "server/operations/reports.ts": reportsModule,
+      "server/operations/lib/reports.ts": "export const listReports = (team: string) => [{ team, title: 'Weekly sales' }]\n",
+      "plugins/digest.cjs": [
+        "const v = require('valibot')",
+        "const { defineOperation } = require('@vite-hub/runtime/operations')",
+        "",
+        "module.exports = defineOperation({",
+        "  name: 'digest.get',",
+        "  description: 'Read the weekly digest.',",
+        "  section: 'digest',",
+        "  kind: 'read',",
+        "  input: v.object({}),",
+        "  run: () => ({ title: 'Weekly digest' }),",
+        "})",
+        "",
+      ].join("\n"),
+      "vite.config.ts": appConfig({ plugins: ["const digest = { name: 'digest-plugin', vitehub: { operations: [{ module: fileURLToPath(new URL('./plugins/digest.cjs', import.meta.url)) }] } }", ""] }),
+    })
+
+    const digest = runBuiltCli(root, ["digest", "--help"])
+    const reports = runBuiltCli(root, ["reports", "--help"])
+
+    expect(digest.stderr).toBe("")
+    expect(digest.stdout).toMatch(/^ {2}get\b.*Read the weekly digest\./m)
+    expect(reports.stdout).toMatch(/^ {2}list\b.*List the reports of a team\./m)
+  }, 60_000)
+
+  it("resolves the tsconfig paths of a Vite config with resolve.tsconfigPaths", async () => {
+    const root = await app({
+      "server/operations/reports.ts": reportsModule,
+      "server/operations/lib/reports.ts": "import { teams } from '@utils/teams'\n\nexport const listReports = (team: string) => teams.includes(team) ? [{ team, title: 'Weekly sales' }] : []\n",
+      "server/utils/teams.ts": "export const teams = ['acme']\n",
+      "tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "@utils/*": ["./server/utils/*"] } } }),
+      "vite.config.ts": appConfig({ resolve: "{ tsconfigPaths: true }" }),
+    })
+
+    const result = runBuiltCli(root, ["reports", "--help"])
+
+    expect(result.stderr).toBe("")
+    expect(result.stdout).toMatch(/^ {2}list\b.*List the reports of a team\./m)
+  }, 60_000)
 })

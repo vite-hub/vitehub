@@ -10,8 +10,8 @@ import {
   useDocumentPointerDown,
 } from "../internal/comment-outside.ts";
 import { mentionPlugin, mentionTag } from "../internal/comment-mentions.ts";
-import { displayName, writerName, writerPerson } from "../internal/comment-person.ts";
-import { commentHeading, commentTitle, deliveryAttributes, messagesSinceResolved } from "../internal/comment-status.ts";
+import { displayName, writerName, writerPerson } from "../../registry/comments/person.ts";
+import { commentHeading, commentTitle, deliveryAttributes, messagesSinceResolved } from "../../registry/comments/status.ts";
 import { injectComments } from "../internal/comments-context.ts";
 import { type CommentCan, type CommentThreadAction, defaultCommentCan } from "../headless/comments.ts";
 import { ImageGallery } from "../internal/image-gallery.ts";
@@ -349,7 +349,7 @@ const resolvedMarker = (thread: CommentThreadModel) =>
     ),
   );
 
-export { messagesSinceResolved } from "../internal/comment-status.ts";
+export { messagesSinceResolved } from "../../registry/comments/status.ts";
 
 // The thread of one pin: the comment and its replies, a reply box, Resolve or Reopen, and Close.
 // With `preview` it is the hover card of a pin: the comment, the reply count, and no controls.
