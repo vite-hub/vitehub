@@ -209,6 +209,26 @@ describe("kvRateLimitDriver", () => {
     await expect(limiter.consume(input)).resolves.toMatchObject({ allowed: false })
   })
 
+  it("frees a slot when a rejection lands during the refund's credit read", async () => {
+    const kv = fakeKV()
+    const input = { key: "user" }
+    const limiter = (storage: RateLimitKVStorage) => createRateLimiter({ driver: kvRateLimitDriver({ now: () => windowStart, storage }), limit: 1, window: "1m" })
+    const other = limiter(kv)
+    const refunding = limiter({
+      ...kv,
+      async get(key) {
+        if (key.endsWith(":rejected")) {
+          await expect(other.consume(input)).resolves.toMatchObject({ allowed: false, reason: "limited" })
+        }
+        return kv.get(key)
+      },
+    })
+
+    await expect(other.consume(input)).resolves.toMatchObject({ allowed: true })
+    await expect(refunding.refund(input)).resolves.toEqual({ status: "refunded" })
+    await expect(other.consume(input)).resolves.toMatchObject({ allowed: true })
+  })
+
   it("keeps the limit when rejected requests run at the same time", async () => {
     const kv = fakeKV()
     const limiter = createRateLimiter({ driver: kvRateLimitDriver({ now: () => windowStart, storage: kv }), limit: 2, window: "1m" })

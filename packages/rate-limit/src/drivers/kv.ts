@@ -104,17 +104,6 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
     return [undefined, generation === 0 ? window.key : `${window.key}:g:${generation}`]
   }
 
-  async function readCounts(key: string): Promise<KVOperationResult<{ count: number, refunds: number, rejected: number }>> {
-    const [[countError, count], [refundsError, refunds], [rejectedError, rejected]] = await Promise.all([
-      withKVDeadline(storage.get(key)),
-      withKVDeadline(storage.get(`${key}:refunds`)),
-      withKVDeadline(storage.get(`${key}:rejected`)),
-    ])
-    const error = countError ?? refundsError ?? rejectedError
-    if (error) return [error, undefined]
-    return [undefined, { count: storedCount(count), refunds: storedCount(refunds), rejected: storedCount(rejected) }]
-  }
-
   return {
     capabilities: {
       enforcement: "strict",
@@ -147,19 +136,24 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
       const window = fixedWindow(input, now(), prefix)
       const [keyError, key] = await counterKey(window)
       if (keyError) return [keyError, undefined]
-      const [error, counts] = await readCounts(key)
+      const [[countError, countValue], [refundsError, refunds]] = await Promise.all([
+        withKVDeadline(storage.get(key)),
+        withKVDeadline(storage.get(`${key}:refunds`)),
+      ])
+      const error = countError ?? refundsError
       if (error) return [error, undefined]
-      const used = Math.max(0, counts.count - counts.refunds)
-      return [undefined, { resetAt: counts.count ? window.resetAt : undefined, used }]
+      const count = storedCount(countValue)
+      const used = Math.max(0, count - storedCount(refunds))
+      return [undefined, { resetAt: count ? window.resetAt : undefined, used }]
     },
     async refund(input) {
       const window = fixedWindow(input, now(), prefix)
-      const [keyError, key] = await counterKey(window)
+      const [keyError, counter] = await counterKeyAndCredits(window)
       if (keyError) return [keyError, undefined]
-      const [error, counts] = await readCounts(key)
+      const [error, count] = await withKVDeadline(storage.get(counter.key))
       if (error) return [error, undefined]
-      if (counts.count - counts.refunds - counts.rejected <= 0) return [undefined, undefined]
-      const [refundError] = await withKVDeadline(storage.increment(`${key}:refunds`, input.windowMs / 1_000))
+      if (storedCount(count) - counter.refunds - counter.rejected <= 0) return [undefined, undefined]
+      const [refundError] = await withKVDeadline(storage.increment(`${counter.key}:refunds`, input.windowMs / 1_000))
       return refundError ? [refundError, undefined] : [undefined, undefined]
     },
     async reset(input) {

@@ -104,14 +104,18 @@ describe.each(targets)("Rate Limit kv driver on $name", (target) => {
       name,
       window: "1m",
     }))
-    const batch = () => Promise.all(Array.from({ length: 30 }, (_, index) => limiters[index % 3]!.consume({ key: "198.51.100.7" })))
+    const input = { key: "198.51.100.7" }
+    const batch = () => Promise.all(Array.from({ length: 30 }, (_, index) => limiters[index % 3]!.consume(input)))
     const decisions = (await Promise.all([batch(), batch()])).flat()
 
     const allowed = decisions.filter(decision => decision.allowed)
     expect(allowed).toHaveLength(10)
     expect(allowed.map(decision => decision.used).sort((a, b) => a! - b!)).toEqual(Array.from({ length: 10 }, (_, index) => index + 1))
     expect(decisions.filter(decision => !decision.allowed).every(decision => decision.reason === "limited")).toBe(true)
-    await expect(limiters[1]!.peek({ key: "198.51.100.7" })).resolves.toMatchObject({ remaining: 0, used: 60 })
+    await expect(limiters[1]!.peek(input)).resolves.toMatchObject({ remaining: 0, used: 60 })
+    await expect(limiters[0]!.refund(input)).resolves.toEqual({ status: "refunded" })
+    await expect(limiters[1]!.consume(input)).resolves.toMatchObject({ allowed: true, remaining: 0, used: 60 })
+    await expect(limiters[2]!.consume(input)).resolves.toMatchObject({ allowed: false, reason: "limited" })
   })
 
   it("expires the stored counter so the next request starts at one", async () => {
