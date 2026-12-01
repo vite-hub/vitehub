@@ -265,6 +265,41 @@ describe("DB CLI contributor", () => {
     expect(existsSync(join(rootDir, ".vitehub/database")) && (await readdir(join(rootDir, ".vitehub/database"))).some(name => name.startsWith("schema-snapshot-"))).toBe(false)
   }, 120_000)
 
+  it("keeps vitehub_ tables that the current Definitions do not declare out of the next migration", async () => {
+    const imports = "import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'"
+    const notes = "export const notes = sqliteTable('notes', { id: integer('id').primaryKey() })"
+    const threads = "export const threads = sqliteTable('vitehub_comment_threads', { id: text('id').primaryKey(), scope: text('scope').notNull() })"
+    const deliveries = (columns: string) => `export const deliveries = sqliteTable('vitehub_webhook_deliveries', { id: text('id').primaryKey()${columns} })`
+    const rootDir = await writeDrizzleProject([imports, notes, threads, deliveries(""), ""])
+    await expect(runRealDrizzleKit(rootDir)).resolves.toEqual({ exitCode: 0, stderr: "" })
+    await writeFile(join(rootDir, "schema.ts"), [
+      imports,
+      notes,
+      deliveries(", status: text('status')"),
+      "export const bookmarks = sqliteTable('bookmarks', { id: text('id').primaryKey(), url: text('url').notNull() })",
+      "",
+    ].join("\n"))
+
+    await nextSecond()
+    await expect(runRealDrizzleKit(rootDir)).resolves.toEqual({ exitCode: 0, stderr: "" })
+
+    const migrationsDir = join(rootDir, "migrations")
+    const folders = await migrationFolders(migrationsDir)
+    expect(folders).toHaveLength(2)
+    const sql = await readFile(join(migrationsDir, folders[1]!, "migration.sql"), "utf8")
+    expect(sql).toContain("CREATE TABLE `bookmarks`")
+    expect(sql).toContain("ALTER TABLE `vitehub_webhook_deliveries` ADD `status`")
+    expect(sql).not.toContain("vitehub_comment_threads")
+    const snapshot = JSON.parse(await readFile(join(migrationsDir, folders[1]!, "snapshot.json"), "utf8")) as { ddl: Array<{ entityType: string, name: string, table?: string }> }
+    expect(snapshot.ddl.filter(entity => entity.entityType === "tables").map(entity => entity.name).toSorted()).toEqual(["bookmarks", "notes", "vitehub_comment_threads", "vitehub_webhook_deliveries"])
+    expect(snapshot.ddl.filter(entity => entity.table === "vitehub_comment_threads").map(entity => entity.name).toSorted()).toContain("scope")
+
+    await nextSecond()
+    await expect(runRealDrizzleKit(rootDir)).resolves.toEqual({ exitCode: 0, stderr: "" })
+    expect(await migrationFolders(migrationsDir)).toHaveLength(2)
+    expect(existsSync(join(rootDir, ".vitehub/database")) && (await readdir(join(rootDir, ".vitehub/database"))).length).toBeFalsy()
+  }, 120_000)
+
   it("rejects --schema-snapshot without --custom", async () => {
     const rootDir = await writeDrizzleProject(["export {}", ""])
 

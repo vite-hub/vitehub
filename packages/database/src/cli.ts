@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs"
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { createRequire, findPackageJSON } from "node:module"
 import { pathToFileURL } from "node:url"
 
@@ -8,6 +8,7 @@ import type { ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "./type
 import type { ViteHubCliContributor as SharedViteHubCliContributor, ViteHubCliSeed, ViteHubCliSeedOptions } from "@vite-hub/internal/cli"
 import type { AdoptedMigration, MigrationPlan, MigrationPlanResult } from "./internal/migration-plan.ts"
 import type { SqliteSnapshot } from "./internal/snapshot-uniques.ts"
+import type { SnapshotEntity } from "./internal/owned-tables.ts"
 
 import { dirname, isAbsolute, join, relative, resolve } from "pathe"
 
@@ -22,6 +23,7 @@ import { resolveLocalSqlitePath } from "./runtime/local-path.ts"
 import { runsOnPglite } from "./runtime/postgres-env.ts"
 import { readOldMigrationsLayout } from "./internal/migrations-layout.ts"
 import { addStatementBreakpoints, isNoTransactionMigration, migrationParts, splitSqlStatements } from "./internal/migration-sql.ts"
+import { selectKeptTables, withKeptTables, withoutKeptTables } from "./internal/owned-tables.ts"
 
 import type { OldMigrationsLayout } from "./internal/migrations-layout.ts"
 
@@ -761,7 +763,21 @@ async function runDrizzleKit(
       await recordConvertedUniques(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), database: run.database.name, migrationsDir, projectRoot })
     }
     const foldersBefore = feature === "generate" && migrationsDir ? await listMigrationFolders(migrationsDir) : []
-    const result = await runDrizzleKitWithConfig(feature, args, context, { bin: drizzleKitBin, configFile: toConfigPath(projectRoot, configFile), database: run.database?.name ?? "default", projectRoot })
+    const kept = feature === "generate" && migrationsDir
+      ? await isolateKeptTables(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), migrationsDir, projectRoot })
+      : undefined
+    let result: number
+    try {
+      result = await runDrizzleKitWithConfig(feature, args, context, { bin: drizzleKitBin, configFile: kept?.configFile ?? toConfigPath(projectRoot, configFile), database: run.database?.name ?? "default", projectRoot })
+      if (kept && migrationsDir && result === 0) {
+        for (const folder of await listMigrationFolders(kept.out)) {
+          if (!foldersBefore.includes(folder)) await cp(join(kept.out, folder), join(migrationsDir, folder), { recursive: true })
+        }
+      }
+    }
+    finally {
+      if (kept) await rm(kept.dir, { force: true, recursive: true })
+    }
     if (result !== 0) return result
     if (feature === "generate" && migrationsDir) {
       const { orderGeneratedMigrations } = await import("./internal/contributed-migrations.ts")
@@ -777,6 +793,11 @@ async function runDrizzleKit(
       const folder = (await listMigrationFolders(migrationsDir)).find(name => !foldersBefore.includes(name))
       const snapshot = await writeSchemaSnapshot(context, { bin: drizzleKitBin, configFile: resolve(projectRoot, configFile), folder, migrationsDir, projectRoot })
       if (snapshot !== 0) return snapshot
+    }
+    if (kept && migrationsDir) {
+      await restoreKeptTables(migrationsDir, foldersBefore, kept.tables)
+      const names = kept.tables.flatMap(entity => entity.entityType === "tables" && entity.name ? [`"${entity.name}"`] : [])
+      context.stdout.write(`[vitehub] Database "${run.database?.name ?? "default"}": kept the ViteHub ${names.length === 1 ? "table" : "tables"} ${names.join(", ")} out of the schema diff, because the Database Definitions do not declare ${names.length === 1 ? "it" : "them"}.\n`)
     }
     if (feature === "generate" && migrationsDir && run.database) {
       // Contributed SQL goes after the migrations that Drizzle Kit just wrote, so their order never changes.
@@ -1174,6 +1195,48 @@ async function writeSchemaSnapshot(
   const copied = JSON.parse(await readFile(target, "utf8")) as { id: string, prevIds: string[] }
   await writeFile(target, JSON.stringify({ ...current, id: copied.id, prevIds: copied.prevIds }, null, 2))
   return 0
+}
+
+interface KeptTables {
+  configFile: string
+  dir: string
+  out: string
+  tables: SnapshotEntity[]
+}
+
+async function isolateKeptTables(
+  context: ViteHubCliContext,
+  { bin, configFile, migrationsDir, projectRoot }: { bin: string, configFile: string, migrationsDir: string, projectRoot: string },
+): Promise<KeptTables | undefined> {
+  const newest = (await listMigrationFolders(migrationsDir)).sort().reverse().map(folder => join(migrationsDir, folder, "snapshot.json")).find(existsSync)
+  if (!newest) return
+  const previous = (JSON.parse(await readFile(newest, "utf8")) as { ddl?: unknown }).ddl
+  if (!Array.isArray(previous) || !selectKeptTables(previous as SnapshotEntity[], []).length) return
+  const current = await readSchemaSnapshot(context, { bin, configFile, projectRoot })
+  if (current === undefined) return
+  const tables = selectKeptTables(previous as SnapshotEntity[], Array.isArray(current?.ddl) ? current.ddl as SnapshotEntity[] : [])
+  if (!tables.length) return
+  const dir = await mkdtemp(resolve(projectRoot, ".vitehub/database/kept-tables-"))
+  const out = join(dir, "out")
+  await cp(migrationsDir, out, { recursive: true })
+  for (const folder of await listMigrationFolders(out)) {
+    const file = join(out, folder, "snapshot.json")
+    if (!existsSync(file)) continue
+    const snapshot = JSON.parse(await readFile(file, "utf8")) as { ddl?: unknown }
+    if (Array.isArray(snapshot.ddl)) await writeFile(file, JSON.stringify({ ...snapshot, ddl: withoutKeptTables(snapshot.ddl as SnapshotEntity[], tables) }, null, 2))
+  }
+  const config = join(dir, "drizzle.config.ts")
+  await writeFile(config, `import config from ${JSON.stringify(configFile)}\n\nexport default { ...config, out: ${JSON.stringify(out)} }\n`)
+  return { configFile: config, dir, out, tables }
+}
+
+async function restoreKeptTables(migrationsDir: string, foldersBefore: readonly string[], tables: readonly SnapshotEntity[]): Promise<void> {
+  for (const folder of await listMigrationFolders(migrationsDir)) {
+    const file = join(migrationsDir, folder, "snapshot.json")
+    if (foldersBefore.includes(folder) || !existsSync(file)) continue
+    const snapshot = JSON.parse(await readFile(file, "utf8")) as { ddl?: unknown }
+    if (Array.isArray(snapshot.ddl)) await writeFile(file, JSON.stringify({ ...snapshot, ddl: withKeptTables(snapshot.ddl as SnapshotEntity[], tables) }, null, 2))
+  }
 }
 
 /** Reports whether the newest snapshot of a SQLite folder lists a `.unique()` column of Drizzle Kit 0.x as an index. */

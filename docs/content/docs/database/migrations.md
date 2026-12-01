@@ -108,6 +108,10 @@ pnpm vitehub database generate --hints '[{"type":"rename","kind":"column","from"
 
 `--hints` takes Drizzle Kit's hints array, and `--hints-file <file>` reads it from a file. SQLite ids also start with `public`. ViteHub never picks an answer.
 
+### Tables that ViteHub owns
+
+ViteHub packages name their tables `vitehub_<name>`, and some create them with their own SQL, such as the sends of [Comments](/docs/comments/send). When the newest `snapshot.json` has a `vitehub_` table that your Definitions do not declare, `generate` keeps it out of the diff: it writes no `DROP` or `ALTER` for it, and does not offer it as the old name of a rename. The new `snapshot.json` still lists the table. To remove such a table, write the `DROP TABLE` in a `--custom` migration.
+
 ### Upgrade to Drizzle 1.0
 
 Install `drizzle-orm@1.0.0-rc.6` and `drizzle-kit@1.0.0-rc.6`. Four things change:
