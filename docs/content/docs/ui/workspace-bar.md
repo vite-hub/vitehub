@@ -8,7 +8,7 @@ icon: i-lucide-panel-top
 
 `WorkspaceBar` is the 44px bar over a live workspace. It holds the sidebar button, the examples menu, a step label, the run state, and the actions. Three parts go with it: `WorkspaceSidebar`, a panel that opens over the workspace; `WorkspaceExamples`, the examples menu; and `WorkspaceStart`, the examples as cards on a first visit. [`Workspace`](/docs/ui/workspace) puts them together for you.
 
-::example{name="WorkspaceBarExample" height=20}
+::example{name="WorkspaceBarExample" kit height=20}
 ::
 
 ## Installation
@@ -58,21 +58,21 @@ const sidebar = ref(false);
 
 `WorkspaceExamples` lists the examples under the heading of their `group` and checks the open one. Examples without a group come first. A pick emits `update:modelValue` and does not open the example, so the page can ask first when the reader has edits. A share link keeps the id of the example under its `template` key, so older links still open.
 
-::example{name="WorkspaceExamplesExample" height=26}
+::example{name="WorkspaceExamplesExample" kit height=26}
 ::
 
 ### Sidebar
 
 `WorkspaceSidebar` opens from the sidebar button of the bar. Give the bar the same id in `sidebar-id`. Reset, Download, and Copy link sit at the bottom. Set `actions` to show fewer of them, or use the `footer` slot. The classes `vh-ws-sidebar-heading` and `vh-ws-sidebar-link` style a heading and a link in the panel.
 
-::example{name="WorkspaceSidebarExample" height=22}
+::example{name="WorkspaceSidebarExample" kit height=22}
 ::
 
 ### Start screen
 
 `WorkspaceStart` shows the examples as cards over the workspace. Show it only on a first visit without a share link, so a link opens its files at once. In `Workspace`, set `start` and it does this for you.
 
-::example{name="WorkspaceStartExample" height=26}
+::example{name="WorkspaceStartExample" kit height=26}
 ::
 
 ## Accessibility
