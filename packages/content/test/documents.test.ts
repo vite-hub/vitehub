@@ -115,6 +115,19 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect((await notes.get("later", { ref: "draft" }))!.body).toBe("Intro\n---\nMore\n")
   })
 
+  it("renders a body that starts with --- with only the author's thematic break", async () => {
+    const workspace = await historyWorkspace()
+    const content = defineContent({ workspace, collections: { notes: documents({ path: "notes/*.md", fields: { summary: optional(v.string()) } }) }, logger: false })
+    cleanup.push(() => content.dispose())
+    const notes = content.collection("notes")
+    await notes.save("rule", { data: {}, body: "---\n\n# Rule\n" })
+    const rule = (await notes.get("rule", { ref: "draft" }))!
+    expect((rule.nodes ?? []).map(node => Array.isArray(node) ? node[0] : node).filter(tag => tag === "hr" || tag === "h1")).toEqual(["hr", "h1"])
+    const html = await renderContentHtml(rule)
+    expect(html.match(/<hr\b/g)).toHaveLength(1)
+    expect(html).toMatch(/<h1\b[^>]*>Rule<\/h1>/)
+  })
+
   it("parses the selected file like a path read and reuses nodes for its digest", async () => {
     const workspace = await historyWorkspace()
     const post = vi.fn()

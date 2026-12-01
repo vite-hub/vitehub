@@ -935,6 +935,14 @@ export function parseDocumentFile(text: string, format: ContentFormat = "markdow
 }
 
 /**
+ * Comark reads an empty frontmatter block (`---` then `---`) as two thematic breaks. Give the block an empty mapping
+ * before Comark parses the file, so the page shows only the body.
+ */
+export function withComarkFrontmatter(text: string): string {
+  return text.replace(/^(﻿?---)(\r?\n)(---[ \t]*(?:\r?\n|$))/, "$1$2{}$2$3")
+}
+
+/**
  * Serialize fields and body in the file's format. Markdown without fields is the body alone. JSON is indented by two
  * spaces and YAML uses block style, so every field change is its own line in a diff.
  */

@@ -1,10 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
 import { comarkContent, memory } from "comark-content"
-import type { CacheDriver, ContentGetOptions, ContentOptions, JsonSchema, ParsedSource, Source as ComarkContentSource } from "comark-content"
+import type { CacheDriver, ContentGetOptions, ContentOptions, ContentPlugin, JsonSchema, ParsedSource, Source as ComarkContentSource } from "comark-content"
 import { useSource } from "@vite-hub/source"
 import type { Source, SourceItem, SourceName, SourceRevision } from "@vite-hub/source"
 
+import { withComarkFrontmatter } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { withContentSnapshot } from "./snapshots.ts"
 
@@ -431,6 +432,20 @@ export function contentSource(input: ContentSourceInput, options: ContentSourceO
   return source
 }
 
+const markdownExtensions = new Set([".md", ".markdown"])
+const markdownFrontmatter: ContentPlugin = {
+  name: "vitehub:markdown-frontmatter",
+  setup(context) {
+    const addParser = context.addParser.bind(context)
+    context.addParser = (extensions, parse) => addParser(extensions, extensions.some(extension => markdownExtensions.has(extension))
+      ? ctx => parse({ ...ctx, async read() {
+          const text = await ctx.read()
+          return typeof text === "string" ? withComarkFrontmatter(text) : text
+        } })
+      : parse)
+  },
+}
+
 /**
  * Create the Comark instance of one Source. With `snapshot`, the instance hydrates from the build-time snapshot on its
  * first read and keeps the Source as its origin. With `commits`, the instance serves one commit of a Source definition
@@ -444,7 +459,7 @@ export function createContentInstance(name: string, input: ContentSourceInput, o
   options = {
     ...options,
     cache,
-    plugins: options.plugins?.map(plugin => plugin && ({
+    plugins: [markdownFrontmatter, ...options.plugins ?? []].map(plugin => plugin && ({
       ...plugin,
       setup(context) {
         const methods = plugin.setup?.(context)
