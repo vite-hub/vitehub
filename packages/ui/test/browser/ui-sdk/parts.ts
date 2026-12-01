@@ -1,3 +1,4 @@
+import { Files } from "@lucide/vue";
 import { createCommentsClient, type CommentThread as CommentThreadModel, type CommentUser } from "@vite-hub/comments/client";
 import { createMemoryTransport } from "@vite-hub/comments/testing";
 import { defineConnect } from "@vite-hub/web-container/connect";
@@ -139,7 +140,7 @@ export const Parts: Component = defineComponent({
         defaultOpen: true,
         run: { events: [], id: "run-1", startTime: "2026-11-16T00:00:00.000Z", status: "completed", steps: [{ events: [], id: "step-1", name: "Fetch", startTime: "2026-11-16T00:00:00.000Z", status: "completed", type: "step" }] },
       })),
-      section("AgentSession", () => h("div", { style: "height: 320px" }, h(AgentSession, { surfaces: [{ icon: "i-lucide-files", id: "workspace", label: "Workspace" }], title: "Session" }))),
+      section("AgentSession", () => h("div", { style: "height: 320px" }, h(AgentSession, { surfaces: [{ icon: Files, id: "workspace", label: "Workspace" }], title: "Session" }))),
       section("CommentThread", () => h(CommentThread, { thread, user: ana, onResolve: () => record("thread:resolve") })),
       section("CommentPanel", () => h(CommentPanel, { client: commentsClient, subject: pricing })),
       section("CommentSelectionBar", () => h("div", { style: "padding-top: 48px" }, h(CommentSelectionBar, { suggest: true, onComment: () => record("selection:comment") }))),

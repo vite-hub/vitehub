@@ -59,6 +59,30 @@ export interface LocalPostgresDatabase<TRelations extends AnyRelations> {
   get: () => PostgresDrizzle<TRelations>
 }
 
+type OpenClient = Pick<PostgresDriverClient<AnyRelations>, "end">
+
+const sharedClients = new Set<OpenClient>()
+const closingClients = new WeakMap<OpenClient, Promise<void>>()
+
+function endSharedClient(client: OpenClient): Promise<void> {
+  let closing = closingClients.get(client)
+  if (!closing) {
+    closing = (async () => client.end())()
+      .then(() => {}, (error: unknown) => console.error("[vitehub] Failed to close a Postgres client.", error))
+      .finally(() => sharedClients.delete(client))
+    closingClients.set(client, closing)
+  }
+  return closing
+}
+
+/**
+ * Ends every Postgres client that this process opened outside a Cloudflare request: the Default and Named Databases,
+ * their read replicas, and clients that a new URL replaced. It opens no client. The Node server calls it when it stops.
+ */
+export function closePostgresClients(): Promise<void> {
+  return Promise.all([...sharedClients].map(endSharedClient)).then(() => {})
+}
+
 function readHyperdriveConnectionString(binding: unknown) {
   if (!binding || Object(binding) !== binding) return
   const connectionString: unknown = Reflect.get(Object(binding), "connectionString")
@@ -154,8 +178,8 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
     if (sharedInstance?.key === connection.key) return sharedInstance.db
     const previous = sharedInstance
     sharedInstance = createInstance(connection, false)
-    // end() lets queries that already started finish before it closes the superseded pools.
-    for (const client of previous?.clients ?? []) void client.end()
+    for (const client of sharedInstance.clients) sharedClients.add(client)
+    for (const client of previous?.clients ?? []) void endSharedClient(client)
     return sharedInstance.db
   }
 
