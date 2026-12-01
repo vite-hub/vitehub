@@ -73,7 +73,9 @@ function storedCount(value: unknown): number {
 /**
  * Counts fixed windows in a KV store with one atomic `increment` for each request. Every server process that uses the
  * same store shares the counters. Rejected requests also increment the counter. KV has no atomic decrement, so
- * `refund()` increments a second counter, and `consume()` reads it only when the first counter passes the limit.
+ * `refund()` increments a `:refunds` counter and a rejected request increments a `:rejected` counter. `consume()` reads
+ * both before its own increment and admits a request only when `count - refunds - rejected` stays within the limit, so a
+ * rejection does not hold a slot. Credits that land later belong to later requests and must not admit this one.
  */
 export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimitDriver {
   if (!isStorage(options?.storage)) {
@@ -83,21 +85,23 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
   const now = options.now ?? Date.now
   const prefix = options.namespace ? `rate-limit-deployment:${keySegment(options.namespace)}` : "rate-limit"
 
+  async function counterKeyAndCredits(window: FixedWindow): Promise<KVOperationResult<{ key: string, refunds: number, rejected: number }>> {
+    const [error, key] = await counterKey(window)
+    if (error) return [error, undefined]
+    const [[refundsError, refunds], [rejectedError, rejected]] = await Promise.all([
+      withKVDeadline(storage.get(`${key}:refunds`)),
+      withKVDeadline(storage.get(`${key}:rejected`)),
+    ])
+    const readError = refundsError ?? rejectedError
+    if (readError) return [readError, undefined]
+    return [undefined, { key, refunds: storedCount(refunds), rejected: storedCount(rejected) }]
+  }
+
   async function counterKey(window: FixedWindow): Promise<KVOperationResult<string>> {
     const [error, value] = await withKVDeadline(storage.get(`${window.key}:generation`))
     if (error) return [error, undefined]
     const generation = storedCount(value)
     return [undefined, generation === 0 ? window.key : `${window.key}:g:${generation}`]
-  }
-
-  async function readCounts(key: string): Promise<KVOperationResult<{ count: number, refunds: number }>> {
-    const [[countError, count], [refundsError, refunds]] = await Promise.all([
-      withKVDeadline(storage.get(key)),
-      withKVDeadline(storage.get(`${key}:refunds`)),
-    ])
-    const error = countError ?? refundsError
-    if (error) return [error, undefined]
-    return [undefined, { count: storedCount(count), refunds: storedCount(refunds) }]
   }
 
   return {
@@ -109,17 +113,14 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
     async consume(input) {
       const timestamp = now()
       const window = fixedWindow(input, timestamp, prefix)
-      const [keyError, key] = await counterKey(window)
+      const [keyError, counter] = await counterKeyAndCredits(window)
       if (keyError) return [keyError, undefined]
-      const [error, count] = await withKVDeadline(storage.increment(key, input.windowMs / 1_000))
+      const [error, count] = await withKVDeadline(storage.increment(counter.key, input.windowMs / 1_000))
       if (error) return [error, undefined]
-      let used = count
-      if (count > input.limit) {
-        const [refundsError, refunds] = await withKVDeadline(storage.get(`${key}:refunds`))
-        if (refundsError) return [refundsError, undefined]
-        used = Math.max(0, count - storedCount(refunds))
-      }
-      if (used > input.limit) {
+      const used = Math.max(0, count - counter.refunds)
+      const admitted = Math.max(0, used - counter.rejected)
+      if (admitted > input.limit) {
+        await withKVDeadline(storage.increment(`${counter.key}:rejected`, input.windowMs / 1_000))
         return [undefined, {
           allowed: false,
           remaining: 0,
@@ -128,26 +129,31 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
           used,
         }]
       }
-      return [undefined, { allowed: true, remaining: input.limit - used, resetAt: window.resetAt, used }]
+      return [undefined, { allowed: true, remaining: input.limit - admitted, resetAt: window.resetAt, used }]
     },
     name: "kv",
     async peek(input) {
       const window = fixedWindow(input, now(), prefix)
       const [keyError, key] = await counterKey(window)
       if (keyError) return [keyError, undefined]
-      const [error, counts] = await readCounts(key)
+      const [[countError, countValue], [refundsError, refunds]] = await Promise.all([
+        withKVDeadline(storage.get(key)),
+        withKVDeadline(storage.get(`${key}:refunds`)),
+      ])
+      const error = countError ?? refundsError
       if (error) return [error, undefined]
-      const used = Math.max(0, counts.count - counts.refunds)
-      return [undefined, { resetAt: counts.count ? window.resetAt : undefined, used }]
+      const count = storedCount(countValue)
+      const used = Math.max(0, count - storedCount(refunds))
+      return [undefined, { resetAt: count ? window.resetAt : undefined, used }]
     },
     async refund(input) {
       const window = fixedWindow(input, now(), prefix)
-      const [keyError, key] = await counterKey(window)
+      const [keyError, counter] = await counterKeyAndCredits(window)
       if (keyError) return [keyError, undefined]
-      const [error, counts] = await readCounts(key)
+      const [error, count] = await withKVDeadline(storage.get(counter.key))
       if (error) return [error, undefined]
-      if (counts.count <= counts.refunds) return [undefined, undefined]
-      const [refundError] = await withKVDeadline(storage.increment(`${key}:refunds`, input.windowMs / 1_000))
+      if (storedCount(count) - counter.refunds - counter.rejected <= 0) return [undefined, undefined]
+      const [refundError] = await withKVDeadline(storage.increment(`${counter.key}:refunds`, input.windowMs / 1_000))
       return refundError ? [refundError, undefined] : [undefined, undefined]
     },
     async reset(input) {

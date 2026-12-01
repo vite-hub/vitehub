@@ -613,7 +613,10 @@ The app is deployed, and it serves production, but a `deploy.check` path did not
 
 ### `SETUP_DEPLOY_HOST_UNSUPPORTED`
 
-The host is `node`. Start the server in `.output` yourself. The command exits with `3`.
+`vitehub deploy` exits with `3` when the host is `node` or when it cannot determine the host from the project config.
+
+- **Node:** A production build writes `.output/Dockerfile` by default. Build the image with `docker build -t <name> .output`, then start the container with `docker run` as shown in the Dockerfile. Or run `node .output/server/index.mjs` directly. Once the server is reachable at its public URL, run `vitehub apps link <url>` to link the app in the Console. To use `vitehub deploy` instead, set `host` in `vitehub()` to `cloudflare`, `vercel`, `netlify`, or `deno`.
+- **Unresolved host:** Run `vitehub deploy --host <host>` with your intended provider: `cloudflare`, `vercel`, `netlify`, or `deno`.
 
 ### `SETUP_DEPLOY_CREDENTIALS_MISSING`
 
