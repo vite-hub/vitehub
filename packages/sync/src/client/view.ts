@@ -4,7 +4,7 @@ import { provisionalAccount } from "./account.ts"
 import { SyncError } from "./types.ts"
 
 import type { SyncErrorCode, SyncKey, SyncMutation, SyncMutationResult, SyncPullResponse, SyncRow, SyncValues, SyncWireError } from "../protocol.ts"
-import type { SyncMeta, SyncNewWrite, SyncQueuedWrite, SyncStorageChange } from "./storage.ts"
+import type { SyncKeySource, SyncMeta, SyncNewWrite, SyncQueuedWrite, SyncStorageChange } from "./storage.ts"
 import type { SyncClientErrorCode, SyncLocal } from "./types.ts"
 
 const wireCodes = {
@@ -25,9 +25,27 @@ function isWireCode(code: unknown): code is SyncErrorCode {
   return typeof code === "string" && Object.hasOwn(wireCodes, code)
 }
 
-/** The primary key column. Before the first pull it is not known yet, and `id` is the likely name. */
-function keyColumnOf(meta: SyncMeta | undefined): string {
-  return meta?.key ?? "id"
+/** The primary key column. Before the first pull it is not known. */
+function keyColumnOf(meta: SyncMeta | undefined): string | undefined {
+  return meta?.key
+}
+
+function resolvedKey(source: SyncKeySource, column: string): SyncKey {
+  const given = source.value[column]
+  return typeof given === "string" && given ? given : source.id
+}
+
+function keySourceOf(write: SyncNewWrite): SyncKeySource | undefined {
+  if (write.op === "insert" && write.unkeyed) return { id: write.id, value: write.value }
+  if (write.op === "update" || write.op === "delete") return write.keySource
+}
+
+function keyedWrite<TWrite extends SyncNewWrite>(write: TWrite, column: string | undefined): TWrite {
+  const source = column === undefined ? undefined : keySourceOf(write)
+  if (!source || column === undefined) return write
+  const keyed: TWrite = { ...write, key: resolvedKey(source, column) }
+  Reflect.deleteProperty(keyed, write.op === "insert" ? "unkeyed" : "keySource")
+  return keyed
 }
 
 /** The subset without `undefined` values, so `{ issueId: undefined }` is the whole table. */
@@ -83,7 +101,8 @@ function generationOf(value: { account: string, scope: { id: string }, version: 
 
 /** The row of an insert on the wire: the single scope values, then the caller's value, then the key. */
 function wireRow(write: Extract<SyncNewWrite, { op: "insert" }>, meta: SyncMeta | undefined): SyncRow {
-  return { ...singleValues(meta?.scope.values), ...write.value, [keyColumnOf(meta)]: write.key }
+  const column = keyColumnOf(meta)
+  return { ...singleValues(meta?.scope.values), ...write.value, ...(column === undefined ? {} : { [column]: write.key }) }
 }
 
 /**
@@ -91,7 +110,8 @@ function wireRow(write: Extract<SyncNewWrite, { op: "insert" }>, meta: SyncMeta 
  * key. The defaults stay out of the wire, so the server fills its own.
  */
 function insertedRow(value: SyncRow, key: SyncKey, meta: SyncMeta | undefined, where: SyncValues): SyncRow {
-  return { ...meta?.defaults, ...where, ...singleValues(meta?.scope.values), ...value, [keyColumnOf(meta)]: key }
+  const column = keyColumnOf(meta)
+  return { ...meta?.defaults, ...where, ...singleValues(meta?.scope.values), ...(column === undefined ? { id: key } : {}), ...value, ...(column === undefined ? {} : { [column]: key }) }
 }
 
 /**
@@ -113,8 +133,8 @@ interface SyncViewPage {
    * `local.sync()`. An optimistic function that runs again so does not read its own earlier change.
    */
   get: (name: string, key: SyncKey) => SyncRow | undefined
-  /** The primary key column of the rows of `name`. */
-  key: (name: string) => string
+  /** The primary key column of the rows of `name`, once an open store of `name` pulled. */
+  key: (name: string) => string | undefined
 }
 
 /** What `buildView` needs besides the rows and the writes. */
@@ -201,15 +221,15 @@ function buildView(confirmed: ReadonlyMap<SyncKey, SyncRow>, writes: readonly Sy
   for (const write of writes) {
     if (!(context.active ? context.active(write) : isActive(write, account))) continue
     if (write.op !== "action") {
-      apply(write)
+      apply(keyedWrite(write, meta?.key))
       continue
     }
     const optimistic = context.actions.get(write.name)
     if (!optimistic) continue
     let inserted = 0
     let open = true
-    const keyOf = (value: SyncRow, column: string) => {
-      const given = value[column]
+    const keyOf = (value: SyncRow, column: string | undefined) => {
+      const given = column === undefined ? undefined : value[column]
       return typeof given === "string" && given ? given : actionKey(write.id, inserted++)
     }
     const handed = context.handed?.has(write.id) ?? false
@@ -233,9 +253,9 @@ function buildView(confirmed: ReadonlyMap<SyncKey, SyncRow>, writes: readonly Sy
       const made: SyncLocal<SyncRow> = {
         get,
         insert(value) {
-          const column = context.page?.key(name) ?? "id"
+          const column = context.page?.key(name)
           const key = keyOf(value, column)
-          if (record({ op: "insert", key, value })) changed.set(key, { ...value, [column]: key })
+          if (record({ op: "insert", key, value })) changed.set(key, column === undefined ? { ...value } : { ...value, [column]: key })
           return key
         },
         update(key, patch) {
@@ -297,6 +317,7 @@ function linkWrites(view: SyncView, writes: readonly SyncLinkedWrite[], where: S
 
 /** The mutation that goes on the wire for a queued write. */
 function toMutation(write: SyncNewWrite, meta: SyncMeta | undefined): SyncMutation {
+  write = keyedWrite(write, meta?.key)
   if (write.op === "insert") return { id: write.id, op: "insert", value: wireRow(write, meta) }
   if (write.op === "update") return { id: write.id, op: "update", key: write.key, patch: write.patch }
   if (write.op === "action") return { id: write.id, op: "action", name: write.name, args: write.args }
@@ -309,7 +330,10 @@ function toMutation(write: SyncNewWrite, meta: SyncMeta | undefined): SyncMutati
  */
 function pullChange(meta: SyncMeta | undefined, pull: SyncPullResponse, writes: readonly SyncQueuedWrite[], claimant?: string | null): SyncStorageChange {
   const provisional = claimant ? provisionalAccount(claimant) : null
-  const update = writes.filter(write => write.account === null).map(write => ({ ...write, account: pull.account }))
+  const update = writes.flatMap((write) => {
+    const next = keyedWrite(write.account === null ? { ...write, account: pull.account } : write, pull.key)
+    return next === write ? [] : [next]
+  })
   const seqs = provisional ? writes.filter(write => write.account === provisional).map(write => write.seq) : []
   // A page of a snapshot says where the next one starts. Other pulls, such as the one in a push answer, keep it.
   const after = pull.after !== undefined ? pull.after ?? undefined : pull.reset ? undefined : meta?.after
@@ -411,5 +435,5 @@ function toWireError(error: SyncError): SyncWireError {
   return { code, message: error.message, ...(error.issues ? { issues: error.issues } : {}) }
 }
 
-export { buildView, cleanWhere, clientError, generationOf, insertedRow, isActive, isOwnFailure, isPull, keyColumnOf, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readError, singleValues, toMutation, toWireError, whereKey }
+export { buildView, cleanWhere, clientError, generationOf, insertedRow, isActive, isOwnFailure, isPull, keyColumnOf, keyedWrite, keySourceOf, linkWrite, linkWrites, mergeTarget, pullChange, pushChange, readError, resolvedKey, singleValues, toMutation, toWireError, whereKey }
 export type { SyncLinkedWrite, SyncView, SyncViewContext, SyncViewPage }
