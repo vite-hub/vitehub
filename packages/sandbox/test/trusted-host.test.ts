@@ -436,7 +436,7 @@ describe("createTrustedHostRuntime", () => {
       await writeFile(join(session.cwd, "README.md"), "auth\n");
       const started = performance.now();
       await expect(session.exec("cat", [], { timeout: 3_000 })).resolves.toMatchObject({ code: 0, stdout: "" });
-      await expect(session.exec("rg", ["auth"], { timeout: 3_000 })).resolves.toMatchObject({ code: 0, stdout: "README.md:auth\n" });
+      await expect(session.exec("grep", ["-r", "auth", "."], { timeout: 3_000 })).resolves.toMatchObject({ code: 0, stdout: "./README.md:auth\n" });
       await expect(session.exec("wc", ["-l"], { timeout: 3_000 })).resolves.toMatchObject({ code: 0, stdout: expect.stringMatching(/^\s*0\n$/) });
       expect(performance.now() - started).toBeLessThan(1_000);
 
