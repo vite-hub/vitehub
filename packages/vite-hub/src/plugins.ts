@@ -66,7 +66,7 @@ import { cloudflareShSyntaxPlugin } from "./cloudflare-sh-syntax.ts"
 import { cloudflareRedirectsFileVitePlugin } from "./cloudflare-redirects-vite.ts"
 import { cloudflareEntryExportsModule } from "./cloudflare-entry-exports.ts"
 import { unavailableServicesPlugin } from "./unavailable-services.ts"
-import { operationsCheckPlugin } from "./operations-check.ts"
+import { appOperationsPlugin } from "./app-operations.ts"
 import { setupDevPlugin } from "./setup-dev.ts"
 import { consoleDeploymentEnv, consoleInvocationRootPlugin, consoleVitePlugin, resolveConsoleOptions, type ConsoleOptions } from "./console/vite.ts"
 import { cloudflareExportConditions, type ViteHubHost } from "./deployment.ts"
@@ -1802,7 +1802,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   } satisfies Record<string, false | string>
 
   plugins.push(setupDevPlugin())
-  plugins.push(operationsCheckPlugin())
+  plugins.push(appOperationsPlugin())
   if (configuredConsole || devOperationsOnly) {
     const invocationRootState = {}
     const consolePlugin = consoleVitePlugin({
