@@ -3,7 +3,7 @@ import { runtimeErrorDiagnostics } from "@vite-hub/runtime/internal/error-diagno
 
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { isQueueError, normalizePublicQueueIdentifier } from "../errors.ts"
-import { getQueueRuntimeConfig, getQueueRuntimeJobStore, listQueueDefinitionNames } from "../internal/runtime/state.ts"
+import { getQueueRuntimeConfig, getQueueRuntimeJobStore, getQueueRuntimeJobWorkers, listQueueDefinitionNames } from "../internal/runtime/state.ts"
 import { dynamicQueue } from "./client.ts"
 
 import type { LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, QueueJobStore } from "../providers/local.ts"
@@ -24,6 +24,8 @@ export interface QueueListResult {
   storage?: { base: string, deadLimit: number, durability: LocalQueueStatus["durability"] }
   /** `dead`, `pending`, and `running` are job counts of the local and postgres providers. Hosted providers do not report a backlog. */
   queues: Array<{ dead?: number, name: string, pending?: number, running?: number }>
+  /** The postgres provider only: whether this server process runs jobs. `QUEUE_WORKERS=false` sets it to `false`. */
+  workers?: boolean
 }
 
 export interface QueueJobsListInput {
@@ -95,11 +97,13 @@ export async function listQueues(): Promise<QueueListResult> {
       : await (await import("../internal/runtime/local-client.ts")).getLocalQueueStatus(config)
     if (status) {
       const empty = { dead: 0, pending: 0, running: 0 }
+      const workers = config.driver === "postgres" ? getQueueRuntimeJobWorkers() : undefined
       return {
         provider: config.driver,
         ...(config.driver === "local" && config.rules && config.rules !== "local" ? { rules: config.rules } : {}),
         queues: names.map(name => ({ name, ...empty, ...status.queues[name] })),
         storage: { base: status.base, deadLimit: status.deadLimit, durability: status.durability },
+        ...(workers === undefined ? {} : { workers }),
       }
     }
   }

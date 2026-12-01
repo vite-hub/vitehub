@@ -104,3 +104,29 @@ it("does not publish a connection whose resolution was pending when shutdown beg
   }
   expect(created).toHaveLength(1)
 })
+
+it.each([
+  { started: true, workers: undefined },
+  { started: true, workers: "true" },
+  { started: false, workers: "false" },
+  { started: false, workers: " FALSE " },
+])("starts the workers with QUEUE_WORKERS=$workers: $started", async ({ started, workers }) => {
+  vi.stubEnv("QUEUE_WORKERS", workers)
+  const info = vi.spyOn(console, "info").mockImplementation(() => {})
+  const config = { driver: "postgres" } as const
+  setQueueRuntimeRegistry({ jobs: async () => ({ handler() {} }) })
+  setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
+  startPostgresQueue(config)
+  await createPostgresQueueRuntimeClient({ ...config, queue: "jobs" })
+  expect(created).toHaveLength(1)
+  expect(created[0]!.start).toHaveBeenCalledTimes(started ? 1 : 0)
+  expect(info).toHaveBeenCalledWith(expect.stringContaining(started ? "Every instance of the app takes jobs from it." : "with workers: false"))
+  expect((await dynamicQueue.send("jobs", "sent"))[0]).toBeUndefined()
+  expect(created[0]!.enqueue).toHaveBeenCalledWith("jobs", [expect.objectContaining({ payload: "sent" })])
+})
+
+it("fails at start on a QUEUE_WORKERS that is not true or false", () => {
+  vi.stubEnv("QUEUE_WORKERS", "no")
+  expect(() => startPostgresQueue({ driver: "postgres" })).toThrow(expect.objectContaining({ code: "QUEUE_WORKERS_INVALID" }))
+  expect(created).toHaveLength(0)
+})

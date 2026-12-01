@@ -148,6 +148,7 @@ export default defineConfig({
 - The first server creates the table and its indexes under `pg_advisory_xact_lock`, so servers that start at the same time do not race.
 - Workers claim jobs with `UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED)`. A send wakes the workers with `NOTIFY`. Without it, each worker checks every second.
 - A claim holds a job for 30 seconds, and a running handler renews it. When a process stops during a handler, another instance runs the job again with the next attempt number after the claim ends.
+- Set `QUEUE_WORKERS=false` on a server process that must send jobs but not run them, such as a web server. The same build then runs as a web server or as a worker. Workers run by default. The startup log and `vitehub queue list` show `workers: false`. Another value than `true` or `false` stops the server with `QUEUE_WORKERS_INVALID`.
 - Retries, dead jobs, `delay`, `idempotencyKey`, `sendBatch()`, and `concurrency` follow the local rules above. `concurrency` applies per process.
 - When Nitro closes, the workers stop taking jobs and wait up to 10 seconds for the running jobs.
 - `vitehub queue list` shows the table and its database without the password, and `durability: "shared"`. `vitehub queue jobs` and the Console read the table, so any instance shows the jobs of all instances.

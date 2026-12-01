@@ -151,6 +151,10 @@ The Queue runtime is not installed yet. The generated server plugin installs it 
 
 `@vercel/queue` or `@vercel/functions` cannot be loaded. Queue lists both as optional peers, so a Vercel app installs them. Add them to the app dependencies. Read `error.cause` for the import error.
 
+### QUEUE_WORKERS_INVALID
+
+`QUEUE_WORKERS` is set, and its value is not `true` or `false`. The postgres provider reads it when the server starts. Set `QUEUE_WORKERS=false` on a server process that sends jobs but must not run them, or remove the variable.
+
 ## Definition and build errors
 
 ### QUEUE_BINDING_CONFLICT
@@ -221,6 +225,7 @@ The postgres provider keeps jobs in the `vitehub_queue_jobs` table of a Postgres
 - A worker claims due jobs with `FOR UPDATE SKIP LOCKED`, so instances cannot take a job while its claim is held. A send wakes all workers at once with `NOTIFY`. Without one, a worker checks for due jobs every second.
 - A claim holds a job for 30 seconds, and a running handler renews it. If a claim is not renewed for 30 seconds, for example because the process stops, the event loop blocks, or renewals fail, another instance can run the job with the next attempt number while the previous handler may still be running.
 - `concurrency` applies per process. With three instances and the default of 1, three jobs of one queue can run at once.
+- `QUEUE_WORKERS=false` on a server process stops it from running jobs. It still sends them, and the other processes run them. The startup log and `vitehub queue list` show `workers: false`.
 - When Nitro closes, for example on `SIGTERM`, workers stop taking jobs and wait up to 10 seconds for running jobs. A job that does not end in time runs again on another instance when its claim ends.
 - Completed jobs are deleted. Dead jobs stay in the table, up to 100 per queue. `vitehub queue jobs list` shows at most 1,000 jobs.
 - Delivery is at least once. Make side effects safe to repeat.

@@ -5,17 +5,20 @@ import { queueDeploymentEnv } from "../src/deployment-env.ts"
 import { hubQueue } from "../src/vite.ts"
 
 const queue = { secret: true, owners: ["queue"] }
+const workers = { names: ["QUEUE_WORKERS"], required: false, secret: false, hasDefault: true, owners: ["queue"] }
 
 describe("queueDeploymentEnv", () => {
-  it("requires QUEUE_POSTGRES_URL on a Node server without a Postgres Default Database", () => {
+  it("requires QUEUE_POSTGRES_URL on a Node server without a Postgres Default Database, and names the optional QUEUE_WORKERS", () => {
     expect(queueDeploymentEnv(normalizeQueueOptions({ driver: "postgres" }, { hosting: "node" }))).toEqual([
       { names: ["QUEUE_POSTGRES_URL"], required: true, hasDefault: false, ...queue },
+      workers,
     ])
   })
 
   it("keeps QUEUE_POSTGRES_URL optional when the jobs borrow the Default Database", () => {
     expect(queueDeploymentEnv({ driver: "postgres", database: "default" })).toEqual([
       { names: ["QUEUE_POSTGRES_URL"], required: false, hasDefault: true, ...queue },
+      workers,
     ])
   })
 

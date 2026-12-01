@@ -23,6 +23,7 @@ import type { QueueDefinition, QueueJob } from "../src/types.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 const workerFile = resolve(import.meta.dirname, "fixtures/postgres-queue-worker.ts")
+const serverFile = resolve(import.meta.dirname, "fixtures/postgres-queue-server.ts")
 
 const sql = url ? postgres(url, { max: 4, onnotice: () => {} }) : undefined
 const engines: PostgresQueueEngine[] = []
@@ -81,6 +82,23 @@ function startWorker(name: string, queueTable: string, lockSeconds = 30): Promis
       if (output.includes("ready")) resolve(child)
     })
     child.once("exit", code => reject(new Error(`Worker ${name} exited with ${code}: ${output}`)))
+  })
+}
+
+function startServer(name: string, env: Record<string, string>): Promise<{ child: ChildProcess, output: () => string }> {
+  const child = spawn(process.execPath, [serverFile], {
+    env: { ...process.env, QUEUE_POSTGRES_URL: url, QUEUE_WORKERS: "", SERVER_NAME: name, VITEHUB_TEST_POSTGRES_URL: url, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  })
+  children.push(child)
+  let output = ""
+  return new Promise((resolve, reject) => {
+    child.stderr!.on("data", (chunk: Buffer) => { output += chunk })
+    child.stdout!.on("data", (chunk: Buffer) => {
+      output += chunk
+      if (output.includes("ready")) resolve({ child, output: () => output })
+    })
+    child.once("exit", code => reject(new Error(`Server ${name} exited with ${code}: ${output}`)))
   })
 }
 
@@ -610,5 +628,33 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       { attempts: 2, phase: "start", worker: "second" },
       { attempts: 2, phase: "done", worker: "second" },
     ])
+  }, 60_000)
+
+  it("sends jobs from a server with QUEUE_WORKERS=false and runs them only on a server with workers", async () => {
+    tables.push("vitehub_queue_jobs")
+    const runsTable = table()
+    await sql!`create table ${sql!(runsTable)} (key text not null, worker text not null)`
+    const queue = `workers_${randomUUID().replaceAll("-", "").slice(0, 12)}`
+    const env = { QUEUE_NAME: queue, RUNS_TABLE: runsTable }
+    const web = await startServer("web", { ...env, QUEUE_WORKERS: "false", SEND: "5" })
+    expect(web.output()).toContain("Queue uses the postgres driver with workers: false.")
+    const listed = JSON.parse(web.output().match(/^list (.+)$/m)![1]!) as { queues: Array<{ name: string, pending: number }>, workers: boolean }
+    expect(listed).toMatchObject({ provider: "postgres", queues: [{ name: queue, pending: 5 }], workers: false })
+
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    const runs = () => sql!<{ key: string, worker: string }[]>`select key, worker from ${sql!(runsTable)} order by key`
+    expect(await runs()).toEqual([])
+    const [{ pending }] = await sql!<{ pending: number }[]>`select count(*)::int as pending from vitehub_queue_jobs where queue = ${queue} and status = 'pending'`
+    expect(pending).toBe(5)
+
+    const worker = await startServer("worker", { ...env, SEND: "1" })
+    expect(JSON.parse(worker.output().match(/^list (.+)$/m)![1]!)).toMatchObject({ workers: true })
+    await until(runs, rows => rows.length === 6, 15_000)
+    expect(await runs()).toEqual([
+      ...["web-0", "web-1", "web-2", "web-3", "web-4"].map(key => ({ key, worker: "worker" })),
+      { key: "worker-0", worker: "worker" },
+    ])
+    for (const server of [web, worker]) server.child.kill("SIGTERM")
+    expect(await Promise.all([web.child, worker.child].map(exitCode))).toEqual([0, 0])
   }, 60_000)
 })

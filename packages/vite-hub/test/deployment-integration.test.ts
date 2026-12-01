@@ -765,6 +765,7 @@ export default defineRealtime({ access: "public", document: false })
         { names: ["OPENWORKFLOW_NAMESPACE_ID"], required: false, secret: false, hasDefault: true, owners: ["workflow"] },
         { names: ["OPENWORKFLOW_SCHEMA"], required: false, secret: false, hasDefault: true, owners: ["workflow"] },
         { names: ["QUEUE_POSTGRES_URL"], required: true, secret: true, hasDefault: false, owners: ["queue"] },
+        { names: ["QUEUE_WORKERS"], required: false, secret: false, hasDefault: true, owners: ["queue"] },
       ])
       expect(text).not.toContain(canary)
     }

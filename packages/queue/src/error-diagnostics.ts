@@ -144,6 +144,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "`@vercel/queue` or `@vercel/functions` cannot be loaded.",
       fix: "Add `@vercel/queue` and `@vercel/functions` to the app dependencies. Read `error.cause` for the import error.",
     },
+    QUEUE_WORKERS_INVALID: {
+      why: "`QUEUE_WORKERS` is set, and its value is not `true` or `false`.",
+      fix: "Set `QUEUE_WORKERS=false` on a server process that sends jobs but must not run them, or remove the variable. Workers run by default.",
+    },
 
     // Definition and build errors.
     QUEUE_BINDING_CONFLICT: {

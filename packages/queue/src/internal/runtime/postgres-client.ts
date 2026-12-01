@@ -1,4 +1,4 @@
-import { postgresQueueUrlVariable } from "../../config.ts"
+import { postgresQueueUrlVariable, queueWorkersVariable } from "../../config.ts"
 import { createPostgresQueueClient, createPostgresQueueEngine, isPostgresQueueSql } from "../../providers/postgres.ts"
 import { listQueueDefinitionNames, loadQueueDefinition, missingQueueDefinitionError, setQueueRuntimeJobStore } from "./state.ts"
 
@@ -24,7 +24,7 @@ interface EngineState {
   current?: { engine: PostgresQueueEngine, key: object | string }
   pending?: Promise<PostgresQueueEngine>
   started?: PostgresQueueEngine
-  workers: boolean
+  workers?: boolean
 }
 
 const engines = new Map<string, EngineState>()
@@ -39,15 +39,19 @@ function engineState(config: EngineConfig): EngineState {
   const key = JSON.stringify([config.database ?? null, config.development === true])
   let state = engines.get(key)
   if (!state) {
-    state = { workers: false }
+    state = {}
     engines.set(key, state)
   }
   return state
 }
 
 function startWorkers(state: EngineState, engine: PostgresQueueEngine) {
-  if (!state.workers || state.started === engine) return
+  if (state.workers === undefined || state.started === engine) return
   state.started = engine
+  if (!state.workers) {
+    console.info(`[vitehub:queue] Queue uses the postgres driver with workers: false. Jobs are in ${engine.base}. ${queueWorkersVariable}=false, so this instance sends jobs and does not run them.`)
+    return
+  }
   console.info(`[vitehub:queue] Queue uses the postgres driver. Jobs are in ${engine.base}. Every instance of the app takes jobs from it.`)
   engine.start().catch((error: unknown) => {
     console.error(`[vitehub:queue] The postgres driver cannot start the workers on ${engine.base}.`, error)
@@ -128,19 +132,28 @@ export async function createPostgresQueueRuntimeClient(options: QueueRuntimeDriv
   return createPostgresQueueClient(await usePostgresQueueEngine(options), options.queue, () => usePostgresQueueEngine(options))
 }
 
+function readQueueWorkers(): boolean {
+  const value = process.env[queueWorkersVariable]?.trim().toLowerCase()
+  if (!value || value === "true") return true
+  if (value === "false") return false
+  throw queueErrorDiagnostics.QUEUE_WORKERS_INVALID()
+}
+
 /**
  * Starts the workers when the server starts: this process takes the due jobs of every Queue Definition from Postgres.
- * `databases` loads the Databases of the app, for a build that found its Default Database on Postgres. Logs once where
- * the jobs are.
+ * With `QUEUE_WORKERS=false`, it only sends jobs, so the same build runs as a web server or as a worker. Another value
+ * than `true` or `false` throws `QUEUE_WORKERS_INVALID`. `databases` loads the Databases of the app, for a build that found
+ * its Default Database on Postgres. Logs once where the jobs are.
  */
 export function startPostgresQueue(config: false | QueueRuntimeOptions, databases?: PostgresQueueDatabasesLoader): void {
   if (config === false || config.driver !== "postgres") return
   assertOpen()
+  const workers = readQueueWorkers()
   loadDatabases = databases
-  engineState(config).workers = true
-  setQueueRuntimeJobStore(() => usePostgresQueueEngine(config))
+  engineState(config).workers = workers
+  setQueueRuntimeJobStore(() => usePostgresQueueEngine(config), workers)
   usePostgresQueueEngine(config).catch((error: unknown) => {
-    console.error("[vitehub:queue] The postgres driver cannot start the workers.", error)
+    console.error("[vitehub:queue] The postgres driver cannot start.", error)
   })
 }
 
@@ -149,7 +162,7 @@ export function closePostgresQueues(): Promise<void> {
   if (closing) return closing
   closing = (async () => {
     const states = [...engines.values()]
-    for (const state of states) state.workers = false
+    for (const state of states) state.workers = undefined
     setQueueRuntimeJobStore(undefined)
     await Promise.all(states.map(state => state.pending?.catch(() => {})))
     await Promise.all([...states.map(state => state.current?.engine.close()), ...retiring])
