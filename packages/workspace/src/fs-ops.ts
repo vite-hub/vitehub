@@ -3,18 +3,41 @@ import { Buffer } from "node:buffer"
 import { posix } from "node:path"
 
 import { resolveWorkspaceStoreTarget } from "./storage/target.ts"
+import { getWorkspaceReplacement, requireWorkspaceReplacement } from "./storage/replacement.ts"
 import { workspaceError } from "./core/errors.ts"
 import { contentToBytes, normalizeSafeWorkspacePath } from "./core/path.ts"
 
 import type { Workspace, WorkspaceContent, WriteFileOptions } from "./core/types.ts"
 
-async function ensureMissingOrReplaceable(workspace: Workspace, path: string, overwrite = false): Promise<void> {
-  if (!await workspace.exists(path)) return
-  if (!overwrite) throw workspaceError(`[vitehub] Workspace path already exists: ${path}.`)
-  await workspace.rm(path, { recursive: true, force: true })
+interface CopiedTree {
+  directories: string[]
+  files: { content: Uint8Array, mediaType?: string, path: string }[]
+}
+
+async function readTree(workspace: Workspace, from: string, to: string, type: "file" | "directory", mediaType?: string): Promise<CopiedTree> {
+  if (type === "file") {
+    return { directories: [], files: [{ content: await workspace.readFile(from, { encoding: "binary" }), mediaType, path: to }] }
+  }
+  const entries = await workspace.list(from, { recursive: true })
+  const target = (path: string) => posix.join(to, posix.relative(from, path))
+  return {
+    directories: [to, ...entries.filter(entry => entry.type === "directory").map(entry => target(entry.path))].sort((left, right) => left.length - right.length),
+    files: await Promise.all(entries.filter(entry => entry.type === "file").map(async entry => ({
+      content: await workspace.readFile(entry.path, { encoding: "binary" }),
+      mediaType: entry.mediaType,
+      path: target(entry.path),
+    }))),
+  }
+}
+
+async function writeTree(workspace: Workspace, tree: CopiedTree): Promise<void> {
+  for (const directory of tree.directories) await workspace.mkdir(directory, { recursive: true })
+  for (const file of tree.files) await workspace.writeFile(file.path, file.content, { mediaType: file.mediaType })
 }
 
 export async function copyWorkspacePath(workspace: Workspace, from: string, to: string, overwrite = false): Promise<void> {
+  from = normalizeSafeWorkspacePath(from, { allowReserved: true })
+  to = normalizeSafeWorkspacePath(to, { allowReserved: true })
   if (from === to) throw workspaceError("[vitehub] Source and destination must be different.")
 
   const source = await workspace.stat(from)
@@ -25,30 +48,22 @@ export async function copyWorkspacePath(workspace: Workspace, from: string, to: 
     throw workspaceError("[vitehub] Destination cannot contain the source.")
   }
 
-  if (overwrite && await (await resolveWorkspaceStoreTarget(workspace))?.containsPath?.(to, from)) {
+  const storeTarget = overwrite ? await resolveWorkspaceStoreTarget(workspace) : undefined
+  if (await storeTarget?.containsPath?.(to, from)) {
     throw workspaceError("[vitehub] Destination cannot contain the source.")
   }
 
-  await ensureMissingOrReplaceable(workspace, to, overwrite)
+  const destination = await workspace.exists(to) ? await workspace.stat(to) : undefined
+  if (destination && !overwrite) throw workspaceError(`[vitehub] Workspace path already exists: ${to}.`)
 
-  if (source.type === "file") {
-    const content = await workspace.readFile(from, { encoding: "binary" })
-    await workspace.writeFile(to, content, { mediaType: source.mediaType })
-    return
-  }
+  const copied = await readTree(workspace, from, to, source.type, source.mediaType)
+  if (!destination) return await writeTree(workspace, copied)
 
-  const entries = await workspace.list(from, { recursive: true })
-  await workspace.mkdir(to, { recursive: true })
-
-  const directories = entries.filter(entry => entry.type === "directory").sort((left, right) => left.path.length - right.path.length)
-  for (const entry of directories) {
-    await workspace.mkdir(posix.join(to, posix.relative(from, entry.path)), { recursive: true })
-  }
-
-  await Promise.all(entries.filter(entry => entry.type === "file").map(async (entry) => {
-    const content = await workspace.readFile(entry.path, { encoding: "binary" })
-    await workspace.writeFile(posix.join(to, posix.relative(from, entry.path)), content, { mediaType: entry.mediaType })
-  }))
+  const removeTree = source.type === "directory" || destination.type === "directory"
+    || Boolean(await storeTarget?.hasFileDescendants?.(to))
+  const replace = getWorkspaceReplacement(workspace)
+  if (!removeTree && !replace) return await writeTree(workspace, copied)
+  await (replace ?? requireWorkspaceReplacement(workspace))({ ...copied, path: to, removeTree })
 }
 
 const appendQueues = new WeakMap<Workspace, Map<string, Promise<void>>>()

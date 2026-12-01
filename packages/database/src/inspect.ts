@@ -122,6 +122,9 @@ export async function inspectDatabaseDefinitions(options: DatabaseInspectionOpti
       ...(dialects[definition.name] === "postgresql" && readDatabaseDefinitionDriver(definition.handler) === "node-postgres")
         ? [{ label: "Driver", value: "node-postgres. Queries use a `pg` Pool." }]
         : [],
+      ...(dialects[definition.name] === "postgresql" && readDatabaseDefinitionDriver(definition.handler) === "drizzle-postgres")
+        ? [{ label: "Driver", value: "drizzle-postgres. Queries use the Pool of Drizzle's own driver. Node only." }]
+        : [],
       ...(dialects[definition.name] === "postgresql" ? describeReplicas(definition.handler) : []),
       ...(dialects[definition.name] !== "postgresql" && isWebContainer() ? [{ label: "Local driver", value: webContainerDriver }] : []),
       ...(dialects[definition.name] !== "postgresql" && (readDatabaseDefinitionRemote(definition.handler) ?? options.http))
