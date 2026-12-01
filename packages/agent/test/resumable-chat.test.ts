@@ -282,6 +282,56 @@ describe("resumable Chat process custody", () => {
 })
 
 describe("resumable Agent chat routes", () => {
+  it("stops a process submission before a blocked input hook returns", async () => {
+    const mapping = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const run = vi.fn(() => new Response("started"))
+    const handler = createChannelChatRouteHandler(
+      defineAgent({ capabilities: [defineChatCapability()], driver: { run } }) as never,
+      {
+        async mapInput() {
+          mapping.resolve()
+          await release.promise
+          return {}
+        },
+        resumable: { owner: () => "user-1", scope: "process" },
+      },
+    )
+    const submission = handler(chatRequest("POST", "user-1", chatBody()), { agentName: "support" })
+    await mapping.promise
+    expect((await handler(chatRequest("DELETE", "user-1"), { agentName: "support" })).status).toBe(204)
+    release.resolve()
+
+    expect((await submission).status).toBe(204)
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it("aborts a process Driver that is waiting to return its response", async () => {
+    const started = Promise.withResolvers<AbortSignal>()
+    const aborted = Promise.withResolvers<void>()
+    const cancelled = vi.fn()
+    const handler = resumableHandler(async ({ input }) => {
+      const signal = input.abortSignal!
+      signal.addEventListener("abort", () => aborted.resolve(), { once: true })
+      started.resolve(signal)
+      await aborted.promise
+      return new Response(new ReadableStream({ cancel: cancelled }))
+    })
+    const submission = handler(chatRequest("POST", "user-1", chatBody()), { agentName: "support" })
+    const signal = await started.promise
+    const stopping = handler(chatRequest("DELETE", "user-1"), { agentName: "support" })
+    try {
+      await vi.waitFor(() => expect(signal.aborted).toBe(true), { timeout: 500 })
+    } finally {
+      aborted.resolve()
+      await Promise.all([submission, stopping])
+    }
+
+    expect((await stopping).status).toBe(204)
+    expect((await submission).status).toBe(204)
+    expect(cancelled).toHaveBeenCalledOnce()
+  })
+
   it("passes the latest user text to the run Driver when regenerating an absent assistant reply", async () => {
     const handler = resumableHandler(({ prompt }) => new Response(prompt ?? "no prompt"))
     const response = await handler(chatRequest("POST", "user-1", {

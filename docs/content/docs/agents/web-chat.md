@@ -93,7 +93,9 @@ export default defineAgent({
 })
 ```
 
-`stop()` from `useChat()` stops the run on the server too: the Agent stops calling the model, and the abort signal reaches the running tool. Without `resumable`, a client that closes the connection also stops the run. With `resumable`, only `stop()` stops it, so a client that disconnects can resume the reply.
+With `resumable` on the route and `resume: true` in `useChat()`, `stop()` asks the server to abort the run. Closing the connection or leaving the chat view does not stop the run, so the client can resume the reply.
+
+Without `resumable`, `stop()` closes the connection. The server aborts the run if the host reports the disconnect by aborting the request signal or cancelling the response body. On Netlify Functions, a run can continue after the browser disconnects.
 
 Chat and webhook routes accept at most 1 MiB by default. `route.maxBodyBytes` lowers the limit, or raises it up to 10 MiB for larger JSON. ViteHub checks both `Content-Length` and the streamed bytes, so a chunked request cannot exceed the limit.
 

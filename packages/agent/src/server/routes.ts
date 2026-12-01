@@ -9124,10 +9124,6 @@ function agentChatFetchErrorResponse(error: unknown): Response {
   return toHttpErrorResponse(error, isAgentTypeDiagnostic(error) ? 400 : 500)!
 }
 
-/**
- * Without `resumable`, the client reads the only copy of the reply. When the client stops reading, by Stop or by closing
- * the connection, the run stops too, so the Agent does not call the model or run tools for a reply nobody receives.
- */
 function cancelChatRunWithClient(request: Request): { signal: AbortSignal, track(response: Response): Response } {
   const run = new AbortController()
   let settled = false
@@ -9183,6 +9179,7 @@ export function createChannelChatRouteHandler(
   options: AgentChannelChatRouteHandlerOptions = {},
 ): AgentChannelChatRouteHandler {
   const routeOptions = resolveAgentChannelChatRouteHandlerOptions(agent, options)
+  const processResumable = routeOptions.resumable?.scope === "process"
   const resumableCustody = routeOptions.resumable
     ? createResumableChatCustody<AgentChannelChatRouteResumableContext>(routeOptions.resumable, {
         journal: () => isRecord(agent) ? agent.invocations : undefined,
@@ -9287,8 +9284,14 @@ export function createChannelChatRouteHandler(
             chatId: optionalBodyString(body.id, "id") || "default",
           })
         : undefined
+      if (processResumable && resumableSession) {
+        const claim = await resumableSession.claim(resumableMessageId || "default")
+        if (claim.kind === "existing") return await claim.response
+        resumableClaim = claim
+      }
       const admittedInput = mergeAgentChannelChatRouteInput(trustedInput, await routeOptions.admission?.context?.(inputContext))
       let triggerInput = mergeAgentChannelChatRouteInput(admittedInput, await routeOptions.mapInput?.({ ...inputContext, input: admittedInput }))
+      if (processResumable) resumableClaim?.signal?.throwIfAborted()
       triggerInput = { ...triggerInput, currentMessage }
       const runCancellation = resumableSession ? undefined : cancelChatRunWithClient(request)
       if (runCancellation) {
@@ -9297,15 +9300,15 @@ export function createChannelChatRouteHandler(
           abortSignal: triggerInput.abortSignal ? AbortSignal.any([triggerInput.abortSignal, runCancellation.signal]) : runCancellation.signal,
         }
       }
-      if (resumableSession) {
+      if (resumableSession && !resumableClaim) {
         const claim = await resumableSession.claim(resumableMessageId || "default")
         if (claim.kind === "existing") return await claim.response
         resumableClaim = claim
-        if (claim.signal) {
-          triggerInput = {
-            ...triggerInput,
-            abortSignal: triggerInput.abortSignal ? AbortSignal.any([triggerInput.abortSignal, claim.signal]) : claim.signal,
-          }
+      }
+      if (resumableClaim?.signal) {
+        triggerInput = {
+          ...triggerInput,
+          abortSignal: triggerInput.abortSignal ? AbortSignal.any([triggerInput.abortSignal, resumableClaim.signal]) : resumableClaim.signal,
         }
       }
       const chatOptions = getChannelChatOptions(agent, routeOptions.channelId, getAgentChatOptions(agent)) || {}
@@ -9412,6 +9415,7 @@ export function createChannelChatRouteHandler(
         type: "invocation.started",
         runId: triggerInput.run?.runId,
       })
+      if (processResumable) resumableClaim?.signal?.throwIfAborted()
       let result = await runWithRuntimeCloudflareEnv(
         context,
         async () =>
@@ -9438,6 +9442,7 @@ export function createChannelChatRouteHandler(
           error: channelDeliveryError(error),
         })
       }
+      if (processResumable && resumableClaim?.signal?.aborted) return new Response(null, { status: 204 })
       return agentChatFetchErrorResponse(error)
     }
   }

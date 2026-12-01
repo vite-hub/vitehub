@@ -128,7 +128,6 @@ export function useChat<UI_MESSAGE extends UIMessage = UIMessage>(
       stopped.value = false
       invocationId.value = undefined
       resumableMessageId = args[0].messageId ?? args[0].messages.at(-1)?.id
-      // The Agent's first page call must find the page in its room.
       await page?.ready
       return await resolveTransport().sendMessages(...args)
     },
@@ -177,13 +176,17 @@ export function useChat<UI_MESSAGE extends UIMessage = UIMessage>(
   })
   if (initialOptions.resume && isBrowserRuntime()) queueMicrotask(reconnect)
   onScopeDispose(() => {
-    void stop()
+    void detach()
   }, true)
 
-  async function stop(): Promise<void> {
+  function detach(): Promise<void> {
     stopped.value = true
     reconnectGeneration++
-    await chat.stop()
+    return chat.stop()
+  }
+
+  async function stop(): Promise<void> {
+    await detach()
     if (!latestOptions.value.resume || latestOptions.value.transport || !isBrowserRuntime()) return
     if (!resumableMessageId) return
     const route = latestOptions.value.api ?? agentChatRoute(agent.name)
