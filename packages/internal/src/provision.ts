@@ -65,6 +65,7 @@ export interface ProvisionStep {
   id: string
   provider: ProvisionProvider
   plan: (context: ProvisionContext) => Promise<ProvisionAction[]>
+  hasResources?: (context: Pick<ProvisionContext, "env">) => boolean
   /** Describes the Provision State this step records. Runs without network access, also without credentials. */
   recordedState?: (context: Pick<ProvisionContext, "env">) => ProvisionStateCategory[]
 }

@@ -35,6 +35,7 @@ export interface DeployProvisionInput {
 }
 
 function declaresResources(step: ProvisionStep, env: NodeJS.ProcessEnv): boolean {
+  if (step.hasResources) return step.hasResources({ env })
   const described = step.recordedState?.({ env })
   return described === undefined || described.some(category => category.declared.length > 0)
 }

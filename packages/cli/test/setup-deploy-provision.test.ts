@@ -232,13 +232,18 @@ describe("vitehub deploy provisions the host", () => {
     const root = await builtProject("cloudflare", { ".env": "TEST_PROJECT_D1_ID=preview-id\n" })
     const hosts = await fakeHosts(cloudflareEnv)
     const d1 = fakeD1()
+    const step: ProvisionStep = {
+      ...d1.step,
+      hasResources: ({ env }) => env.TEST_PROJECT_D1_ID === "preview-id",
+      recordedState: () => [],
+    }
     const hostsSeen: Array<[string | undefined, string | undefined, string]> = []
     const loadConfig = vi.fn(async (_root: string, command: "build" | "serve") => {
       hostsSeen.push([process.env.VITEHUB_HOST, process.env.VITEHUB_HOST_SOURCE, command])
       process.loadEnvFile(join(root, ".env"))
       process.env.CLOUDFLARE_ACCOUNT_ID = "discovery-account"
       process.env.CLOUDFLARE_API_TOKEN = "discovery-token"
-      return { plugins: [{ vitehub: { cli: { namespaces: [], provision: [d1.step] } } }], root, vitehubConfigResolved: true as const }
+      return { plugins: [{ vitehub: { cli: { namespaces: [], provision: [step] } } }], root, vitehubConfigResolved: true as const }
     })
     let stdout = ""
     const exitCode = await runViteHubCli({

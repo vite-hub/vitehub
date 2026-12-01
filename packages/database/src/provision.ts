@@ -89,6 +89,9 @@ export function createDatabaseProvisionStep(
   return {
     id: "database:cloudflare-d1",
     provider: "cloudflare",
+    hasResources({ env }) {
+      return planDatabases(resolveRootDir(), options, env, resolveContext?.()).some(database => !database.databaseId || database.readReplication)
+    },
     recordedState({ env }) {
       const planned = planDatabases(resolveRootDir(), options, env, resolveContext?.())
       return [{

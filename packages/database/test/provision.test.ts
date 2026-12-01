@@ -377,18 +377,21 @@ describe("database provision step", () => {
       expect(requests).toEqual(["GET /d1/database/preview-id"])
     })
 
-    it("reads the id of the Nuxt D1 options", async () => {
+    it.each([undefined, "prod-db"])("plans replication for a Nuxt D1 id with databaseName %s", async (databaseName) => {
       const rootDir = await createDefaultApp()
       const { fetchImpl, requests } = fakeD1ApiWithProdAndPreview()
 
-      const actions = await createDatabaseProvisionStep(() => rootDir, {
+      const step = createDatabaseProvisionStep(() => rootDir, {
         databaseId: "preview-id",
-        databaseName: "prod-db",
+        ...(databaseName ? { databaseName } : {}),
         driver: "cloudflare",
         nuxtHostResource: true,
         readReplication: true,
-      }).plan(provisionContext(fetchImpl))
-      await Promise.all(actions.map(action => action.apply()))
+      })
+      const context = provisionContext(fetchImpl)
+      expect(step.hasResources?.(context)).toBe(true)
+      const actions = await step.plan(context)
+      await expect(actions[0]!.apply()).resolves.toEqual({})
 
       expect(requests).toEqual(["GET /d1/database/preview-id", "PATCH /d1/database/preview-id"])
     })
