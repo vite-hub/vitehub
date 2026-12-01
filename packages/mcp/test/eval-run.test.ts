@@ -133,7 +133,10 @@ describe("runMcpEval", () => {
     vi.stubEnv("GITHUB_ACTIONS", "true")
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const request = new Request(input, init)
-      if (request.method === "POST" && (await request.clone().json()).method === "tools/list") return new Response("Unavailable", { status: 503 })
+      if (request.method === "POST") {
+        const rpc = await request.clone().json()
+        if (rpc && typeof rpc === "object" && "method" in rpc && rpc.method === "tools/list") return new Response("Unavailable", { status: 503 })
+      }
       return serve(request)
     })
 
