@@ -251,13 +251,16 @@ export function createSandboxSession(
       }
     },
     async exec(command, args = [], options) {
-      const result = await runtime.run({
+      const commandOptions = {
         abortSignal: operationSignal(options?.signal, options?.timeout),
         command: commandLine(command, args),
         env: options?.env ? { ...options.env } : undefined,
         timeout: options?.timeout,
         workingDirectory: options?.cwd ?? cwd,
-      });
+      };
+      const result = options?.stdin === undefined
+        ? await runtime.run(commandOptions)
+        : await runWithInput(runtime, commandOptions, options.stdin);
       return {
         code: result.exitCode,
         ok: result.exitCode === 0,
@@ -267,6 +270,32 @@ export function createSandboxSession(
     },
   };
   return Object.freeze(session);
+}
+
+async function runWithInput(runtime: RuntimeSession, options: RuntimeCommandOptions, input: string | Uint8Array) {
+  if (!runtime.spawn) throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+  const process = await runtime.spawn({ ...options, stdin: true });
+  if (!process.stdin) {
+    await process.kill();
+    throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED();
+  }
+  const [stdout, stderr, { exitCode }] = await Promise.all([
+    new Response(process.stdout).text(),
+    new Response(process.stderr).text(),
+    process.wait(),
+    writeInput(process.stdin, typeof input === "string" ? new TextEncoder().encode(input) : input),
+  ]);
+  return { exitCode, stderr, stdout };
+}
+
+async function writeInput(stdin: WritableStream<Uint8Array>, input: Uint8Array) {
+  const writer = stdin.getWriter();
+  try {
+    await writer.write(input);
+    await writer.close();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EPIPE") throw error;
+  }
 }
 
 function adaptProcess(process: RuntimeProcess): SandboxProcess {

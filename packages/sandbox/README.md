@@ -99,6 +99,8 @@ try {
 
 Binary file reads and writes, directory operations, recursive listing, removal, and command execution are required across runtimes. Long-running processes and exposed ports are explicit optional capabilities through `session.spawn` and `session.ports`. `close()` is idempotent, and every operation rejects after closure.
 
+`exec()` never waits for input. Without `stdin`, the command reads an empty, closed input, so `cat`, `wc -l`, or `rg auth` finish at once. To send input, pass it as text or bytes: `session.exec("wc", ["-l"], { stdin: "a\nb\n" })`. ViteHub writes it and closes the input. `stdin` content needs a runtime with `spawn()`; otherwise `exec()` throws `SANDBOX_EXEC_STDIN_UNSUPPORTED`.
+
 Spawned `vercel` processes stream `stdout` and `stderr` while they run. Consume both streams concurrently, or cancel unused output. Each channel buffers up to 1 MiB; if a log entry would exceed that limit, that stream errors with `SANDBOX_R0159` and discards its queued and subsequent output. The other channel continues streaming. Cancelling both channels stops log streaming without killing the process.
 
 Spawned `cloudflare` processes stream `stdout` and `stderr` through `streamProcessLogs()` with the same 1 MiB per-channel limit and `SANDBOX_R0159` error. A custom `getSandbox` stub without `streamProcessLogs()` returns each channel's full output after the process exits. The built-in Durable Object starts each spawned command in its own process group with bash job control, and `child.kill()`, a `timeout`, or an aborted `signal` signals that whole group, so child processes stop too.

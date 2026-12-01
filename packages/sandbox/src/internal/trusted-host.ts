@@ -2,7 +2,7 @@ import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
 import {
   execFile,
   spawn as spawnChildProcess,
-  type ChildProcessWithoutNullStreams,
+  type ChildProcessByStdio,
 } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -53,6 +53,8 @@ import { markBuiltInSandboxRuntime } from "./runtime.ts";
 import { acquireFileLock } from "./file-lock.ts";
 import { createSandboxSession, type RuntimeSession } from "./session.ts";
 
+type HostChildProcess = ChildProcessByStdio<Writable | null, Readable, Readable>;
+
 export interface TrustedHostOptions {
   stateRoot?: string;
 }
@@ -61,7 +63,7 @@ interface TrustedHostSession extends RuntimeSession {
   destroy(): Promise<void>;
   readonly env: Record<string, string>;
   readonly home: string;
-  readonly processes: Set<ChildProcessWithoutNullStreams>;
+  readonly processes: Set<HostChildProcess>;
   readonly root: string;
 }
 
@@ -480,7 +482,7 @@ async function createTrustedHostSession(options: {
   else await mkdir(workspace, { recursive: true });
   let destroyPromise: Promise<void> | undefined;
   let closing = false;
-  const processes = new Set<ChildProcessWithoutNullStreams>();
+  const processes = new Set<HostChildProcess>();
   const processGroups = new Set<number>();
   const session = {
     defaultWorkingDirectory: options.workspace ? options.root : workspace,
@@ -579,7 +581,7 @@ async function createTrustedHostSession(options: {
       env?: Record<string, string>;
       workingDirectory?: string;
     }) {
-      const child = await (this.spawn as NonNullable<RuntimeSession["spawn"]>)(runOptions);
+      const child = await (this.spawn as NonNullable<RuntimeSession["spawn"]>)({ ...runOptions, stdin: false });
       const [stdout, stderr, { exitCode }] = await Promise.all([
         collect(child.stdout),
         collect(child.stderr),
@@ -591,6 +593,7 @@ async function createTrustedHostSession(options: {
       abortSignal?: AbortSignal;
       command: string;
       env?: Record<string, string>;
+      stdin?: boolean;
       workingDirectory?: string;
     }) {
       runOptions.abortSignal?.throwIfAborted();
@@ -601,12 +604,15 @@ async function createTrustedHostSession(options: {
       );
       runOptions.abortSignal?.throwIfAborted();
       if (closing) throw sandboxErrorDiagnostics.SANDBOX_TRUSTED_HOST_CLOSING();
-      const child = spawnChildProcess(runOptions.command, {
+      const spawnOptions = {
         cwd,
         detached: process.platform !== "win32",
         env: { ...options.env, ...runOptions.env, INIT_CWD: cwd, OLDPWD: cwd, PWD: cwd, [sessionEnvironmentKey]: options.root },
         shell: true,
-      });
+      };
+      const child: HostChildProcess = runOptions.stdin === false
+        ? spawnChildProcess(runOptions.command, { ...spawnOptions, stdio: ["ignore", "pipe", "pipe"] })
+        : spawnChildProcess(runOptions.command, { ...spawnOptions, stdio: ["pipe", "pipe", "pipe"] });
       processes.add(child);
       if (child.pid && process.platform !== "win32") processGroups.add(child.pid);
       child.once("close", () => {
@@ -888,7 +894,7 @@ async function collect(stream: ReadableStream<Uint8Array>) {
 }
 
 function processHandle(
-  child: ChildProcessWithoutNullStreams,
+  child: HostChildProcess,
   abortSignal: AbortSignal | undefined,
 ) {
   let abortReason: unknown;
@@ -917,6 +923,7 @@ function processHandle(
     pid: child.pid,
     stderr: Readable.toWeb(child.stderr) as ReadableStream<Uint8Array>,
     get stdin() {
+      if (!child.stdin) return undefined;
       return (stdin ??= Writable.toWeb(child.stdin));
     },
     stdout: Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
@@ -955,7 +962,7 @@ function normalizeSignal(signal = "TERM"): NodeJS.Signals {
   return (normalized.startsWith("SIG") ? normalized : `SIG${normalized}`) as NodeJS.Signals;
 }
 
-function signalProcessTree(child: ChildProcessWithoutNullStreams, signal: NodeJS.Signals) {
+function signalProcessTree(child: HostChildProcess, signal: NodeJS.Signals) {
   if (child.pid && process.platform !== "win32") {
     signalProcessGroup(child.pid, signal);
     return;
@@ -982,7 +989,7 @@ function processGroupExists(pid: number) {
   }
 }
 
-function waitForExit(child: ChildProcessWithoutNullStreams) {
+function waitForExit(child: HostChildProcess) {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise<void>((resolvePromise) => child.once("close", () => resolvePromise()));
 }
