@@ -268,6 +268,18 @@ describe("runMcpEval", () => {
     expect(report.exitCode).toBe(1)
   })
 
+  it("passes a dry run with no cases and fails a model run with no cases", async () => {
+    const dry = join(out, "no-cases")
+    const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases: [], models: { mock: docsModel() }, argv: ["--dry-run", "--out", dry] })
+
+    expect(report.problems).toEqual([])
+    expect(report.exitCode).toBe(0)
+    expect(Object.keys(JSON.parse(await readFile(join(dry, "size.json"), "utf8")).tools).toSorted()).toEqual(["delete-page", "search-docs"])
+    const run = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases: [], models: { mock: docsModel() }, argv: [] })
+    expect(run.problems).toEqual(["No cases."])
+    expect(run.exitCode).toBe(1)
+  })
+
   it("keeps the result text only with --traces, and reads the run back", async () => {
     await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases, models: { mock: docsModel() }, argv: ["--out", out, "--case", "queue-retries", "--samples", "1"] })
     const plain = await readMcpEvalRun(out)

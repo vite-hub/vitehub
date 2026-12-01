@@ -71,7 +71,7 @@ The model sees all tools. The eval runs only tools with `readOnlyHint: true`. Fo
 | `--model <key>` | The model to use. The default is the first key of `models`. |
 | `--case <id>` | Run only this case. You can give it more than one time. |
 | `--samples <n>` | Run each case `n` times. |
-| `--dry-run` | Check the cases against the live tool list. Make no model call. With `--out`, write `size.json` and `summary.md`. |
+| `--dry-run` | Check the cases against the live tool list. Make no model call. It needs no cases. With `--out`, write `size.json` and `summary.md`. |
 | `--max-tokens <n>` | Stop before the next model step or sample when the run used more than `n` tokens. |
 | `--out <dir>` | The output folder. The default is `.data/mcp-eval/<time>`. |
 | `--baseline <file>` | Compare with the `run.json` or the `size.json` of an earlier run. See [Compare with a baseline](#compare-with-a-baseline). |

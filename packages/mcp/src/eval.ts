@@ -479,6 +479,7 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
   const loaded = await loadCases(options.cases)
   const cases = flags.caseIds ? loaded.cases.filter(testCase => flags.caseIds?.includes(testCase.id)) : loaded.cases
   report.problems.push(...flags.problems, ...loaded.problems)
+  if (!flags.dryRun && !loaded.cases.length && !loaded.problems.length) report.problems.push("No cases.")
   for (const id of flags.caseIds ?? []) {
     if (!loaded.cases.some(testCase => testCase.id === id)) report.problems.push(`--case ${id}: no case has this id.`)
   }
