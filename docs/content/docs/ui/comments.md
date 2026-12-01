@@ -17,7 +17,7 @@ The parts show state and call a transport. They do not store data or check acces
 
 The built-in live-site overlay uses a different thread and anchor format.
 
-::example{name="CommentComposerExample" height=8}
+::example{name="CommentComposerExample" kit height=8}
 ::
 
 ## Installation
@@ -209,7 +209,7 @@ visibility.stop(); // Clears the timers.
 
 `CommentPanel` shows all comments of a page in one surface, like the side panel of a review tool. It lists threads with Open and Resolved filters. Click a thread to open it in the panel. Back returns to the list with focus on that thread. The box at the bottom comments on the whole page.
 
-::example{name="CommentPanelExample" height=8}
+::example{name="CommentPanelExample" kit height=8}
 ::
 
 Inside `CommentLayer`, the panel uses the layer's state. Put it in the layer's slot to replace the toolbar and list:
@@ -365,7 +365,7 @@ In read-only threads and previews, the slot receives the delivery state but no a
 
 `CommentThread` passes `body`, `attachments`, `footer`, `status`, `extra`, `mention-item`, and `mention-empty` to its messages and reply box. `CommentPanel` passes every slot to its thread, and `extra`, `mention-item`, and `mention-empty` to its page box.
 
-::example{name="CommentThreadSlotsExample" height=8}
+::example{name="CommentThreadSlotsExample" kit height=8}
 ::
 
 ## Themes
@@ -442,7 +442,7 @@ The marks use the ViteHub theme tokens when the page has them, else the theme's 
 
 A thread passes its size on to its messages, its reply box, and its edit box. For a one-line box for a new comment, use `layout="row"` with `size="sm"`.
 
-::example{name="CommentThreadSizeExample" height=8}
+::example{name="CommentThreadSizeExample" kit height=8}
 ::
 
 ```vue
