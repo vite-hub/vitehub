@@ -6,8 +6,8 @@ import { useViteHubUIIcons } from "../config.ts";
 import type { CommentDraft, CommentsState } from "../headless/comments.ts";
 import { morphText } from "../motion/helpers/text.ts";
 import { commentThreadPortals, consumedPointerEvents, hasDirtyComposer, pathOf, shakeDirtyComposers, swallowNextClick, useDocumentPointerDown } from "./comment-outside.ts";
-import { writerPerson } from "./comment-person.ts";
-import { threadRow } from "./comment-row.ts";
+import { writerPerson } from "../../registry/comments/person.ts";
+import CommentRow from "../../registry/comments/CommentRow.vue";
 import { useUIComponent } from "./nuxt-ui.ts";
 
 /** What the whole-page island shows: nothing, the open whole-page threads, those and a call to comment, or its card. */
@@ -182,7 +182,7 @@ export const CommentPageIsland = defineComponent({
             state.open(thread);
           },
           type: "button",
-        }, threadRow(thread)))));
+        }, [h(CommentRow, { thread })]))));
 
     const content = (): Array<VNode | null> => {
       const showing = opened.value;

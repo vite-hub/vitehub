@@ -6,6 +6,7 @@ import { readEnv } from '@vite-hub/internal/env'
 import { getVercelOidcToken } from '@vercel/oidc'
 import { sandboxTaskErrorDiagnostics } from '../../error-diagnostics.ts'
 import { DEFAULT_SANDBOX_TASK_TIMEOUT_MS } from '../provider-resolution'
+import { SANDBOX_TASK_PREPARATION_TIMEOUT_MS } from '../definition-preparation'
 import { vercelCredentialEnv } from '../../vercel-credentials.ts'
 
 const VERCEL_TASK_SANDBOX_HEADROOM_MS = 30_000
@@ -74,16 +75,19 @@ export async function resolveVercelTaskSandbox(options: SandboxTaskOptions) {
     },
     provider: 'vercel' as const,
     resolveSandbox: async (requirements: readonly string[]) => await resolveVercelSandbox(
-      { ...sandboxOptions, create: withVercelTaskErrors(await loadVercelSandbox()) },
+      {
+        ...sandboxOptions,
+        create: withVercelTaskErrors(await loadVercelSandbox(), requirements.some(requirement => requirement !== 'node')),
+      },
       requirements,
     ),
   }
 }
 
-function withVercelTaskErrors(create: (options: VercelSandboxCreateOptions) => Promise<VercelSandboxInstance>) {
+function withVercelTaskErrors(create: (options: VercelSandboxCreateOptions) => Promise<VercelSandboxInstance>, installsPackages: boolean) {
   return async (createOptions: VercelSandboxCreateOptions) => {
     try {
-      return await create(createOptions)
+      return await createWithInstallHeadroom(create, createOptions, installsPackages)
     }
     catch (error) {
       if (Reflect.get(Object(error), 'code') === 'SANDBOX_VERCEL_CREDENTIALS_MISSING')
@@ -93,6 +97,22 @@ function withVercelTaskErrors(create: (options: VercelSandboxCreateOptions) => P
         throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_VERCEL_TIMEOUT_LIMIT({ cause: error, limit, timeout: createOptions.timeout })
       throw error
     }
+  }
+}
+
+async function createWithInstallHeadroom(create: (options: VercelSandboxCreateOptions) => Promise<VercelSandboxInstance>, options: VercelSandboxCreateOptions, installsPackages: boolean) {
+  if (!installsPackages || options.timeout === undefined) return await create(options)
+  try {
+    return await create({ ...options, timeout: options.timeout + SANDBOX_TASK_PREPARATION_TIMEOUT_MS })
+  }
+  catch (error) {
+    const limit = error instanceof Error ? vercelTimeoutLimit(error.message) : undefined
+    if (!limit) throw error
+    const duration = /^`timeout` restricted to <= (\d+)(m|h)\b/.exec(limit)
+    const maximum = duration ? Number(duration[1]) * (duration[2] === 'h' ? 3_600_000 : 60_000) : options.timeout
+    if (maximum < options.timeout) throw error
+    options.signal?.throwIfAborted()
+    return await create({ ...options, timeout: maximum })
   }
 }
 
