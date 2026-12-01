@@ -121,7 +121,6 @@ export async function loadCases(source: string | URL | McpEvalCase[]): Promise<{
     ids.add(parsed.id)
     cases.push(parsed)
   }
-  if (!rows.length && !problems.length) problems.push("No cases.")
   return { cases, problems }
 }
 
