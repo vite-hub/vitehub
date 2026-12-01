@@ -18,7 +18,7 @@ const stepsOf = (scene: Scene<Plan>, plan: Plan) => typeof scene.steps === "func
 const LOOPS = 20;
 
 describe("hero figures", () => {
-  it("has one scene for each primitive landing page that shows a figure", () => {
+  it("has one scene for each primitive landing page that shows a figure or a landing demo", () => {
     expect(Object.keys(heroFigures).sort()).toEqual(keys);
     const pages = readdirSync(docsRoot, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name);
     const named = pages.flatMap((page) => {
@@ -29,7 +29,16 @@ describe("hero figures", () => {
         return [];
       }
     });
-    expect(named.map(([page]) => page).sort()).toEqual(keys);
+    const demos = pages.filter((page) => {
+      try {
+        return readFileSync(resolve(docsRoot, page, "index.md"), "utf8").includes(`:landing-demo{name="${page}"}`);
+      }
+      catch {
+        return false;
+      }
+    });
+    expect([...named.map(([page]) => page), ...demos]).toEqual(expect.arrayContaining(keys));
+    expect(named.map(([page]) => page).filter(page => demos.includes(page))).toEqual([]);
     for (const [page, name] of named) expect(name).toBe(page);
   });
 
@@ -48,7 +57,6 @@ describe("hero figures", () => {
     }
   });
 
-  // The loop is the same for every reader and every test run, and each loop changes something real.
   it.each(keys)("%s: plans the same loop for the same k, and loops of a sensible length", async (key) => {
     const scene = await load(key);
     const plans = Array.from({ length: LOOPS }, (_, k) => scene.plan(k));
@@ -56,7 +64,6 @@ describe("hero figures", () => {
     for (const plan of plans) {
       expect(plan.len).toBeGreaterThanOrEqual(8000);
       expect(plan.len).toBeLessThanOrEqual(20000);
-      // Readers who turn motion off see the frame at `end`: it must be inside the loop, before the fade.
       expect(plan.end ?? plan.len - 600).toBeLessThanOrEqual(plan.len - 500);
     }
   });
