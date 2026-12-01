@@ -71,19 +71,23 @@ function createDelayedHasKVStore(): ScheduleKVStorage & { releaseHas: () => void
   }
 }
 
-function createDelayedGetKVStore(): ScheduleKVStorage & { releaseGet: () => void } {
+function createDelayedGetKVStore(): ScheduleKVStorage & { holdGets: () => void, releaseGet: () => void } {
   const store = createTestKVStore()
+  let held = false
   let reads = 0
   let releaseGet!: () => void
   const gate = new Promise<void>(resolve => { releaseGet = resolve })
   return {
     ...store,
     async get(key) {
-      if (key.includes("/schedule-runs/") || key.includes("/schedule-run-attempts/")) {
+      if (held && (key.includes("/schedule-runs/") || key.includes("/schedule-run-attempts/"))) {
         reads++
         if (reads <= 2) await gate
       }
       return await store.get(key)
+    },
+    holdGets() {
+      held = true
     },
     releaseGet,
   }
@@ -720,7 +724,7 @@ describe("KV Schedule Run Store", () => {
       createdAt: at, updatedAt: at, status: "pending", attemptCount: 0 })).rejects.toThrow("index unavailable")
     await expect(store.createAttempt({ id: "attempt-1", runId: "run-1", createdAt: at, startedAt: at, updatedAt: at,
       status: "running" })).rejects.toThrow("index unavailable")
-    expect(await kvStore.keys()).toEqual([])
+    expect((await kvStore.keys()).filter(key => !key.endsWith("/indexes-v3"))).toEqual([])
   })
 
   it("limits payload reads to the newest matching indexed run keys", async () => {
@@ -821,23 +825,18 @@ describe("KV Schedule Run Store", () => {
     expect((await store.listRuns({ scheduleId: "actual" })).map(run => run.id)).toEqual(["run-1"])
   })
 
-  it("parses each indexed key once for a multi-Schedule history batch", async () => {
-    const store = createKVScheduleRunStore({ kvStore: createTestKVStore() })
+  it("reads each history index entry once for a multi-Schedule history batch", async () => {
+    const kvStore = createTestKVStore()
+    const store = createKVScheduleRunStore({ kvStore })
     const scheduledAt = new Date("2026-05-23T09:00:00.000Z")
     for (const scheduleId of ["alpha", "beta", "gamma"]) {
       await store.createRun({ id: `srun_static_${scheduleId}`, scheduleId, target: "report", scheduledAt,
         createdAt: scheduledAt, updatedAt: scheduledAt, status: "pending", attemptCount: 0 })
     }
-    await store.listRuns({ limit: 0 })
-    const decode = vi.spyOn(globalThis, "decodeURIComponent")
-    try {
-      const results = await store.listRunsBatch!(["alpha", "beta", "gamma"].map(scheduleId => ({ scheduleId, limit: 1 })))
-      expect(results.map(runs => runs[0]?.scheduleId)).toEqual(["alpha", "beta", "gamma"])
-      expect(decode).toHaveBeenCalledTimes(3)
-    }
-    finally {
-      decode.mockRestore()
-    }
+    const get = vi.spyOn(kvStore, "get")
+    const results = await store.listRunsBatch!(["alpha", "beta", "gamma", "alpha"].map(scheduleId => ({ scheduleId, limit: 1 })))
+    expect(results.map(runs => runs[0]?.scheduleId)).toEqual(["alpha", "beta", "gamma", "alpha"])
+    expect(get.mock.calls.filter(([key]) => key.includes("/run-history-index/"))).toHaveLength(3)
   })
 
   it("reads each run payload once per history batch", async () => {
@@ -970,7 +969,7 @@ describe("KV Schedule Run Store", () => {
     const originalSet = kvStore.set.bind(kvStore)
     const set = vi.spyOn(kvStore, "set")
     set.mockImplementation(async (key, value) => {
-      if (key.includes("/run-index/")) {
+      if (key.includes("/run-history-index/")) {
         if (published) await originalSet(key, value)
         throw new Error("index unavailable")
       }
@@ -1020,7 +1019,7 @@ describe("KV Schedule Run Store", () => {
     })
     const set = vi.spyOn(kvStore, "set").mockRejectedValueOnce(new Error("index unavailable"))
     await expect(store.listRuns()).rejects.toThrow("index unavailable")
-    expect(await kvStore.has("vitehub:schedule/indexes-v2")).toBe(false)
+    expect(await kvStore.has("vitehub:schedule/indexes-v3")).toBe(false)
     expect(await store.listRuns()).toEqual([expect.objectContaining({ id: "legacy" })])
     set.mockClear()
     expect(await createKVScheduleRunStore({ kvStore }).listRuns()).toHaveLength(1)
@@ -1179,6 +1178,7 @@ describe("KV Schedule Run Store", () => {
       updatedAt: createdAt,
     })
 
+    kvStore.holdGets()
     const runStatus = store.updateRun("run/1", { status: "succeeded", updatedAt: new Date("2026-05-23T09:01:00.000Z") })
     const runAttempts = store.updateRun("run/1", { attemptCount: 1, updatedAt: new Date("2026-05-23T09:02:00.000Z") })
     const attemptStatus = store.updateAttempt("attempt/1", { status: "succeeded", updatedAt: new Date("2026-05-23T09:03:00.000Z") })

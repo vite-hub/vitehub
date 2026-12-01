@@ -104,7 +104,9 @@ it("types generated Nitro Process Runtime options", () => {
     leaseTtlMs?: number
     prefix?: string
   }>()
-  hubSchedule({ runtime: { catchUpMs: 0, concurrency: 2, driver: "process", intervalMs: 5_000, prefix: "app:schedule" } })
+  hubSchedule({ retention: "30 days", runtime: { catchUpMs: 0, concurrency: 2, driver: "process", intervalMs: 5_000, prefix: "app:schedule" } })
+  // @ts-expect-error retention is a Duration string such as "30 days".
+  hubSchedule({ retention: "a month" })
 
   // @ts-expect-error Generated Process Runtime does not serialize test clocks.
   hubSchedule({ runtime: { driver: "process", now: () => new Date() } })

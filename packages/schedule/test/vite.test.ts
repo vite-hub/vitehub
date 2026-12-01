@@ -325,7 +325,7 @@ describe("Vite schedule integration", () => {
     await writeFile(join(root, "server", "schedules", "reminder.ts"), "export default defineSchedule({ handler: () => {} })\n", "utf8")
 
     const userConfig: Record<string, unknown> = { root }
-    await (hubSchedule({ runtime: { driver: "process", prefix: "app:schedule" } }).config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => unknown)(
+    await (hubSchedule({ retention: "7 days", runtime: { driver: "process", prefix: "app:schedule" } }).config as (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => unknown)(
       userConfig,
       { command: "build", mode: "production" },
     )
@@ -333,6 +333,7 @@ describe("Vite schedule integration", () => {
     const pluginSource = await readFile(join(root, ".vitehub", "nitro", "schedule", "plugin.ts"), "utf8")
     expect(pluginSource).toContain("    catchUpMs: 3600000,")
     expect(pluginSource).toContain("store: createKVStartedScheduleStore({ ...{\"prefix\":\"app:schedule\"}, kvStore: scheduleKVStorage }),")
+    expect(pluginSource).toContain("const scheduleStoreOptions = { ...{\n  \"prefix\": \"app:schedule\",\n  \"retention\": \"7 days\"\n}, kvStore: scheduleKVStorage }")
     expect(pluginSource.match(/import \{ scheduleKVStorage \}/g)).toHaveLength(1)
     await expect(readFile(join(root, ".vitehub", "nitro", "schedule", "static-registry.js"), "utf8")).resolves.toContain("schedule-started/tick.mjs")
   })

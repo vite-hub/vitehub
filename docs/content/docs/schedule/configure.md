@@ -79,6 +79,7 @@ export default defineConfig({
 | `cron` | `Record<string, string>` | Each Schedule's own cron | Cron per Schedule name for this build's host. See [Run a Schedule on another cron on one host](#run-a-schedule-on-another-cron-on-one-host). |
 | `providerOutput` | `ScheduleOptions['providerOutput']` | `auto` | Controls generated provider cron output for the build's host. Values: `auto`, `standalone`, `nitro`, `false`. |
 | `projectRoot` | `string` | ViteHub project root | Resolves discovered schedule files and generated registry output from a custom project root. |
+| `retention` | `Duration` | `"30 days"` | How long the Process Runtime keeps a run in KV after a newer run of the same Schedule replaces it. The newest run of each Schedule stays. Must not be shorter than `runtime.catchUpMs`. See [Keep run history for a limited time](#keep-run-history-for-a-limited-time). |
 | `runtime` | `ScheduleProcessRuntimeOptions` | `{ driver: 'process' }` on the `node` host when `providerOutput` is `auto`. None on other hosts. | Installs the generated Nitro Process Runtime. Set it on Node to change its options. Accepts `driver: 'process'`, plus optional `prefix` (default `vitehub:schedule`), `intervalMs` (default `60_000`), `concurrency` (default `1`), `catchUpMs` (default one hour), and `leaseTtlMs` (default `60_000`). |
 
 Use `createScheduleNitroConfig()` when your Nitro integration merges config and needs Schedule's provider output in Nitro form.
@@ -91,6 +92,16 @@ The Process Runtime loads the discovered registry and runs each Static Schedule 
 - After a restart, it runs due minutes that no process checked, such as during a deploy, for each schedule that already has a run. It looks back at most one hour (`installProcessScheduleRuntime({ catchUpMs })`, `0` turns it off).
 - Run ids are fixed per minute, so a minute never runs twice.
 - `runtime` and `providerOutput` are separate. Setting one does not set the other.
+
+### Keep run history for a limited time
+
+The KV run history keeps a run and its attempts for `retention` after a newer run of the same Schedule and source, such as `static` or `manual`, replaces it. The default is `"30 days"`. Each old run gets this time as its KV TTL, so the KV backend deletes it. The newest run of each Schedule and source has no TTL, so catch-up and restart recovery always find it. `listRuns({ limit: 1 })` reads two KV entries, whatever the size of the history.
+
+```ts
+hubSchedule({ retention: "7 days", runtime: { driver: "process" } })
+```
+
+`retention` must be longer than zero and not shorter than `runtime.catchUpMs`. Otherwise the build fails with `SCHEDULE_RETENTION_TOO_SHORT`. A new value applies to runs that become old after the change. A custom `ScheduleKVStorage` that ignores the `ttl` option of `set()` keeps every run.
 
 ::warning
 Do not use this driver on request-scoped or serverless hosts that may stop between requests. It scans inside the Node.js process and does not create cron, systemd, or another operating-system schedule. To let the operating system start a command on the cron, see [OS timers](/docs/schedule/os-timers).

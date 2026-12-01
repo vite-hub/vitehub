@@ -165,6 +165,10 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "The Process Runtime claims each Schedule occurrence in memory, because the app has no Database. With several server processes, each one runs every occurrence.",
       fix: "Run one server only, or add a Postgres Database so that more than one server runs each occurrence once.",
     },
+    SCHEDULE_RETENTION_TOO_SHORT: {
+      why: ({ catchUpMs, retention }: { catchUpMs: number, retention: string }) => `Schedule \`retention\` is ${retention}, which is zero or shorter than the ${catchUpMs} ms that catch-up and restart recovery read back.`,
+      fix: "Set `retention` in `hubSchedule()` or in `vitehub({ schedule })` to a duration longer than zero and not shorter than `runtime.catchUpMs`, such as `\"30 days\"`, or remove it to use 30 days.",
+    },
     SCHEDULE_RUNS_IN_WORKER_MEMORY: {
       why: "Static cron runs do not appear in `vitehub schedule runs` or the Console. The Worker keeps records for manual runs and runs of Schedules started with `startSchedule()` only in the isolate that wrote them, even with KV. The records are lost when that isolate stops.",
       fix: "Write what a run must keep, such as its result, to a Database or KV from its handler.",

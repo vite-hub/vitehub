@@ -70,6 +70,17 @@ it("names runtime.catchUpMs in the fix of a negative catch-up window", async () 
     })
 })
 
+it("rejects a retention shorter than the catch-up window", async () => {
+  await expect(createScheduleNitroConfig({ command: "build", retention: "30 minutes", root: await emptyRoot(), runtime: { driver: "process" } }))
+    .rejects.toMatchObject({
+      code: "SCHEDULE_RETENTION_TOO_SHORT",
+      fix: expect.stringContaining("`runtime.catchUpMs`"),
+      message: "Schedule `retention` is \"30 minutes\", which is zero or shorter than the 3600000 ms that catch-up and restart recovery read back.",
+    })
+  await expect(createScheduleNitroConfig({ command: "build", retention: "forever" as never, root: await emptyRoot(), runtime: { driver: "process" } }))
+    .rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
+})
+
 it("names the Process Runtime driver in the fix of an unknown driver", async () => {
   await expect(createScheduleNitroConfig({ command: "build", root: await emptyRoot(), runtime: { driver: "cron" } as never }))
     .rejects.toMatchObject({

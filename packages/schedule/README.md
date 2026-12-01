@@ -249,6 +249,17 @@ const scheduleRunStore = createKVScheduleRunStore({ kvStore: scheduleKVStorage }
 
 Generated Process Runtime wiring selects this adapter automatically. Applications using the framework can import it from `vite-hub/schedule/runtime/kv`. Use `setScheduleRunStore(store)` to install a custom `ScheduleRunStore`.
 
+### Keep run history for a limited time
+
+The KV store keeps a run and its attempts for `retention` after a newer run of the same Schedule and source replaces it. The source is the part of the run id after `srun_`, such as `static` or `manual`. The default is `"30 days"`. The store writes the time as the KV TTL of each record, so the KV backend deletes old runs and the history does not grow without limit. The newest run of each Schedule and source has no TTL, so catch-up and restart recovery always find it.
+
+```ts
+hubSchedule({ retention: "7 days", runtime: { driver: "process" } })
+createKVScheduleRunStore({ kvStore: scheduleKVStorage, retention: "7 days" })
+```
+
+`retention` must be longer than zero and not shorter than `runtime.catchUpMs`. Otherwise the build fails with `SCHEDULE_RETENTION_TOO_SHORT`. The store keeps a newest-first index, so `listRuns({ limit: 1 })` reads two KV entries, whatever the size of the history. A new `retention` applies to runs that become old after the change. Cloudflare KV deletes a value at the earliest 60 seconds after it is written. A custom `ScheduleKVStorage` that ignores the `ttl` option of `set()` keeps every run. The memory store keeps runs until the process stops.
+
 Custom stores must apply the `listRuns({ scheduleId, idPrefix, limit })` filters before the limit. The Process Runtime requests `idPrefix: "srun_static_"` with `limit: 1` to read its newest cron run without loading manual run history.
 
 ## Run and inspect schedules
