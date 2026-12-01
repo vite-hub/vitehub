@@ -1,30 +1,30 @@
 ---
 title: Add a contact form
-description: Add a contact form to a ViteHub app, send a message, and read it in the Console.
+description: Add a contact form to a ViteHub app, send a test message, read it in the CLI or Console, add email alerts, and render it in Vue.
 layout: tutorial
 navigation.title: Get started
 navigation.order: 2
 icon: i-lucide-rocket
 ---
 
-You need a ViteHub app from [Installation](/docs/getting-started/installation). Run the commands from its root.
+Build a contact form, send a test message, read it in the CLI or Console, add email alerts, and render it in Vue. You need a ViteHub app from [Installation](/docs/getting-started/installation). Run all commands from the app root.
 
 ::tutorial-step{title="Install Forms"}
 ## Install Forms
 
-Install Forms, Valibot, and the Database packages that store messages:
+Install Forms, Valibot, and the Database packages:
 
-```bash [commands/install]
+```bash pm [commands/install]
 pnpm add @vite-hub/forms valibot @vite-hub/database drizzle-orm@1.0.0-rc.6
 pnpm add -D drizzle-kit@1.0.0-rc.6
 ```
 
 ::
 
-::tutorial-step{title="Write the form"}
-## Write the form
+::tutorial-step{title="Define the form"}
+## Define the form
 
-Write the schema in `shared/schemas.ts`, so the server and, later, the page use the same one:
+Create `shared/schemas.ts` so the server and Vue component share one schema:
 
 ```ts [shared/schemas.ts] fragment
 import * as v from 'valibot'
@@ -35,7 +35,7 @@ export const ContactSchema = v.object({
 })
 ```
 
-Create `server/forms/contact.ts`. The filename becomes the form name.
+Create `server/forms/contact.ts`. The filename sets the form name and mounts `POST /_vitehub/forms/contact`:
 
 ```ts [server/forms/contact.ts] fragment
 import { defineForm } from 'vite-hub/forms'
@@ -44,19 +44,21 @@ import { ContactSchema } from '../../shared/schemas'
 export default defineForm({ schema: ContactSchema })
 ```
 
-The `server/forms/` folder turns on the default Database when you did not set `database`. Forms adds its table to the default Database. With `database: false`, the development server keeps messages in memory, and a build fails with `FORMS_B0002` unless each form sets `store: false`. Generate and run the migration:
+A `server/forms/` folder enables the default Database when `database` is unset and adds `vitehub_form_submissions`. Generate and apply the migration:
 
 ```bash [commands/migrate]
 vitehub database generate
 vitehub database migrate
 ```
 
+With `database: false`, the dev server stores messages in memory, and a build fails with [`FORMS_B0002`](/docs/forms/diagnostics/forms_b0002) unless each form sets `store: false`.
+
 ::
 
 ::tutorial-step{title="Send a message"}
 ## Send a message
 
-Start the dev server with `pnpm dev`, as in [Installation](/docs/getting-started/installation), then send a message from a second terminal:
+Start the dev server with `pnpm dev`, then post a test message:
 
 ```bash [commands/send]
 curl -X POST http://localhost:3000/_vitehub/forms/contact \
@@ -64,7 +66,7 @@ curl -X POST http://localhost:3000/_vitehub/forms/contact \
   -d '{"email":"ada@example.com","message":"I want to build a shop."}'
 ```
 
-A valid message gets `201` with the message ID. A message that does not match the schema gets `400` with the error of each field:
+A valid message answers `201` with `{ "id": "..." }`. An invalid message answers `400` with field issues:
 
 ```json [output/invalid.json]
 { "message": "Check the form and try again.", "issues": [{ "message": "Enter a valid email.", "path": ["email"] }] }
@@ -72,10 +74,10 @@ A valid message gets `201` with the message ID. A message that does not match th
 
 ::
 
-::tutorial-step{title="Read it"}
-## Read it
+::tutorial-step{title="Read and triage it"}
+## Read and triage it
 
-Open the Console and go to **Forms**, or use the CLI:
+Open **Forms** in the Console, or run the CLI:
 
 ```bash [commands/list]
 vitehub forms list
@@ -86,7 +88,7 @@ ID                                    FORM     STATUS  SENT AT                  
 72838d15-a93e-481a-9ede-af489f6fff06  contact  open    2026-11-09T09:21:43.285Z  I want to build a shop.
 ```
 
-Mark a message `done` when you answered it, or `spam`. `vitehub forms get <id>` shows the full message, and `--json` prints JSON:
+Mark a message `done` or `spam`. Use `vitehub forms get <id>` for every field, and `--json` for JSON output:
 
 ```bash [commands/mark]
 vitehub forms mark 72838d15-a93e-481a-9ede-af489f6fff06 done
@@ -94,10 +96,10 @@ vitehub forms mark 72838d15-a93e-481a-9ede-af489f6fff06 done
 
 ::
 
-::tutorial-step{title="Get an email"}
-## Get an email
+::tutorial-step{title="Add email alerts"}
+## Add email alerts
 
-Enable [Email](/docs/email) and add `notify`. Replies go to the sender's address:
+Enable [Email](/docs/email) and add `notify.email`. Replies go to the sender:
 
 ```ts [notify/server/forms/contact.ts] fragment
 import { defineForm } from 'vite-hub/forms'
@@ -109,14 +111,14 @@ export default defineForm({
 })
 ```
 
-Forms stores the message first. If the email fails, the message stays in the inbox and the server logs the error.
+Forms stores the message first. If email delivery fails, the message stays in the inbox and the server logs the error.
 
 ::
 
-::tutorial-step{title="Draw the form"}
-## Draw the form
+::tutorial-step{title="Render the form in Vue"}
+## Render the form in Vue
 
-In a Vue app, render the form from the same schema:
+Render the form from the same schema with `AutoForm`:
 
 ```vue [app/components/ContactForm.vue] fragment
 <script setup lang="ts">
@@ -129,6 +131,22 @@ import { ContactSchema } from '../../shared/schemas'
 </template>
 ```
 
-See [Vue](/docs/forms/vue) to style it or write custom markup.
+See [Vue](/docs/forms/vue) to style `AutoForm` or use custom markup.
 
+::
+
+## Next steps
+
+::card-group
+:::card{title="Server API" icon="i-lucide-code" to="/docs/forms/server-api"}
+`defineForm()`, `authorize`, `onSubmit`, retries, inbox API, and multi-surface schemas.
+:::
+
+:::card{title="Forms in Vue" icon="i-lucide-panels-top-left" to="/docs/forms/vue"}
+`AutoForm`, `useFormAction()`, `FormHoneypot`, `useFormSubmit()`, and `submitForm()`.
+:::
+
+:::card{title="Limits and errors" icon="i-lucide-circle-alert" to="/docs/forms/limits-and-errors"}
+Default limits, proxy rate limiting, and `FORMS_*` codes.
+:::
 ::

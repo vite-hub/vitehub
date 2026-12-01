@@ -2,12 +2,12 @@
 title: Forms
 layout: landing
 navigation.title: Overview
-description: Let visitors write to you through a contact, feedback, or "report a problem" form, with a spam guard, validation, an inbox, and email.
+description: Define a form with a schema. ViteHub validates submissions, blocks spam, stores messages in an inbox, and sends email alerts.
 navigation.order: 1
 icon: i-lucide-inbox
 ---
 
-::product-hero{tagline="Write the schema of a form. ViteHub checks each message, stores it, emails you, and shows it in the Console." hosts="Node, Docker, Cloudflare, Vercel, Netlify"}
+::product-hero{tagline="Define a form with a schema. ViteHub validates each submission, blocks spam, stores it in an inbox, and sends email." hosts="Node, Docker, Cloudflare, Vercel, Netlify"}
   :hero-figure{name="forms"}
 ::
 
@@ -25,7 +25,7 @@ export const ContactSchema = v.object({
 import { defineForm } from 'vite-hub/forms'
 import { ContactSchema } from '../../shared/schemas'
 
-// One file is one form, at POST /_vitehub/forms/contact
+// Registers POST /_vitehub/forms/contact
 export default defineForm({
   schema: ContactSchema,
   notify: { email: { to: 'you@example.com', replyTo: 'email' } },
@@ -38,35 +38,52 @@ import { AutoForm } from 'vite-hub/forms/vue'
 import { ContactSchema } from '../../shared/schemas'
 </script>
 
-<!-- Labels, inputs, errors, and the honeypot from the same schema -->
+<!-- Labels, controls, errors, and honeypot from one schema -->
 <template>
   <AutoForm name="contact" :schema="ContactSchema" />
 </template>
 ```
 
 ```bash [terminal]
-# Read and close messages from the terminal, or in the Console
+# Read and close messages from the CLI or Console
 vitehub forms list --status open
 vitehub forms mark 3f2c... done
 ```
 ::
 
-## What you get
+::product-features
+  :::product-feature-item{title="Spam guard by default" icon="i-lucide-shield" to="/docs/forms/server-api#defineform"}
+  Every route checks method, content type, origin, body size, honeypot field, and per-address rate limit.
+  :::
 
-| Part | What it does |
-| --- | --- |
-| Guard | Accepts only `POST`, rejects a present `Origin` unless it is your origin or in `origins`, blocks large bodies, answers a filled honeypot field with a fake success, and limits each address to 5 messages a minute. Requests without `Origin` may pass. |
-| Validation | Checks each message with your Standard Schema: Valibot, Zod, or ArkType. A bad message gets the error of each field. |
-| Inbox | Keeps each message in the `vitehub_form_submissions` table, with its page and the sentence the sender selected. The Console lists them. |
-| Notify | Emails each message to you through [Email](/docs/email), with reply-to set to the sender. |
-| `onSubmit` | Runs your code before Forms stores the message, for example to post it to a support tool. |
+  :::product-feature-item{title="Standard Schema validation" icon="i-lucide-check-circle" to="/docs/forms/server-api#defineform"}
+  Validate submissions with Valibot, Zod, or ArkType, and return field errors on bad input.
+  :::
+
+  :::product-feature-item{title="Access control" icon="i-lucide-lock" to="/docs/forms/server-api#protect-a-form"}
+  Accept public messages, require Auth sign-in with `authorize: true`, or check roles with a callback.
+  :::
+
+  :::product-feature-item{title="Inbox and email alerts" icon="i-lucide-inbox" to="/docs/forms/server-api#the-inbox"}
+  Store submissions in `vitehub_form_submissions`, triage them in the Console or CLI, and send email alerts.
+  :::
+
+  :::product-feature-item{title="One schema, every surface" icon="i-lucide-panels-top-left" to="/docs/forms/server-api#one-schema-on-every-surface"}
+  Draw web forms in Vue, MCP elicitations, and Slack or Teams modals from the same schema.
+  :::
+
+  :::product-feature-item{title="Custom server hooks" icon="i-lucide-code" to="/docs/forms/server-api#defineform"}
+  Run `onSubmit` after validation to reject requests, call another service, or skip storage with `store: false`.
+  :::
+::
 
 ## Forms or Comments
 
-Use [Comments](/docs/comments) when readers talk with each other on the page. Use Forms when messages stay private and go straight to you.
+Use [Comments](/docs/comments) for public or team threads pinned to a page. Use Forms for private submissions sent to you or handled by your server.
 
 ## Next
 
-- [Get started](/docs/forms/get-started): add a contact form to a ViteHub app.
-- [Server API](/docs/forms/server-api): every option of `defineForm()` and the inbox.
-- [Vue](/docs/forms/vue): `AutoForm`, `useFormAction()`, and `useFormSubmit()` for Formisch.
+- [Add a contact form](/docs/forms/get-started)
+- [Read the server API](/docs/forms/server-api)
+- [Build forms in Vue](/docs/forms/vue)
+- [Check limits and errors](/docs/forms/limits-and-errors)

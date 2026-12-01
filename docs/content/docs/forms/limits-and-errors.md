@@ -1,6 +1,6 @@
 ---
 title: Forms limits and errors
-description: "Default and fixed limits of a form, plus the FORMS error codes and how to fix them."
+description: Default and fixed limits, reverse-proxy and multi-instance rate limiting, and FORMS diagnostic codes.
 navigation.title: Limits and errors
 navigation.order: 7
 icon: i-lucide-circle-alert
@@ -8,40 +8,38 @@ icon: i-lucide-circle-alert
 
 ## Limits
 
-Set `maxBytes` and `rateLimit` in `defineForm()` to change the body and message limits. The page path and selected text caps are fixed. Set `limit` in each `forms.list` call to change its page size.
+Change `maxBytes` and `rateLimit` in `defineForm()`. Metadata caps are fixed. Pass `limit` to `forms.list` for page size.
 
-| Limit | Default |
-| --- | --- |
-| Body | 64 KB |
-| Messages from one address | 5 a minute |
-| Page path | 2,000 characters |
-| Selected text (`_anchor.exact`) | 1,000 characters |
-| `forms.list` page | 100, at most 500 |
+| Limit | Default or cap | Configurable |
+| --- | --- | --- |
+| Body size (`maxBytes`) | 64 KB, minimum 1,024 bytes | `defineForm()` |
+| Messages per address (`rateLimit`) | 5 per `1m`, minimum `limit` of 1 | `defineForm()` |
+| Page path (`_page`) | 2,000 characters | Fixed |
+| Anchor selector (`_anchor.selector`) | 500 characters | Fixed |
+| Selected text (`_anchor.exact`) | 1,000 characters | Fixed |
+| Anchor context (`_anchor.prefix`, `_anchor.suffix`) | 64 characters each | Fixed |
+| `forms.list` page (`limit`) | 100, range 1 to 500 | Call option |
 
-The address is the peer address that the host reports, and an IPv6 address counts as its /64 network. Behind a reverse proxy, such as nginx, Caddy, or a Docker ingress, the peer is the proxy, so all visitors share one budget. Raise `rateLimit` there, or turn it off and limit at the proxy.
+Forms reads the host client address, falling back to `cf-connecting-ip` on Cloudflare and `'unknown'` if neither exists. IPv6 addresses count per `/64` network. Behind a reverse proxy such as nginx, Caddy, or Docker ingress, all visitors share the proxy address; raise `rateLimit` or set `rateLimit: false` and limit at the proxy.
 
-Each server process counts messages in its own memory. On Cloudflare, each Worker isolate counts alone. When Rate Limit counts in a shared KV store, Forms counts there too, so all your Node instances share one budget. Turn on `rateLimit` and `kv` in `vitehub()`, with a Redis KV store or a Postgres Database. Forms then counts under the Rate Limit name `forms`, one counter for each form and address. If the store does not answer, Forms counts that message in memory and logs the error.
+Each server process and each Cloudflare Worker isolate counts in memory by default. To give all instances one budget, enable `rateLimit` and `kv` in `vitehub()` with a Redis or Upstash KV store, or a Postgres Database. Forms then counts under the Rate Limit name `forms`. If that store fails, Forms logs the error and counts in memory.
 
 ## Errors
 
-A wrong `defineForm()` throws when you define it. The inbox returns `[error, data]`.
+Invalid `defineForm()` options and build checks throw. Inbox methods and `submitForm()` return `[error, data]`. Open any code below or browse [Forms diagnostics](/docs/forms/diagnostics) for full fix steps.
 
-### FORMS_C0001
-
-The form is wrong: `schema` is not a Standard Schema, a limit is out of range, or a file of `server/forms/` does not default-export `defineForm()`. Fix the definition.
-
-### FORMS_B0001
-
-A file of `server/forms/` has a name that is not lowercase letters, digits, and dashes, or two files define the same form. Rename the file.
-
-### FORMS_B0002
-
-A build has forms that store messages, but the app has no Database, so the messages would be lost. Remove `database: false`, or set `store: false` with `notify` or `onSubmit` in each form that the error names. A development server keeps the messages in memory instead.
-
-### FORMS_R0001
-
-The Database could not read or write a message. Read `error.cause` for the Database error. A missing table has its own code, `FORMS_TABLES_MISSING`.
-
-### FORMS_R0002
-
-No message has that id. List the messages again.
+| Code | Cause |
+| --- | --- |
+| [`FORMS_C0001`](/docs/forms/diagnostics/forms_c0001) | Invalid `defineForm()` option, missing default export, or `authorize: true` without Auth. |
+| [`FORMS_B0001`](/docs/forms/diagnostics/forms_b0001) | Invalid file name in `server/forms/` or duplicate form name. |
+| [`FORMS_B0002`](/docs/forms/diagnostics/forms_b0002) | Production build stores messages with no Database. Dev servers use memory. |
+| [`FORMS_DATABASE_MISSING`](/docs/forms/diagnostics/forms_database_missing) | Configured Database is missing at runtime. |
+| [`FORMS_TABLES_MISSING`](/docs/forms/diagnostics/forms_tables_missing) | Missing `vitehub_form_submissions` table. Run database generate and migrate. |
+| [`FORMS_R0001`](/docs/forms/diagnostics/forms_r0001) | Database read or write failed. Read `error.cause`. |
+| [`FORMS_R0002`](/docs/forms/diagnostics/forms_r0002) | No submission matches that `id`. |
+| [`FORMS_NOT_INSTALLED`](/docs/forms/diagnostics/forms_not_installed) | `forms.*` operation ran in an app with no forms. |
+| [`FORMS_SUBMISSION_STATUS_INVALID`](/docs/forms/diagnostics/forms_submission_status_invalid) | `setStatus()` status is not `open`, `done`, or `spam`. |
+| [`FORMS_FIELD_NOT_DRAWABLE`](/docs/forms/diagnostics/forms_field_not_drawable) | Field or root type cannot be drawn on that surface. |
+| [`FORMS_AUTOFORM_SCHEMA_INVALID`](/docs/forms/diagnostics/forms_autoform_schema_invalid) | `AutoForm` schema is not a Valibot `v.object()`. |
+| [`FORMS_SUBMIT_INVALID`](/docs/forms/diagnostics/forms_submit_invalid) | `submitForm()` got `400` field validation issues. |
+| [`FORMS_SUBMIT_FAILED`](/docs/forms/diagnostics/forms_submit_failed) | `submitForm()` got another HTTP error or network failure (`status: 0`). |
