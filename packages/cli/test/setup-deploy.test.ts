@@ -719,6 +719,25 @@ describe("vitehub deploy", () => {
     const result = await deploy(["--no-build", "--yes"], root, {})
     expect(result.exitCode).toBe(3)
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_HOST_UNSUPPORTED")
+    expect(result.json.error?.fix).toContain("docker build -t <name> .output")
+    expect(result.json.error?.fix).toContain("`docker run`")
+    expect(result.json.error?.fix).toContain("`vitehub apps link <url>`")
+  })
+
+  it("suggests --host when the config host cannot be resolved", async () => {
+    const root = await createProject({
+      "package.json": JSON.stringify({ name: "my-app" }),
+      "vite.config.ts": `import { vitehub } from "vite-hub"
+const target = "cloudflare" as const
+export default { plugins: [vitehub({ host: target })] }
+`,
+    })
+    const result = await deploy(["--no-build", "--yes"], root, {})
+    expect(result.exitCode).toBe(3)
+    expect(result.json.error?.code).toBe("SETUP_DEPLOY_HOST_UNSUPPORTED")
+    expect(result.json.error?.fix).toContain("--host")
+    expect(result.json.error?.fix).not.toContain("Dockerfile")
+    expect(result.json.error?.fix).not.toContain("apps link")
   })
 
   it("prints the URL", async () => {
