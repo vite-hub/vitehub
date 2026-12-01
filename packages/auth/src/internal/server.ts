@@ -19,6 +19,7 @@ import { getAuthRuntimeState } from "../runtime-state.ts"
 import { withSessionMarker } from "../session-marker.ts"
 import { readSetCookies } from "../set-cookie.ts"
 import { eventClientAddress, setRequestClientAddress, withClientAddress } from "../client-address.ts"
+import { withEndpointRateLimits } from "../rate-limit-endpoints.ts"
 import { createAuthAccessRouteMatcher } from "../runtime/server.ts"
 import { checkAbility } from "../ability-check.ts"
 import { runWithAuthEvent, setAuthOutcome, setAuthResponseOutcome } from "../request-log.ts"
@@ -268,7 +269,7 @@ export function createAuthRequestRuntimeOptions(
 }
 
 export function createAuth(definition: AuthDefinition): ViteHubAuth {
-  return withSessionMarker(withClientAddress(betterAuth(createBetterAuthOptions(definition)))) as ViteHubAuth
+  return withSessionMarker(withEndpointRateLimits(withClientAddress(betterAuth(createBetterAuthOptions(definition))))) as ViteHubAuth
 }
 
 export function createAuthForRequest(
@@ -276,7 +277,7 @@ export function createAuthForRequest(
   request: Pick<Request, "headers" | "url">,
   event?: ViteHubContext,
 ): ViteHubAuth {
-  return withSessionMarker(withClientAddress(betterAuth(resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) }).providerOptions))) as ViteHubAuth
+  return withSessionMarker(withEndpointRateLimits(withClientAddress(betterAuth(resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) }).providerOptions)))) as ViteHubAuth
 }
 
 export function handleAuthRequest(

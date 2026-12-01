@@ -4,6 +4,7 @@ import type { SecondaryStorage } from "better-auth"
 
 import { authDatabase } from "../src/database.ts"
 import { defineAuth } from "../src/definition.ts"
+import type { AuthDefinition } from "../src/types.ts"
 import { createAuthForRequest, createAuthHandler, createBetterAuthOptions, handleAuthRequest, resetAuth } from "../src/internal/server.ts"
 import { requestEvent } from "./request-event.ts"
 
@@ -36,6 +37,18 @@ function cloudflareRequest(address: string, headers: Record<string, string> = {}
   const request = signIn({ "cf-connecting-ip": address, ...headers })
   Object.defineProperty(request, "ip", { get: () => request.headers.get("cf-connecting-ip") })
   return request
+}
+
+function cloudflareGet(address: string, path: string): Request {
+  const request = new Request(`https://app.example.com/api/auth${path}`, { headers: { "cf-connecting-ip": address, origin: "https://app.example.com" } })
+  Object.defineProperty(request, "ip", { get: () => address })
+  return request
+}
+
+async function storedKeys(definition: AuthDefinition, address: string): Promise<string[]> {
+  const context = await createAuthForRequest(definition, signIn()).$context
+  const rows = await context.adapter.findMany<{ key: string }>({ model: "rateLimit" })
+  return rows.map(row => row.key).filter(key => key.startsWith(`${address}|`)).sort()
 }
 
 /** An event with Standard Context, as ViteHub installs it for each Nitro request. */
@@ -163,6 +176,92 @@ describe("Auth rate limiting", () => {
     })
     // Better Auth falls back to 127.0.0.1 in tests when it finds no address.
     expect(await ipOf(viaApi.token!)).not.toBe("203.0.113.51")
+  })
+
+  it("counts only requests to the endpoints of the instance", async () => {
+    workerRuntime()
+    const stored = defineAuth(() => ({ database: "memory" as const, emailAndPassword: { enabled: true }, rateLimit: { storage: "database" as const }, secret }))
+    const address = nextAddress()
+    for (let index = 0; index < 20; index++) await handleAuthRequest(stored, cloudflareGet(address, `/made-up-${index}`))
+    for (let index = 0; index < 5; index++) await handleAuthRequest(stored, cloudflareGet(address, `/callback/provider-${index}`))
+    expect(await storedKeys(stored, address)).toEqual([])
+
+    expect(await statuses(Array.from({ length: 4 }, () => () => handleAuthRequest(stored, cloudflareRequest(address))))).toEqual([401, 401, 401, 429])
+    expect(await storedKeys(stored, address)).toEqual([`${address}|/sign-in/email`])
+  })
+
+  it("applies custom rules of the app, and wildcard rules to endpoints only", async () => {
+    workerRuntime()
+    const ruled = defineAuth(() => ({
+      database: "memory" as const,
+      emailAndPassword: { enabled: true },
+      rateLimit: { storage: "database" as const, customRules: { "/sign-in/email": { window: 60, max: 1 }, "/get-*": { window: 60, max: 2 }, "/ok": false } },
+      secret,
+    }))
+    const address = nextAddress()
+    expect(await statuses([1, 2].map(() => () => handleAuthRequest(ruled, cloudflareRequest(address))))).toEqual([401, 429])
+    expect(await statuses([1, 2, 3].map(() => () => handleAuthRequest(ruled, cloudflareGet(address, "/get-session"))))).toEqual([200, 200, 429])
+    for (let index = 0; index < 5; index++) await handleAuthRequest(ruled, cloudflareGet(address, `/get-made-up-${index}`))
+    for (let index = 0; index < 5; index++) await handleAuthRequest(ruled, cloudflareGet(address, "/ok"))
+    expect(await storedKeys(ruled, address)).toEqual([`${address}|/get-session`, `${address}|/sign-in/email`])
+  })
+
+  it("counts only requests to the endpoints of an instance with a dynamic base URL", async () => {
+    workerRuntime()
+    const dynamic = defineAuth(() => ({
+      baseURL: { allowedHosts: ["app.example.com"], protocol: "https" as const },
+      database: "memory" as const,
+      emailAndPassword: { enabled: true },
+      rateLimit: { storage: "database" as const },
+      secret,
+    }))
+    const address = nextAddress()
+    for (let index = 0; index < 10; index++) await handleAuthRequest(dynamic, cloudflareGet(address, `/made-up-${index}`))
+    expect(await storedKeys(dynamic, address)).toEqual([])
+    expect(await statuses([1, 2, 3, 4].map(() => () => handleAuthRequest(dynamic, cloudflareRequest(address))))).toEqual([401, 401, 401, 429])
+    expect(await storedKeys(dynamic, address)).toEqual([`${address}|/sign-in/email`])
+  })
+
+  it("counts requests to the endpoints of a dynamic base URL with an encoded base path", async () => {
+    workerRuntime()
+    const encoded = defineAuth(() => ({
+      baseURL: { allowedHosts: ["app.example.com"], protocol: "https" as const },
+      basePath: "/café/auth",
+      database: "memory" as const,
+      emailAndPassword: { enabled: true },
+      rateLimit: { storage: "database" as const },
+      secret,
+    }))
+    const address = nextAddress()
+    const okRequest = () => {
+      const request = new Request("https://app.example.com/caf%C3%A9/auth/ok", { headers: { "cf-connecting-ip": address } })
+      Object.defineProperty(request, "ip", { get: () => address })
+      return request
+    }
+    expect((await handleAuthRequest(encoded, okRequest())).status).toBe(200)
+    expect(await storedKeys(encoded, address)).toEqual([`${address}|/ok`])
+  })
+
+  it("keeps counters of a wildcard rule for its whole window", async () => {
+    workerRuntime()
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      const ruled = defineAuth(() => ({
+        database: "memory" as const,
+        emailAndPassword: { enabled: true },
+        rateLimit: { storage: "database" as const, customRules: { "/sign-in/*": { window: 900, max: 1 } } },
+        secret,
+      }))
+      const address = nextAddress()
+      expect((await handleAuthRequest(ruled, cloudflareGet(address, "/get-session"))).status).toBe(200)
+      expect((await handleAuthRequest(ruled, cloudflareRequest(address))).status).toBe(401)
+      vi.setSystemTime(Date.now() + 120_000)
+      expect((await handleAuthRequest(ruled, cloudflareGet(address, "/get-session"))).status).toBe(200)
+      expect((await handleAuthRequest(ruled, cloudflareRequest(address))).status).toBe(429)
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   it("stores the counters in the app Database with authDatabase()", () => {
