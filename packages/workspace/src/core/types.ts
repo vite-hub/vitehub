@@ -8,6 +8,7 @@ import type {
 } from "@vite-hub/source"
 import type { McpResourcesSourceOptions as SourcePackageMcpResourcesSourceOptions } from "@vite-hub/source/mcp"
 import type { ExecutionAuthority } from "@vite-hub/runtime"
+import type { replaceStorePath, WorkspaceReplacement } from "../storage/replacement.ts"
 
 export type WorkspaceContent = string | Uint8Array
 export type WorkspaceContentStream = ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>
@@ -638,6 +639,7 @@ export interface WorkspaceRebaseOptions {
 }
 
 export interface WorkspaceStore {
+  [replaceStorePath]?(replacement: WorkspaceReplacement): Promise<void>
   history?: WorkspaceStoreHistory
   readFile(path: string): Promise<WorkspaceFile | undefined>
   writeFile(path: string, file: WorkspaceFile): Promise<void>
