@@ -178,8 +178,8 @@ export const pillBarStyles = `
 .more { display: flex; flex-direction: inherit; align-items: inherit; gap: 2px; }
 .more[hidden] { display: none; }
 /* While Send pairs an agent, its message stands between dividers: 1px along the bar, across it on a side. */
-[data-slot="comment-send"]:is([data-state="pairing"], [data-state="confirm"])::before,
-[data-slot="comment-send"]:is([data-state="pairing"], [data-state="confirm"])::after { content: ""; flex: 0 0 1px; align-self: stretch; margin: 6px; background: var(--vitehub-pill-line); }
+[data-slot="comment-send"]:is([data-status="pairing"], [data-status="confirm"])::before,
+[data-slot="comment-send"]:is([data-status="pairing"], [data-status="confirm"])::after { content: ""; flex: 0 0 1px; align-self: stretch; margin: 6px; background: var(--vitehub-pill-line); }
 .count { min-width: 16px; padding: 0 4px; border-radius: 4px; background: var(--vitehub-pill-hover); font-size: 10px; line-height: 17px; text-align: center; }
 button[aria-pressed="true"] .count, button[aria-expanded="true"] .count { display: none; }
 /* The tips and the colors stay rows of square buttons, also when the pill docks to a side and stacks the other controls. */
