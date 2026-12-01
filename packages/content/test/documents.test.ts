@@ -96,6 +96,25 @@ describe("document collections", { timeout: 30_000 }, () => {
     await expect(renderContentHtml(page.items[0]!)).rejects.toMatchObject({ code: "CONTENT_RENDER_NODES_MISSING" })
   })
 
+  it("keeps a first --- line in a body without fields through save, get, and save", async () => {
+    const workspace = await historyWorkspace()
+    const content = defineContent({ workspace, collections: { notes: documents({ path: "notes/*.md", fields: { summary: optional(v.string()) } }) }, logger: false })
+    cleanup.push(() => content.dispose())
+    const notes = content.collection("notes")
+    const body = "---\n\nFirst paragraph.\n\n---\n\nSecond paragraph.\n"
+    const first = await notes.save("rule", { data: {}, body })
+    expect(first.body).toBe(body)
+    const read = (await notes.get("rule", { ref: "draft" }))!
+    expect(read.body).toBe(body)
+    const again = await notes.save("rule", { data: read.data, body: read.body }, { ifDigest: read.digest })
+    expect(again.digest).toBe(first.digest)
+    expect((await notes.get("rule", { ref: "draft" }))!.body).toBe(body)
+    const history = useWorkspace(workspace as never, { mode: "write" }).history
+    const head = await history.head({ ref: "draft" })
+    await history.commit({ ref: "draft", ifHead: head!.id, changes: { put: { "notes/later.md": "---\n---\nIntro\n---\nMore\n" } } })
+    expect((await notes.get("later", { ref: "draft" }))!.body).toBe("Intro\n---\nMore\n")
+  })
+
   it("parses the selected file like a path read and reuses nodes for its digest", async () => {
     const workspace = await historyWorkspace()
     const post = vi.fn()

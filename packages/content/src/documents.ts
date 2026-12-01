@@ -920,7 +920,7 @@ export function parseDocumentFile(text: string, format: ContentFormat = "markdow
     if (!isPlainRecord(parsed)) return { issues: [{ message: "A YAML document must be one mapping of field names to values.", path: [] }] }
     return { frontmatter: parsed, body: "" }
   }
-  const match = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(source)
+  const match = /^---\r?\n(?:---|([\s\S]*?)\r?\n---)[ \t]*(?:\r?\n|$)/.exec(source)
   if (!match) return { frontmatter: {}, body: source }
   let parsed: unknown
   try {
