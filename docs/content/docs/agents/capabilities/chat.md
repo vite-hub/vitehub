@@ -58,6 +58,7 @@ With Channels, ViteHub adds the Chat Capability itself and reads these settings 
 - The final reply and error fallback text go back to the chat interface.
 - Channel metadata added to the instructions (Channel, sender, username, send time) is labeled as context data, not instructions.
 - To reject Channel messages before the run, use [`access({ chat })`](/docs/agents/capabilities/access) or `messages.filter`.
+- When a Capability writes, uses Connections, or writes to the Workspace, adapter Channels refuse every author until [`access({ chat })`](/docs/agents/capabilities/access#chat-admission) admits them.
 
 ## Driver support
 
