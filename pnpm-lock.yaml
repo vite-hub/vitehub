@@ -2163,6 +2163,9 @@ importers:
       nostics:
         specifier: catalog:runtime
         version: 1.4.0
+      slugify:
+        specifier: 1.6.9
+        version: 1.6.9
       yaml:
         specifier: catalog:tooling
         version: 2.9.1

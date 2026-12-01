@@ -208,6 +208,22 @@ describe("Content snapshots", () => {
 
     expect(Object.keys((await buildContentSnapshots(content)).snapshots)).toEqual(["docs"])
   })
+
+  it("does not snapshot colliding public paths or run index hooks", async () => {
+    const { record, plugin } = recorder()
+    const source = files({ "guide.md": "# Guide", "guide/index.md": "# Index" })
+    const content = defineContent({ sources: { docs: source }, plugins: [plugin] })
+    const { snapshots, skipped } = await buildContentSnapshots(content)
+    expect(snapshots).toEqual({})
+    expect(skipped.docs).toContain('public path "/guide": "guide.md" and "guide/index.md"')
+    expect(record.bulk).toEqual([])
+    await expect(content.check()).resolves.toMatchObject({
+      ok: false,
+      findings: [expect.objectContaining({ message: expect.stringContaining('public path "/guide": "guide.md" and "guide/index.md"') })],
+    })
+    expect(record.bulk).toEqual([])
+    await content.dispose()
+  })
 })
 
 describe("Content snapshot build", () => {

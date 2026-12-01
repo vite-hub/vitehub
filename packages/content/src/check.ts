@@ -3,6 +3,7 @@ import type { ContentFile, ContentOptions, JsonSchema } from "comark-content"
 import type { SourceItem } from "@vite-hub/source"
 
 import { contentSource, createContentInstance } from "./content-source.ts"
+import { parseContentWithoutIndexHooks } from "./source-paths.ts"
 import { contentDocumentUrl } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -130,11 +131,8 @@ export interface ParsedContentFiles {
 export async function parseContentDocuments(name: string, input: ContentSourceInput, options: ContentOptions): Promise<Omit<ContentCommit, "files"> | string> {
   // A fresh memory cache, so `snapshot()` reads the parsed documents back without loading the files again.
   const instance = createContentInstance(name, input, { ...options, cache: {}, logger: false, onError: "throw" })
-  const { hooks } = instance
-  const callHook = hooks.callHook
-  hooks.callHook = ((hook: string, ...args: unknown[]) => hook === "file:bulk:load" ? Promise.resolve() : Reflect.apply(callHook, hooks, [hook, ...args])) as typeof callHook
   try {
-    await instance.init({ partial: false, ignoreCache: true })
+    await parseContentWithoutIndexHooks(instance, () => instance.init({ partial: false, ignoreCache: true }))
     const { items } = await instance.snapshot()
     return { manifest: await instance.manifest(), items }
   }

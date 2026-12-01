@@ -1,11 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
 import { comarkContent, memory } from "comark-content"
-import type { CacheDriver, ContentFile, ContentGetOptions, ContentOptions, ContentPlugin, JsonSchema, ParsedSource, Source as ComarkContentSource } from "comark-content"
+import type { CacheDriver, ContentGetOptions, ContentOptions, JsonSchema, ParsedSource, Source as ComarkContentSource } from "comark-content"
 import { useSource } from "@vite-hub/source"
 import type { Source, SourceItem, SourceName, SourceRevision } from "@vite-hub/source"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
+import { addSourcePathLookup } from "./source-paths.ts"
 import { withContentSnapshot } from "./snapshots.ts"
 
 import type { ContentDocumentUrl, ContentMarkdownCopy } from "./documents.ts"
@@ -96,7 +97,7 @@ export interface ContentSourceReader {
   items(): Promise<ContentSourceItem[]>
 }
 
-export const parsedContentCacheVersion = 2
+export const parsedContentCacheVersion = 3
 
 function versionedContentCache(driver: CacheDriver): CacheDriver {
   const prefix = `vitehub-content-v${parsedContentCacheVersion}:`
@@ -431,58 +432,6 @@ export function contentSource(input: ContentSourceInput, options: ContentSourceO
   return source
 }
 
-const versionPart = /^\d+(?:\.\d+)*(?:\.x)?$/
-const droppedPathCharacters = /[^\p{L}\p{N}\p{M}\s$*_+~.()'"!\-:@]+/gu
-
-function withoutComarkPathKeywords(name: string): string {
-  const last = name.split(/[/:]/).pop() ?? ""
-  if (versionPart.test(last)) return last
-  return last.replace(/^\d+\./, "").replace(/^index(\.draft)?$/, "").replace(/\.draft$/, "")
-}
-
-function pathSegmentInAnyScript(name: string): string {
-  return name.normalize().replace(droppedPathCharacters, "").replace(/^[\s-]+|[\s-]+$/g, "").replace(/[\s-]+/g, "-")
-}
-
-function restoreDroppedSegments(file: ContentFile, prefix: string | undefined): void {
-  const name = file.meta.kind === "media" ? `${file.meta.stem}${file.meta.extension}` : file.meta.stem
-  const names = name.split("/").map(withoutComarkPathKeywords).filter(Boolean)
-  const prefixParts = (prefix ?? "").split("/").filter(Boolean)
-  if (file.path.split("/").filter(Boolean).length >= prefixParts.length + names.length) return
-  file.path = `/${[...prefixParts, ...names.map(pathSegmentInAnyScript)].filter(Boolean).join("/")}`.toLowerCase()
-}
-
-function rejectSharedPaths(sourceName: string, files: readonly ContentFile[]): void {
-  const owners = new Map<string, string>()
-  for (const file of files) {
-    const key = `${file.meta.stem}${file.meta.extension}`
-    const owner = owners.get(file.path)
-    if (owner !== undefined) {
-      throw contentErrorDiagnostics.CONTENT_R0003({ message: `[vitehub] Content Source ${JSON.stringify(sourceName)} has two files with the public path ${JSON.stringify(file.path)}: ${JSON.stringify(owner)} and ${JSON.stringify(key)}.` })
-    }
-    owners.set(file.path, key)
-  }
-}
-
-const sourcePathRules: ContentPlugin = {
-  name: "vitehub:source-paths",
-  setup({ hooks }) {
-    hooks.hook("file:parsed", ({ file, source }) => {
-      if (file) restoreDroppedSegments(file, source?.prefix)
-    })
-    hooks.hook("file:bulk:load", rejectSharedPaths)
-  },
-}
-
-/**
- * Options for the Comark instances of Sources. comark-content 0.5 makes path segments with `slugify`, which removes
- * names in scripts such as Chinese and Japanese. A path that lost a name keeps it, and two files with one public path
- * fail the load with `CONTENT_R0003`.
- */
-export function withSourcePathRules(options: ContentOptions): ContentOptions {
-  return { ...options, plugins: [sourcePathRules, ...options.plugins ?? []] }
-}
-
 /**
  * Create the Comark instance of one Source. With `snapshot`, the instance hydrates from the build-time snapshot on its
  * first read and keeps the Source as its origin. With `commits`, the instance serves one commit of a Source definition
@@ -493,6 +442,7 @@ export function createContentInstance(name: string, input: ContentSourceInput, o
   const source = commits ? getContentSourceFactory(adapted)?.create({ commits }) ?? adapted : adapted
   const cache = options.cache === false ? false : commits ? { ...options.cache, driver: memory() }
     : options.cache?.driver ? { ...options.cache, driver: versionedContentCache(options.cache.driver) } : options.cache
+  const sourceOptions = options
   options = {
     ...options,
     cache,
@@ -506,7 +456,12 @@ export function createContentInstance(name: string, input: ContentSourceInput, o
   }
   const factory = getContentSourceFactory(source)
   const keys = () => contentSourceKeys(input)
-  if (!factory) return comarkContent(name, { ...options, source: snapshot ? withContentSnapshot(source, snapshot, keys) : source })
+  function create(source: ComarkContentSource | ParsedSource) {
+    const instance = comarkContent(name, { ...options, source })
+    addSourcePathLookup(instance, sourceOptions)
+    return instance
+  }
+  if (!factory) return create(snapshot ? withContentSnapshot(source, snapshot, keys) : source)
 
   // Each async load retains its own Source reader, including parsers that outlive a failed load.
   const loads = new AsyncLocalStorage<ComarkContentSource>()
@@ -536,7 +491,7 @@ export function createContentInstance(name: string, input: ContentSourceInput, o
     getItem: key => (loads.getStore() ?? currentSource).getItem(key),
     getItemRaw: key => (loads.getStore() ?? currentSource).getItemRaw(key),
   }
-  const instance = comarkContent(name, { ...options, source: snapshot ? withContentSnapshot(scopedSource, snapshot, keys) : commits ? commits.documents(scopedSource) : scopedSource })
+  const instance = create(snapshot ? withContentSnapshot(scopedSource, snapshot, keys) : commits ? commits.documents(scopedSource) : scopedSource)
   const init = instance.init.bind(instance)
   const refresh = instance.refresh.bind(instance)
   const get = instance.get.bind(instance)

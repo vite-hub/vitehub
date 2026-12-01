@@ -14,6 +14,7 @@ import type { SourceName } from "@vite-hub/source"
 import type { MarkdownDocument } from "comark"
 
 import { contentSource, defineContent, defineContentHandler, renderContentHtml } from "../src/index.ts"
+import { createContentClient } from "../src/client.ts"
 import type { ContentAuthorize } from "../src/index.ts"
 
 afterEach(clearSources)
@@ -998,9 +999,66 @@ describe("contentSource", () => {
     await expect(paths("guide/index.md", "guide/日本語.md", "guide/中文.md", "guide/привет.md")).resolves.toEqual(["/guide", "/guide/privet", "/guide/中文", "/guide/日本語"])
     await expect(paths("guide.md", "guide/setup.md")).resolves.toEqual(["/guide", "/guide/setup"])
     await expect(paths("docs/1.日本語/index.md", "docs/1.日本語/2.設定.md")).resolves.toEqual(["/docs/日本語", "/docs/日本語/設定"])
+    await expect(paths("Résumé/index.md", "Résumé/日本語.md", "A&B/日本語.md", "ab/日本語.md")).resolves.toEqual(["/aandb/日本語", "/ab/日本語", "/resume", "/resume/日本語"])
     const content = defineContent({ sources: { docs: pages("日本語.md") } })
     try {
       expect((await content.get("/日本語"))?.nodes).toEqual(expect.arrayContaining([expect.arrayContaining(["h1"])]))
+    }
+    finally {
+      await content.dispose()
+    }
+  })
+
+  it("round-trips listed Unicode paths through the public client", async () => {
+    const content = defineContent({ access: "public", sources: { docs: { items: async () => [{ key: "日本語.md", content: "# Guide" }] } } })
+    const fetch = async (url: string, init?: RequestInit) => content.handler(new Request(url, init))
+    vi.stubGlobal("fetch", fetch)
+    try {
+      for (const client of [createContentClient({ baseURL: "https://example.test" }), createContentClient("docs", { baseURL: "https://example.test" })]) {
+        const [item] = await client.list()
+        expect(item?.path).toBe("/日本語")
+        await expect(client.get(item!.path)).resolves.toMatchObject({ path: "/日本語" })
+      }
+    }
+    finally {
+      vi.unstubAllGlobals()
+      await content.dispose()
+    }
+  })
+
+  it("preserves app path overrides and checks links to Unicode paths", async () => {
+    const content = defineContent({
+      route: false,
+      sources: { docs: contentSource({ items: async () => [
+        { key: "docs/guide.md", content: "[Guide](/docs/日本語)" },
+        { key: "docs/日本語.md", content: "# Guide" },
+      ] }, { url: "/:id" }) },
+      hooks: { "file:parsed": ({ file }) => {
+        if (file?.meta.stem === "docs/guide") file.path = "/help"
+      } },
+    })
+    try {
+      await expect(content.get("/help")).resolves.toMatchObject({ path: "/help" })
+      await expect(content.check()).resolves.toMatchObject({ ok: true })
+    }
+    finally {
+      await content.dispose()
+    }
+  })
+
+  it("reparses Source paths cached before Unicode recovery", async () => {
+    const driver = memory()
+    const source = { items: async () => [{ key: "日本語.md", content: "# Guide" }] }
+    const legacy = comarkContent("default", { source: contentSource(source), cache: { driver: {
+      ...driver,
+      setItem: (key, value, options) => driver.setItem?.(`vitehub-content-v2:${key}`, value, options),
+    } } })
+    await legacy.refresh()
+    await expect(legacy.list()).resolves.toMatchObject([{ path: "/" }])
+    await legacy.dispose()
+    const content = defineContent({ route: false, source, cache: { driver } })
+    try {
+      await expect(content.list()).resolves.toMatchObject([{ path: "/日本語" }])
     }
     finally {
       await content.dispose()
