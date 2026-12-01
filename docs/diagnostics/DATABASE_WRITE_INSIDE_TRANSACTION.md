@@ -1,6 +1,6 @@
 ---
 description: "Fix DATABASE_WRITE_INSIDE_TRANSACTION in ViteHub. A write on db ran inside a db.transaction() callback on the same local SQLite file."
-seo.title: "DATABASE_WRITE_INSIDE_TRANSACTION: write on db inside a transaction"
+seo.title: "DATABASE_WRITE_INSIDE_TRANSACTION: write on db"
 ---
 
 A write on `db`, or a second `db.transaction()`, throws `DATABASE_WRITE_INSIDE_TRANSACTION` when it runs inside a `db.transaction()` callback on the same local SQLite file.
