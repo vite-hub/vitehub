@@ -40,6 +40,10 @@ export const webhooksErrors = /*#__PURE__*/ defineErrors({
       why: ({ files }: { files: string }) => `Webhooks sends each delivery through the Queue, but the app has no Queue. These files define webhooks: ${files}.`,
       fix: "Turn on `queue` in `vitehub()`, or remove the files of `server/webhooks/`.",
     },
+    WEBHOOKS_RETENTION_INVALID: {
+      why: ({ problem }: { problem: string }) => `\`webhooks.retention\` of \`vitehub()\` is not valid: ${problem}.`,
+      fix: "Set `webhooks: { retention: { sent: \"7 days\", dead: \"30 days\" } }`. Each value is a duration, or `false` to keep those deliveries.",
+    },
 
     // Runtime errors.
     WEBHOOKS_BODY_INVALID: {

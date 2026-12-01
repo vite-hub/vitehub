@@ -225,6 +225,12 @@ export interface WebhookDeliveryStore {
   due: (id: string, now: number) => Promise<WebhookDelivery | undefined>
   /** Cancels a pending delivery. */
   cancel: (id: string, now: number) => Promise<WebhookDelivery | undefined>
+  /**
+   * Deletes up to `limit` finished deliveries: sent and cancelled ones that finished before `sentBefore`, and dead ones
+   * that finished before `deadBefore`. `null` keeps that kind. It never deletes a pending or sending delivery. Returns
+   * how many it deleted.
+   */
+  prune: (options: { sentBefore: number | null, deadBefore: number | null, limit: number }) => Promise<number>
   /** The newest delivery of each member endpoint, by its `webhook` value `@<endpoint id>`. */
   memberResults: (webhooks: readonly string[]) => Promise<Map<string, MemberLastDelivery>>
 }
@@ -371,6 +377,17 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
     cancel: (id, now) => guarded("cancel a delivery", async () => {
       const [row] = await db().update(t).set({ state: "cancelled", updatedAt: now }).where(and(eq(t.id, id), eq(t.state, "pending"))).returning()
       return row ? toDelivery(row) : undefined
+    }),
+    prune: ({ sentBefore, deadBefore, limit }) => guarded("delete old deliveries", async () => {
+      const finished = or(
+        sentBefore === null ? undefined : and(inArray(t.state, ["sent", "cancelled"]), lt(t.dueAt, sentBefore), lt(t.updatedAt, sentBefore)),
+        deadBefore === null ? undefined : and(eq(t.state, "dead"), lt(t.dueAt, deadBefore), lt(t.updatedAt, deadBefore)),
+      )
+      if (!finished) return 0
+      const connection = db()
+      const old = connection.select({ id: t.id }).from(t).where(finished).limit(limit)
+      const rows = await connection.delete(t).where(inArray(t.id, old)).returning({ id: t.id })
+      return rows.length
     }),
     memberResults: webhooks => guarded("read the member deliveries", async () => {
       if (!webhooks.length) return new Map()

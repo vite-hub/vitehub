@@ -5,7 +5,7 @@ import type { SendWebhookErrorCode } from "./errors.ts"
 import type { SendWebhookResult } from "./runtime.ts"
 
 export { defineWebhook } from "./define.ts"
-export type { WebhookDefinition, WebhookEvent, WebhookOptions, WebhookSignature } from "./define.ts"
+export type { WebhookDefinition, WebhookEvent, WebhookOptions, WebhookSignature, WebhooksRetention } from "./define.ts"
 export type { CreateMemberEndpointErrorCode, MemberEndpointErrorCode, MemberPairingErrorCode, SendToMemberEndpointErrorCode, SendWebhookErrorCode, WebhookDeliveryErrorCode } from "./errors.ts"
 export type { SendWebhookResult, WebhookEventBody } from "./runtime.ts"
 export { createMemberEndpoint, disableMemberEndpoint, enableMemberEndpoint, getMemberDelivery, getMemberDeliveryState, getMemberEndpoint, listMemberDeliveries, listMemberEndpoints, memberEndpointHosts, removeMemberEndpoint, removeMemberEndpoints, sendToMemberEndpoint } from "./members.ts"

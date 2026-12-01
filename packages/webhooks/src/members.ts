@@ -1,7 +1,7 @@
 import { webhooksErrors } from "./errors.ts"
 import { memberBodyLabel, sealedMemberBodyPrefix, sealEndpoint, sealWebhooksText, unsealEndpoint } from "./sealing.ts"
 import { checkWebhookUrl, outsideHosts } from "./url-guard.ts"
-import { createDeliveryId, deliverMemberClaim, inspectDelivery, memberWebhookPrefix, requireMemberEndpoints } from "./runtime.ts"
+import { createDeliveryId, deliverMemberClaim, inspectDelivery, memberWebhookPrefix, pruneWebhookDeliveries, requireMemberEndpoints } from "./runtime.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { ListMemberEndpointsOptions, ListWebhookDeliveriesOptions, MemberEndpoint, MemberLastDelivery, StoredMemberEndpoint, WebhookDelivery, WebhookDeliveryState } from "./database.ts"
@@ -301,6 +301,7 @@ export async function sendToMemberEndpoint(owner: string, body: unknown, options
       json = JSON.stringify(`${sealedMemberBodyPrefix}${sealed}`)
     }
     const now = Date.now()
+    await pruneWebhookDeliveries(installed, now)
     const recorded = await store.recordOnce({ id: options.deliveryId ?? createDeliveryId(), webhook, owner: endpoint.owner, key: options.key, event: options.event, body: json, dueAt: now, now })
     const done = target ? "sent" : "inbox"
     if (!recorded.created) return [undefined, { id: recorded.id, status: recorded.state === "sent" ? done : "pending" }]

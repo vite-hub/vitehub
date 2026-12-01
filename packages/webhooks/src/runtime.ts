@@ -1,7 +1,7 @@
 import { signWebhook } from "@vite-hub/env"
 import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
-import { isWebhookDefinition } from "./define.ts"
+import { isWebhookDefinition, resolveWebhooksRetention } from "./define.ts"
 import { webhooksErrors } from "./errors.ts"
 import { memberBodyLabel, readString, sealedMemberBodyPrefix, serverEnv, unsealEndpoint, unsealWebhooksText } from "./sealing.ts"
 import { resolveWebhookUrl } from "./url-guard.ts"
@@ -9,7 +9,7 @@ import { resolveWebhookUrl } from "./url-guard.ts"
 import type { LookupAddress } from "node:dns"
 import type { Duration, Result, ResultError } from "@vite-hub/runtime"
 import type { RunFailedEvent } from "@vite-hub/runtime/internal/run-failed"
-import type { WebhookDefinition, WebhookEvent, WebhookSignature } from "./define.ts"
+import type { ResolvedWebhooksRetention, WebhookDefinition, WebhookEvent, WebhookSignature, WebhooksRetention } from "./define.ts"
 import type { ListWebhookDeliveriesOptions, MemberEndpoint, WebhookDelivery, WebhookDeliveryStore, WebhookEndpointStore, WebhooksDatabase } from "./database.ts"
 import type { SendWebhookErrorCode, WebhookDeliveryErrorCode } from "./errors.ts"
 import type { SendToMemberEndpointResult } from "./members.ts"
@@ -51,6 +51,8 @@ export interface InstallWebhooksOptions {
   endpoints?: WebhookEndpointStore
   /** The project-local key that the generated development registry reads. */
   developmentKey?: string
+  /** How long finished deliveries stay. Default: sent and cancelled ones 7 days, dead ones 30 days. */
+  retention?: WebhooksRetention
 }
 
 /** The webhooks of the running app. */
@@ -61,6 +63,7 @@ export interface InstalledWebhooks {
   endpoints: WebhookEndpointStore | undefined
   developmentKey: string | undefined
   resolveVerifiedOwner: InstallWebhooksOptions["resolveVerifiedOwner"]
+  retention: ResolvedWebhooksRetention
 }
 
 /** One webhook, as the CLI and the Console list it. It names the variables, never their values. */
@@ -108,7 +111,8 @@ export function installWebhooks(options: InstallWebhooksOptions): InstalledWebho
     }
     webhooks.set(name, definition)
   }
-  const installed: InstalledWebhooks = { webhooks, store: options.store, wake: options.wake, endpoints: options.endpoints, developmentKey: options.developmentKey, resolveVerifiedOwner: options.resolveVerifiedOwner }
+  const retention = resolveWebhooksRetention(options.retention)
+  const installed: InstalledWebhooks = { webhooks, store: options.store, wake: options.wake, endpoints: options.endpoints, developmentKey: options.developmentKey, resolveVerifiedOwner: options.resolveVerifiedOwner, retention }
   Reflect.set(globalThis, installedKey, installed)
   if (!Reflect.get(globalThis, listenerKey)) Reflect.set(globalThis, listenerKey, onRunFailed(sendRunFailed))
   return installed
@@ -306,6 +310,26 @@ export async function testWebhook(name: string, options: { body?: unknown } = {}
   return enqueue(name, options.body === undefined ? { test: true, webhook: name } : options.body, { event: webhookTestEvent, key: null, delayMs: 0 })
 }
 
+/** How many finished deliveries one wake or one member send deletes at most. */
+export const webhookPruneBatch = 100
+
+/**
+ * Deletes one batch of finished deliveries that are older than the retention. Each wake of the Queue and each member
+ * send runs it, so the table stops growing: every delivery gets at least one wake or send, and each deletes up to
+ * `webhookPruneBatch` old rows. A failure is logged and does not stop the delivery.
+ */
+export async function pruneWebhookDeliveries(installed: InstalledWebhooks, now = Date.now()): Promise<number> {
+  const { sentMs, deadMs } = installed.retention
+  if (sentMs === null && deadMs === null) return 0
+  try {
+    return await installed.store.prune({ sentBefore: sentMs === null ? null : now - sentMs, deadBefore: deadMs === null ? null : now - deadMs, limit: webhookPruneBatch })
+  }
+  catch (error) {
+    console.error("[vitehub] Webhooks did not delete old deliveries.", error)
+    return 0
+  }
+}
+
 function isWake(value: unknown): value is WebhookWake {
   return typeof value === "object" && value !== null
     && typeof Reflect.get(value, "id") === "string" && Number.isInteger(Reflect.get(value, "revision"))
@@ -331,6 +355,7 @@ export async function deliverWebhookWake(payload: unknown): Promise<void> {
   const installed = requireInstalled()
   const { store } = installed
   const now = Date.now()
+  await pruneWebhookDeliveries(installed, now)
   const claim = await store.claim(payload.id, payload.revision, now, now - claimLeaseMs)
   if (!claim) {
     const current = await store.get(payload.id)

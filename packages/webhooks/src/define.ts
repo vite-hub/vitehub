@@ -108,3 +108,35 @@ export function defineWebhook(options: WebhookOptions): WebhookDefinition {
 export function isWebhookDefinition(value: unknown): value is WebhookDefinition {
   return typeof value === "object" && value !== null && Reflect.get(value, definitionBrand) === true
 }
+
+/** How long Webhooks keeps finished deliveries, from when they finished. `false` keeps them. */
+export interface WebhooksRetention {
+  /** Sent and cancelled deliveries, inbox deliveries included. Default: `"7 days"`. */
+  sent?: Duration | false
+  /** Dead deliveries, which people may still look into. Default: `"30 days"`. */
+  dead?: Duration | false
+}
+
+/** The retention in milliseconds. `null` keeps the deliveries. */
+export interface ResolvedWebhooksRetention {
+  sentMs: number | null
+  deadMs: number | null
+}
+
+const defaultRetention = { sent: "7 days", dead: "30 days" } as const satisfies Required<WebhooksRetention>
+
+/** Reads `webhooks.retention` of `vitehub()`. A value of the wrong shape throws `WEBHOOKS_RETENTION_INVALID`. */
+export function resolveWebhooksRetention(retention: WebhooksRetention | undefined): ResolvedWebhooksRetention {
+  const value: unknown = retention ?? {}
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw webhooksErrors.WEBHOOKS_RETENTION_INVALID({ problem: `it is ${JSON.stringify(value)}, not an object` })
+  const unknown = Object.keys(value).find(key => key !== "sent" && key !== "dead")
+  if (unknown !== undefined) throw webhooksErrors.WEBHOOKS_RETENTION_INVALID({ problem: `it has the key ${JSON.stringify(unknown)}` })
+  const read = (key: "sent" | "dead"): number | null => {
+    const duration: unknown = Reflect.get(value, key) ?? defaultRetention[key]
+    if (duration === false) return null
+    if (typeof duration !== "string") throw webhooksErrors.WEBHOOKS_RETENTION_INVALID({ problem: `\`${key}\` is ${JSON.stringify(duration)}` })
+    // SAFETY: parseDuration() checks the text and throws RUNTIME_DURATION_INVALID for a string that is not a Duration.
+    return parseDuration(duration as Duration, `webhooks.retention.${key}`)
+  }
+  return { sentMs: read("sent"), deadMs: read("dead") }
+}

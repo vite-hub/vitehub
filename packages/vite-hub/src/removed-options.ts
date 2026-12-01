@@ -77,6 +77,7 @@ const viteHubOptionKeys: Readonly<Record<keyof ViteHubOptions, true>> = {
   systemd: true,
   trustProxy: true,
   webContainer: true,
+  webhooks: true,
   workflow: true,
   workspace: true,
 }

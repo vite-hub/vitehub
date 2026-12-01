@@ -74,3 +74,24 @@ The pending delivery and its due time live in the Database, and the wake lives i
 | The migration | `vitehub database generate` and `vitehub database migrate` add the table. | Each send returns [`WEBHOOKS_STORE_FAILED`](/docs/webhooks/diagnostics/webhooks_store_failed). |
 
 Webhooks uses the Database named `default`, or the only Database of the app. See [Hosts](/docs/webhooks/hosts) for each host.
+
+## Retention
+
+Webhooks deletes finished deliveries after some time, so `vitehub_webhook_deliveries` does not grow forever. By default it keeps `sent` deliveries for 7 days and `dead` deliveries for 30 days. `sent` also covers `cancelled` deliveries and member inbox deliveries. It never deletes a `pending` or `sending` delivery.
+
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [vitehub({
+    database: true,
+    queue: true,
+    webhooks: { retention: { sent: '7 days', dead: '30 days' } },
+  })],
+})
+```
+
+Each value is a duration, such as `'12 hours'` or `'90 days'`, counted from when the delivery finished. Set `false` to keep that kind of delivery. A value that is not valid fails the build with [`WEBHOOKS_RETENTION_INVALID`](/docs/webhooks/diagnostics/webhooks_retention_invalid).
+
+Each wake of the `vitehub-webhooks` Queue and each `sendToMemberEndpoint()` deletes up to 100 old deliveries. An app with many old deliveries gets back to its retention over the next sends, not at once.
