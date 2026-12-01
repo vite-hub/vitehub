@@ -173,6 +173,7 @@ describe("Agent chat route Stop", () => {
     const replay = await fetch(`${api}?id=chat-1`)
     expect(replay.status).toBe(200)
     expect(replay.headers.get("x-vitehub-message-id")).toBe(chat.messages.value[0]?.id)
+    expect(replay.headers.get("x-vitehub-submission-id")).toBe(requests.find(request => request.method === "POST")?.headers.get("x-vitehub-submission-id"))
     await replay.text()
 
     expect(sent).toHaveLength(stepLimit)

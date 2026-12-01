@@ -1,6 +1,7 @@
 import { invariant } from "@vite-hub/internal/invariant"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { createSharedChatStreams } from "./resumable-chat-shared.ts"
+import { agentChatSubmissionIdHeader } from "./routes.ts"
 
 interface ResumableChatConfig<TContext> {
   owner: (context: TContext) => string | Promise<string>
@@ -21,6 +22,7 @@ interface ResumableChatProcessIdentity {
 export interface ResumableChatProcessCompletion {
   messageId?: string
   runId?: string
+  submissionId?: string
   waitUntil: (promise: Promise<unknown>) => void
 }
 
@@ -268,6 +270,7 @@ export function createResumableChatProcessCustody<TContext>(
         const headers = new Headers(response.headers)
         headers.set("x-vitehub-message-id", completion.messageId || "")
         headers.set("x-vitehub-run-id", completion.runId || "")
+        if (completion.submissionId) headers.set(agentChatSubmissionIdHeader, completion.submissionId)
         headers.delete("content-length")
         run.headers = headers
         run.status = response.status
