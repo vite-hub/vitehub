@@ -378,7 +378,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       if (saved.DATABASE_URL === undefined) delete process.env.DATABASE_URL
       if (saved.QUEUE_POSTGRES_URL === undefined) delete process.env.QUEUE_POSTGRES_URL
       await expect(db.execute("select 1")).resolves.toBeDefined()
-      await Reflect.get(db, "$client").end()
+      await (db.$client as postgres.Sql).end()
     }
   })
 
@@ -403,7 +403,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       setQueueRuntimeConfig(undefined)
       setQueueRuntimeRegistry(undefined)
       await expect(db.execute("select 1")).resolves.toBeDefined()
-      await Reflect.get(db, "$client").end()
+      await (db.$client as { end: () => Promise<void> }).end()
       vi.unstubAllEnvs()
     }
   })
@@ -424,12 +424,12 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       const held = await loadQueueClient(queue)
       expect((await held.send("before"))[0]).toBeUndefined()
       await until(async () => ran, values => values.includes("before"))
-      const previous = Reflect.get(db, "$client")
+      const previous = db.$client as postgres.Sql
       const replacement = new URL(url!)
       replacement.searchParams.set("application_name", `queue-${randomUUID()}`)
       process.env.VITEHUB_TEST_QUEUE_DATABASE_URL = replacement.href
       await db.execute("select 1")
-      expect(Reflect.get(db, "$client")).not.toBe(previous)
+      expect(db.$client).not.toBe(previous)
       await previous.end()
 
       if (refresh === "job operation") await (await getQueueRuntimeJobStore())!.jobs()
@@ -448,7 +448,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       await closePostgresQueues()
       setQueueRuntimeConfig(undefined)
       setQueueRuntimeRegistry(undefined)
-      await Reflect.get(db, "$client").end()
+      await (db.$client as postgres.Sql).end()
       vi.unstubAllEnvs()
     }
   }, 15_000)

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { integer, jsonb, pgSchema, pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
+import { date, integer, jsonb, pgSchema, pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
 
 import { consoleState } from "../src/console/internal.ts";
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts";
@@ -121,6 +121,50 @@ describe("Console database inspection on Postgres", () => {
         ok: true, value: { table, total: 1, rows: [{ id: { value: id } }] },
       });
     }
+  });
+
+  it("loads a page with infinity dates and shows them as text", async () => {
+    const leases = pgTable("leases", {
+      id: serial("id").primaryKey(),
+      expiresAt: timestamp("expires_at", { mode: "date" }),
+      expiresOn: date("expires_on", { mode: "date" }),
+      startsAt: timestamp("starts_at", { mode: "date", withTimezone: true }),
+    });
+    const client = new PGlite();
+    clients.push(client);
+    await client.exec(`
+      create table leases (id serial primary key, expires_at timestamp, expires_on date, starts_at timestamptz);
+      insert into leases (expires_at, expires_on, starts_at) values
+        ('2026-01-02 03:04:05', '2026-01-02', '2026-01-02 03:04:05+00'),
+        ('infinity', 'infinity', '-infinity'),
+        (null, null, null);
+    `);
+    installConsoleSections("/project", ["databases"], ["databases"]);
+    installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema: { leases } } }, ["default"]);
+
+    const result = await call("databases.browse", { table: "leases" });
+
+    expect(result).toMatchObject({ ok: true, value: { total: 3 } });
+    expect((result as { value: { rows: unknown[] } }).value.rows).toEqual([
+      {
+        expiresAt: { kind: "date", value: "2026-01-02T03:04:05.000Z" },
+        expiresOn: { kind: "date", value: "2026-01-02T00:00:00.000Z" },
+        id: { kind: "number", value: "1" },
+        startsAt: { kind: "date", value: "2026-01-02T03:04:05.000Z" },
+      },
+      {
+        expiresAt: { kind: "text", value: "infinity" },
+        expiresOn: { kind: "text", value: "infinity" },
+        id: { kind: "number", value: "2" },
+        startsAt: { kind: "text", value: "-infinity" },
+      },
+      {
+        expiresAt: { kind: "null", value: "NULL" },
+        expiresOn: { kind: "null", value: "NULL" },
+        id: { kind: "number", value: "3" },
+        startsAt: { kind: "null", value: "NULL" },
+      },
+    ]);
   });
 
   it("pages, sorts, and filters the rows of a Postgres table", async () => {

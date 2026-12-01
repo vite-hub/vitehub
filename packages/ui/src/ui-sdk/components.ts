@@ -2,16 +2,17 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, 
 import { Input, InputGroup } from "@ui-sdk/vue/input";
 import { Menu, MenuCheckboxItem, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIcon, MenuItemIndicator, MenuSeparator, MenuTrigger } from "@ui-sdk/vue/menu";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/vue/tabs";
-import { cloneVNode, computed, defineAsyncComponent, defineComponent, h, isVNode, nextTick, onMounted, ref, type PropType, type VNode } from "vue";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/vue/tooltip";
+import { cloneVNode, type Component, computed, defineComponent, h, isVNode, nextTick, onMounted, ref, type PropType, type VNode } from "vue";
 
 import { useViteHubUIIcons } from "../config.ts";
-import { useUIComponent, type ViteHubUIComponents } from "../internal/nuxt-ui.ts";
+import { useUIComponent, type ViteHubUIComponentName } from "../internal/nuxt-ui.ts";
 import { text, UButton, UIcon } from "./stand-ins.ts";
 
 /**
- * The parts render Nuxt UI components by name (see `internal/nuxt-ui.ts`). These take the same props that the parts
- * pass, render ui-sdk parts, and carry the `data-slot` and `data-variant` names that the kit style family
- * (`@vite-hub/kit/styles/default.css`) styles.
+ * The parts render components by Nuxt UI's names (see `internal/nuxt-ui.ts`), and these are the defaults. They take the
+ * props that the parts pass, render ui-sdk parts, and carry the `data-slot` and `data-variant` names that the kit style
+ * family (`@vite-hub/kit/styles/default.css`) styles.
  */
 
 /**
@@ -190,15 +191,26 @@ const UDropdownMenu = defineComponent({
   },
 });
 
-// The editor parts load Tiptap's menu plugins, so they load on first render, as Nuxt UI's do: a page without an editor
-// never loads them.
-const UEditorDragHandle = defineAsyncComponent(() => import("./editor.ts").then(parts => parts.UEditorDragHandle));
-const UEditorSuggestionMenu = defineAsyncComponent(() => import("./editor.ts").then(parts => parts.UEditorSuggestionMenu));
-const UEditorToolbar = defineAsyncComponent(() => import("./editor.ts").then(parts => parts.UEditorToolbar));
+const UTooltip = defineComponent({
+  name: "UTooltip",
+  inheritAttrs: false,
+  props: {
+    content: { default: () => ({}), type: Object as PropType<{ side?: "top" | "right" | "bottom" | "left", sideOffset?: number }> },
+    text: { type: String },
+  },
+  setup(props, { slots }) {
+    return () => h(Tooltip, null, () => [
+      h(TooltipTrigger, null, { render: ({ props: trigger }: { props: Record<string, unknown> }) => asTrigger(slots.default?.(), trigger) }),
+      slots.content || props.text
+        ? h(TooltipContent, { "data-slot": "tooltip-content", side: props.content.side ?? "top", sideOffset: props.content.sideOffset ?? 6 }, () => slots.content ? slots.content() : props.text)
+        : null,
+    ]);
+  },
+});
 
 /**
- * The components that the parts render, on ui-sdk instead of Nuxt UI. Give them to `createViteHubUI({ components })`
- * and load the kit style family. `UIcon` draws the icons that the parts use; to show other icons, such as your own in
- * `createViteHubUI({ icons })`, pass your own `UIcon` next to these.
+ * The components that the parts render by default, on ui-sdk. Load the kit style family for their look. `UIcon` draws
+ * the icons that the parts use; to show other icons, such as your own in `createViteHubUI({ icons })`, pass your own
+ * `UIcon` to `createViteHubUI({ components })`.
  */
-export const uiSdkComponents: ViteHubUIComponents = { UButton, UDropdownMenu, UEditorDragHandle, UEditorSuggestionMenu, UEditorToolbar, UIcon, UInput, UModal, UTabs };
+export const uiSdkComponents: Record<Exclude<ViteHubUIComponentName, `UEditor${string}`>, Component> = { UButton, UDropdownMenu, UIcon, UInput, UModal, UTabs, UTooltip };

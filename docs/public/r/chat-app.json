@@ -1,0 +1,32 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "chat-app",
+  "type": "registry:block",
+  "title": "Chat app",
+  "description": "A chat screen: a list of sessions next to the open session and a prompt input.",
+  "dependencies": [
+    "ai"
+  ],
+  "registryDependencies": [
+    "@vitehub/button",
+    "@vitehub/chat-session",
+    "@vitehub/prompt-input"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/chat-app/ChatApp.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"./chat-app.css\";\nimport type { ChatStatus, FileUIPart, UIMessage } from \"ai\";\nimport { computed, onBeforeUnmount, ref } from \"vue\";\nimport { Button } from \"../button/index.ts\";\nimport { ChatSession } from \"../chat-session/index.ts\";\nimport type { ChatSessionValue } from \"../chat-session/index.ts\";\nimport { PromptInput } from \"../prompt-input/index.ts\";\nimport type { PromptInputSubmitEvent } from \"../prompt-input/index.ts\";\n\ndefineOptions({ name: \"ChatApp\" });\nconst sessions = ref<ChatSessionValue[]>([\n  {\n    id: \"deploy\",\n    title: \"Production deploy failure\",\n    messages: [\n      { id: \"deploy-1\", role: \"user\", parts: [{ type: \"text\", text: \"Why did the 09:05 deploy fail?\" }] },\n      {\n        id: \"deploy-2\",\n        role: \"assistant\",\n        parts: [\n          { type: \"reasoning\", state: \"done\", text: \"Read the build log before answering.\" },\n          { type: \"text\", state: \"done\", text: \"The build ran out of memory while it generated **4,000 pages**. Raise the memory limit or split the prerender step.\" },\n        ],\n      },\n    ],\n  },\n  {\n    id: \"release\",\n    title: \"Release readiness\",\n    messages: [\n      { id: \"release-1\", role: \"user\", parts: [{ type: \"text\", text: \"Is the release ready to ship?\" }] },\n      { id: \"release-2\", role: \"assistant\", parts: [{ type: \"text\", state: \"done\", text: \"The build and focused tests pass. Check the preview at mobile widths before you publish.\" }] },\n    ],\n  },\n  { id: \"new\", title: \"New session\", messages: [] },\n]);\nconst selectedId = ref(\"deploy\");\nconst selected = computed(() => sessions.value.find((session) => session.id === selectedId.value) ?? sessions.value[0]!);\nconst input = ref(\"\");\nconst files = ref<readonly FileUIPart[]>([]);\nconst status = ref<ChatStatus>(\"ready\");\nlet timeout: ReturnType<typeof setTimeout> | undefined;\nlet nextId = 0;\n\nfunction append(id: string, message: UIMessage) {\n  sessions.value = sessions.value.map((session) => session.id === id ? { ...session, messages: [...session.messages, message] } : session);\n}\n\nfunction select(id: string) {\n  stop();\n  selectedId.value = id;\n  input.value = \"\";\n  files.value = [];\n}\n\nfunction submit({ text, files: attached }: PromptInputSubmitEvent) {\n  if (status.value !== \"ready\") return;\n  const sessionId = selectedId.value;\n  const id = ++nextId;\n  append(sessionId, { id: `${sessionId}-user-${id}`, role: \"user\", parts: [...(text ? [{ type: \"text\" as const, text }] : []), ...attached] });\n  input.value = \"\";\n  files.value = [];\n  status.value = \"submitted\";\n  timeout = setTimeout(() => {\n    append(sessionId, { id: `${sessionId}-reply-${id}`, role: \"assistant\", parts: [{ type: \"text\", state: \"done\", text: \"This preview does not run a model. Connect `useChat()` to send real messages.\" }] });\n    status.value = \"ready\";\n  }, 600);\n}\n\nfunction stop() {\n  clearTimeout(timeout);\n  status.value = \"ready\";\n}\n\nonBeforeUnmount(stop);\n</script>\n\n<template>\n  <div data-slot=\"chat-app\">\n    <div data-slot=\"chat-app-layout\">\n      <nav data-slot=\"chat-app-sessions\" aria-label=\"Chat sessions\">\n        <Button\n          v-for=\"session in sessions\"\n          :key=\"session.id\"\n          :variant=\"session.id === selectedId ? 'soft' : 'ghost'\"\n          size=\"sm\"\n          :aria-current=\"session.id === selectedId ? 'page' : undefined\"\n          @click=\"select(session.id)\"\n        >\n          <span data-slot=\"chat-app-session-title\">{{ session.title }}</span>\n        </Button>\n      </nav>\n      <ChatSession :session=\"selected\" :status=\"status\">\n        <template #composer>\n          <p v-if=\"selected.messages.length === 0\" data-slot=\"chat-app-empty\">Ask a question or attach a log file.</p>\n          <PromptInput\n            :key=\"selected.id\"\n            v-model=\"input\"\n            v-model:files=\"files\"\n            accept=\"image/*,.txt,.log\"\n            :status=\"status\"\n            placeholder=\"Message the Agent…\"\n            @submit=\"submit\"\n            @stop=\"stop\"\n          />\n        </template>\n      </ChatSession>\n    </div>\n  </div>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/chat-app/chat-app.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  [data-slot=\"chat-app\"] {\n    background: var(--vh-bg);\n    container-type: inline-size;\n    height: 36rem;\n    min-width: 0;\n  }\n\n  [data-slot=\"chat-app-layout\"] {\n    display: grid;\n    grid-template-rows: auto minmax(0, 1fr);\n    height: 100%;\n    min-width: 0;\n  }\n\n  [data-slot=\"chat-app-sessions\"] {\n    border-block-end: 1px solid var(--vh-border);\n    display: flex;\n    gap: 0.25rem;\n    min-height: 0;\n    overflow-x: auto;\n    padding: 0.5rem;\n  }\n\n  [data-slot=\"chat-app-sessions\"] > [data-slot=\"button\"] {\n    flex-shrink: 0;\n    justify-content: flex-start;\n    max-width: 100%;\n  }\n\n  [data-slot=\"chat-app-session-title\"] {\n    overflow: hidden;\n    text-overflow: ellipsis;\n    white-space: nowrap;\n  }\n\n  [data-slot=\"chat-app-empty\"] {\n    color: var(--vh-muted);\n    font-size: 0.875rem;\n    margin: 0 0 0.75rem;\n    text-align: center;\n  }\n\n  @container (min-width: 42rem) {\n    [data-slot=\"chat-app-layout\"] {\n      grid-template-columns: 14rem minmax(0, 1fr);\n      grid-template-rows: minmax(0, 1fr);\n    }\n\n    [data-slot=\"chat-app-sessions\"] {\n      border-block-end: 0;\n      border-inline-end: 1px solid var(--vh-border);\n      flex-direction: column;\n      overflow-x: visible;\n      overflow-y: auto;\n    }\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/chat-app/index.ts",
+      "type": "registry:component",
+      "content": "export { default as ChatApp } from \"./ChatApp.vue\";\n"
+    }
+  ]
+}
