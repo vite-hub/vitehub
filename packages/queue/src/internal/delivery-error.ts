@@ -6,7 +6,7 @@ import { isQueueError, normalizePublicQueueIdentifier } from "../errors.ts"
 
 import type { QueueDeliveryErrorDetails, QueueDriver } from "../types.ts"
 
-const retryableQueueCodes: ReadonlySet<InferDiagnosticCodes<typeof queueErrorDiagnostics>> = new Set(["QUEUE_PROVIDER_FAILED", "QUEUE_PROVIDER_INVALID_RESPONSE"])
+const retryableQueueCodes: ReadonlySet<InferDiagnosticCodes<typeof queueErrorDiagnostics>> = new Set(["QUEUE_JOB_TIMEOUT", "QUEUE_PROVIDER_FAILED", "QUEUE_PROVIDER_INVALID_RESPONSE"])
 
 interface QueueDeliveryErrorContext {
   attempts: number

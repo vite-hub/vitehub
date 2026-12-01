@@ -7,11 +7,14 @@ import runtimeConfig from "#vitehub/browser/runtime"
 import { browserActionsUnavailableError, browserUnavailableError } from "./availability.ts"
 import { isCloudflareBrowserHost } from "./internal/host-provider.ts"
 export { isBrowserAvailable } from "./availability.ts"
+import { cdp } from "./controllers/cdp.ts"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 import {
   browserProviderError,
   toBrowserError,
 } from "./errors.ts"
+import { attachCDPPage } from "./internal/cdp-page.ts"
+import { resolveHostClient, usesBrowserRun } from "./internal/host-client.ts"
 
 import type { Result } from "@vite-hub/runtime"
 import type {
@@ -132,12 +135,49 @@ async function runQuickAction(
   )
 }
 
+async function readPageContent(input: Record<string, unknown>): Promise<string> {
+  const url = input.url
+  const timeout = input.timeout
+  if (typeof url !== "string" || !url || Object.keys(input).some(key => key !== "url" && key !== "timeout")
+    || (timeout !== undefined && (typeof timeout !== "number" || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > MAX_PROVIDER_TIMEOUT_MS))) {
+    throw browserErrorDiagnostics.BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN({ message: "[vitehub:browser] The content action off Cloudflare needs a URL and accepts only an optional navigation timeout from 1 to 300000 milliseconds." })
+  }
+  const timeoutMs = typeof timeout === "number" ? timeout : DEFAULT_ACTION_TIMEOUT_MS
+  const session = await (await resolveHostClient()).open()
+  try {
+    const control = await withBrowserTimeout(session.attach(cdp()), () => browserProviderError("cdp", "attach the browser controller"))
+    try {
+      const { page } = await attachCDPPage(control.client)
+      await page.goto(url, { timeoutMs })
+      return await page.content()
+    }
+    finally {
+      await control.release()
+    }
+  }
+  finally {
+    await session.close()
+  }
+}
+
+async function runPageAction(action: BrowserAction, input: Record<string, unknown>): Promise<Response> {
+  if (action !== "content") {
+    throw browserErrorDiagnostics.BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN({ message: `[vitehub:browser] The ${action} quick action needs Cloudflare Browser Run, and this host runs Chromium over the Chrome DevTools Protocol.` })
+  }
+  return new Response(await readPageContent(input), { headers: { "content-type": "text/html; charset=utf-8" } })
+}
+
 export async function runBrowserAction(
   action: BrowserAction,
   input: BrowserActionInput,
 ): Promise<BrowserRunResult> {
   try {
-    return await runQuickAction(await resolveBinding(), action, normalizeInput(input))
+    if (!availability.available) throw browserUnavailableError()
+    if (!runtimeConfig.driver) throw browserActionsUnavailableError()
+    const normalized = normalizeInput(input)
+    if (!usesBrowserRun()) return await runPageAction(action, normalized)
+    const binding = await resolveBinding()
+    return await runQuickAction(binding, action, normalized)
   }
   catch (error) {
     const normalized = toBrowserError(error)
@@ -160,9 +200,8 @@ function parseQuickActionJson(text: string): { result?: unknown, success?: unkno
 }
 
 /**
- * Read a page as HTML, or as Markdown with `{ format: "markdown" }`, with the Browser Run `content` or `markdown`
- * action. A failed request returns `BROWSER_CONTENT_FAILED`: inspect `error.cause` on the server for the provider
- * diagnostics or underlying error.
+ * Read a page as HTML through Browser Run or a CDP session. On Browser Run, `{ format: "markdown" }` reads Markdown instead.
+ * A failed request returns `BROWSER_CONTENT_FAILED`: inspect `error.cause` on the server for the provider diagnostics or underlying error.
  */
 export async function runBrowserContent(
   input: BrowserActionInput,
@@ -172,7 +211,11 @@ export async function runBrowserContent(
   const action = options.format === "markdown" ? "markdown" : "content"
   let response: Response
   try {
-    response = await runQuickAction(await resolveBinding(), action, normalized)
+    if (!availability.available) throw browserUnavailableError()
+    if (!runtimeConfig.driver) throw browserActionsUnavailableError()
+    response = usesBrowserRun()
+      ? await runQuickAction(await resolveBinding(), action, normalized)
+      : await runPageAction(action, normalized)
   }
   catch (error) {
     return [browserRunErrors.BROWSER_CONTENT_FAILED({ cause: toBrowserError(error) }), undefined]

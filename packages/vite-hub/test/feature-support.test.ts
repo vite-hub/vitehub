@@ -98,7 +98,7 @@ describe("feature catalog host checks", () => {
       }
       vi.stubEnv("BROWSER_CDP_URL", "wss://browser.example/devtools")
       warn.mockClear()
-      build("node", { browser: true })
+      build("netlify", { browser: true })
       expect(warn.mock.calls.some(([message]) => String(message).includes("VITE_HUB_BROWSER_PROVIDER_FROM_ENV"))).toBe(false)
     }
     finally {
