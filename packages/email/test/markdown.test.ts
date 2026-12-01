@@ -136,6 +136,13 @@ describe("renderEmailMarkdown", () => {
     expect(html.match(/href="([^"]*)"/)?.[1]).toBe(href)
   })
 
+  it("closes a bold value that ends with an escaped character only once", async () => {
+    for (const title of ["Login fails [urgent]", "Upgrade to C++ `std`", "Login fails"]) {
+      const { html } = await renderEmailMarkdown("New issue: **{{ data.title }}**", { data: { title } })
+      expect(html).toBe(`<p>New issue: <strong>${title}</strong></p>`)
+    }
+  })
+
   it("fills the subject frontmatter as plain text and leaves it out of the body", async () => {
     await expect(renderEmailMarkdown("---\nsubject: Your *recap* for {{ data.month }}\n---\n\nHello {{ data.month }}", {
       data: { month: "{{ data.secret }}", secret: "leak" },
