@@ -10,6 +10,7 @@ import { consoleSkillFileSchema, consoleSkillsSchema, type ConsoleSkillFile, typ
 import Icon from "./console-icon.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
+import ConsoleSelect from "./console-select.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleSkillTree from "./console-skill-tree.vue";
 import ConsoleSkillFilePreview from "./console-skill-file.vue";
@@ -134,7 +135,7 @@ onBeforeUnmount(() => { catalogRequest?.abort(); fileRequest?.abort(); });
         <ConsolePageHeader title="Skills" :toggle="false">
           <template #right>
             <a data-slot="button" aria-label="Open ViteHub's published Skill index" data-variant="ghost" data-size="sm" href="https://vitehub.dev/.well-known/skills/index.json" target="_blank" rel="noopener noreferrer"><Icon name="i-lucide-arrow-up-right" data-slot="leadingIcon" /><span data-slot="label" class="hidden sm:inline">Skill index</span></a>
-            <USelect v-if="agents.length" :model-value="selectedAgent" :items="agents" aria-label="Agent" class="w-28 sm:w-44" @update:model-value="selectAgent" />
+            <ConsoleSelect v-if="agents.length" :model-value="selectedAgent" :items="agents" aria-label="Agent" class="w-28 sm:w-44" @update:model-value="selectAgent" />
             <ConsoleTooltip text="Refresh Skills">
               <Button aria-label="Refresh Skills" data-variant="ghost" data-size="sm" data-square :disabled="loading" @click="loadCatalog"><Icon name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
             </ConsoleTooltip>
@@ -145,12 +146,12 @@ onBeforeUnmount(() => { catalogRequest?.abort(); fileRequest?.abort(); });
         <ConsoleState v-if="failed" :error="failed" title="Could not load Skills" :retry="loadCatalog" :actions="failedActions" />
         <div v-else-if="loading && !catalog" class="skills-browser" aria-busy="true">
           <div class="skills-browser__tree grid content-start gap-2.5 p-3 sm:p-4">
-            <USkeleton class="mb-1.5 h-8 w-full animate-none" />
-            <USkeleton v-for="index in 7" :key="index" class="h-4 animate-none" :class="index % 3 ? 'w-3/4' : 'w-1/2'" />
+            <div data-slot="skeleton" aria-hidden="true" class="mb-1.5 h-8 w-full animate-none" />
+            <div v-for="index in 7" :key="index" data-slot="skeleton" aria-hidden="true" class="h-4 animate-none" :class="index % 3 ? 'w-3/4' : 'w-1/2'" />
           </div>
           <div class="hidden content-start gap-3 px-10 py-7 sm:grid">
-            <USkeleton class="mb-2 h-6 w-1/3 animate-none" />
-            <USkeleton v-for="index in 6" :key="index" class="h-4 animate-none" :class="index % 3 === 0 ? 'w-2/3' : 'w-full'" />
+            <div data-slot="skeleton" aria-hidden="true" class="mb-2 h-6 w-1/3 animate-none" />
+            <div v-for="index in 6" :key="index" data-slot="skeleton" aria-hidden="true" class="h-4 animate-none" :class="index % 3 === 0 ? 'w-2/3' : 'w-full'" />
           </div>
         </div>
         <ConsoleState
@@ -178,8 +179,8 @@ onBeforeUnmount(() => { catalogRequest?.abort(); fileRequest?.abort(); });
             <ConsoleState v-else-if="fileFailed" :error="fileFailed" title="Could not open this file" :retry="loadFile" />
             <ConsoleSkillFilePreview v-else-if="file" :key="file.path" :file="file" :paths="paths" />
             <div v-else-if="fileLoading" class="mx-auto grid w-full max-w-[75ch] content-start gap-3 px-4 py-7 sm:px-10">
-              <USkeleton class="mb-2 h-6 w-1/3 animate-none" />
-              <USkeleton v-for="index in 6" :key="index" class="h-4 animate-none" :class="index % 3 === 0 ? 'w-2/3' : 'w-full'" />
+              <div data-slot="skeleton" aria-hidden="true" class="mb-2 h-6 w-1/3 animate-none" />
+              <div v-for="index in 6" :key="index" data-slot="skeleton" aria-hidden="true" class="h-4 animate-none" :class="index % 3 === 0 ? 'w-2/3' : 'w-full'" />
             </div>
             <p v-else class="p-4 text-sm text-muted">Select a file to preview it.</p>
           </div>

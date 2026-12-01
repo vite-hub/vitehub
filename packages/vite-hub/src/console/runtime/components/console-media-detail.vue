@@ -10,6 +10,8 @@ import { consoleBytes } from "../client/format";
 import { useConsoleToast } from "../client/toast";
 import { resolveConsoleRouteName } from "../console-route";
 import { consoleSectionRouteName } from "../sections";
+import ConsoleEmpty from "./console-empty.vue";
+import ConsoleField from "./console-field.vue";
 import ConsoleMediaCrops from "./console-media-crops.vue";
 import ConsoleMediaFocal from "./console-media-focal.vue";
 
@@ -17,6 +19,7 @@ import type { ConsoleMediaAccess, ConsoleMediaClient, ConsoleMediaFile, ConsoleM
 import ConsoleSection from "./console-section.vue";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import Icon from "./console-icon.vue";
+import ConsoleTextarea from "./console-textarea.vue";
 
 /**
  * The details of one file: a preview, alt text and caption that save as you type, size and format, the served URL,
@@ -198,8 +201,8 @@ const facts = computed(() => [
         <template #actions>
           <span class="text-xs text-dimmed" aria-live="polite">{{ saving ? "Saving…" : saved ? "Saved" : "" }}</span>
         </template>
-        <UFormField label="Alt text" :description="isImage ? 'What the image shows, for people who cannot see it.' : undefined">
-          <UTextarea
+        <ConsoleField label="Alt text" :description="isImage ? 'What the image shows, for people who cannot see it.' : undefined">
+          <ConsoleTextarea
             v-model="alt"
             class="w-full"
             autoresize
@@ -210,9 +213,9 @@ const facts = computed(() => [
             @update:model-value="schedule"
             @blur="flush"
           />
-        </UFormField>
-        <UFormField label="Caption">
-          <UTextarea
+        </ConsoleField>
+        <ConsoleField label="Caption">
+          <ConsoleTextarea
             v-model="caption"
             class="w-full"
             autoresize
@@ -223,7 +226,7 @@ const facts = computed(() => [
             @update:model-value="schedule"
             @blur="flush"
           />
-        </UFormField>
+        </ConsoleField>
       </ConsoleSection>
 
       <section class="grid gap-3 p-4" aria-label="File information">
@@ -255,12 +258,13 @@ const facts = computed(() => [
       </ConsoleSection>
 
       <ConsoleSection :level="3" title="Used in" class="p-4">
+        <p class="sr-only" role="status">{{ !usageError && !usage ? 'Checking which documents use this file…' : '' }}</p>
         <div v-if="usageError" class="flex items-center gap-2 text-xs text-muted">
           <span class="min-w-0 flex-1">Couldn't find the documents that use this file.</span>
           <Button data-variant="ghost" data-size="xs" @click="loadUsage"><span data-slot="label">Try again</span></Button>
         </div>
-        <USkeleton v-else-if="!usage" class="h-7 w-2/3" />
-        <UEmpty v-else-if="!usage.length" variant="naked" size="xs" icon="i-lucide-file-text" title="Not used yet" description="A document that links or embeds this file shows here." />
+        <div v-else-if="!usage" data-slot="skeleton" aria-hidden="true" class="h-7 w-2/3" />
+        <ConsoleEmpty v-else-if="!usage.length" variant="naked" size="xs" icon="i-lucide-file-text" title="Not used yet" description="A document that links or embeds this file shows here." />
         <ul v-else class="grid gap-px">
           <li v-for="reference in usage" :key="`${reference.collection}/${reference.id}`">
             <RouterLink

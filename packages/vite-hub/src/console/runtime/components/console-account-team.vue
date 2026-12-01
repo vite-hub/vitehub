@@ -8,6 +8,8 @@ import { canManageConsoleProjects, useConsoleProjects } from "../client/project-
 import { useConsoleToast } from "../client/toast";
 import ConsoleSettings from "./console-settings.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 const projects = useConsoleProjects();
@@ -127,11 +129,11 @@ async function copy(link: string): Promise<void> {
         <div class="flex flex-wrap items-end gap-2">
           <label class="grid min-w-0 flex-1 basis-56 gap-1.5">
             <span class="vitehub-account-label">Email</span>
-            <UInput v-model="email" type="email" autocomplete="off" placeholder="name@example.com" aria-describedby="vitehub-team-invite-help" required size="md" class="w-full" />
+            <ConsoleInput v-model="email" type="email" autocomplete="off" placeholder="name@example.com" aria-describedby="vitehub-team-invite-help" required size="md" class="w-full" />
           </label>
           <label class="grid w-32 gap-1.5">
             <span class="vitehub-account-label">Role</span>
-            <USelect v-model="role" :items="roles" size="md" class="w-full" :content="{ align: 'start' }" :ui="{ content: 'min-w-72' }" />
+            <ConsoleSelect v-model="role" :items="roles" size="md" class="w-full" content-class="min-w-72" content-align="start" />
           </label>
           <Button class="justify-center max-sm:flex-1" data-variant="solid" data-size="md" type="submit" :disabled="inviting" :aria-busy="inviting || undefined"><Icon v-if="inviting" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-user-plus" data-slot="leadingIcon" /><span data-slot="label">Create link</span></Button>
         </div>
@@ -148,12 +150,13 @@ async function copy(link: string): Promise<void> {
       <h2 id="vitehub-team-members" tabindex="-1" class="vitehub-account-heading outline-none">
         Members <span v-if="details" class="vitehub-account-heading__count">{{ details.members.length }}</span>
       </h2>
+      <p class="sr-only" role="status">{{ !details && !loadProblem ? 'Loading team members…' : '' }}</p>
       <p v-if="loadProblem" role="alert" class="text-sm text-error">{{ loadProblem }}</p>
       <ul class="vitehub-account-list">
         <template v-if="!details && !loadProblem">
-          <li v-for="index in 2" :key="index" class="vitehub-account-list__row">
-            <USkeleton class="size-7 rounded-full" />
-            <USkeleton class="h-3.5 w-40" />
+          <li v-for="index in 2" :key="index" class="vitehub-account-list__row" aria-hidden="true">
+            <div data-slot="skeleton" aria-hidden="true" class="size-7 rounded-full" />
+            <div data-slot="skeleton" aria-hidden="true" class="h-3.5 w-40" />
           </li>
         </template>
         <li v-for="member in details?.members ?? []" :key="member.id" class="vitehub-account-list__row">

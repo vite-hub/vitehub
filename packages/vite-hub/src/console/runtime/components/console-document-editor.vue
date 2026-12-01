@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { consoleTimeOfDay } from "../client/format";
-import { Time, today } from "@internationalized/date";
+import { today } from "@internationalized/date";
 import { Button } from "@ui-sdk/vue/button";
+import { DateInput, DateInputSegment } from "@ui-sdk/vue/date-input";
+import { TimeInput, TimeInputSegment } from "@ui-sdk/vue/time-input";
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { AvatarStack, ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel, CopyButton, Status, StatusIndicator, StatusLabel, useCopy } from "@vite-hub/ui";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
@@ -61,7 +63,6 @@ import ConsolePresenceAvatars from "./console-presence-avatars.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSeoPanel from "./console-seo-panel.vue";
 
-import type { CalendarDate } from "@internationalized/date";
 import type { RouteLocationRaw } from "vue-router";
 
 import type { ConsoleDocument, ConsoleDocumentCollection, ConsoleDocumentPublished, ConsoleDocumentRevision, ConsoleDocumentSchedule, ConsoleDocumentsClient, ConsoleDocumentState, ConsoleDocumentTranslationState, ConsoleRawDocument } from "../client/documents";
@@ -69,7 +70,12 @@ import type { ConsoleDocumentSetup } from "../definitions";
 import type { ConsoleLivePerson, ConsoleLiveReset } from "../client/live";
 import type { ConsoleLocalVersion, ConsolePreviewView, ConsolePreviewViewport } from "../client/preview";
 import ConsoleConfirm from "./console-confirm.vue";
+import ConsoleEmpty from "./console-empty.vue";
+import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
+import ConsoleTextarea from "./console-textarea.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 /**
@@ -129,8 +135,8 @@ const state = ref<ConsoleDocumentState | undefined>();
 /** The scheduled publish of this document, as the owner reported it on load. */
 const schedule = ref<ConsoleDocumentSchedule | undefined>();
 const scheduleOpen = ref(false);
-const scheduleDate = shallowRef<CalendarDate>();
-const scheduleTime = shallowRef(new Time(9, 0));
+const scheduleDate = shallowRef<string | null>(null);
+const scheduleTime = shallowRef<string | null>("09:00");
 const scheduling = ref(false);
 const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const draft = ref<Version>({ body: "", data: creating.value || single.value ? consoleSchemaDefaults(props.collection.schema) : {} });
@@ -1361,9 +1367,9 @@ async function publishShared(): Promise<void> {
   }
 }
 
-const scheduleAt = computed(() => (scheduleDate.value ? consoleLocalScheduleTime(scheduleDate.value.toString(), scheduleTime.value.toString()) : undefined));
+const scheduleAt = computed(() => (scheduleDate.value && scheduleTime.value ? consoleLocalScheduleTime(scheduleDate.value, scheduleTime.value) : undefined));
 const scheduleInPast = computed(() => scheduleAt.value !== undefined && Date.parse(scheduleAt.value) <= Date.now());
-const scheduleMinDate = computed(() => today(timeZone));
+const scheduleMinDate = computed(() => today(timeZone).toString());
 const scheduleHint = computed(() => (schedule.value ? consoleDocumentScheduleHint(schedule.value, props.setup) : ""));
 // Schedule… is off when nothing would run the schedule; the menu names the fix and links to its docs.
 const publishMenu = computed(() => {
@@ -1394,7 +1400,7 @@ async function openSchedule(): Promise<void> {
     if (dirty.value || conflict.value || errorCount.value || saveError.value) return;
   }
   // Default to tomorrow at the last chosen time, in the browser time zone.
-  scheduleDate.value = today(timeZone).add({ days: 1 });
+  scheduleDate.value = today(timeZone).add({ days: 1 }).toString();
   scheduleOpen.value = true;
 }
 
@@ -2240,7 +2246,7 @@ const menuItems = computed(() => [[
         :retry="load"
       />
       <ConsoleLoading v-else-if="loading" label="Loading document…" />
-      <UEmpty
+      <ConsoleEmpty
         v-else-if="missing"
         class="flex-1 py-16"
         variant="naked"
@@ -2248,8 +2254,8 @@ const menuItems = computed(() => [[
         :title="`This ${noun.toLowerCase()} does not exist`"
         description="It may have been deleted and published, or the id is wrong."
         :actions="[{ label: `Back to ${collection.label}`, to: listRoute() }]"
-      />
-      <UEmpty
+       />
+      <ConsoleEmpty
         v-else-if="deleted"
         class="flex-1 py-16"
         variant="naked"
@@ -2257,7 +2263,7 @@ const menuItems = computed(() => [[
         title="Deleted from the draft"
         description="It stays on the published site until you publish the deletion. Open History to restore an earlier version."
         :actions="[{ label: 'History', icon: 'i-lucide-history', variant: 'outline', onClick: () => (historyOpen = true) }]"
-      />
+       />
       <article v-else class="mx-auto w-full max-w-[52rem] px-6 pt-10 pb-8 sm:px-16 sm:pt-14">
         <UAlert
           v-if="local"
@@ -2357,7 +2363,7 @@ const menuItems = computed(() => [[
             @focusout="onFieldBlur"
           >
             <ConsolePropertyRow v-if="creating && folders.length > 1" icon="i-lucide-folder" label="Folder" control="field-folder">
-              <USelect
+              <ConsoleSelect
                 id="field-folder"
                 v-model="folderIndex"
                 class="w-full font-mono"
@@ -2366,7 +2372,7 @@ const menuItems = computed(() => [[
               />
             </ConsolePropertyRow>
             <ConsolePropertyRow v-if="creating" icon="i-lucide-file" label="Id" control="field-id" :error="idError" :missing="!newId.trim() && !idError">
-              <UInput
+              <ConsoleInput
                 id="field-id"
                 v-model="newId"
                 class="w-full font-mono"
@@ -2379,7 +2385,7 @@ const menuItems = computed(() => [[
                 <template #trailing>
                   <span id="field-id-hint" class="text-xs text-dimmed">{{ idEdited ? `${folders[folderIndex]?.folder ?? ''}${newId || '…'}${fileExtension}` : "From the title" }}</span>
                 </template>
-              </UInput>
+              </ConsoleInput>
             </ConsolePropertyRow>
             <ConsolePropertyRow v-else-if="base" icon="i-lucide-file" label="File">
               <span class="flex h-8 min-w-0 items-center px-2.5 font-mono text-xs text-muted" :title="base.path">
@@ -2455,7 +2461,7 @@ const menuItems = computed(() => [[
           class="min-h-80 overflow-x-auto font-mono text-[13px] leading-6 whitespace-pre-wrap text-muted select-text"
           aria-label="Markdown body as last saved, read-only"
         >{{ sourceParts?.body ?? draft.body }}</pre>
-        <UTextarea
+        <ConsoleTextarea
           v-else-if="hasBody && mode === 'source'"
           v-model="draft.body"
           :disabled="!editable"
@@ -2475,7 +2481,7 @@ const menuItems = computed(() => [[
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto p-2">
         <nav v-if="panel === 'outline'" aria-label="Outline">
-          <UEmpty v-if="!outline.length" variant="naked" size="sm" icon="i-lucide-list-tree" title="No headings yet" description="Headings in the body show here." />
+          <ConsoleEmpty v-if="!outline.length" variant="naked" size="sm" icon="i-lucide-list-tree" title="No headings yet" description="Headings in the body show here." />
           <ol v-else class="grid">
             <li v-for="heading in outline" :key="`${heading.pos}`">
               <Button
@@ -2740,12 +2746,32 @@ const menuItems = computed(() => [[
   >
     <template #body>
       <div class="flex flex-wrap items-end gap-3">
-        <UFormField label="Date">
-          <UInputDate v-model="scheduleDate" :min-value="scheduleMinDate" class="w-40" aria-label="Publish date" />
-        </UFormField>
-        <UFormField label="Time">
-          <UInputTime v-model="scheduleTime" :hour-cycle="24" class="w-24" aria-label="Publish time" />
-        </UFormField>
+        <ConsoleField label="Date">
+          <DateInput v-model:value="scheduleDate" :min="scheduleMinDate" data-console="date-input" data-variant="outline" class="w-40">
+            <template #default="{ state }">
+              <DateInputSegment
+                v-for="segment in state.segments"
+                :key="segment.key"
+                :segment="segment"
+                :data-console="segment.editable ? 'date-segment' : 'date-literal'"
+                :aria-label="segment.editable ? `Publish date, ${segment.label}` : undefined"
+              />
+            </template>
+          </DateInput>
+        </ConsoleField>
+        <ConsoleField label="Time">
+          <TimeInput v-model:value="scheduleTime" :hour-cycle="24" data-console="date-input" data-variant="outline" class="w-24">
+            <template #default="{ state }">
+              <TimeInputSegment
+                v-for="segment in state.segments"
+                :key="segment.key"
+                :segment="segment"
+                :data-console="segment.editable ? 'date-segment' : 'date-literal'"
+                :aria-label="segment.editable ? `Publish time, ${segment.label}` : undefined"
+              />
+            </template>
+          </TimeInput>
+        </ConsoleField>
         <span class="pb-2 text-xs text-dimmed">{{ timeZone }}</span>
       </div>
       <p v-if="scheduleInPast" class="mt-2 text-xs text-error">Choose a time in the future.</p>

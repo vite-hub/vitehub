@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-checkbox",
+  "type": "registry:block",
+  "title": "Checkbox example",
+  "description": "Checkboxes with v-model, a description, the indeterminate state and a disabled state.",
+  "registryDependencies": [
+    "@vitehub/checkbox"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-checkbox/CheckboxExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { Checkbox } from \"../checkbox/index.ts\";\nimport type { CheckboxValue } from \"../checkbox/index.ts\";\nimport { ref } from \"vue\";\n\nconst terms = ref<CheckboxValue>(false);\n</script>\n\n<template>\n  <div data-slot=\"example-checkbox\" style=\"display: flex; flex-direction: column; gap: 0.75rem\">\n    <Checkbox v-model=\"terms\" label=\"I accept the terms\" />\n    <Checkbox :default-value=\"true\" label=\"Run migrations\" description=\"Before the new version takes traffic.\" />\n    <Checkbox default-value=\"indeterminate\" label=\"All regions\" />\n    <Checkbox label=\"Archived\" disabled />\n  </div>\n</template>\n"
+    }
+  ]
+}

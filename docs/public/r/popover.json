@@ -1,0 +1,50 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "popover",
+  "type": "registry:component",
+  "title": "Popover",
+  "description": "A floating panel opened from a trigger, which any element such as a Button can be.",
+  "dependencies": [
+    "@ui-sdk/vue@0.1.0-beta.20"
+  ],
+  "registryDependencies": [
+    "@vitehub/core"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/popover/Popover.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport \"../core/vitehub.css\";\nimport \"./popover.css\";\nimport { Popover as PopoverPart } from \"@ui-sdk/vue/popover\";\nimport type { PopoverEmits, PopoverProps, PopoverSlots } from \"./types.ts\";\n\nconst open = defineModel<boolean | undefined>(\"open\", { default: undefined });\nconst { defaultOpen = false, modal = false } = defineProps<PopoverProps>();\ndefineEmits<PopoverEmits>();\ndefineSlots<PopoverSlots>();\n</script>\n\n<template>\n  <PopoverPart v-model:open=\"open\" :default-open=\"defaultOpen || undefined\" :modal=\"modal || undefined\"><slot /></PopoverPart>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/popover/PopoverClose.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { PopoverClose as PopoverClosePart } from \"@ui-sdk/vue/popover\";\nimport type { PopoverCloseSlots } from \"./types.ts\";\n\nconst slots = defineSlots<PopoverCloseSlots>();\n</script>\n\n<template>\n  <PopoverClosePart>\n    <template v-if=\"slots.render\" #render=\"scope\"><slot name=\"render\" v-bind=\"scope\" /></template>\n    <slot />\n  </PopoverClosePart>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/popover/PopoverContent.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { PopoverContent as PopoverContentPart } from \"@ui-sdk/vue/popover\";\nimport type { PopoverContentProps, PopoverContentSlots } from \"./types.ts\";\n\nconst { side = \"bottom\", align = \"center\", sideOffset = 8, collisionPadding = 8 } = defineProps<PopoverContentProps>();\ndefineSlots<PopoverContentSlots>();\n</script>\n\n<template>\n  <PopoverContentPart :side=\"side\" :align=\"align\" :side-offset=\"sideOffset\" :collision-padding=\"collisionPadding\"><slot /></PopoverContentPart>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/popover/PopoverTrigger.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { PopoverTrigger as PopoverTriggerPart } from \"@ui-sdk/vue/popover\";\nimport type { PopoverTriggerProps, PopoverTriggerSlots } from \"./types.ts\";\n\nconst { disabled = false } = defineProps<PopoverTriggerProps>();\nconst slots = defineSlots<PopoverTriggerSlots>();\n</script>\n\n<template>\n  <PopoverTriggerPart :disabled=\"disabled || undefined\">\n    <!-- Pass #render to make another element, such as a Button, the trigger. -->\n    <template v-if=\"slots.render\" #render=\"scope\"><slot name=\"render\" v-bind=\"scope\" /></template>\n    <slot />\n  </PopoverTriggerPart>\n</template>\n"
+    },
+    {
+      "path": "components/vitehub/popover/index.ts",
+      "type": "registry:component",
+      "content": "export { default as Popover } from \"./Popover.vue\";\nexport { default as PopoverClose } from \"./PopoverClose.vue\";\nexport { default as PopoverContent } from \"./PopoverContent.vue\";\nexport { default as PopoverTrigger } from \"./PopoverTrigger.vue\";\nexport type * from \"./types.ts\";\n"
+    },
+    {
+      "path": "components/vitehub/popover/popover.css",
+      "type": "registry:component",
+      "content": "@layer components {\n  /* A floating panel on a 1px ring and a soft shadow. `--vh-popover` is translucent over a blurred page. */\n  [data-slot=\"popover-content\"] {\n    backdrop-filter: blur(12px);\n    background: var(--vh-popover);\n    border: 0;\n    border-radius: calc(var(--vh-radius) * 1.125);\n    box-shadow: var(--vh-shadow-popover);\n    color: var(--vh-text);\n    font-size: 0.875rem;\n    margin: 0;\n    max-height: var(--available-height);\n    min-width: 10rem;\n    outline: none;\n    overflow-y: auto;\n    padding: 0.75rem;\n  }\n\n  [data-slot=\"popover-trigger\"]:focus-visible,\n  [data-slot=\"popover-close\"]:focus-visible {\n    outline: 2px solid var(--vh-ring);\n    outline-offset: 2px;\n  }\n}\n"
+    },
+    {
+      "path": "components/vitehub/popover/types.ts",
+      "type": "registry:component",
+      "content": "export type PopoverSide = \"top\" | \"right\" | \"bottom\" | \"left\";\nexport type PopoverAlign = \"start\" | \"center\" | \"end\";\n\nexport interface PopoverProps {\n  open?: boolean;\n  defaultOpen?: boolean;\n  modal?: boolean;\n}\n\nexport interface PopoverEmits {\n  \"update:open\": [open: boolean];\n}\n\nexport interface PopoverTriggerProps {\n  disabled?: boolean;\n}\n\nexport interface PopoverContentProps {\n  side?: PopoverSide;\n  align?: PopoverAlign;\n  sideOffset?: number;\n  collisionPadding?: number;\n}\n\nexport interface PopoverRenderScope {\n  props: Record<string, unknown>;\n  children: unknown;\n}\n\nexport interface PopoverSlots {\n  default?: () => unknown;\n}\n\nexport interface PopoverTriggerSlots {\n  default?: () => unknown;\n  render?: (scope: PopoverRenderScope) => unknown;\n}\n\nexport interface PopoverContentSlots {\n  default?: () => unknown;\n}\n\nexport interface PopoverCloseSlots {\n  default?: () => unknown;\n  render?: (scope: PopoverRenderScope) => unknown;\n}\n"
+    }
+  ]
+}

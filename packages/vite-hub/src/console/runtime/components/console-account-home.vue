@@ -19,8 +19,10 @@ import ConsoleAccountSnippet from "./console-account-snippet.vue";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleAppLogo from "./console-app-logo.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
@@ -185,7 +187,7 @@ async function link(): Promise<void> {
 
     <section v-if="setupDone" class="grid grid-cols-1 gap-4" aria-labelledby="vitehub-account-title">
       <div class="flex items-center gap-2">
-        <UInput v-model="filter" type="search" icon="i-lucide-search" placeholder="Filter apps" aria-label="Filter apps" class="min-w-0 flex-1 sm:w-64 sm:flex-none" />
+        <ConsoleInput v-model="filter" type="search" icon="i-lucide-search" placeholder="Filter apps" aria-label="Filter apps" class="min-w-0 flex-1 sm:w-64 sm:flex-none" />
         <Button v-if="manage" class="ms-auto" data-variant="solid" data-size="sm" @click="projects.linkOpen.value = true"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Link app</span></Button>
       </div>
       <div v-if="shownRows.length" class="overflow-x-auto rounded-lg border border-default">
@@ -260,7 +262,7 @@ async function link(): Promise<void> {
           </tbody>
         </table>
       </div>
-      <UEmpty
+      <ConsoleEmpty
         v-else
         variant="naked"
         class="py-16"
@@ -268,7 +270,7 @@ async function link(): Promise<void> {
         title="No matching apps"
         :description="`No app name or address contains “${filter.trim()}”.`"
         :actions="[{ label: 'Clear filter', color: 'neutral', variant: 'outline', onClick: () => { filter = ''; } }]"
-      />
+       />
       <ConsoleAccountUnlink v-if="unlinking" v-model:open="unlinkOpen" :project-id="unlinking.id" :name="name(unlinking)" />
       <ConsoleAccountRename v-if="renaming" v-model:open="renameOpen" :project-id="renaming.id" :label="renaming.label" :reported="reportedName(renaming)" />
     </section>
@@ -303,7 +305,7 @@ async function link(): Promise<void> {
               </ConsoleCopyPrompt>
               <form class="vitehub-account-step__wide grid gap-1.5" @submit.prevent="link">
                 <div class="flex flex-wrap gap-2">
-                  <UInput v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" :aria-label="kind === 'site' ? 'Site URL' : 'App URL'" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="min-w-0 flex-1 basis-56" />
+                  <ConsoleInput v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" :aria-label="kind === 'site' ? 'Site URL' : 'App URL'" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="min-w-0 flex-1 basis-56" />
                   <Button class="justify-center max-sm:w-full" data-variant="solid" data-size="sm" type="submit" :disabled="busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-link" data-slot="leadingIcon" /><span data-slot="label">{{ kind === 'site' ? 'Register site' : 'Link app' }}</span></Button>
                 </div>
                 <p v-if="problem" id="vitehub-home-link-problem" role="alert" class="text-[13px] text-error">{{ problem }}</p>

@@ -12,11 +12,14 @@ import { queryChoice, queryInteger, queryText, useConsoleQuery } from "../client
 import { resolveConsoleRouteName } from "../console-route";
 import { rememberConsoleSection } from "../sections";
 import { consoleDatabaseNumericColumns, consoleDatabaseRequestQuery, consoleDatabaseRowFields, parseConsoleDatabase } from "./console-database-model";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 interface SchemaLine {
@@ -380,7 +383,7 @@ onBeforeUnmount(() => {
 
       <template #default="{ collapsed }">
         <div v-if="!collapsed && database && database.databases.length > 1" class="px-2 pb-2">
-          <USelect
+          <ConsoleSelect
             :model-value="database.database"
             :items="databaseItems"
             class="w-full"
@@ -390,7 +393,7 @@ onBeforeUnmount(() => {
         </div>
         <nav class="vitehub-console__section-nav" :class="{ 'is-collapsed': collapsed }" aria-label="Database tables">
           <template v-if="loading && !database">
-            <USkeleton v-for="index in 5" :key="index" class="my-0.5 h-8 rounded-md" />
+            <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-8 rounded-md" />
           </template>
           <template v-else-if="database">
             <p v-if="!collapsed" class="vitehub-console__section-heading">Tables</p>
@@ -406,7 +409,7 @@ onBeforeUnmount(() => {
                 <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-start font-mono text-xs">{{ table.name }}</span>
               </button>
             </ConsoleTooltip>
-            <UEmpty v-if="!collapsed && !database.tables.length" variant="naked" size="xs" icon="i-lucide-table" title="No tables yet" description="Tables show here after a migration creates them." />
+            <ConsoleEmpty v-if="!collapsed && !database.tables.length" variant="naked" size="xs" icon="i-lucide-table" title="No tables yet" description="Tables show here after a migration creates them." />
           </template>
         </nav>
       </template>
@@ -432,8 +435,8 @@ onBeforeUnmount(() => {
 
       <ConsoleState v-if="error" :error="error" title="Couldn't load the database" :retry="loadDatabase" />
       <div v-else-if="loading && !database" class="grid content-start gap-2 p-4" aria-busy="true">
-        <USkeleton class="h-8 w-64" />
-        <USkeleton v-for="index in 8" :key="index" class="h-9 w-full" />
+        <div data-slot="skeleton" aria-hidden="true" class="h-8 w-64" />
+        <div v-for="index in 8" :key="index" data-slot="skeleton" aria-hidden="true" class="h-9 w-full" />
       </div>
 
       <main
@@ -441,7 +444,7 @@ onBeforeUnmount(() => {
         class="flex min-h-0 flex-1 flex-col overflow-hidden"
       >
         <ConsolePageToolbar>
-          <UInput
+          <ConsoleInput
             v-model="filter"
             class="w-full sm:w-64"
             @update:model-value="offset = 0"
@@ -450,7 +453,7 @@ onBeforeUnmount(() => {
             aria-label="Filter rows"
           />
           <div class="ms-auto flex items-center gap-1.5">
-            <USelect
+            <ConsoleSelect
               :model-value="sort || defaultSort"
               :items="sortItems"
               class="w-40"

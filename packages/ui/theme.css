@@ -310,6 +310,21 @@ a {
   --tw-ring-color: var(--ui-error);
 }
 
+/*
+ * A field drawn from ui-sdk parts in a Nuxt UI app, such as a Console form control, draws its frame as a 1px inset ring
+ * and marks the framed element with data-focus-ring-frame. On focus the ring turns blue and 2px wide, as
+ * `focus-visible:ring-2` does on a Nuxt UI field. A field with an error sets `data-focus-ring-frame="error"` and keeps
+ * its red frame.
+ */
+:where([data-focus-ring-frame]):focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--vh-focus);
+}
+
+:where([data-focus-ring-frame="error"], [data-focus-ring-frame][aria-invalid="true"]):focus-visible {
+  box-shadow: inset 0 0 0 2px var(--ui-error);
+}
+
 /* A framed button darkens its frame on focus. The blue ring is enough, so the frame keeps its color. */
 :where(button, a)[class*="focus-visible:ring-inverted"]:focus-visible {
   --tw-ring-color: var(--ui-border-accented);

@@ -7,10 +7,13 @@ import { ConsoleRequestError } from "../client/request";
 import { loadConsoleNavigation } from "../client/sections";
 import { connectSetup, setupCommand, waitForSetupRestart } from "../client/setup";
 import { rememberConsoleSection } from "../sections";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 import type { SetupCatalogFeature, SetupClient, SetupFeatureState, SetupLevel, SetupMissing, SetupPlanDocument, SetupPlanRequest, SetupStatusDocument } from "../client/setup";
@@ -285,22 +288,22 @@ onBeforeUnmount(() => events?.abort());
         <dl class="vitehub-setup__project grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 px-4 py-3 text-xs">
           <dt class="text-muted">Framework</dt>
           <dd class="min-w-0 truncate text-highlighted">
-            <USkeleton v-if="loading && !status" class="h-3.5 w-16" />
+            <div v-if="loading && !status" data-slot="skeleton" aria-hidden="true" class="h-3.5 w-16" />
             <template v-else>{{ frameworkLabel }} <span class="text-dimmed">detected</span></template>
           </dd>
           <dt class="text-muted">Host</dt>
           <dd class="min-w-0 truncate text-highlighted">
-            <USkeleton v-if="loading && !status" class="h-3.5 w-20" />
+            <div v-if="loading && !status" data-slot="skeleton" aria-hidden="true" class="h-3.5 w-20" />
             <template v-else>{{ hostName }} <span class="text-dimmed">{{ hostSource }}</span></template>
           </dd>
           <dt class="text-muted">Config</dt>
           <dd class="min-w-0 truncate font-mono text-highlighted">
-            <USkeleton v-if="loading && !status" class="h-3.5 w-24" />
+            <div v-if="loading && !status" data-slot="skeleton" aria-hidden="true" class="h-3.5 w-24" />
             <template v-else>{{ status?.config.file ?? "none" }}</template>
           </dd>
         </dl>
         <template v-if="loading && !catalog.length">
-          <USkeleton v-for="index in 10" :key="index" class="mx-2 my-1 h-8 rounded-md" />
+          <div v-for="index in 10" :key="index" data-slot="skeleton" aria-hidden="true" class="mx-2 my-1 h-8 rounded-md" />
         </template>
         <section v-for="group in groups" :key="group.id" class="px-2 py-2" :aria-labelledby="`setup-group-${group.id}`">
           <h2 :id="`setup-group-${group.id}`" class="px-2 pb-1 text-[11px] font-medium text-muted">{{ group.label }}</h2>
@@ -321,7 +324,7 @@ onBeforeUnmount(() => events?.abort());
       <section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Change">
         <div class="min-h-0 flex-1 overflow-y-auto">
           <div v-if="!selected" class="p-6">
-            <UEmpty v-if="!loading" variant="naked" icon="i-lucide-blocks" title="Choose a feature" description="Pick a feature on the left to turn it on or off." />
+            <ConsoleEmpty v-if="!loading" variant="naked" icon="i-lucide-blocks" title="Choose a feature" description="Pick a feature on the left to turn it on or off." />
           </div>
 
           <div v-else class="grid max-w-3xl gap-5 p-6">
@@ -344,7 +347,7 @@ onBeforeUnmount(() => events?.abort());
               <form v-if="selectedSupport?.level !== 'unsupported' || action === 'remove'" class="grid gap-4" @submit.prevent="makePlan">
                 <div v-for="item in fields" :key="item.field" class="grid gap-1.5">
                   <label :for="`setup-option-${item.field}`" class="font-mono text-xs text-highlighted">{{ item.field }}</label>
-                  <USelect
+                  <ConsoleSelect
                     v-if="item.choices?.length"
                     :id="`setup-option-${item.field}`"
                     v-model="values[item.field]"
@@ -353,7 +356,7 @@ onBeforeUnmount(() => events?.abort());
                     :items="item.choices.map(choice => typeof choice === 'string' ? choice : { label: choice.name ?? choice.id, value: choice.id })"
                     placeholder="Choose a value"
                   />
-                  <UInput v-else :id="`setup-option-${item.field}`" v-model="values[item.field]" class="w-64" size="sm" placeholder="Value" />
+                  <ConsoleInput v-else :id="`setup-option-${item.field}`" v-model="values[item.field]" class="w-64" size="sm" placeholder="Value" />
                 </div>
                 <UAlert
                   v-if="failure?.error"

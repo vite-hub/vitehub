@@ -5,6 +5,7 @@ import { computed, ref } from "vue";
 
 import { consoleErrorMessage, consoleRevisionLabel as label, consoleRevisionTone as tone, groupConsoleRevisionRuns } from "../client/documents";
 import { consoleInitials, dayLabel } from "../client/format";
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 
@@ -56,11 +57,12 @@ function toggle(run: ConsoleRevisionRun): void {
 
 <template>
   <div class="grid gap-4">
+    <p class="sr-only" role="status">{{ !error && loading && !revisions.length ? 'Loading revision history…' : '' }}</p>
     <UAlert v-if="error" color="error" title="Couldn't load history" :description="consoleErrorMessage(error)" />
     <div v-else-if="loading && !revisions.length" class="grid gap-1">
-      <USkeleton v-for="index in 4" :key="index" class="h-10" />
+      <div v-for="index in 4" :key="index" data-slot="skeleton" aria-hidden="true" class="h-10" />
     </div>
-    <UEmpty v-else-if="!revisions.length" variant="naked" size="sm" icon="i-lucide-history" title="No versions yet" description="Saves and publishes show here." />
+    <ConsoleEmpty v-else-if="!revisions.length" variant="naked" size="sm" icon="i-lucide-history" title="No versions yet" description="Saves and publishes show here." />
     <template v-else>
       <section v-for="day in days" :key="day.label" :aria-label="day.label">
         <h3 class="px-2 pb-1 text-xs font-medium text-muted">{{ day.label }}</h3>

@@ -4,6 +4,7 @@ import { computed, ref, shallowRef, watch } from "vue";
 import { consoleErrorMessage } from "../client/documents";
 import { consoleFolderName, consoleFolderTrail, consoleMediaTypes, rememberConsoleMediaFolder } from "../client/media-library";
 import { queryChoice, querySelection, queryText, useConsoleQuery } from "../client/route-query";
+import ConsoleEmpty from "./console-empty.vue";
 import ConsoleMediaBrowser from "./console-media-browser.vue";
 import ConsoleMediaDetail from "./console-media-detail.vue";
 import ConsolePageHeader from "./console-page-header.vue";
@@ -120,7 +121,7 @@ function updated(file: ConsoleMediaFile): void {
       @rename="(file) => browser?.askMove([file])"
       @remove="(file) => browser?.askRemove([file])"
     />
-    <UEmpty
+    <ConsoleEmpty
       v-else-if="activeError"
       variant="naked"
       class="vitehub-media-library__detail justify-center"
@@ -128,6 +129,6 @@ function updated(file: ConsoleMediaFile): void {
       :title="`Couldn't open ${file}`"
       :description="consoleErrorMessage(activeError)"
       :actions="[{ label: 'Close', variant: 'outline', onClick: () => open(undefined) }]"
-    />
+     />
   </div>
 </template>

@@ -19,7 +19,10 @@ import ConsoleEnvDetails from "./console-env-details.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleCodeText from "./console-code-text.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
 
 const descriptionSchema = v.object({
   entries: v.array(
@@ -197,14 +200,14 @@ onBeforeUnmount(() => request?.abort());
         </template>
       </ConsolePageHeader>
       <ConsolePageToolbar v-if="entries.length" width="page">
-        <UInput
+        <ConsoleInput
           v-model="search"
           class="w-full sm:w-64"
           icon="i-lucide-search"
           placeholder="Filter variables…"
           aria-label="Filter variables"
         />
-        <USelect
+        <ConsoleSelect
           v-if="sourceItems.length > 2"
           v-model="source"
           :items="sourceItems"
@@ -233,8 +236,8 @@ onBeforeUnmount(() => request?.abort());
       <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <ConsoleState v-if="failed" :error="failed" title="Could not load Env declarations" :retry="() => refresh()" />
         <div v-else-if="loading && !entries.length" class="vitehub-console-page grid gap-2" aria-busy="true">
-          <USkeleton class="mb-1 h-4 w-32" />
-          <USkeleton v-for="index in 8" :key="index" class="h-10 w-full" />
+          <div data-slot="skeleton" aria-hidden="true" class="mb-1 h-4 w-32" />
+          <div v-for="index in 8" :key="index" data-slot="skeleton" aria-hidden="true" class="h-10 w-full" />
         </div>
         <ConsoleState
           v-else-if="!entries.length"
@@ -245,14 +248,14 @@ onBeforeUnmount(() => request?.abort());
           fix="Declare a value under `env.server` in the ViteHub config, such as `vite.config.ts` or `nuxt.config.ts`."
           :docs="consoleEmptyDocs('env')"
         />
-        <UEmpty
+        <ConsoleEmpty
           v-else-if="!rows.length"
           variant="naked"
           class="my-auto"
           icon="i-lucide-search"
           title="No matching variables"
           :description="attentionOnly && !search.trim() ? 'No values match the filters.' : `No variables match “${search.trim() || source}”.`"
-        />
+         />
         <main v-else class="vitehub-console-page grid gap-6">
           <UAlert v-if="fix" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="fix.title" :ui="{ description: 'mt-2 grid gap-2 text-default' }">
             <template #description>

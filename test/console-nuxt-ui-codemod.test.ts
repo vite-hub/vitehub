@@ -48,7 +48,7 @@ it("preserves routes, native links, classes, and both icons", async () => {
   }
 })
 
-it("converts tooltips with adjacent closing tags", async () => {
+it("converts tooltips and empty states with adjacent closing tags", async () => {
   const root = mkdtempSync(join(tmpdir(), "console-codemod-"))
   try {
     const runtime = join(root, "packages/vite-hub/src/console/runtime")
@@ -59,12 +59,16 @@ it("converts tooltips with adjacent closing tags", async () => {
     copyFileSync(join(import.meta.dirname, "../scripts/console-nuxt-ui-codemod.mjs"), script)
     symlinkSync(join(import.meta.dirname, "../node_modules"), join(root, "node_modules"), "junction")
     writeFileSync(file, `<script setup>const label = 'Help'</script>
-<template><div><UTooltip :text="label"><button>?</button></UTooltip></div></template>`)
+<template>
+  <div><UTooltip :text="label"><button>?</button></UTooltip></div>
+  <section><UEmpty><template #description>Try again</template></UEmpty></section>
+</template>`)
 
-    await promisify(execFile)(process.execPath, [script, "UTooltip"])
+    await promisify(execFile)(process.execPath, [script, "UTooltip", "UEmpty"])
     const output = readFileSync(file, "utf8")
     expect(parse(output).errors).toEqual([])
     expect(output).toContain('<div><ConsoleTooltip :text="label"><button>?</button></ConsoleTooltip></div>')
+    expect(output).toContain('<section><ConsoleEmpty><template #description>Try again</template></ConsoleEmpty></section>')
   }
   finally {
     rmSync(root, { recursive: true, force: true })

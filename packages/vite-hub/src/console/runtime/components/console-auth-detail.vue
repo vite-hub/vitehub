@@ -12,6 +12,7 @@ import { authDate, authFieldValue, changeAuthConsole, readAuthConsole } from "..
 import { consoleDurationWords } from "../client/format";
 import ConsoleAuthAction from "./console-auth-action.vue";
 import ConsoleAuthUserEvents from "./console-auth-user-events.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
 import type { ConsoleProperty } from "./console-facts";
 import ConsolePropertyList from "./console-property-list.vue";
@@ -232,7 +233,7 @@ async function stopImpersonating() {
           </template>
         </ConsolePropertyList>
         <ConsoleSection :level="3" title="Sessions" :count="detail.sessions.total" class="p-4">
-          <UEmpty v-if="!detail.sessions.total" variant="naked" size="sm" icon="i-lucide-monitor-smartphone" title="No active sessions" description="A session shows here when the user signs in." />
+          <ConsoleEmpty v-if="!detail.sessions.total" variant="naked" size="sm" icon="i-lucide-monitor-smartphone" title="No active sessions" description="A session shows here when the user signs in." />
           <ul class="space-y-3">
             <li
               v-for="session in detail.sessions.items"
@@ -282,7 +283,7 @@ async function stopImpersonating() {
             Showing the first {{ detail.accounts.length }} of {{ detail.accountsTotal }} linked
             accounts.
           </p>
-          <UEmpty v-if="!detail.accounts.length" variant="naked" size="sm" icon="i-lucide-link" title="No linked accounts" description="An account shows here when the user signs in with a provider." />
+          <ConsoleEmpty v-if="!detail.accounts.length" variant="naked" size="sm" icon="i-lucide-link" title="No linked accounts" description="An account shows here when the user signs in with a provider." />
           <ul class="space-y-2">
             <li
               v-for="account in detail.accounts"
@@ -295,7 +296,7 @@ async function stopImpersonating() {
           </ul>
         </ConsoleSection>
         <ConsoleSection v-if="description.pages.includes('agents')" :level="3" title="Approved clients" :count="detail.agents.total" class="p-4">
-          <UEmpty v-if="!detail.agents.total" variant="naked" size="sm" icon="i-lucide-bot" title="No approved clients" description="A client shows here after the user approves its access." />
+          <ConsoleEmpty v-if="!detail.agents.total" variant="naked" size="sm" icon="i-lucide-bot" title="No approved clients" description="A client shows here after the user approves its access." />
           <ul class="space-y-3">
             <li
               v-for="client in detail.agents.items"
@@ -347,7 +348,7 @@ async function stopImpersonating() {
             Showing the first {{ detail.organizations.length }} of
             {{ detail.organizationsTotal }} memberships.
           </p>
-          <UEmpty v-if="!detail.organizations.length" variant="naked" size="sm" icon="i-lucide-building-2" title="No organizations" description="A membership shows here when the user joins an organization." />
+          <ConsoleEmpty v-if="!detail.organizations.length" variant="naked" size="sm" icon="i-lucide-building-2" title="No organizations" description="A membership shows here when the user joins an organization." />
           <ul class="space-y-2">
             <li
               v-for="org in detail.organizations"

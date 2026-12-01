@@ -21,7 +21,7 @@ function copyFailed(): void {
 
 <template>
   <div class="vitehub-settings-value" :data-copy="copy ? '' : undefined">
-    <USkeleton v-if="loading" class="h-3 w-40" />
+    <div v-if="loading" data-slot="skeleton" aria-hidden="true" class="h-3 w-40" />
     <span v-else class="min-w-0 flex-1" :class="[mono ? 'font-mono text-[0.8125rem]' : '', wrap ? 'break-all py-1.5' : 'truncate']"><slot>{{ value }}</slot></span>
     <ConsoleTooltip v-if="copy && value && !loading" :text="`Copy ${label.toLowerCase()}`">
       <CopyButton :value="value" size="xs" class="vitehub-settings-value__copy" :aria-label="`Copy ${label.toLowerCase()}`" @error="copyFailed" />

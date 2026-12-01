@@ -244,7 +244,7 @@ onBeforeUnmount(() => {
             <div class="grid min-w-0 content-start gap-8">
               <!-- The skeleton has the shape of the cards, so the page does not jump when they load. -->
               <div v-if="loading" class="vitehub-overview__cards" aria-hidden="true">
-                <USkeleton v-for="index in 4" :key="index" class="h-[5.5rem] rounded-lg" />
+                <div v-for="index in 4" :key="index" data-slot="skeleton" aria-hidden="true" class="h-[5.5rem] rounded-lg" />
               </div>
               <section v-else-if="!availableSections.length" class="grid justify-items-start gap-1 rounded-lg border border-default p-4" aria-labelledby="console-home-start">
                 <h2 id="console-home-start" class="text-sm font-medium text-highlighted">Add your first primitive</h2>
@@ -273,7 +273,7 @@ onBeforeUnmount(() => {
                 <h2 id="console-home-activity" class="text-sm font-semibold text-highlighted">Recent activity</h2>
                 <ul class="vitehub-console__overview-list">
                   <li v-if="loading || (agentsEnabled && recentSessions.pending.value && !sessionItems.length)" class="grid gap-2 px-2 py-1.5" aria-hidden="true">
-                    <USkeleton v-for="index in 3" :key="index" class="h-7" />
+                    <div v-for="index in 3" :key="index" data-slot="skeleton" aria-hidden="true" class="h-7" />
                   </li>
                   <template v-else>
                     <li v-if="build" class="vitehub-console__overview-row">

@@ -9,6 +9,7 @@ import { startConsoleAgentInvocation, useConsoleInvocationTarget } from "../clie
 import { ConsoleRequestError } from "../client/request";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
+import ConsoleSelect from "./console-select.vue";
 
 interface ConsoleAgentProfile {
   id: string;
@@ -125,7 +126,7 @@ async function submit(message: { text: string; files?: readonly FileUIPart[] }):
                 </span>
                 <template v-if="profiles.length > 1">
                   <span class="mx-0.5 h-4 w-px shrink-0 bg-default" aria-hidden="true" />
-                  <USelect
+                  <ConsoleSelect
                     v-model="selectedProfileId"
                     aria-label="Invoker profile"
                     :items="profileItems"

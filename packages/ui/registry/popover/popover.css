@@ -1,0 +1,24 @@
+@layer components {
+  /* A floating panel on a 1px ring and a soft shadow. `--vh-popover` is translucent over a blurred page. */
+  [data-slot="popover-content"] {
+    backdrop-filter: blur(12px);
+    background: var(--vh-popover);
+    border: 0;
+    border-radius: calc(var(--vh-radius) * 1.125);
+    box-shadow: var(--vh-shadow-popover);
+    color: var(--vh-text);
+    font-size: 0.875rem;
+    margin: 0;
+    max-height: var(--available-height);
+    min-width: 10rem;
+    outline: none;
+    overflow-y: auto;
+    padding: 0.75rem;
+  }
+
+  [data-slot="popover-trigger"]:focus-visible,
+  [data-slot="popover-close"]:focus-visible {
+    outline: 2px solid var(--vh-ring);
+    outline-offset: 2px;
+  }
+}

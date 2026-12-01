@@ -9,7 +9,9 @@ import { useConsoleToast } from "../client/toast";
 import { CopyButton, Status } from "@vite-hub/ui";
 import ConsoleConfirm from "./console-confirm.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 import ConsoleSection from "./console-section.vue";
+import ConsoleTextarea from "./console-textarea.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
@@ -116,7 +118,7 @@ async function resume(): Promise<void> {
 <template>
   <div v-if="canStart || canResume || workflowRuns.length" class="grid gap-6">
     <ConsoleSection v-if="canStart" :level="3" title="Start a run">
-      <UTextarea v-model="payloadText" :rows="5" :ui="{ base: 'font-mono' }" aria-label="Payload (JSON)" placeholder="Payload as JSON. Leave empty to start without one." />
+      <ConsoleTextarea v-model="payloadText" :rows="5" textarea-class="font-mono" aria-label="Payload (JSON)" placeholder="Payload as JSON. Leave empty to start without one." />
       <p v-if="startError" class="text-xs text-error" role="alert">{{ startError }}</p>
       <div class="flex justify-end">
         <Button data-variant="solid" data-size="sm" :disabled="starting" :aria-busy="starting || undefined" @click="start"><Icon v-if="starting" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-play" data-slot="leadingIcon" /><span data-slot="label">Start</span></Button>
@@ -151,8 +153,8 @@ async function resume(): Promise<void> {
     </ConsoleSection>
 
     <ConsoleSection v-if="canResume" :level="3" title="Resume a signal">
-      <UInput v-model="signalToken" aria-label="Signal token" placeholder="Opaque signal token" :ui="{ base: 'font-mono' }" />
-      <UTextarea v-model="signalPayload" :rows="3" :ui="{ base: 'font-mono' }" aria-label="Signal payload (JSON)" placeholder="Payload as JSON. Optional." />
+      <ConsoleInput v-model="signalToken" aria-label="Signal token" placeholder="Opaque signal token" input-class="font-mono" />
+      <ConsoleTextarea v-model="signalPayload" :rows="3" textarea-class="font-mono" aria-label="Signal payload (JSON)" placeholder="Payload as JSON. Optional." />
       <p v-if="resumeError" class="text-xs text-error" role="alert">{{ resumeError }}</p>
       <div class="flex justify-end">
         <Button data-variant="outline" data-size="sm" :disabled="(!signalToken.trim()) || resuming" :aria-busy="resuming || undefined" @click="resume"><Icon v-if="resuming" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-corner-down-right" data-slot="leadingIcon" /><span data-slot="label">Resume</span></Button>

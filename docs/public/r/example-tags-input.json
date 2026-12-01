@@ -1,0 +1,17 @@
+{
+  "$schema": "https://shadcn-vue.com/schema/registry-item.json",
+  "name": "example-tags-input",
+  "type": "registry:block",
+  "title": "Tags input example",
+  "description": "Tags inputs with v-model, paste support and a small size.",
+  "registryDependencies": [
+    "@vitehub/tags-input"
+  ],
+  "files": [
+    {
+      "path": "components/vitehub/example-tags-input/TagsInputExample.vue",
+      "type": "registry:component",
+      "content": "<script setup lang=\"ts\">\nimport { TagsInput } from \"../tags-input/index.ts\";\nimport { ref } from \"vue\";\n\nconst domains = ref([\"app.example.com\", \"www.example.com\"]);\n</script>\n\n<template>\n  <div data-slot=\"example-tags-input\" style=\"display: flex; flex-direction: column; gap: 0.75rem; max-width: 24rem\">\n    <TagsInput v-model=\"domains\" placeholder=\"Add a domain\" aria-label=\"Domains\" add-on-paste />\n    <TagsInput :default-value=\"['DEBUG']\" size=\"sm\" placeholder=\"Add a key\" aria-label=\"Keys\" />\n  </div>\n</template>\n"
+    }
+  ]
+}

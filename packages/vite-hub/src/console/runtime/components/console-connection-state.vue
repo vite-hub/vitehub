@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button"
 
+import ConsoleEmpty from "./console-empty.vue"
 import Icon from "./console-icon.vue"
 
 /**
@@ -34,13 +35,13 @@ defineEmits<{ retry: []; openSessions: [] }>();
     >
       <Icon name="i-lucide-menu" data-slot="leadingIcon" />
     </Button>
-    <UEmpty
+    <ConsoleEmpty
       variant="naked"
       icon="i-lucide-wifi-off"
       title="Unable to connect"
       description="The agent server may be restarting or offline. Try reconnecting in a moment."
       :actions="[{ label: retrying ? 'Reconnecting…' : 'Reconnect', icon: 'i-lucide-refresh-cw', variant: 'outline', size: 'xs', disabled: retrying, onClick: () => $emit('retry') }]"
       class="min-h-0 flex-1"
-    />
+     />
   </div>
 </template>

@@ -9,7 +9,10 @@ import { useConsoleToast } from "../client/toast";
 
 import type { ConsoleMediaClient, ConsoleMediaFile } from "../client/media-library";
 import ConsoleCodeText from "./console-code-text.vue";
+import ConsoleEmpty from "./console-empty.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
+import ConsoleSelect from "./console-select.vue";
 
 /**
  * Named crops of an image for art direction, such as `mobile` at 4:5 next to the original for wide screens. Each crop
@@ -96,9 +99,9 @@ async function remove(name: string): Promise<void> {
 
 <template>
   <div class="grid gap-2">
-    <UEmpty v-if="!crops.length && !adding" variant="naked" size="xs" icon="i-lucide-crop" title="No crops yet">
+    <ConsoleEmpty v-if="!crops.length && !adding" variant="naked" size="xs" icon="i-lucide-crop" title="No crops yet">
       <template #description><ConsoleCodeText text="Add one for each layout that needs its own framing, such as `mobile` at 4:5." /></template>
-    </UEmpty>
+    </ConsoleEmpty>
     <MotionList v-if="crops.length" class="divide-y divide-default rounded-lg border border-default">
       <template #render="{ props, children }">
         <ul v-bind="props"><component :is="children" /></ul>
@@ -161,10 +164,10 @@ async function remove(name: string): Promise<void> {
 
     <form v-if="adding" class="grid gap-2 rounded-lg border border-default p-2" @submit.prevent="add">
       <div class="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
-        <UInput v-model="newName" class="font-mono" placeholder="mobile" aria-label="Crop name" autofocus />
-        <USelect v-model="newAspect" class="w-36" :items="aspectItems" aria-label="Aspect ratio" />
+        <ConsoleInput v-model="newName" class="font-mono" placeholder="mobile" aria-label="Crop name" autofocus />
+        <ConsoleSelect v-model="newAspect" class="w-36" :items="aspectItems" aria-label="Aspect ratio" />
       </div>
-      <UInput v-if="newAspect === 'custom'" v-model="customAspect" class="font-mono" placeholder="3:2" aria-label="Custom aspect ratio" />
+      <ConsoleInput v-if="newAspect === 'custom'" v-model="customAspect" class="font-mono" placeholder="3:2" aria-label="Custom aspect ratio" />
       <p v-if="nameTaken" class="text-xs text-error">A crop named {{ nameValue }} exists.</p>
       <p v-else-if="newName && nameValue !== newName" class="text-xs text-dimmed">Saved as <span class="font-mono">{{ nameValue }}</span>.</p>
       <div class="flex justify-end gap-2">

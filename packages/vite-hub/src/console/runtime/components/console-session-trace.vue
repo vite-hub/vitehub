@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { consoleDuration } from "../client/format";
+import ConsoleEmpty from "./console-empty.vue";
 import { Button } from "@ui-sdk/vue/button";
 import { CopyButton } from "@vite-hub/ui";
 import { useConsoleWordWrap } from "./console-wrap";
@@ -28,6 +29,7 @@ import {
 } from "./console-session-trace-model";
 import ConsoleStatGrid from "./console-stat-grid.vue";
 import Icon from "./console-icon.vue";
+import ConsoleInput from "./console-input.vue";
 
 type Observation = AgentInvocationView["observations"][number];
 type SpanStatus = "cancelled" | "completed" | "failed" | "recovered" | "running";
@@ -534,7 +536,7 @@ const selectedAttributesText = () => JSON.stringify(selectedAttributes.value, nu
     <template #waterfall>
       <div class="session-trace__waterfall">
         <div class="session-trace__search">
-          <UInput
+          <ConsoleInput
             v-model="spanQuery"
             icon="i-lucide-search"
             placeholder="Search spans"
@@ -593,7 +595,7 @@ const selectedAttributesText = () => JSON.stringify(selectedAttributes.value, nu
                   >
                 </span>
               </button>
-              <UEmpty v-if="filteredSpans.length === 0" variant="naked" icon="i-lucide-search" title="No spans match this search" />
+              <ConsoleEmpty v-if="filteredSpans.length === 0" variant="naked" icon="i-lucide-search" title="No spans match this search" />
             </div>
           </div>
         </div>
@@ -623,7 +625,7 @@ const selectedAttributesText = () => JSON.stringify(selectedAttributes.value, nu
           </ConsoleStatGrid>
         </section>
         <div class="session-trace__field-search">
-          <UInput
+          <ConsoleInput
             v-model="fieldQuery"
             icon="i-lucide-search"
             placeholder="Search fields…"
@@ -634,7 +636,7 @@ const selectedAttributesText = () => JSON.stringify(selectedAttributes.value, nu
             <span>{{ key }}</span>
             <pre>{{ displayValue(value) }}</pre>
           </section>
-          <UEmpty v-if="filteredAttributes.length === 0" variant="naked" icon="i-lucide-search" title="No fields match this search" />
+          <ConsoleEmpty v-if="filteredAttributes.length === 0" variant="naked" icon="i-lucide-search" title="No fields match this search" />
         </div>
       </aside>
     </template>

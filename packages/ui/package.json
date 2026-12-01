@@ -131,6 +131,7 @@
     "test:browser": "vp run --cache -t @vite-hub/ui#build && node --test test/browser/workspace.browser.mjs",
     "test:bridge": "node --test test/browser/tailwind-bridge.browser.mjs",
     "test:kit-parts": "node --test test/browser/kit-parts.browser.mjs",
+    "test:form-parts": "node --test test/browser/form-parts.browser.mjs",
     "test:parity": "node --test test/browser/parity.browser.mjs",
     "test:anchored": "node --test test/browser/anchored.browser.mjs",
     "test:comment-send": "node --test test/browser/comment-send.browser.mjs",
