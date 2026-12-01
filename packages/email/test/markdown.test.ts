@@ -116,6 +116,26 @@ describe("renderEmailMarkdown", () => {
     })
   })
 
+  it.each([
+    ["Reset: {{ data.origin }}/reset", "https://app.example.com/reset"],
+    ["Reset: {{ data.url }}?view=security", "https://app.example.com/reset?view=security"],
+    ["Reset: {{ data.url }}#security", "https://app.example.com/reset#security"],
+    ["Reset: {{ data.url }}{{ data.suffix }}", "https://app.example.com/reset/security"],
+    ["Reset: {{ data.url }}?{{ data.query }}", "https://app.example.com/reset?view=security"],
+    ["Reset: ({{ data.tokenUrl }}).", "https://app.example.com/reset?token=abc_-def"],
+    ["Reset: {{ data.tokenUrl }}.  \nToday only.", "https://app.example.com/reset?token=abc_-def"],
+  ])("keeps the complete email link in %s", async (template, href) => {
+    const data = {
+      origin: "https://app.example.com",
+      url: "https://app.example.com/reset",
+      suffix: "/security",
+      query: "view=security",
+      tokenUrl: "https://app.example.com/reset?token=abc_-def",
+    }
+    const { html } = await renderEmailMarkdown(template, { data })
+    expect(html.match(/href="([^"]*)"/)?.[1]).toBe(href)
+  })
+
   it("fills the subject frontmatter as plain text and leaves it out of the body", async () => {
     await expect(renderEmailMarkdown("---\nsubject: Your *recap* for {{ data.month }}\n---\n\nHello {{ data.month }}", {
       data: { month: "{{ data.secret }}", secret: "leak" },

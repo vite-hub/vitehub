@@ -101,7 +101,7 @@ Here, `data.title` renders as literal text with escaped asterisks. `Insert` adds
 
 ## Bind values and attributes
 
-`{{ data.path }}` inserts a string, number, or boolean as escaped text. A value that is a whole `http`, `https`, `ftp`, or `mailto` URL becomes an autolink, such as `<https://example.com/reset?token=a_b>`, so no escape changes the link. Inside a link label it stays text. Missing, null, or non-scalar values fail the render. Dotted paths read nested objects, such as `{ customer: { name: 'Acme' } }`. Paths read only own enumerable properties, plus array `length`.
+`{{ data.path }}` inserts a string, number, or boolean as escaped text. A standalone binding whose value is a whole `http`, `https`, `ftp`, or `mailto` URL becomes an autolink, such as `<https://example.com/reset?token=a_b>`, so no escape changes the link. Inside a link label or when the URL continues outside the binding (as in `{{ data.origin }}/reset`), it stays text. Missing, null, or non-scalar values fail the render. Dotted paths read nested objects, such as `{ customer: { name: 'Acme' } }`. Paths read only own enumerable properties, plus array `length`.
 
 Use Comark's colon-prefixed attributes for dynamic links and XML attributes:
 
